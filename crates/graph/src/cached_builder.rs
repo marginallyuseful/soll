@@ -31,13 +31,14 @@ use soll_core::WorkspaceTopology;
 use soll_core::{DiagnosticBag, ErrorCode};
 use soll_discovery::types::{DiscoveryMode, SourceSnapshot};
 use soll_discovery::{DiscoveryOptions, ExplicitSources, GitSourceDiscovery, SourceDiscovery};
-use soll_facts::collection::FACTS_EXTRACTION_VERSION;
+use soll_facts::collection::{effective_fingerprint, FACTS_EXTRACTION_VERSION};
 use soll_facts::custom::registry::FactCollectorRegistry;
-use soll_git_index::CacheValidator;
+use soll_git_index::{working_tree_matches_index, CacheValidator};
 
-use crate::compose::PluginReducers;
+use crate::compose::{compose_pipeline, PluginReducers};
 use crate::facts_pipeline::{
     BuildTiming, FactsPipelineBuilder, GraphBuildResult, ParseTimingProfile, PipelineInput,
+    StampedResolutions,
 };
 use crate::file_set_hash::order_independent_hash;
 use crate::graph_cache::{
@@ -45,6 +46,7 @@ use crate::graph_cache::{
 };
 use crate::reducer::builtins::resolve_utils::is_relative_specifier;
 use crate::reducer::cache::ReducerCache;
+use crate::reducer::pipeline::Pipeline;
 use crate::reducer::types::{CacheScope, SpecifierResolution};
 
 use soll_resolver::composite_discovery::discover_topology_with_files;
@@ -52,6 +54,7 @@ use soll_resolver::extension_probing::build_extension_index;
 use soll_resolver::typescript::strip_vite_query;
 use soll_store::gc;
 use soll_store::git_cache::{GitCache, ManifestWriteData};
+use soll_store::plugin_store::read_snapshot_bytes;
 use soll_store::traits::BlobCache;
 use soll_store::types::{
     CachedCacheScope, CachedResolution, GraphCacheFile, ResolutionCacheEntry, ResolvedManifest,
@@ -397,8 +400,8 @@ impl CachedGraphBuilder {
 
     /// Sets the plugin-contributed reducers to include in the pipeline.
     ///
-    /// When provided, these reducers are passed through to
-    /// [`FactsPipelineBuilder::with_plugin_reducers`] during the build phase.
+    /// When provided, these reducers are composed once into the pipeline that
+    /// the build passes to [`FactsPipelineBuilder::with_pipeline`].
     /// When not set, the pipeline runs with only core reducers.
     pub fn with_plugin_reducers(mut self, reducers: PluginReducers) -> Self {
         self.plugin_reducers = Some(reducers);
@@ -422,7 +425,7 @@ impl CachedGraphBuilder {
     /// Returns `Err(String)` when discovery fails (e.g., not inside a git repo
     /// and no `files_override` was provided).
     pub fn build(
-        self,
+        mut self,
         vfs: &dyn Vfs,
         reducer_cache: &mut ReducerCache,
     ) -> Result<CachedBuildResult, String> {
@@ -452,12 +455,18 @@ impl CachedGraphBuilder {
 
         // Resolve the best available manifest from the git-aware cache.
         let manifest_start = Instant::now();
-        let collector_fp = self
+        let registry_fp = self
             .registry
             .as_ref()
             .map(|r| r.fingerprint())
             .unwrap_or_else(|| FactCollectorRegistry::new().with_defaults().fingerprint());
-        let resolved_manifest = self.git_cache.as_ref().and_then(|gc| {
+        let versioned_source_hash = if self.config.cache.source_versioned {
+            self.source_hash.as_deref()
+        } else {
+            None
+        };
+        let collector_fp = effective_fingerprint(&registry_fp, versioned_source_hash);
+        let mut resolved_manifest = self.git_cache.as_ref().and_then(|gc| {
             gc.resolve_manifest(100, CACHE_SCHEMA_VERSION, &collector_fp, config_hash)
         });
         phases.manifest_load_us = since_us(manifest_start);
@@ -497,17 +506,34 @@ impl CachedGraphBuilder {
 
         // Graph cache check: on exact manifest hit with no OID changes, try to
         // load the graph from the manifest.
+        let pipeline = compose_pipeline(
+            &self.config,
+            self.plugin_reducers
+                .take()
+                .unwrap_or_else(PluginReducers::empty),
+        );
         let graph_inv_key = graph_invalidation_key(
             &file_set,
             &self.config,
+            &pipeline,
             head_rev.as_deref(),
             self.source_hash.as_deref(),
+            &self.root,
         );
         let has_oid_changes = cache_validator.as_ref().is_none_or(|v| v.has_oid_changes());
         phases.graph_cache_us = since_us(graph_cache_start);
 
-        let cached_result = (!has_oid_changes)
-            .then(|| cached_graph_result(resolved_manifest.as_ref(), graph_inv_key))
+        let mut working_tree_matches_index: Option<bool> = None;
+        let graph_cache_candidate = !has_oid_changes
+            && resolved_manifest
+                .as_ref()
+                .is_some_and(|m| m.changed_since.is_none() && m.graph_bytes.is_some());
+        if graph_cache_candidate {
+            working_tree_matches_index = Some(check_working_tree(&snapshot, &self.root));
+        }
+
+        let cached_result = (working_tree_matches_index == Some(true))
+            .then(|| cached_graph_result(resolved_manifest.as_mut(), graph_inv_key))
             .flatten();
         if let Some(result) = cached_result {
             phases.graph_cache_us = since_us(graph_cache_start);
@@ -583,11 +609,7 @@ impl CachedGraphBuilder {
                 .as_ref()
                 .map(|gc| gc.as_ref() as &dyn BlobCache),
             resolved_manifest: resolved_manifest.as_ref(),
-            source_hash: if self.config.cache.source_versioned {
-                self.source_hash.as_deref()
-            } else {
-                None
-            },
+            source_hash: versioned_source_hash,
         };
 
         // Extract manifest interner strings for seeding.
@@ -613,7 +635,7 @@ impl CachedGraphBuilder {
             reducer_cache,
             pre_resolved,
             manifest_interner,
-            self.plugin_reducers,
+            pipeline,
         );
         let pipeline_ms = pipeline_start.elapsed().as_millis() as u64;
         let pipeline_total_us = since_us(pipeline_start);
@@ -638,9 +660,14 @@ impl CachedGraphBuilder {
             gc_ref.flush().ok();
             phases.blob_flush_us = since_us(blob_flush_start);
 
+            let tree_clean = (self.store_oid_snapshot || self.write_manifest)
+                && gc_ref.is_tree_clean()
+                && working_tree_matches_index
+                    .unwrap_or_else(|| check_working_tree(&snapshot, &self.root));
+
             // Write OID snapshot via GitCache (worktree-specific git-dir).
             let oid_snapshot_start = Instant::now();
-            if self.store_oid_snapshot {
+            if self.store_oid_snapshot && tree_clean {
                 let oid_pairs_for_git: Vec<(String, [u8; 20])> = snapshot
                     .git_index
                     .as_ref()
@@ -663,7 +690,7 @@ impl CachedGraphBuilder {
 
             let manifest_write_start = Instant::now();
 
-            if self.write_manifest && gc_ref.is_tree_clean() {
+            if self.write_manifest && tree_clean {
                 // Build resolution cache entries for the manifest.
                 let manifest_res_entries = build_resolution_cache_entries(
                     &build_timing.pipeline.resolution_entries,
@@ -677,11 +704,7 @@ impl CachedGraphBuilder {
                         .diagnostics()
                         .iter()
                         .any(|diagnostic| diagnostic.code == ErrorCode::IoError);
-                    let skip = has_environment_error
-                        || cache_validator
-                            .as_ref()
-                            .is_some_and(|v| v.has_oid_changes());
-                    if skip {
+                    if has_environment_error {
                         None
                     } else {
                         let mut gcd = graph_to_cached(&result.graph, &result.interner);
@@ -721,6 +744,7 @@ impl CachedGraphBuilder {
                             extension_index: Some(manifest_ext_index),
                             topology_bytes: manifest_topology_bytes,
                             interner_strings: Some(manifest_interner_strings),
+                            resolution_stamp: Some(build_timing.resolution_stamp),
                         },
                     )
                     .ok();
@@ -820,11 +844,13 @@ fn run_pipeline(
     registry: Option<FactCollectorRegistry>,
     config: SollConfig,
     reducer_cache: &mut ReducerCache,
-    pre_resolved: Option<Vec<ResolutionCacheEntry>>,
+    pre_resolved: Option<StampedResolutions>,
     manifest_interner: Option<soll_core::interner::Interner>,
-    plugin_reducers: Option<PluginReducers>,
+    pipeline: Pipeline,
 ) -> (GraphBuildResult, BuildTiming) {
-    let mut builder = FactsPipelineBuilder::new().with_config(config);
+    let mut builder = FactsPipelineBuilder::new()
+        .with_config(config)
+        .with_pipeline(pipeline);
     if let Some(registry) = registry {
         builder = builder.with_registry(registry);
     }
@@ -832,11 +858,8 @@ fn run_pipeline(
     if let Some(interner) = manifest_interner {
         builder = builder.with_base_interner(interner);
     }
-    if let Some(entries) = pre_resolved {
-        builder = builder.with_pre_resolved(entries);
-    }
-    if let Some(reducers) = plugin_reducers {
-        builder = builder.with_plugin_reducers(reducers);
+    if let Some(resolutions) = pre_resolved {
+        builder = builder.with_pre_resolved(resolutions);
     }
     builder.build(input, reducer_cache)
 }
@@ -855,8 +878,21 @@ fn build_cache_validator(
 ) -> Option<CacheValidator> {
     let git_index = snapshot.git_index.as_ref()?;
     let gc = git_cache?;
-    let stored_oids = gc.load_oid_snapshot()?;
-    Some(CacheValidator::new(git_index, &stored_oids))
+    let (stored_oids, snapshot_head) = gc.load_oid_snapshot_with_head()?;
+    let mut validator = CacheValidator::new(git_index, &stored_oids);
+    let head = gc.odb().resolve_ref("HEAD")?;
+    if head != snapshot_head {
+        let moved = gc.odb().diff_tree_paths(&snapshot_head, &head)?;
+        validator.mark_changed(moved.iter().map(String::as_str));
+    }
+    Some(validator)
+}
+
+fn check_working_tree(snapshot: &SourceSnapshot, root: &Path) -> bool {
+    snapshot
+        .git_index
+        .as_ref()
+        .is_none_or(|index| working_tree_matches_index(index, root))
 }
 
 /// Resolves workspace topology from the manifest or full discovery.
@@ -924,6 +960,9 @@ fn resolve_extension_index(
 
 /// Resolves the resolution cache from the manifest.
 ///
+/// The entries are additionally discarded in the pipeline unless the manifest's
+/// resolution stamp equals the stamp of the current resolution inputs.
+///
 /// Priority:
 /// 1. Manifest exact hit -> use all resolution entries without invalidation
 /// 2. Manifest ancestor hit -> apply per-scope invalidation using changed_since.
@@ -933,6 +972,17 @@ fn resolve_extension_index(
 ///
 /// Returns `None` on cold start (no manifest or key mismatch).
 fn resolve_resolution_cache(
+    manifest: Option<&ResolvedManifest>,
+    file_set: &FxHashSet<String>,
+) -> Option<StampedResolutions> {
+    let entries = surviving_resolution_entries(manifest, file_set)?;
+    Some(StampedResolutions {
+        stamp: manifest.and_then(|m| m.resolution_stamp),
+        entries,
+    })
+}
+
+fn surviving_resolution_entries(
     manifest: Option<&ResolvedManifest>,
     file_set: &FxHashSet<String>,
 ) -> Option<Vec<ResolutionCacheEntry>> {
@@ -1023,7 +1073,7 @@ fn file_candidate_directory(from_dir: &str, specifier: &str) -> String {
 }
 
 fn cached_graph_result(
-    manifest: Option<&ResolvedManifest>,
+    manifest: Option<&mut ResolvedManifest>,
     invalidation_key: [u8; 8],
 ) -> Option<GraphBuildResult> {
     let manifest = manifest.filter(|manifest| manifest.changed_since.is_none())?;
@@ -1039,7 +1089,7 @@ fn cached_graph_result(
         diagnostics,
         interner,
         parse_timing: ParseTimingProfile::default(),
-        content_hashes: Vec::new(),
+        content_hashes: std::mem::take(&mut manifest.entries),
     })
 }
 
@@ -1047,13 +1097,16 @@ fn cached_graph_result(
 ///
 /// The key is an xxHash3-64 digest of the HEAD revision (or a zero byte as
 /// fallback), the order-independent file set hash, the config hash, the
-/// facts extraction version, and optionally the soll source hash. Using `order_independent_hash` avoids
+/// facts extraction version, the hash of each plugin snapshot that an enabled
+/// reducer reads, and optionally the soll source hash. Using `order_independent_hash` avoids
 /// the O(n log n) sort and Vec allocation of the previous approach.
 fn graph_invalidation_key(
     file_set: &FxHashSet<String>,
     config: &SollConfig,
+    pipeline: &Pipeline,
     head_rev: Option<&str>,
     source_hash: Option<&str>,
+    root: &Path,
 ) -> [u8; 8] {
     let mut input = Vec::new();
     if let Some(rev) = head_rev {
@@ -1069,6 +1122,17 @@ fn graph_invalidation_key(
     if config.cache.source_versioned {
         if let Some(hash) = source_hash {
             input.extend_from_slice(hash.as_bytes());
+        }
+    }
+    for name in pipeline.input_snapshots() {
+        input.extend_from_slice(name.as_bytes());
+        match read_snapshot_bytes(root, name) {
+            Ok(Some(bytes)) => {
+                input.push(1);
+                input.extend_from_slice(&xxh3_64(&bytes).to_le_bytes());
+            }
+            Ok(None) => input.push(0),
+            Err(_) => input.push(2),
         }
     }
     xxh3_64(&input).to_le_bytes()

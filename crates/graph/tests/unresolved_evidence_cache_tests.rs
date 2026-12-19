@@ -241,6 +241,7 @@ fn write_manifest_of_an_earlier_build(cache: &GitCache, config: &SollConfig) {
                 extension_index: None,
                 topology_bytes: None,
                 interner_strings: None,
+                resolution_stamp: None,
             },
         )
         .expect("the manifest is written");

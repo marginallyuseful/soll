@@ -5,9 +5,10 @@
 
 use std::path::Path;
 
+use soll_core::config::SollConfig;
 use soll_core::{MemoryFs, WorkspaceTopology};
 use soll_graph::affected::AffectedSet;
-use soll_graph::compose::PluginReducers;
+use soll_graph::compose::{compose_pipeline, PluginReducers};
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
 use soll_graph::reducer::builtins::kotlin::KotlinReducer;
 use soll_graph::reducer::cache::ReducerCache;
@@ -66,7 +67,10 @@ fn build_kotlin_project() -> soll_graph::facts_pipeline::GraphBuildResult {
         source_hash: None,
     };
     let (result, _timing) = FactsPipelineBuilder::new()
-        .with_plugin_reducers(kotlin_plugin_reducers())
+        .with_pipeline(compose_pipeline(
+            &SollConfig::default(),
+            kotlin_plugin_reducers(),
+        ))
         .build(&input, &mut ReducerCache::new());
 
     result
@@ -214,7 +218,10 @@ mod kotlin_integration {
             source_hash: None,
         };
         let (result, _timing) = FactsPipelineBuilder::new()
-            .with_plugin_reducers(kotlin_plugin_reducers())
+            .with_pipeline(compose_pipeline(
+                &SollConfig::default(),
+                kotlin_plugin_reducers(),
+            ))
             .build(&input, &mut ReducerCache::new());
 
         assert_eq!(

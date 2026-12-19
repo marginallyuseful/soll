@@ -240,3 +240,124 @@ barrels = false
         let _cfg = SollConfig::load_or_default(root, &fs);
     }
 }
+
+mod content_hash_stability {
+    use soll_core::config::SollConfig;
+    use std::collections::HashSet;
+
+    const PLUGINS_FORWARD: &str = r#"
+[plugins]
+bun = true
+dynamic-imports = true
+gha = true
+jest = false
+kotlin = true
+php = true
+rust = true
+
+[plugins.vitest]
+alias-resolution = false
+config-resolution = true
+in-source-testing = true
+mock-detection = true
+
+[plugins.generated]
+files = ["dist/*.js", "build/*.js"]
+sources = ["src/a.ts", "src/b.ts"]
+"#;
+
+    const PLUGINS_REVERSED: &str = r#"
+[plugins]
+rust = true
+php = true
+kotlin = true
+jest = false
+gha = true
+dynamic-imports = true
+bun = true
+
+[plugins.generated]
+sources = ["src/a.ts", "src/b.ts"]
+files = ["dist/*.js", "build/*.js"]
+
+[plugins.vitest]
+mock-detection = true
+in-source-testing = true
+config-resolution = true
+alias-resolution = false
+"#;
+
+    fn parse(toml_str: &str) -> SollConfig {
+        SollConfig::from_toml(toml_str).expect("valid TOML should parse")
+    }
+
+    #[test]
+    fn content_hash_is_equal_across_repeated_parses() {
+        let hashes: HashSet<u64> = (0..20)
+            .map(|_| parse(PLUGINS_FORWARD).content_hash())
+            .collect();
+        assert_eq!(
+            hashes.len(),
+            1,
+            "20 parses of one soll.toml produced {} different hashes: {hashes:?}",
+            hashes.len()
+        );
+    }
+
+    #[test]
+    fn content_hash_ignores_plugin_key_order() {
+        for round in 0..20 {
+            let forward = parse(PLUGINS_FORWARD).content_hash();
+            let reversed = parse(PLUGINS_REVERSED).content_hash();
+            assert_eq!(
+                forward, reversed,
+                "round {round}: hash depends on the key order of [plugins]"
+            );
+        }
+    }
+
+    #[test]
+    fn canonical_toml_lists_plugin_names_in_sorted_order() {
+        let canonical = toml::to_string(&parse(PLUGINS_FORWARD)).expect("serialize");
+        let plugin_section = canonical
+            .split("[plugins]")
+            .nth(1)
+            .expect("canonical TOML has a [plugins] section");
+        let names: Vec<&str> = plugin_section
+            .lines()
+            .take_while(|line| !line.starts_with('['))
+            .filter_map(|line| line.split_once(" = ").map(|(name, _)| name))
+            .collect();
+        let mut sorted = names.clone();
+        sorted.sort_unstable();
+        assert_eq!(names, sorted, "plugin names are not in sorted order");
+        assert!(
+            names.len() >= 7,
+            "expected the boolean plugin entries: {names:?}"
+        );
+    }
+
+    #[test]
+    fn canonical_toml_lists_feature_names_in_sorted_order() {
+        for round in 0..20 {
+            let canonical = toml::to_string(&parse(PLUGINS_FORWARD)).expect("serialize");
+            let features_section = canonical
+                .split("[plugins.vitest]")
+                .nth(1)
+                .expect("canonical TOML has a [plugins.vitest] section");
+            let names: Vec<&str> = features_section
+                .lines()
+                .skip(1)
+                .take_while(|line| !line.starts_with('[') && !line.is_empty())
+                .filter_map(|line| line.split_once(" = ").map(|(name, _)| name))
+                .collect();
+            let mut sorted = names.clone();
+            sorted.sort_unstable();
+            assert_eq!(
+                names, sorted,
+                "round {round}: feature names are not in sorted order"
+            );
+            assert_eq!(names.len(), 4, "expected four feature entries: {names:?}");
+        }
+    }
+}

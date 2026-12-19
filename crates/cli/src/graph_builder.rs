@@ -32,6 +32,7 @@ use soll_discovery::{DiscoveryOptions, ExplicitSources, GitSourceDiscovery, Sour
 use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_git_index::CacheValidator;
 use soll_graph::cached_builder::{BuildPhases, CachedGraphBuilder};
+use soll_graph::compose::compose_pipeline;
 use soll_graph::facts_pipeline::{
     BuildTiming, FactsPipelineBuilder, GraphBuildResult, ParseTimingProfile, PipelineInput,
 };
@@ -318,11 +319,11 @@ pub fn build_graph_for_diagnose(
 
     // Derive fact registry and plugin reducers from the plugin registry.
     let fact_registry = plugin_registry.build_fact_registry();
-    let plugin_reducers = plugin_registry.build_reducers();
+    let pipeline = compose_pipeline(&config, plugin_registry.build_reducers());
 
     let builder = FactsPipelineBuilder::new()
         .with_registry(fact_registry)
-        .with_plugin_reducers(plugin_reducers)
+        .with_pipeline(pipeline)
         .with_config(config);
 
     let (result, _timing, attribution) =

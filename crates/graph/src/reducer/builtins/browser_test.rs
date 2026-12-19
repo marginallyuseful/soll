@@ -36,7 +36,7 @@
 use soll_core::annotations::Annotations;
 use soll_core::path::RootRelativePath;
 use soll_core::FileId;
-use soll_store::plugin_store::read_snapshot;
+use soll_store::plugin_store::{read_snapshot, BROWSER_TEST_SNAPSHOT};
 
 use crate::reducer::builtins::bundler::{CHUNK_KIND_KEY, CHUNK_KIND_VALUE};
 use crate::reducer::traits::GraphReducer;
@@ -73,6 +73,10 @@ impl GraphReducer for BrowserTestReducer {
         "BrowserTest"
     }
 
+    fn input_snapshots(&self) -> &'static [&'static str] {
+        &[BROWSER_TEST_SNAPSHOT]
+    }
+
     /// Read the browser-test plugin snapshot and apply it to the graph.
     ///
     /// Steps:
@@ -86,7 +90,7 @@ impl GraphReducer for BrowserTestReducer {
     ///    (Resolved, not type-only) from test → chunk.
     fn reduce(&self, ctx: &mut ReducerContext<'_>) {
         // Step 1: Read snapshot. A missing file is a valid first-run state.
-        let snapshot = match read_snapshot(ctx.root, "browser-test") {
+        let snapshot = match read_snapshot(ctx.root, BROWSER_TEST_SNAPSHOT) {
             Ok(Some(s)) => s,
             Ok(None) => return,
             Err(_) => return,

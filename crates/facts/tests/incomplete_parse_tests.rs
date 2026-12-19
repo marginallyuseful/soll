@@ -1,13 +1,17 @@
-use std::path::{Path, PathBuf};
+use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Mutex;
+use std::time::UNIX_EPOCH;
 
-use soll_core::{DiagnosticBag, ErrorCode, FileId, Interner, MemoryFs};
+use soll_core::{DiagnosticBag, ErrorCode, FileId, Interner, MemoryFs, OsFs};
 use soll_facts::collection::{collect_facts, CollectFactsContext};
 use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_facts::extract::extract_file_fact;
 use soll_facts::types::ContentHash;
+use soll_git_index::{CacheValidator, GitIndex, IndexEntry, IndexStat};
 use soll_store::traits::BlobCache;
 use soll_store::types::{CachedFileFact, ResolvedManifest};
+use tempfile::TempDir;
 
 fn extract(path: &str, source: &str) -> (Vec<String>, Vec<String>) {
     let (imports, reports) = extract_with_locations(path, source);
@@ -208,26 +212,54 @@ struct Collection {
     tier_one_hits: u64,
 }
 
+fn project_with_file(path: &str, source: &str) -> TempDir {
+    let project = tempfile::tempdir().expect("a temporary directory");
+    let file = project.path().join(path);
+    std::fs::create_dir_all(file.parent().expect("a parent directory"))
+        .expect("the directory is created");
+    std::fs::write(file, source).expect("the file is written");
+    project
+}
+
+fn validator_of_unchanged_file(root: &Path, path: &str) -> CacheValidator {
+    let metadata = std::fs::symlink_metadata(root.join(path)).expect("the file has metadata");
+    let modified = metadata
+        .modified()
+        .expect("the file has a modification time")
+        .duration_since(UNIX_EPOCH)
+        .expect("the modification time is after the epoch");
+    let oid = [0x11; 20];
+    let index = GitIndex::from_entries(vec![IndexEntry {
+        path: path.into(),
+        oid,
+        stat: IndexStat {
+            mtime_sec: modified.as_secs() as u32,
+            mtime_nsec: modified.subsec_nanos(),
+            size: metadata.len() as u32,
+        },
+    }]);
+    CacheValidator::new(&index, &HashMap::from([(path.to_owned(), oid)]))
+}
+
 fn collect(
+    root: &Path,
     path: &str,
-    source: &str,
     blob_cache: &MemoryBlobCache,
     manifest: Option<&ResolvedManifest>,
 ) -> Collection {
-    let mut fs = MemoryFs::new();
-    fs.add_file(&format!("/project/{path}"), source);
     let registry = FactCollectorRegistry::new();
+    let validator = manifest.map(|_| validator_of_unchanged_file(root, path));
     let ctx = CollectFactsContext {
-        root: Path::new("/project"),
-        vfs: &fs,
+        root,
+        vfs: &OsFs,
         registry: &registry,
-        cache_validator: None,
+        cache_validator: validator.as_ref(),
         index_sizes: None,
         blob_cache: Some(blob_cache),
         resolved_manifest: manifest,
         source_hash: None,
     };
-    let files = vec![PathBuf::from(format!("/project/{path}"))];
+    let files = vec![root.join(path)];
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();
     let (_facts, _profile, timing) =
@@ -259,17 +291,24 @@ fn manifest_of(path: &str, source: &str) -> ResolvedManifest {
         extension_index: None,
         topology_bytes: None,
         interner_strings: None,
+        resolution_stamp: None,
     }
 }
 
 fn assert_warm_run_repeats_the_report(path: &str, source: &str) {
+    let project = project_with_file(path, source);
     let blob_cache = MemoryBlobCache::default();
 
-    let cold = collect(path, source, &blob_cache, None);
+    let cold = collect(project.path(), path, &blob_cache, None);
     assert_eq!(cold.reports.len(), 1, "{:?}", cold.reports);
     assert_eq!(cold.tier_one_hits, 0);
 
-    let warm = collect(path, source, &blob_cache, Some(&manifest_of(path, source)));
+    let warm = collect(
+        project.path(),
+        path,
+        &blob_cache,
+        Some(&manifest_of(path, source)),
+    );
     assert_eq!(warm.tier_one_hits, 1);
     assert_eq!(warm.reports, cold.reports);
 }
@@ -294,10 +333,16 @@ fn incomplete_parse_unreadable_source_is_reported_on_a_warm_run() {
 fn incomplete_parse_complete_source_has_no_report_on_a_warm_run() {
     let path = "src/complete.ts";
     let source = "import { a } from './a';\nimport { b } from './b';\n";
+    let project = project_with_file(path, source);
     let blob_cache = MemoryBlobCache::default();
-    collect(path, source, &blob_cache, None);
+    collect(project.path(), path, &blob_cache, None);
 
-    let warm = collect(path, source, &blob_cache, Some(&manifest_of(path, source)));
+    let warm = collect(
+        project.path(),
+        path,
+        &blob_cache,
+        Some(&manifest_of(path, source)),
+    );
 
     assert_eq!(warm.tier_one_hits, 1);
     assert_eq!(warm.reports, Vec::<String>::new());

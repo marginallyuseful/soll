@@ -75,6 +75,7 @@ fn write_and_resolve_manifest_exact_hit() {
                 extension_index: None,
                 topology_bytes: None,
                 interner_strings: None,
+                resolution_stamp: None,
             },
         )
         .unwrap();
@@ -110,6 +111,7 @@ fn resolve_manifest_ancestor_hit() {
                 extension_index: None,
                 topology_bytes: None,
                 interner_strings: None,
+                resolution_stamp: None,
             },
         )
         .unwrap();
@@ -132,10 +134,10 @@ fn resolve_manifest_ancestor_hit() {
     assert!(changed.contains(&"b.ts".to_string()));
 }
 
-fn write_manifest_of_schema_version_4_for_head(cache: &GitCache, fp: [u8; 8]) {
+fn write_manifest_of_schema_version_8_for_head(cache: &GitCache, fp: [u8; 8]) {
     let head = cache.odb().resolve_ref("HEAD").unwrap();
     let manifest = Manifest {
-        schema_version: 4,
+        schema_version: 8,
         collector_fingerprint: fp,
         config_hash: 0,
         entries: vec![("a.ts".to_string(), [0x01; 8])],
@@ -144,12 +146,13 @@ fn write_manifest_of_schema_version_4_for_head(cache: &GitCache, fp: [u8; 8]) {
         extension_index: None,
         topology_bytes: None,
         interner_strings: None,
+        resolution_stamp: None,
     };
     write_manifest(cache.manifests_dir(), &head, &manifest).unwrap();
 }
 
 #[test]
-fn resolve_manifest_rejects_an_exact_manifest_of_schema_version_4() {
+fn resolve_manifest_rejects_an_exact_manifest_of_schema_version_8() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
     run(root, &["git", "init"]);
@@ -159,7 +162,7 @@ fn resolve_manifest_rejects_an_exact_manifest_of_schema_version_4() {
 
     let fp = [0xAA; 8];
     let cache = GitCache::open(root).unwrap();
-    write_manifest_of_schema_version_4_for_head(&cache, fp);
+    write_manifest_of_schema_version_8_for_head(&cache, fp);
 
     assert!(cache
         .resolve_manifest(100, CACHE_SCHEMA_VERSION, &fp, 0)
@@ -167,7 +170,7 @@ fn resolve_manifest_rejects_an_exact_manifest_of_schema_version_4() {
 }
 
 #[test]
-fn resolve_manifest_rejects_an_ancestor_manifest_of_schema_version_4() {
+fn resolve_manifest_rejects_an_ancestor_manifest_of_schema_version_8() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
     run(root, &["git", "init"]);
@@ -177,7 +180,7 @@ fn resolve_manifest_rejects_an_ancestor_manifest_of_schema_version_4() {
 
     let fp = [0xAA; 8];
     let cache = GitCache::open(root).unwrap();
-    write_manifest_of_schema_version_4_for_head(&cache, fp);
+    write_manifest_of_schema_version_8_for_head(&cache, fp);
     drop(cache);
 
     std::fs::write(root.join("b.ts"), "export const b = 2;").unwrap();

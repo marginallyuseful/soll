@@ -315,7 +315,10 @@ pub fn collect_facts(
                         Some(Some(set)) => !set.contains(rp.as_str()),
                         None => false, // no manifest
                     };
-                    if tier1_eligible {
+                    let unchanged = ctx
+                        .cache_validator
+                        .is_some_and(|v| v.is_unchanged(path, ctx.root));
+                    if tier1_eligible && unchanged {
                         if let Some(content_hash) = entries.get(rp.as_str()) {
                             let read_start = Instant::now();
                             let cached = bc.get(content_hash);

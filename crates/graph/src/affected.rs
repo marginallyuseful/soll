@@ -4,10 +4,10 @@
 //! transitive closure of dependents. This determines which files, tests,
 //! and entry points need to be re-checked after a change.
 //!
-//! When a changed file is a barrel (or is reached through a barrel), the BFS
-//! performs symbol-level filtering: only importers that consumed a symbol that
-//! traces back to the changed file are enqueued. Star re-exports (empty symbol
-//! vec on an edge) collapse to unconditional propagation.
+//! A barrel (a file with re-exports) exposes the names that its re-export
+//! edges carry. The computation tracks which of those names changed and
+//! selects only importers that read one of them. Star re-exports and namespace
+//! imports carry no name and collapse to unconditional propagation.
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -15,52 +15,34 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use soll_core::{FileId, SymbolId};
 
 use crate::reducer::builtins::barrel_classifier::BARREL;
-use crate::types::ImportGraph;
+use crate::types::{FileEdge, ImportGraph};
 
-/// How a file was reached during the BFS.
+/// Which exports of an affected file changed.
 ///
-/// Tracking this per-file allows the BFS to make correct propagation
-/// decisions when that file is itself a barrel: files reached via a barrel
-/// star-export collapse propagate unconditionally regardless of forward edges,
-/// while files reached via named exports or non-barrel propagation are filtered
-/// by their forward-edge symbols.
+/// The value of a file only grows during the computation, so the worklist
+/// reaches a fixpoint.
 #[derive(Debug, Clone)]
-enum BFSConstraint {
-    /// File was reached from a non-barrel source (direct change or non-barrel import).
-    ///
-    /// When this barrel is later processed, its propagation is determined by the
-    /// symbols on its forward edges to other affected files.
-    FromNonBarrel,
-    /// File was reached via a barrel that had a wildcard/star re-export —
-    /// unconditional propagation applies regardless of forward-edge symbols.
-    BarrelUnconditional,
-    /// File was reached via a barrel with only named re-exports.
-    ///
-    /// Only these specific symbols are considered "changed" through this node.
-    BarrelNamed(HashSet<SymbolId>),
+enum Changed {
+    /// Every export changed, or the file is not tracked by name.
+    All,
+    /// Only these exported names of a barrel changed.
+    Names(HashSet<SymbolId>),
 }
 
-impl BFSConstraint {
-    fn width(&self) -> u8 {
-        match self {
-            BFSConstraint::BarrelNamed(_) => 0,
-            BFSConstraint::FromNonBarrel => 1,
-            BFSConstraint::BarrelUnconditional => 2,
-        }
-    }
-
-    fn widen(&mut self, offer: BFSConstraint) -> bool {
-        match (&mut *self, offer) {
-            (BFSConstraint::BarrelNamed(symbols), BFSConstraint::BarrelNamed(offered)) => {
-                let known = symbols.len();
-                symbols.extend(offered);
-                symbols.len() > known
-            }
-            (current, offer) if offer.width() > current.width() => {
-                *current = offer;
+impl Changed {
+    /// Merges `other` into `self` and returns `true` when `self` grew.
+    fn merge(&mut self, other: Changed) -> bool {
+        match (&mut *self, other) {
+            (Changed::All, _) => false,
+            (slot, Changed::All) => {
+                *slot = Changed::All;
                 true
             }
-            _ => false,
+            (Changed::Names(have), Changed::Names(add)) => {
+                let before = have.len();
+                have.extend(add);
+                have.len() > before
+            }
         }
     }
 }
@@ -74,7 +56,7 @@ impl BFSConstraint {
 pub struct AffectedSet {
     /// Flat set of all affected file ids (changed files + transitive dependents).
     ///
-    /// Derived from the BFS visited map's keys. Kept as a `HashSet` so that
+    /// Derived from the keys of the worklist's reached map. Kept as a `HashSet` so that
     /// `all_files()` can return a `&HashSet<FileId>` reference and callers can
     /// use `.contains()`, `.len()`, and `.is_empty()` without collecting.
     files: HashSet<FileId>,
@@ -125,144 +107,100 @@ impl AffectedSet {
 
     /// Computes the affected set from a set of changed file ids.
     ///
-    /// Propagates on the reverse (imported_by) index until no file widens its
-    /// [`BFSConstraint`]. When propagating through barrel nodes, performs
-    /// symbol-level filtering: only importers that consumed a symbol tracing
-    /// back to the changed file are reached. Star re-exports (empty symbol vec
-    /// on an edge) collapse to unconditional propagation. Non-barrel nodes
-    /// always propagate unconditionally.
+    /// Runs a worklist on the reverse (imported_by) index until no file's
+    /// [`Changed`] value grows. A changed file, a non-barrel and a barrel that
+    /// reached a wildcard edge change all of their exports. A barrel that only
+    /// reached named edges changes the names on those edges, and a file is
+    /// processed again each time its value grows. An importer joins the set
+    /// only when its edge reads a changed name or carries no name.
     ///
-    /// Each reached node has the widest [`BFSConstraint`] of all the ways it
-    /// is reached, so the result does not depend on the order of `changed`
-    /// or on the order of the graph edges:
-    /// - `BarrelNamed(syms)` — only these symbols flow through this node
-    /// - `FromNonBarrel` — compute forward-edge symbols when processing as barrel
-    /// - `BarrelUnconditional` — star-export collapse; always propagate unconditionally
+    /// Symbol-level filtering through barrels assumes that a re-exported module has no top-level side effects.
     pub fn compute(changed: &[FileId], graph: &ImportGraph) -> Self {
-        let mut propagation = Propagation {
-            graph,
-            seeds: changed.iter().copied().collect(),
-            reached: HashMap::new(),
-            queue: VecDeque::new(),
-            queued: HashSet::new(),
-        };
+        let mut reached: HashMap<FileId, Changed> = HashMap::new();
+        let mut queue: VecDeque<FileId> = VecDeque::new();
+        let mut queued: HashSet<FileId> = HashSet::new();
 
-        // Seed with all changed files — treated as non-barrel origin.
         for &file_id in changed {
-            propagation.reach(file_id, BFSConstraint::FromNonBarrel);
+            if reached.insert(file_id, Changed::All).is_none() {
+                queue.push_back(file_id);
+                queued.insert(file_id);
+            }
         }
 
-        while let Some(current) = propagation.queue.pop_front() {
-            propagation.queued.remove(&current);
-            propagation.propagate_from(current);
-        }
-
-        Self {
-            files: propagation.reached.into_keys().collect(),
-        }
-    }
-
-    /// Computes the set of symbols "flowing" from affected files through a barrel's
-    /// forward (re-export) edges.
-    ///
-    /// Scans all forward edges from `barrel` to files already in `visited`.
-    /// Returns `None` (unconditional/wildcard) if any such edge:
-    /// 1. Has empty symbols (star/wildcard re-export).
-    /// 2. Points to a target that was itself reached via `BarrelUnconditional`
-    ///    (we cannot know which of that barrel's symbols changed, so we conservatively
-    ///    treat the re-export as a wildcard).
-    ///
-    /// Returns `Some(syms)` — the union of symbols on matching forward edges — otherwise.
-    /// Returns `Some({})` (empty) if no forward edge points to an affected file.
-    fn barrel_forward_symbols(
-        barrel: FileId,
-        visited: &HashMap<FileId, BFSConstraint>,
-        graph: &ImportGraph,
-    ) -> Option<HashSet<SymbolId>> {
-        let mut result: HashSet<SymbolId> = HashSet::new();
-
-        for edge in graph.imports(barrel) {
-            let target_constraint = match visited.get(&edge.to) {
-                None => continue, // Target not in visited — not an affected file.
-                Some(c) => c,
+        while let Some(current) = queue.pop_front() {
+            queued.remove(&current);
+            let Some(current_changed) = reached.get(&current).cloned() else {
+                continue;
             };
-
-            let symbols: Vec<SymbolId> = edge
-                .symbol_flow
-                .as_ref()
-                .map(|f| f.names.clone())
-                .unwrap_or_default();
-
-            if symbols.is_empty() {
-                // Star re-export or file-level → unconditional.
-                return None;
-            }
-
-            if matches!(target_constraint, BFSConstraint::BarrelUnconditional) {
-                // Target was barrel-unconditionally reached — treat as wildcard.
-                return None;
-            }
-
-            result.extend(&symbols);
-        }
-
-        Some(result)
-    }
-
-    /// Narrows `forward_syms` by the barrel's own [`BFSConstraint`].
-    ///
-    /// - `FromNonBarrel`: use `forward_syms` as-is (no prior narrowing).
-    /// - `BarrelNamed(syms)`: intersect `syms` with `forward_syms`.
-    ///   If `forward_syms` is `None` (wildcard), returns `None`.
-    /// - `BarrelUnconditional`: handled before calling this function.
-    fn narrow_propagated(
-        constraint: &BFSConstraint,
-        forward_syms: Option<HashSet<SymbolId>>,
-    ) -> Option<HashSet<SymbolId>> {
-        match constraint {
-            BFSConstraint::FromNonBarrel | BFSConstraint::BarrelUnconditional => forward_syms,
-            BFSConstraint::BarrelNamed(own_syms) => {
-                forward_syms.map(|syms| own_syms.intersection(&syms).copied().collect())
-            }
-        }
-    }
-
-    /// Determines the [`BFSConstraint`] to assign to an importer when propagating
-    /// through a barrel, or `None` if the importer should not be enqueued.
-    ///
-    /// - `propagated = None` (wildcard): importer is enqueued as `BarrelUnconditional`.
-    /// - `propagated = Some(syms)`: intersect `syms` with `edge_symbols`.
-    ///   - Empty intersection → `None` (skip).
-    ///   - Non-empty intersection → `Some(BarrelNamed(intersection))`.
-    ///   - Empty `edge_symbols` (wildcard importer edge) → `Some(BarrelUnconditional)` if
-    ///     `syms` is non-empty.
-    fn importer_constraint(
-        propagated: &Option<HashSet<SymbolId>>,
-        edge_symbols: &[SymbolId],
-    ) -> Option<BFSConstraint> {
-        match propagated {
-            None => Some(BFSConstraint::BarrelUnconditional),
-            Some(syms) => {
-                if edge_symbols.is_empty() {
-                    // Importer has a wildcard edge — if anything propagates, enqueue unconditionally.
-                    if syms.is_empty() {
-                        None
-                    } else {
-                        Some(BFSConstraint::BarrelUnconditional)
+            let current_is_barrel = Self::is_barrel(graph, current);
+            for edge in graph.imported_by(current) {
+                let importer = edge.from;
+                let importer_is_barrel = Self::is_barrel(graph, importer);
+                let Some(contribution) = Self::contribution(
+                    &current_changed,
+                    current_is_barrel,
+                    edge,
+                    importer_is_barrel,
+                ) else {
+                    continue;
+                };
+                let grew = match reached.entry(importer) {
+                    Entry::Occupied(mut slot) => slot.get_mut().merge(contribution),
+                    Entry::Vacant(slot) => {
+                        slot.insert(contribution);
+                        true
                     }
-                } else {
-                    // Named import — intersect with propagated symbols.
-                    let intersection: HashSet<SymbolId> = edge_symbols
-                        .iter()
-                        .filter(|s| syms.contains(s))
-                        .copied()
-                        .collect();
-                    if intersection.is_empty() {
-                        None
-                    } else {
-                        Some(BFSConstraint::BarrelNamed(intersection))
-                    }
+                };
+                if grew && queued.insert(importer) {
+                    queue.push_back(importer);
                 }
+            }
+        }
+
+        let files: HashSet<FileId> = reached.into_keys().collect();
+
+        Self { files }
+    }
+
+    fn is_barrel(graph: &ImportGraph, file_id: FileId) -> bool {
+        graph
+            .node(file_id)
+            .is_some_and(|n| n.annotations.has(&BARREL))
+    }
+
+    /// Returns what a changed file passes to the importer on `edge`, or `None`
+    /// when the importer does not read a changed name.
+    ///
+    /// A barrel that changed every export passes that to all of its importers.
+    /// A changed name on an edge to a barrel importer becomes the names on that
+    /// edge, because a re-export lists the names it exposes. Any other
+    /// importer changes all of its exports.
+    fn contribution(
+        current: &Changed,
+        current_is_barrel: bool,
+        edge: &FileEdge,
+        importer_is_barrel: bool,
+    ) -> Option<Changed> {
+        let flow = edge.symbol_flow.as_ref();
+        let names: &[SymbolId] = flow.map_or(&[], |f| f.names.as_slice());
+        let reads_every_export = flow.is_none_or(|f| f.is_wildcard || f.names.is_empty());
+        let exposed = || {
+            if importer_is_barrel && !names.is_empty() {
+                Changed::Names(names.iter().copied().collect())
+            } else {
+                Changed::All
+            }
+        };
+        match current {
+            Changed::All if current_is_barrel => Some(Changed::All),
+            Changed::All => Some(exposed()),
+            Changed::Names(changed) => {
+                let reads_changed_name = if reads_every_export {
+                    !changed.is_empty()
+                } else {
+                    names.iter().any(|name| changed.contains(name))
+                };
+                reads_changed_name.then(exposed)
             }
         }
     }
@@ -353,101 +291,6 @@ impl AffectedSet {
             };
             let closure = Self::compute(&seeds, graph);
             self.union_extend(closure.all_files().iter().copied());
-        }
-    }
-}
-
-struct Propagation<'graph> {
-    graph: &'graph ImportGraph,
-    seeds: HashSet<FileId>,
-    reached: HashMap<FileId, BFSConstraint>,
-    queue: VecDeque<FileId>,
-    queued: HashSet<FileId>,
-}
-
-impl Propagation<'_> {
-    fn is_barrel(&self, file_id: FileId) -> bool {
-        self.graph
-            .node(file_id)
-            .is_some_and(|n| n.annotations.has(&BARREL))
-    }
-
-    fn enqueue(&mut self, file_id: FileId) {
-        if self.queued.insert(file_id) {
-            self.queue.push_back(file_id);
-        }
-    }
-
-    fn reach(&mut self, file_id: FileId, offer: BFSConstraint) {
-        let (first_visit, widened) = match self.reached.entry(file_id) {
-            Entry::Vacant(slot) => {
-                slot.insert(offer);
-                (true, true)
-            }
-            Entry::Occupied(mut slot) => (false, slot.get_mut().widen(offer)),
-        };
-        if !widened {
-            return;
-        }
-        if first_visit || self.is_barrel(file_id) {
-            self.enqueue(file_id);
-        }
-        let graph = self.graph;
-        for edge in graph.imported_by(file_id) {
-            if self.reached.contains_key(&edge.from) && self.is_barrel(edge.from) {
-                self.enqueue(edge.from);
-            }
-        }
-    }
-
-    fn propagate_from(&mut self, current: FileId) {
-        let graph = self.graph;
-        if !self.is_barrel(current) {
-            // Non-barrel: propagate unconditionally to all importers.
-            for edge in graph.imported_by(current) {
-                self.reach(edge.from, BFSConstraint::FromNonBarrel);
-            }
-            return;
-        }
-
-        // Barrel: perform symbol-level filtering.
-        let constraint = &self.reached[&current];
-
-        // Unconditional propagation when:
-        // - The barrel was reached via a star-export collapse (BarrelUnconditional).
-        // - The barrel is a seed file (directly changed) — its re-export structure
-        //   may have changed, so all importers must be re-checked.
-        if matches!(constraint, BFSConstraint::BarrelUnconditional) || self.seeds.contains(&current)
-        {
-            for edge in graph.imported_by(current) {
-                self.reach(edge.from, BFSConstraint::BarrelUnconditional);
-            }
-            return;
-        }
-
-        // FromNonBarrel or BarrelNamed: compute forward-edge symbols.
-        //
-        // Step 1: which symbols flow from affected files through this barrel?
-        // `None` = wildcard (star export to an affected file) → unconditional.
-        let forward_syms: Option<HashSet<SymbolId>> =
-            AffectedSet::barrel_forward_symbols(current, &self.reached, graph);
-
-        // Step 2: narrow by the barrel's own constraint.
-        let propagated: Option<HashSet<SymbolId>> =
-            AffectedSet::narrow_propagated(constraint, forward_syms);
-
-        // Step 3: reach each importer based on their edge symbols vs propagated.
-        for edge in graph.imported_by(current) {
-            let edge_symbols: Vec<SymbolId> = edge
-                .symbol_flow
-                .as_ref()
-                .map(|f| f.names.clone())
-                .unwrap_or_default();
-            if let Some(importer_constraint) =
-                AffectedSet::importer_constraint(&propagated, &edge_symbols)
-            {
-                self.reach(edge.from, importer_constraint);
-            }
         }
     }
 }

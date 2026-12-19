@@ -13,12 +13,13 @@ use rustc_hash::FxHashMap;
 
 use super::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 use super::types::{CacheScope, ReducerContext, SpecifierResolution};
+use crate::reducer::builtins::barrel_classifier::mixes_local_exports_and_reexports;
 use crate::reducer::builtins::resolve_utils::{bare_package_name, is_relative_specifier};
 use crate::types::{EdgeKind, FileEdge};
 use soll_core::error::{Diagnostic, ErrorCode};
 use soll_core::symbol_flow::SymbolFlow;
-use soll_core::{FileId, Vfs, WorkspaceTopology};
-use soll_parser::types::ExportKind;
+use soll_core::{FileId, SymbolId, Vfs, WorkspaceTopology};
+use soll_parser::types::{ExportKind, ImportRecord};
 use soll_resolver::import_trace::{ImportSite, UnresolvedImport, UnresolvedReason};
 
 fn unresolved_reason(specifier: &str, topology: &WorkspaceTopology) -> Option<UnresolvedReason> {
@@ -202,6 +203,20 @@ impl Pipeline {
         self.specifier_reducers.iter().map(|r| r.name())
     }
 
+    pub fn input_snapshots(&self) -> Vec<&'static str> {
+        let mut names: Vec<&'static str> = Vec::new();
+        for name in self
+            .graph_reducers
+            .iter()
+            .flat_map(|r| r.input_snapshots().iter().copied())
+        {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
+    }
+
     /// Execute all reducers in order: specifier → graph → enrichment.
     ///
     /// **Specifier phase**: for each file in the facts map, for each import
@@ -260,6 +275,7 @@ impl Pipeline {
         // Build the import work list from file-level imports in the facts map,
         // then append re-export work items.
         let work_build_start = Instant::now();
+        let default_symbol = SymbolId::new(ctx.interner.intern("default"));
 
         // Collect file-level imports from all facts.
         let import_work: Vec<_> = ctx
@@ -268,7 +284,8 @@ impl Pipeline {
             .flat_map(|(_fid, fact)| {
                 let from_file_id = fact.file_id;
                 let from_path = std::path::PathBuf::from(fact.path.as_str());
-                let importer_reexports = has_reexport(&fact.parsed.exports);
+                let local_exports_depend_on_imports =
+                    mixes_local_exports_and_reexports(&fact.parsed.exports);
                 fact.parsed
                     .imports
                     .iter()
@@ -278,7 +295,7 @@ impl Pipeline {
                             from_path.clone(),
                             imp.specifier,
                             imp.is_type_only,
-                            EdgeSymbols::of_import(imp, importer_reexports),
+                            import_flow(imp, default_symbol, local_exports_depend_on_imports),
                             imp.span,
                             imp.is_dynamic,
                         )
@@ -302,7 +319,15 @@ impl Pipeline {
                             from_path.clone(),
                             *source,
                             exp.is_type_only,
-                            EdgeSymbols::of_named_reexport(&exp.names),
+                            named_flow(
+                                exp.names
+                                    .iter()
+                                    .flat_map(|n| {
+                                        std::iter::once(n.exported)
+                                            .chain((n.local != n.exported).then_some(n.local))
+                                    })
+                                    .collect(),
+                            ),
                             exp.span,
                             false,
                         )),
@@ -311,7 +336,7 @@ impl Pipeline {
                             from_path.clone(),
                             *source,
                             exp.is_type_only,
-                            EdgeSymbols::unknown(),
+                            None,
                             exp.span,
                             false,
                         )),
@@ -320,7 +345,10 @@ impl Pipeline {
                             from_path.clone(),
                             *source,
                             exp.is_type_only,
-                            EdgeSymbols::of_namespace_reexport(*namespace),
+                            Some(SymbolFlow {
+                                names: vec![*namespace],
+                                is_wildcard: true,
+                            }),
                             exp.span,
                             false,
                         )),
@@ -335,7 +363,7 @@ impl Pipeline {
         let resolved_work: Vec<_> = import_work
             .into_iter()
             .map(
-                |(from_id, from_path, spec_id, is_type_only, symbols, span, is_dynamic)| {
+                |(from_id, from_path, spec_id, is_type_only, flow, span, is_dynamic)| {
                     let specifier_str = spec_id.resolve(ctx.interner).to_owned();
                     (
                         from_id,
@@ -343,7 +371,7 @@ impl Pipeline {
                         spec_id,
                         specifier_str,
                         is_type_only,
-                        symbols,
+                        flow,
                         span,
                         is_dynamic,
                     )
@@ -376,7 +404,7 @@ impl Pipeline {
             spec_id,
             specifier,
             is_type_only,
-            symbols,
+            symbol_flow,
             span,
             is_dynamic,
         ) in resolved_work
@@ -427,16 +455,6 @@ impl Pipeline {
                     }
                 }
             }
-
-            let target_reexports = symbols.renamed
-                && match &resolution {
-                    SpecifierResolution::Resolved { file_id, .. } => ctx
-                        .facts
-                        .get(*file_id)
-                        .is_some_and(|target| has_reexport(&target.parsed.exports)),
-                    _ => false,
-                };
-            let symbol_flow = symbols.flow(target_reexports);
 
             match resolution {
                 SpecifierResolution::Resolved { file_id, .. } => {
@@ -590,61 +608,36 @@ impl Pipeline {
     }
 }
 
-struct EdgeSymbols {
-    names: Vec<soll_core::SymbolId>,
-    renamed: bool,
-}
-
-impl EdgeSymbols {
-    fn unknown() -> Self {
-        Self {
-            names: Vec::new(),
-            renamed: false,
-        }
-    }
-
-    fn of_import(import: &soll_parser::types::ImportRecord, importer_reexports: bool) -> Self {
-        if importer_reexports || import.default.is_some() {
-            return Self::unknown();
-        }
-        Self {
-            names: import.names.iter().map(|name| name.imported).collect(),
-            renamed: false,
-        }
-    }
-
-    fn of_named_reexport(names: &[soll_parser::types::ExportedName]) -> Self {
-        Self {
-            names: names.iter().map(|name| name.exported).collect(),
-            renamed: names.iter().any(|name| name.local != name.exported),
-        }
-    }
-
-    fn of_namespace_reexport(namespace: soll_core::SymbolId) -> Self {
-        Self {
-            names: vec![namespace],
-            renamed: true,
-        }
-    }
-
-    fn flow(self, target_reexports: bool) -> Option<SymbolFlow> {
-        if self.names.is_empty() || (self.renamed && target_reexports) {
-            None
-        } else {
-            Some(SymbolFlow::named(self.names))
-        }
+/// Creates a named symbol flow, or `None` when no name is tracked.
+fn named_flow(names: Vec<SymbolId>) -> Option<SymbolFlow> {
+    if names.is_empty() {
+        None
+    } else {
+        Some(SymbolFlow::named(names))
     }
 }
 
-fn has_reexport(exports: &[soll_parser::types::ExportRecord]) -> bool {
-    exports.iter().any(|export| {
-        matches!(
-            export.kind,
-            ExportKind::ReExportNamed { .. }
-                | ExportKind::ReExportWildcard { .. }
-                | ExportKind::ReExportNamespace { .. }
-        )
-    })
+/// Symbol flow of an import edge, in the name space of the imported file.
+///
+/// A default import reads the `default` export. A namespace import reads every
+/// export, so it tracks no name. The local exports of a file that also
+/// re-exports depend on all of its imports, so its import edges track no name.
+fn import_flow(
+    import: &ImportRecord,
+    default_symbol: SymbolId,
+    local_exports_depend_on_imports: bool,
+) -> Option<SymbolFlow> {
+    if local_exports_depend_on_imports || import.namespace.is_some() {
+        return None;
+    }
+    named_flow(
+        import
+            .default
+            .map(|_| default_symbol)
+            .into_iter()
+            .chain(import.names.iter().map(|n| n.imported))
+            .collect(),
+    )
 }
 
 #[derive(Default)]

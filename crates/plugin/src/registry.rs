@@ -4,7 +4,7 @@
 //! It collects fact collectors and reducers from all enabled plugins and
 //! builds the fact collector registry and reducer pipeline.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use soll_core::plugin_config::PluginConfig;
 use soll_facts::custom::registry::FactCollectorRegistry;
@@ -30,7 +30,7 @@ pub struct PluginRegistry {
     /// All registered plugins in insertion order.
     plugins: Vec<Box<dyn Plugin>>,
     /// Per-plugin feature overrides from config.
-    overrides: HashMap<String, HashMap<String, bool>>,
+    overrides: HashMap<String, BTreeMap<String, bool>>,
     /// Plugins explicitly disabled by config.
     disabled: HashSet<String>,
 }
@@ -364,10 +364,10 @@ mod tests {
 
     #[test]
     fn enabled_features_applies_overrides() {
-        let mut overrides = std::collections::HashMap::new();
+        let mut overrides = std::collections::BTreeMap::new();
         overrides.insert("feat-a".to_string(), false);
         overrides.insert("feat-b".to_string(), true);
-        let mut plugin_map = std::collections::HashMap::new();
+        let mut plugin_map = std::collections::BTreeMap::new();
         plugin_map.insert("alpha".to_string(), PluginEntry::Features(overrides));
         let config = PluginConfig {
             plugins: plugin_map,
@@ -384,7 +384,7 @@ mod tests {
 
     #[test]
     fn disabled_plugin_excluded_from_names() {
-        let mut plugin_map = std::collections::HashMap::new();
+        let mut plugin_map = std::collections::BTreeMap::new();
         plugin_map.insert("alpha".to_string(), PluginEntry::Enabled(false));
         let config = PluginConfig {
             plugins: plugin_map,

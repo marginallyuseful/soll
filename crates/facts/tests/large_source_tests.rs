@@ -1,10 +1,12 @@
 //! Tests for JavaScript and TypeScript files above the legacy 100 KiB parse cutoff.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::UNIX_EPOCH;
 
 use soll_core::category::Language;
-use soll_core::{DiagnosticBag, ErrorCode, FileId, Interner, MemoryFs};
+use soll_core::{DiagnosticBag, ErrorCode, FileId, Interner, MemoryFs, OsFs};
 use soll_facts::collection::{collect_facts, CollectFactsContext, CollectFactsTiming};
 use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_facts::custom::traits::{
@@ -12,8 +14,10 @@ use soll_facts::custom::traits::{
 };
 use soll_facts::extract::extract_file_fact;
 use soll_facts::types::{ContentHash, FileFact};
+use soll_git_index::{CacheValidator, GitIndex, IndexEntry, IndexStat};
 use soll_store::traits::BlobCache;
 use soll_store::types::{CachedFileCategory, CachedFileFact, CachedLanguage, ResolvedManifest};
+use tempfile::TempDir;
 
 const LEGACY_PARSE_LIMIT: usize = 100 * 1024;
 const TYPESCRIPT_PARSE_LIMIT: usize = 2 * 1024 * 1024;
@@ -254,11 +258,39 @@ impl BlobCache for MockBlobCache {
 
 const BIG_TEST_PATH: &str = "test/big.test.ts";
 
-fn project_with_big_test(content: &str) -> MemoryFs {
-    let mut fs = MemoryFs::new();
-    fs.add_file("/project/src/source.ts", "export const value = 1;\n");
-    fs.add_file(&format!("/project/{BIG_TEST_PATH}"), content);
-    fs
+fn project_with_big_test(content: &str) -> TempDir {
+    let project = tempfile::tempdir().expect("a temporary directory");
+    for (path, text) in [
+        ("src/source.ts", "export const value = 1;\n"),
+        (BIG_TEST_PATH, content),
+    ] {
+        let file = project.path().join(path);
+        std::fs::create_dir_all(file.parent().expect("a parent directory"))
+            .expect("the directory is created");
+        std::fs::write(file, text).expect("the file is written");
+    }
+    project
+}
+
+fn validator_of_unchanged_big_test(root: &Path) -> CacheValidator {
+    let metadata =
+        std::fs::symlink_metadata(root.join(BIG_TEST_PATH)).expect("the file has metadata");
+    let modified = metadata
+        .modified()
+        .expect("the file has a modification time")
+        .duration_since(UNIX_EPOCH)
+        .expect("the modification time is after the epoch");
+    let oid = [0x11; 20];
+    let index = GitIndex::from_entries(vec![IndexEntry {
+        path: BIG_TEST_PATH.into(),
+        oid,
+        stat: IndexStat {
+            mtime_sec: modified.as_secs() as u32,
+            mtime_nsec: modified.subsec_nanos(),
+            size: metadata.len() as u32,
+        },
+    }]);
+    CacheValidator::new(&index, &HashMap::from([(BIG_TEST_PATH.to_owned(), oid)]))
 }
 
 fn exact_manifest(content: &str, fingerprint: [u8; 8]) -> ResolvedManifest {
@@ -276,6 +308,7 @@ fn exact_manifest(content: &str, fingerprint: [u8; 8]) -> ResolvedManifest {
         extension_index: None,
         topology_bytes: None,
         interner_strings: None,
+        resolution_stamp: None,
     }
 }
 
@@ -299,17 +332,18 @@ struct BigTestRun {
 }
 
 fn collect_big_test(
-    fs: &MemoryFs,
+    project: &TempDir,
     registry: &FactCollectorRegistry,
     blob_cache: Option<&dyn BlobCache>,
     manifest: Option<&ResolvedManifest>,
 ) -> BigTestRun {
-    let root = Path::new("/project");
+    let root = project.path();
+    let validator = manifest.map(|_| validator_of_unchanged_big_test(root));
     let ctx = CollectFactsContext {
         root,
-        vfs: fs,
+        vfs: &OsFs,
         registry,
-        cache_validator: None,
+        cache_validator: validator.as_ref(),
         index_sizes: None,
         blob_cache,
         resolved_manifest: manifest,
@@ -332,10 +366,10 @@ fn collect_big_test(
 fn large_source_collect_facts_keeps_imports_and_collector_imports_of_a_large_test_file() {
     let mut content = String::from("jest.requireActual('../src/actual');\n");
     content.push_str(&source_importing_helper(LEGACY_PARSE_LIMIT + 1024));
-    let fs = project_with_big_test(&content);
+    let project = project_with_big_test(&content);
     let registry = FactCollectorRegistry::new().with_defaults();
 
-    let specifiers = collect_big_test(&fs, &registry, None, None).specifiers;
+    let specifiers = collect_big_test(&project, &registry, None, None).specifiers;
 
     assert!(
         specifiers.contains(&SOURCE_SPECIFIER.to_owned()),
@@ -350,14 +384,14 @@ fn large_source_collect_facts_keeps_imports_and_collector_imports_of_a_large_tes
 #[test]
 fn large_source_stale_leaf_fact_from_an_older_binary_is_not_served_from_tier_two() {
     let content = source_importing_helper(LEGACY_PARSE_LIMIT + 1024);
-    let fs = project_with_big_test(&content);
+    let project = project_with_big_test(&content);
     let registry = FactCollectorRegistry::new();
     let blob_cache = MockBlobCache::new();
     blob_cache.insert(legacy_leaf_blob(&content, registry.fingerprint()));
 
     let BigTestRun {
         specifiers, timing, ..
-    } = collect_big_test(&fs, &registry, Some(&blob_cache), None);
+    } = collect_big_test(&project, &registry, Some(&blob_cache), None);
 
     assert_eq!(
         specifiers,
@@ -373,7 +407,7 @@ fn large_source_stale_leaf_fact_from_an_older_binary_is_not_served_from_tier_two
 #[test]
 fn large_source_stale_leaf_fact_from_an_older_binary_is_not_served_from_tier_one() {
     let content = source_importing_helper(LEGACY_PARSE_LIMIT + 1024);
-    let fs = project_with_big_test(&content);
+    let project = project_with_big_test(&content);
     let registry = FactCollectorRegistry::new();
     let blob_cache = MockBlobCache::new();
     blob_cache.insert(legacy_leaf_blob(&content, registry.fingerprint()));
@@ -381,7 +415,7 @@ fn large_source_stale_leaf_fact_from_an_older_binary_is_not_served_from_tier_one
 
     let BigTestRun {
         specifiers, timing, ..
-    } = collect_big_test(&fs, &registry, Some(&blob_cache), Some(&manifest));
+    } = collect_big_test(&project, &registry, Some(&blob_cache), Some(&manifest));
 
     assert_eq!(
         specifiers,
@@ -397,17 +431,17 @@ fn large_source_stale_leaf_fact_from_an_older_binary_is_not_served_from_tier_one
 #[test]
 fn large_source_second_run_serves_imports_of_a_large_file_from_tier_one() {
     let content = source_importing_helper(LEGACY_PARSE_LIMIT + 1024);
-    let fs = project_with_big_test(&content);
+    let project = project_with_big_test(&content);
     let registry = FactCollectorRegistry::new();
     let blob_cache = MockBlobCache::new();
 
-    let first = collect_big_test(&fs, &registry, Some(&blob_cache), None);
+    let first = collect_big_test(&project, &registry, Some(&blob_cache), None);
     assert_eq!(first.specifiers, vec![SOURCE_SPECIFIER.to_owned()]);
     assert_eq!(first.timing.cache_misses, 1);
     assert_eq!(blob_cache.len(), 1);
 
     let manifest = exact_manifest(&content, registry.fingerprint());
-    let second = collect_big_test(&fs, &registry, Some(&blob_cache), Some(&manifest));
+    let second = collect_big_test(&project, &registry, Some(&blob_cache), Some(&manifest));
 
     assert_eq!(second.specifiers, vec![SOURCE_SPECIFIER.to_owned()]);
     assert_eq!(
@@ -421,15 +455,15 @@ fn large_source_second_run_serves_imports_of_a_large_file_from_tier_one() {
 #[test]
 fn large_source_file_above_the_upper_bound_reports_oversized_on_a_warm_run() {
     let content = source_importing_helper(TYPESCRIPT_PARSE_LIMIT + 1);
-    let fs = project_with_big_test(&content);
+    let project = project_with_big_test(&content);
     let registry = FactCollectorRegistry::new();
     let blob_cache = MockBlobCache::new();
 
-    let cold = collect_big_test(&fs, &registry, Some(&blob_cache), None);
+    let cold = collect_big_test(&project, &registry, Some(&blob_cache), None);
     assert!(has_oversized_diagnostic(&cold.diagnostics));
 
     let manifest = exact_manifest(&content, registry.fingerprint());
-    let warm = collect_big_test(&fs, &registry, Some(&blob_cache), Some(&manifest));
+    let warm = collect_big_test(&project, &registry, Some(&blob_cache), Some(&manifest));
 
     assert_eq!(warm.timing.cache_tier1_hits, 1);
     assert!(
@@ -441,13 +475,13 @@ fn large_source_file_above_the_upper_bound_reports_oversized_on_a_warm_run() {
 #[test]
 fn large_source_file_below_the_upper_bound_reports_nothing_on_a_warm_run() {
     let content = source_importing_helper(LEGACY_PARSE_LIMIT + 1024);
-    let fs = project_with_big_test(&content);
+    let project = project_with_big_test(&content);
     let registry = FactCollectorRegistry::new();
     let blob_cache = MockBlobCache::new();
-    collect_big_test(&fs, &registry, Some(&blob_cache), None);
+    collect_big_test(&project, &registry, Some(&blob_cache), None);
 
     let manifest = exact_manifest(&content, registry.fingerprint());
-    let warm = collect_big_test(&fs, &registry, Some(&blob_cache), Some(&manifest));
+    let warm = collect_big_test(&project, &registry, Some(&blob_cache), Some(&manifest));
 
     assert_eq!(warm.timing.cache_tier1_hits, 1);
     assert!(!has_oversized_diagnostic(&warm.diagnostics));
@@ -456,16 +490,16 @@ fn large_source_file_below_the_upper_bound_reports_nothing_on_a_warm_run() {
 #[test]
 fn large_source_claimed_bundled_output_reports_nothing_on_a_warm_run() {
     let content = source_importing_helper(LEGACY_PARSE_LIMIT + 1024);
-    let fs = project_with_big_test(&content);
+    let project = project_with_big_test(&content);
     let registry = FactCollectorRegistry::new().add(BundledOutputCollector {
         filter: FileFilter::Glob(vec![BIG_TEST_PATH.to_owned()]),
     });
     let blob_cache = MockBlobCache::new();
-    let cold = collect_big_test(&fs, &registry, Some(&blob_cache), None);
+    let cold = collect_big_test(&project, &registry, Some(&blob_cache), None);
     assert!(cold.specifiers.is_empty());
 
     let manifest = exact_manifest(&content, registry.fingerprint());
-    let warm = collect_big_test(&fs, &registry, Some(&blob_cache), Some(&manifest));
+    let warm = collect_big_test(&project, &registry, Some(&blob_cache), Some(&manifest));
 
     assert_eq!(warm.timing.cache_tier1_hits, 1);
     assert!(!has_oversized_diagnostic(&warm.diagnostics));
@@ -474,14 +508,14 @@ fn large_source_claimed_bundled_output_reports_nothing_on_a_warm_run() {
 #[test]
 fn large_source_index_size_does_not_skip_the_parse() {
     let content = source_importing_helper(LEGACY_PARSE_LIMIT + 1024);
-    let fs = project_with_big_test(&content);
+    let project = project_with_big_test(&content);
     let registry = FactCollectorRegistry::new();
     let mut index_sizes = rustc_hash::FxHashMap::default();
     index_sizes.insert(BIG_TEST_PATH.to_owned(), (LEGACY_PARSE_LIMIT + 1024) as u32);
-    let root = Path::new("/project");
+    let root = project.path();
     let ctx = CollectFactsContext {
         root,
-        vfs: &fs,
+        vfs: &OsFs,
         registry: &registry,
         cache_validator: None,
         index_sizes: Some(&index_sizes),

@@ -18,7 +18,17 @@ use serde::{Deserialize, Serialize};
 ///   topology_bytes, and interner_strings for cache consolidation.
 /// - v3: Annotation values prefixed with 1-byte [`TypeTag`] discriminant.
 ///   Old caches without the tag byte are incompatible and discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 5;
+/// - v5: `CachedGraphEdge.raw_specifier` is always written, so that postcard can
+///   decode edges without a specifier. Graph bytes of v4 are discarded.
+/// - v6: Edge symbol names are the imported names (not local aliases), and
+///   aliased re-exports and namespace re-exports record their names differently.
+///   Cached graphs with the old names are discarded.
+/// - v7: Added resolution_stamp so resolutions are reused only while every
+///   resolution input is unchanged.
+/// - v8: the graph invalidation key covers the plugin snapshots that the
+///   enabled reducers read, and a graph hit returns the manifest content
+///   hashes. Graphs of v7 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 9;
 
 /// A single key-value annotation entry in the cached format.
 ///
@@ -455,7 +465,7 @@ pub struct CachedGraphEdge {
     /// `None` means the edge was not produced by an import statement
     /// (synthetic config or structural edge). `#[serde(default)]` keeps
     /// caches written by older binaries — which lack this field — readable.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub raw_specifier: Option<String>,
 }
 
@@ -530,6 +540,12 @@ pub struct Manifest {
     /// worktrees. Excluded from packs (`None`).
     #[serde(default)]
     pub interner_strings: Option<Vec<String>>,
+    /// Hash of every input the resolutions were computed from.
+    ///
+    /// Resolutions are reused only when the current stamp is equal. `None`
+    /// for manifests written without resolution data.
+    #[serde(default)]
+    pub resolution_stamp: Option<[u8; 8]>,
 }
 
 /// Result of resolving the best available manifest for the current HEAD.
@@ -576,6 +592,8 @@ pub struct ResolvedManifest {
     ///
     /// `None` when the manifest has no interner data (cold build, v1 manifest, pack).
     pub interner_strings: Option<Vec<String>>,
+    /// Stamp of the inputs the manifest's resolutions were computed from.
+    pub resolution_stamp: Option<[u8; 8]>,
 }
 
 /// Magic bytes identifying a cache pack file.

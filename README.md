@@ -7,7 +7,9 @@ Static import graph analyzer for TypeScript/TSX, Rust, Kotlin, and PHP projects.
 Soll builds a file-level import graph and computes the minimal affected set for any diff. Instead of running all tests when code changes, it determines exactly which tasks need to re-run.
 
 - **Precise scoping** — file-level and best-effort symbol-level import analysis
-- **No false negatives** — ambiguous cases conservatively expand to file-level
+- **No false negatives** — ambiguous cases conservatively expand to file-level.
+  Symbol-level filtering through barrel files assumes that a re-exported module has no top-level side effects.
+  ESM evaluates every re-exported module, so a top-level throw or side effect in a re-exported file can affect a test that soll skips.
 - **Fast** — Rust binary with content-hash caching for incremental updates
 - **Explainable** — shows why each file/test was included in the affected set
 - **Monorepo-ready** — workspace discovery, cross-package resolution, multiple tsconfigs
