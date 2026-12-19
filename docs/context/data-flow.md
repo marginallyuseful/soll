@@ -44,6 +44,18 @@ A cache read that does not hash the file (tier 1 by path, the graph cache) and e
 
 A path that fails any of these is read and hashed. A manifest or snapshot is written only when no tracked file fails them.
 
+## Cache key rule
+
+A cache answer must equal the answer of a fresh build. Each cache key covers every input that its builder reads:
+
+- the graph cache key covers HEAD, the file set, the config hash, the soll source hash and the bytes of each plugin snapshot that a graph reducer of the composed pipeline lists in `GraphReducer::input_snapshots`;
+- a graph reducer that reads a plugin snapshot lists its name in `input_snapshots`, and `Pipeline::input_snapshots` collects the names for the key;
+- a reducer that reads a new file adds that file to the key of every cache that stores its output;
+- a graph cache hit returns the same `content_hashes` as the build that wrote it;
+- a persisted encoding writes every field in every case, because postcard decodes by position.
+
+`crates/cli/tests/cache_equals_fresh_tests.rs` checks the class: random edit sequences, and after each step the warm `soll affected` result equals the result of a copy of the repository without the cache directories.
+
 ## Output contract (CLI)
 
 ```json

@@ -26,6 +26,12 @@ use crate::types::CachedAnnotation;
 /// way. Readers should reject (or ignore) data whose version does not match.
 pub const PLUGIN_STORE_SCHEMA_VERSION: u32 = 1;
 
+/// Name of the plugin snapshot that `BundlerReducer` reads.
+pub const BUNDLER_SNAPSHOT: &str = "bundler";
+
+/// Name of the plugin snapshot that `BrowserTestReducer` reads.
+pub const BROWSER_TEST_SNAPSHOT: &str = "browser-test";
+
 /// A single plugin-contributed node in the import graph.
 ///
 /// Nodes carry a workspace-relative path (used as the graph node identity) plus
@@ -149,6 +155,18 @@ pub fn write_snapshot(root: &Path, plugin_name: &str, snapshot: &PluginSnapshot)
 /// change). Returns `Ok(Some(snapshot))` on a successful, version-matched read.
 /// Returns `Err` on corrupt data or any IO error other than file-not-found.
 pub fn read_snapshot(root: &Path, plugin_name: &str) -> io::Result<Option<PluginSnapshot>> {
+    match read_snapshot_bytes(root, plugin_name)? {
+        Some(bytes) => deserialize_snapshot(&bytes),
+        None => Ok(None),
+    }
+}
+
+/// Read the raw bytes of a plugin snapshot file.
+///
+/// Returns `Ok(None)` when no snapshot file exists for the given plugin.
+/// Callers that derive a cache key from the snapshot hash these bytes, so the
+/// key covers exactly what [`read_snapshot`] decodes.
+pub fn read_snapshot_bytes(root: &Path, plugin_name: &str) -> io::Result<Option<Vec<u8>>> {
     let path = snapshot_path(root, plugin_name);
 
     let mut file = match std::fs::File::open(&path) {
@@ -159,6 +177,5 @@ pub fn read_snapshot(root: &Path, plugin_name: &str) -> io::Result<Option<Plugin
 
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
-
-    deserialize_snapshot(&bytes)
+    Ok(Some(bytes))
 }

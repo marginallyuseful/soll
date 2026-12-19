@@ -35,7 +35,7 @@ use soll_facts::collection::effective_fingerprint;
 use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_git_index::{working_tree_matches_index, CacheValidator};
 
-use crate::compose::PluginReducers;
+use crate::compose::{compose_pipeline, PluginReducers};
 use crate::facts_pipeline::{
     BuildTiming, FactsPipelineBuilder, GraphBuildResult, ParseTimingProfile, PipelineInput,
     StampedResolutions,
@@ -43,12 +43,14 @@ use crate::facts_pipeline::{
 use crate::file_set_hash::order_independent_hash;
 use crate::graph_cache::{graph_from_cached, graph_to_cached};
 use crate::reducer::cache::ReducerCache;
+use crate::reducer::pipeline::Pipeline;
 use crate::reducer::types::{CacheScope, SpecifierResolution};
 
 use soll_resolver::composite_discovery::discover_topology_with_files;
 use soll_resolver::extension_probing::build_extension_index;
 use soll_store::gc;
 use soll_store::git_cache::{GitCache, ManifestWriteData};
+use soll_store::plugin_store::read_snapshot_bytes;
 use soll_store::traits::BlobCache;
 use soll_store::types::{
     CachedCacheScope, CachedResolution, ResolutionCacheEntry, ResolvedManifest,
@@ -394,8 +396,8 @@ impl CachedGraphBuilder {
 
     /// Sets the plugin-contributed reducers to include in the pipeline.
     ///
-    /// When provided, these reducers are passed through to
-    /// [`FactsPipelineBuilder::with_plugin_reducers`] during the build phase.
+    /// When provided, these reducers are composed once into the pipeline that
+    /// the build passes to [`FactsPipelineBuilder::with_pipeline`].
     /// When not set, the pipeline runs with only core reducers.
     pub fn with_plugin_reducers(mut self, reducers: PluginReducers) -> Self {
         self.plugin_reducers = Some(reducers);
@@ -419,7 +421,7 @@ impl CachedGraphBuilder {
     /// Returns `Err(String)` when discovery fails (e.g., not inside a git repo
     /// and no `files_override` was provided).
     pub fn build(
-        self,
+        mut self,
         vfs: &dyn Vfs,
         reducer_cache: &mut ReducerCache,
     ) -> Result<CachedBuildResult, String> {
@@ -460,7 +462,7 @@ impl CachedGraphBuilder {
             None
         };
         let collector_fp = effective_fingerprint(&registry_fp, versioned_source_hash);
-        let resolved_manifest = self.git_cache.as_ref().and_then(|gc| {
+        let mut resolved_manifest = self.git_cache.as_ref().and_then(|gc| {
             gc.resolve_manifest(100, CACHE_SCHEMA_VERSION, &collector_fp, config_hash)
         });
         phases.manifest_load_us = since_us(manifest_start);
@@ -500,11 +502,19 @@ impl CachedGraphBuilder {
 
         // Graph cache check: on exact manifest hit with no OID changes, try to
         // load the graph from the manifest.
+        let pipeline = compose_pipeline(
+            &self.config,
+            self.plugin_reducers
+                .take()
+                .unwrap_or_else(PluginReducers::empty),
+        );
         let graph_inv_key = graph_invalidation_key(
             &file_set,
             &self.config,
+            &pipeline,
             head_rev.as_deref(),
             self.source_hash.as_deref(),
+            &self.root,
         );
         let has_oid_changes = cache_validator.as_ref().is_none_or(|v| v.has_oid_changes());
         phases.graph_cache_us = since_us(graph_cache_start);
@@ -519,7 +529,7 @@ impl CachedGraphBuilder {
         }
 
         if working_tree_matches_index == Some(true) {
-            if let Some(ref m) = resolved_manifest {
+            if let Some(m) = resolved_manifest.as_mut() {
                 if m.changed_since.is_none() {
                     if let Some(ref graph_bytes) = m.graph_bytes {
                         if let Ok(graph_cache) =
@@ -527,6 +537,7 @@ impl CachedGraphBuilder {
                         {
                             if graph_cache.invalidation_key == graph_inv_key {
                                 let (graph, interner) = graph_from_cached(&graph_cache);
+                                let content_hashes = std::mem::take(&mut m.entries);
                                 phases.graph_cache_us = since_us(graph_cache_start);
                                 let result = GraphBuildResult {
                                     graph,
@@ -534,7 +545,7 @@ impl CachedGraphBuilder {
                                     diagnostics: DiagnosticBag::new(),
                                     interner,
                                     parse_timing: ParseTimingProfile::default(),
-                                    content_hashes: Vec::new(),
+                                    content_hashes,
                                 };
                                 let total_ms = total_start.elapsed().as_millis() as u64;
                                 let total_us = since_us(total_start);
@@ -639,7 +650,7 @@ impl CachedGraphBuilder {
             reducer_cache,
             pre_resolved,
             manifest_interner,
-            self.plugin_reducers,
+            pipeline,
         );
         let pipeline_ms = pipeline_start.elapsed().as_millis() as u64;
         let pipeline_total_us = since_us(pipeline_start);
@@ -840,9 +851,11 @@ fn run_pipeline(
     reducer_cache: &mut ReducerCache,
     pre_resolved: Option<StampedResolutions>,
     manifest_interner: Option<soll_core::interner::Interner>,
-    plugin_reducers: Option<PluginReducers>,
+    pipeline: Pipeline,
 ) -> (GraphBuildResult, BuildTiming) {
-    let mut builder = FactsPipelineBuilder::new().with_config(config);
+    let mut builder = FactsPipelineBuilder::new()
+        .with_config(config)
+        .with_pipeline(pipeline);
     if let Some(registry) = registry {
         builder = builder.with_registry(registry);
     }
@@ -852,9 +865,6 @@ fn run_pipeline(
     }
     if let Some(resolutions) = pre_resolved {
         builder = builder.with_pre_resolved(resolutions);
-    }
-    if let Some(reducers) = plugin_reducers {
-        builder = builder.with_plugin_reducers(reducers);
     }
     builder.build(input, reducer_cache)
 }
@@ -1016,14 +1026,17 @@ fn surviving_resolution_entries(
 /// Computes the invalidation key for the graph cache.
 ///
 /// The key is an xxHash3-64 digest of the HEAD revision (or a zero byte as
-/// fallback), the order-independent file set hash, the config hash, and
-/// optionally the soll source hash. Using `order_independent_hash` avoids
+/// fallback), the order-independent file set hash, the config hash, the hash
+/// of each plugin snapshot that an enabled reducer reads, and optionally the
+/// soll source hash. Using `order_independent_hash` avoids
 /// the O(n log n) sort and Vec allocation of the previous approach.
 fn graph_invalidation_key(
     file_set: &FxHashSet<String>,
     config: &SollConfig,
+    pipeline: &Pipeline,
     head_rev: Option<&str>,
     source_hash: Option<&str>,
+    root: &Path,
 ) -> [u8; 8] {
     let mut input = Vec::new();
     if let Some(rev) = head_rev {
@@ -1038,6 +1051,17 @@ fn graph_invalidation_key(
     if config.cache.source_versioned {
         if let Some(hash) = source_hash {
             input.extend_from_slice(hash.as_bytes());
+        }
+    }
+    for name in pipeline.input_snapshots() {
+        input.extend_from_slice(name.as_bytes());
+        match read_snapshot_bytes(root, name) {
+            Ok(Some(bytes)) => {
+                input.push(1);
+                input.extend_from_slice(&xxh3_64(&bytes).to_le_bytes());
+            }
+            Ok(None) => input.push(0),
+            Err(_) => input.push(2),
         }
     }
     xxh3_64(&input).to_le_bytes()

@@ -186,6 +186,20 @@ impl Pipeline {
         self.specifier_reducers.iter().map(|r| r.name())
     }
 
+    pub fn input_snapshots(&self) -> Vec<&'static str> {
+        let mut names: Vec<&'static str> = Vec::new();
+        for name in self
+            .graph_reducers
+            .iter()
+            .flat_map(|r| r.input_snapshots().iter().copied())
+        {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
+    }
+
     /// Execute all reducers in order: specifier → graph → enrichment.
     ///
     /// **Specifier phase**: for each file in the facts map, for each import
