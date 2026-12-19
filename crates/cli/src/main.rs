@@ -757,13 +757,24 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
 
 fn cli_error_of_diagnostic(diagnostic: &Diagnostic) -> CliError {
     CliError {
-        code: "DIAGNOSTIC".to_string(),
+        code: screaming_snake_case(&format!("{:?}", diagnostic.code)),
         message: diagnostic.message.clone(),
         file: diagnostic.file.clone(),
         line: diagnostic.location.map(|l| l.line),
         column: diagnostic.location.map(|l| l.column),
-        help: None,
+        help: diagnostic.help.clone(),
     }
+}
+
+fn screaming_snake_case(camel_case: &str) -> String {
+    let mut words = String::new();
+    for (index, character) in camel_case.chars().enumerate() {
+        if character.is_uppercase() && index > 0 {
+            words.push('_');
+        }
+        words.push(character.to_ascii_uppercase());
+    }
+    words
 }
 
 /// Runs the `check` sub-command.

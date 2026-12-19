@@ -591,7 +591,7 @@ fn projection_lists_a_test_outside_the_rootdir_with_a_path_relative_to_it() {
             ]
         ),
         json!({
-            "runAll": false,
+            "runAll": true,
             "projects": [
                 {
                     "rootdir": ".",
@@ -606,10 +606,10 @@ fn projection_lists_a_test_outside_the_rootdir_with_a_path_relative_to_it() {
                     "rootdir": "services/api",
                     "config": "services/api/pytest.ini",
                     "cwd": "services/api",
-                    "runAll": false,
+                    "runAll": true,
                     "testFiles": ["tests/test_api.py","../lib/tests/test_lib.py"],
                     "args": ["-c","pytest.ini","--rootdir","."],
-                    "reasons": [],
+                    "reasons": [{"kind": "testFilesOutsideRootdir", "path": "services/lib/tests/test_lib.py"}],
                 },
             ],
         })

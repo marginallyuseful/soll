@@ -37,35 +37,19 @@ pub const PYTEST_CONFIG_PARSED: AnnotationKey<bool> =
 
 /// Annotation key on each conftest.py that a full pytest run loads for its session.
 /// The value has the rootdir of each project entry whose run loads it.
-/// The projection names it in `args`, because a run of only the selected files skips it.
+/// The projection reads it to find the entries that load an after-deselect hook.
 pub const PYTEST_SESSION_CONFTEST: AnnotationKey<Vec<String>> =
     AnnotationKey::new("python.pytest_session_conftest", TypeTag::VecString);
 
-/// Annotation key on each test file and session conftest.py that assigns `pytest_plugins`.
-/// A plugin acts only on the tests that pytest collects after it imports the declaring module.
-/// The projection runs a declaring test file with each selection of its entry.
-pub const PYTEST_DECLARES_PLUGINS: AnnotationKey<bool> =
-    AnnotationKey::new("python.pytest_declares_plugins", TypeTag::Bool);
-
-/// Annotation key on the config file that governs a pytest project.
-/// The value has the initial paths of its full run in pytest's order: addopts paths, else testpaths.
-/// The projection orders the test files like the collection of the full run.
-pub const PYTEST_COLLECTION_ROOTS: AnnotationKey<Vec<String>> =
-    AnnotationKey::new("python.pytest_collection_roots", TypeTag::VecString);
-
-/// Annotation key on each session conftest.py that a full run loads only during collection.
-/// The value has the rootdir of each such run. A path argument loads it earlier, at startup.
-pub const PYTEST_NESTED_CONFTEST: AnnotationKey<Vec<String>> =
-    AnnotationKey::new("python.pytest_nested_conftest", TypeTag::VecString);
-
-/// Annotation key on each session conftest.py with the startup hooks that it defines.
-/// pytest calls `pytest_addoption` and `pytest_configure` when it loads the conftest.
-pub const PYTEST_STARTUP_HOOKS: AnnotationKey<Vec<String>> =
-    AnnotationKey::new("python.pytest_startup_hooks", TypeTag::VecString);
+/// Annotation key on each Python file that defines a hook that sees the item list after deselection.
+/// A CI run with `--deselect` gives such a hook another item list than the full run.
+/// The projection runs all tests of each entry whose run can load the file.
+pub const PYTEST_AFTER_DESELECT_HOOK: AnnotationKey<bool> =
+    AnnotationKey::new("python.pytest_after_deselect_hook", TypeTag::Bool);
 
 /// Annotation key on a `setup.py` that declares `pytest11` entry points.
-/// soll does not read them, so each run of its project loads plugins that soll does not know.
-/// The projection runs all tests of each such project.
+/// pytest loads an installed `pytest11` plugin in each run of the environment.
+/// soll does not model environments, so the projection runs all tests of each entry.
 pub const PYTEST_UNREAD_ENTRY_POINTS: AnnotationKey<bool> =
     AnnotationKey::new("python.pytest_unread_entry_points", TypeTag::Bool);
 

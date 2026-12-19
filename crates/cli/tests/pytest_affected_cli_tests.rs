@@ -467,7 +467,7 @@ fn pytest_ini_change_runs_all_tests_of_its_project() {
 }
 
 #[test]
-fn nested_config_with_testpaths_outside_its_rootdir_lists_the_test_in_its_entry() {
+fn nested_config_with_testpaths_outside_its_rootdir_runs_all_tests_of_its_entry() {
     let repository = repository_with(&TESTPATHS_OUTSIDE_THE_ROOTDIR);
 
     let run = affected_by(repository.path(), "services/lib/tests/test_lib.py");
@@ -475,7 +475,7 @@ fn nested_config_with_testpaths_outside_its_rootdir_lists_the_test_in_its_entry(
     assert_eq!(
         *run.data(),
         json!({
-            "runAll": false,
+            "runAll": true,
             "projects": [
                 {
                     "rootdir": ".",
@@ -490,10 +490,10 @@ fn nested_config_with_testpaths_outside_its_rootdir_lists_the_test_in_its_entry(
                     "rootdir": "services/api",
                     "config": "services/api/pytest.ini",
                     "cwd": "services/api",
-                    "runAll": false,
+                    "runAll": true,
                     "testFiles": ["../lib/tests/test_lib.py"],
-                    "args": ["-c","pytest.ini","--rootdir",".","--deselect","tests/test_api.py::"],
-                    "reasons": [],
+                    "args": ["-c","pytest.ini","--rootdir","."],
+                    "reasons": [{"kind": "testFilesOutsideRootdir", "path": "services/lib/tests/test_lib.py"}],
                 },
             ],
         })
@@ -532,7 +532,10 @@ fn run_all_args_have_no_file_argument() {
                     "runAll": true,
                     "testFiles": [],
                     "args": ["-c","pytest.ini","--rootdir","."],
-                    "reasons": [{"kind": "deletedFile", "path": "services/api/gone.py"}],
+                    "reasons": [
+                        {"kind": "deletedFile", "path": "services/api/gone.py"},
+                        {"kind": "testFilesOutsideRootdir", "path": "services/lib/tests/test_lib.py"},
+                    ],
                 },
             ],
         })
@@ -648,7 +651,7 @@ fn session_conftest_outside_the_chain_of_the_selected_test_is_no_argument() {
         ("pytest.ini", EMPTY_PYTEST_INI),
         (
             "tools/conftest.py",
-            "import pytest\n\n\ndef pytest_collection_modifyitems(items):\n    for item in items:\n        item.add_marker(pytest.mark.filterwarnings(\"error\"))\n",
+            "import pytest\n\n\ndef pytest_itemcollected(item):\n    item.add_marker(pytest.mark.filterwarnings(\"error\"))\n",
         ),
         (
             "tests/test_root.py",
@@ -1084,7 +1087,7 @@ fn plugins_in_a_conftest_that_the_full_run_collects_keep_the_full_collection() {
         ("myplug.py", "def pytest_configure(config):\n    pass\n"),
         (
             "tools/conftest.py",
-            "pytest_plugins = ['myplug']\n\n\ndef pytest_collection_modifyitems(items):\n    pass\n",
+            "pytest_plugins = ['myplug']\n\n\ndef pytest_itemcollected(item):\n    pass\n",
         ),
         ("tests/test_root.py", PASSING_TEST),
     ]);
@@ -1312,5 +1315,115 @@ fn module_level_code_in_a_collected_conftest_keeps_the_full_collection() {
             "--deselect",
             "tests/test_other.py::"
         ])
+    );
+}
+
+const API_MODE_TEST: &str =
+    "import os\n\n\ndef test_api():\n    assert os.environ.get(\"MODE\") != \"strict\"\n";
+const MYPLUG_SETUP: &str = "from setuptools import setup\n\nsetup(\n    name=\"myplug\",\n    packages=[\"myplug\"],\n    entry_points={\"pytest11\": [\"myplug = myplug.plugin\"]},\n)\n";
+const MYPLUG_PLUGIN: &str = "import os\n\nimport pytest\n\n\n@pytest.fixture(autouse=True)\ndef strict_mode():\n    os.environ[\"MODE\"] = \"strict\"\n";
+
+#[test]
+fn setup_py_pytest11_entry_points_run_all_tests_of_each_entry() {
+    let repository = repository_with(&[
+        ("pytest.ini", EMPTY_PYTEST_INI),
+        ("tests/test_root.py", PASSING_TEST),
+        ("services/api/pytest.ini", EMPTY_PYTEST_INI),
+        ("services/api/tests/test_api.py", API_MODE_TEST),
+        ("plugins/myplug/setup.py", MYPLUG_SETUP),
+        ("plugins/myplug/myplug/__init__.py", EMPTY),
+        ("plugins/myplug/myplug/plugin.py", MYPLUG_PLUGIN),
+    ]);
+
+    let run = affected_by(repository.path(), "plugins/myplug/myplug/plugin.py");
+
+    for rootdir in [ROOT, "services/api"] {
+        assert_eq!(run.project(rootdir)["runAll"], true, "{}", run.data());
+        assert_eq!(
+            run.project(rootdir)["reasons"],
+            json!([{"kind": "unreadEntryPoints", "path": "plugins/myplug/setup.py"}])
+        );
+    }
+}
+
+#[test]
+fn test_file_outside_the_rootdir_runs_all_tests_of_its_entry() {
+    let repository = repository_with(&[
+        (
+            "pkg/pytest.ini",
+            "[pytest]\ntestpaths = sub ../shared\naddopts = --import-mode=importlib\n",
+        ),
+        ("pkg/sub/test_x.py", PASSING_TEST),
+        ("pkg/sub/test_y.py", PASSING_TEST),
+        ("shared/sub/test_x.py", PASSING_TEST),
+    ]);
+
+    let run = affected_pytest(
+        repository.path(),
+        &["--changed", "shared/sub/test_x.py", "pkg/sub/test_y.py"],
+    );
+
+    let project = run.project("pkg");
+    assert_eq!(project["runAll"], true, "{project}");
+    assert_eq!(
+        project["reasons"],
+        json!([{"kind": "testFilesOutsideRootdir", "path": "shared/sub/test_x.py"}])
+    );
+    assert_eq!(
+        project["args"],
+        json!(["-c", "pytest.ini", "--rootdir", "."])
+    );
+}
+
+const AFTER_DESELECT_HOOKS: [&str; 3] = [
+    "def pytest_collection_finish(session):\n    os.environ[\"N\"] = str(len(session.items))\n",
+    "def pytest_collection_modifyitems(items):\n    os.environ[\"N\"] = str(len(items))\n",
+    "def pytest_runtestloop(session):\n    os.environ[\"N\"] = str(len(session.items))\n",
+];
+const ITEM_COUNT_TEST: &str =
+    "import os\n\n\ndef test_n():\n    assert os.environ[\"N\"] == \"1\"\n";
+
+#[test]
+fn hook_after_the_deselect_step_in_a_loaded_conftest_runs_all_tests_of_its_entry() {
+    for hook in AFTER_DESELECT_HOOKS {
+        let conftest = format!("import os\n\n\n{hook}");
+        let repository = repository_with(&[
+            ("pytest.ini", EMPTY_PYTEST_INI),
+            ("conftest.py", &conftest),
+            ("tests/test_n.py", ITEM_COUNT_TEST),
+            ("tests/test_other.py", PASSING_TEST),
+        ]);
+
+        let run = affected_by(repository.path(), "tests/test_n.py");
+
+        assert_eq!(run.project(ROOT)["runAll"], true, "{hook}: {}", run.data());
+        assert_eq!(
+            run.project(ROOT)["reasons"],
+            json!([{"kind": "afterDeselectHook", "path": "conftest.py"}])
+        );
+        assert_eq!(
+            run.project(ROOT)["args"],
+            json!(["-c", "pytest.ini", "--rootdir", "."])
+        );
+    }
+}
+
+#[test]
+fn hook_after_the_deselect_step_in_a_plugin_module_runs_all_tests_of_each_entry() {
+    let repository = repository_with(&[
+        ("pytest.ini", "[pytest]\npythonpath = .\naddopts = -p myplug\n"),
+        (
+            "myplug.py",
+            "import os\n\n\ndef pytest_collection_finish(session):\n    os.environ[\"N\"] = str(len(session.items))\n",
+        ),
+        ("tests/test_n.py", ITEM_COUNT_TEST),
+        ("tests/test_other.py", PASSING_TEST),
+    ]);
+
+    let run = affected_by(repository.path(), "tests/test_n.py");
+
+    assert_eq!(
+        run.project(ROOT)["reasons"],
+        json!([{"kind": "afterDeselectHook", "path": "myplug.py"}])
     );
 }

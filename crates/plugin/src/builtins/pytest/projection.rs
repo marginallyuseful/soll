@@ -7,8 +7,8 @@
 //! sets the confcutdir to `cwd`. `args` has no path argument, so pytest collects like the full run
 //! and loads the same conftest files, plugins and test modules at the same time and in the same
 //! order. `args` deselects each test file of the run that is not selected.
-//! An entry runs all tests when a `setup.py` of its project declares `pytest11` entry points that
-//! soll does not read.
+//! After pytest's deselect step, each difference to the full run sets `runAll`: a hook that sees
+//! the item list, a test file outside the rootdir, and a `pytest11` entry point of the environment.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,7 +19,10 @@ use soll_graph::types::FileNode;
 
 use super::manifest::is_python_manifest;
 use super::manifest::REQUIREMENTS_DIRECTORY;
-use super::{ancestors, parent, PYTEST_CONFIG_PARSED, PYTEST_TEST, PYTEST_UNREAD_ENTRY_POINTS};
+use super::{
+    ancestors, parent, PYTEST_AFTER_DESELECT_HOOK, PYTEST_CONFIG_PARSED, PYTEST_SESSION_CONFTEST,
+    PYTEST_TEST, PYTEST_UNREAD_ENTRY_POINTS,
+};
 use crate::traits::ProjectionContext;
 
 const CONFIG_OPTION: &str = "-c";
@@ -30,6 +33,7 @@ const WORKING_DIRECTORY: &str = ".";
 const PARENT_DIRECTORY: &str = "..";
 const DESELECT_OPTION: &str = "--deselect";
 const ALL_ITEMS_OF_A_FILE: &str = "::";
+const CONFTEST: &str = "conftest.py";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -57,6 +61,8 @@ enum RunAllReason {
     DeletedFile { path: String },
     ManifestChanged { path: String },
     UnreadEntryPoints { path: String },
+    AfterDeselectHook { path: String },
+    TestFilesOutsideRootdir { path: String },
 }
 
 #[derive(Default)]
@@ -72,8 +78,13 @@ impl Selection {
         self.test_files
             .difference(&self.affected_tests)
             .map(|path| relative_to(path, rootdir))
-            .filter(|path| !path.starts_with(PARENT_DIRECTORY))
             .collect()
+    }
+
+    fn first_test_file_outside(&self, rootdir: &str) -> Option<&String> {
+        self.test_files
+            .iter()
+            .find(|path| relative_to(path, rootdir).starts_with(PARENT_DIRECTORY))
     }
 
     fn settings_args(&self, rootdir: &str) -> Vec<String> {
@@ -140,19 +151,31 @@ pub(super) fn affected_tests(
     let affected = ctx.affected?;
     let mut selections = Selections::new();
     let mut unread_entry_points: Vec<&str> = Vec::new();
+    let mut after_deselect_hooks: Vec<&FileNode> = Vec::new();
     for node in ctx.graph.nodes() {
         add_governing_config(&mut selections, node);
         add_test_file(&mut selections, node, affected);
         if node.annotations.has(&PYTEST_UNREAD_ENTRY_POINTS) {
             unread_entry_points.push(node.path.as_str());
         }
+        if node.annotations.has(&PYTEST_AFTER_DESELECT_HOOK) {
+            after_deselect_hooks.push(node);
+        }
     }
     unread_entry_points.sort_unstable();
     for path in unread_entry_points {
-        for rootdir in rootdirs_that_a_manifest_can_affect(&selections, path) {
+        for selection in selections.values_mut() {
+            selection.reasons.push(RunAllReason::UnreadEntryPoints {
+                path: path.to_string(),
+            });
+        }
+    }
+    after_deselect_hooks.sort_unstable_by_key(|node| node.path.as_str());
+    for node in after_deselect_hooks {
+        for rootdir in rootdirs_that_can_load(&selections, node) {
             if let Some(selection) = selections.get_mut(&rootdir) {
-                selection.reasons.push(RunAllReason::UnreadEntryPoints {
-                    path: path.to_string(),
+                selection.reasons.push(RunAllReason::AfterDeselectHook {
+                    path: node.path.as_str().to_string(),
                 });
             }
         }
@@ -171,6 +194,13 @@ pub(super) fn affected_tests(
             selection.reasons.push(RunAllReason::DeletedFile {
                 path: path.to_string(),
             });
+        }
+    }
+    for (rootdir, selection) in selections.iter_mut() {
+        if let Some(path) = selection.first_test_file_outside(rootdir).cloned() {
+            selection
+                .reasons
+                .push(RunAllReason::TestFilesOutsideRootdir { path });
         }
     }
     let projects: Vec<Project> = selections.into_iter().map(Project::from).collect();
@@ -204,6 +234,27 @@ fn add_test_file(selections: &mut Selections, node: &FileNode, affected: &Affect
             selection.affected_tests.insert(path.to_string());
         }
     }
+}
+
+fn rootdirs_that_can_load(selections: &Selections, node: &FileNode) -> Vec<String> {
+    let path = node.path.as_str();
+    if path.rsplit('/').next() != Some(CONFTEST) {
+        return selections.keys().cloned().collect();
+    }
+    let directory = parent(path);
+    let session_rootdirs = node
+        .annotations
+        .get(&PYTEST_SESSION_CONFTEST)
+        .unwrap_or_default();
+    selections
+        .keys()
+        .filter(|rootdir| {
+            is_at_or_below(rootdir, directory)
+                || is_at_or_below(directory, rootdir)
+                || session_rootdirs.contains(rootdir)
+        })
+        .cloned()
+        .collect()
 }
 
 fn rootdirs_that_a_manifest_can_affect(selections: &Selections, manifest: &str) -> Vec<String> {

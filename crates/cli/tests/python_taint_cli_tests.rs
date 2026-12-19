@@ -145,6 +145,14 @@ fn test_reaching_class4_site_selected_on_unrelated_change() {
 
     assert_eq!(run.test_files(), ["tests/test_a.py", "tests/test_other.py"]);
     assert_eq!(run.project()["runAll"], false);
+    let loader_error = run.envelope["errors"]
+        .as_array()
+        .expect("the envelope has errors")
+        .iter()
+        .find(|error| error["file"] == "app/loader.py")
+        .unwrap_or_else(|| panic!("no error for app/loader.py in {}", run.envelope["errors"]));
+    assert_eq!(loader_error["code"], "UNRESOLVED_IMPORT");
+    assert!(loader_error["help"].is_string(), "{loader_error}");
 }
 
 #[test]
@@ -228,6 +236,29 @@ fn conftest_unresolved_read_reported_and_taints() {
         run.files_with_errors().contains(&"tests/conftest.py"),
         "{}",
         run.envelope["errors"]
+    );
+}
+
+#[test]
+fn unresolved_read_in_a_file_that_python_files_collects_taints() {
+    let repository = repository_with(&[
+        (
+            "pytest.ini",
+            "[pytest]\npythonpath = .\npython_files = check_*.py test_*.py\n",
+        ),
+        ("app/version.py", "VERSION = \"1\"\n"),
+        (
+            "tests/check_version.py",
+            "import os\n\nSOURCE = open(os.environ.get(\"VF\", \"app/version.py\")).read()\n\n\ndef test_version():\n    assert \"1\" in SOURCE\n",
+        ),
+    ]);
+
+    let run = affected_pytest(repository.path(), &["--changed", "app/version.py"]);
+
+    assert!(
+        run.test_files().contains(&"tests/check_version.py"),
+        "{}",
+        run.data()
     );
 }
 
