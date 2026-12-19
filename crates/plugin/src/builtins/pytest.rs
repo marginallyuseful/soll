@@ -4,6 +4,7 @@
 //! The plugin adds an edge from each test file to these files and gives the
 //! `soll affected pytest` projection.
 
+mod manifest;
 mod projection;
 mod reducer;
 

@@ -18,6 +18,7 @@ use soll_core::FileId;
 use soll_graph::affected::AffectedSet;
 use soll_graph::types::FileNode;
 
+use super::manifest::is_python_manifest;
 use super::{
     ancestors, parent, PYTEST_COLLECTION_ROOTS, PYTEST_CONFIG_PARSED, PYTEST_DECLARES_PLUGINS,
     PYTEST_NESTED_CONFTEST, PYTEST_SESSION_CONFTEST, PYTEST_STARTUP_HOOKS, PYTEST_TEST,
@@ -55,6 +56,7 @@ struct Project {
 enum RunAllReason {
     UnparsedConfig { path: String },
     DeletedFile { path: String },
+    ManifestChanged { path: String },
     PluginsInNestedConftest { path: String },
     HookInNestedConftest { path: String, hook: String },
 }
@@ -209,6 +211,15 @@ pub(super) fn affected_tests(
         add_session_conftest(&mut selections, node);
         add_nested_conftest(&mut selections, node);
     }
+    for path in changed_manifests_with_a_node(ctx) {
+        for rootdir in rootdirs_that_a_manifest_can_affect(&selections, path) {
+            if let Some(selection) = selections.get_mut(&rootdir) {
+                selection.reasons.push(RunAllReason::ManifestChanged {
+                    path: path.to_string(),
+                });
+            }
+        }
+    }
     for path in changed_paths_without_a_node(ctx) {
         for selection in selections.values_mut() {
             selection.reasons.push(RunAllReason::DeletedFile {
@@ -297,12 +308,39 @@ fn add_nested_conftest(selections: &mut Selections, node: &FileNode) {
     }
 }
 
+fn rootdirs_that_a_manifest_can_affect(selections: &Selections, manifest: &str) -> Vec<String> {
+    let directory = parent(manifest);
+    let governing = ancestors(directory).find(|rootdir| selections.contains_key(*rootdir));
+    let rootdirs: Vec<String> = selections
+        .keys()
+        .filter(|rootdir| is_at_or_below(rootdir, directory) || Some(rootdir.as_str()) == governing)
+        .cloned()
+        .collect();
+    if rootdirs.is_empty() {
+        selections.keys().cloned().collect()
+    } else {
+        rootdirs
+    }
+}
+
 fn is_at_or_below(path: &str, directory: &str) -> bool {
     directory.is_empty()
         || path == directory
         || path
             .strip_prefix(directory)
             .is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn changed_manifests_with_a_node<'c>(ctx: &'c ProjectionContext<'_>) -> Vec<&'c str> {
+    let mut paths: Vec<&str> = ctx
+        .changed_paths
+        .iter()
+        .map(String::as_str)
+        .filter(|path| is_python_manifest(path) && has_node(ctx, path))
+        .collect();
+    paths.sort_unstable();
+    paths.dedup();
+    paths
 }
 
 fn changed_paths_without_a_node<'c>(ctx: &'c ProjectionContext<'_>) -> Vec<&'c str> {

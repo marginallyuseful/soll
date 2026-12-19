@@ -419,7 +419,7 @@ fn root_conftest_change_selects_a_test_below_a_nested_pyproject_in_the_default_r
 }
 
 #[test]
-fn pytest_ini_change_selects_the_tests_of_its_project() {
+fn pytest_ini_change_runs_all_tests_of_its_project() {
     let repository = repository_with(&TWO_PROJECTS);
 
     let run = affected_by(repository.path(), "services/api/pytest.ini");
@@ -427,7 +427,7 @@ fn pytest_ini_change_selects_the_tests_of_its_project() {
     assert_eq!(
         *run.data(),
         json!({
-            "runAll": false,
+            "runAll": true,
             "projects": [
                 {
                     "rootdir": ".",
@@ -442,10 +442,10 @@ fn pytest_ini_change_selects_the_tests_of_its_project() {
                     "rootdir": "services/api",
                     "config": "services/api/pytest.ini",
                     "cwd": "services/api",
-                    "runAll": false,
+                    "runAll": true,
                     "testFiles": ["tests/test_orders.py","tests/unit/test_tax.py"],
-                    "args": ["-c","pytest.ini","--rootdir",".","tests/test_orders.py","tests/unit/test_tax.py"],
-                    "reasons": [],
+                    "args": ["-c","pytest.ini","--rootdir","."],
+                    "reasons": [{"kind": "manifestChanged", "path": "services/api/pytest.ini"}],
                 },
                 {
                     "rootdir": "services/web",
@@ -824,6 +824,116 @@ fn deleted_config_file_runs_all_tests_of_each_project() {
     let run = affected_by_the_deletion_of(API_CONFIG);
 
     assert_each_project_runs_all(&run, &[ROOT, "services/web"], API_CONFIG);
+}
+
+const ROOT_AND_NESTED_CONFIG: [(&str, &str); 5] = [
+    ("requirements.txt", "requests==2.0\n"),
+    ("pytest.ini", EMPTY_PYTEST_INI),
+    ("tests/test_root.py", PASSING_TEST),
+    ("pkg/pytest.ini", EMPTY_PYTEST_INI),
+    ("pkg/tests/test_pkg.py", PASSING_TEST),
+];
+const ROOT_CONFIG_WITH_NESTED_PROJECTS: [(&str, &str); 6] = [
+    ("pytest.ini", EMPTY_PYTEST_INI),
+    ("packages/a/pyproject.toml", "[project]\nname = \"a\"\n"),
+    ("packages/a/tests/test_a.py", PASSING_TEST),
+    ("packages/b/tests/test_b.py", PASSING_TEST),
+    ("packages/c/pytest.ini", EMPTY_PYTEST_INI),
+    ("packages/c/tests/test_c.py", PASSING_TEST),
+];
+
+fn assert_manifest_runs_all(run: &PytestRun, run_all_rootdirs: &[&str], manifest: &str) {
+    let projects = run.data()["projects"]
+        .as_array()
+        .expect("the data has projects");
+    for project in projects {
+        let runs_all = run_all_rootdirs
+            .iter()
+            .any(|rootdir| project["rootdir"] == *rootdir);
+        let reasons = if runs_all {
+            json!([{"kind": "manifestChanged", "path": manifest}])
+        } else {
+            json!([])
+        };
+        assert_eq!(project["runAll"], runs_all, "{project}");
+        assert_eq!(project["reasons"], reasons, "{project}");
+    }
+    assert_eq!(run.data()["runAll"], !run_all_rootdirs.is_empty());
+}
+
+#[test]
+fn root_requirements_change_runs_all_tests_of_each_entry() {
+    let repository = repository_with(&ROOT_AND_NESTED_CONFIG);
+
+    let run = affected_by(repository.path(), "requirements.txt");
+
+    assert_manifest_runs_all(&run, &[ROOT, "pkg"], "requirements.txt");
+    assert_eq!(
+        run.project(ROOT)["args"],
+        json!(["-c", "pytest.ini", "--rootdir", "."])
+    );
+    assert_eq!(
+        run.project("pkg")["args"],
+        json!(["-c", "pytest.ini", "--rootdir", "."])
+    );
+}
+
+#[test]
+fn nested_pyproject_without_pytest_table_runs_all_tests_of_its_project() {
+    let repository = repository_with(&ROOT_CONFIG_WITH_NESTED_PROJECTS);
+
+    let run = affected_by(repository.path(), "packages/a/pyproject.toml");
+
+    assert_manifest_runs_all(&run, &[ROOT], "packages/a/pyproject.toml");
+    assert_eq!(run.project("packages/c")["testFiles"], json!([]));
+}
+
+#[test]
+fn requirements_directory_file_runs_all_tests_of_the_governing_entry() {
+    let repository = repository_with(&with_file(
+        &TWO_PROJECTS,
+        "requirements/dev.txt",
+        "pytest==8.0\n",
+    ));
+
+    let run = affected_by(repository.path(), "requirements/dev.txt");
+
+    assert_manifest_runs_all(&run, &[ROOT], "requirements/dev.txt");
+}
+
+#[test]
+fn python_version_file_runs_all_tests() {
+    let repository = repository_with(&with_file(&TWO_PROJECTS, ".python-version", "3.12\n"));
+
+    let run = affected_by(repository.path(), ".python-version");
+
+    assert_manifest_runs_all(
+        &run,
+        &[ROOT, "services/api", "services/web"],
+        ".python-version",
+    );
+}
+
+#[test]
+fn nested_manifest_change_runs_all_tests_of_its_entry_only() {
+    let repository = repository_with(&with_file(
+        &TWO_PROJECTS,
+        "services/web/requirements.txt",
+        "flask==3.0\n",
+    ));
+
+    let run = affected_by(repository.path(), "services/web/requirements.txt");
+
+    assert_manifest_runs_all(&run, &["services/web"], "services/web/requirements.txt");
+}
+
+#[test]
+fn other_text_file_change_is_not_run_all() {
+    let repository = repository_with(&with_file(&TWO_PROJECTS, "docs/notes.txt", "notes\n"));
+
+    let run = affected_by(repository.path(), "docs/notes.txt");
+
+    assert_manifest_runs_all(&run, &[], "docs/notes.txt");
 }
 
 #[test]
