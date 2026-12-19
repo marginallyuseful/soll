@@ -966,6 +966,105 @@ export default defineConfig({
 }
 
 #[test]
+fn project_with_computed_root_links_tests_below_the_project_root() {
+    let affected = sources_affected_by_config_change(
+        r#"
+import { resolve } from 'node:path';
+import { defineConfig } from 'vitest/config';
+export default defineConfig({
+  test: {
+    projects: [
+      { test: { root: resolve(__dirname, 'packages/ui'), include: ['src/**/*.check.ts'] } },
+    ],
+  },
+});
+"#,
+        &["packages/ui/src/x.check.ts"],
+    );
+
+    assert_eq!(affected, vec!["packages/ui/src/x.check.ts"]);
+}
+
+#[test]
+fn project_with_computed_root_and_dot_slash_include_links_tests_below_the_project_root() {
+    let affected = sources_affected_by_config_change(
+        r#"
+import { resolve } from 'node:path';
+import { defineConfig } from 'vitest/config';
+export default defineConfig({
+  test: {
+    projects: [
+      { test: { root: resolve(__dirname, 'packages/ui'), include: ['./src/**/*.check.ts'] } },
+    ],
+  },
+});
+"#,
+        &["packages/ui/src/x.check.ts"],
+    );
+
+    assert_eq!(affected, vec!["packages/ui/src/x.check.ts"]);
+}
+
+#[test]
+fn project_with_computed_root_inheriting_the_root_include_links_tests_below_the_project_root() {
+    let affected = sources_affected_by_config_change(
+        r#"
+import { resolve } from 'node:path';
+import { defineConfig } from 'vitest/config';
+export default defineConfig({
+  test: {
+    include: ['src/**/*.check.ts'],
+    projects: [
+      { extends: true, test: { root: resolve(__dirname, 'packages/ui') } },
+    ],
+  },
+});
+"#,
+        &["packages/ui/src/x.check.ts"],
+    );
+
+    assert_eq!(affected, vec!["packages/ui/src/x.check.ts"]);
+}
+
+#[test]
+fn project_include_outside_the_project_root_links_the_tests_it_names() {
+    let affected = sources_affected_by_config_change(
+        r#"
+import { defineConfig } from 'vitest/config';
+export default defineConfig({
+  test: {
+    projects: [
+      { test: { root: './packages/ui', include: ['../shared/src/**/*.check.ts'] } },
+    ],
+  },
+});
+"#,
+        &["packages/shared/src/x.check.ts"],
+    );
+
+    assert_eq!(affected, vec!["packages/shared/src/x.check.ts"]);
+}
+
+#[test]
+fn project_with_root_and_dir_links_tests_below_the_project_root() {
+    let affected = sources_affected_by_config_change(
+        r#"
+import { defineConfig } from 'vitest/config';
+export default defineConfig({
+  test: {
+    projects: [
+      { root: './packages', test: { dir: 'ui', include: ['src/**/*.check.ts'] } },
+    ],
+  },
+});
+"#,
+        &["packages/ui/src/x.check.ts"],
+    );
+
+    assert_eq!(affected, vec!["packages/ui/src/x.check.ts"]);
+}
+
+#[test]
 fn nested_optional_groups_in_include_match_every_variant() {
     let affected = sources_affected_by_config_change(
         r#"

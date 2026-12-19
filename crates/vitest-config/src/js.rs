@@ -329,13 +329,39 @@ impl ExtractedProject {
                 if !base.is_empty() && config.include != DEFAULT_INCLUDE {
                     match put_under_directory(&base, &config.include) {
                         Some(moved) => config.include = moved,
-                        None => append_missing(&mut config.include, parent_include),
+                        None => widen_include(&mut config.include, parent_include),
                     }
                 }
             }
-            BaseDir::Unreadable => append_missing(&mut config.include, parent_include),
+            BaseDir::Unreadable => widen_include(&mut config.include, parent_include),
         }
         config
+    }
+}
+
+fn widen_include(include: &mut Vec<String>, parent_include: &[String]) {
+    let below_any_directory: Vec<String> = include
+        .iter()
+        .filter_map(|pattern| below_any_directory(pattern))
+        .collect();
+    append_missing(include, &below_any_directory);
+    append_missing(include, parent_include);
+}
+
+fn below_any_directory(pattern: &str) -> Option<String> {
+    let mut relative = pattern;
+    while let Some(rest) = relative
+        .strip_prefix("./")
+        .or_else(|| relative.strip_prefix("../"))
+    {
+        relative = rest;
+    }
+    if relative.is_empty() || relative.starts_with('/') {
+        None
+    } else if relative.starts_with("**/") {
+        Some(relative.to_owned())
+    } else {
+        Some(format!("**/{relative}"))
     }
 }
 

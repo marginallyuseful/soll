@@ -1117,7 +1117,49 @@ fn vitest_js_parser_projects_computed_root_keeps_the_root_include() {
         cfg.projects[0].include,
         vec![
             "src/**/*.test.ts".to_string(),
+            "**/src/**/*.test.ts".to_string(),
             "packages/**/*.test.ts".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn vitest_js_parser_projects_computed_root_matches_the_include_below_any_directory() {
+    let cfg = parse_config(
+        r#"export default defineConfig({
+            test: {
+                projects: [
+                    { test: { root: resolve(__dirname, "ui"), include: ["./src/**/*.check.ts", "**/*.spec.ts"] } },
+                ],
+            },
+        });"#,
+    );
+    assert_eq!(
+        cfg.projects[0].include,
+        vec![
+            "./src/**/*.check.ts".to_string(),
+            "**/*.spec.ts".to_string(),
+            "**/src/**/*.check.ts".to_string(),
+            DEFAULT_INCLUDE[0].to_string(),
+        ]
+    );
+}
+
+#[test]
+fn vitest_js_parser_projects_computed_root_matches_the_inherited_include_below_any_directory() {
+    let cfg = parse_config(
+        r#"export default defineConfig({
+            test: {
+                include: ["src/**/*.check.ts"],
+                projects: [{ extends: true, test: { root: resolve(__dirname, "ui") } }],
+            },
+        });"#,
+    );
+    assert_eq!(
+        cfg.projects[0].include,
+        vec![
+            "src/**/*.check.ts".to_string(),
+            "**/src/**/*.check.ts".to_string(),
         ]
     );
 }
@@ -1138,6 +1180,7 @@ fn vitest_js_parser_projects_two_base_directories_keep_the_root_include() {
         cfg.projects[0].include,
         vec![
             "src/**/*.test.ts".to_string(),
+            "**/src/**/*.test.ts".to_string(),
             "packages/**/*.test.ts".to_string(),
         ]
     );
@@ -1159,6 +1202,7 @@ fn vitest_js_parser_projects_include_outside_the_root_keeps_the_root_include() {
         cfg.projects[0].include,
         vec![
             "../shared/**/*.test.ts".to_string(),
+            "**/shared/**/*.test.ts".to_string(),
             "packages/**/*.test.ts".to_string(),
         ]
     );
