@@ -59,6 +59,7 @@
     "tests/test_ns_rel.py",
     "tests/test_ns_src.py",
     "tests/test_optional_import.py",
+    "tests/test_oversized.py",
     "tests/test_param_file.py",
     "tests/test_param_helper.py",
     "tests/test_params_computed.py",
@@ -287,6 +288,7 @@
         "tests/test_ns_rel.py",
         "tests/test_ns_src.py",
         "tests/test_optional_import.py",
+        "tests/test_oversized.py",
         "tests/test_param_file.py",
         "tests/test_param_helper.py",
         "tests/test_params_computed.py",
@@ -385,6 +387,7 @@
         "tests/test_ns_rel.py",
         "tests/test_ns_src.py",
         "tests/test_optional_import.py",
+        "tests/test_oversized.py",
         "tests/test_param_file.py",
         "tests/test_param_helper.py",
         "tests/test_params_computed.py",
@@ -540,6 +543,12 @@
       "outcome": "failed",
       "failing_test_files": [
         "tests/side_b_tests/test_side_b.py"
+      ]
+    },
+    "break-src-oversized-big": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_oversized.py"
       ]
     },
     "break-tests-anc-top": {
@@ -746,6 +755,7 @@
         "tests/test_ns_rel.py",
         "tests/test_ns_src.py",
         "tests/test_optional_import.py",
+        "tests/test_oversized.py",
         "tests/test_param_file.py",
         "tests/test_param_helper.py",
         "tests/test_params_computed.py",
@@ -875,6 +885,7 @@
         "tests/test_ns_rel.py",
         "tests/test_ns_src.py",
         "tests/test_optional_import.py",
+        "tests/test_oversized.py",
         "tests/test_param_file.py",
         "tests/test_param_helper.py",
         "tests/test_params_computed.py",
@@ -1028,6 +1039,7 @@
         "tests/test_ns_rel.py",
         "tests/test_ns_src.py",
         "tests/test_optional_import.py",
+        "tests/test_oversized.py",
         "tests/test_param_file.py",
         "tests/test_param_helper.py",
         "tests/test_params_computed.py",
@@ -1161,6 +1173,7 @@
         "tests/test_ns_rel.py",
         "tests/test_ns_src.py",
         "tests/test_optional_import.py",
+        "tests/test_oversized.py",
         "tests/test_param_file.py",
         "tests/test_param_helper.py",
         "tests/test_params_computed.py",
@@ -1512,6 +1525,12 @@
       "outcome": "failed",
       "failing_test_files": [
         "tests/test_optional_import.py"
+      ]
+    },
+    "raise-src-oversized-big": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_oversized.py"
       ]
     },
     "raise-src-params---init--": {
@@ -1930,6 +1949,7 @@
         "tests/test_ns_rel.py",
         "tests/test_ns_src.py",
         "tests/test_optional_import.py",
+        "tests/test_oversized.py",
         "tests/test_param_file.py",
         "tests/test_param_helper.py",
         "tests/test_params_computed.py",
@@ -2028,6 +2048,7 @@
         "tests/test_ns_rel.py",
         "tests/test_ns_src.py",
         "tests/test_optional_import.py",
+        "tests/test_oversized.py",
         "tests/test_param_file.py",
         "tests/test_param_helper.py",
         "tests/test_params_computed.py",
@@ -2158,6 +2179,7 @@
         "tests/test_ns_rel.py",
         "tests/test_ns_src.py",
         "tests/test_optional_import.py",
+        "tests/test_oversized.py",
         "tests/test_param_file.py",
         "tests/test_param_helper.py",
         "tests/test_params_computed.py",
@@ -2421,6 +2443,7 @@
         "tests/test_ns_rel.py",
         "tests/test_ns_src.py",
         "tests/test_optional_import.py",
+        "tests/test_oversized.py",
         "tests/test_param_file.py",
         "tests/test_param_helper.py",
         "tests/test_params_computed.py",

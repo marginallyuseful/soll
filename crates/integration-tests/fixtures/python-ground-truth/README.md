@@ -14,7 +14,7 @@ All code here is synthetic.
   - A mutation of kind `add-file` has `content` and creates `file`. The file must not exist.
   - A mutation of kind `delete-file` has no other field and deletes `file`. The file must exist.
 - `expected.json`: the recorded ground truth. It has the pytest pin, the Python pin, the baseline test files and one result per mutation. Do not edit it by hand.
-- `../../../../scripts/python-ground-truth.ts`: the driver.
+- `../../../../scripts/python-ground-truth.ts`: the driver. Before it applies a mutation, it grows `repo/src/oversized/big.py` above 2 MiB in the temporary copy (pattern 75).
 
 Mutation kinds: `raise-at-import`, `raise-at-call`, `break-return`, `rename-symbol`, `corrupt-data`, `syntax-error`, `add-file` and `delete-file`.
 
@@ -98,6 +98,7 @@ Each pattern has a number. A mutation names its pattern in the `pattern` field.
 | 72 | `pytest11` entry point in `setup.py`. The driver installs `setuppy_plug/` as editable. A raise in the plugin is a startup failure. A changed fixture value fails its user. soll does not parse `setup.py` (design brief line 163). It gives a diagnostic and no edge, and its `runAll` is only planned | `setuppy_plug/` | `setup-py-pytest11` |
 | 73 | src layout that only the build config names: `[tool.setuptools.packages.find] where = ["src"]` in an editable subproject that is not on `pythonpath`. A raise in the package fails its importer | `buildsrc/`, `tests/test_build_src.py` | |
 | 74 | Ancestor pass: `tests/anc_tests/anc_inner/` is a package, so pytest puts `tests/anc_tests/` on `sys.path`. The test imports the top-level module `anc_top` from that ancestor directory, which is not a root. With `--doctest-modules`, pytest also imports `anc_top.py` as a module, so a raise there fails that file too | `tests/anc_tests/` | |
+| 75 | Module over 2 MiB: the test imports `oversized.big`. The repository keeps only the small head of `big.py`. The driver appends a string constant in each copy, so the module is larger than 2 MiB when pytest runs. A raise in it fails its importer, so soll must select the test despite `OversizedFile` | `oversized/`, `tests/test_oversized.py` | |
 
 ## Markers
 

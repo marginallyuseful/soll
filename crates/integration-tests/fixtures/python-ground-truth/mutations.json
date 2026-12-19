@@ -1880,5 +1880,21 @@
     "find": "return \"top\"",
     "replace": "return \"broken\"",
     "pattern": 74
+  },
+  {
+    "id": "raise-src-oversized-big",
+    "file": "src/oversized/big.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/oversized/big.py module.\"\"\"",
+    "replace": "\"\"\"src/oversized/big.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 75
+  },
+  {
+    "id": "break-src-oversized-big",
+    "file": "src/oversized/big.py",
+    "kind": "break-return",
+    "find": "return 42",
+    "replace": "return 0",
+    "pattern": 75
   }
 ]

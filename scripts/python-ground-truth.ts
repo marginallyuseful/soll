@@ -14,6 +14,7 @@
  */
 
 import {
+  appendFileSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -581,12 +582,24 @@ interface RunOptions {
   logDir: string;
 }
 
+/** The module that pattern 75 needs above the 2 MiB file limit of soll. The repository keeps only its small head. */
+export const OVERSIZED_MODULE = "src/oversized/big.py";
+const OVERSIZED_MIN_BYTES = 2 * 1024 * 1024 + 4096;
+
+/** Append a string constant to the oversized module in the copy, so that the module is larger than 2 MiB. */
+function growOversizedModule(root: string): void {
+  const path = join(root, OVERSIZED_MODULE);
+  if (!existsSync(path)) throw new Error(`oversized module not found: ${OVERSIZED_MODULE}`);
+  appendFileSync(path, `\n\nPADDING = "${"a".repeat(OVERSIZED_MIN_BYTES)}"\n`);
+}
+
 /**
- * Copy the snapshot to `root` and apply `m`. Return the candidate test files of the mutated copy,
+ * Copy the snapshot to `root`, grow the oversized module and apply `m`. Return the candidate test files of the mutated copy,
  * so that a mutation of `python_files` maps the files that its new glob collects.
  */
 export function prepareRun(source: string, root: string, m: Mutation | null): string[] {
   cpSync(source, root, { recursive: true });
+  growOversizedModule(root);
   if (m) applyEdit(root, m);
   return listTestFiles(root);
 }

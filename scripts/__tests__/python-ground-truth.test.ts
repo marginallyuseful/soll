@@ -667,6 +667,7 @@ describe("prepareRun", () => {
       "pyproject.toml": '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n',
       "tests/test_a.py": "",
       "tests/check_b.py": "",
+      [driver.OVERSIZED_MODULE]: "",
     });
     const root = join(tempDir(), "repo");
     const m = {
@@ -679,6 +680,34 @@ describe("prepareRun", () => {
     } as Mutation;
     expect(driver.prepareRun(source, root, m)).toEqual(["tests/check_b.py", "tests/test_a.py"]);
     expect(driver.prepareRun(source, join(tempDir(), "repo"), null)).toEqual(["tests/test_a.py"]);
+  });
+
+  test("grows the oversized module above 2 MiB before the mutation", () => {
+    const source = tempDir();
+    const head = '"""big."""\n\n\ndef big_value():\n    return 42\n';
+    writeTree(source, { [driver.OVERSIZED_MODULE]: head });
+    const root = join(tempDir(), "repo");
+    const m = {
+      id: "big",
+      file: driver.OVERSIZED_MODULE,
+      kind: "break-return",
+      find: "return 42",
+      replace: "return 0",
+      pattern: 1,
+    } as Mutation;
+    driver.prepareRun(source, root, m);
+    const text = readFileSync(join(root, driver.OVERSIZED_MODULE), "utf8");
+    expect(Buffer.byteLength(text)).toBeGreaterThan(2 * 1024 * 1024);
+    expect(text.startsWith(head.replace("return 42", "return 0"))).toBe(true);
+    expect(readFileSync(join(source, driver.OVERSIZED_MODULE), "utf8")).toBe(head);
+  });
+
+  test("fails when the oversized module is missing", () => {
+    const source = tempDir();
+    writeTree(source, { "tests/test_a.py": "" });
+    expect(() => driver.prepareRun(source, join(tempDir(), "repo"), null)).toThrow(
+      driver.OVERSIZED_MODULE,
+    );
   });
 });
 
