@@ -126,6 +126,7 @@ The driver adds `--continue-on-collection-errors`. Without it, one collection er
 - pytest is pinned to 8.4.2 and Python to 3.12 (`uv run --python 3.12`). Both pins are in `expected.json`. A change of a pin fails `--check`.
 - The driver removes `PYTEST_*`, `PYTHON*`, `VIRTUAL_ENV` and `UV_*` from the environment of pytest. It sets `PYTHONPATH` to empty and `PYTHONDONTWRITEBYTECODE` to `1`.
 - The driver runs `uv run --no-config`, so a user or project `uv.toml` cannot change the run.
+- The driver copies only the files of `repo/` that git tracks. A scratch file or a `.venv` does not go into a run. Run `git add` for a new fixture file before `--write`.
 
 ## Regenerate and check
 

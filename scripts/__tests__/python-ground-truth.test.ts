@@ -575,6 +575,31 @@ describe("pytestCommand: uv config", () => {
   });
 });
 
+describe("copyTracked", () => {
+  test("copies the files that git tracks and skips untracked and ignored files", () => {
+    const src = tempDir();
+    writeTree(src, {
+      ".gitignore": ".venv/\n",
+      "tests/test_a.py": "A = 1\n",
+      "src/pkg/mod.py": "M = 1\n",
+    });
+    expect(Bun.spawnSync(["git", "init", "-q"], { cwd: src }).exitCode).toBe(0);
+    expect(Bun.spawnSync(["git", "add", "."], { cwd: src }).exitCode).toBe(0);
+    writeTree(src, { "tests/test_tmp.py": "", ".venv/lib.py": "" });
+    const dst = join(tempDir(), "repo");
+    driver.copyTracked(src, dst);
+    expect(driver.listTestFiles(dst)).toEqual(["tests/test_a.py"]);
+    expect(readFileSync(join(dst, "src/pkg/mod.py"), "utf8")).toBe("M = 1\n");
+    expect(existsSync(join(dst, ".venv"))).toBe(false);
+  });
+
+  test("fails outside a git work tree", () => {
+    const src = tempDir();
+    writeTree(src, { "a.py": "" });
+    expect(() => driver.copyTracked(src, join(tempDir(), "repo"))).toThrow(/git ls-files failed/);
+  });
+});
+
 describe("applyEdit", () => {
   test("replaces text that occurs once", () => {
     const root = tempDir();

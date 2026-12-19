@@ -185,6 +185,17 @@ export function listTestFiles(repo: string): string[] {
   return out.sort();
 }
 
+/** Copy only the files that git tracks, so that a scratch test file or a `.venv` cannot change a result. */
+export function copyTracked(src: string, dst: string): void {
+  const listing = Bun.spawnSync(["git", "ls-files", "-z", "--cached"], { cwd: src });
+  if (listing.exitCode !== 0)
+    throw new Error(`git ls-files failed in ${src}: ${listing.stderr.toString().trim()}`);
+  for (const rel of listing.stdout.toString().split("\0").filter(Boolean)) {
+    mkdirSync(dirname(join(dst, rel)), { recursive: true });
+    cpSync(join(src, rel), join(dst, rel));
+  }
+}
+
 /** Load and validate mutations.json. Fails on a malformed entry, an unknown gap or expect value, or a duplicate id. */
 export function loadMutations(path = MUTATIONS_PATH): Mutation[] {
   const list = JSON.parse(readFileSync(path, "utf8")) as Mutation[];
@@ -462,11 +473,12 @@ async function runPytest(cwd: string, timeoutMs: number): Promise<RunOutput> {
 }
 
 interface RunOptions {
+  source: string;
   timeoutMs: number;
   logDir: string;
 }
 
-/** Run one mutation (or the baseline when `m` is null) in a fresh copy of repo/. Keeps the log in `logDir`. */
+/** Run one mutation (or the baseline when `m` is null) in a fresh copy of the tracked snapshot. Keeps the log in `logDir`. */
 async function runOne(
   m: Mutation | null,
   testFiles: string[],
@@ -475,7 +487,7 @@ async function runOne(
   const tmp = mkdtempSync(join(tmpdir(), "soll-pygt-"));
   const root = join(tmp, "repo");
   try {
-    cpSync(REPO_DIR, root, { recursive: true });
+    cpSync(options.source, root, { recursive: true });
     if (m) applyEdit(root, m);
     const run = await runPytest(root, options.timeoutMs);
     writeFileSync(
@@ -546,11 +558,16 @@ async function main() {
   if (Bun.spawnSync(["uv", "--version"]).exitCode !== 0)
     throw new Error("uv is not installed or not on PATH");
 
-  const testFiles = listTestFiles(REPO_DIR);
   const mutations = selectMutations(loadMutations(), args.only);
+  const snapshot = mkdtempSync(join(tmpdir(), "soll-pygt-src-"));
+  const source = join(snapshot, "repo");
+  copyTracked(REPO_DIR, source);
+  const testFiles = listTestFiles(source);
   const logDir = mkdtempSync(join(tmpdir(), "soll-pygt-logs-"));
-  const options: RunOptions = { timeoutMs: args.timeout * 1000, logDir };
+  const options: RunOptions = { source, timeoutMs: args.timeout * 1000, logDir };
+  const cleanup = () => rmSync(snapshot, { recursive: true, force: true });
   const stop = (message: string): never => {
+    cleanup();
     console.error(`FAIL: ${message}\nlogs: ${logDir}`);
     process.exit(1);
   };
@@ -609,6 +626,7 @@ async function main() {
   if (args.write) {
     writeFileSync(EXPECTED_PATH, serialize(actual));
     console.log(`wrote ${EXPECTED_PATH}`);
+    cleanup();
     rmSync(logDir, { recursive: true, force: true });
     return;
   }
@@ -617,6 +635,7 @@ async function main() {
   const diffs = diffExpected(expected, actual, args.only !== null);
   if (diffs.length > 0) stop(`result differs from expected.json:\n${diffs.join("\n")}`);
   console.log("check: result matches expected.json");
+  cleanup();
   rmSync(logDir, { recursive: true, force: true });
 }
 
