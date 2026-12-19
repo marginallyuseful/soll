@@ -27,16 +27,17 @@ use std::collections::{HashMap, HashSet};
 use crate::custom::non_literal::report_non_literal_specifiers;
 use crate::custom::registry::FactCollectorRegistry;
 use crate::custom::traits::{AstContext, CollectorContext, ImportAction};
+use crate::python::{fact_annotations, PYTHON_OVERSIZED};
 use crate::types::{ContentHash, FileFact};
 
 /// Size in bytes above which a file is included without parsing.
 ///
 /// Files above this limit are leaf nodes with a content hash but no imports or
-/// exports. JavaScript and TypeScript sources use [`MAX_TYPESCRIPT_PARSE_SIZE`]
+/// exports. JavaScript, TypeScript and Python sources use [`MAX_TYPESCRIPT_PARSE_SIZE`]
 /// unless a collector claims them as bundled output.
 pub(crate) const MAX_PARSE_SIZE: usize = 100 * 1024;
 
-/// Size in bytes above which a JavaScript or TypeScript source is not parsed.
+/// Size in bytes above which a JavaScript, TypeScript or Python source is not parsed.
 pub const MAX_TYPESCRIPT_PARSE_SIZE: usize = 2 * 1024 * 1024;
 
 fn source_parse_limit(
@@ -44,7 +45,8 @@ fn source_parse_limit(
     rel_path: &RootRelativePath,
     registry: &FactCollectorRegistry,
 ) -> usize {
-    if language.is_typescript_family() && !registry.needs_oversized_file_collect(rel_path) {
+    let has_large_limit = language.is_typescript_family() || language.is_python();
+    if has_large_limit && !registry.needs_oversized_file_collect(rel_path) {
         MAX_TYPESCRIPT_PARSE_SIZE
     } else {
         MAX_PARSE_SIZE
@@ -84,7 +86,7 @@ pub(crate) fn report_oversized_file(
 /// [`ErrorCode::IoError`] diagnostic is also pushed).
 ///
 /// Files above their parse limit ([`MAX_PARSE_SIZE`], or
-/// [`MAX_TYPESCRIPT_PARSE_SIZE`] for JavaScript and TypeScript sources) are
+/// [`MAX_TYPESCRIPT_PARSE_SIZE`] for JavaScript, TypeScript and Python sources) are
 /// included as leaf nodes: they get a content hash for change detection but
 /// have empty `imports` and `exports`.
 /// An [`ErrorCode::OversizedFile`] diagnostic is pushed and `Some(FileFact)`
@@ -165,6 +167,7 @@ pub fn extract_file_fact(
                 || lang.is_kotlin()
                 || lang.is_php()
                 || lang.is_rust()
+                || lang.is_python()
                 || lang.is_gha() =>
         {
             lang
@@ -216,6 +219,9 @@ pub fn extract_file_fact(
                         // (they have no parsed imports to modify).
                     }
                 }
+            }
+            if language.is_python() {
+                annotations.set(&PYTHON_OVERSIZED, &true);
             }
 
             return Some(FileFact {
@@ -283,6 +289,27 @@ pub fn extract_file_fact(
             content_hash,
             parsed,
             annotations: Annotations::new(),
+        });
+    }
+
+    if matches!(language, Language::Python) {
+        let parsed = soll_parser::traits::LanguageParser::parse(
+            &soll_parser::PythonParser,
+            &content,
+            &rel_path,
+            file_id,
+            interner,
+            diagnostics,
+        );
+        let annotations = fact_annotations(&parsed.annotations, &content, rel_path.as_str());
+        report_non_literal_specifiers(&annotations, rel_path.as_str(), diagnostics);
+        return Some(FileFact {
+            file_id,
+            path: rel_path,
+            category,
+            content_hash,
+            parsed,
+            annotations,
         });
     }
 

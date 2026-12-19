@@ -14,6 +14,7 @@ use super::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 use super::types::{CacheScope, ReducerContext, SpecifierResolution};
 use crate::reducer::builtins::resolve_utils::{bare_package_name, is_relative_specifier};
 use crate::types::{EdgeKind, FileEdge};
+use soll_core::category::{FileCategory, Language};
 use soll_core::error::{Diagnostic, ErrorCode};
 use soll_core::symbol_flow::SymbolFlow;
 use soll_core::{FileId, WorkspaceTopology};
@@ -264,6 +265,7 @@ impl Pipeline {
         let import_work: Vec<_> = ctx
             .facts
             .iter()
+            .filter(|(_fid, fact)| fact.category != FileCategory::Source(Language::Python))
             .flat_map(|(_fid, fact)| {
                 let from_file_id = fact.file_id;
                 let from_path = std::path::PathBuf::from(fact.path.as_str());

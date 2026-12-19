@@ -1,0 +1,576 @@
+//! GraphReducer for Python imports.
+//!
+//! One Python import can run several files: the `__init__.py` of each package on the way and each
+//! imported name that is a submodule. The specifier loop keeps one file for each import, so this
+//! reducer resolves the Python imports and adds one edge for each file.
+
+use std::borrow::Cow;
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use rustc_hash::FxHashSet;
+use soll_core::annotations::Annotations;
+use soll_core::category::{FileCategory, Language};
+use soll_core::error::{Diagnostic, ErrorCode};
+use soll_core::{FileId, Interner, ModuleSpecifier, RootRelativePath, Span, Vfs};
+use soll_facts::types::FileFact;
+use soll_parser::python::{
+    PythonBound, PythonPathAnchor, PythonPathKind, PythonPathRef, PythonSiteClass,
+    PYTHON_PATH_REFS, PYTHON_SCRIPT, PYTHON_SITES, PYTHON_STRING_TARGETS,
+};
+use soll_parser::types::ImportRecord;
+use soll_resolver::python::{PythonResolution, PythonResolver, StringTargetKind};
+use soll_resolver::python_index::{PythonModuleIndex, PythonRoots};
+
+use crate::reducer::traits::GraphReducer;
+use crate::reducer::types::ReducerContext;
+use crate::types::{EdgeKind, FileEdge, FileNode};
+
+const PACKAGE_INIT: &str = "__init__.py";
+const MODULE_SUFFIXES: [&str; 4] = [".py", ".pyx", ".so", ".pyd"];
+const OWN_PACKAGE: &str = "__package__";
+const UNRESOLVED_HELP: &str =
+    "the import graph has no edge for this import, so the affected set is incomplete; \
+     run the full suite, or add the module to the repository";
+
+/// Adds one edge from a Python file to each file that its imports, patch targets, bounded
+/// computed imports and path references reach. Each edge is a file-level edge with no symbols.
+/// An import that points into the repository and has no module gets a diagnostic.
+#[derive(Debug, Default)]
+pub struct PythonReducer;
+
+impl PythonReducer {
+    /// Creates the reducer. It has no state.
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl GraphReducer for PythonReducer {
+    fn name(&self) -> &str {
+        "Python"
+    }
+
+    fn reduce(&self, ctx: &mut ReducerContext<'_>) {
+        let facts = ctx.facts;
+        let mut importers: Vec<&FileFact> = facts
+            .iter()
+            .map(|(_file_id, fact)| fact)
+            .filter(|fact| fact.category == FileCategory::Source(Language::Python))
+            .collect();
+        if importers.is_empty() {
+            return;
+        }
+        importers.sort_unstable_by(|left, right| left.path.as_str().cmp(right.path.as_str()));
+
+        let file_set = ctx.file_set;
+        let node_paths: Vec<String> = match file_set {
+            Some(_) => Vec::new(),
+            None => ctx
+                .graph
+                .nodes()
+                .map(|node| node.path.as_str().to_owned())
+                .collect(),
+        };
+        let tracked: Vec<&str> = match file_set {
+            Some(files) => files.iter().map(String::as_str).collect(),
+            None => node_paths.iter().map(String::as_str).collect(),
+        };
+        let (repository, root_diagnostics) =
+            Repository::discover(tracked, &importers, ctx.root, ctx.vfs);
+        for diagnostic in root_diagnostics {
+            ctx.diagnostics.push(diagnostic);
+        }
+
+        let reaches: Vec<Reach> = importers
+            .iter()
+            .map(|importer| repository.reach_of(importer, ctx.interner))
+            .collect();
+        for (importer, reach) in importers.iter().zip(reaches) {
+            add_edges(ctx, importer, reach.links);
+            report_misses(ctx, importer.path.as_str(), &reach.misses);
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Link {
+    to: String,
+    kind: EdgeKind,
+    raw_specifier: Option<ModuleSpecifier>,
+}
+
+struct Miss {
+    specifier: String,
+    span: Span,
+    reason: String,
+}
+
+#[derive(Clone, Copy)]
+struct Origin<'s> {
+    kind: EdgeKind,
+    raw_specifier: Option<ModuleSpecifier>,
+    reported_as: Option<(&'s str, Span)>,
+}
+
+impl Origin<'_> {
+    const fn unreported(kind: EdgeKind) -> Self {
+        Self {
+            kind,
+            raw_specifier: None,
+            reported_as: None,
+        }
+    }
+}
+
+const BOUNDED_IMPORT: Origin<'static> = Origin::unreported(EdgeKind::Dynamic);
+
+#[derive(Default)]
+struct Reach {
+    links: Vec<Link>,
+    known: FxHashSet<Link>,
+    misses: Vec<Miss>,
+}
+
+impl Reach {
+    fn link(&mut self, to: String, origin: Origin<'_>) {
+        let link = Link {
+            to,
+            kind: origin.kind,
+            raw_specifier: origin.raw_specifier,
+        };
+        if self.known.insert(link.clone()) {
+            self.links.push(link);
+        }
+    }
+
+    fn add(&mut self, resolution: PythonResolution, origin: Origin<'_>) {
+        let (reason, files, compiled) = match resolution {
+            PythonResolution::Files(files) => (None, files, Vec::new()),
+            PythonResolution::Compiled { paths, files } => (None, files, paths),
+            PythonResolution::External { .. } => return,
+            PythonResolution::Unresolved {
+                reason,
+                files,
+                compiled,
+            } => (Some(reason), files, compiled),
+        };
+        for file in files.into_iter().chain(compiled) {
+            self.link(file, origin);
+        }
+        if let (Some(reason), Some((specifier, span))) = (reason, origin.reported_as) {
+            self.misses.push(Miss {
+                specifier: specifier.to_string(),
+                span,
+                reason: reason.to_string(),
+            });
+        }
+    }
+}
+
+struct Importer<'r> {
+    path: &'r str,
+    roots: &'r [String],
+    resolver: PythonResolver<'r>,
+}
+
+impl Importer<'_> {
+    fn resolve_import(&self, import: &ImportRecord, interner: &Interner) -> PythonResolution {
+        let specifier = import.specifier.resolve(interner);
+        let is_star = import
+            .namespace
+            .is_some_and(|namespace| namespace.resolve(interner) == "*");
+        if is_star {
+            return self.resolver.resolve_star(self.path, specifier);
+        }
+        let names: Vec<&str> = import
+            .names
+            .iter()
+            .map(|name| name.imported.resolve(interner))
+            .collect();
+        self.resolver.resolve(self.path, specifier, &names)
+    }
+
+    fn resolve_dotted_string(&self, dotted: &str) -> PythonResolution {
+        self.resolver
+            .resolve_string_target(self.path, dotted, StringTargetKind::Attribute)
+    }
+}
+
+struct Repository<'a> {
+    tracked: Vec<&'a str>,
+    index: PythonModuleIndex,
+    roots: Vec<String>,
+    script_directories: FxHashSet<String>,
+}
+
+impl<'a> Repository<'a> {
+    fn discover(
+        mut tracked: Vec<&'a str>,
+        importers: &[&FileFact],
+        root: &Path,
+        vfs: &dyn Vfs,
+    ) -> (Self, Vec<Diagnostic>) {
+        tracked.sort_unstable();
+        let discovered = PythonRoots::discover(root, &tracked, vfs, &[] as &[&str]);
+        let script_directories = importers
+            .iter()
+            .filter(|importer| importer.annotations.get(&PYTHON_SCRIPT) == Some(true))
+            .map(|importer| parent(importer.path.as_str()).to_string())
+            .collect();
+        let mut repository = Self {
+            index: PythonModuleIndex::build(&tracked),
+            tracked,
+            roots: discovered.roots,
+            script_directories,
+        };
+        for directory in repository.sys_path_directories(importers) {
+            if !repository.roots.contains(&directory) {
+                repository.roots.push(directory);
+            }
+        }
+        (repository, discovered.diagnostics)
+    }
+
+    fn sys_path_directories(&self, importers: &[&FileFact]) -> Vec<String> {
+        let mut directories = Vec::new();
+        for importer in importers {
+            let references = importer
+                .annotations
+                .get(&PYTHON_PATH_REFS)
+                .unwrap_or_default();
+            for reference in references
+                .iter()
+                .filter(|reference| reference.kind == PythonPathKind::SysPathInsert)
+            {
+                let paths = self.referenced_paths(importer.path.as_str(), reference, &self.roots);
+                directories.extend(
+                    paths
+                        .into_iter()
+                        .filter(|path| !self.files_below(path).is_empty()),
+                );
+            }
+        }
+        directories
+    }
+
+    fn reach_of(&self, fact: &FileFact, interner: &Interner) -> Reach {
+        let path = fact.path.as_str();
+        let roots = self.roots_of(path);
+        let importer = Importer {
+            path,
+            roots: &roots,
+            resolver: PythonResolver::new(&self.index, &roots),
+        };
+        let mut reach = Reach::default();
+
+        for import in fact
+            .parsed
+            .imports
+            .iter()
+            .filter(|import| !import.is_type_only)
+        {
+            let specifier = import.specifier.resolve(interner);
+            let origin = Origin {
+                kind: if import.is_dynamic {
+                    EdgeKind::Dynamic
+                } else {
+                    EdgeKind::Resolved
+                },
+                raw_specifier: Some(import.specifier),
+                reported_as: Some((specifier, import.span)),
+            };
+            reach.add(importer.resolve_import(import, interner), origin);
+        }
+
+        let string_targets = fact
+            .annotations
+            .get(&PYTHON_STRING_TARGETS)
+            .unwrap_or_default();
+        for target in &string_targets {
+            let span = Span {
+                start: target.start,
+                end: target.end,
+            };
+            let origin = Origin {
+                reported_as: Some((&target.target, span)),
+                ..Origin::unreported(EdgeKind::Resolved)
+            };
+            reach.add(importer.resolve_dotted_string(&target.target), origin);
+        }
+
+        let sites = fact.annotations.get(&PYTHON_SITES).unwrap_or_default();
+        for site in &sites {
+            if let Some(PythonSiteClass::Bounded(bound)) = &site.class {
+                self.add_bounded_modules(&mut reach, &importer, bound);
+            }
+        }
+
+        let references = fact.annotations.get(&PYTHON_PATH_REFS).unwrap_or_default();
+        for reference in references
+            .iter()
+            .filter(|reference| reference.kind != PythonPathKind::SysPathInsert)
+        {
+            for referenced in self.referenced_paths(path, reference, &roots) {
+                for file in self.files_at(&referenced) {
+                    reach.link(file.to_string(), Origin::unreported(EdgeKind::Resolved));
+                }
+            }
+        }
+
+        reach.links.retain(|link| link.to != path);
+        reach
+    }
+
+    fn roots_of(&self, importer: &str) -> Cow<'_, [String]> {
+        let own: Vec<String> = ancestors(parent(importer))
+            .filter(|directory| self.script_directories.contains(*directory))
+            .filter(|directory| !self.roots.iter().any(|root| root == directory))
+            .map(str::to_string)
+            .collect();
+        if own.is_empty() {
+            Cow::Borrowed(&self.roots)
+        } else {
+            Cow::Owned(self.roots.iter().cloned().chain(own).collect())
+        }
+    }
+
+    fn add_bounded_modules(&self, reach: &mut Reach, importer: &Importer<'_>, bound: &PythonBound) {
+        match bound {
+            PythonBound::Table(entries) => {
+                for entry in entries {
+                    reach.add(importer.resolve_dotted_string(entry), BOUNDED_IMPORT);
+                }
+            }
+            PythonBound::Prefix(prefix) => self.add_modules_with_prefix(reach, importer, prefix),
+            PythonBound::Anchor(anchor) if anchor == OWN_PACKAGE => {
+                self.add_own_package_modules(reach, importer)
+            }
+            PythonBound::Anchor(anchor) => {
+                let top_level = anchor.split('.').next().unwrap_or(anchor);
+                self.add_modules_with_prefix(reach, importer, &format!("{top_level}."))
+            }
+        }
+    }
+
+    fn add_modules_with_prefix(&self, reach: &mut Reach, importer: &Importer<'_>, prefix: &str) {
+        for module in self.modules_with_prefix(importer.roots, prefix) {
+            let resolution = importer.resolver.resolve(importer.path, &module, &[]);
+            reach.add(resolution, BOUNDED_IMPORT);
+        }
+    }
+
+    fn add_own_package_modules(&self, reach: &mut Reach, importer: &Importer<'_>) {
+        let regular_packages: Vec<&str> = ancestors(parent(importer.path))
+            .take_while(|directory| !directory.is_empty())
+            .take_while(|directory| self.has_file(&format!("{directory}/{PACKAGE_INIT}")))
+            .collect();
+        let Some(top_level) = regular_packages.last() else {
+            let namespace_packages: Vec<&str> = importer
+                .roots
+                .iter()
+                .filter_map(|root| path_below(importer.path, root)?.split_once('/'))
+                .map(|(package, _rest)| package)
+                .collect();
+            for package in namespace_packages {
+                self.add_modules_with_prefix(reach, importer, &format!("{package}."));
+            }
+            return;
+        };
+        let own_inits: Vec<String> = regular_packages
+            .iter()
+            .map(|package| format!("{package}/{PACKAGE_INIT}"))
+            .collect();
+        for file in self.files_below(top_level) {
+            if is_module_file(file) && !own_inits.iter().any(|init| init == file) {
+                reach.link(file.to_string(), BOUNDED_IMPORT);
+            }
+        }
+    }
+
+    fn modules_with_prefix(&self, roots: &[String], prefix: &str) -> BTreeSet<String> {
+        let path_prefix = prefix.replace('.', "/");
+        let mut modules = BTreeSet::new();
+        for root in roots {
+            let start = if root.is_empty() {
+                path_prefix.clone()
+            } else {
+                format!("{root}/{path_prefix}")
+            };
+            modules.extend(
+                self.files_starting_with(&start)
+                    .iter()
+                    .filter(|file| is_module_file(file))
+                    .filter_map(|file| module_name(path_below(file, root)?)),
+            );
+        }
+        modules
+    }
+
+    fn referenced_paths(
+        &self,
+        importer: &str,
+        reference: &PythonPathRef,
+        roots: &[String],
+    ) -> Vec<String> {
+        let bases: Vec<String> = match &reference.anchor {
+            PythonPathAnchor::FileDir => vec![parent(importer).to_string()],
+            PythonPathAnchor::Cwd => ancestors(parent(importer)).map(str::to_string).collect(),
+            PythonPathAnchor::ModuleFile(module) => self.module_files(importer, module, roots),
+        };
+        bases
+            .iter()
+            .filter_map(|base| join(base, &reference.path))
+            .collect()
+    }
+
+    fn module_files(&self, importer: &str, module: &str, roots: &[String]) -> Vec<String> {
+        let name = module.trim_start_matches('.');
+        let level = module.len() - name.len();
+        let bases: Vec<&str> = match level {
+            0 => roots.iter().map(String::as_str).collect(),
+            _ => ancestors(parent(importer))
+                .nth(level - 1)
+                .into_iter()
+                .collect(),
+        };
+        let module_path = name.replace('.', "/");
+        let candidates = if module_path.is_empty() {
+            vec![PACKAGE_INIT.to_string()]
+        } else {
+            vec![
+                format!("{module_path}.py"),
+                format!("{module_path}/{PACKAGE_INIT}"),
+            ]
+        };
+        bases
+            .iter()
+            .flat_map(|base| candidates.iter().filter_map(|file| join(base, file)))
+            .filter(|file| self.has_file(file))
+            .collect()
+    }
+
+    fn has_file(&self, path: &str) -> bool {
+        self.tracked.binary_search(&path).is_ok()
+    }
+
+    fn files_at(&self, path: &str) -> &[&'a str] {
+        match self.tracked.binary_search(&path) {
+            Ok(position) => &self.tracked[position..=position],
+            Err(_) => self.files_below(path),
+        }
+    }
+
+    fn files_below(&self, directory: &str) -> &[&'a str] {
+        if directory.is_empty() {
+            &self.tracked
+        } else {
+            self.files_starting_with(&format!("{directory}/"))
+        }
+    }
+
+    fn files_starting_with(&self, prefix: &str) -> &[&'a str] {
+        let start = self.tracked.partition_point(|path| *path < prefix);
+        let count = self.tracked[start..].partition_point(|path| path.starts_with(prefix));
+        &self.tracked[start..start + count]
+    }
+}
+
+fn add_edges(ctx: &mut ReducerContext<'_>, importer: &FileFact, links: Vec<Link>) {
+    for link in links {
+        let to = FileId::new(ctx.interner.intern(&link.to));
+        if ctx.graph.node(to).is_none() {
+            ctx.graph.add_node(FileNode {
+                file_id: to,
+                path: RootRelativePath::new(link.to),
+                annotations: Annotations::new(),
+            });
+        }
+        ctx.graph.add_edge(FileEdge {
+            from: importer.file_id,
+            to,
+            kind: link.kind,
+            is_type_only: false,
+            symbol_flow: None,
+            raw_specifier: link.raw_specifier,
+        });
+    }
+}
+
+fn report_misses(ctx: &mut ReducerContext<'_>, importer: &str, misses: &[Miss]) {
+    if misses.is_empty() {
+        return;
+    }
+    let source = ctx.vfs.read_to_string(&ctx.root.join(importer)).ok();
+    for miss in misses {
+        let diagnostic = Diagnostic::new(
+            ErrorCode::UnresolvedImport,
+            format!(
+                "cannot resolve '{}' from '{importer}': {}",
+                miss.specifier, miss.reason
+            ),
+        )
+        .with_file(importer)
+        .with_span(miss.span)
+        .with_help(UNRESOLVED_HELP);
+        ctx.diagnostics.push(match &source {
+            Some(source) => diagnostic.with_location(miss.span.start_line_column(source)),
+            None => diagnostic,
+        });
+    }
+}
+
+fn parent(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(parent, _name)| parent)
+}
+
+fn ancestors(directory: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(directory), |&directory| {
+        (!directory.is_empty()).then(|| parent(directory))
+    })
+}
+
+fn path_below<'p>(path: &'p str, root: &str) -> Option<&'p str> {
+    if root.is_empty() {
+        Some(path)
+    } else {
+        path.strip_prefix(root)?.strip_prefix('/')
+    }
+}
+
+fn join(base: &str, relative: &str) -> Option<String> {
+    let mut segments: Vec<&str> = base
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .collect();
+    for segment in relative.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                segments.pop()?;
+            }
+            name => segments.push(name),
+        }
+    }
+    Some(segments.join("/"))
+}
+
+fn is_module_file(path: &str) -> bool {
+    MODULE_SUFFIXES.iter().any(|suffix| path.ends_with(suffix))
+}
+
+fn module_name(path_below_root: &str) -> Option<String> {
+    let (directory, file_name) = path_below_root
+        .rsplit_once('/')
+        .unwrap_or(("", path_below_root));
+    let stem = file_name
+        .split('.')
+        .next()
+        .filter(|stem| *stem != "__init__");
+    let segments: Vec<&str> = directory
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .chain(stem)
+        .collect();
+    (!segments.is_empty()).then(|| segments.join("."))
+}

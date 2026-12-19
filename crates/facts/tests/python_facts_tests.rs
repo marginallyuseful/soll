@@ -1,0 +1,334 @@
+//! Facts for Python files: imports, parser annotations and the report of unbounded sites.
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use soll_core::annotations::{AnnotationKey, TypeTag};
+use soll_core::category::{FileCategory, Language};
+use soll_core::{DiagnosticBag, ErrorCode, FileId, Interner, MemoryFs};
+use soll_facts::cache_convert::{from_cached, to_cached};
+use soll_facts::collection::{collect_facts, CollectFactsContext};
+use soll_facts::custom::non_literal::NON_LITERAL_IMPORTS;
+use soll_facts::custom::registry::FactCollectorRegistry;
+use soll_facts::extract::extract_file_fact;
+use soll_facts::types::{ContentHash, FileFact};
+use soll_parser::python::{PYTHON_SITES, PYTHON_STRING_TARGETS};
+use soll_store::traits::BlobCache;
+use soll_store::types::{CachedFileFact, ResolvedManifest};
+
+const ROOT: &str = "/project";
+const OVERSIZED: AnnotationKey<bool> = AnnotationKey::new("python.oversized", TypeTag::Bool);
+const LEGACY_PARSE_LIMIT: usize = 100 * 1024;
+const LARGE_PARSE_LIMIT: usize = 2 * 1024 * 1024;
+
+const COMPUTED_IMPORT: &str =
+    "import importlib\nimport os\n\nimportlib.import_module(os.environ[\"X\"])\n";
+const COMPUTED_IMPORT_REPORT: &str = "pkg/loader.py:4:1 cannot resolve \
+     'importlib.import_module(os.environ[\"X\"])' from 'pkg/loader.py': \
+     the specifier is not a string literal";
+const UNRESOLVED_READ: &str = "import os\n\ndata = open(os.environ[\"DATA\"]).read()\n";
+
+struct Extraction {
+    fact: FileFact,
+    interner: Interner,
+    diagnostics: DiagnosticBag,
+}
+
+impl Extraction {
+    fn import_specifiers(&self) -> Vec<&str> {
+        self.fact
+            .parsed
+            .imports
+            .iter()
+            .map(|import| import.specifier.resolve(&self.interner))
+            .collect()
+    }
+
+    fn non_literal_calls(&self) -> Vec<String> {
+        self.fact
+            .annotations
+            .get(&NON_LITERAL_IMPORTS)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|entry| entry.call)
+            .collect()
+    }
+}
+
+fn extract(path: &str, source: &str) -> Extraction {
+    let absolute = format!("{ROOT}/{path}");
+    let mut fs = MemoryFs::new();
+    fs.add_file(&absolute, source);
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let file_id = FileId::new(interner.intern(path));
+    let fact = extract_file_fact(
+        Path::new(&absolute),
+        Path::new(ROOT),
+        file_id,
+        &mut interner,
+        &fs,
+        &mut diagnostics,
+        &FactCollectorRegistry::new().with_defaults(),
+    )
+    .expect("a Python file gets a fact");
+    Extraction {
+        fact,
+        interner,
+        diagnostics,
+    }
+}
+
+fn reports(diagnostics: &DiagnosticBag, code: ErrorCode) -> Vec<String> {
+    diagnostics
+        .diagnostics()
+        .iter()
+        .filter(|diagnostic| diagnostic.code == code)
+        .map(|diagnostic| {
+            let location = diagnostic.location.expect("a location");
+            format!(
+                "{}:{}:{} {}",
+                diagnostic.file.as_deref().unwrap_or("-"),
+                location.line,
+                location.column,
+                diagnostic.message
+            )
+        })
+        .collect()
+}
+
+fn python_source_of(size: usize) -> String {
+    let mut source = String::from("import b\n");
+    while source.len() < size {
+        source.push_str("x = 1\n");
+    }
+    source
+}
+
+#[test]
+fn python_file_gets_fact() {
+    let extraction = extract("a.py", "import b\n");
+
+    assert_eq!(extraction.import_specifiers(), ["b"]);
+    assert_eq!(
+        extraction.fact.category,
+        FileCategory::Source(Language::Python)
+    );
+}
+
+#[test]
+fn python_fact_keeps_parser_annotations() {
+    let extraction = extract(
+        "tests/test_a.py",
+        "from unittest import mock\n\ndef test_f():\n    with mock.patch(\"a.b.f\"):\n        pass\n",
+    );
+
+    let targets: Vec<String> = extraction
+        .fact
+        .annotations
+        .get(&PYTHON_STRING_TARGETS)
+        .expect("the fact has the string targets")
+        .into_iter()
+        .map(|target| target.target)
+        .collect();
+    assert_eq!(targets, ["a.b.f"]);
+}
+
+#[test]
+fn python_annotations_survive_cache_round_trip() {
+    let extraction = extract("pkg/loader.py", COMPUTED_IMPORT);
+    let sites = extraction.fact.annotations.get(&PYTHON_SITES);
+
+    let cached = to_cached(&extraction.fact, &extraction.interner, &[0; 8]);
+    let restored = from_cached(&cached, &mut Interner::new());
+
+    assert_eq!(sites.as_ref().map(Vec::len), Some(1));
+    assert_eq!(restored.annotations.get(&PYTHON_SITES), sites);
+}
+
+#[test]
+fn python_class4_site_is_non_literal_import() {
+    let extraction = extract("pkg/loader.py", COMPUTED_IMPORT);
+
+    assert_eq!(
+        extraction.non_literal_calls(),
+        ["importlib.import_module(os.environ[\"X\"])"]
+    );
+    assert_eq!(
+        reports(&extraction.diagnostics, ErrorCode::UnresolvedImport),
+        [COMPUTED_IMPORT_REPORT]
+    );
+}
+
+#[test]
+fn python_class1_2_3_sites_are_not_non_literal() {
+    let extraction = extract(
+        "pkg/loader.py",
+        "import importlib\n\ndef load(name):\n    importlib.import_module(f\"plugins.{name}\")\n    importlib.import_module(name)\n    exec(name)\n",
+    );
+
+    let sites = extraction.fact.annotations.get(&PYTHON_SITES);
+    assert_eq!(sites.map(|sites| sites.len()), Some(3));
+    assert!(extraction.non_literal_calls().is_empty());
+    assert!(reports(&extraction.diagnostics, ErrorCode::UnresolvedImport).is_empty());
+}
+
+#[test]
+fn python_unresolved_read_is_non_literal_only_in_a_test_module() {
+    let production = extract("pkg/loader.py", UNRESOLVED_READ);
+    assert_eq!(
+        production
+            .fact
+            .annotations
+            .get(&PYTHON_SITES)
+            .map(|sites| sites.len()),
+        Some(1)
+    );
+    assert!(production.non_literal_calls().is_empty());
+
+    for test_module in [
+        "tests/conftest.py",
+        "tests/test_loader.py",
+        "tests/loader_test.py",
+    ] {
+        let extraction = extract(test_module, UNRESOLVED_READ);
+        assert_eq!(
+            extraction.non_literal_calls(),
+            ["open(os.environ[\"DATA\"])"],
+            "{test_module}"
+        );
+    }
+}
+
+#[test]
+fn python_site_text_over_several_lines_is_one_line_in_the_report() {
+    let extraction = extract(
+        "pkg/loader.py",
+        "import importlib\nimport os\n\nimportlib.import_module(\n    os.environ[\"X\"],\n)\n",
+    );
+
+    assert_eq!(
+        extraction.non_literal_calls(),
+        ["importlib.import_module( os.environ[\"X\"], )"]
+    );
+}
+
+struct MemoryBlobCache {
+    blobs: Mutex<Vec<CachedFileFact>>,
+}
+
+impl BlobCache for MemoryBlobCache {
+    fn get(&self, content_hash: &[u8; 8]) -> Option<CachedFileFact> {
+        self.blobs
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|blob| &blob.content_hash == content_hash)
+            .cloned()
+    }
+
+    fn put(&self, fact: &CachedFileFact) {
+        self.blobs.lock().unwrap().push(fact.clone());
+    }
+
+    fn flush(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+struct Collection {
+    unresolved: Vec<String>,
+    tier_one_hits: u64,
+}
+
+fn collect(
+    fs: &MemoryFs,
+    path: &str,
+    registry: &FactCollectorRegistry,
+    blob_cache: &MemoryBlobCache,
+    manifest: Option<&ResolvedManifest>,
+) -> Collection {
+    let ctx = CollectFactsContext {
+        root: Path::new(ROOT),
+        vfs: fs,
+        registry,
+        cache_validator: None,
+        index_sizes: None,
+        blob_cache: Some(blob_cache),
+        resolved_manifest: manifest,
+        source_hash: None,
+    };
+    let files = vec![PathBuf::from(format!("{ROOT}/{path}"))];
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let (facts, _profile, timing) =
+        collect_facts(&files, &mut interner, &mut diagnostics, &ctx, None);
+    assert_eq!(facts.len(), 1, "one fact for {path}");
+    Collection {
+        unresolved: reports(&diagnostics, ErrorCode::UnresolvedImport),
+        tier_one_hits: timing.cache_tier1_hits,
+    }
+}
+
+#[test]
+fn python_report_same_on_warm_cache() {
+    let path = "pkg/loader.py";
+    let mut fs = MemoryFs::new();
+    fs.add_file(&format!("{ROOT}/{path}"), COMPUTED_IMPORT);
+    let registry = FactCollectorRegistry::new().with_defaults();
+    let blob_cache = MemoryBlobCache {
+        blobs: Mutex::new(Vec::new()),
+    };
+
+    let cold = collect(&fs, path, &registry, &blob_cache, None);
+    let manifest = ResolvedManifest {
+        commit: [0u8; 20],
+        entries: vec![(
+            path.to_owned(),
+            ContentHash::from_bytes(COMPUTED_IMPORT.as_bytes()).0,
+        )],
+        collector_fingerprint: registry.fingerprint(),
+        config_hash: 0,
+        changed_since: None,
+        resolutions: None,
+        graph_bytes: None,
+        extension_index: None,
+        topology_bytes: None,
+        interner_strings: None,
+    };
+    let warm = collect(&fs, path, &registry, &blob_cache, Some(&manifest));
+
+    assert_eq!(cold.unresolved, [COMPUTED_IMPORT_REPORT]);
+    assert_eq!(cold.tier_one_hits, 0);
+    assert_eq!(warm.unresolved, cold.unresolved);
+    assert_eq!(warm.tier_one_hits, 1);
+}
+
+#[test]
+fn oversized_python_file_is_tainted() {
+    let extraction = extract("pkg/big.py", &python_source_of(3 * 1024 * 1024));
+
+    assert!(extraction.import_specifiers().is_empty());
+    assert_eq!(extraction.fact.annotations.get(&OVERSIZED), Some(true));
+    assert_eq!(
+        extraction
+            .diagnostics
+            .diagnostics()
+            .iter()
+            .filter(|diagnostic| diagnostic.code == ErrorCode::OversizedFile)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn python_file_between_the_two_parse_limits_is_parsed() {
+    let source = python_source_of(LEGACY_PARSE_LIMIT + 1024);
+    assert!(source.len() < LARGE_PARSE_LIMIT);
+
+    let extraction = extract("pkg/medium.py", &source);
+
+    assert_eq!(extraction.import_specifiers(), ["b"]);
+    assert_eq!(extraction.fact.annotations.get(&OVERSIZED), None);
+    assert!(extraction.diagnostics.diagnostics().is_empty());
+}
