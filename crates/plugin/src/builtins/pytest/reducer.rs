@@ -5,10 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use soll_core::annotations::Annotations;
 use soll_core::error::{Diagnostic, ErrorCode};
 use soll_core::{FileId, RootRelativePath};
+use soll_core::{LineColumn, Span};
 use soll_graph::reducer::traits::GraphReducer;
 use soll_graph::reducer::types::ReducerContext;
 use soll_graph::types::{EdgeKind, FileEdge, FileNode};
-use soll_parser::python::{PYTHON_HOOKS, PYTHON_SESSION_PLUGINS};
+use soll_parser::python::{PythonSiteKind, PYTHON_HOOKS, PYTHON_SESSION_PLUGINS, PYTHON_SITES};
 use soll_pytest_config::{ConfigFile, PytestProjects, Settings};
 use soll_resolver::python::{PythonResolution, PythonResolver};
 use soll_resolver::python_index::{PythonModuleIndex, PythonRoots};
@@ -16,12 +17,14 @@ use soll_resolver::python_index::{PythonModuleIndex, PythonRoots};
 use super::{
     ancestors, parent, sys_path_of, PYTEST_COLLECTION_ROOTS, PYTEST_CONFIG_PARSED,
     PYTEST_DECLARES_PLUGINS, PYTEST_NESTED_CONFTEST, PYTEST_SESSION_CONFTEST, PYTEST_STARTUP_HOOKS,
-    PYTEST_TEST,
+    PYTEST_TEST, PYTEST_UNREAD_ENTRY_POINTS,
 };
 
 const PYTHON_SUFFIX: &str = ".py";
 const CONFTEST: &str = "conftest.py";
 const PACKAGE_INIT: &str = "__init__.py";
+const SETUP_SCRIPT: &str = "setup.py";
+const ENTRY_POINT_GROUP: &str = "pytest11";
 const NO_IMPORTER: &str = "";
 const REPOSITORY_ROOT: &str = "";
 const STARTUP_HOOKS: [&str; 2] = ["pytest_addoption", "pytest_configure"];
@@ -58,6 +61,8 @@ impl GraphReducer for PytestReducer {
         let governing = governing_configs(&projects);
         let outer_runs = outer_runs(ctx, &governing, &tracked);
         report_config_problems(ctx, &projects);
+        report_untainted_sites(ctx);
+        mark_unread_entry_points(ctx, &projects);
         mark_governing_configs(ctx, &governing);
 
         let plugin_declarations = test_files_that_declare_plugins(ctx, &projects);
@@ -425,6 +430,58 @@ fn report_config_problems(ctx: &mut ReducerContext<'_>, projects: &PytestProject
             )
             .with_file(&problem.file),
         );
+    }
+}
+
+fn report_untainted_sites(ctx: &mut ReducerContext<'_>) {
+    let mut reports: Vec<(String, u32, Diagnostic)> = Vec::new();
+    for (_file_id, fact) in ctx.facts.iter() {
+        let path = fact.path.as_str();
+        for site in fact.annotations.get(&PYTHON_SITES).unwrap_or_default() {
+            let what = match site.kind {
+                PythonSiteKind::ExecOrEval => "exec or eval of code that soll cannot read",
+                PythonSiteKind::SysModulesWrite => "a write to sys.modules",
+                _ => continue,
+            };
+            reports.push((
+                path.to_string(),
+                site.start,
+                Diagnostic::new(
+                    ErrorCode::UnresolvedImport,
+                    format!("'{path}' has {what}; soll does not follow it and selects no extra tests for it"),
+                )
+                .with_file(path)
+                .with_span(Span {
+                    start: site.start,
+                    end: site.end,
+                })
+                .with_location(LineColumn {
+                    line: site.line,
+                    column: site.column,
+                }),
+            ));
+        }
+    }
+    reports.sort_by(|left, right| (&left.0, left.1).cmp(&(&right.0, right.1)));
+    for (_path, _start, report) in reports {
+        ctx.diagnostics.push(report);
+    }
+}
+
+fn mark_unread_entry_points(ctx: &mut ReducerContext<'_>, projects: &PytestProjects) {
+    let setup_scripts: BTreeSet<String> = projects
+        .diagnostics()
+        .iter()
+        .filter(|problem| {
+            file_name(&problem.file) == SETUP_SCRIPT && problem.reason.contains(ENTRY_POINT_GROUP)
+        })
+        .map(|problem| problem.file.clone())
+        .collect();
+    for setup_script in setup_scripts {
+        let setup_node = node_of(ctx, &setup_script);
+        if let Some(node) = ctx.graph.node_mut(setup_node) {
+            node.annotations.set(&PYTEST_UNREAD_ENTRY_POINTS, &true);
+        }
     }
 }
 

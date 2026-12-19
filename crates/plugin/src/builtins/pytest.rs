@@ -12,6 +12,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use soll_core::annotations::{AnnotationKey, TypeTag};
+use soll_core::error::Diagnostic;
 use soll_core::Vfs;
 use soll_facts::custom::traits::FactCollector;
 use soll_graph::reducer::builtins::python::SysPathLookup;
@@ -61,6 +62,20 @@ pub const PYTEST_NESTED_CONFTEST: AnnotationKey<Vec<String>> =
 /// pytest calls `pytest_addoption` and `pytest_configure` when it loads the conftest.
 pub const PYTEST_STARTUP_HOOKS: AnnotationKey<Vec<String>> =
     AnnotationKey::new("python.pytest_startup_hooks", TypeTag::VecString);
+
+/// Annotation key on a `setup.py` that declares `pytest11` entry points.
+/// soll does not read them, so each run of its project loads plugins that soll does not know.
+/// The projection runs all tests of each such project.
+pub const PYTEST_UNREAD_ENTRY_POINTS: AnnotationKey<bool> =
+    AnnotationKey::new("python.pytest_unread_entry_points", TypeTag::Bool);
+
+const UNKNOWN_ADDOPTS_OPTION: &str = "pytest configuration: addopts: soll does not know the option";
+
+/// Returns true for a diagnostic that does not change the selection of tests.
+/// The CLI lists it as a warning, so `--strict` does not fail on it.
+pub fn is_selection_neutral(diagnostic: &Diagnostic) -> bool {
+    diagnostic.message.starts_with(UNKNOWN_ADDOPTS_OPTION)
+}
 
 /// Reads the pytest configuration and returns the lookup from a file to the directories that
 /// pytest puts on `sys.path` for it. The Python reducer uses these directories as import roots.

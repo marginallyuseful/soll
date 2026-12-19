@@ -46,16 +46,19 @@ use soll_cli::output::{
     AnalysisData, CliError, CliResponse, ConfigData, FactsCacheTiming, FileTimingEntry,
     ParseProfile, ReducerGroupTiming, ReducerTiming, ResolveData, Timing,
 };
+use soll_cli::python_taint::add_files_that_reach_taint;
 use soll_cli_inspect::output::{
     DisplayFilter, InspectData, InspectOptions, OutputFormat, StructuralFilter,
 };
 use soll_core::config::{SollConfig, KNOWN_COLLECTORS};
+use soll_core::error::Diagnostic;
 use soll_core::vfs::{OsFs, Vfs};
 use soll_facts::custom::dynamic_require::DynamicRequireCollector;
 use soll_facts::custom::jest_mock::JestMockCollector;
 use soll_facts::custom::react_lazy::ReactLazyCollector;
 use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_graph::affected::AffectedSet;
+use soll_plugin::builtins::pytest::is_selection_neutral;
 use soll_plugin::registry::PluginRegistry;
 use soll_store::git_cache::GitCache;
 
@@ -517,19 +520,19 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         &cwd,
     );
 
-    // Collect soft errors from the graph build diagnostics.
-    let mut errors: Vec<CliError> = build_result
-        .diagnostics
-        .diagnostics()
-        .iter()
-        .map(|d| CliError {
-            code: "DIAGNOSTIC".to_string(),
-            message: d.message.clone(),
-            file: d.file.clone(),
-            line: d.location.map(|l| l.line),
-            column: d.location.map(|l| l.column),
-            help: None,
-        })
+    let (warning_diagnostics, error_diagnostics): (Vec<&Diagnostic>, Vec<&Diagnostic>) =
+        build_result
+            .diagnostics
+            .diagnostics()
+            .iter()
+            .partition(|d| is_selection_neutral(d));
+    let warnings: Vec<CliError> = warning_diagnostics
+        .into_iter()
+        .map(cli_error_of_diagnostic)
+        .collect();
+    let mut errors: Vec<CliError> = error_diagnostics
+        .into_iter()
+        .map(cli_error_of_diagnostic)
         .collect();
 
     // Resolve changed file paths to FileIds via the interner.
@@ -576,6 +579,9 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     // Compute the affected set from changed files and changed packages — time it.
     let affected_start = Instant::now();
     let mut affected = AffectedSet::compute_with_deps(&changed_ids, &changed_packages, graph);
+    if !changed_file_paths.is_empty() {
+        add_files_that_reach_taint(&mut affected, graph);
+    }
 
     // Conservative-deopt safety net (F-1): a manifest change that could not
     // be diffed precisely must never leave the affected set empty. Union in
@@ -614,6 +620,7 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
                     "ok": true,
                     "data": json_value,
                     "errors": errors.iter().map(|e| serde_json::to_value(e).unwrap()).collect::<Vec<_>>(),
+                    "warnings": warnings.iter().map(|w| serde_json::to_value(w).unwrap()).collect::<Vec<_>>(),
                     "timing": serde_json::to_value(timing_to_output(&timing, affected_ms)).unwrap(),
                 });
                 println!("{}", serde_json::to_string(&envelope).unwrap());
@@ -732,7 +739,8 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
 
     let has_errors = !errors.is_empty();
 
-    let response = CliResponse::ok(data, errors, timing_to_output(&timing, affected_ms));
+    let response = CliResponse::ok(data, errors, timing_to_output(&timing, affected_ms))
+        .with_warnings(warnings);
     response.print();
 
     // Wait for the background cache flush to finish before the process exits.
@@ -744,6 +752,17 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         Ok(1)
     } else {
         Ok(0)
+    }
+}
+
+fn cli_error_of_diagnostic(diagnostic: &Diagnostic) -> CliError {
+    CliError {
+        code: "DIAGNOSTIC".to_string(),
+        message: diagnostic.message.clone(),
+        file: diagnostic.file.clone(),
+        line: diagnostic.location.map(|l| l.line),
+        column: diagnostic.location.map(|l| l.column),
+        help: None,
     }
 }
 

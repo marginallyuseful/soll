@@ -269,6 +269,7 @@ fn affected_cli_cli_response_envelope_has_required_keys() {
         ok: true,
         data: Some(data),
         errors: vec![],
+        warnings: vec![],
         timing: Timing {
             total_ms: 42,
             ..Timing::default()

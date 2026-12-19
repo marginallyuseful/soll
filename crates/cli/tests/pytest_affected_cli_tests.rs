@@ -930,7 +930,7 @@ fn strict_exits_1_with_an_error_in_the_list() {
     let repository = repository_with(&with_file(
         &SINGLE_PROJECT,
         "pytest.ini",
-        "[pytest]\naddopts = --frobnicate\n",
+        "[pytest]\naddopts = -p fixtures.missing\n",
     ));
 
     let lenient = affected_by(repository.path(), "tests/helpers.py");
@@ -946,7 +946,7 @@ fn strict_exits_1_with_an_error_in_the_list() {
         strict
             .error_messages()
             .iter()
-            .any(|message| message.contains("--frobnicate")),
+            .any(|message| message.contains("fixtures.missing")),
         "{:?}",
         strict.error_messages()
     );

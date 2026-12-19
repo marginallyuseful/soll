@@ -11,12 +11,19 @@
 //! project needs `file-relative`. If `Rust` reducer resolves specifiers,
 //! the project needs the `rust` plugin. Plugin-contributed reducers are
 //! mapped back to their owning plugin via [`reducer_to_plugin`].
+//! The Python and pytest plugins add graph edges, not specifier wins, so the
+//! graph nodes show them: a `.py` file, and a file that a pytest run collects.
 
 use std::collections::{HashMap, HashSet};
 
 use soll_graph::reducer::builtins::barrel_classifier::BARREL;
 use soll_graph::reducer::pipeline::PipelineAttribution;
 use soll_graph::types::ImportGraph;
+use soll_plugin::builtins::pytest::PYTEST_TEST;
+
+const PYTHON_SUFFIX: &str = ".py";
+const PYTHON_PLUGIN: &str = "python";
+const PYTEST_PLUGIN: &str = "pytest";
 
 /// Summary of diagnose analysis: which reducers contributed and what
 /// annotations were found. Used to generate the TOML recommendation.
@@ -46,7 +53,7 @@ impl DiagnoseResult {
         let has_barrel_annotations = graph
             .nodes()
             .any(|node| node.annotations.get(&BARREL).is_some());
-        let mut detected_plugins = HashSet::new();
+        let mut detected_plugins = plugins_detected_from_nodes(graph);
         for (reducer_name, count) in &reducer_wins {
             if *count > 0 {
                 if let Some(plugin) = reducer_to_plugin(reducer_name) {
@@ -60,6 +67,19 @@ impl DiagnoseResult {
             detected_plugins,
         }
     }
+}
+
+fn plugins_detected_from_nodes(graph: &ImportGraph) -> HashSet<String> {
+    let mut detected = HashSet::new();
+    for node in graph.nodes() {
+        if node.path.as_str().ends_with(PYTHON_SUFFIX) {
+            detected.insert(PYTHON_PLUGIN.to_owned());
+        }
+        if node.annotations.has(&PYTEST_TEST) {
+            detected.insert(PYTEST_PLUGIN.to_owned());
+        }
+    }
+    detected
 }
 
 /// Maps a reducer name to the config provision it belongs to.
@@ -108,6 +128,8 @@ const ALL_BUILTIN_PLUGINS: &[&str] = &[
     "vitest",
     "bun",
     "dynamic-imports",
+    PYTHON_PLUGIN,
+    PYTEST_PLUGIN,
 ];
 
 /// Generates a `soll.toml` recommendation from diagnose results.

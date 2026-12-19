@@ -236,6 +236,9 @@ pub struct CliResponse<T: Serialize> {
     pub data: Option<T>,
     /// Diagnostic messages accumulated during the command.
     pub errors: Vec<CliError>,
+    /// Diagnostics that do not change the result. `--strict` does not count them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<CliError>,
     /// Performance breakdown for this invocation.
     pub timing: Timing,
 }
@@ -250,8 +253,15 @@ impl<T: Serialize> CliResponse<T> {
             ok: true,
             data: Some(data),
             errors,
+            warnings: Vec::new(),
             timing,
         }
+    }
+
+    /// Adds the diagnostics that do not change the result, so the output lists them apart from the errors.
+    pub fn with_warnings(mut self, warnings: Vec<CliError>) -> Self {
+        self.warnings = warnings;
+        self
     }
 
     /// Constructs a hard-failure response with no data.
@@ -264,6 +274,7 @@ impl<T: Serialize> CliResponse<T> {
             ok: false,
             data: None,
             errors,
+            warnings: Vec::new(),
             timing: Timing::default(),
         }
     }

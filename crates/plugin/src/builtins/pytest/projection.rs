@@ -7,6 +7,8 @@
 //! sets the confcutdir to `cwd`. `args` has no path argument, so pytest collects like the full run
 //! and loads the same conftest files, plugins and test modules at the same time and in the same
 //! order. `args` deselects each test file of the run that is not selected.
+//! An entry runs all tests when a `setup.py` of its project declares `pytest11` entry points that
+//! soll does not read.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,7 +19,7 @@ use soll_graph::types::FileNode;
 
 use super::manifest::is_python_manifest;
 use super::manifest::REQUIREMENTS_DIRECTORY;
-use super::{ancestors, parent, PYTEST_CONFIG_PARSED, PYTEST_TEST};
+use super::{ancestors, parent, PYTEST_CONFIG_PARSED, PYTEST_TEST, PYTEST_UNREAD_ENTRY_POINTS};
 use crate::traits::ProjectionContext;
 
 const CONFIG_OPTION: &str = "-c";
@@ -54,6 +56,7 @@ enum RunAllReason {
     UnparsedConfig { path: String },
     DeletedFile { path: String },
     ManifestChanged { path: String },
+    UnreadEntryPoints { path: String },
 }
 
 #[derive(Default)]
@@ -136,9 +139,23 @@ pub(super) fn affected_tests(
 ) -> Option<Box<dyn erased_serde::Serialize>> {
     let affected = ctx.affected?;
     let mut selections = Selections::new();
+    let mut unread_entry_points: Vec<&str> = Vec::new();
     for node in ctx.graph.nodes() {
         add_governing_config(&mut selections, node);
         add_test_file(&mut selections, node, affected);
+        if node.annotations.has(&PYTEST_UNREAD_ENTRY_POINTS) {
+            unread_entry_points.push(node.path.as_str());
+        }
+    }
+    unread_entry_points.sort_unstable();
+    for path in unread_entry_points {
+        for rootdir in rootdirs_that_a_manifest_can_affect(&selections, path) {
+            if let Some(selection) = selections.get_mut(&rootdir) {
+                selection.reasons.push(RunAllReason::UnreadEntryPoints {
+                    path: path.to_string(),
+                });
+            }
+        }
     }
     for path in changed_manifests_with_a_node(ctx) {
         for rootdir in rootdirs_that_a_manifest_can_affect(&selections, path) {
