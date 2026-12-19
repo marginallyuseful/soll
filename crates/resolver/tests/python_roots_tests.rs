@@ -1328,6 +1328,33 @@ mod python_roots {
     }
 
     #[test]
+    fn fallback_adds_a_package_outside_the_roots_when_a_root_has_the_same_name() {
+        let layout = discover(
+            &[
+                ("services/api/pyproject.toml", EMPTY_PYPROJECT),
+                ("services/api/app/__init__.py", ""),
+                ("services/api/app/models.py", ""),
+                ("services/worker/app/__init__.py", ""),
+                ("services/worker/app/models.py", ""),
+                ("services/worker/tests/test_job.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "services/api"]);
+        assert_eq!(
+            layout.resolve("services/worker/tests/test_job.py", "app.models"),
+            files(&[
+                "services/api/app/__init__.py",
+                "services/api/app/models.py",
+                "services/worker/app/__init__.py",
+                "services/worker/app/models.py",
+            ])
+        );
+        assert!(layout.discovered.diagnostics.is_empty());
+    }
+
+    #[test]
     fn build_backend_that_soll_does_not_read_gets_a_diagnostic() {
         let layout = discover(
             &[

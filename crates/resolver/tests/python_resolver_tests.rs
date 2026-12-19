@@ -1654,6 +1654,156 @@ mod python_resolver {
         }
 
         #[test]
+        fn namespace_package_outside_the_roots_is_unresolved_when_the_path_reaches_code() {
+            let repository = repository(
+                &["backend/app/api/routes.py", "backend/tests/test_routes.py"],
+                REPOSITORY_ROOT,
+            );
+
+            assert_eq!(
+                repository.resolve("backend/tests/test_routes.py", "app.api.routes", &[]),
+                package_outside_roots(&["backend/app/api/routes.py"])
+            );
+        }
+
+        #[test]
+        fn namespace_package_outside_the_roots_stays_external_when_the_path_reaches_no_code() {
+            let repository = repository(
+                &["backend/app/api/routes.py", "backend/tests/test_routes.py"],
+                REPOSITORY_ROOT,
+            );
+
+            assert_eq!(
+                repository.resolve("backend/tests/test_routes.py", "app.api", &[]),
+                external("app")
+            );
+            assert_eq!(
+                repository.resolve("backend/tests/test_routes.py", "app", &[]),
+                external("app")
+            );
+        }
+
+        #[test]
+        fn module_file_in_an_ancestor_directory_is_unresolved() {
+            let repository = repository(
+                &["backend/main.py", "backend/tests/test_api.py"],
+                REPOSITORY_ROOT,
+            );
+
+            assert_eq!(
+                repository.resolve("backend/tests/test_api.py", "main", &["app"]),
+                package_outside_roots(&["backend/main.py"])
+            );
+        }
+
+        #[test]
+        fn merges_the_files_of_an_ancestor_directory_into_a_result_with_a_diagnostic() {
+            let repository = repository(
+                &[
+                    "app/__init__.py",
+                    "tests/app/__init__.py",
+                    "tests/app/extra.py",
+                ],
+                REPOSITORY_ROOT,
+            );
+
+            assert_eq!(
+                repository.resolve("tests/t.py", "app.extra", &[]),
+                missing_module(
+                    "app.extra",
+                    &[
+                        "app/__init__.py",
+                        "tests/app/__init__.py",
+                        "tests/app/extra.py"
+                    ]
+                )
+            );
+        }
+
+        #[test]
+        fn merges_the_compiled_paths_of_an_ancestor_directory() {
+            let repository = repository(
+                &[
+                    "pkg/__init__.py",
+                    "pkg/fast.py",
+                    "tests/pkg/__init__.py",
+                    "tests/pkg/fast.so",
+                ],
+                REPOSITORY_ROOT,
+            );
+
+            assert_eq!(
+                repository.resolve("tests/t.py", "pkg.fast", &[]),
+                compiled(
+                    &["tests/pkg/fast.so"],
+                    &["pkg/__init__.py", "pkg/fast.py", "tests/pkg/__init__.py"]
+                )
+            );
+        }
+
+        #[test]
+        fn does_not_search_a_regular_package_that_is_an_ancestor() {
+            let repository = repository(
+                &["tests/__init__.py", "tests/helpers.py", "tests/test_a.py"],
+                REPOSITORY_ROOT,
+            );
+
+            assert_eq!(
+                repository.resolve("tests/test_a.py", "helpers", &[]),
+                external("helpers")
+            );
+        }
+
+        #[test]
+        fn leaves_a_standard_library_name_in_an_ancestor_directory_external() {
+            let repository = repository(
+                &["backend/json/__init__.py", "backend/tests/t.py"],
+                REPOSITORY_ROOT,
+            );
+
+            assert_eq!(
+                repository.resolve("backend/tests/t.py", "json", &[]),
+                external("json")
+            );
+        }
+
+        #[test]
+        fn subpackage_with_a_third_party_name_stays_external() {
+            let repository = repository(
+                &[
+                    "pkg/__init__.py",
+                    "pkg/integrations/__init__.py",
+                    "pkg/integrations/celery/__init__.py",
+                    "tests/test_tasks.py",
+                ],
+                REPOSITORY_ROOT,
+            );
+
+            assert_eq!(
+                repository.resolve("tests/test_tasks.py", "celery", &[]),
+                external("celery")
+            );
+        }
+
+        #[test]
+        fn import_inside_a_subpackage_with_a_third_party_name_stays_external() {
+            let repository = repository(
+                &[
+                    "pkg/__init__.py",
+                    "pkg/integrations/__init__.py",
+                    "pkg/integrations/celery/__init__.py",
+                    "pkg/integrations/celery/tasks.py",
+                ],
+                REPOSITORY_ROOT,
+            );
+
+            assert_eq!(
+                repository.resolve("pkg/integrations/celery/tasks.py", "celery", &[]),
+                external("celery")
+            );
+        }
+
+        #[test]
         fn leaves_a_standard_library_name_external() {
             let repository = repository(
                 &["tools/json/__init__.py", "tools/json/m.py"],
@@ -1774,7 +1924,7 @@ mod python_resolver {
         fn names_the_package_outside_the_roots() {
             assert_eq!(
                 UnresolvedReason::PackageOutsideRoots.to_string(),
-                "the repository has a package with this name below a directory that is not a root"
+                "the repository has a package or module with this name in a directory that is not a root"
             );
         }
 
