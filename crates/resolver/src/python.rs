@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::path::Path;
 use std::slice;
@@ -19,6 +19,7 @@ use crate::python_startup::is_startup_module;
 const PACKAGE_INIT: &str = "__init__";
 const MAIN_MODULE: &str = "__main__";
 const PATH_EXTENSIONS: [&str; 3] = ["__path__", "extend_path", "declare_namespace"];
+const IMPORT_DEPTH_LIMIT: usize = 4;
 
 /// The result of one Python import.
 ///
@@ -100,7 +101,14 @@ pub struct PythonResolver<'a> {
     index: &'a PythonModuleIndex,
     roots: &'a [String],
     files: Option<RepositoryFiles<'a>>,
-    extending_directories: RefCell<HashMap<String, Vec<&'a str>>>,
+    extending_packages: RefCell<HashMap<String, bool>>,
+    sources: RefCell<HashMap<String, Option<SourceFacts>>>,
+}
+
+#[derive(Clone)]
+struct SourceFacts {
+    mentions_a_path_extension: bool,
+    imports: Vec<ImportStatement>,
 }
 
 #[derive(Clone, Copy)]
@@ -119,7 +127,8 @@ impl<'a> PythonResolver<'a> {
             index,
             roots,
             files: None,
-            extending_directories: RefCell::default(),
+            extending_packages: RefCell::default(),
+            sources: RefCell::default(),
         }
     }
 
@@ -141,7 +150,8 @@ impl<'a> PythonResolver<'a> {
             index: self.index,
             roots,
             files: self.files,
-            extending_directories: RefCell::default(),
+            extending_packages: RefCell::default(),
+            sources: RefCell::default(),
         }
     }
 
@@ -442,13 +452,13 @@ impl<'a> PythonResolver<'a> {
         entry: &Entry<'_>,
         known: &[String],
     ) -> Vec<String> {
-        let directories = self.directories_that_can_extend(top_level, &entry.package);
-        if directories.is_empty() {
+        if !self.package_can_extend(top_level, &entry.package) {
             return Vec::new();
         }
         let targets = target_modules(&entry.absolute, entry.specifier, entry.names);
-        directories
-            .into_iter()
+        self.index
+            .directories_with(top_level)
+            .filter(|directory| !self.is_root(directory))
             .filter(|directory| *directory != entry.directory)
             .filter(|directory| !known.iter().any(|known| known == directory))
             .filter(|directory| {
@@ -460,38 +470,112 @@ impl<'a> PythonResolver<'a> {
             .collect()
     }
 
-    fn directories_that_can_extend(&self, top_level: &str, package: &str) -> Vec<&'a str> {
-        if let Some(directories) = self.extending_directories.borrow().get(package) {
-            return directories.clone();
+    fn package_can_extend(&self, top_level: &str, package: &str) -> bool {
+        if let Some(can_extend) = self.extending_packages.borrow().get(package) {
+            return *can_extend;
         }
-        let directories: Vec<&'a str> = self
+        let can_extend = self
             .index
             .directories_with(top_level)
             .filter(|directory| !self.is_root(directory))
-            .filter(|directory| {
+            .any(|directory| {
                 package_inits(self.index, directory, package)
                     .into_iter()
-                    .any(|init| self.mentions_a_path_extension(init))
-            })
-            .collect();
-        self.extending_directories
+                    .any(|init| self.module_can_extend(init))
+            });
+        self.extending_packages
             .borrow_mut()
-            .insert(package.to_string(), directories.clone());
-        directories
+            .insert(package.to_string(), can_extend);
+        can_extend
     }
 
-    fn mentions_a_path_extension(&self, init: &ModuleCandidates) -> bool {
-        let (Some(files), Some(source), true) =
-            (self.files, init.source.as_deref(), init.compiled.is_empty())
-        else {
+    fn module_can_extend(&self, module: &ModuleCandidates) -> bool {
+        let (Some(files), Some(source), true) = (
+            self.files,
+            module.source.as_deref(),
+            module.compiled.is_empty(),
+        ) else {
             return true;
         };
-        files
+        let mut visited: HashSet<String> = HashSet::from([source.to_string()]);
+        let mut layer = vec![source.to_string()];
+        for depth in 0..=IMPORT_DEPTH_LIMIT {
+            let mut next = Vec::new();
+            for path in &layer {
+                let Some(facts) = self.source_facts(files, path) else {
+                    return true;
+                };
+                if facts.mentions_a_path_extension {
+                    return true;
+                }
+                if depth == IMPORT_DEPTH_LIMIT {
+                    continue;
+                }
+                for imported in self.imported_modules(path, &facts.imports) {
+                    if imported.source.is_none() || !imported.compiled.is_empty() {
+                        return true;
+                    }
+                    let imported = imported.source.as_deref().unwrap_or_default();
+                    if visited.insert(imported.to_string()) {
+                        next.push(imported.to_string());
+                    }
+                }
+            }
+            layer = next;
+        }
+        false
+    }
+
+    fn source_facts(&self, files: RepositoryFiles<'_>, path: &str) -> Option<SourceFacts> {
+        if let Some(facts) = self.sources.borrow().get(path) {
+            return facts.clone();
+        }
+        let facts = files
             .vfs
-            .read_to_string(&files.root.join(source))
-            .map_or(true, |text| {
-                PATH_EXTENSIONS.iter().any(|name| text.contains(name))
-            })
+            .read_to_string(&files.root.join(path))
+            .ok()
+            .map(|text| SourceFacts {
+                mentions_a_path_extension: PATH_EXTENSIONS.iter().any(|name| text.contains(name)),
+                imports: import_statements(&text),
+            });
+        self.sources
+            .borrow_mut()
+            .insert(path.to_string(), facts.clone());
+        facts
+    }
+
+    fn imported_modules(
+        &self,
+        importer: &str,
+        imports: &[ImportStatement],
+    ) -> Vec<&'a ModuleCandidates> {
+        let package = split_parent(importer).0;
+        imports
+            .iter()
+            .flat_map(|statement| statement.modules())
+            .flat_map(|(level, module)| self.modules_named(package, level, &module))
+            .collect()
+    }
+
+    fn modules_named(
+        &self,
+        package: &str,
+        level: usize,
+        module: &str,
+    ) -> Vec<&'a ModuleCandidates> {
+        let bases: Vec<&str> = if level == 0 {
+            self.index
+                .directories_with(top_level_name(module))
+                .collect()
+        } else {
+            relative_base_of_package(package, level)
+                .into_iter()
+                .collect()
+        };
+        bases
+            .into_iter()
+            .flat_map(|base| modules_on_the_way(self.index, base, module))
+            .collect()
     }
 
     fn ancestor_directories_with(&self, importer: &str, name: &str) -> Vec<String> {
@@ -582,6 +666,119 @@ impl<'a> PythonResolver<'a> {
         }
         is_below_a_root.then_some(packages)
     }
+}
+
+#[derive(Clone)]
+struct ImportStatement {
+    level: usize,
+    module: String,
+    names: Vec<String>,
+}
+
+impl ImportStatement {
+    fn modules(&self) -> Vec<(usize, String)> {
+        let module = (!self.module.is_empty()).then(|| self.module.clone());
+        module
+            .iter()
+            .cloned()
+            .chain(self.names.iter().map(|name| match &self.module {
+                module if module.is_empty() => name.clone(),
+                module => format!("{module}.{name}"),
+            }))
+            .map(|module| (self.level, module))
+            .collect()
+    }
+}
+
+fn import_statements(text: &str) -> Vec<ImportStatement> {
+    logical_lines(text)
+        .iter()
+        .flat_map(|line| line.split(';'))
+        .filter_map(|statement| parse_import(statement.trim()))
+        .flatten()
+        .collect()
+}
+
+fn logical_lines(text: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    let mut depth: i32 = 0;
+    for line in text.lines() {
+        let code = line.split('#').next().unwrap_or_default();
+        let (code, continues) = match code.trim_end().strip_suffix('\\') {
+            Some(code) => (code, true),
+            None => (code, false),
+        };
+        depth += code.matches(['(', '[', '{']).count() as i32;
+        depth -= code.matches([')', ']', '}']).count() as i32;
+        current.push(' ');
+        current.push_str(code);
+        if !continues && depth <= 0 {
+            lines.push(std::mem::take(&mut current));
+            depth = 0;
+        }
+    }
+    lines.push(current);
+    lines
+}
+
+fn parse_import(statement: &str) -> Option<Vec<ImportStatement>> {
+    if let Some(modules) = statement.strip_prefix("import ") {
+        return Some(
+            bound_names(modules)
+                .into_iter()
+                .map(|module| ImportStatement {
+                    level: 0,
+                    module,
+                    names: Vec::new(),
+                })
+                .collect(),
+        );
+    }
+    let (source, names) = statement.strip_prefix("from ")?.split_once(" import ")?;
+    let source = source.trim();
+    let module = source.trim_start_matches('.');
+    Some(vec![ImportStatement {
+        level: source.len() - module.len(),
+        module: module.to_string(),
+        names: bound_names(names),
+    }])
+}
+
+fn bound_names(list: &str) -> Vec<String> {
+    list.replace(['(', ')'], " ")
+        .split(',')
+        .filter_map(|item| item.split_whitespace().next())
+        .filter(|name| *name != "*")
+        .map(str::to_string)
+        .collect()
+}
+
+fn relative_base_of_package(package: &str, level: usize) -> Option<&str> {
+    (1..level).try_fold(package, |directory, _| parent_directory(directory))
+}
+
+fn modules_on_the_way<'i>(
+    index: &'i PythonModuleIndex,
+    base: &str,
+    module: &str,
+) -> Vec<&'i ModuleCandidates> {
+    let mut current = base;
+    let mut modules = Vec::new();
+    for name in module.split('.') {
+        let Some(candidates) = index.lookup(current, name) else {
+            break;
+        };
+        if candidates.has_code() {
+            modules.push(candidates);
+        }
+        let Some(next) = candidates.directory.as_deref() else {
+            break;
+        };
+        current = next;
+        modules.extend(index.lookup(current, PACKAGE_INIT));
+    }
+    modules
 }
 
 struct Entry<'i> {
