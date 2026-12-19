@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Mutation, MutationResult } from "../python-ground-truth";
+import { FIXTURES, type Mutation, type MutationResult } from "../python-ground-truth";
 import * as check from "../python-soll-check";
 
 const ALL_TEST_FILES = [
@@ -99,7 +99,7 @@ describe("judge", () => {
     expect(result.status).toBe("pass");
     expect(result.missed).toEqual([]);
     expect(result.selectedCount).toBe(2);
-    expect(result.size).toBe(0.5);
+    expect(result.share).toBe(0.5);
   });
 
   test("misses and lists the failing files that no entry selects", () => {
@@ -122,7 +122,7 @@ describe("judge", () => {
     );
     expect(result.status).toBe("pass");
     expect(result.selectedCount).toBe(4);
-    expect(result.size).toBe(1);
+    expect(result.share).toBe(1);
   });
 
   test("reports a miss of a gap mutation as a gap", () => {
@@ -164,19 +164,19 @@ describe("median", () => {
 
 describe("summarize", () => {
   const judgements: check.Judgement[] = [
-    { id: "a", status: "pass", failing: ["t1"], selected: ["t1"], missed: [], selectedCount: 1, size: 0.25 },
-    { id: "b", status: "miss", failing: ["t2"], selected: [], missed: ["t2"], selectedCount: 0, size: 0 },
-    { id: "c", status: "gap", failing: ["t3"], selected: [], missed: ["t3"], selectedCount: 0, size: 0, gap: "exec-import" },
-    { id: "d", status: "control", failing: [], selected: [], missed: [], selectedCount: 2, size: 0.5 },
+    { id: "a", status: "pass", failing: ["t1"], selected: ["t1"], missed: [], selectedCount: 1, share: 0.25 },
+    { id: "b", status: "miss", failing: ["t2"], selected: [], missed: ["t2"], selectedCount: 0, share: 0 },
+    { id: "c", status: "gap", failing: ["t3"], selected: [], missed: ["t3"], selectedCount: 0, share: 0, gap: "exec-import" },
+    { id: "d", status: "control", failing: [], selected: [], missed: [], selectedCount: 2, share: 0.5 },
   ];
 
-  test("counts each status and gives the median selection size", () => {
-    const lines = check.summarize(judgements, 4);
-    expect(lines[0]).toBe("summary: mutations=4 pass=1 miss=1 gap=1 control=1 error=0 median-size=0.125 test-files=4");
+  test("names the corpus, counts each status and gives the median share", () => {
+    const lines = check.summarize("main", judgements, 4);
+    expect(lines[0]).toBe("summary: corpus=main mutations=4 pass=1 miss=1 gap=1 control=1 error=0 median-share=0.125 test-files=4");
   });
 
   test("lists each miss, each gap and each control", () => {
-    const text = check.summarize(judgements, 4).join("\n");
+    const text = check.summarize("main", judgements, 4).join("\n");
     expect(text).toContain("miss b: failing=t2 selected=(none)");
     expect(text).toContain("gap c (exec-import): missed=t3");
     expect(text).toContain("control d: selected 2/4");
@@ -197,5 +197,22 @@ describe("prepareRepository", () => {
     expect(readFileSync(join(repo, "a.py"), "utf8")).toBe("x = 2\n");
     const diff = Bun.spawnSync(["git", "diff", "--name-only", "HEAD~1", "HEAD"], { cwd: repo });
     expect(diff.stdout.toString().trim()).toBe("a.py");
+  });
+});
+
+describe("mutationsOfCorpus", () => {
+  const global = FIXTURES[2];
+
+  test("gives each mutation of the corpus without a filter", () => {
+    expect(check.mutationsOfCorpus(global, null).map((m) => m.id)).toContain("break-hook-xfail-all");
+  });
+
+  test("keeps the ids that the corpus has and skips the others", () => {
+    const ids = ["break-setuppy-plug-fixture", "basic-math-ops-missing"];
+    expect(check.mutationsOfCorpus(global, ids).map((m) => m.id)).toEqual(["break-setuppy-plug-fixture"]);
+  });
+
+  test("gives no mutation when the filter names no id of the corpus", () => {
+    expect(check.mutationsOfCorpus(global, ["basic-math-ops-missing"])).toEqual([]);
   });
 });

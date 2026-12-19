@@ -1,8 +1,9 @@
 #!/usr/bin/env bun
 /**
- * Compares the `soll affected pytest` selection with the pytest ground truth of the Python corpus.
+ * Compares the `soll affected pytest` selection with the pytest ground truth of each Python corpus.
  * Each mutation runs in a fresh git repository with the corpus as HEAD~1 and the mutation as HEAD.
- * Exits 1 when a mutation without a gap marker has a failing test file that soll does not select.
+ * Exits 1 when a mutation without a gap marker has a failing test file that soll does not select, in any corpus.
+ * The report of each corpus has the counts, each miss and the median share of the test files that soll selects.
  *
  * Usage:
  *   bun scripts/python-soll-check.ts --soll target/debug/soll
@@ -13,19 +14,18 @@ import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
+  FIXTURES,
   applyEdit,
   copyTracked,
   gitEnv,
   loadMutations,
   selectMutations,
   type Expected,
+  type Fixture,
   type Mutation,
   type MutationResult,
 } from "./python-ground-truth";
 
-const FIXTURE_DIR = resolve(import.meta.dir, "../crates/integration-tests/fixtures/python-ground-truth");
-const REPO_DIR = join(FIXTURE_DIR, "repo");
-const EXPECTED_PATH = join(FIXTURE_DIR, "expected.json");
 const DEFAULT_SOLL = resolve(import.meta.dir, "../target/debug/soll");
 const REPOSITORY_ROOT = ".";
 
@@ -43,7 +43,7 @@ export interface Judgement {
   selected: string[];
   missed: string[];
   selectedCount: number;
-  size: number;
+  share: number;
   gap?: string;
   error?: string;
 }
@@ -113,7 +113,7 @@ export function judge(
       : selection.files,
     missed,
     selectedCount,
-    size: allTestFiles.length === 0 ? 0 : selectedCount / allTestFiles.length,
+    share: allTestFiles.length === 0 ? 0 : selectedCount / allTestFiles.length,
   };
   if (m.gap) judgement.gap = m.gap;
   return judgement;
@@ -134,12 +134,12 @@ function round(value: number): number {
   return Math.round(value * 1000) / 1000;
 }
 
-/** Render the summary line, then one line for each miss, error, gap and control, then the size of each mutation. */
-export function summarize(judgements: Judgement[], testFileCount: number): string[] {
+/** Render the summary line of a corpus, then one line for each miss, error, gap and control, then the share of each mutation. */
+export function summarize(corpus: string, judgements: Judgement[], testFileCount: number): string[] {
   const count = (status: Status) => judgements.filter((j) => j.status === status).length;
-  const sizes = judgements.filter((j) => j.status !== "error").map((j) => j.size);
+  const shares = judgements.filter((j) => j.status !== "error").map((j) => j.share);
   const lines = [
-    `summary: mutations=${judgements.length} pass=${count("pass")} miss=${count("miss")} gap=${count("gap")} control=${count("control")} error=${count("error")} median-size=${round(median(sizes))} test-files=${testFileCount}`,
+    `summary: corpus=${corpus} mutations=${judgements.length} pass=${count("pass")} miss=${count("miss")} gap=${count("gap")} control=${count("control")} error=${count("error")} median-share=${round(median(shares))} test-files=${testFileCount}`,
   ];
   for (const j of judgements.filter((j) => j.status === "miss"))
     lines.push(`miss ${j.id}: failing=${list(j.failing)} selected=${list(j.selected)} missed=${list(j.missed)}`);
@@ -150,7 +150,7 @@ export function summarize(judgements: Judgement[], testFileCount: number): strin
   for (const j of judgements.filter((j) => j.status === "control"))
     lines.push(`control ${j.id}: selected ${j.selectedCount}/${testFileCount}`);
   for (const j of judgements)
-    lines.push(`size ${j.id}: ${j.selectedCount}/${testFileCount} (${j.status})`);
+    lines.push(`share ${j.id}: ${j.selectedCount}/${testFileCount} (${j.status})`);
   return lines;
 }
 
@@ -194,6 +194,13 @@ function runSoll(soll: string, repo: string): Selection {
   }
 }
 
+/** The mutations of a corpus that `only` names. A filter without an id of the corpus gives none. */
+export function mutationsOfCorpus(fixture: Fixture, only: string[] | null): Mutation[] {
+  const all = loadMutations(fixture.mutationsPath);
+  const own = only?.filter((id) => all.some((m) => m.id === id)) ?? null;
+  return own?.length === 0 ? [] : selectMutations(all, own);
+}
+
 function checkOne(soll: string, source: string, m: Mutation, expected: Expected): Judgement {
   const truth = expected.mutations[m.id];
   const tmp = mkdtempSync(join(tmpdir(), "soll-check-"));
@@ -204,7 +211,7 @@ function checkOne(soll: string, source: string, m: Mutation, expected: Expected)
     return judge(m, truth, runSoll(soll, repo), expected.baseline_test_files);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return { id: m.id, status: "error", failing: truth?.failing_test_files ?? [], selected: [], missed: [], selectedCount: 0, size: 0, error: message };
+    return { id: m.id, status: "error", failing: truth?.failing_test_files ?? [], selected: [], missed: [], selectedCount: 0, share: 0, error: message };
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -223,24 +230,33 @@ function parseArgs(argv: string[]): { soll: string; only: string[] | null } {
   return args;
 }
 
-function main(): void {
-  const args = parseArgs(process.argv.slice(2));
-  const expected = JSON.parse(readFileSync(EXPECTED_PATH, "utf8")) as Expected;
-  const mutations = selectMutations(loadMutations(), args.only);
+function checkCorpus(soll: string, fixture: Fixture, only: string[] | null): Judgement[] {
+  const mutations = mutationsOfCorpus(fixture, only);
+  if (mutations.length === 0) return [];
+  const expected = JSON.parse(readFileSync(fixture.expectedPath, "utf8")) as Expected;
   const snapshot = mkdtempSync(join(tmpdir(), "soll-check-src-"));
   try {
     const source = join(snapshot, "repo");
-    copyTracked(REPO_DIR, source);
+    copyTracked(fixture.repo, source);
     const judgements = mutations.map((m, i) => {
-      const judgement = checkOne(args.soll, source, m, expected);
-      console.error(`[${i + 1}/${mutations.length}] ${m.id}: ${judgement.status}`);
+      const judgement = checkOne(soll, source, m, expected);
+      console.error(`${fixture.name} [${i + 1}/${mutations.length}] ${m.id}: ${judgement.status}`);
       return judgement;
     });
-    for (const line of summarize(judgements, expected.baseline_test_files.length)) console.log(line);
-    if (hasFailure(judgements)) process.exitCode = 1;
+    for (const line of summarize(fixture.name, judgements, expected.baseline_test_files.length))
+      console.log(line);
+    return judgements;
   } finally {
     rmSync(snapshot, { recursive: true, force: true });
   }
+}
+
+function main(): void {
+  const args = parseArgs(process.argv.slice(2));
+  const known = new Set(FIXTURES.flatMap((f) => loadMutations(f.mutationsPath).map((m) => m.id)));
+  for (const id of args.only ?? []) if (!known.has(id)) throw new Error(`unknown mutation id: ${id}`);
+  const judgements = FIXTURES.flatMap((fixture) => checkCorpus(args.soll, fixture, args.only));
+  if (hasFailure(judgements)) process.exitCode = 1;
 }
 
 if (import.meta.main) {
