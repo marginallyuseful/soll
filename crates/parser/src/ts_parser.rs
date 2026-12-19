@@ -158,14 +158,35 @@ fn starts_line(source: &[u8], pos: usize) -> bool {
 
 /// Returns `true` when the text after an `import` keyword can open a static
 /// import: a binding, a `{`, a `*`, or a specifier string on the same line.
+/// A binding with `=` after it opens an `import x = require(...)` declaration,
+/// which is not a static import.
 fn opens_static_import(rest: &[u8]) -> bool {
     match rest.first() {
         Some(b'{' | b'*' | b'"' | b'\'') => true,
-        Some(b' ' | b'\t') => skip_blanks(rest).first().is_some_and(|&byte| {
-            byte.is_ascii_alphabetic() || matches!(byte, b'{' | b'*' | b'"' | b'\'' | b'_' | b'$')
-        }),
+        Some(b' ' | b'\t') => {
+            let clause = skip_blanks(rest);
+            match clause.first() {
+                Some(b'{' | b'*' | b'"' | b'\'') => true,
+                Some(&byte) if is_binding_byte(byte) && !byte.is_ascii_digit() => {
+                    !opens_import_equals(clause)
+                }
+                _ => false,
+            }
+        }
         _ => false,
     }
+}
+
+fn is_binding_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$')
+}
+
+fn opens_import_equals(clause: &[u8]) -> bool {
+    let binding = clause
+        .iter()
+        .take_while(|&&byte| is_binding_byte(byte))
+        .count();
+    skip_blanks(&clause[binding..]).first() == Some(&b'=')
 }
 
 /// Returns `true` when the text after an `export` keyword opens an export

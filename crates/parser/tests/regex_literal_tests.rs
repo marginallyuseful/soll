@@ -208,6 +208,13 @@ fn regex_literal_scan_check_finds_no_statement_in_plain_sources() {
 }
 
 #[test]
+fn regex_literal_scan_check_does_not_count_an_import_equals_declaration() {
+    assert!(!unscanned(
+        "import fs = require('fs');\nimport { a } from './a';\nimport $ = require('./jquery');\n"
+    ));
+}
+
+#[test]
 fn regex_literal_scan_check_finds_an_import_the_scanner_did_not_read() {
     assert!(unscanned(
         "import { a } from './a';\nif (a) /`/.test(a);\nimport { b } from './b';\n"
