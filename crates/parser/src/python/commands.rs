@@ -384,10 +384,7 @@ impl<'t> Extractor<'_, 't> {
         cwd: Option<Node<'t>>,
         chain: &[ScopeRef<'t>],
     ) {
-        let script = arguments
-            .iter()
-            .find(|token| !matches!(token, Token::Literal(word) if word.starts_with('-')));
-        match script {
+        match shell_script(arguments) {
             Some(Token::Literal(path)) => {
                 self.record_command_path(call, literal_path(path), None, cwd, chain)
             }
@@ -561,6 +558,27 @@ fn option_cluster(option: &str) -> OptionCluster {
         }
     }
     OptionCluster::Skip(1)
+}
+
+fn shell_script<'a, 't>(arguments: &'a [Token<'t>]) -> Option<&'a Token<'t>> {
+    let mut index = 0;
+    while let Some(token) = arguments.get(index) {
+        match token {
+            Token::Literal(word) if word.starts_with(['-', '+']) => {
+                index += if shell_option_takes_a_name(word) {
+                    2
+                } else {
+                    1
+                };
+            }
+            script => return Some(script),
+        }
+    }
+    None
+}
+
+fn shell_option_takes_a_name(option: &str) -> bool {
+    !option.starts_with("--") && option[1..].contains(['o', 'O'])
 }
 
 fn is_command_flag(option: &str) -> bool {
