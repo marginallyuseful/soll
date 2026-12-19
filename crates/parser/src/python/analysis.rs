@@ -6,11 +6,14 @@ use tree_sitter::Node;
 use super::derivation::Derivation;
 use super::helpers::Frame;
 use super::imports::compact;
+use super::loops::ContainerUseIndex;
 use super::paths::PathEval;
 use super::syntax::{field_children, named_children, text};
 use super::PythonPathAnchor;
 
 const BINDING_VISIT_BUDGET: usize = 100_000;
+
+const LOOP_PASS_BUDGET: usize = 1_000;
 
 type NameKey<'t> = (usize, &'t str, usize);
 
@@ -120,6 +123,8 @@ pub(super) struct Analysis<'t> {
     pub(super) module_fixture_names: OnceCell<HashSet<String>>,
     cuts: Cell<usize>,
     binding_visits: Cell<usize>,
+    loop_passes: Cell<usize>,
+    pub(super) container_uses: ContainerUseIndex<'t>,
 }
 
 const TYPING_FLAGS: &[&str] = &["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"];
@@ -155,6 +160,8 @@ impl<'t> Analysis<'t> {
             module_fixture_names: OnceCell::new(),
             cuts: Cell::new(0),
             binding_visits: Cell::new(0),
+            loop_passes: Cell::new(0),
+            container_uses: ContainerUseIndex::default(),
         };
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {
@@ -233,6 +240,17 @@ impl<'t> Analysis<'t> {
             self.cuts.set(self.cuts.get() + 1);
             return false;
         }
+        true
+    }
+
+    /// Counts the passes of literal loops in the file and tells if the budget allows more.
+    /// Nested loops multiply their passes, so a file budget keeps the walk linear.
+    pub(super) fn take_loop_passes(&self, passes: usize) -> bool {
+        let total = self.loop_passes.get() + passes;
+        if total > LOOP_PASS_BUDGET {
+            return false;
+        }
+        self.loop_passes.set(total);
         true
     }
 

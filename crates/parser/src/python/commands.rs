@@ -3,11 +3,13 @@ use tree_sitter::Node;
 use super::analysis::{ends_with, is_exactly, Binding, ScopeRef};
 use super::extract::span_of;
 use super::literals::is_module_name;
+use super::loops::ContainerUse;
 use super::paths::{literal_path, PathEval, PathValue};
 use super::syntax::{named_children, text, unwrap_parentheses, Args};
 use super::values::{python_escape, Escape};
 
-const LIST_MUTATORS: &[&str] = &["append", "extend", "insert"];
+const WORD_CONVERSIONS: &[&[&str]] =
+    &[&["str"], &["os", "fspath"], &["pathlib", "Path"], &["Path"]];
 use super::{
     Extractor, PythonPathAnchor, PythonPathKind, PythonSiteClass, PythonSiteKind, PythonTestLiteral,
 };
@@ -477,13 +479,16 @@ impl<'t> Extractor<'_, 't> {
             let Some((depth, _)) = self.analysis.lookup(name, chain) else {
                 continue;
             };
-            let mut values = mutator_values(chain[depth].node, name, self.analysis.source);
+            let uses = self.analysis.container_uses(chain[depth].node, name);
+            let mut values: Vec<Node<'t>> = uses
+                .iter()
+                .filter_map(|usage| match usage {
+                    ContainerUse::Mutated(value) => Some(*value),
+                    _ => None,
+                })
+                .collect();
             if matches!(self.extended_list(list, chain, 0), Command::Unknown) {
-                values.extend(extended_values(
-                    chain[depth].node,
-                    name,
-                    self.analysis.source,
-                ));
+                values.extend(extended_values(&uses));
             }
             for value in values {
                 let class = self.param_class(value, chain);
@@ -570,6 +575,9 @@ impl<'t> Extractor<'_, 't> {
                 shell: true,
             },
             "identifier" => match self.analysis.single_assignment(node, chain) {
+                Some((_, value)) if is_container(value) && !self.is_stable_list(node, chain) => {
+                    Command::Unknown
+                }
                 Some((found_at, value)) => self.command(value, &chain[..=found_at], depth + 1),
                 None => self.extended_list(node, chain, depth),
             },
@@ -715,7 +723,11 @@ impl<'t> Extractor<'_, 't> {
         let [first] = assigned.as_slice() else {
             return None;
         };
-        let extensions = extended_values(chain[scope].node, name, source);
+        let uses = self.analysis.container_uses(chain[scope].node, name);
+        if !self.uses_keep_the_value(&uses) {
+            return None;
+        }
+        let extensions = extended_values(&uses);
         let others = bindings
             .iter()
             .filter(|binding| matches!(binding, Binding::Other))
@@ -729,6 +741,49 @@ impl<'t> Extractor<'_, 't> {
                     && enclosing_block(*extension) == enclosing_block(*first)
             });
         fits.then_some((scope, *first, extensions))
+    }
+
+    /// Tells if a list name keeps the value of its one assignment up to each read.
+    /// A name that is only a loop target or a parameter has no container to check.
+    fn is_stable_list(&self, name: Node<'t>, chain: &[ScopeRef<'t>]) -> bool {
+        let name = text(name, self.analysis.source);
+        let Some((scope, bindings)) = self.analysis.lookup(name, chain) else {
+            return true;
+        };
+        if !matches!(bindings, [Binding::Assign(_)]) {
+            return true;
+        }
+        let uses = self.analysis.container_uses(chain[scope].node, name);
+        self.uses_keep_the_value(&uses)
+    }
+
+    fn uses_keep_the_value(&self, uses: &[ContainerUse<'t>]) -> bool {
+        uses.iter().all(|usage| match usage {
+            ContainerUse::Assigned
+            | ContainerUse::Extended(_)
+            | ContainerUse::Mutated(_)
+            | ContainerUse::Copied => true,
+            ContainerUse::Read(identifier) => self.is_command_argument(*identifier),
+            ContainerUse::Viewed(_) => false,
+        })
+    }
+
+    fn is_command_argument(&self, identifier: Node<'t>) -> bool {
+        let mut current = identifier;
+        while let Some(parent) = current.parent() {
+            match parent.kind() {
+                "parenthesized_expression" | "keyword_argument" => current = parent,
+                "argument_list" => {
+                    return parent
+                        .parent()
+                        .and_then(|call| call.child_by_field_name("function"))
+                        .and_then(|function| self.analysis.dotted_names(function))
+                        .is_some_and(|names| command_source(&names).is_some());
+                }
+                _ => return false,
+            }
+        }
+        false
     }
 
     fn is_plus_equals(&self, extension: Node<'t>) -> bool {
@@ -1065,7 +1120,7 @@ impl<'t> Extractor<'_, 't> {
                 }
                 PathEval::External => {}
                 PathEval::Unknown => {
-                    let class = self.param_class(*program, chain);
+                    let class = self.program_class(*program, chain);
                     self.push_site(call, PythonSiteKind::SubprocessUnresolved, Some(class));
                 }
             },
@@ -1218,6 +1273,42 @@ impl<'t> Extractor<'_, 't> {
         match self.word_path(pieces, chain) {
             PathEval::Unknown => self.word_site(call, pieces, chain),
             evaluated => self.record_command_path(call, evaluated, None, cwd, chain),
+        }
+    }
+
+    /// Gives the class of a program expression with the rule of the program words.
+    /// A parameter gives Param only as the whole word, so `str(tools / "etcd")` is Unbounded.
+    fn program_class(&self, program: Node<'t>, chain: &[ScopeRef<'t>]) -> PythonSiteClass {
+        match self.param_class(program, chain) {
+            PythonSiteClass::Param { prefix: None, .. } if !self.is_whole_value(program) => {
+                PythonSiteClass::Unbounded
+            }
+            class => class,
+        }
+    }
+
+    fn is_whole_value(&self, node: Node<'t>) -> bool {
+        let node = unwrap_parentheses(node);
+        match node.kind() {
+            "identifier" => true,
+            "call" => {
+                let is_conversion = node
+                    .child_by_field_name("function")
+                    .and_then(|function| self.analysis.dotted_names(function))
+                    .is_some_and(|names| {
+                        WORD_CONVERSIONS
+                            .iter()
+                            .any(|expected| is_exactly(&names, expected))
+                    });
+                let args = Args::of(node, self.analysis.source);
+                is_conversion
+                    && !args.opaque
+                    && args.positional_count() == 1
+                    && args
+                        .get(0, "")
+                        .is_some_and(|value| self.is_whole_value(value))
+            }
+            _ => false,
         }
     }
 
@@ -1990,53 +2081,19 @@ fn starts_with_words(segment: &[Token<'_>], words: &[&str]) -> bool {
         })
 }
 
-fn mutator_values<'t>(scope: Node<'t>, name: &str, source: &str) -> Vec<Node<'t>> {
-    descendants(scope)
-        .filter(|node| node.kind() == "call")
-        .filter_map(|call| mutator_argument(call, name, source))
-        .collect()
+fn is_container(value: Node<'_>) -> bool {
+    matches!(unwrap_parentheses(value).kind(), "list" | "tuple")
 }
 
-fn extended_values<'t>(scope: Node<'t>, name: &str, source: &str) -> Vec<Node<'t>> {
-    let mut values: Vec<Node<'t>> = descendants(scope)
-        .filter(|node| node.kind() == "augmented_assignment")
-        .filter(|node| {
-            node.child_by_field_name("left")
-                .is_some_and(|left| left.kind() == "identifier" && text(left, source) == name)
+fn extended_values<'t>(uses: &[ContainerUse<'t>]) -> Vec<Node<'t>> {
+    uses.iter()
+        .filter_map(|usage| match usage {
+            ContainerUse::Extended(value) => Some(*value),
+            _ => None,
         })
-        .filter_map(|node| node.child_by_field_name("right"))
-        .collect();
-    values.sort_by_key(Node::start_byte);
-    values
+        .collect()
 }
 
 fn enclosing_block(value: Node<'_>) -> Option<Node<'_>> {
     value.parent()?.parent()?.parent()
-}
-
-fn descendants(scope: Node<'_>) -> impl Iterator<Item = Node<'_>> {
-    let mut pending = vec![scope];
-    std::iter::from_fn(move || {
-        let node = pending.pop()?;
-        pending.extend(named_children(node));
-        Some(node)
-    })
-}
-
-fn mutator_argument<'t>(call: Node<'t>, name: &str, source: &str) -> Option<Node<'t>> {
-    let function = call.child_by_field_name("function")?;
-    if function.kind() != "attribute" {
-        return None;
-    }
-    let object = function.child_by_field_name("object")?;
-    let attribute = function.child_by_field_name("attribute")?;
-    let is_mutation = object.kind() == "identifier"
-        && text(object, source) == name
-        && LIST_MUTATORS.contains(&text(attribute, source));
-    if !is_mutation {
-        return None;
-    }
-    named_children(call.child_by_field_name("arguments")?)
-        .into_iter()
-        .last()
 }
