@@ -3,7 +3,7 @@
 //! These live in soll-core so that [`SollConfig`] can own a [`PluginConfig`]
 //! without creating a circular dependency with the plugin crate.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 pub struct PluginConfig {
     /// Per-plugin settings keyed by plugin name.
     #[serde(flatten)]
-    pub plugins: HashMap<String, PluginEntry>,
+    pub plugins: BTreeMap<String, PluginEntry>,
 }
 
 /// Configuration for a single plugin.
@@ -30,7 +30,7 @@ pub enum PluginEntry {
     /// Simple enable/disable.
     Enabled(bool),
     /// Enable with feature overrides.
-    Features(HashMap<String, bool>),
+    Features(BTreeMap<String, bool>),
     /// Arbitrary plugin config (opaque TOML table).
     ///
     /// Catches any table that does not fit the `Features` shape (e.g. tables
@@ -53,7 +53,7 @@ impl PluginEntry {
     }
 
     /// Returns the feature overrides, if any.
-    pub fn feature_overrides(&self) -> Option<&HashMap<String, bool>> {
+    pub fn feature_overrides(&self) -> Option<&BTreeMap<String, bool>> {
         match self {
             PluginEntry::Enabled(_) | PluginEntry::Opaque(_) => None,
             PluginEntry::Features(m) => Some(m),
@@ -77,7 +77,7 @@ mod tests {
 
     #[test]
     fn plugin_entry_features_implicitly_enabled() {
-        let mut features = HashMap::new();
+        let mut features = BTreeMap::new();
         features.insert("mock-detection".to_string(), false);
         let entry = PluginEntry::Features(features.clone());
         assert!(entry.is_enabled());
