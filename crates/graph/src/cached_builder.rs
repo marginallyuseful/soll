@@ -106,6 +106,8 @@ pub struct CachedGraphBuilder {
     /// a `PluginRegistry` should call `registry.build_reducers()` and pass
     /// the result via [`with_plugin_reducers`](Self::with_plugin_reducers).
     plugin_reducers: Option<PluginReducers>,
+    #[cfg(test)]
+    pub(crate) after_early_scan: Option<Box<dyn FnOnce() + Send>>,
 }
 
 /// Result of a cached graph build.
@@ -350,6 +352,8 @@ impl CachedGraphBuilder {
             store_oid_snapshot: true,
             source_hash: None,
             plugin_reducers: None,
+            #[cfg(test)]
+            after_early_scan: None,
         }
     }
 
@@ -561,6 +565,10 @@ impl CachedGraphBuilder {
                 phases.working_tree_us = since_us(working_tree_start);
             }
         }
+        #[cfg(test)]
+        if let Some(hook) = self.after_early_scan.take() {
+            hook();
+        }
         let graph_cache_candidate = !has_oid_changes
             && resolved_manifest
                 .as_ref()
@@ -706,12 +714,9 @@ impl CachedGraphBuilder {
             let tree_clean = (self.store_oid_snapshot || self.write_manifest) && {
                 match snapshot.git_index.as_ref() {
                     Some(index) => {
-                        let scan = working_tree_scan.take().unwrap_or_else(|| {
-                            let working_tree_start = Instant::now();
-                            let scan = scan_working_tree(index, &self.root);
-                            phases.working_tree_us = since_us(working_tree_start);
-                            scan
-                        });
+                        let working_tree_start = Instant::now();
+                        let scan = scan_working_tree(index, &self.root);
+                        phases.working_tree_us += since_us(working_tree_start);
                         let tree_clean_start = Instant::now();
                         let clean = gc_ref.working_tree_matches_commit(index, &scan);
                         phases.tree_clean_us = since_us(tree_clean_start);

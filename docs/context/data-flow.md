@@ -38,7 +38,7 @@ All `FileId` values use **forward-slash, git-root-relative paths** throughout ev
 A cache read that does not hash the file (tier 1 by path, the graph cache) and every cache write that other runs will trust (the manifest, the OID snapshot) must first show that the working tree equals the commit state it names:
 
 - the index OID of the path equals the stored snapshot, and the snapshot was written for a commit whose tree differs from HEAD only in the paths that the validator marks as changed;
-- the stat of the file (lstat) equals the stat in the index; `scan_working_tree` stats each index entry once per build, and tier 1, the graph cache and the manifest write read that one result;
+- the stat of the file (lstat) equals the stat in the index; `scan_working_tree` stats each index entry before the build for tier 1 and the graph cache, and again after the parse for the manifest write and the OID snapshot, so a file edited during the build never counts as clean;
 - the path is not in the diff between the manifest commit and HEAD;
 - one fingerprint, `effective_fingerprint`, is used for the manifest write, the manifest lookup and the blob comparison.
 
