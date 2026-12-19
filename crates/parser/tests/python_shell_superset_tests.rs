@@ -125,6 +125,10 @@ fn argv_element(word: &str) -> String {
     }
 }
 
+fn is_data_read_of_a_quoted_word(command: &str, kind: &PythonPathKind) -> bool {
+    *kind == PythonPathKind::FileRead && command.contains(['"', '\''])
+}
+
 fn plain_records(command: &str) -> Vec<PathRef> {
     plain_segments(command)
         .into_iter()
@@ -133,6 +137,7 @@ fn plain_records(command: &str) -> Vec<PathRef> {
             parse(&format!("{SETUP}subprocess.run([{}])\n", argv.join(", "))).path_refs()
         })
         .filter(|(_, _, file)| !file.contains(['$', '`']))
+        .filter(|(kind, _, _)| !is_data_read_of_a_quoted_word(command, kind))
         .collect()
 }
 

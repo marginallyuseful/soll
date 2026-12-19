@@ -661,6 +661,9 @@ impl<'t> Extractor<'_, 't> {
             let is_opaque = opaque && index == last;
             let keywords = leading_keywords(segment);
             let (command, redirection_targets) = without_redirections(&segment[keywords..]);
+            for directory in self.directories(call, cwd, &targets) {
+                self.data_arguments(call, &redirection_targets, &directory, chain);
+            }
             let taken: Vec<Token<'t>> = segment[..keywords]
                 .iter()
                 .cloned()
@@ -924,10 +927,56 @@ impl<'t> Extractor<'_, 't> {
             Some(Token::Literal(_)) => {
                 self.record_program_words(call, segment, cwd);
                 self.record_module_flags(call, segment);
+                if cd_arguments(segment).is_none() {
+                    let end = self
+                        .launched_interpreter(segment, chain)
+                        .unwrap_or(segment.len());
+                    self.data_arguments(call, &segment[1..end], cwd, chain);
+                }
             }
             _ => {}
         }
         self.file_anchored_arguments(call, segment.get(1..).unwrap_or_default(), chain);
+    }
+
+    fn data_arguments(
+        &mut self,
+        call: Node<'t>,
+        arguments: &[Token<'t>],
+        cwd: &Directory<'t>,
+        chain: &[ScopeRef<'t>],
+    ) {
+        let follows_a_module_flag = |index: usize| {
+            index.checked_sub(1).is_some_and(
+                |before| matches!(&arguments[before], Token::Literal(flag) if flag == "-m"),
+            )
+        };
+        for (index, argument) in arguments.iter().enumerate() {
+            if follows_a_module_flag(index) {
+                continue;
+            }
+            match argument {
+                Token::Literal(word) => {
+                    let value = match word.strip_prefix('-') {
+                        Some(option) => match option.split_once('=') {
+                            Some((_, value)) => value,
+                            None => continue,
+                        },
+                        None => word.as_str(),
+                    };
+                    if let Some(path) = data_path(value, cwd) {
+                        self.push_path_ref(call, PythonPathKind::FileRead, &path);
+                    }
+                }
+                Token::Expression(node) => {
+                    if self.analysis.eval_path(*node, chain, 0) == PathEval::Unknown {
+                        let class = self.param_class(*node, chain);
+                        self.push_site(call, PythonSiteKind::ReaderUnresolved, Some(class));
+                    }
+                }
+                Token::Word(_) | Token::Separator(_) => {}
+            }
+        }
     }
 
     fn file_anchored_arguments(
@@ -1668,6 +1717,24 @@ fn is_redirection(word: &str) -> bool {
 
 fn has_command_substitution(word: &str) -> bool {
     word.contains("$(") || word.contains('`')
+}
+
+fn data_path(word: &str, cwd: &Directory<'_>) -> Option<PathValue> {
+    let word = word.trim_matches(['(', ')', '"', '\'']);
+    if !word.contains(['/', '.']) || has_shell_expansion(word) {
+        return None;
+    }
+    let PathEval::Repo(path) = literal_path(word) else {
+        return None;
+    };
+    if path.is_directory_of_the_file_or_an_ancestor() {
+        return None;
+    }
+    match cwd {
+        Directory::Inherited => Some(path),
+        Directory::Known(base) => Some(path.under(base.clone())),
+        Directory::External | Directory::Computed(_) => None,
+    }
 }
 
 fn has_shell_expansion(word: &str) -> bool {

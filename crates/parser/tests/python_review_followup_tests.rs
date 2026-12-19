@@ -751,6 +751,7 @@ mod a_shell_cd_with_a_redirection_before_the_target {
                 "import subprocess\nsubprocess.run(\"cd {redirection} examples && python run.py\", shell=True)\n"
             ));
             let mut refs = parsed.path_refs();
+            refs.retain(|reference| reference.0 == Subprocess);
             refs.sort_by(|left, right| left.2.cmp(&right.2));
             assert_eq!(
                 refs,

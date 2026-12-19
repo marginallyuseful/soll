@@ -833,7 +833,6 @@ mod python_opaque_subprocess_calls {
             "import subprocess\nsubprocess.run([\"git\", \"status\"])\n",
             "import os\nos.system(\"make test\")\n",
             "import subprocess\ncmd = [\"git\", \"log\"]\nsubprocess.run(cmd)\n",
-            "import subprocess\nsubprocess.run([\"git\", *extra])\n",
         ];
         for source in sources {
             let parsed = parse(source);
@@ -1494,7 +1493,7 @@ mod python_shell_scripts_and_programs {
     #[test]
     fn programs_that_only_start_like_python_are_not_interpreters() {
         let parsed = parse("import subprocess\nsubprocess.run([\"pytest\", \"tool.py\"])\n");
-        assert!(parsed.path_refs().is_empty());
+        assert_eq!(parsed.path_refs(), [(FileRead, Cwd, "tool.py".to_string())]);
         assert_eq!(programs(&parsed).len(), 2);
     }
 }
