@@ -436,3 +436,34 @@ fn warm_affected_equals_no_cache_after_random_edit_sequences() {
             .join("\n")
     );
 }
+
+fn touch(root: &Path, relative: &str) {
+    let file = std::fs::File::options()
+        .write(true)
+        .open(root.join(relative))
+        .expect("open for touch");
+    file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(3600))
+        .expect("set mtime");
+}
+
+#[test]
+fn a_touched_file_with_the_same_content_keeps_the_warm_result_equal_to_a_fresh_build() {
+    let dir = init_repo();
+    let root = dir.path();
+    run_soll(root, QUERIES[0], false);
+    run_soll(root, QUERIES[0], false);
+    for index in 0..SOURCE_FILES {
+        touch(root, &format!("src/f{index}.ts"));
+        for query in QUERIES {
+            let warm = run_soll(root, query, false);
+            let copy = fresh_copy(root);
+            let fresh = run_soll(copy.path(), query, true);
+            assert!(
+                warm == fresh,
+                "touched src/f{index}.ts, query {query}: warm {:?} fresh {:?}",
+                paths(&warm),
+                paths(&fresh)
+            );
+        }
+    }
+}
