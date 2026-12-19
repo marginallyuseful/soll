@@ -855,7 +855,16 @@ fn extract_data_file(
             }
         }
     } else {
-        match serde_json::from_str(&content) {
+        let json_text = if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(soll_core::jsonc::is_jsonc_file_name)
+        {
+            soll_core::jsonc::strip_jsonc(&content)
+        } else {
+            std::borrow::Cow::Borrowed(content.as_str())
+        };
+        match serde_json::from_str(&json_text) {
             Ok(v) => v,
             Err(err) => {
                 diagnostics.push(
