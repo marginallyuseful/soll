@@ -441,3 +441,43 @@ fn oversized_file_does_not_run_collector_with_non_matching_filter() {
         "collector with non-matching oversized_file_filter should not run"
     );
 }
+
+#[test]
+fn extract_added_imports_keep_the_source_order() {
+    let specifiers: Vec<String> = (0..24)
+        .map(|position| format!("./chunk-{}", (position * 7) % 24))
+        .collect();
+    let source: String = specifiers
+        .iter()
+        .enumerate()
+        .map(|(position, specifier)| {
+            format!("export const load{position} = () => import(\"{specifier}\");\n")
+        })
+        .collect();
+    let mut fs = MemoryFs::new();
+    fs.add_file("/project/src/routes.ts", &source);
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let file_id = make_file_id("src/routes.ts", &mut interner);
+    let registry = FactCollectorRegistry::new().with_defaults();
+
+    let fact = extract_file_fact(
+        Path::new("/project/src/routes.ts"),
+        Path::new("/project"),
+        file_id,
+        &mut interner,
+        &fs,
+        &mut diagnostics,
+        &registry,
+    )
+    .expect("a fact");
+
+    let added: Vec<String> = fact
+        .parsed
+        .imports
+        .iter()
+        .filter(|import| import.is_dynamic)
+        .map(|import| interner.resolve(import.specifier.0).to_string())
+        .collect();
+    assert_eq!(added, specifiers);
+}

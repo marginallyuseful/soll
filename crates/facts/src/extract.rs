@@ -341,25 +341,7 @@ pub fn extract_file_fact(
                 annotations.merge(output.annotations);
             }
 
-            for (specifier, action) in merged_actions {
-                match action {
-                    ImportAction::Add { span } => {
-                        parsed.imports.push(soll_parser::types::ImportRecord {
-                            specifier,
-                            names: vec![],
-                            default: None,
-                            namespace: None,
-                            is_type_only: false,
-                            is_side_effect: false,
-                            is_dynamic: true,
-                            span,
-                        });
-                    }
-                    ImportAction::Remove => {
-                        parsed.imports.retain(|imp| imp.specifier != specifier);
-                    }
-                }
-            }
+            apply_import_actions(merged_actions, &mut parsed.imports, interner);
         }
 
         return Some(FileFact {
@@ -425,25 +407,7 @@ pub fn extract_file_fact(
                 annotations.merge(output.annotations);
             }
 
-            for (specifier, action) in merged_actions {
-                match action {
-                    ImportAction::Add { span } => {
-                        parsed.imports.push(soll_parser::types::ImportRecord {
-                            specifier,
-                            names: vec![],
-                            default: None,
-                            namespace: None,
-                            is_type_only: false,
-                            is_side_effect: false,
-                            is_dynamic: true,
-                            span,
-                        });
-                    }
-                    ImportAction::Remove => {
-                        parsed.imports.retain(|imp| imp.specifier != specifier);
-                    }
-                }
-            }
+            apply_import_actions(merged_actions, &mut parsed.imports, interner);
         }
 
         return Some(FileFact {
@@ -561,26 +525,7 @@ pub fn extract_file_fact(
             annotations.merge(output.annotations);
         }
 
-        // Apply merged actions to the parsed file.
-        for (specifier, action) in merged_actions {
-            match action {
-                ImportAction::Add { span } => {
-                    parsed.imports.push(soll_parser::types::ImportRecord {
-                        specifier,
-                        names: vec![],
-                        default: None,
-                        namespace: None,
-                        is_type_only: false,
-                        is_side_effect: false,
-                        is_dynamic: true,
-                        span,
-                    });
-                }
-                ImportAction::Remove => {
-                    parsed.imports.retain(|imp| imp.specifier != specifier);
-                }
-            }
-        }
+        apply_import_actions(merged_actions, &mut parsed.imports, interner);
         report_non_literal_specifiers(&annotations, rel_path.as_str(), diagnostics);
     }
 
@@ -615,6 +560,35 @@ pub fn extract_file_fact(
         parsed,
         annotations,
     })
+}
+
+fn apply_import_actions(
+    actions: HashMap<ModuleSpecifier, ImportAction>,
+    imports: &mut Vec<ImportRecord>,
+    interner: &Interner,
+) {
+    let mut added: Vec<(Span, ModuleSpecifier)> = Vec::new();
+    for (specifier, action) in actions {
+        match action {
+            ImportAction::Add { span } => added.push((span, specifier)),
+            ImportAction::Remove => imports.retain(|import| import.specifier != specifier),
+        }
+    }
+    added.sort_unstable_by(|(left_span, left), (right_span, right)| {
+        (left_span.start, left_span.end)
+            .cmp(&(right_span.start, right_span.end))
+            .then_with(|| left.resolve(interner).cmp(right.resolve(interner)))
+    });
+    imports.extend(added.into_iter().map(|(span, specifier)| ImportRecord {
+        specifier,
+        names: vec![],
+        default: None,
+        namespace: None,
+        is_type_only: false,
+        is_side_effect: false,
+        is_dynamic: true,
+        span,
+    }));
 }
 
 /// Selects the oxc source type for a JavaScript or TypeScript file.
