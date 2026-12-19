@@ -18,7 +18,9 @@ use serde::{Deserialize, Serialize};
 ///   topology_bytes, and interner_strings for cache consolidation.
 /// - v3: Annotation values prefixed with 1-byte [`TypeTag`] discriminant.
 ///   Old caches without the tag byte are incompatible and discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 4;
+/// - v5: `CachedGraphEdge.raw_specifier` is always written, so that postcard can
+///   decode edges without a specifier. Graph bytes of v4 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 5;
 
 /// A single key-value annotation entry in the cached format.
 ///
@@ -437,7 +439,7 @@ pub struct CachedGraphEdge {
     /// `None` means the edge was not produced by an import statement
     /// (synthetic config or structural edge). `#[serde(default)]` keeps
     /// caches written by older binaries — which lack this field — readable.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub raw_specifier: Option<String>,
 }
 
