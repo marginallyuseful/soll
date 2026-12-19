@@ -739,3 +739,40 @@ mod an_interpreter_argument_with_a_file_anchor {
         );
     }
 }
+
+mod a_shell_cd_with_a_redirection_before_the_target {
+    use super::*;
+
+    #[test]
+    fn moves_the_script_to_the_target() {
+        for redirection in ["2>/dev/null", ">/dev/null 2>&1", "<in.txt", ">&2"] {
+            let parsed = parse(&format!(
+                "import subprocess\nsubprocess.run(\"cd {redirection} examples && python run.py\", shell=True)\n"
+            ));
+            let mut refs = parsed.path_refs();
+            refs.sort_by(|left, right| left.2.cmp(&right.2));
+            assert_eq!(
+                refs,
+                vec![
+                    path(Subprocess, Cwd, "examples/run.py"),
+                    path(Subprocess, Cwd, "run.py"),
+                ],
+                "{redirection}"
+            );
+        }
+    }
+}
+
+mod a_shell_cd_segment {
+    use super::*;
+
+    #[test]
+    fn records_its_program_words() {
+        let parsed = parse(
+            "import subprocess\nsubprocess.run(\"cd examples && python run.py\", shell=True)\n",
+        );
+        let words = programs(&parsed);
+        assert!(words.contains(&"cd".to_string()), "{words:?}");
+        assert!(words.contains(&"examples".to_string()), "{words:?}");
+    }
+}
