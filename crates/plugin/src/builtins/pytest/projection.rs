@@ -31,6 +31,8 @@ const ROOTDIR_OPTION: &str = "--rootdir";
 const CONFCUTDIR_OPTION: &str = "--confcutdir";
 const WORKING_DIRECTORY: &str = ".";
 const PARENT_DIRECTORY: &str = "..";
+const ADDOPTION_HOOK: &str = "pytest_addoption";
+const CONFIGURE_HOOK: &str = "pytest_configure";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -65,6 +67,21 @@ struct NestedConftest {
     path: String,
     declares_plugins: bool,
     startup_hooks: Vec<String>,
+}
+
+impl NestedConftest {
+    fn hook_acts_early_on_the_chain(&self, hook: &str, tests: &[String]) -> bool {
+        match hook {
+            ADDOPTION_HOOK => true,
+            CONFIGURE_HOOK => self.has_a_test_outside_its_directory(tests),
+            _ => false,
+        }
+    }
+
+    fn has_a_test_outside_its_directory(&self, tests: &[String]) -> bool {
+        let directory = parent(&self.path);
+        tests.iter().any(|test| !is_at_or_below(test, directory))
+    }
 }
 
 #[derive(Default)]
@@ -110,14 +127,19 @@ impl Selection {
                     path: conftest.path.clone(),
                 });
             }
-            if outside_the_chain.contains(&conftest.path) {
-                reasons.extend(conftest.startup_hooks.iter().map(|hook| {
-                    RunAllReason::HookInNestedConftest {
+            let is_outside_the_chain = outside_the_chain.contains(&conftest.path);
+            reasons.extend(
+                conftest
+                    .startup_hooks
+                    .iter()
+                    .filter(|hook| {
+                        is_outside_the_chain || conftest.hook_acts_early_on_the_chain(hook, tests)
+                    })
+                    .map(|hook| RunAllReason::HookInNestedConftest {
                         path: conftest.path.clone(),
                         hook: hook.clone(),
-                    }
-                }));
-            }
+                    }),
+            );
         }
         reasons
     }

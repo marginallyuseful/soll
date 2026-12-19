@@ -1194,3 +1194,65 @@ fn pytest_configure_in_an_initial_conftest_is_an_argument() {
         ])
     );
 }
+
+#[test]
+fn pytest_addoption_in_a_collected_conftest_on_the_chain_runs_all() {
+    let repository = repository_with(&[
+        (
+            "pytest.ini",
+            "[pytest]\ntestpaths = tests\naddopts = --level=x\n",
+        ),
+        (
+            "tests/unit/conftest.py",
+            "def pytest_addoption(parser):\n    parser.addoption(\"--level\", default=\"x\")\n",
+        ),
+        ("tests/unit/test_x.py", PASSING_TEST),
+    ]);
+
+    let run = affected_by(repository.path(), "tests/unit/test_x.py");
+
+    assert_runs_all_for(
+        &run,
+        json!([{"kind": "hookInNestedConftest", "path": "tests/unit/conftest.py", "hook": "pytest_addoption"}]),
+    );
+}
+
+const MODE_CONFTEST: &str =
+    "import os\n\n\ndef pytest_configure(config):\n    os.environ[\"MODE\"] = \"strict\"\n";
+const MODE_TEST: &str = "import os\n\nMODE = os.environ.get(\"MODE\")\n\n\ndef test_mode():\n    assert MODE == \"strict\"\n";
+
+#[test]
+fn pytest_configure_in_a_collected_conftest_on_the_chain_runs_all_with_a_selected_test_outside_its_directory(
+) {
+    let repository = repository_with(&[
+        ("pytest.ini", "[pytest]\ntestpaths = tests\n"),
+        ("tests/unit/conftest.py", MODE_CONFTEST),
+        ("tests/unit/test_x.py", PASSING_TEST),
+        ("tests/a/test_y.py", MODE_TEST),
+    ]);
+
+    let run = affected_by(repository.path(), "pytest.ini");
+
+    assert_runs_all_for(
+        &run,
+        json!([{"kind": "hookInNestedConftest", "path": "tests/unit/conftest.py", "hook": "pytest_configure"}]),
+    );
+}
+
+#[test]
+fn pytest_configure_in_a_collected_conftest_on_the_chain_of_each_selected_test_is_not_run_all() {
+    let repository = repository_with(&[
+        ("pytest.ini", "[pytest]\ntestpaths = tests\n"),
+        ("tests/unit/conftest.py", MODE_CONFTEST),
+        ("tests/unit/test_x.py", MODE_TEST),
+        ("tests/a/test_y.py", PASSING_TEST),
+    ]);
+
+    let run = affected_by(repository.path(), "tests/unit/test_x.py");
+
+    assert_eq!(run.project(ROOT)["runAll"], false);
+    assert_eq!(
+        run.project(ROOT)["args"],
+        json!(["-c", "pytest.ini", "--rootdir", ".", "tests/unit/test_x.py"])
+    );
+}
