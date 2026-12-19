@@ -5,7 +5,7 @@ use tree_sitter::Node;
 use super::analysis::{ScopeKind, ScopeRef};
 use super::imports::{import_shapes, ImportShape};
 use super::paths::PathValue;
-use super::syntax::{is_comprehension, text, unwrap_parentheses};
+use super::syntax::{is_comprehension, unwrap_parentheses};
 use super::{
     Extractor, PythonPathKind, PythonPathRef, PythonSite, PythonSiteClass, PythonSiteKind,
 };
@@ -70,7 +70,9 @@ impl<'t> Extractor<'_, 't> {
                 self.static_import(node, visit.type_only);
                 return;
             }
-            "if_statement" | "elif_clause" => return self.schedule_conditional(node, visit, tasks),
+            "if_statement" | "elif_clause" => {
+                return self.schedule_conditional(node, chain, visit, tasks)
+            }
             "function_definition" | "lambda" => {
                 return schedule_scoped(node, ScopeKind::Function, visit, tasks)
             }
@@ -86,11 +88,20 @@ impl<'t> Extractor<'_, 't> {
         schedule_children(node, visit, tasks);
     }
 
-    fn schedule_conditional(&self, node: Node<'t>, visit: Visit, tasks: &mut Vec<Task<'t>>) {
+    fn schedule_conditional(
+        &self,
+        node: Node<'t>,
+        chain: &[ScopeRef<'t>],
+        visit: Visit,
+        tasks: &mut Vec<Task<'t>>,
+    ) {
         let consequence = node.child_by_field_name("consequence");
         let guarded = node
             .child_by_field_name("condition")
-            .is_some_and(|condition| self.is_type_checking(condition));
+            .is_some_and(|condition| {
+                self.analysis
+                    .is_typing_flag(unwrap_parentheses(condition), chain)
+            });
         for child in children_of(node).into_iter().rev() {
             let child_visit = Visit {
                 type_only: visit.type_only || (guarded && Some(child) == consequence),
@@ -98,16 +109,6 @@ impl<'t> Extractor<'_, 't> {
             };
             tasks.push(Task::Node(child, child_visit));
         }
-    }
-
-    fn is_type_checking(&self, condition: Node<'t>) -> bool {
-        let condition = unwrap_parentheses(condition);
-        let name = match condition.kind() {
-            "identifier" => Some(condition),
-            "attribute" => condition.child_by_field_name("attribute"),
-            _ => None,
-        };
-        name.is_some_and(|name| text(name, self.analysis.source) == "TYPE_CHECKING")
     }
 
     fn report(&mut self, node: Node<'t>, message: &str) {

@@ -72,6 +72,8 @@ pub(super) struct Analysis<'t> {
     scopes: HashMap<usize, ScopeIndex<'t>>,
 }
 
+const TYPING_FLAGS: &[&str] = &["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"];
+
 pub(super) fn ends_with(names: &[String], suffix: &[&str]) -> bool {
     names.len() >= suffix.len()
         && names[names.len() - suffix.len()..]
@@ -161,6 +163,25 @@ impl<'t> Analysis<'t> {
                     format!("{path}.{attribute}")
                 })
         })
+    }
+
+    pub(super) fn is_typing_flag(&self, condition: Node<'t>, chain: &[ScopeRef<'t>]) -> bool {
+        match condition.kind() {
+            "identifier" if text(condition, self.source) == "TYPE_CHECKING" => {
+                match self.lookup("TYPE_CHECKING", chain) {
+                    None => true,
+                    Some((_, bindings)) => bindings.iter().all(|binding| match binding {
+                        Binding::Import { module } => TYPING_FLAGS.contains(&module.as_str()),
+                        Binding::Assign(value) => value.kind() == "false",
+                        _ => false,
+                    }),
+                }
+            }
+            "attribute" => self
+                .imported_module(condition, chain)
+                .is_some_and(|module| TYPING_FLAGS.contains(&module.as_str())),
+            _ => false,
+        }
     }
 
     pub(super) fn dotted_names(&self, node: Node<'t>) -> Option<Vec<String>> {
