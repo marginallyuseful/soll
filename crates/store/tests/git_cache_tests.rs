@@ -230,3 +230,48 @@ fn is_tree_clean_on_dirty_repo() {
     let cache = GitCache::open(root).unwrap();
     assert!(!cache.is_tree_clean());
 }
+
+#[test]
+fn is_tree_clean_after_a_commit_that_touches_a_nested_file() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    run(root, &["git", "init"]);
+    std::fs::create_dir_all(root.join("src/deep")).unwrap();
+    std::fs::write(root.join("a.ts"), "hello").unwrap();
+    std::fs::write(root.join("src/deep/b.ts"), "one").unwrap();
+    run(root, &["git", "add", "."]);
+    run(root, &["git", "commit", "-m", "init"]);
+    std::fs::write(root.join("src/deep/b.ts"), "two").unwrap();
+    run(root, &["git", "commit", "-a", "-m", "edit"]);
+    let cache = GitCache::open(root).unwrap();
+    assert!(cache.is_tree_clean());
+}
+
+#[test]
+fn is_tree_clean_is_false_after_staging_a_new_file() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    run(root, &["git", "init"]);
+    std::fs::write(root.join("a.ts"), "hello").unwrap();
+    run(root, &["git", "add", "."]);
+    run(root, &["git", "commit", "-m", "init"]);
+    std::fs::write(root.join("c.ts"), "new").unwrap();
+    run(root, &["git", "add", "c.ts"]);
+    let cache = GitCache::open(root).unwrap();
+    assert!(!cache.is_tree_clean());
+}
+
+#[test]
+fn is_tree_clean_is_false_after_staging_a_deletion_below_a_directory() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    run(root, &["git", "init"]);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/a.ts"), "hello").unwrap();
+    std::fs::write(root.join("src/b.ts"), "world").unwrap();
+    run(root, &["git", "add", "."]);
+    run(root, &["git", "commit", "-m", "init"]);
+    run(root, &["git", "rm", "-q", "--cached", "src/b.ts"]);
+    let cache = GitCache::open(root).unwrap();
+    assert!(!cache.is_tree_clean());
+}

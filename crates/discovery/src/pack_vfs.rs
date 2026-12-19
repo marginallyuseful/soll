@@ -6,15 +6,17 @@
 //! for in-memory zlib decompression and pack index lookups.
 //!
 //! Use [`GitPackVfs::from_head`] to construct an instance that reads all
-//! tracked files at HEAD from the object database. Files not in the OID
-//! map (untracked, dirty, or missing from packs) fall back to [`OsFs`].
+//! tracked files at HEAD from the object database. Paths are resolved by
+//! walking the HEAD trees on demand. Files not in the HEAD tree (untracked,
+//! dirty, or missing from packs) fall back to [`OsFs`].
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
 
 use soll_core::vfs::{OsFs, Vfs};
-use soll_git_odb::{GitOdb, ObjectKind};
+use soll_git_odb::{GitOdb, ObjectKind, TreeEntry};
 
 /// VFS that reads blob content from git pack files via mmap'd object database.
 ///
@@ -22,11 +24,11 @@ use soll_git_odb::{GitOdb, ObjectKind};
 /// (no open/stat/read/close syscall per file). Falls back to [`OsFs`] for
 /// paths not in the OID map (untracked or dirty files).
 ///
-/// Beyond content reads, the OID map accelerates metadata operations:
-/// - [`is_file`](Vfs::is_file) — O(1) hash lookup for tracked files
+/// Beyond content reads, the HEAD trees accelerate metadata operations:
+/// - [`is_file`](Vfs::is_file) — tree lookup for tracked files
 /// - [`file_size`](Vfs::file_size) — reads size from pack header without
 ///   full blob decompression for base objects
-/// - [`is_dir`](Vfs::is_dir) — O(1) lookup in a pre-computed directory set
+/// - [`is_dir`](Vfs::is_dir) — tree lookup for tracked directories
 ///
 /// # Thread safety
 ///
@@ -34,89 +36,96 @@ use soll_git_odb::{GitOdb, ObjectKind};
 /// and all reads are stateless. Concurrent `read_to_string` calls from
 /// rayon worker threads are safe.
 pub struct GitPackVfs {
-    /// Git object database handle (packs mmap'd at construction time).
     odb: GitOdb,
-    /// Root-relative path (forward-slash separated) to 20-byte blob OID.
-    oid_map: HashMap<String, [u8; 20]>,
-    /// Pre-computed set of directory paths that contain tracked files.
-    ///
-    /// Built from `oid_map` keys by collecting every ancestor directory.
-    /// Enables O(1) `is_dir` lookups without stat syscalls.
-    dirs: HashSet<String>,
-    /// Workspace root for converting absolute paths to root-relative.
+    root_tree: [u8; 20],
+    trees: RwLock<TreeCache>,
     root: PathBuf,
-    /// Fallback for untracked/dirty/missing paths.
     fallback: OsFs,
+}
+
+type TreeCache = HashMap<[u8; 20], Option<Arc<Vec<TreeEntry>>>>;
+
+#[derive(Clone, Copy)]
+struct TrackedEntry {
+    oid: [u8; 20],
+    is_tree: bool,
 }
 
 impl GitPackVfs {
     /// Build a pack VFS from HEAD's commit tree.
     ///
-    /// Opens the git object database, resolves HEAD, and walks the tree to
-    /// build a map of every tracked file path to its blob OID. Returns
-    /// `None` if the repository cannot be opened, HEAD cannot be resolved,
-    /// or the tree walk fails.
-    ///
-    /// Also pre-computes a directory set from the tracked file paths so
-    /// that [`is_dir`](Vfs::is_dir) can answer without stat syscalls.
-    ///
-    /// Best for cold-cache scenarios (CI, fresh clone) where the working
-    /// tree matches HEAD and all files can be served from packs.
+    /// Opens the git object database and resolves HEAD to its root tree.
+    /// Tracked paths are looked up lazily by walking the trees from the root,
+    /// so nothing beyond the root tree is read until a path is queried.
+    /// Returns `None` if the repository cannot be opened or HEAD cannot be
+    /// resolved to a tree.
     pub fn from_head(root: &Path) -> Option<Self> {
         let odb = GitOdb::open(root)?;
         let head_oid = odb.resolve_ref("HEAD")?;
-        let oid_map = odb.collect_tree_oids(&head_oid)?;
-        let dirs = build_dir_set(&oid_map);
+        let root_tree = odb.commit_tree_oid(&head_oid)?;
         Some(Self {
             odb,
-            oid_map,
-            dirs,
+            root_tree,
+            trees: RwLock::new(HashMap::new()),
             root: root.to_path_buf(),
             fallback: OsFs,
         })
     }
 
-    /// Convert an absolute path to a root-relative forward-slash string.
-    ///
-    /// Returns `None` if the path is not under `self.root`.
     fn to_relative(&self, path: &Path) -> Option<String> {
         let stripped = path.strip_prefix(&self.root).ok()?;
-        // `collect_tree_oids` returns forward-slash paths. On Unix,
-        // `to_string_lossy` already uses `/`, but replace just in case.
         Some(stripped.to_string_lossy().replace('\\', "/"))
     }
-}
 
-/// Build a set of all directory paths that contain at least one tracked file.
-///
-/// For each file path in the OID map, walks up the path components and
-/// inserts every ancestor directory. Uses an early-exit optimisation:
-/// once an already-seen directory is encountered, all its ancestors are
-/// guaranteed to be in the set too.
-fn build_dir_set(oid_map: &HashMap<String, [u8; 20]>) -> HashSet<String> {
-    let mut dirs = HashSet::new();
-    for path in oid_map.keys() {
-        let mut rest = path.as_str();
-        while let Some(slash) = rest.rfind('/') {
-            let dir = &rest[..slash];
-            if !dirs.insert(dir.to_string()) {
-                break; // already seen this dir and all its parents
+    fn tree_entries(&self, oid: &[u8; 20]) -> Option<Arc<Vec<TreeEntry>>> {
+        if let Ok(trees) = self.trees.read() {
+            if let Some(cached) = trees.get(oid) {
+                return cached.clone();
             }
-            rest = dir;
         }
+        let parsed = self.odb.read_tree(oid).map(Arc::new);
+        if let Ok(mut trees) = self.trees.write() {
+            trees.insert(*oid, parsed.clone());
+        }
+        parsed
     }
-    dirs
+
+    fn lookup(&self, rel: &str) -> Option<TrackedEntry> {
+        if rel.is_empty() {
+            return None;
+        }
+        let mut current = TrackedEntry {
+            oid: self.root_tree,
+            is_tree: true,
+        };
+        for name in rel.split('/') {
+            if !current.is_tree {
+                return None;
+            }
+            let entries = self.tree_entries(&current.oid)?;
+            let entry = entries.iter().find(|e| e.name == name.as_bytes())?;
+            current = TrackedEntry {
+                oid: entry.oid,
+                is_tree: entry.is_tree(),
+            };
+        }
+        Some(current)
+    }
+
+    fn tracked_file_oid(&self, path: &Path) -> Option<[u8; 20]> {
+        let rel = self.to_relative(path)?;
+        let entry = self.lookup(&rel)?;
+        (!entry.is_tree).then_some(entry.oid)
+    }
 }
 
 impl Vfs for GitPackVfs {
     fn read_to_string(&self, path: &Path) -> io::Result<String> {
-        if let Some(rel) = self.to_relative(path) {
-            if let Some(oid) = self.oid_map.get(&rel) {
-                if let Some(obj) = self.odb.read_object(oid) {
-                    if obj.kind == ObjectKind::Blob {
-                        return String::from_utf8(obj.data)
-                            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e));
-                    }
+        if let Some(oid) = self.tracked_file_oid(path) {
+            if let Some(obj) = self.odb.read_object(&oid) {
+                if obj.kind == ObjectKind::Blob {
+                    return String::from_utf8(obj.data)
+                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e));
                 }
             }
         }
@@ -124,39 +133,35 @@ impl Vfs for GitPackVfs {
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        if let Some(rel) = self.to_relative(path) {
-            if let Some(oid) = self.oid_map.get(&rel) {
-                if let Some(obj) = self.odb.read_object(oid) {
-                    if obj.kind == ObjectKind::Blob {
-                        return Ok(obj.data);
-                    }
+        if let Some(oid) = self.tracked_file_oid(path) {
+            if let Some(obj) = self.odb.read_object(&oid) {
+                if obj.kind == ObjectKind::Blob {
+                    return Ok(obj.data);
                 }
             }
         }
         self.fallback.read(path)
     }
 
-    /// Check file existence via OID map before falling back to a stat syscall.
+    /// Check file existence in the HEAD tree before falling back to a stat syscall.
     ///
-    /// If the path maps to a tracked blob at HEAD, returns `true` with zero
-    /// I/O. Untracked files still fall through to the OS.
+    /// If the path is a tracked non-directory entry at HEAD, returns `true`
+    /// with no filesystem access. Untracked files still fall through to the OS.
     fn is_file(&self, path: &Path) -> bool {
-        if let Some(rel) = self.to_relative(path) {
-            if self.oid_map.contains_key(&rel) {
-                return true;
-            }
+        if self.tracked_file_oid(path).is_some() {
+            return true;
         }
         self.fallback.is_file(path)
     }
 
-    /// Check directory existence via the pre-computed directory set.
+    /// Check directory existence in the HEAD tree before falling back to a stat syscall.
     ///
-    /// If the path matches a directory that contains tracked files, returns
-    /// `true` with zero I/O. Directories containing only untracked files
-    /// still fall through to the OS.
+    /// If the path is a tracked directory at HEAD, returns `true` with no
+    /// filesystem access. Directories containing only untracked files still
+    /// fall through to the OS.
     fn is_dir(&self, path: &Path) -> bool {
         if let Some(rel) = self.to_relative(path) {
-            if self.dirs.contains(&rel) {
+            if self.lookup(&rel).is_some_and(|entry| entry.is_tree) {
                 return true;
             }
         }
@@ -173,11 +178,9 @@ impl Vfs for GitPackVfs {
     /// header. For base objects this is O(1) — no zlib decompression at all.
     /// Falls back to OS metadata for untracked/dirty files.
     fn file_size(&self, path: &Path) -> io::Result<u64> {
-        if let Some(rel) = self.to_relative(path) {
-            if let Some(oid) = self.oid_map.get(&rel) {
-                if let Some(size) = self.odb.read_object_size(oid) {
-                    return Ok(size);
-                }
+        if let Some(oid) = self.tracked_file_oid(path) {
+            if let Some(size) = self.odb.read_object_size(&oid) {
+                return Ok(size);
             }
         }
         self.fallback.file_size(path)

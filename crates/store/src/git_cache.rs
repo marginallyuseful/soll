@@ -19,7 +19,7 @@
 
 use std::path::{Path, PathBuf};
 
-use soll_git_index::GitIndex;
+use soll_git_index::{GitIndex, WorkingTreeScan};
 use soll_git_odb::GitOdb;
 
 use crate::blob_store::BlobStore;
@@ -238,20 +238,36 @@ impl GitCache {
     /// detects staged changes (the kind `git diff --cached` would show) but
     /// not unstaged modifications in the working directory.
     pub fn is_tree_clean(&self) -> bool {
-        let Some(head) = self.odb.resolve_ref("HEAD") else {
-            return false;
-        };
-
-        let Some(tree_oids) = self.odb.collect_tree_oids(&head) else {
-            return false;
-        };
-
         let index_path = self.git_dir.join("index");
         let Ok(index_data) = std::fs::read(&index_path) else {
             return false;
         };
 
         let Some(index) = GitIndex::parse(&index_data) else {
+            return false;
+        };
+
+        self.is_tree_clean_for(&index)
+    }
+
+    /// Like [`is_tree_clean`](Self::is_tree_clean) for an index the caller already parsed.
+    ///
+    /// When the index carries a valid cache tree, comparing its root OID with
+    /// the tree of HEAD decides the question without walking HEAD's trees.
+    /// Without a usable cache tree, every index entry is compared with the
+    /// flattened HEAD tree.
+    pub fn is_tree_clean_for(&self, index: &GitIndex) -> bool {
+        let Some(head) = self.odb.resolve_ref("HEAD") else {
+            return false;
+        };
+
+        if let Some(root) = index.cache_tree_root() {
+            if self.odb.commit_tree_oid(&head) == Some(root) {
+                return true;
+            }
+        }
+
+        let Some(tree_oids) = self.odb.collect_tree_oids(&head) else {
             return false;
         };
 
@@ -272,6 +288,10 @@ impl GitCache {
         }
 
         true
+    }
+
+    pub fn working_tree_matches_commit(&self, index: &GitIndex, scan: &WorkingTreeScan) -> bool {
+        self.is_tree_clean_for(index) && scan.all_match()
     }
 
     /// Borrow the inner content-addressed blob store.

@@ -33,7 +33,7 @@ use soll_discovery::types::{DiscoveryMode, SourceSnapshot};
 use soll_discovery::{DiscoveryOptions, ExplicitSources, GitSourceDiscovery, SourceDiscovery};
 use soll_facts::collection::{effective_fingerprint, FACTS_EXTRACTION_VERSION};
 use soll_facts::custom::registry::FactCollectorRegistry;
-use soll_git_index::{working_tree_matches_index, CacheValidator};
+use soll_git_index::{scan_working_tree, CacheValidator, WorkingTreeScan};
 
 use crate::compose::{compose_pipeline, PluginReducers};
 use crate::facts_pipeline::{
@@ -106,6 +106,8 @@ pub struct CachedGraphBuilder {
     /// a `PluginRegistry` should call `registry.build_reducers()` and pass
     /// the result via [`with_plugin_reducers`](Self::with_plugin_reducers).
     plugin_reducers: Option<PluginReducers>,
+    #[cfg(test)]
+    pub(crate) after_early_scan: Option<Box<dyn FnOnce() + Send>>,
 }
 
 /// Result of a cached graph build.
@@ -133,6 +135,22 @@ pub struct CachedBuildResult {
     /// Callers should call `flush_handle.join()` after producing output
     /// but before process exit to ensure the cache is persisted to disk.
     pub flush_handle: Option<JoinHandle<()>>,
+    /// Build intermediates that nothing reads after the build.
+    ///
+    /// Dropping them frees tens of milliseconds of heap on a large graph. A
+    /// caller that exits the process right after printing can keep this value
+    /// alive until exit instead of paying for the frees.
+    pub discard: Discard,
+}
+
+/// Heap-heavy build intermediates handed back to the caller to drop when convenient.
+#[derive(Default)]
+pub struct Discard(Vec<Box<dyn std::any::Any + Send>>);
+
+impl Discard {
+    fn keep<T: Send + 'static>(&mut self, value: T) {
+        self.0.push(Box::new(value));
+    }
 }
 
 impl CachedBuildResult {
@@ -165,6 +183,7 @@ impl CachedBuildResult {
             extension_index: FxHashMap::default(),
             timing: CachedBuildTiming::default(),
             flush_handle: None,
+            discard: Discard::default(),
         }
     }
 
@@ -203,6 +222,8 @@ pub struct BuildPhases {
     pub head_rev_us: u64,
     /// Graph invalidation key and cached graph decode.
     pub graph_cache_us: u64,
+    /// Stat pass comparing the working tree with the git index.
+    pub working_tree_us: u64,
     /// Index size map construction.
     pub index_sizes_us: u64,
     /// Resolution cache load and invalidation.
@@ -225,8 +246,12 @@ pub struct BuildPhases {
     pub blob_flush_us: u64,
     /// OID snapshot write.
     pub oid_snapshot_us: u64,
+    /// Construction of the manifest entries and the graph encoding.
+    pub manifest_encode_us: u64,
     /// Manifest serialization and write.
     pub manifest_write_us: u64,
+    /// Check that the git index matches the HEAD tree before cache writes.
+    pub tree_clean_us: u64,
     /// Stale manifest pruning.
     pub prune_us: u64,
 }
@@ -242,6 +267,7 @@ impl BuildPhases {
             + self.extension_index_us
             + self.head_rev_us
             + self.graph_cache_us
+            + self.working_tree_us
             + self.index_sizes_us
             + self.resolution_cache_us
             + self.interner_seed_us
@@ -252,7 +278,9 @@ impl BuildPhases {
             + self.assembly_us
             + self.pipeline_other_us
             + self.blob_flush_us
+            + self.tree_clean_us
             + self.oid_snapshot_us
+            + self.manifest_encode_us
             + self.manifest_write_us
             + self.prune_us
     }
@@ -324,6 +352,8 @@ impl CachedGraphBuilder {
             store_oid_snapshot: true,
             source_hash: None,
             plugin_reducers: None,
+            #[cfg(test)]
+            after_early_scan: None,
         }
     }
 
@@ -485,7 +515,7 @@ impl CachedGraphBuilder {
 
         // Phase 3.5: Build CacheValidator from the git index + stored OID snapshot.
         let cache_validator_start = Instant::now();
-        let cache_validator = build_cache_validator(&snapshot, self.git_cache.as_ref());
+        let mut cache_validator = build_cache_validator(&snapshot, self.git_cache.as_ref());
         let cache_validator_ms = cache_validator_start.elapsed().as_millis() as u64;
         phases.cache_validator_us = since_us(cache_validator_start);
 
@@ -523,24 +553,44 @@ impl CachedGraphBuilder {
         let has_oid_changes = cache_validator.as_ref().is_none_or(|v| v.has_oid_changes());
         phases.graph_cache_us = since_us(graph_cache_start);
 
-        let mut working_tree_matches_index: Option<bool> = None;
+        let mut working_tree_scan: Option<WorkingTreeScan> = None;
+        if resolved_manifest.is_some() {
+            if let (Some(index), Some(validator)) =
+                (snapshot.git_index.as_ref(), cache_validator.as_mut())
+            {
+                let working_tree_start = Instant::now();
+                let scan = scan_working_tree(index, &self.root);
+                validator.apply_scan(index, &scan);
+                working_tree_scan = Some(scan);
+                phases.working_tree_us = since_us(working_tree_start);
+            }
+        }
+        #[cfg(test)]
+        if let Some(hook) = self.after_early_scan.take() {
+            hook();
+        }
         let graph_cache_candidate = !has_oid_changes
             && resolved_manifest
                 .as_ref()
                 .is_some_and(|m| m.changed_since.is_none() && m.graph_bytes.is_some());
-        if graph_cache_candidate {
-            working_tree_matches_index = Some(check_working_tree(&snapshot, &self.root));
-        }
+        let working_tree_matches_index = graph_cache_candidate
+            && working_tree_scan
+                .as_ref()
+                .is_some_and(WorkingTreeScan::all_match);
 
-        let cached_result = (working_tree_matches_index == Some(true))
-            .then(|| cached_graph_result(resolved_manifest.as_mut(), graph_inv_key))
+        let mut discard = Discard::default();
+        let cached_result = working_tree_matches_index
+            .then(|| cached_graph_result(resolved_manifest.as_mut(), graph_inv_key, &mut discard))
             .flatten();
         if let Some(result) = cached_result {
-            phases.graph_cache_us = since_us(graph_cache_start);
+            phases.graph_cache_us =
+                since_us(graph_cache_start).saturating_sub(phases.working_tree_us);
             let total_ms = total_start.elapsed().as_millis() as u64;
             let total_us = since_us(total_start);
             let listing_ms = snapshot.listing_ms;
             let diff_ms = snapshot.diff_ms;
+            discard.keep(resolved_manifest);
+            discard.keep(cache_validator);
             return Ok(CachedBuildResult {
                 result,
                 root: self.root,
@@ -569,10 +619,11 @@ impl CachedGraphBuilder {
                     cache_write_us: 0,
                 },
                 flush_handle: None,
+                discard,
             });
         }
 
-        phases.graph_cache_us = since_us(graph_cache_start);
+        phases.graph_cache_us = since_us(graph_cache_start).saturating_sub(phases.working_tree_us);
 
         // Build a map of git index file sizes so the parallel extraction phase
         // can skip oversized files without a stat syscall.
@@ -660,10 +711,25 @@ impl CachedGraphBuilder {
             gc_ref.flush().ok();
             phases.blob_flush_us = since_us(blob_flush_start);
 
-            let tree_clean = (self.store_oid_snapshot || self.write_manifest)
-                && gc_ref.is_tree_clean()
-                && working_tree_matches_index
-                    .unwrap_or_else(|| check_working_tree(&snapshot, &self.root));
+            let tree_clean = (self.store_oid_snapshot || self.write_manifest) && {
+                match snapshot.git_index.as_ref() {
+                    Some(index) => {
+                        let working_tree_start = Instant::now();
+                        let scan = scan_working_tree(index, &self.root);
+                        phases.working_tree_us += since_us(working_tree_start);
+                        let tree_clean_start = Instant::now();
+                        let clean = gc_ref.working_tree_matches_commit(index, &scan);
+                        phases.tree_clean_us = since_us(tree_clean_start);
+                        clean
+                    }
+                    None => {
+                        let tree_clean_start = Instant::now();
+                        let clean = gc_ref.is_tree_clean();
+                        phases.tree_clean_us = since_us(tree_clean_start);
+                        clean
+                    }
+                }
+            };
 
             // Write OID snapshot via GitCache (worktree-specific git-dir).
             let oid_snapshot_start = Instant::now();
@@ -688,9 +754,8 @@ impl CachedGraphBuilder {
             }
             phases.oid_snapshot_us = since_us(oid_snapshot_start);
 
-            let manifest_write_start = Instant::now();
-
             if self.write_manifest && tree_clean {
+                let manifest_encode_start = Instant::now();
                 // Build resolution cache entries for the manifest.
                 let manifest_res_entries = build_resolution_cache_entries(
                     &build_timing.pipeline.resolution_entries,
@@ -733,6 +798,8 @@ impl CachedGraphBuilder {
                     })
                     .collect();
 
+                phases.manifest_encode_us = since_us(manifest_encode_start);
+                let manifest_write_start = Instant::now();
                 gc_ref
                     .write_manifest(
                         &result.content_hashes,
@@ -748,9 +815,8 @@ impl CachedGraphBuilder {
                         },
                     )
                     .ok();
+                phases.manifest_write_us = since_us(manifest_write_start);
             }
-
-            phases.manifest_write_us = since_us(manifest_write_start);
 
             // Opportunistic age-based pruning (30-day retention).
             let prune_start = Instant::now();
@@ -769,6 +835,9 @@ impl CachedGraphBuilder {
 
         let listing_ms = snapshot.listing_ms;
         let diff_ms = snapshot.diff_ms;
+        discard.keep(resolved_manifest);
+        discard.keep(cache_validator);
+        discard.keep(index_sizes);
 
         Ok(CachedBuildResult {
             result,
@@ -798,6 +867,7 @@ impl CachedGraphBuilder {
                 parse_timing,
             },
             flush_handle,
+            discard,
         })
     }
 }
@@ -886,13 +956,6 @@ fn build_cache_validator(
         validator.mark_changed(moved.iter().map(String::as_str));
     }
     Some(validator)
-}
-
-fn check_working_tree(snapshot: &SourceSnapshot, root: &Path) -> bool {
-    snapshot
-        .git_index
-        .as_ref()
-        .is_none_or(|index| working_tree_matches_index(index, root))
 }
 
 /// Resolves workspace topology from the manifest or full discovery.
@@ -1075,6 +1138,7 @@ fn file_candidate_directory(from_dir: &str, specifier: &str) -> String {
 fn cached_graph_result(
     manifest: Option<&mut ResolvedManifest>,
     invalidation_key: [u8; 8],
+    discard: &mut Discard,
 ) -> Option<GraphBuildResult> {
     let manifest = manifest.filter(|manifest| manifest.changed_since.is_none())?;
     let graph_cache: GraphCacheFile = postcard::from_bytes(manifest.graph_bytes.as_ref()?).ok()?;
@@ -1083,13 +1147,15 @@ fn cached_graph_result(
     }
     let diagnostics = diagnostics_from_cached(&graph_cache.diagnostics)?;
     let (graph, interner) = graph_from_cached(&graph_cache);
+    let content_hashes = std::mem::take(&mut manifest.entries);
+    discard.keep(graph_cache);
     Some(GraphBuildResult {
         graph,
         parsed_files: HashMap::new(),
         diagnostics,
         interner,
         parse_timing: ParseTimingProfile::default(),
-        content_hashes: std::mem::take(&mut manifest.entries),
+        content_hashes,
     })
 }
 

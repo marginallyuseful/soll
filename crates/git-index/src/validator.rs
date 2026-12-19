@@ -49,6 +49,7 @@ pub struct CacheValidator {
     /// Used in the second validation step: even when OIDs agree, the
     /// working-tree file may have been modified without a `git add`.
     index_stats: HashMap<BString, IndexStat>,
+    stat_scan: Option<FxHashSet<BString>>,
 }
 
 impl CacheValidator {
@@ -85,7 +86,19 @@ impl CacheValidator {
         CacheValidator {
             changed_oids,
             index_stats,
+            stat_scan: None,
         }
+    }
+
+    pub fn apply_scan(&mut self, index: &GitIndex, scan: &WorkingTreeScan) {
+        let stat_differs = index
+            .entries()
+            .iter()
+            .zip(scan.matches.iter())
+            .filter(|(_, matches)| !**matches)
+            .map(|(entry, _)| entry.path.clone())
+            .collect();
+        self.stat_scan = Some(stat_differs);
     }
 
     pub fn mark_changed<'a>(&mut self, paths: impl IntoIterator<Item = &'a str>) {
@@ -139,6 +152,10 @@ impl CacheValidator {
             None => return false,
         };
 
+        if let Some(stat_differs) = &self.stat_scan {
+            return !stat_differs.contains(&rel_bstr);
+        }
+
         // Step 4: filesystem stat — deleted or unreadable files are stale.
         let meta = match std::fs::symlink_metadata(abs_path) {
             Ok(m) => m,
@@ -150,28 +167,51 @@ impl CacheValidator {
     }
 }
 
-pub fn working_tree_matches_index(index: &GitIndex, root: &Path) -> bool {
+pub struct WorkingTreeScan {
+    matches: Vec<bool>,
+}
+
+impl WorkingTreeScan {
+    pub fn all_match(&self) -> bool {
+        self.matches.iter().all(|matches| *matches)
+    }
+}
+
+pub fn scan_working_tree(index: &GitIndex, root: &Path) -> WorkingTreeScan {
     let entries = index.entries();
     if entries.is_empty() {
-        return true;
+        return WorkingTreeScan {
+            matches: Vec::new(),
+        };
     }
     let threads = std::thread::available_parallelism()
         .map_or(1, |n| n.get())
         .min(8);
     let chunk = entries.len().div_ceil(threads);
-    std::thread::scope(|scope| {
+    let matches = std::thread::scope(|scope| {
         let handles: Vec<_> = entries
             .chunks(chunk)
             .map(|part| {
                 scope.spawn(move || {
-                    part.iter().all(|entry| {
-                        let rel = String::from_utf8_lossy(entry.path.as_slice());
-                        std::fs::symlink_metadata(root.join(rel.as_ref()))
-                            .is_ok_and(|meta| entry.stat.matches(&meta))
-                    })
+                    part.iter()
+                        .map(|entry| {
+                            let rel = String::from_utf8_lossy(entry.path.as_slice());
+                            std::fs::symlink_metadata(root.join(rel.as_ref()))
+                                .is_ok_and(|meta| entry.stat.matches(&meta))
+                        })
+                        .collect::<Vec<bool>>()
                 })
             })
             .collect();
-        handles.into_iter().all(|h| h.join().unwrap_or(false))
-    })
+        handles
+            .into_iter()
+            .flat_map(|handle| handle.join().unwrap_or_default())
+            .collect::<Vec<bool>>()
+    });
+    if matches.len() != entries.len() {
+        return WorkingTreeScan {
+            matches: vec![false; entries.len()],
+        };
+    }
+    WorkingTreeScan { matches }
 }

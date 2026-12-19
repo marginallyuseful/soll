@@ -19,7 +19,7 @@ use crate::pack::{
 };
 use crate::refs::resolve_ref;
 use crate::rev::{resolve_rev, RevError};
-use crate::tree::{diff_trees, parse_tree};
+use crate::tree::{diff_trees, parse_tree, TreeEntry};
 use crate::types::{GitObject, ObjectKind};
 
 /// A read-only handle to a git repository's object database.
@@ -256,6 +256,28 @@ impl GitOdb {
         }
 
         ancestors
+    }
+
+    /// Return the root tree OID of a commit.
+    ///
+    /// Returns `None` if the object is missing or is not a commit.
+    pub fn commit_tree_oid(&self, commit_oid: &[u8; 20]) -> Option<[u8; 20]> {
+        let commit_obj = self.read_object(commit_oid)?;
+        if commit_obj.kind != ObjectKind::Commit {
+            return None;
+        }
+        Some(parse_commit(&commit_obj.data)?.tree_oid)
+    }
+
+    /// Read and parse a tree object into its entries.
+    ///
+    /// Returns `None` if the object is missing, is not a tree, or is malformed.
+    pub fn read_tree(&self, tree_oid: &[u8; 20]) -> Option<Vec<TreeEntry>> {
+        let tree_obj = self.read_object(tree_oid)?;
+        if tree_obj.kind != ObjectKind::Tree {
+            return None;
+        }
+        parse_tree(&tree_obj.data)
     }
 
     /// Collect every file path and its blob OID from the tree of a commit.
