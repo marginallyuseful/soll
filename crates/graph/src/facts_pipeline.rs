@@ -101,6 +101,11 @@ pub struct BuildTiming {
 /// the name of the reducer that produced it.
 type PreResolvedMap = FxHashMap<String, (SpecifierResolution, String)>;
 
+pub struct StampedResolutions {
+    pub stamp: Option<[u8; 8]>,
+    pub entries: Vec<ResolutionCacheEntry>,
+}
+
 /// Convenience builder that wires up the full facts-based pipeline.
 ///
 /// Produces the same result as the old `GraphBuilder` but via the new
@@ -132,12 +137,7 @@ pub struct FactsPipelineBuilder {
     /// `FxHashMap<String, (SpecifierResolution, String)>` happens inside
     /// [`build`](Self::build) / [`build_with_attribution`](Self::build_with_attribution)
     /// where the interner can re-intern resolved paths.
-    pre_resolved: Option<Vec<ResolutionCacheEntry>>,
-    /// Stamp the `pre_resolved` entries were stored under.
-    ///
-    /// The entries are used only when it equals the stamp computed from the
-    /// current resolution inputs.
-    pre_resolved_stamp: Option<[u8; 8]>,
+    pre_resolved: Option<StampedResolutions>,
     /// Pre-populated interner loaded from a manifest's string table.
     ///
     /// When set, the parallel extraction phase in [`collect_facts`] seeds its
@@ -216,7 +216,6 @@ impl FactsPipelineBuilder {
             registry: FactCollectorRegistry::new().with_defaults(),
             config: SollConfig::default(),
             pre_resolved: None,
-            pre_resolved_stamp: None,
             base_interner: None,
             plugin_reducers: None,
         }
@@ -234,21 +233,16 @@ impl FactsPipelineBuilder {
     /// Seeds the resolve loop with pre-resolved entries from a persistent cache.
     ///
     /// Accepts serialization-stable [`ResolutionCacheEntry`] values that were
-    /// loaded from disk and filtered for invalidation by the caller. The builder
-    /// converts these to the in-memory `FxHashMap<String, (SpecifierResolution, String)>`
+    /// loaded from disk and filtered for invalidation by the caller, together
+    /// with the stamp they were stored under. The builder converts the entries
+    /// to the in-memory `FxHashMap<String, (SpecifierResolution, String)>`
     /// inside [`build`](Self::build) where the interner is available to re-intern
     /// resolved paths into fresh [`FileId`] handles.
-    pub fn with_pre_resolved(mut self, entries: Vec<ResolutionCacheEntry>) -> Self {
-        self.pre_resolved = Some(entries);
-        self
-    }
-
-    /// Sets the resolution stamp the pre-resolved entries were stored under.
     ///
     /// Entries without a matching stamp are discarded, so a change of any
     /// resolution input cannot be served from the persistent cache.
-    pub fn with_pre_resolved_stamp(mut self, stamp: Option<[u8; 8]>) -> Self {
-        self.pre_resolved_stamp = stamp;
+    pub fn with_pre_resolved(mut self, resolutions: StampedResolutions) -> Self {
+        self.pre_resolved = Some(resolutions);
         self
     }
 
@@ -335,13 +329,13 @@ impl FactsPipelineBuilder {
             reducer_names: &reducer_names,
             source_hash: input.source_hash,
         });
-        let map = if self.pre_resolved_stamp == Some(stamp) {
-            self.pre_resolved
-                .as_deref()
-                .map(|entries| Self::materialize_pre_resolved(entries, &mut self.interner))
-        } else {
-            None
-        };
+        let map = self
+            .pre_resolved
+            .as_ref()
+            .filter(|resolutions| resolutions.stamp == Some(stamp))
+            .map(|resolutions| {
+                Self::materialize_pre_resolved(&resolutions.entries, &mut self.interner)
+            });
         (map, stamp)
     }
 

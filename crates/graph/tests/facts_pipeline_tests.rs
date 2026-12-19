@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use soll_core::{MemoryFs, WorkspaceTopology};
-use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
+use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput, StampedResolutions};
 use soll_graph::reducer::cache::ReducerCache;
 
 #[test]
@@ -191,8 +191,7 @@ fn edge_targets_of_b(
         source_hash: None,
     };
     let (result, timing) = FactsPipelineBuilder::new()
-        .with_pre_resolved(entries)
-        .with_pre_resolved_stamp(stamp)
+        .with_pre_resolved(StampedResolutions { stamp, entries })
         .build(&input, &mut ReducerCache::new());
     let targets = result
         .graph

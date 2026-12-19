@@ -38,6 +38,7 @@ use soll_git_index::{working_tree_matches_index, CacheValidator};
 use crate::compose::PluginReducers;
 use crate::facts_pipeline::{
     BuildTiming, FactsPipelineBuilder, GraphBuildResult, ParseTimingProfile, PipelineInput,
+    StampedResolutions,
 };
 use crate::file_set_hash::order_independent_hash;
 use crate::graph_cache::{graph_from_cached, graph_to_cached};
@@ -636,12 +637,7 @@ impl CachedGraphBuilder {
             self.registry,
             self.config.clone(),
             reducer_cache,
-            pre_resolved.map(|entries| {
-                (
-                    entries,
-                    resolved_manifest.as_ref().and_then(|m| m.resolution_stamp),
-                )
-            }),
+            pre_resolved,
             manifest_interner,
             self.plugin_reducers,
         );
@@ -842,7 +838,7 @@ fn run_pipeline(
     registry: Option<FactCollectorRegistry>,
     config: SollConfig,
     reducer_cache: &mut ReducerCache,
-    pre_resolved: Option<(Vec<ResolutionCacheEntry>, Option<[u8; 8]>)>,
+    pre_resolved: Option<StampedResolutions>,
     manifest_interner: Option<soll_core::interner::Interner>,
     plugin_reducers: Option<PluginReducers>,
 ) -> (GraphBuildResult, BuildTiming) {
@@ -854,10 +850,8 @@ fn run_pipeline(
     if let Some(interner) = manifest_interner {
         builder = builder.with_base_interner(interner);
     }
-    if let Some((entries, stamp)) = pre_resolved {
-        builder = builder
-            .with_pre_resolved(entries)
-            .with_pre_resolved_stamp(stamp);
+    if let Some(resolutions) = pre_resolved {
+        builder = builder.with_pre_resolved(resolutions);
     }
     if let Some(reducers) = plugin_reducers {
         builder = builder.with_plugin_reducers(reducers);
@@ -969,7 +963,15 @@ fn resolve_extension_index(
 /// 2. Manifest ancestor hit -> apply per-scope invalidation using changed_since
 ///
 /// Returns `None` on cold start (no manifest or key mismatch).
-fn resolve_resolution_cache(
+fn resolve_resolution_cache(manifest: Option<&ResolvedManifest>) -> Option<StampedResolutions> {
+    let entries = surviving_resolution_entries(manifest)?;
+    Some(StampedResolutions {
+        stamp: manifest.and_then(|m| m.resolution_stamp),
+        entries,
+    })
+}
+
+fn surviving_resolution_entries(
     manifest: Option<&ResolvedManifest>,
 ) -> Option<Vec<ResolutionCacheEntry>> {
     let m = manifest?;
