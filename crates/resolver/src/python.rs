@@ -6,15 +6,18 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt;
+use std::path::Path;
 use std::slice;
 
 use icu_normalizer::ComposingNormalizerBorrowed;
+use soll_core::vfs::Vfs;
 
 use crate::python_index::{module_name, split_parent, ModuleCandidates, PythonModuleIndex};
 use crate::python_startup::is_startup_module;
 
 const PACKAGE_INIT: &str = "__init__";
 const MAIN_MODULE: &str = "__main__";
+const PATH_EXTENSIONS: [&str; 3] = ["__path__", "extend_path", "declare_namespace"];
 
 /// The result of one Python import.
 ///
@@ -95,6 +98,13 @@ pub enum StringTargetKind {
 pub struct PythonResolver<'a> {
     index: &'a PythonModuleIndex,
     roots: &'a [String],
+    files: Option<RepositoryFiles<'a>>,
+}
+
+#[derive(Clone, Copy)]
+struct RepositoryFiles<'a> {
+    root: &'a Path,
+    vfs: &'a dyn Vfs,
 }
 
 impl<'a> PythonResolver<'a> {
@@ -103,7 +113,32 @@ impl<'a> PythonResolver<'a> {
     /// Python puts the directory of a script first on `sys.path`. For a script, the caller adds
     /// that directory to `roots`.
     pub fn new(index: &'a PythonModuleIndex, roots: &'a [String]) -> Self {
-        Self { index, roots }
+        Self {
+            index,
+            roots,
+            files: None,
+        }
+    }
+
+    /// Lets the resolver read the `__init__.py` of a package in a directory that is not a root.
+    ///
+    /// Without files, the resolver counts each such package as one that can extend `__path__`.
+    pub fn reading_files(self, root: &'a Path, vfs: &'a dyn Vfs) -> Self {
+        Self {
+            files: Some(RepositoryFiles { root, vfs }),
+            ..self
+        }
+    }
+
+    fn with_roots<'r>(&self, roots: &'r [String]) -> PythonResolver<'r>
+    where
+        'a: 'r,
+    {
+        PythonResolver {
+            index: self.index,
+            roots,
+            files: self.files,
+        }
     }
 
     /// Resolves an import statement in `importer`, with NFKC applied to the names as Python does.
@@ -121,7 +156,7 @@ impl<'a> PythonResolver<'a> {
         let outcome = self.or_outside_roots(importer, &specifier, |resolver| {
             resolve_in(resolver, &specifier)
         });
-        self.or_absolute_names(importer, &specifier, outcome, resolve_in)
+        self.or_absolute_names(importer, &specifier, &names, outcome, resolve_in)
     }
 
     fn resolve_exact(&self, importer: &str, specifier: &str, names: &[&str]) -> Outcome {
@@ -165,7 +200,7 @@ impl<'a> PythonResolver<'a> {
         let outcome = self.or_outside_roots(importer, &specifier, |resolver| {
             resolve_in(resolver, &specifier)
         });
-        self.or_absolute_names(importer, &specifier, outcome, resolve_in)
+        self.or_absolute_names(importer, &specifier, &[], outcome, resolve_in)
     }
 
     fn resolve_star_exact(&self, importer: &str, specifier: &str) -> Outcome {
@@ -243,7 +278,7 @@ impl<'a> PythonResolver<'a> {
         };
         let outcome =
             self.or_outside_roots(importer, module, |resolver| resolve_in(resolver, dotted));
-        self.or_absolute_names(importer, dotted, outcome, resolve_in)
+        self.or_absolute_names(importer, dotted, &[], outcome, resolve_in)
     }
 
     /// Resolves the target of `python -m <dotted>` or `runpy.run_module(<dotted>)`.
@@ -300,12 +335,8 @@ impl<'a> PythonResolver<'a> {
             return outcome;
         };
         let candidates: Vec<PythonResolution> = self
-            .ancestor_directories_with(importer, top_level)
-            .iter()
-            .map(|directory| {
-                resolve(&PythonResolver::new(self.index, slice::from_ref(directory))).resolution
-            })
-            .filter(|candidate| !matches!(candidate, PythonResolution::External { .. }))
+            .ancestor_candidates(importer, top_level, &resolve)
+            .into_iter()
             .chain(self.resolve_anywhere(top_level, &outcome.portion_modules, &resolve))
             .collect();
         if candidates.is_empty() {
@@ -318,6 +349,7 @@ impl<'a> PythonResolver<'a> {
         &self,
         importer: &str,
         specifier: &str,
+        names: &[&str],
         outcome: Outcome,
         resolve: impl Fn(&PythonResolver<'_>, &str) -> Outcome,
     ) -> PythonResolution {
@@ -330,13 +362,19 @@ impl<'a> PythonResolver<'a> {
         }
         let candidates: Vec<PythonResolution> = entry_packages(importer, specifier)
             .into_iter()
-            .flat_map(|(entry, package)| {
+            .flat_map(|(directory, package)| {
                 let absolute = absolute_name(&package, specifier);
-                let required: Vec<String> = portion_modules
-                    .iter()
-                    .map(|module| absolute_name(&package, module))
-                    .collect();
-                self.candidates_of_entry(importer, entry, &absolute, &required, &resolve)
+                let entry = Entry {
+                    directory,
+                    required: portion_modules
+                        .iter()
+                        .map(|module| absolute_name(&package, module))
+                        .collect(),
+                    targets: target_modules(&absolute, specifier, names),
+                    package,
+                    absolute,
+                };
+                self.candidates_of_entry(importer, &entry, &resolve)
             })
             .filter(|candidate| !matches!(candidate, PythonResolution::External { .. }))
             .collect();
@@ -349,22 +387,82 @@ impl<'a> PythonResolver<'a> {
     fn candidates_of_entry(
         &self,
         importer: &str,
-        entry: &str,
-        absolute: &str,
-        required: &[String],
+        entry: &Entry<'_>,
         resolve: &impl Fn(&PythonResolver<'_>, &str) -> Outcome,
     ) -> Vec<PythonResolution> {
+        let absolute = entry.absolute.as_str();
         let top_level = top_level_name(absolute);
         if is_startup_module(top_level) {
             return Vec::new();
         }
-        let absolute_import = (!self.is_root(entry) && self.roots_have(top_level)).then(|| {
-            self.or_outside_roots(importer, absolute, |resolver| resolve(resolver, absolute))
-                .resolution
-        });
-        let outside_roots =
-            self.resolve_anywhere(top_level, required, |resolver| resolve(resolver, absolute));
-        absolute_import.into_iter().chain(outside_roots).collect()
+        let resolve_absolute = |resolver: &PythonResolver<'_>| resolve(resolver, absolute);
+        let roots_have_top_level = self.roots_have(top_level);
+        let mut candidates = if self.is_root(entry.directory) {
+            self.ancestor_candidates(importer, top_level, &resolve_absolute)
+        } else if roots_have_top_level {
+            vec![
+                self.or_outside_roots(importer, absolute, resolve_absolute)
+                    .resolution,
+            ]
+        } else {
+            Vec::new()
+        };
+        let mut directories = self.directories_outside_roots_with(top_level, &entry.required);
+        if !roots_have_top_level {
+            directories.extend(self.directories_that_extend_the_path(top_level, entry));
+            directories.sort_unstable();
+            directories.dedup();
+        }
+        candidates.extend(self.resolve_in_directories(&directories, resolve_absolute));
+        candidates
+    }
+
+    fn ancestor_candidates(
+        &self,
+        importer: &str,
+        top_level: &str,
+        resolve: &impl Fn(&PythonResolver<'_>) -> Outcome,
+    ) -> Vec<PythonResolution> {
+        self.ancestor_directories_with(importer, top_level)
+            .iter()
+            .map(|directory| resolve(&self.with_roots(slice::from_ref(directory))).resolution)
+            .filter(|candidate| !matches!(candidate, PythonResolution::External { .. }))
+            .collect()
+    }
+
+    fn directories_that_extend_the_path(&self, top_level: &str, entry: &Entry<'_>) -> Vec<String> {
+        self.index
+            .directories_with(top_level)
+            .filter(|directory| *directory != entry.directory && !self.is_root(directory))
+            .filter(|directory| {
+                entry
+                    .targets
+                    .iter()
+                    .any(|module| has_module(self.index, directory, module))
+            })
+            .filter(|directory| self.can_extend_the_path(directory, &entry.package))
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn can_extend_the_path(&self, directory: &str, package: &str) -> bool {
+        package_inits(self.index, directory, package)
+            .into_iter()
+            .any(|init| self.mentions_a_path_extension(init))
+    }
+
+    fn mentions_a_path_extension(&self, init: &ModuleCandidates) -> bool {
+        let (Some(files), Some(source), true) =
+            (self.files, init.source.as_deref(), init.compiled.is_empty())
+        else {
+            return true;
+        };
+        files
+            .vfs
+            .read_to_string(&files.root.join(source))
+            .map_or(true, |text| {
+                PATH_EXTENSIONS.iter().any(|name| text.contains(name))
+            })
     }
 
     fn ancestor_directories_with(&self, importer: &str, name: &str) -> Vec<String> {
@@ -387,10 +485,18 @@ impl<'a> PythonResolver<'a> {
             return None;
         }
         let roots = self.directories_outside_roots_with(top_level, portion_modules);
+        self.resolve_in_directories(&roots, resolve)
+    }
+
+    fn resolve_in_directories(
+        &self,
+        roots: &[String],
+        resolve: impl Fn(&PythonResolver<'_>) -> Outcome,
+    ) -> Option<PythonResolution> {
         if roots.is_empty() {
             return None;
         }
-        match resolve(&PythonResolver::new(self.index, &roots)).resolution {
+        match resolve(&self.with_roots(roots)).resolution {
             PythonResolution::External { .. } => None,
             candidate => {
                 let (files, compiled) = paths_of(&candidate);
@@ -447,6 +553,14 @@ impl<'a> PythonResolver<'a> {
         }
         is_below_a_root.then_some(packages)
     }
+}
+
+struct Entry<'i> {
+    directory: &'i str,
+    package: String,
+    absolute: String,
+    required: Vec<String>,
+    targets: Vec<String>,
 }
 
 struct Outcome {
@@ -740,6 +854,35 @@ fn entry_packages<'i>(importer: &'i str, specifier: &str) -> Vec<(&'i str, Strin
     })
     .filter_map(|entry| Some((entry, path_below(base, entry)?.replace('/', "."))))
     .collect()
+}
+
+fn target_modules(absolute: &str, specifier: &str, names: &[&str]) -> Vec<String> {
+    let has_module_part = !specifier.trim_start_matches('.').is_empty();
+    has_module_part
+        .then(|| absolute.to_string())
+        .into_iter()
+        .chain(names.iter().map(|name| qualify(absolute, name)))
+        .collect()
+}
+
+fn package_inits<'i>(
+    index: &'i PythonModuleIndex,
+    directory: &'i str,
+    package: &str,
+) -> Vec<&'i ModuleCandidates> {
+    let mut current = directory;
+    let mut inits = Vec::new();
+    for name in package.split('.') {
+        let Some(next) = index
+            .lookup(current, name)
+            .and_then(|candidates| candidates.directory.as_deref())
+        else {
+            break;
+        };
+        current = next;
+        inits.extend(index.lookup(current, PACKAGE_INIT));
+    }
+    inits
 }
 
 fn absolute_name(package: &str, relative: &str) -> String {
