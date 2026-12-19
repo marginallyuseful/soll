@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 ///   topology_bytes, and interner_strings for cache consolidation.
 /// - v3: Annotation values prefixed with 1-byte [`TypeTag`] discriminant.
 ///   Old caches without the tag byte are incompatible and discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 4;
+pub const CACHE_SCHEMA_VERSION: u32 = 5;
 
 /// A single key-value annotation entry in the cached format.
 ///
