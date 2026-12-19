@@ -175,6 +175,8 @@ impl GraphReducer for VitestConfigReducer {
             ctx.graph.add_edge(edge);
         }
 
+        let configs = expand_projects(configs);
+
         if configs.is_empty() {
             return;
         }
@@ -270,92 +272,58 @@ impl GraphReducer for VitestConfigReducer {
             })
             .collect();
 
-        // Pre-build directory → config index for O(1) lookups.
-        let config_dir_index: FxHashMap<&str, usize> = compiled_configs
-            .iter()
-            .enumerate()
-            .map(|(i, c)| (c.config_dir.as_str(), i))
-            .collect();
+        // Pre-build directory → config indices for O(1) lookups.
+        let mut config_dir_index: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
+        for (i, c) in compiled_configs.iter().enumerate() {
+            config_dir_index
+                .entry(c.config_dir.as_str())
+                .or_default()
+                .push(i);
+        }
 
         // Pre-build config ID set for O(1) skip check.
         let config_ids: FxHashSet<FileId> = compiled_configs.iter().map(|c| c.config_id).collect();
 
-        let single_config = compiled_configs.len() == 1;
+        let single_config = config_ids.len() == 1;
+        let all_config_indices: Vec<usize> = (0..compiled_configs.len()).collect();
 
+        let mut linked: FxHashSet<(FileId, FileId)> = FxHashSet::default();
         let mut test_edges: Vec<FileEdge> = Vec::new();
         let mut env_external_edges: Vec<(FileId, String)> = Vec::new();
 
-        // Step 4: Assign test files to closest config via include/exclude patterns.
+        // Step 4: Assign test files to the closest configs via include/exclude patterns.
         for (file_id, file_path) in &all_nodes {
             // Skip config files themselves.
             if config_ids.contains(file_id) {
                 continue;
             }
 
-            let config = if single_config {
-                Some(&compiled_configs[0])
+            let candidates: &[usize] = if single_config {
+                &all_config_indices
             } else {
-                find_closest_config(file_path, &compiled_configs, &config_dir_index)
+                find_closest_configs(file_path, &config_dir_index).unwrap_or(&[])
             };
 
-            if let Some(cfg) = config {
-                // Check test include/exclude.
-                if matches_include_exclude(file_path, &cfg.include, &cfg.exclude) {
-                    test_edges.push(FileEdge {
-                        from: *file_id,
-                        to: cfg.config_id,
-                        kind: EdgeKind::Resolved,
-                        is_type_only: false,
-                        symbol_flow: None,
-                        raw_specifier: None,
-                    });
-                }
-
-                // Check benchmark include/exclude.
-                if cfg.has_benchmark
+            for &idx in candidates {
+                let cfg = &compiled_configs[idx];
+                let matches_test = matches_include_exclude(file_path, &cfg.include, &cfg.exclude);
+                let matches_benchmark = cfg.has_benchmark
                     && matches_include_exclude(
                         file_path,
                         &cfg.benchmark_include,
                         &cfg.benchmark_exclude,
-                    )
-                {
-                    // Only add if not already linked by test matching above.
-                    let already_linked = test_edges
-                        .iter()
-                        .any(|e| e.from == *file_id && e.to == cfg.config_id);
-                    if !already_linked {
-                        test_edges.push(FileEdge {
-                            from: *file_id,
-                            to: cfg.config_id,
-                            kind: EdgeKind::Resolved,
-                            is_type_only: false,
-                            symbol_flow: None,
-                            raw_specifier: None,
-                        });
-                    }
-                }
-
-                // Check typecheck include/exclude.
-                if cfg.has_typecheck
+                    );
+                let matches_typecheck = cfg.has_typecheck
                     && matches_include_exclude(
                         file_path,
                         &cfg.typecheck_include,
                         &cfg.typecheck_exclude,
-                    )
+                    );
+
+                if (matches_test || matches_benchmark || matches_typecheck)
+                    && linked.insert((*file_id, cfg.config_id))
                 {
-                    let already_linked = test_edges
-                        .iter()
-                        .any(|e| e.from == *file_id && e.to == cfg.config_id);
-                    if !already_linked {
-                        test_edges.push(FileEdge {
-                            from: *file_id,
-                            to: cfg.config_id,
-                            kind: EdgeKind::Resolved,
-                            is_type_only: false,
-                            symbol_flow: None,
-                            raw_specifier: None,
-                        });
-                    }
+                    test_edges.push(resolved_edge(*file_id, cfg.config_id));
                 }
             }
         }
@@ -368,28 +336,19 @@ impl GraphReducer for VitestConfigReducer {
                 continue;
             }
 
-            let config = if single_config {
-                Some(&compiled_configs[0])
+            let candidates: &[usize] = if single_config {
+                &all_config_indices
             } else {
-                find_closest_config(file_path, &compiled_configs, &config_dir_index)
+                find_closest_configs(file_path, &config_dir_index).unwrap_or(&[])
             };
 
-            if let Some(cfg) = config {
-                if cfg.has_include_source && cfg.include_source.is_match(file_path) {
-                    // Only add if not already linked.
-                    let already_linked = test_edges
-                        .iter()
-                        .any(|e| e.from == *file_id && e.to == cfg.config_id);
-                    if !already_linked {
-                        test_edges.push(FileEdge {
-                            from: *file_id,
-                            to: cfg.config_id,
-                            kind: EdgeKind::Resolved,
-                            is_type_only: false,
-                            symbol_flow: None,
-                            raw_specifier: None,
-                        });
-                    }
+            for &idx in candidates {
+                let cfg = &compiled_configs[idx];
+                if cfg.has_include_source
+                    && cfg.include_source.is_match(file_path)
+                    && linked.insert((*file_id, cfg.config_id))
+                {
+                    test_edges.push(resolved_edge(*file_id, cfg.config_id));
                 }
             }
         }
@@ -427,23 +386,23 @@ impl GraphReducer for VitestConfigReducer {
                     continue;
                 }
 
-                let cfg_idx = if single_config {
-                    Some(0)
+                let candidates: &[usize] = if single_config {
+                    &all_config_indices
                 } else {
-                    find_closest_config(file_path, &compiled_configs, &config_dir_index).and_then(
-                        |cfg| {
-                            compiled_configs
-                                .iter()
-                                .position(|c| c.config_id == cfg.config_id)
-                        },
-                    )
+                    find_closest_configs(file_path, &config_dir_index).unwrap_or(&[])
                 };
 
-                if let Some(idx) = cfg_idx {
-                    if compiled_configs[idx].has_aliases {
-                        let is_test = test_file_ids.contains(file_id);
-                        alias_assignments.push((*file_id, is_test, idx));
-                    }
+                let with_aliases = candidates
+                    .iter()
+                    .copied()
+                    .filter(|&idx| compiled_configs[idx].has_aliases);
+                let including = with_aliases.clone().find(|&idx| {
+                    let cfg = &compiled_configs[idx];
+                    matches_include_exclude(file_path, &cfg.include, &cfg.exclude)
+                });
+                if let Some(idx) = including.or_else(|| with_aliases.clone().next()) {
+                    let is_test = test_file_ids.contains(file_id);
+                    alias_assignments.push((*file_id, is_test, idx));
                 }
             }
 
@@ -631,26 +590,121 @@ fn resolve_relative_path(config_dir: &str, specifier: &str) -> String {
     segments.join("/")
 }
 
-/// Find the closest config to a file by walking up directory segments.
+/// Find the closest configs to a file by walking up directory segments.
 ///
 /// Uses a pre-built `config_dir_index` for O(1) directory lookups instead
 /// of scanning all configs per directory level.
-fn find_closest_config<'a>(
+fn find_closest_configs<'a>(
     file_path: &str,
-    configs: &'a [CompiledConfig],
-    config_dir_index: &FxHashMap<&str, usize>,
-) -> Option<&'a CompiledConfig> {
+    config_dir_index: &'a FxHashMap<&str, Vec<usize>>,
+) -> Option<&'a [usize]> {
     let mut end = file_path.rfind('/').unwrap_or(0);
     loop {
         let dir = if end == 0 { "" } else { &file_path[..end] };
-        if let Some(&idx) = config_dir_index.get(dir) {
-            return Some(&configs[idx]);
+        if let Some(indices) = config_dir_index.get(dir) {
+            return Some(indices);
         }
         if dir.is_empty() {
             return None;
         }
         end = dir.rfind('/').unwrap_or(0);
     }
+}
+
+fn resolved_edge(from: FileId, to: FileId) -> FileEdge {
+    FileEdge {
+        from,
+        to,
+        kind: EdgeKind::Resolved,
+        is_type_only: false,
+        symbol_flow: None,
+        raw_specifier: None,
+    }
+}
+
+fn expand_projects(
+    configs: Vec<(FileId, String, VitestConfig)>,
+) -> Vec<(FileId, String, VitestConfig)> {
+    let mut expanded = Vec::with_capacity(configs.len());
+    for (config_id, config_path, config) in configs {
+        push_with_projects(config_id, &config_path, config, &mut expanded);
+    }
+    expanded
+}
+
+fn push_with_projects(
+    config_id: FileId,
+    config_path: &str,
+    mut config: VitestConfig,
+    out: &mut Vec<(FileId, String, VitestConfig)>,
+) {
+    let projects = std::mem::take(&mut config.projects);
+    if !projects.is_empty() {
+        config.include.clear();
+    }
+    out.push((config_id, config_path.to_owned(), config));
+    for project in projects {
+        push_with_projects(config_id, config_path, project, out);
+    }
+}
+
+fn expand_optional_groups(pattern: &str) -> Vec<String> {
+    let Some(start) = pattern.find("?(") else {
+        return vec![pattern.to_owned()];
+    };
+    let after_open = &pattern[start + 2..];
+    let Some(end) = matching_close_paren(after_open) else {
+        return vec![pattern.to_owned()];
+    };
+    let head = &pattern[..start];
+    let tails = expand_optional_groups(&after_open[end + 1..]);
+    let choices: Vec<String> = std::iter::once(String::new())
+        .chain(
+            split_top_level_alternatives(&after_open[..end])
+                .into_iter()
+                .flat_map(expand_optional_groups),
+        )
+        .collect();
+
+    let mut variants = Vec::new();
+    for choice in &choices {
+        for tail in &tails {
+            variants.push(format!("{head}{choice}{tail}"));
+        }
+    }
+    variants
+}
+
+fn matching_close_paren(text: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    for (index, ch) in text.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' if depth == 0 => return Some(index),
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+fn split_top_level_alternatives(group: &str) -> Vec<&str> {
+    let mut alternatives = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0;
+    for (index, ch) in group.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            '|' if depth == 0 => {
+                alternatives.push(&group[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    alternatives.push(&group[start..]);
+    alternatives
 }
 
 /// Build a `GlobSet` from a slice of glob pattern strings.
@@ -662,8 +716,10 @@ fn find_closest_config<'a>(
 fn build_glob_set(patterns: &[String]) -> GlobSet {
     let mut builder = GlobSetBuilder::new();
     for pattern in patterns {
-        if let Ok(glob) = Glob::new(pattern) {
-            builder.add(glob);
+        for variant in expand_optional_groups(pattern) {
+            if let Ok(glob) = Glob::new(&variant) {
+                builder.add(glob);
+            }
         }
     }
     builder.build().unwrap_or_else(|_| {
