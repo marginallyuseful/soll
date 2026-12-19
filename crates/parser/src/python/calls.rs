@@ -145,7 +145,7 @@ impl<'t> Extractor<'_, 't> {
         match method {
             Some("import_module") => self.import_module(call, args, chain),
             Some("__import__") => {
-                let Some(dots) = self.dunder_import_dots(&args) else {
+                let Some(dots) = self.dunder_import_dots(args) else {
                     self.push_site(
                         call,
                         PythonSiteKind::ComputedImport,
