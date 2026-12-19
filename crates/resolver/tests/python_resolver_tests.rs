@@ -2380,7 +2380,119 @@ mod python_resolver {
             let found = paths(&repository.resolve("plugins/acme/core.py", ".", &["ext"]));
 
             assert!(found.contains("tools/acme/ext.py"));
-            assert!(!found.contains("vendor/acme/ext.py"));
+            assert!(found.contains("vendor/acme/ext.py"));
+        }
+
+        #[test]
+        fn relative_import_adds_each_later_portion_after_a_directory_that_extends_the_path() {
+            let repository = repository_with_contents(
+                &[
+                    "a/acme/__init__.py",
+                    "b/acme/__init__.py",
+                    "b/acme/core.py",
+                    "b/acme/ext.py",
+                    "c/acme/__init__.py",
+                    "c/acme/ext.py",
+                    "src/other.py",
+                ],
+                &[
+                    ("a/acme/__init__.py", EXTEND_PATH),
+                    ("c/acme/__init__.py", "X = 0"),
+                ],
+                &["", "src"],
+            );
+
+            assert!(paths(&repository.resolve("b/acme/core.py", ".", &["ext"]))
+                .contains("c/acme/ext.py"));
+            assert!(paths(&repository.resolve("b/acme/core.py", ".ext", &["V"]))
+                .contains("c/acme/ext.py"));
+            assert!(
+                paths(&repository.resolve_star("b/acme/core.py", ".ext")).contains("c/acme/ext.py")
+            );
+        }
+
+        fn repository_with_a_path_helper(tools_init: &str, helpers: &[(&str, &str)]) -> Repository {
+            let mut tracked = vec![
+                "plugins/acme/__init__.py",
+                "plugins/acme/core.py",
+                "plugins/acme/ext.py",
+                "src/other.py",
+                "tools/acme/__init__.py",
+                "tools/acme/ext.py",
+            ];
+            tracked.extend(helpers.iter().map(|(path, _)| *path));
+            let mut contents = vec![("tools/acme/__init__.py", tools_init)];
+            contents.extend_from_slice(helpers);
+            repository_with_contents(&tracked, &contents, &["", "src"])
+        }
+
+        const WIDEN: &str = "import pkgutil, sys\ndef widen(name):\n    module = sys.modules[name]\n    module.__path__ = pkgutil.extend_path(module.__path__, name)\n";
+
+        fn finds_the_portion_before_the_importer(repository: &Repository) -> bool {
+            [
+                repository.resolve("plugins/acme/core.py", ".", &["ext"]),
+                repository.resolve("plugins/acme/core.py", ".ext", &["V"]),
+                repository.resolve_star("plugins/acme/core.py", ".ext"),
+            ]
+            .iter()
+            .all(|resolution| paths(resolution).contains("tools/acme/ext.py"))
+        }
+
+        #[test]
+        fn relative_import_counts_a_repository_module_that_the_init_imports_to_extend_the_path() {
+            for init in [
+                "from ._widen import widen\nwiden(__name__)",
+                "from . import _widen\n_widen.widen(__name__)",
+                "from acme._widen import widen\nwiden(__name__)",
+                "import acme._widen as w\nw.widen(__name__)",
+            ] {
+                let repository =
+                    repository_with_a_path_helper(init, &[("tools/acme/_widen.py", WIDEN)]);
+
+                assert!(finds_the_portion_before_the_importer(&repository), "{init}");
+            }
+        }
+
+        fn chain_of_helpers(length: usize) -> Vec<(String, String)> {
+            (1..=length)
+                .map(|step| {
+                    let text = if step == length {
+                        WIDEN.to_string()
+                    } else {
+                        format!("from ._step{} import widen", step + 1)
+                    };
+                    (format!("tools/acme/_step{step}.py"), text)
+                })
+                .collect()
+        }
+
+        fn repository_with_a_chain_of_helpers(length: usize) -> Repository {
+            let chain = chain_of_helpers(length);
+            let helpers: Vec<(&str, &str)> = chain
+                .iter()
+                .map(|(path, text)| (path.as_str(), text.as_str()))
+                .collect();
+            repository_with_a_path_helper("from ._step1 import widen\nwiden(__name__)", &helpers)
+        }
+
+        #[test]
+        fn relative_import_follows_the_imports_of_the_init_to_a_depth_of_four() {
+            assert!(finds_the_portion_before_the_importer(
+                &repository_with_a_chain_of_helpers(4)
+            ));
+            assert!(!finds_the_portion_before_the_importer(
+                &repository_with_a_chain_of_helpers(5)
+            ));
+        }
+
+        #[test]
+        fn relative_import_does_not_follow_a_helper_that_the_repository_does_not_have() {
+            let repository = repository_with_a_path_helper(
+                "from widen_helper import widen\nwiden(__name__)",
+                &[],
+            );
+
+            assert!(!finds_the_portion_before_the_importer(&repository));
         }
 
         #[test]
