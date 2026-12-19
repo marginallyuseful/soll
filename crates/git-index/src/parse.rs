@@ -93,11 +93,13 @@ pub struct IndexEntry {
 /// A parsed Git index file.
 ///
 /// Constructed by `GitIndex::parse`; holds the full list of tracked entries.
-/// Extensions and the trailing 20-byte checksum are intentionally skipped —
-/// we only need the entry list for cache validation.
+/// Extensions other than the root of the cache tree and the trailing 20-byte
+/// checksum are intentionally skipped — we only need the entry list for cache
+/// validation.
 #[derive(Debug, Clone)]
 pub struct GitIndex {
     entries: Vec<IndexEntry>,
+    cache_tree_root: Option<[u8; 20]>,
 }
 
 impl GitIndex {
@@ -137,7 +139,22 @@ impl GitIndex {
             entries.push(entry);
         }
 
-        Some(GitIndex { entries })
+        let cache_tree_root = parse_cache_tree_root(&mut cur);
+
+        Some(GitIndex {
+            entries,
+            cache_tree_root,
+        })
+    }
+
+    /// Tree OID that the whole index hashes to, when git recorded a valid cache tree.
+    ///
+    /// Git keeps this root entry current and invalidates it on every index
+    /// change below it, so an equal OID means the index holds exactly the
+    /// entries of that tree. `None` when the extension is missing or the root
+    /// was invalidated.
+    pub fn cache_tree_root(&self) -> Option<[u8; 20]> {
+        self.cache_tree_root
     }
 
     /// Total number of tracked entries.
@@ -173,7 +190,10 @@ impl GitIndex {
     /// already hold a parsed entry list and want to hand it to `CacheValidator`
     /// without re-serialising to a binary blob.
     pub fn from_entries(entries: Vec<IndexEntry>) -> Self {
-        GitIndex { entries }
+        GitIndex {
+            entries,
+            cache_tree_root: None,
+        }
     }
 }
 
@@ -255,6 +275,35 @@ impl<'a> Cursor<'a> {
         }
         Some(value)
     }
+}
+
+fn parse_cache_tree_root(cur: &mut Cursor<'_>) -> Option<[u8; 20]> {
+    const CHECKSUM_LEN: usize = 20;
+    while cur.data.len().checked_sub(cur.pos)? >= CHECKSUM_LEN + 8 {
+        let signature = cur.take(4)?;
+        let size = cur.u32_be()? as usize;
+        let body = cur.take(size)?;
+        if signature != b"TREE" {
+            continue;
+        }
+        let path_end = body.iter().position(|&b| b == 0)?;
+        if path_end != 0 {
+            return None;
+        }
+        let rest = &body[1..];
+        let space = rest.iter().position(|&b| b == b' ')?;
+        let entry_count: i64 = std::str::from_utf8(&rest[..space]).ok()?.parse().ok()?;
+        if entry_count < 0 {
+            return None;
+        }
+        let rest = &rest[space + 1..];
+        let newline = rest.iter().position(|&b| b == b'\n')?;
+        let oid_bytes = rest.get(newline + 1..newline + 21)?;
+        let mut oid = [0u8; 20];
+        oid.copy_from_slice(oid_bytes);
+        return Some(oid);
+    }
+    None
 }
 
 /// Parse one v2/v3 index entry starting at the current cursor position.

@@ -674,7 +674,10 @@ impl CachedGraphBuilder {
 
             let tree_clean = (self.store_oid_snapshot || self.write_manifest) && {
                 let tree_clean_start = Instant::now();
-                let index_matches_head = gc_ref.is_tree_clean();
+                let index_matches_head = match snapshot.git_index.as_ref() {
+                    Some(index) => gc_ref.is_tree_clean_for(index),
+                    None => gc_ref.is_tree_clean(),
+                };
                 phases.tree_clean_us = since_us(tree_clean_start);
                 index_matches_head
                     && match working_tree_matches_index {
