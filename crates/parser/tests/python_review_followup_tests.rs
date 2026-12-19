@@ -550,3 +550,194 @@ mod a_combined_command_list {
             .contains(&(SubprocessUnresolved, param("run", "script"))));
     }
 }
+
+mod an_interpreter_after_an_unknown_launcher_option {
+    use super::*;
+
+    const LAUNCHERS: [&str; 2] = ["\"runner\", \"-x\"", "\"stdbuf\", \"-oL\""];
+
+    #[test]
+    fn runs_the_script() {
+        for launcher in LAUNCHERS {
+            let parsed = parse(&format!(
+                "import subprocess, sys\nsubprocess.run([{launcher}, sys.executable, \"scripts/x.py\"])\n"
+            ));
+            assert!(
+                parsed
+                    .path_refs()
+                    .contains(&path(Subprocess, Cwd, "scripts/x.py")),
+                "{launcher}: {:?}",
+                parsed.path_refs()
+            );
+        }
+    }
+
+    #[test]
+    fn runs_the_script_in_a_shell_string() {
+        let parsed = parse(
+            "import subprocess\nsubprocess.run(\"stdbuf -oL python scripts/x.py\", shell=True)\n",
+        );
+        assert!(parsed
+            .path_refs()
+            .contains(&path(Subprocess, Cwd, "scripts/x.py")));
+    }
+
+    #[test]
+    fn with_computed_code_gives_an_unbounded_site() {
+        for launcher in LAUNCHERS {
+            let parsed = parse(&format!(
+                "import subprocess, sys\ndef f(code):\n    subprocess.run([{launcher}, sys.executable, \"-c\", code])\n"
+            ));
+            assert!(
+                parsed
+                    .sites()
+                    .contains(&(SubprocessUnresolved, Some(PythonSiteClass::Unbounded))),
+                "{launcher}: {:?}",
+                parsed.sites()
+            );
+        }
+    }
+
+    #[test]
+    fn with_a_script_parameter_gives_a_site() {
+        for launcher in LAUNCHERS {
+            let parsed = parse(&format!(
+                "import subprocess, sys\ndef f(script):\n    subprocess.run([{launcher}, sys.executable, script])\n"
+            ));
+            assert!(
+                parsed
+                    .sites()
+                    .contains(&(SubprocessUnresolved, param("f", "script"))),
+                "{launcher}: {:?}",
+                parsed.sites()
+            );
+        }
+    }
+
+    #[test]
+    fn with_a_module_parameter_gives_a_main_module_site() {
+        for launcher in LAUNCHERS {
+            let parsed = parse(&format!(
+                "import subprocess, sys\ndef f(mod):\n    subprocess.run([{launcher}, sys.executable, \"-m\", mod])\n"
+            ));
+            assert!(
+                parsed
+                    .sites()
+                    .contains(&(ComputedMainModule, param("f", "mod"))),
+                "{launcher}: {:?}",
+                parsed.sites()
+            );
+        }
+    }
+}
+
+mod a_shell_cd_before_another_operator {
+    use super::*;
+
+    fn assert_moved_and_unmoved(command: &str) {
+        let parsed = parse(&format!(
+            "import subprocess\nsubprocess.run(\"{command}\", shell=True)\n"
+        ));
+        let refs = parsed.path_refs();
+        assert!(
+            refs.contains(&path(Subprocess, Cwd, "examples/run.py")),
+            "{command}: {refs:?}"
+        );
+        assert!(
+            refs.contains(&path(Subprocess, Cwd, "run.py")),
+            "{command}: {refs:?}"
+        );
+    }
+
+    #[test]
+    fn keeps_the_directory_after_an_alternative_for_the_next_list_item() {
+        for command in [
+            "cd examples || exit 1; python run.py",
+            "cd examples || exit 1\\npython run.py",
+            "true && cd examples || exit 1; python run.py",
+        ] {
+            assert_moved_and_unmoved(command);
+        }
+    }
+
+    #[test]
+    fn keeps_the_directory_in_a_shell_argument_after_an_alternative() {
+        let parsed = parse(
+            "import subprocess\nsubprocess.run([\"bash\", \"-c\", \"cd examples || exit; python run.py\"])\n",
+        );
+        assert!(parsed
+            .path_refs()
+            .contains(&path(Subprocess, Cwd, "examples/run.py")));
+    }
+
+    #[test]
+    fn keeps_the_directory_after_a_redirection_with_an_ampersand() {
+        for command in [
+            "cd examples 2>&1 && python run.py",
+            "cd examples >/dev/null 2>&1 && python run.py",
+            "cd examples >&2 && python run.py",
+            "cd examples &>/dev/null && python run.py",
+        ] {
+            assert_moved_and_unmoved(command);
+        }
+    }
+
+    #[test]
+    fn in_a_subshell_moves_the_script_of_the_subshell() {
+        for command in [
+            "(cd examples && python run.py)",
+            "cd examples && (python run.py)",
+        ] {
+            let parsed = parse(&format!(
+                "import subprocess\nsubprocess.run(\"{command}\", shell=True)\n"
+            ));
+            let mut refs = parsed.path_refs();
+            refs.sort_by(|left, right| left.2.cmp(&right.2));
+            refs.dedup();
+            assert_eq!(
+                refs,
+                vec![
+                    path(Subprocess, Cwd, "examples/run.py"),
+                    path(Subprocess, Cwd, "run.py"),
+                ],
+                "{command}"
+            );
+        }
+    }
+}
+
+mod an_interpreter_argument_with_a_file_anchor {
+    use super::*;
+
+    #[test]
+    fn is_recorded() {
+        for arguments in [
+            "HERE / \"golden.txt\"",
+            "\"--golden\", HERE / \"golden.txt\"",
+        ] {
+            let parsed = parse(&format!(
+                "import subprocess, sys\nfrom pathlib import Path\nHERE = Path(__file__).parent\nsubprocess.run([sys.executable, \"scripts/x.py\", {arguments}])\n"
+            ));
+            let refs = parsed.path_refs();
+            assert!(
+                refs.contains(&path(Subprocess, FileDir, "golden.txt")),
+                "{arguments}: {refs:?}"
+            );
+            assert!(
+                refs.contains(&path(Subprocess, Cwd, "scripts/x.py")),
+                "{arguments}: {refs:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn as_the_script_is_recorded_once() {
+        let parsed = parse(
+            "import subprocess, sys\nfrom pathlib import Path\nHERE = Path(__file__).parent\nsubprocess.run([sys.executable, HERE / \"tool.py\"])\n",
+        );
+        assert_eq!(
+            parsed.path_refs(),
+            vec![path(Subprocess, FileDir, "tool.py")]
+        );
+    }
+}
