@@ -77,8 +77,8 @@ pub enum PythonPathKind {
 /// The base of a path reference: the directory of the file, the working directory or the file of an imported module.
 ///
 /// `ModuleFile` has the dotted module name. Its path is relative to that file: `.` is the file and `..` is its directory.
-/// `ImportedNameFile` has the dotted name that `from a import name` binds, as `a.name`. The name is the module `a.name`
-/// or an attribute of `a` that can refer to any module, so the file is only known when no attribute hides the module.
+/// `ImportedNameFile` has the dotted name that `from a import name` binds, as `a.name`.
+/// The name can be an attribute of `a` that refers to another module, so the file is only a candidate.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PythonPathAnchor {
     FileDir,
