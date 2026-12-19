@@ -2445,6 +2445,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "soll-pytest-config"
+version = "0.1.0"
+dependencies = [
+ "soll-core",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "soll-resolver"
 version = "0.1.0"
 dependencies = [
