@@ -275,28 +275,26 @@ impl<'a> PythonResolver<'a> {
         if is_standard_library_module(top_level) {
             return resolution;
         }
-        let from_ancestors: Vec<PythonResolution> = self
+        let mut candidates: Vec<PythonResolution> = self
             .ancestor_directories_with(importer, top_level)
             .iter()
             .map(|directory| resolve(&PythonResolver::new(self.index, slice::from_ref(directory))))
             .filter(|candidate| !matches!(candidate, PythonResolution::External { .. }))
             .collect();
-        if !from_ancestors.is_empty() {
-            return merge_candidates(resolution, from_ancestors);
-        }
         if matches!(resolution, PythonResolution::External { .. }) {
-            return self
-                .resolve_in_packages_anywhere(top_level, resolve)
-                .unwrap_or(resolution);
+            candidates.extend(self.resolve_in_packages_anywhere(top_level, &resolve));
         }
-        resolution
+        if candidates.is_empty() {
+            return resolution;
+        }
+        merge_candidates(resolution, candidates)
     }
 
     fn ancestor_directories_with(&self, importer: &str, name: &str) -> Vec<String> {
         std::iter::successors(parent_directory(importer), |&directory| {
             parent_directory(directory)
         })
-        .filter(|directory| !self.is_root(directory) && !is_regular_package(self.index, directory))
+        .filter(|directory| !self.is_root(directory))
         .filter(|directory| self.index.lookup(directory, name).is_some())
         .map(str::to_string)
         .collect()
@@ -328,7 +326,7 @@ impl<'a> PythonResolver<'a> {
                 is_regular_package(self.index, directory) && !is_in_skipped_directory(directory)
             })
             .map(|directory| split_parent(directory).0)
-            .filter(|parent| !self.is_root(parent) && !is_regular_package(self.index, parent))
+            .filter(|parent| !self.is_root(parent))
             .map(str::to_string)
             .collect();
         roots.sort_unstable();
