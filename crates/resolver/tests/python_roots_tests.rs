@@ -1036,6 +1036,49 @@ mod python_roots {
     }
 
     #[test]
+    fn hatch_force_include_directory_is_relative_to_its_project() {
+        for table in HATCH_TABLE_PATHS {
+            let pyproject = format!("[{table}.force-include]\n\"lib/pkg\" = \"pkg\"\n");
+            let layout = discover(
+                &[
+                    ("packages/app/pyproject.toml", &pyproject),
+                    ("packages/app/lib/pkg/__init__.py", ""),
+                ],
+                NO_EXTRA_ROOTS,
+            );
+
+            assert_eq!(
+                layout.roots(),
+                ["", "packages/app", "packages/app/lib"],
+                "{pyproject}"
+            );
+            assert_eq!(
+                layout.resolve("packages/app/tests/t.py", "pkg"),
+                files(&["packages/app/lib/pkg/__init__.py"])
+            );
+            assert!(layout.discovered.diagnostics.is_empty());
+        }
+    }
+
+    #[test]
+    fn hatch_force_include_file_with_another_name_gets_a_diagnostic() {
+        for table in HATCH_TABLE_PATHS {
+            let pyproject = format!("[{table}.force-include]\n\"tools/v.py\" = \"pkg/v.py\"\n");
+            let layout = discover(
+                &[("pyproject.toml", &pyproject), ("tools/v.py", "")],
+                NO_EXTRA_ROOTS,
+            );
+
+            assert_eq!(layout.roots(), [""], "{pyproject}");
+            assert_eq!(layout.discovered.diagnostics.len(), 1, "{pyproject}");
+            let message = layout.diagnostic_messages()[0];
+            assert!(message.contains("pkg/v"));
+            assert!(message.contains("tools/v"));
+            assert!(message.contains("different name"));
+        }
+    }
+
+    #[test]
     fn hatch_force_include_directory_with_another_name_gets_a_diagnostic() {
         for table in HATCH_TABLE_PATHS {
             let pyproject = format!("[{table}.force-include]\n\"lib/pkg\" = \"other\"\n");
@@ -1210,6 +1253,30 @@ mod python_roots {
                 files(&["lib/pkg/__init__.py"])
             );
             assert!(layout.discovered.diagnostics.is_empty());
+        }
+    }
+
+    #[test]
+    fn hatch_dev_mode_dirs_are_relative_to_their_project() {
+        for table in HATCH_TABLE_PATHS {
+            let pyproject = format!("[{table}]\ndev-mode-dirs = [\"lib\"]\n");
+            let layout = discover(
+                &[
+                    ("packages/app/pyproject.toml", &pyproject),
+                    ("packages/app/lib/pkg/__init__.py", ""),
+                ],
+                NO_EXTRA_ROOTS,
+            );
+
+            assert_eq!(
+                layout.roots(),
+                ["", "packages/app", "packages/app/lib"],
+                "{pyproject}"
+            );
+            assert_eq!(
+                layout.resolve("packages/app/tests/t.py", "pkg"),
+                files(&["packages/app/lib/pkg/__init__.py"])
+            );
         }
     }
 
