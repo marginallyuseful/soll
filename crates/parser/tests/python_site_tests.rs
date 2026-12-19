@@ -105,6 +105,42 @@ mod python_computed_imports {
     }
 
     #[test]
+    fn leading_dots_of_a_computed_name_move_the_anchor_to_the_parent_package() {
+        let parsed = parse("def f(name):\n    return import_module(f\"..{name}\", \"a.b\")\n");
+        assert_eq!(
+            parsed.site_class(PythonSiteKind::ComputedImport),
+            bounded_anchor("a")
+        );
+    }
+
+    #[test]
+    fn three_leading_dots_move_the_anchor_two_packages_up() {
+        let source = "def f(name):\n    return import_module(\"...\" + name, package=\"a.b.c\")\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::ComputedImport),
+            bounded_anchor("a")
+        );
+    }
+
+    #[test]
+    fn leading_dots_beyond_the_top_package_are_unbounded() {
+        let parsed = parse("def f(name):\n    return import_module(f\"...{name}\", \"a.b\")\n");
+        assert_eq!(
+            parsed.site_class(PythonSiteKind::ComputedImport),
+            Some(PythonSiteClass::Unbounded)
+        );
+    }
+
+    #[test]
+    fn two_leading_dots_over_dunder_package_are_unbounded() {
+        let source = "def f(name):\n    return import_module(f\"..{name}\", package=__package__)\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::ComputedImport),
+            Some(PythonSiteClass::Unbounded)
+        );
+    }
+
+    #[test]
     fn relative_computed_name_with_computed_package_is_param() {
         let parsed =
             parse("def f(name, pkg):\n    return import_module(\".\" + name, package=pkg)\n");
