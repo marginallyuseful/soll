@@ -17,6 +17,19 @@ use soll_core::{FileId, SymbolId};
 use crate::reducer::builtins::barrel_classifier::BARREL;
 use crate::types::{FileEdge, ImportGraph};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SelectionTask {
+    Test,
+    #[default]
+    Typecheck,
+}
+
+impl SelectionTask {
+    pub fn follows(self, _edge: &FileEdge) -> bool {
+        true
+    }
+}
+
 /// Which exports of an affected file changed.
 ///
 /// The value of a file only grows during the computation, so the worklist
@@ -94,6 +107,20 @@ impl AffectedSet {
         changed_packages: &HashSet<String>,
         graph: &ImportGraph,
     ) -> Self {
+        Self::compute_with_deps_for_task(
+            changed_files,
+            changed_packages,
+            graph,
+            SelectionTask::default(),
+        )
+    }
+
+    pub fn compute_with_deps_for_task(
+        changed_files: &[FileId],
+        changed_packages: &HashSet<String>,
+        graph: &ImportGraph,
+        task: SelectionTask,
+    ) -> Self {
         // Resolve changed packages to source files.
         let mut seed_files: Vec<FileId> = changed_files.to_vec();
         for pkg_name in changed_packages {
@@ -102,7 +129,7 @@ impl AffectedSet {
             }
         }
         // Reuse the standard BFS from the combined seed set.
-        Self::compute(&seed_files, graph)
+        Self::compute_for_task(&seed_files, graph, task)
     }
 
     /// Computes the affected set from a set of changed file ids.
@@ -116,6 +143,10 @@ impl AffectedSet {
     ///
     /// Symbol-level filtering through barrels assumes that a re-exported module has no top-level side effects.
     pub fn compute(changed: &[FileId], graph: &ImportGraph) -> Self {
+        Self::compute_for_task(changed, graph, SelectionTask::default())
+    }
+
+    pub fn compute_for_task(changed: &[FileId], graph: &ImportGraph, task: SelectionTask) -> Self {
         let mut reached: HashMap<FileId, Changed> = HashMap::new();
         let mut queue: VecDeque<FileId> = VecDeque::new();
         let mut queued: HashSet<FileId> = HashSet::new();
@@ -133,7 +164,7 @@ impl AffectedSet {
                 continue;
             };
             let current_is_barrel = Self::is_barrel(graph, current);
-            for edge in graph.imported_by(current) {
+            for edge in graph.imported_by(current).filter(|e| task.follows(e)) {
                 let importer = edge.from;
                 let importer_is_barrel = Self::is_barrel(graph, importer);
                 let Some(contribution) = Self::contribution(
