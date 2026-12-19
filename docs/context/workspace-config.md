@@ -100,7 +100,7 @@ Pattern rules:
 - Two placeholders need literal text between them. A placeholder occurs one time at most in `output`.
 - A source can use each placeholder of `output` zero or more times. A source without a placeholder (the generator script) applies to each output of the rule.
 - A pattern is relative to the root. A leading `/` and a `..` component are not permitted.
-- An invalid rule stops soll with the message `invalid [plugins.generated-sources] in soll.toml: ...`.
+- An invalid rule is an error. soll prints the JSON envelope with the message `invalid [plugins.generated-sources] in soll.toml: ...` and exits with code 1.
 
 Resolution:
 
