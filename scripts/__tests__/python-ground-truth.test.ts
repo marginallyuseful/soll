@@ -124,6 +124,7 @@ describe("listTestFiles", () => {
   test("lists doctest text files under docs", () => {
     const repo = tempDir();
     writeTree(repo, {
+      "pyproject.toml": '[tool.pytest.ini_options]\naddopts = "--doctest-glob=*.rst"\n',
       "tests/test_a.py": "",
       "docs/usage.rst": "",
       "docs/nested/more.rst": "",
@@ -134,6 +135,43 @@ describe("listTestFiles", () => {
       "docs/usage.rst",
       "tests/test_a.py",
     ]);
+  });
+});
+
+describe("listTestFiles: doctest globs", () => {
+  test("follows each --doctest-glob in addopts, in tests and in docs", () => {
+    const repo = tempDir();
+    writeTree(repo, {
+      "pyproject.toml":
+        '[tool.pytest.ini_options]\naddopts = "-p x --doctest-glob=*.rst --doctest-glob=test*.txt"\n',
+      "tests/test_a.py": "",
+      "tests/test_notes.txt": "",
+      "tests/notes.txt": "",
+      "docs/usage.rst": "",
+      "docs/test_more.txt": "",
+    });
+    expect(driver.listTestFiles(repo)).toEqual([
+      "docs/test_more.txt",
+      "docs/usage.rst",
+      "tests/test_a.py",
+      "tests/test_notes.txt",
+    ]);
+  });
+
+  test("uses the pytest default test*.txt without a --doctest-glob", () => {
+    const repo = tempDir();
+    writeTree(repo, {
+      "tests/test_a.py": "",
+      "tests/test_notes.txt": "",
+      "docs/usage.rst": "",
+    });
+    expect(driver.listTestFiles(repo)).toEqual(["tests/test_a.py", "tests/test_notes.txt"]);
+  });
+
+  test("reads the globs of a value with a space", () => {
+    expect(driver.doctestGlobs('addopts = "--doctest-glob *.rst --doctest-glob=test*.txt"')).toEqual(
+      ["*.rst", "test*.txt"],
+    );
   });
 });
 
@@ -497,6 +535,17 @@ describe("childEnv", () => {
     expect(env.VIRTUAL_ENV).toBeUndefined();
   });
 
+  test("removes the host PYTHON* settings", () => {
+    const env = driver.childEnv({
+      PATH: "/bin",
+      PYTHONWARNINGS: "error",
+      PYTHONSAFEPATH: "1",
+      PYTHONDEVMODE: "1",
+      PYTHONHASHSEED: "7",
+    });
+    expect(Object.keys(env).sort()).toEqual(["PATH", "PYTHONDONTWRITEBYTECODE", "PYTHONPATH"]);
+  });
+
   test("keeps the other variables and clears PYTHONPATH", () => {
     const env = driver.childEnv(host);
     expect(env.PATH).toBe("/bin");
@@ -509,13 +558,20 @@ describe("childEnv", () => {
 describe("pytestCommand", () => {
   test("pins the Python version right after uv run", () => {
     const cmd = driver.pytestCommand("/x.xml");
-    expect(cmd.slice(0, 4)).toEqual([
+    expect(cmd.slice(0, 5)).toEqual([
       "uv",
       "run",
+      "--no-config",
       "--python",
       (driver as { PYTHON_VERSION?: string }).PYTHON_VERSION as string,
     ]);
     expect((driver as { PYTHON_VERSION?: string }).PYTHON_VERSION).toBe("3.12");
+  });
+});
+
+describe("pytestCommand: uv config", () => {
+  test("does not read a user or project uv config", () => {
+    expect(driver.pytestCommand("/x.xml").slice(0, 3)).toEqual(["uv", "run", "--no-config"]);
   });
 });
 
@@ -580,6 +636,29 @@ describe("loadMutations", () => {
     expect(() =>
       load([{ id: "e", file: "src/a.py", kind: "break-return", replace: "y", pattern: 3 }]),
     ).toThrow(/bad field find/);
+  });
+
+  test("rejects an unknown gap marker", () => {
+    expect(() =>
+      load([
+        { id: "e", file: "a.py", kind: "break-return", find: "x", replace: "y", pattern: 3, gap: "exec_import" },
+      ]),
+    ).toThrow(/unknown gap marker exec_import/);
+  });
+
+  test("accepts a known gap marker", () => {
+    const list = load([
+      { id: "e", file: "a.py", kind: "break-return", find: "x", replace: "y", pattern: 3, gap: "test-order" },
+    ]);
+    expect(list[0].gap).toBe("test-order");
+  });
+
+  test("rejects an expect value other than no-failure", () => {
+    expect(() =>
+      load([
+        { id: "e", file: "a.py", kind: "break-return", find: "x", replace: "y", pattern: 3, expect: "no_failure" },
+      ]),
+    ).toThrow(/unknown expect value no_failure/);
   });
 
   test("rejects a duplicate id", () => {

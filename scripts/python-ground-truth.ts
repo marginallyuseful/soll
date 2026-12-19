@@ -41,6 +41,17 @@ const REPO_DIR = join(FIXTURE_DIR, "repo");
 const MUTATIONS_PATH = join(FIXTURE_DIR, "mutations.json");
 const EXPECTED_PATH = join(FIXTURE_DIR, "expected.json");
 
+const GAP_MARKERS = [
+  "production-read",
+  "param-computed-caller",
+  "exec-import",
+  "sys-modules-alias",
+  "test-order",
+  "config-change",
+];
+const EXPECT_VALUES = ["no-failure"];
+const TEST_ROOTS = ["tests", "docs"];
+const PYTEST_DEFAULT_DOCTEST_GLOBS = ["test*.txt"];
 const KINDS = [
   "raise-at-import",
   "break-return",
@@ -144,17 +155,27 @@ export function parseArgs(argv: string[]): Args {
   return args;
 }
 
+/** Return the `--doctest-glob` values of a pytest config text. Without one, pytest uses `test*.txt`. */
+export function doctestGlobs(config: string): string[] {
+  const globs = [...config.matchAll(/--doctest-glob(?:=|\s+)([^\s"']+)/g)].map((m) => m[1]);
+  return globs.length > 0 ? globs : PYTEST_DEFAULT_DOCTEST_GLOBS;
+}
+
 /**
- * Return the files that pytest runs, as sorted repo-relative POSIX paths:
- * `test_*.py` and `*_test.py` under `tests`, and doctest `*.rst` files under `docs`.
+ * Return the files that pytest runs, as sorted repo-relative POSIX paths, under `tests` and `docs`:
+ * `test_*.py`, `*_test.py`, and each file whose name matches a doctest glob of `pyproject.toml`.
  */
 export function listTestFiles(repo: string): string[] {
+  const configPath = join(repo, "pyproject.toml");
+  const globs = doctestGlobs(existsSync(configPath) ? readFileSync(configPath, "utf8") : "").map(
+    (g) => new Bun.Glob(g),
+  );
+  const isTestFile = (posix: string) => {
+    const name = posix.split("/").pop() ?? "";
+    return PYTEST_FILE.test(posix) || globs.some((g) => g.match(name));
+  };
   const out: string[] = [];
-  const roots: [string, (posix: string) => boolean][] = [
-    ["tests", (posix) => PYTEST_FILE.test(posix)],
-    ["docs", (posix) => posix.endsWith(".rst")],
-  ];
-  for (const [root, isTestFile] of roots) {
+  for (const root of TEST_ROOTS) {
     if (!existsSync(join(repo, root))) continue;
     for (const rel of readdirSync(join(repo, root), { recursive: true }) as string[]) {
       const posix = rel.split("\\").join("/");
@@ -164,7 +185,7 @@ export function listTestFiles(repo: string): string[] {
   return out.sort();
 }
 
-/** Load and validate mutations.json. Fails on a malformed entry or a duplicate id. */
+/** Load and validate mutations.json. Fails on a malformed entry, an unknown gap or expect value, or a duplicate id. */
 export function loadMutations(path = MUTATIONS_PATH): Mutation[] {
   const list = JSON.parse(readFileSync(path, "utf8")) as Mutation[];
   const seen = new Set<string>();
@@ -184,6 +205,10 @@ export function loadMutations(path = MUTATIONS_PATH): Mutation[] {
       requireText(m, key);
     if (!Number.isInteger(m.pattern))
       throw new Error(`mutation ${m.id}: pattern must be an integer`);
+    if (m.gap !== undefined && !GAP_MARKERS.includes(m.gap))
+      throw new Error(`mutation ${m.id}: unknown gap marker ${m.gap}`);
+    if (m.expect !== undefined && !EXPECT_VALUES.includes(m.expect))
+      throw new Error(`mutation ${m.id}: unknown expect value ${m.expect}`);
     if (seen.has(m.id)) throw new Error(`duplicate mutation id: ${m.id}`);
     seen.add(m.id);
   }
@@ -356,6 +381,7 @@ export function pytestCommand(xmlPath: string): string[] {
   return [
     "uv",
     "run",
+    "--no-config",
     "--python",
     PYTHON_VERSION,
     "--with",
@@ -369,12 +395,12 @@ export function pytestCommand(xmlPath: string): string[] {
   ];
 }
 
-/** Drop the host pytest, virtualenv and uv settings so that the host cannot change a result. */
+/** Drop the host pytest, Python, virtualenv and uv settings so that the host cannot change a result. */
 export function childEnv(
   env: Record<string, string | undefined>,
 ): Record<string, string | undefined> {
   const kept = Object.entries(env).filter(
-    ([key]) => !/^(PYTEST_|UV_)/.test(key) && key !== "VIRTUAL_ENV",
+    ([key]) => !/^(PYTEST_|PYTHON|UV_)/.test(key) && key !== "VIRTUAL_ENV",
   );
   return { ...Object.fromEntries(kept), PYTHONDONTWRITEBYTECODE: "1", PYTHONPATH: "" };
 }
