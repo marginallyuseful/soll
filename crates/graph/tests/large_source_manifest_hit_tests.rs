@@ -1,9 +1,10 @@
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
 use soll_core::config::SollConfig;
-use soll_core::OsFs;
+use soll_core::{OsFs, Vfs};
 use soll_graph::cached_builder::{CachedBuildResult, CachedGraphBuilder};
 use soll_graph::reducer::cache::ReducerCache;
 use soll_store::git_cache::GitCache;
@@ -56,12 +57,78 @@ fn app_importing(specifier: &str) -> String {
 }
 
 fn build(root: &Path) -> CachedBuildResult {
+    build_on(root, &OsFs)
+}
+
+fn build_on(root: &Path, vfs: &dyn Vfs) -> CachedBuildResult {
     let cache = GitCache::open(root).expect("the repository has a cache");
     CachedGraphBuilder::new(root, SollConfig::default())
         .with_git_cache(Arc::new(cache))
         .with_source_hash("one soll build".to_string())
-        .build(&OsFs, &mut ReducerCache::new())
+        .build(vfs, &mut ReducerCache::new())
         .expect("the graph builds")
+}
+
+struct DiskWithAnUnreadableFile {
+    unreadable: PathBuf,
+}
+
+impl DiskWithAnUnreadableFile {
+    fn refuse(&self, path: &Path) -> io::Result<()> {
+        if path == self.unreadable {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "permission denied",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl Vfs for DiskWithAnUnreadableFile {
+    fn read_to_string(&self, path: &Path) -> io::Result<String> {
+        self.refuse(path)?;
+        OsFs.read_to_string(path)
+    }
+
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        self.refuse(path)?;
+        OsFs.read(path)
+    }
+
+    fn is_file(&self, path: &Path) -> bool {
+        OsFs.is_file(path)
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        OsFs.is_dir(path)
+    }
+
+    fn read_dir(&self, dir: &Path) -> io::Result<Vec<PathBuf>> {
+        OsFs.read_dir(dir)
+    }
+
+    fn file_size(&self, path: &Path) -> io::Result<u64> {
+        OsFs.file_size(path)
+    }
+}
+
+fn edges_of(built: &CachedBuildResult) -> Vec<(String, String)> {
+    let interner = &built.result.interner;
+    let mut edges: Vec<(String, String)> = built
+        .result
+        .graph
+        .edge_arena()
+        .iter()
+        .map(|edge| {
+            (
+                edge.from.resolve(interner).to_string(),
+                edge.to.resolve(interner).to_string(),
+            )
+        })
+        .collect();
+    edges.sort_unstable();
+    edges
 }
 
 fn diagnostics_of(built: &CachedBuildResult) -> Vec<String> {
@@ -162,4 +229,38 @@ fn large_source_manifest_hit_serves_a_star_export_barrel_with_its_warning() {
     for (run, built) in runs.iter().enumerate() {
         assert_eq!(diagnostics_of(built), cold, "run {run}");
     }
+}
+
+#[test]
+fn large_source_manifest_hit_does_not_serve_a_graph_that_was_built_with_an_unreadable_file() {
+    let repository = repository_with(&[
+        ("src/value.ts", "export const value = 1;\n".to_string()),
+        ("src/app.ts", app_importing("./value")),
+    ]);
+    let root = repository
+        .path()
+        .canonicalize()
+        .expect("the repository path resolves");
+    let disk = DiskWithAnUnreadableFile {
+        unreadable: root.join("src/app.ts"),
+    };
+
+    let unreadable = build_on(&root, &disk);
+    let readable = build(&root);
+
+    let io_errors: Vec<String> = diagnostics_of(&unreadable)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.starts_with("IoError "))
+        .collect();
+    assert_eq!(io_errors.len(), 1, "{io_errors:?}");
+    assert_eq!(edges_of(&unreadable), Vec::<(String, String)>::new());
+    assert!(
+        !served_from_the_manifest_graph(&readable),
+        "a graph that was built with an I/O error must not be in the manifest"
+    );
+    assert_eq!(diagnostics_of(&readable), Vec::<String>::new());
+    assert_eq!(
+        edges_of(&readable),
+        [("src/app.ts".to_string(), "src/value.ts".to_string())]
+    );
 }
