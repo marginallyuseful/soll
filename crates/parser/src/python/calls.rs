@@ -390,11 +390,11 @@ impl<'t> Extractor<'_, 't> {
         package: Option<Node<'t>>,
         chain: &[ScopeRef<'t>],
     ) -> PythonSiteClass {
-        let is_relative = self
+        let dots = self
             .analysis
             .string_prefix(name, chain, 0)
-            .is_some_and(|prefix| prefix.starts_with('.'));
-        if !is_relative {
+            .map_or(0, |prefix| prefix.chars().take_while(|c| *c == '.').count());
+        if dots == 0 {
             return self.analysis.module_name_class(name, chain);
         }
         let Some(package) = package.filter(|package| package.kind() != "none") else {
@@ -403,10 +403,16 @@ impl<'t> Extractor<'_, 't> {
         let anchored_here = self.is_identifier(package, "__package__")
             || (self.is_identifier(package, "__name__") && self.analysis.is_init);
         if anchored_here {
-            return PythonSiteClass::Bounded(PythonBound::Anchor("__package__".to_string()));
+            return match dots {
+                1 => PythonSiteClass::Bounded(PythonBound::Anchor("__package__".to_string())),
+                _ => PythonSiteClass::Unbounded,
+            };
         }
         match self.analysis.const_string(package, chain, 0) {
-            Some(anchor) => PythonSiteClass::Bounded(PythonBound::Anchor(anchor)),
+            Some(anchor) => resolve_relative(&".".repeat(dots), &anchor)
+                .map_or(PythonSiteClass::Unbounded, |parent| {
+                    PythonSiteClass::Bounded(PythonBound::Anchor(parent))
+                }),
             None => self.analysis.param_class(&[name, package], chain),
         }
     }
