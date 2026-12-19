@@ -186,6 +186,17 @@ Options:
 
 The driver fails when the baseline fails, when a control mutation fails a test, or when a non-control mutation fails and skips no test.
 
+## Check the soll selection
+
+`scripts/python-soll-check.ts` compares the soll selection with `expected.json` for each corpus. It needs a soll binary with the Python wiring.
+
+```bash
+bun scripts/python-soll-check.ts --soll target/release/soll
+bun scripts/python-soll-check.ts --soll target/release/soll --only <id>[,<id>]
+```
+
+For each mutation, the script builds a git repository with the corpus as `HEAD~1` and the mutation as `HEAD`. It runs `soll affected pytest --base HEAD~1`. Each corpus has one report: the counts of pass, miss, gap, control and error, one line for each miss, and the median share of the test files that soll selects. A miss is a failing test file that soll does not select. The script exits 1 on a miss without a gap marker or on an error, in any corpus.
+
 ## Order dependence
 
 Pytest runs test files and directories in name order. The results below need this order. A run of the dependent file alone gives another result. The marker `test-order` is only on the results where a static import graph has no edge from the dependent file to the mutated file.
