@@ -1063,3 +1063,176 @@ describe("listTestFiles: python_files with a path", () => {
     ]);
   });
 });
+
+const nestedRun: driver.RunSpec = {
+  id: "nested",
+  cwd: ".",
+  rootdir: "nested",
+  args: ["-c", "nested/pytest.ini", "nested/tests"],
+};
+
+describe("sessionCommand", () => {
+  test("installs only pytest and the pins of the run, as no editable project", () => {
+    const cmd = driver.sessionCommand("/x.xml", { ...nestedRun, with: ["pytest-mypy==1.1.0"] });
+    expect(cmd).toContain("--no-project");
+    expect(cmd[cmd.indexOf("pytest-mypy==1.1.0") - 1]).toBe("--with");
+    expect(cmd[cmd.indexOf("pytest==8.4.2") - 1]).toBe("--with");
+    expect(cmd).not.toContain("--with-editable");
+    expect(cmd).not.toContain(driver.PYTEST_MOCK_PIN);
+  });
+
+  test("puts the arguments of the run after the pytest options", () => {
+    const cmd = driver.sessionCommand("/x.xml", nestedRun);
+    expect(cmd.slice(-3)).toEqual(["-c", "nested/pytest.ini", "nested/tests"]);
+    expect(cmd).toContain("--junitxml=/x.xml");
+    expect(cmd).toContain("--continue-on-collection-errors");
+  });
+});
+
+describe("listRunFiles", () => {
+  const tree = {
+    "nested/tests/chk_a.py": "",
+    "nested/tests/test_b.py": "",
+    "nested/lib/helper.py": "",
+    "other/test_c.py": "",
+  };
+
+  test("lists the default globs below the rootdir, relative to the rootdir", () => {
+    const repo = tempDir();
+    writeTree(repo, tree);
+    expect(driver.listRunFiles(repo, nestedRun)).toEqual(["tests/test_b.py"]);
+  });
+
+  test("lists the globs of the run", () => {
+    const repo = tempDir();
+    writeTree(repo, tree);
+    expect(driver.listRunFiles(repo, { ...nestedRun, candidates: ["chk_*.py"] })).toEqual([
+      "tests/chk_a.py",
+    ]);
+    expect(driver.listRunFiles(repo, { ...nestedRun, candidates: ["*.py"] })).toEqual([
+      "lib/helper.py",
+      "tests/chk_a.py",
+      "tests/test_b.py",
+    ]);
+  });
+
+  test("a rootdir of a dot lists the whole repository", () => {
+    const repo = tempDir();
+    writeTree(repo, tree);
+    expect(driver.listRunFiles(repo, { ...nestedRun, rootdir: "." })).toEqual([
+      "nested/tests/test_b.py",
+      "other/test_c.py",
+    ]);
+  });
+});
+
+describe("prefixResult", () => {
+  const result: MutationResult = {
+    outcome: "failed",
+    failing_test_files: ["tests/a.py"],
+    skipped_test_files: ["tests/b.py"],
+    run: "nested",
+  };
+
+  test("puts the rootdir before each file", () => {
+    expect(driver.prefixResult(result, "nested")).toEqual({
+      outcome: "failed",
+      failing_test_files: ["nested/tests/a.py"],
+      skipped_test_files: ["nested/tests/b.py"],
+      run: "nested",
+    });
+  });
+
+  test("a rootdir of a dot changes nothing", () => {
+    expect(driver.prefixResult(result, ".")).toEqual(result);
+  });
+});
+
+describe("prepareRun: a run spec", () => {
+  test("copies, mutates and lists the files of the run without the oversized module", () => {
+    const source = tempDir();
+    writeTree(source, { "nested/tests/test_a.py": "x = 1\n" });
+    const m = {
+      id: "e",
+      file: "nested/tests/test_a.py",
+      kind: "break-return",
+      find: "x = 1",
+      replace: "x = 2",
+      pattern: 1,
+    } as Mutation;
+    const root = join(tempDir(), "repo");
+    expect(driver.prepareRun(source, root, m, nestedRun)).toEqual(["tests/test_a.py"]);
+    expect(readFileSync(join(root, "nested/tests/test_a.py"), "utf8")).toBe("x = 2\n");
+  });
+});
+
+describe("loadRuns", () => {
+  function loadRuns(list: unknown[]): driver.RunSpec[] {
+    const path = join(tempDir(), "runs.json");
+    writeFileSync(path, JSON.stringify(list));
+    return driver.loadRuns(path);
+  }
+
+  test("accepts a run with the optional fields", () => {
+    const list = loadRuns([{ ...nestedRun, candidates: ["*.py"], with: ["x==1"] }]);
+    expect(list[0].with).toEqual(["x==1"]);
+  });
+
+  test("rejects a run without an id", () => {
+    expect(() => loadRuns([{ ...nestedRun, id: "" }])).toThrow(/bad field id/);
+  });
+
+  test("rejects arguments that are not a list of strings", () => {
+    expect(() => loadRuns([{ ...nestedRun, args: "-q" }])).toThrow(/args must be a list of strings/);
+  });
+
+  test("rejects a duplicate id", () => {
+    expect(() => loadRuns([nestedRun, nestedRun])).toThrow(/duplicate run id: nested/);
+  });
+});
+
+describe("loadMutations: run", () => {
+  const path = () => join(tempDir(), "mutations.json");
+  const entry = { id: "e", file: "a.py", kind: "break-return", find: "x", replace: "y", pattern: 3 };
+
+  test("keeps the run of a mutation", () => {
+    const p = path();
+    writeFileSync(p, JSON.stringify([{ ...entry, run: "nested" }]));
+    expect(driver.loadMutations(p)[0].run).toBe("nested");
+  });
+
+  test("rejects an empty run", () => {
+    const p = path();
+    writeFileSync(p, JSON.stringify([{ ...entry, run: "" }]));
+    expect(() => driver.loadMutations(p)).toThrow(/bad field run/);
+  });
+});
+
+describe("classifyRun: run", () => {
+  test("a result carries the run of its mutation", () => {
+    const m = { id: "e", file: "a.py", kind: "k", pattern: 1, run: "nested" } as Mutation;
+    const report = driver.classifyRun(m, run({ exitCode: 0, xml: junit([passed("tests.test_a")]) }), [
+      "tests/test_a.py",
+    ]);
+    expect(report.result.run).toBe("nested");
+  });
+});
+
+describe("diffExpected: runs", () => {
+  const base = {
+    pytest: "8.4.2",
+    python: "3.12",
+    baseline_test_files: ["a/tests/test_a.py"],
+    runs: { a: ["a/tests/test_a.py"] },
+    mutations: {},
+  } as Expected;
+
+  test("reports a changed baseline of one run", () => {
+    const changed = { ...base, runs: { a: [] } } as Expected;
+    expect(driver.diffExpected(base, changed, false).join("\n")).toMatch(/baseline of run a differs/);
+  });
+
+  test("equal runs give no difference", () => {
+    expect(driver.diffExpected(base, { ...base }, false)).toEqual([]);
+  });
+});

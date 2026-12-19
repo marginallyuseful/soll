@@ -1,0 +1,149 @@
+[
+  {
+    "id": "raise-ini-pytest-lib",
+    "file": "ini_pytest/lib/ini_pytest_mod.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"ini_pytest/lib/ini_pytest_mod.py module.\"\"\"",
+    "replace": "\"\"\"ini_pytest/lib/ini_pytest_mod.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 78,
+    "run": "ini-pytest-ini"
+  },
+  {
+    "id": "config-ini-pytest-drop-inline-comment",
+    "file": "ini_pytest/pytest.ini",
+    "kind": "break-return",
+    "find": "python_files = chk_*.py # test_*.py",
+    "replace": "python_files = chk_*.py",
+    "pattern": 78,
+    "run": "ini-pytest-ini"
+  },
+  {
+    "id": "raise-ini-tox-lib",
+    "file": "ini_tox/lib/ini_tox_mod.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"ini_tox/lib/ini_tox_mod.py module.\"\"\"",
+    "replace": "\"\"\"ini_tox/lib/ini_tox_mod.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 78,
+    "run": "ini-tox-ini"
+  },
+  {
+    "id": "config-ini-tox-drop-inline-comment",
+    "file": "ini_tox/tox.ini",
+    "kind": "break-return",
+    "find": "python_files = chk_*.py # test_*.py",
+    "replace": "python_files = chk_*.py",
+    "pattern": 78,
+    "run": "ini-tox-ini"
+  },
+  {
+    "id": "raise-ini-setup-lib",
+    "file": "ini_setup/lib/ini_setup_mod.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"ini_setup/lib/ini_setup_mod.py module.\"\"\"",
+    "replace": "\"\"\"ini_setup/lib/ini_setup_mod.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 78,
+    "run": "ini-setup-cfg"
+  },
+  {
+    "id": "config-ini-setup-drop-inline-comment",
+    "file": "ini_setup/setup.cfg",
+    "kind": "break-return",
+    "find": "python_files = chk_*.py # test_*.py",
+    "replace": "python_files = chk_*.py",
+    "pattern": 78,
+    "run": "ini-setup-cfg"
+  },
+  {
+    "id": "raise-nested-lib",
+    "file": "nested/lib/nested_mod.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"nested/lib/nested_mod.py module.\"\"\"",
+    "replace": "\"\"\"nested/lib/nested_mod.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 79,
+    "run": "nested-config"
+  },
+  {
+    "id": "config-nested-python-files",
+    "file": "nested/pytest.ini",
+    "kind": "break-return",
+    "find": "python_files = chk_*.py",
+    "replace": "python_files = test_*.py",
+    "pattern": 79,
+    "run": "nested-config"
+  },
+  {
+    "id": "raise-sub-lib-m",
+    "file": "sub/lib/m.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"sub/lib/m.py module.\"\"\"",
+    "replace": "\"\"\"sub/lib/m.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 80,
+    "run": "nested-pythonpath"
+  },
+  {
+    "id": "raise-root-lib-m",
+    "file": "lib/m.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"lib/m.py module.\"\"\"",
+    "replace": "\"\"\"lib/m.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 80,
+    "run": "nested-pythonpath",
+    "expect": "no-failure"
+  },
+  {
+    "id": "raise-cc-inner-conftest",
+    "file": "cc/inner/conftest.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"cc/inner/conftest.py module.\"\"\"",
+    "replace": "\"\"\"cc/inner/conftest.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 81,
+    "run": "confcutdir"
+  },
+  {
+    "id": "raise-cc-conftest",
+    "file": "cc/conftest.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"cc/conftest.py module.\"\"\"",
+    "replace": "\"\"\"cc/conftest.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 81,
+    "run": "confcutdir",
+    "expect": "no-failure"
+  },
+  {
+    "id": "rename-mypy-only-thing",
+    "file": "typed_proj/mypy_only/types.py",
+    "kind": "rename-symbol",
+    "find": "class Thing:",
+    "replace": "class Other:",
+    "pattern": 82,
+    "run": "checker-flag"
+  },
+  {
+    "id": "break-mypy-only-name-type",
+    "file": "typed_proj/mypy_only/types.py",
+    "kind": "break-return",
+    "find": "name: str = \"thing\"",
+    "replace": "name: int = 0",
+    "pattern": 82,
+    "run": "checker-flag"
+  },
+  {
+    "id": "raise-mypy-only-types",
+    "file": "typed_proj/mypy_only/types.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"typed_proj/mypy_only/types.py module.\"\"\"",
+    "replace": "\"\"\"typed_proj/mypy_only/types.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 82,
+    "run": "checker-flag",
+    "expect": "no-failure"
+  },
+  {
+    "id": "syntax-mypy-only-types",
+    "file": "typed_proj/mypy_only/types.py",
+    "kind": "syntax-error",
+    "find": "name: str = \"thing\"",
+    "replace": "name: str = = 1",
+    "pattern": 82,
+    "run": "checker-flag"
+  }
+]

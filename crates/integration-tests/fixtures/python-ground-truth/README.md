@@ -4,6 +4,8 @@ A synthetic Python project with a pytest suite. It gives the ground truth for th
 
 All code here is synthetic.
 
+A second corpus with several pytest sessions is in `../python-ground-truth-config/`. The same driver runs both.
+
 ## Files
 
 - `repo/`: the project. Pytest settings are in `repo/pyproject.toml`. `addopts` has `--doctest-modules`.

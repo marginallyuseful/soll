@@ -53,13 +53,31 @@ export const EDITABLE_PROJECTS = [
 ];
 
 const DEFAULT_TIMEOUT_SECONDS = 120;
-const FIXTURE_DIR = resolve(
-  import.meta.dir,
-  "../crates/integration-tests/fixtures/python-ground-truth",
-);
-const REPO_DIR = join(FIXTURE_DIR, "repo");
-const MUTATIONS_PATH = join(FIXTURE_DIR, "mutations.json");
-const EXPECTED_PATH = join(FIXTURE_DIR, "expected.json");
+const FIXTURES_ROOT = resolve(import.meta.dir, "../crates/integration-tests/fixtures");
+
+/** One fixture repository with its own mutations, expected results and, for a config fixture, its own pytest runs. */
+export interface Fixture {
+  repo: string;
+  mutationsPath: string;
+  expectedPath: string;
+  runsPath: string | null;
+}
+
+function fixtureAt(name: string, withRuns: boolean): Fixture {
+  const dir = join(FIXTURES_ROOT, name);
+  return {
+    repo: join(dir, "repo"),
+    mutationsPath: join(dir, "mutations.json"),
+    expectedPath: join(dir, "expected.json"),
+    runsPath: withRuns ? join(dir, "runs.json") : null,
+  };
+}
+
+/** The main corpus runs as one pytest session. The config corpus runs one session for each entry of its `runs.json`. */
+export const FIXTURES: Fixture[] = [
+  fixtureAt("python-ground-truth", false),
+  fixtureAt("python-ground-truth-config", true),
+];
 
 const GAP_MARKERS = [
   "production-read",
@@ -95,6 +113,20 @@ export interface Mutation {
   pattern: number;
   gap?: string;
   expect?: string;
+  run?: string;
+}
+
+/**
+ * One pytest session of a config fixture. `cwd` and `rootdir` are repo-relative directories.
+ * `candidates` are the file globs that can fail. `with` are extra pinned packages.
+ */
+export interface RunSpec {
+  id: string;
+  cwd: string;
+  rootdir: string;
+  args: string[];
+  candidates?: string[];
+  with?: string[];
 }
 
 export type Outcome = "failed" | "startup-failure" | "no-failure" | "infra-error";
@@ -105,12 +137,14 @@ export interface MutationResult {
   skipped_test_files?: string[];
   gap?: string;
   expect?: string;
+  run?: string;
 }
 
 export interface Expected {
   pytest: string;
   python: string;
   baseline_test_files: string[];
+  runs?: Record<string, string[]>;
   mutations: Record<string, MutationResult>;
 }
 
@@ -284,12 +318,12 @@ export function copyTracked(src: string, dst: string): void {
 }
 
 /** Load and validate mutations.json. Fails on a malformed entry, an unknown gap or expect value, or a duplicate id. */
-export function loadMutations(path = MUTATIONS_PATH): Mutation[] {
+export function loadMutations(path = FIXTURES[0].mutationsPath): Mutation[] {
   const list = JSON.parse(readFileSync(path, "utf8")) as Mutation[];
   const seen = new Set<string>();
   const requireText = (
     m: Mutation,
-    key: "id" | "file" | "kind" | "find" | "replace" | "content",
+    key: "id" | "file" | "kind" | "find" | "replace" | "content" | "run",
   ) => {
     if (typeof m[key] !== "string" || m[key] === "")
       throw new Error(`mutation ${m.id}: bad field ${key}`);
@@ -311,8 +345,31 @@ export function loadMutations(path = MUTATIONS_PATH): Mutation[] {
       throw new Error(`mutation ${m.id}: unknown gap marker ${m.gap}`);
     if (m.expect !== undefined && !EXPECT_VALUES.includes(m.expect))
       throw new Error(`mutation ${m.id}: unknown expect value ${m.expect}`);
+    if (m.run !== undefined) requireText(m, "run");
     if (seen.has(m.id)) throw new Error(`duplicate mutation id: ${m.id}`);
     seen.add(m.id);
+  }
+  return list;
+}
+
+function isTextList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((v) => typeof v === "string");
+}
+
+/** Load and validate runs.json of a config fixture. Fails on a bad field or a duplicate id. */
+export function loadRuns(path: string): RunSpec[] {
+  const list = JSON.parse(readFileSync(path, "utf8")) as RunSpec[];
+  const seen = new Set<string>();
+  for (const run of list) {
+    for (const key of ["id", "cwd", "rootdir"] as const)
+      if (typeof run[key] !== "string" || run[key] === "")
+        throw new Error(`run ${run.id}: bad field ${key}`);
+    if (!isTextList(run.args)) throw new Error(`run ${run.id}: args must be a list of strings`);
+    for (const key of ["candidates", "with"] as const)
+      if (run[key] !== undefined && !isTextList(run[key]))
+        throw new Error(`run ${run.id}: ${key} must be a list of strings`);
+    if (seen.has(run.id)) throw new Error(`duplicate run id: ${run.id}`);
+    seen.add(run.id);
   }
   return list;
 }
@@ -477,6 +534,7 @@ export function classifyRun(
   if (skipped.length > 0) result.skipped_test_files = skipped;
   if (m?.gap) result.gap = m.gap;
   if (m?.expect) result.expect = m.expect;
+  if (m?.run) result.run = m.run;
   return { result, errors };
 }
 
@@ -508,12 +566,59 @@ export function pytestCommand(xmlPath: string): string[] {
     PYTEST_MOCK_PIN,
     ...EDITABLE_PROJECTS.flatMap((project) => ["--with-editable", project]),
     "pytest",
+    ...pytestOptions(xmlPath),
+  ];
+}
+
+function pytestOptions(xmlPath: string): string[] {
+  return [
     "-q",
     "-p",
     "no:cacheprovider",
     "--continue-on-collection-errors",
     `--junitxml=${xmlPath}`,
   ];
+}
+
+/** The uv command of one session of a config fixture. It installs pytest and the pins of the run, and no subproject. */
+export function sessionCommand(xmlPath: string, run: RunSpec): string[] {
+  return [
+    "uv",
+    "run",
+    "--no-config",
+    "--no-project",
+    "--python",
+    PYTHON_VERSION,
+    "--with",
+    `pytest==${PYTEST_VERSION}`,
+    ...PYTEST_DEPENDENCY_PINS.flatMap((pin) => ["--with", pin]),
+    ...(run.with ?? []).flatMap((pin) => ["--with", pin]),
+    "pytest",
+    ...pytestOptions(xmlPath),
+    ...run.args,
+  ];
+}
+
+/**
+ * Return the files below the rootdir of a run that can fail, matched by the globs of the run
+ * (default: the pytest `python_files`). The paths are relative to the rootdir, as in the junit `classname`.
+ */
+export function listRunFiles(root: string, run: RunSpec): string[] {
+  const globs = run.candidates ?? PYTEST_DEFAULT_PYTHON_FILES;
+  const base = join(root, run.rootdir);
+  return (readdirSync(base, { recursive: true }) as string[])
+    .map((rel) => rel.split("\\").join("/"))
+    .filter((rel) => globs.some((g) => matchesPytestGlob(g, rel)))
+    .sort();
+}
+
+/** Put the rootdir of a run before each file of a result, so that the result names repo-relative files. */
+export function prefixResult(result: MutationResult, rootdir: string): MutationResult {
+  if (rootdir === ".") return result;
+  const prefixed = (files: string[]) => files.map((f) => `${rootdir}/${f}`);
+  const out: MutationResult = { ...result, failing_test_files: prefixed(result.failing_test_files) };
+  if (result.skipped_test_files) out.skipped_test_files = prefixed(result.skipped_test_files);
+  return out;
 }
 
 /** Drop the host pytest, Python, virtualenv, uv and fixture `GT_*` settings so that the host cannot change a result. */
@@ -569,11 +674,11 @@ export async function runCommand(
   return { exitCode, log: out + err, timedOut };
 }
 
-async function runPytest(cwd: string, timeoutMs: number): Promise<RunOutput> {
-  const xmlPath = join(cwd, "..", `${cwd.split("/").pop()}.junit.xml`);
+async function runPytest(root: string, run: RunSpec | null, timeoutMs: number): Promise<RunOutput> {
+  const xmlPath = join(root, "..", `${root.split("/").pop()}.junit.xml`);
   const { exitCode, log, timedOut } = await runCommand(
-    pytestCommand(xmlPath),
-    cwd,
+    run ? sessionCommand(xmlPath, run) : pytestCommand(xmlPath),
+    run ? join(root, run.cwd) : root,
     childEnv(process.env),
     timeoutMs,
   );
@@ -600,14 +705,19 @@ function growOversizedModule(root: string): void {
 }
 
 /**
- * Copy the snapshot to `root`, grow the oversized module and apply `m`. Return the candidate test files of the mutated copy,
- * so that a mutation of `python_files` maps the files that its new glob collects.
+ * Copy the snapshot to `root`, grow the oversized module (main corpus only) and apply `m`. Return the candidate test files
+ * of the mutated copy, so that a mutation of `python_files` maps the files that its new glob collects.
  */
-export function prepareRun(source: string, root: string, m: Mutation | null): string[] {
+export function prepareRun(
+  source: string,
+  root: string,
+  m: Mutation | null,
+  run: RunSpec | null = null,
+): string[] {
   cpSync(source, root, { recursive: true });
-  growOversizedModule(root);
+  if (!run) growOversizedModule(root);
   if (m) applyEdit(root, m);
-  return listTestFiles(root);
+  return run ? listRunFiles(root, run) : listTestFiles(root);
 }
 
 interface MutationRun {
@@ -616,14 +726,19 @@ interface MutationRun {
 }
 
 /** Run one mutation (or the baseline when `m` is null) in a fresh copy of the tracked snapshot. Keeps the log in `logDir`. */
-async function runOne(m: Mutation | null, options: RunOptions): Promise<MutationRun> {
+async function runOne(
+  m: Mutation | null,
+  options: RunOptions,
+  spec: RunSpec | null,
+): Promise<MutationRun> {
   const tmp = mkdtempSync(join(tmpdir(), "soll-pygt-"));
   const root = join(tmp, "repo");
   try {
-    const candidates = prepareRun(options.source, root, m);
-    const run = await runPytest(root, options.timeoutMs);
+    const candidates = prepareRun(options.source, root, m, spec);
+    const run = await runPytest(root, spec, options.timeoutMs);
+    const baselineName = spec ? `baseline-${spec.id}` : "baseline";
     writeFileSync(
-      join(options.logDir, `${m?.id ?? "baseline"}.log`),
+      join(options.logDir, `${m?.id ?? baselineName}.log`),
       `exit ${run.exitCode}${run.timedOut ? " (timed out)" : ""}\n${run.log}`,
     );
     return { run, candidates };
@@ -663,6 +778,10 @@ export function diffExpected(expected: Expected, actual: Expected, partial: bool
     diffs.push(`python pin: expected ${expected.python}, got ${actual.python}`);
   if (canonicalJson(expected.baseline_test_files) !== canonicalJson(actual.baseline_test_files))
     diffs.push("baseline_test_files differ");
+  const runIds = new Set([...Object.keys(expected.runs ?? {}), ...Object.keys(actual.runs ?? {})]);
+  for (const id of [...runIds].sort())
+    if (canonicalJson(expected.runs?.[id] ?? null) !== canonicalJson(actual.runs?.[id] ?? null))
+      diffs.push(`baseline of run ${id} differs`);
   const ids = partial
     ? Object.keys(actual.mutations)
     : [...new Set([...Object.keys(expected.mutations), ...Object.keys(actual.mutations)])].sort();
@@ -682,11 +801,15 @@ function serialize(e: Expected): string {
 }
 
 async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const known = new Set(FIXTURES.flatMap((f) => loadMutations(f.mutationsPath).map((m) => m.id)));
+  for (const id of args.only ?? []) if (!known.has(id)) throw new Error(`unknown mutation id: ${id}`);
   const snapshot = mkdtempSync(join(tmpdir(), "soll-pygt-src-"));
   const logDir = mkdtempSync(join(tmpdir(), "soll-pygt-logs-"));
   let keepLogs = false;
   try {
-    keepLogs = await checkOrWrite(snapshot, logDir);
+    for (const [index, fixture] of FIXTURES.entries())
+      if (await checkOrWrite(args, fixture, join(snapshot, String(index)), logDir)) keepLogs = true;
   } finally {
     rmSync(snapshot, { recursive: true, force: true });
     if (!keepLogs) rmSync(logDir, { recursive: true, force: true });
@@ -694,51 +817,90 @@ async function main() {
   if (keepLogs) process.exit(1);
 }
 
-/** Run the baseline and the mutations, then write or compare expected.json. Returns true on a failure. */
-async function checkOrWrite(snapshot: string, logDir: string): Promise<boolean> {
-  const args = parseArgs(process.argv.slice(2));
-  if (args.check && !existsSync(EXPECTED_PATH)) {
-    throw new Error(`${EXPECTED_PATH} does not exist. Run with --write to create it.`);
+interface Baseline {
+  run: RunSpec | null;
+  candidates: string[];
+  testFiles: string[];
+}
+
+function sessionFor(m: Mutation, runs: RunSpec[] | null): RunSpec | null {
+  if (!runs) {
+    if (m.run !== undefined) throw new Error(`mutation ${m.id}: the fixture has no runs`);
+    return null;
+  }
+  const found = runs.find((r) => r.id === m.run);
+  if (!found) throw new Error(`mutation ${m.id}: unknown run ${m.run}`);
+  return found;
+}
+
+/** Run the baseline and the mutations of one fixture, then write or compare its expected.json. Returns true on a failure. */
+async function checkOrWrite(
+  args: Args,
+  fixture: Fixture,
+  snapshot: string,
+  logDir: string,
+): Promise<boolean> {
+  if (args.check && !existsSync(fixture.expectedPath)) {
+    throw new Error(`${fixture.expectedPath} does not exist. Run with --write to create it.`);
   }
   if (Bun.spawnSync(["uv", "--version"]).exitCode !== 0)
     throw new Error("uv is not installed or not on PATH");
 
-  const mutations = selectMutations(loadMutations(), args.only);
+  const all = loadMutations(fixture.mutationsPath);
+  const only = args.only?.filter((id) => all.some((m) => m.id === id)) ?? null;
+  if (only?.length === 0) return false;
+  const mutations = selectMutations(all, only);
+  const runs = fixture.runsPath ? loadRuns(fixture.runsPath) : null;
+  for (const m of mutations) sessionFor(m, runs);
   const source = join(snapshot, "repo");
-  copyTracked(REPO_DIR, source);
-  const candidates = listTestFiles(source);
+  copyTracked(fixture.repo, source);
   const options: RunOptions = { source, timeoutMs: args.timeout * 1000, logDir };
   const stop = (message: string): true => {
     console.error(`FAIL: ${message}\nlogs: ${logDir}`);
     return true;
   };
 
-  console.error(
-    `baseline: ${candidates.length} candidate files, pytest ${PYTEST_VERSION}, python ${PYTHON_VERSION}`,
-  );
-  const { run: baselineRun } = await runOne(null, options);
-  const testFiles = baselineRun.xml === null ? candidates : filesWithCases(baselineRun.xml, candidates);
-  const baseline = classifyRun(null, baselineRun, candidates, testFiles);
-  if (baseline.errors.length > 0)
-    return stop(`baseline has ${baseline.errors.length} error(s):\n${baseline.errors.join("\n")}`);
-  console.error(`baseline: pass, ${testFiles.length} test files`);
+  const baselines: Baseline[] = [];
+  for (const run of runs ?? [null]) {
+    const candidates = run ? listRunFiles(source, run) : listTestFiles(source);
+    console.error(
+      `baseline${run ? ` ${run.id}` : ""}: ${candidates.length} candidate files, pytest ${PYTEST_VERSION}, python ${PYTHON_VERSION}`,
+    );
+    const { run: baselineRun } = await runOne(null, options, run);
+    const testFiles =
+      baselineRun.xml === null ? candidates : filesWithCases(baselineRun.xml, candidates);
+    const baseline = classifyRun(null, baselineRun, candidates, testFiles);
+    if (baseline.errors.length > 0)
+      return stop(`baseline has ${baseline.errors.length} error(s):\n${baseline.errors.join("\n")}`);
+    console.error(`baseline${run ? ` ${run.id}` : ""}: pass, ${testFiles.length} test files`);
+    baselines.push({ run, candidates, testFiles });
+  }
+  const baselineOf = (run: RunSpec | null) => baselines.find((b) => b.run === run) as Baseline;
+  const prefix = (run: RunSpec | null, files: string[]) =>
+    prefixResult({ outcome: "no-failure", failing_test_files: files }, run?.rootdir ?? ".")
+      .failing_test_files;
 
   let done = 0;
   const reports = await pool(mutations, args.jobs, async (m) => {
-    const mutated = await runOne(m, options);
-    const report = classifyRun(m, mutated.run, mutated.candidates, testFiles);
+    const spec = sessionFor(m, runs);
+    const mutated = await runOne(m, options, spec);
+    const report = classifyRun(m, mutated.run, mutated.candidates, baselineOf(spec).testFiles);
     console.error(
       `[${++done}/${mutations.length}] ${m.id}: ${report.result.outcome} (${report.result.failing_test_files.length} files)`,
     );
-    return report;
+    return { ...report, result: prefixResult(report.result, spec?.rootdir ?? ".") };
   });
   const results = reports.map((r) => r.result);
   const actual: Expected = {
     pytest: PYTEST_VERSION,
     python: PYTHON_VERSION,
-    baseline_test_files: testFiles,
+    baseline_test_files: baselines.flatMap((b) => prefix(b.run, b.testFiles)).sort(),
     mutations: {},
   };
+  if (runs)
+    actual.runs = Object.fromEntries(
+      baselines.map((b) => [(b.run as RunSpec).id, prefix(b.run, b.testFiles)]),
+    );
   mutations.forEach((m, i) => {
     actual.mutations[m.id] = results[i];
   });
@@ -768,12 +930,12 @@ async function checkOrWrite(snapshot: string, logDir: string): Promise<boolean> 
   if (problems.length > 0) return stop(`${problems.length} problem(s):\n${problems.join("\n")}`);
 
   if (args.write) {
-    writeFileSync(EXPECTED_PATH, serialize(actual));
-    console.log(`wrote ${EXPECTED_PATH}`);
+    writeFileSync(fixture.expectedPath, serialize(actual));
+    console.log(`wrote ${fixture.expectedPath}`);
     return false;
   }
 
-  const expected = JSON.parse(readFileSync(EXPECTED_PATH, "utf8")) as Expected;
+  const expected = JSON.parse(readFileSync(fixture.expectedPath, "utf8")) as Expected;
   const diffs = diffExpected(expected, actual, args.only !== null);
   if (diffs.length > 0) return stop(`result differs from expected.json:\n${diffs.join("\n")}`);
   console.log("check: result matches expected.json");
