@@ -88,7 +88,7 @@ pytest runs the examples of a doctest. An example can load a module, read a file
 - Each import of an example resolves like an import of its file. A change of the imported module selects the doctest file.
 - In a Python file, the path references and the sites of the examples join those of the code. They get the same edge, taint and report rules as the code. A text file keeps the path references and the sites of its examples with the same rules.
 - A site of unknown reach in an example (section 4, class 4) taints the file and gives a report. The report has the line and column of the site in the file.
-- An unresolved reader call in a doctest text file counts as a site of unknown reach, as in a test-named `.py` file. pytest collects a text file as a test item. An unresolved reader call in an example of another `.py` file gives no report and no taint, as in the code of that file (see D2).
+- An unresolved reader call in a doctest text file counts as a site of unknown reach, as in a test-named `.py` file. pytest collects a text file as a test item. An unresolved reader call in an example of another `.py` file gives no report. It taints the file only when a pytest run collects the file (see D2). With `--doctest-modules`, the module is a test file, so a run collects it.
 - A text file with at least one doctest import, path reference or site gets the Python category and a Python fact. A text file without these, or above the parse limit, gets no fact.
 - A text file with a doctest fact counts as a Python file for the taint (see section 4). A repository with such a text file and no `.py` file has pytest projects.
 - An example with a syntax error that the parser reports is skipped. It gives no import, no path reference, no site and no report.
@@ -141,9 +141,19 @@ The walk records these modules:
 - `<package>.__main__` of `python -m` and `runpy.run_module`, when the package is a directory and the roots have no `__main__` in it.
 - A star import of a package with code: the package.
 
-A relative import uses the same walk, from the package of the importer. Each ancestor directory of that package is a possible `sys.path` entry. For each ancestor that is not a root, the resolver treats the import as an absolute import of the same form. It resolves that import in the roots when a root has the top-level name. It also runs the repository-wide pass with the recorded modules as absolute names.
+A relative import uses the same walk, from the package of the importer. Each ancestor directory of that package is an entry, a possible `sys.path` entry. The entry rule (an owner decision of 2026-12-19) is: each entry contributes what the written absolute import of its name contributes from the same importer. The exception is the files that ran before the importer: the importer itself and the `__init__.py` of each package that contains it.
 
-Neither step depends on the result of the walk in the directory of the importer. A module that the roots settle records nothing, so the repository-wide pass then adds no directory. For a relative import, a directory takes part only when it has the first module of the path below the package of the importer. A pytest run showed that the `__init__.py` of a sibling package with the same name does not run when the package of the importer is first on `sys.path`.
+The rule has three cases:
+
+- **Root entry.** The roots walk already ran. The entry gets the ancestor pass for the absolute name.
+- **Entry that is not a root, with a top-level name that a root has.** The resolver treats the import as an absolute import of the same form. It resolves the import in the roots. It runs the ancestor pass and the repository-wide pass with the modules that the absolute walk recorded.
+- **Entry that is not a root, with a top-level name that no root has.** The directory takes part when it has a module that the walk of the importer's package recorded. It also takes part when it has a target module and its `__init__.py` mentions `__path__`, `extend_path` or `declare_namespace`. The target modules are the specifier, when it has a module part, and `<specifier>.<name>` for each from-import name. A mention is a case-sensitive substring match on the text of the file.
+
+Pytest runs gave the reason for the `__path__` filter. When the package of the importer is first on `sys.path`, the `__init__.py` of a sibling package with the same name does not run. When that sibling package is first and extends its `__path__`, a file below it can load for a relative import. The filter is a property of the other directory. It does not depend on what the walk of the importer's own directory found.
+
+The resolver reads that `__init__.py` through `PythonResolver::reading_files(root, vfs)`. Without it, the resolver treats each other directory as one that can extend the path. It also treats a package as one that can extend the path when it cannot read the `__init__.py`, or when the package has a compiled candidate. This is a superset. A namespace directory has no `__init__.py`, so the third case does not keep it by this filter. It can still take part through a module that the walk recorded.
+
+The walk of the importer's own directory still gives the recorded modules to the second and third case. A module that the roots settle records nothing, so those recorded modules then add no directory. This is the only dependence on that walk. It adds no filter that removes a candidate of the written absolute import. Star imports and module targets (`from .ext import *`, `import_module(".ext")`) follow the same rule. Their only target module is the specifier.
 
 Both passes skip a top-level name that Python loads at startup (for example `sys`, `time`, `builtins` and `__main__`). No directory of `sys.path` can replace them. Pytest runs and startup lists showed this.
 
@@ -175,7 +185,7 @@ A candidate must resolve to at least one file or compiled module. The resolver m
 - The nearest directory wins first. The file-name order applies only inside one directory.
 - Ini files use iniconfig rules. An inline comment stays in the value.
 - soll then reads the ini keys `testpaths`, `python_files`, `norecursedirs`, `pythonpath`, `flake8-extensions` and `addopts`.
-- In `addopts`, soll reads `-p` (also `-p no:<name>`), `--import-mode`, `--doctest-modules`, `--doctest-glob`, `-o` and `--override-ini`, `--pyargs`, `--collect-in-virtualenv`, the checker flags (such as `--mypy`, `--ruff` and `--flake8`) and path arguments.
+- In `addopts`, soll reads `-p` (also `-p no:<name>`), `--import-mode`, `--doctest-modules`, `--doctest-glob`, `-o` and `--override-ini`, `--pyargs`, `--collect-in-virtualenv`, the checker flags (such as `--mypy`, `--ruff` and `--flake8`) and path arguments. A `--mypy` option or `-p pytest_mypy` gives `runAll` with the reason `checkerPlugin` (see "Reasons for `runAll`"). The other checker flags make source files test items.
 - soll does not read an option file that `addopts` names with `@file`. The config is then not parsed, and its entry gets `runAll`.
 
 #### Test files
@@ -191,9 +201,15 @@ A candidate must resolve to at least one file or compiled module. The resolver m
 - An edge to each `conftest.py` from its directory up to the repository root.
 - An edge to each `conftest.py` that a session of the config loads (`session_conftests`). Its session hooks can act on any test. The CI run collects like the full run up to pytest's deselect step, so it loads each of these files at the same time as the full run (see Projection).
 - An edge to each `pytest_plugins` module and each `-p` module.
-- An edge to each module of a `pytest11` entry point of a project in the repository (`plugin_modules`). pytest loads these plugins automatically, also from an editable install, in each run of the environment. So each test file of each run gets an edge to these modules, also a test file of another project. soll reads these entry points in `pyproject.toml` (`[project.entry-points]` and `[tool.poetry.plugins]`) and in `setup.cfg` (`[options.entry_points]`).
-- Limit: soll does not parse `setup.py`. A `setup.py` that names `pytest11` gives the diagnostic "pytest11 entry points in setup.py are not read" and no edge. The projection then sets `runAll` with the reason `unreadEntryPoints` for each entry, not only for the entries of its project (rule B, see "Reasons for `runAll`"). Reason: soll does not model environments, and an installed plugin acts in each run of its environment.
-- A changed file that can declare `pytest11` entry points has the reach of an installed plugin (rule B). The file is a `pyproject.toml`, a `setup.cfg` or a `setup.py`. The change can add, retarget or remove an entry point, and no test file has an edge to the manifest. So the projection sets `runAll` with the reason `entryPointsChanged` for each entry, not only for the entries of its project. A text can declare entry points when it has the word `pytest11`, when a TOML key is `pytest11`, or when soll cannot parse the `pyproject.toml`. soll checks the old text and the new text, so a change that removes the group counts. It reads the old text from the base revision, as for D3. Limit: a `setup.py` that builds the group name at run time, or that reads its entry points from another file, is not detected.
+- An edge to each module of a `pytest11` entry point of a project in the repository (`plugin_modules`). pytest loads these plugins automatically, also from an editable install, in each run of the environment. So each test file of each run gets an edge to these modules, also a test file of another project. One classifier (`crates/pytest-config/src/entry_points.rs`) serves the reader and the change detector. The reader resolves these tables: `[project.entry-points]`, `[tool.poetry.plugins]` and `[tool.flit.entrypoints]` in `pyproject.toml`, and `[options.entry_points]` in `setup.cfg`. A table with only other groups, such as `console_scripts`, declares no plugin.
+- The classifier flags these forms and does not read them. Each flagged file gives a diagnostic and the reason `unreadEntryPoints` to each entry, not only to the entries of its project (rule B, see "Reasons for `runAll`"). Reason: soll does not model environments, and an installed plugin acts in each run of its environment. The forms are:
+  - `entry_points` in `[options]` of `setup.cfg`, inline or as `file:`;
+  - `dynamic = ["entry-points"]` in `pyproject.toml`;
+  - a `pytest11` key or the word `pytest11` outside a read table;
+  - a read table that is invalid;
+  - a `setup.py` with the word `pytest11` or `entry_points`. soll does not parse `setup.py`;
+  - a `pyproject.toml` or `setup.cfg` that soll cannot parse.
+- A changed file that can declare `pytest11` entry points has the reach of an installed plugin (rule B). The change can add, retarget or remove an entry point, and no test file has an edge to the manifest. So the projection sets `runAll` with the reason `entryPointsChanged` for each entry, not only for the entries of its project. The classifier checks the old text and the new text, so a change that removes the group counts. It reads the old text from the base revision, as for D3. A `pyproject.toml` or `setup.cfg` with only other groups does not count. A file that a flagged declaration names also counts as an entry-point manifest. Examples: `file: ep.cfg` in `setup.cfg`, and `[tool.setuptools.dynamic] entry-points = {file = [...]}` in `pyproject.toml`. Limit: a `setup.py` that builds the group name at run time, without the word `entry_points`, is not detected.
 - An edge to the config files.
 - pytest imports a `pytest_plugins` module of a test module when it collects that test module. An autouse fixture of the plugin then acts on each test that pytest collects after that test module. It does not act on the tests that pytest collected before. Each test file of the run gets an edge to each test file that sets `pytest_plugins`, and through it to these modules. This is a superset. The CI run collects each test file of the run, also a deselected one, so pytest imports these modules in the same order as in the full run (see Projection).
 
@@ -222,15 +238,15 @@ Examples:
 
 Each entry has these fields:
 
-| Field       | Content                                                                                                                                                                                                                                              |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rootdir`   | The directory of the config, relative to the repository root. For the default run, `.`.                                                                                                                                                              |
-| `config`    | The config file, relative to the repository root. For the default run, `null`.                                                                                                                                                                       |
-| `cwd`       | The working directory of the run. It is the same as `rootdir`.                                                                                                                                                                                       |
-| `runAll`    | `true` when all tests of the run must run.                                                                                                                                                                                                           |
-| `testFiles` | The selected test files, relative to `rootdir`, sorted by path. A file outside `rootdir` starts with `..`.                                                                                                                                           |
-| `args`      | The pytest arguments of the run, relative to `cwd`. They have no path argument (see below).                                                                                                                                                          |
-| `reasons`   | The reasons for `runAll`. Each reason has a `kind` and a `path`: `unparsedConfig`, `deletedFile`, `manifestChanged`, `unreadEntryPoints`, `entryPointsChanged`, `afterDeselectHook` or `testFilesOutsideRootdir` (see "Reasons for `runAll`" below). |
+| Field       | Content                                                                                                                                                                                                                                                                                                       |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rootdir`   | The directory of the config, relative to the repository root. For the default run, `.`.                                                                                                                                                                                                                       |
+| `config`    | The config file, relative to the repository root. For the default run, `null`.                                                                                                                                                                                                                                |
+| `cwd`       | The working directory of the run. It is the same as `rootdir`.                                                                                                                                                                                                                                                |
+| `runAll`    | `true` when all tests of the run must run.                                                                                                                                                                                                                                                                    |
+| `testFiles` | The selected test files, relative to `rootdir`, sorted by path. A file outside `rootdir` starts with `..`.                                                                                                                                                                                                    |
+| `args`      | The pytest arguments of the run, relative to `cwd`. They have no path argument (see below).                                                                                                                                                                                                                   |
+| `reasons`   | The reasons for `runAll`. Each reason has a `kind` and a `path`: `unparsedConfig`, `deletedFile`, `manifestChanged`, `unreadEntryPoints`, `entryPointsChanged`, `afterDeselectHook` or `testFilesOutsideRootdir`. The reason `checkerPlugin` has a `kind` and an `option` (see "Reasons for `runAll`" below). |
 
 The output also has a top-level `runAll`. It is `true` when an entry has `runAll`.
 
@@ -241,7 +257,7 @@ The output also has a `warnings` array next to `errors`. An unknown `addopts` op
 1. `-c <config file name>`. An entry without a config has `-c /dev/null`.
 2. `--rootdir .`
 3. `--confcutdir .`, only in the entry without a config.
-4. `--deselect <file>::` for each test file of the run that is not in `testFiles`, in path order, relative to `cwd`. `args` has these arguments only when `runAll` is `false` and `testFiles` is not empty. So an entry with `runAll` has no `--deselect`.
+4. `--deselect <node id>::` for each node id of the run that has no file in `testFiles`, once per node id, in node id order. The node id of a file inside the rootdir is its path relative to the rootdir. A file outside the rootdir has another node id (see Rule A). `args` has these arguments only when `runAll` is `false` and `testFiles` is not empty. So an entry with `runAll` has no `--deselect`.
 
 `args` has no path argument. So pytest applies the `testpaths` or the path arguments of `addopts`, else the working directory, as in the full run.
 
@@ -250,8 +266,9 @@ CI runs `cd <cwd> && pytest <args>` for each entry. When an entry has `--deselec
 Rule A: the selection equals the full run up to pytest's own deselect step. For each effect after that step, the projection sets `runAll` with a reason, or the brief states the limit (see below). Reasons:
 
 - Decision B of the CI command: the CI run has the same collection as the full run, up to the deselect step. pytest collects each test file of the run and loads the same `conftest.py` files, plugins and test modules at the same time and in the same order. Then `--deselect` removes the items of the files that are not selected. So the time when a `conftest.py` loads, the order of the `pytest_plugins` modules and the order of the test modules are the same as in the full run.
-- The prefix `<file>::` deselects each item of that file, also its doctest items, and no item of another file inside the rootdir.
-- pytest gives a test file outside `rootdir` a node id relative to its initial path, not `../...`. That node id can equal the `<file>::` prefix of a file inside the rootdir. So a run that collects a test file outside its `rootdir` gets `runAll` with the reason `testFilesOutsideRootdir` and no `--deselect`. The reason has the path of the first such file, relative to the repository root. Example: `pkg/pytest.ini` has `testpaths = sub ../shared`, and `pkg/sub/test_x.py` and `shared/sub/test_x.py` exist. Both node ids are `sub/test_x.py::...`. A change in `shared/sub/test_x.py` gives `runAll` for `pkg`.
+- The prefix `<node id>::` deselects each item of the files with that node id, also their doctest items, and no item of another file.
+- pytest gives a test file outside `rootdir` a node id relative to the initial path that holds it, not `../...`. An initial path is a `testpaths` entry, a match of a glob entry or a path argument of `addopts`. A file that is itself an initial path has an empty node id, so its prefix is `::`. Two files can have the same node id. The projection groups the test files by node id. It deselects a node id only when no file of its group is selected. So a shared node id can only add tests. `testFiles` still lists a file outside the rootdir with a path that starts with `..`. Example: `pkg/pytest.ini` has `testpaths = sub ../shared`, and `pkg/sub/test_x.py` and `shared/sub/test_x.py` exist. Both node ids are `sub/test_x.py`. A change in `shared/sub/test_x.py` gives the `testFiles` `../shared/sub/test_x.py` and no `--deselect`. `pkg/sub/test_x.py` also runs.
+- A test file below two or more initial paths outside the rootdir gets `runAll` with the reason `testFilesOutsideRootdir` and no `--deselect`. pytest 8 and pytest 9 collect such a file with different node ids, so soll does not know its node id. The reason has the path of the first such file, relative to the repository root.
 - A test file that the run collects and soll does not list also runs.
 - `-c` and `--rootdir` name the config and the rootdir of the entry. So pytest uses the config of the entry and does not search for another config.
 - An entry with a config has no `--confcutdir`. pytest then uses the confcutdir of the full run: the `--confcutdir` of `addopts`, else the directory of the config, which is `cwd`. pytest puts `addopts` before the CLI arguments, so a `--confcutdir` in `args` overrides the `addopts` value. Example: `pkg/pytest.ini` has `addopts = --confcutdir=..`. The full run in `pkg` loads the root `conftest.py`, and the CI run of the entry also loads it.
@@ -276,10 +293,11 @@ When `testFiles` is empty and `runAll` is `false`, CI does not run pytest for th
 - `unparsedConfig`: soll cannot read the config of the run.
 - `deletedFile`: a changed file is not in the graph, for example a deleted file. Each entry gets each `deletedFile` reason, not only the entry of the deleted file. The graph has no node for that file, so soll cannot find the runs that load it.
 - `manifestChanged`: a file of the D3 list changed (see D3). No import edge points to these files, and a dependency bump can break any test of the project.
-- `unreadEntryPoints`: a `setup.py` declares `pytest11` entry points. soll does not read them, so it does not know the plugins that each run loads. pytest loads an installed plugin in each run of the environment. So each entry gets `runAll`, also an entry outside the project of the `setup.py` (rule B). Each `setup.py` adds one reason with its path. The entry gets this reason for each change, also when the change is not in the plugin.
-- `entryPointsChanged`: a changed `pyproject.toml`, `setup.cfg` or `setup.py` can declare `pytest11` entry points in its old or new text (see "Edges for each test file"). It has the reach of an installed plugin, so each entry gets `runAll` (rule B). Each such file adds one reason with its path. The entry gets this reason for each such change, also when the plugin module did not change. A `pyproject.toml` that soll cannot parse counts.
+- `unreadEntryPoints`: the classifier flags a file as an entry-point declaration that soll does not read (see "Edges for each test file"). soll does not know the plugins that each run loads. pytest loads an installed plugin in each run of the environment. So each entry gets `runAll`, also an entry outside the project of the file (rule B). Each flagged file adds one reason with its path. The entry gets this reason for each change, also when the change is not in the plugin.
+- `entryPointsChanged`: the classifier flags the old or the new text of a changed `pyproject.toml`, `setup.cfg` or `setup.py` as able to declare `pytest11` entry points. A changed file that a flagged declaration names counts too (see "Edges for each test file"). It has the reach of an installed plugin, so each entry gets `runAll` (rule B). Each such file adds one reason with its path. The entry gets this reason for each such change, also when the plugin module did not change. A `pyproject.toml` or `setup.cfg` that soll cannot parse counts.
 - `afterDeselectHook`: a Python file defines a module-level function named `pytest_collection`, `pytest_collection_finish`, `pytest_collection_modifyitems`, `pytest_deselected`, `pytest_report_collectionfinish` or `pytest_runtestloop`. These hooks see the item list, the deselected items or the counts after the deselect step, so they can act on a different list than in the full run. soll does not read the hook options, so each `pytest_collection_modifyitems` counts. Each `pytest_collection` counts as a wrapper, because a wrapper reads `session.items` after the call. A hook method of a plugin object is not detected (see the limit above). soll does not check that pytest loads the file. A `conftest.py` gives `runAll` to each entry whose rootdir is at, above or below its directory, and to each entry whose run loads it as a session `conftest.py`. Another file, for example a plugin module, gives `runAll` to each entry. The reason has the path of the file.
-- `testFilesOutsideRootdir`: the run collects a test file outside its rootdir (see above).
+- `testFilesOutsideRootdir`: the run collects a test file outside its rootdir that is below two or more initial paths (see above). The reason has a `path`.
+- `checkerPlugin`: the `addopts` of the governing config of the entry have `--mypy`, another `--mypy*` option, or `-p pytest_mypy` (also `-ppytest_mypy` and `-p=pytest_mypy`). The reason has an `option` field: `--mypy` or `-p pytest_mypy`. Only the entry of that config gets `runAll`. pytest-mypy adds a mypy item for each collected `.py` file and a status item that fails on any mypy error in any checked file. So no selection below the full run is correct. A plugin without a cross-file item stays under decision B: an installed plugin gives no `runAll`. Limit: soll reads only the `addopts` of the config. It does not read a command-line `--mypy`, `PYTEST_ADDOPTS` or `-o addopts`.
 
 Replaced rules:
 
@@ -287,6 +305,8 @@ Replaced rules:
 - The claim that the CI run equals the full run is replaced by rule A. The equality holds up to the deselect step. The reasons `afterDeselectHook` and `testFilesOutsideRootdir` and the four limits cover the effects after it.
 - The earlier claim that the three hook names and the limits of xdist and `--maxfail` cover each effect after the deselect step is replaced. Code can read the item list without a hook of these names. The general limit for the readers of the items replaces the list of cases.
 - The scope of `unreadEntryPoints` (the entries of its project) is replaced by each entry.
+- The rule that a run with a test file outside its rootdir gets `runAll` with `testFilesOutsideRootdir` is replaced. The reason now applies only to a file below two or more initial paths. Other files outside the rootdir get a node id relative to their initial path.
+- The rule that `unreadEntryPoints` and `entryPointsChanged` cover a `setup.py` with `pytest11` and a `pyproject.toml` with `pytest11` is replaced by the classifier. It adds `[tool.flit.entrypoints]` as a read table. It flags the forms of "Edges for each test file". A `setup.py` with the word `entry_points` also counts.
 
 ### 4. Unanalysable code
 
@@ -323,10 +343,24 @@ The ground-truth corpus has mutations for these gaps. The mutation check measure
 #### File reads (decision D2)
 
 - soll turns an evaluable path into a file or directory edge. Evaluable means a string literal (soll decodes the Python escapes), or a path built from a literal or from `__file__` with `os.path.join`, `os.path.dirname`, `Path`, `/`, `.parent`, `.resolve()` or `.joinpath()`. A name assigned once to one of these is evaluable. So is a tuple target of such a value, and the return value of a helper function of the same file (two calls deep).
-- A path below `tmp_path`, `tmp_path_factory`, `tmpdir`, `tmpdir_factory` or a `tempfile` function is not a repository read. It gives no record and no site. This holds also when the path passes through a tuple target, a helper return value or a `with` target. A copy from a repository file into such a path keeps the record of the source.
+- A path below `tmp_path`, `tmp_path_factory`, `tmpdir`, `tmpdir_factory` or a `tempfile` function is not a repository read. It gives no record and no site. This holds also when the path passes through a tuple target, a helper return value or a `with` target. A copy from a repository file into such a path keeps the record of the source. `symlink_to` and `hardlink_to` give a read record of their argument.
+- A join (`os.path.join`, `Path`, `joinpath` and the `/` operator) with a temporary path follows these rules:
+  - The temporary path absorbs only a relative operand.
+  - An absolute operand keeps its value.
+  - An unknown operand gives Unknown, so the join gives a site.
+  - An operand with a relative literal prefix is relative. It has a prefix that is not empty, that does not start with `/` or `\`, and that is not a single letter or a letter with a colon. The prefix is the leading literal text of an f-string, of a `"literal" + value` concatenation or of a name with one such assignment.
+- `importlib.resources` gives path references. `files(P)` (also `importlib_resources.files`, with `anchor=` or `package=` as the keyword) gives the package directory. `joinpath`, the `/` operator, bound names, helper returns and `as_file` follow the path walk. The readers `read_text`, `read_bytes`, `open` and `iterdir` give a read record of the path. A computed part gives a site.
 - soll reports a reader call with an unresolved path only in files named `test_*.py`, `*_test.py` or `conftest.py`. There it is a class 4 site and taints its file. These names are fixed. They do not follow `python_files`.
 - The taint also applies to each file that a pytest run collects, for example a file that a `python_files` pattern such as `check_*.py` matches. The taint step reads the test mark of the pytest reducer (`python_taint.rs`). Such a file gets the taint and no report.
-- In another file, such as production code, a reader call with an unresolved path gives no report and no taint.
+- A parameter of a fixture can be a temporary path. A sys.path edit from a fixture parameter keeps the function name and the parameter name in its site. The taint step (`crates/cli/src/python_taint.rs`) treats the parameter X as a temporary path only when all of these hold:
+  - every fixture definition named X in the repository is temp-derived. A definition is temp-derived when each return and yield value is a temporary path, or a parameter that is itself temp-derived. A definition with another value is not;
+  - no `parametrize` call names X, in any file;
+  - no computed fixture name exists in the repository, in any file;
+  - the requesting fixture sits in a `conftest.py` or a test module that has a module-level fixture named X.
+
+  The decision reads the facts of all files, so it runs on each soll run with a non-empty change. A fixture parameter that fails one condition keeps the site of its file, with the taint rules of its class.
+
+- In another file, such as production code that no pytest run collects, a reader call with an unresolved path gives no report and no taint.
 - A file that only a custom `python_files` pattern collects gets no class 2 literal edges. These edges come only from the three file names above.
 - The examples of a doctest follow the same rules as the code of their file (see "Doctest examples"). An unresolved read in a doctest text file is a class 4 site. It taints the file and gives a report.
 - Reads with an unresolved path in production code are a documented gap. The mutation check shows this gap.
@@ -335,14 +369,55 @@ The ground-truth corpus has mutations for these gaps. The mutation check measure
 
 A subprocess call of a repository script with a literal or `__file__` path becomes an edge. soll reads command strings (`shell=True`), argv lists and `sh -c` scripts.
 
+**Program words.**
+
+- A program word that evaluates to a repository path gives a subprocess record. A program word below a temporary directory gives no record.
+- A computed program word whose path ends in an interpreter name counts as that interpreter. The name is `py`, `python` or `pypy`, with optional version digits.
+- `shutil.which` with a literal argument is that literal.
+- A computed program word gives a site. It has the Param class only when the parameter is the whole word, or follows a literal prefix that ends in `/`. A parameter inside a longer word gives an unbounded site.
+
+**Data arguments** (an owner decision of 2026-12-19). For a literal program that is no shell and no interpreter, each data argument is a reader argument.
+
+- A literal with `/` or `.` is a read record. soll takes the value of `--option=value` and `-x=value` as the argument. soll skips an option without a value, the word `-` and the module after `-m`.
+- A value that soll can evaluate is recorded.
+- A computed value gives a site. The class is 2 when the value comes from a function parameter, else 4.
+- A redirection target is a read for every program. This covers shells and interpreters.
+
+**Argv lists built in steps.** soll reads these forms word by word:
+
+- a splat of a local list;
+- one assignment plus `+=` in the same block, after the assignment;
+- the `+` of two lists;
+- a loop over `items()`, `keys()` or `values()` of a literal dict that nothing changes.
+
+A `+=` that does not meet these conditions, an `insert`, a list from a call and a changed dict keep the old site for the whole list.
+
+**Loops over literals.** A loop over a literal list, tuple or set gives each element as a value. Each element gives its own record. An element that does not evaluate keeps its site. A target that the body rebinds keeps the site of the loop.
+
 - A shell word is a list of pieces. A piece is text or an expression. Each consumer of a word evaluates the whole word. The consumers are the script path, the program, a `cd` target, a file argument and a redirection target.
 - A word that evaluates gives a path record. A word that does not evaluate gives a site of the class of its expressions: class 2 when they come from a function parameter, else class 4.
 - A `sh -c` script is scanned from its pieces. The scan follows nested `-c` scripts up to depth 8. A `-c` script at the limit gives a class 4 site. A `python -c` script gives a class 4 site.
 - soll decodes the full Python escapes of a string before the shell reads it. A `\N{name}` escape gives a class 4 site, because soll does not decode names.
 
+#### Cost bound
+
+The analysis of names in one file has a bound on its cost:
+
+- a memo of the results for names;
+- a stop at the first Opaque value;
+- a budget of 100 000 binding visits for each file.
+
+A file that uses the whole budget gets Unknown or Opaque for the names that remain. This gives an unbounded site, so the file stays safe.
+
 #### File size
 
 soll parses Python files up to 2 MiB, as for JS and TS. A larger file gets `OversizedFile`, and it taints its file, because soll does not know its imports.
+
+Replaced rules of section 4:
+
+- Earlier rounds gave a literal program that is no shell and no interpreter only the arguments that name a script or a module. They gave it no data reads and no site for a computed argument. The data argument rule replaces this.
+- Earlier rounds said that an unresolved reader call in an example of another `.py` file gives no taint. The taint applies when a pytest run collects the file.
+- Earlier rounds let a temporary path absorb each operand of a join. The rule that it absorbs only a relative operand replaces this.
 
 ### 5. Python import cycles
 
