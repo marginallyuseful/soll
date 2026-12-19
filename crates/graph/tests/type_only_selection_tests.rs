@@ -169,3 +169,91 @@ fn type_only_selection_unmarked_type_use_stays_runtime() {
     let got = selected(&r, "src/b.ts");
     assert!(got.contains("src/a.test.ts"), "selected: {got:?}");
 }
+
+fn verbatim_project(flag: &str) -> Vec<(&'static str, String)> {
+    vec![
+        (
+            "tsconfig.json",
+            format!("{{\"compilerOptions\":{{{flag}}}}}"),
+        ),
+        ("src/b.ts", "export type T = number;".to_string()),
+        (
+            "src/a.ts",
+            "import { type T } from './b'; export const a: T = 1;".to_string(),
+        ),
+        ("src/c.ts", "export { type T } from './b';".to_string()),
+        ("src/a.test.ts", TEST.to_string()),
+        ("src/c.test.ts", "import './c';".to_string()),
+    ]
+}
+
+fn build_owned(files: &[(&str, String)]) -> GraphBuildResult {
+    let borrowed: Vec<(&str, &str)> = files.iter().map(|(p, c)| (*p, c.as_str())).collect();
+    build(&borrowed)
+}
+
+#[test]
+fn type_only_selection_verbatim_module_syntax_keeps_inline_import_as_side_effect() {
+    let r = build_owned(&verbatim_project("\"verbatimModuleSyntax\":true"));
+    let a = id_of(&r, "src/a.ts");
+    let edge = r.graph.imports(a).next().expect("a.ts has an edge to b.ts");
+    assert_eq!(edge.kind, soll_graph::types::EdgeKind::SideEffect);
+    assert!(!edge.is_type_only);
+    let got = selected(&r, "src/b.ts");
+    assert!(got.contains("src/a.test.ts"), "selected: {got:?}");
+    assert!(got.contains("src/c.test.ts"), "selected: {got:?}");
+}
+
+#[test]
+fn type_only_selection_preserve_value_imports_keeps_inline_import_as_side_effect() {
+    let r = build_owned(&verbatim_project(
+        "\"preserveValueImports\":true,\"isolatedModules\":true",
+    ));
+    let a = id_of(&r, "src/a.ts");
+    let edge = r.graph.imports(a).next().expect("a.ts has an edge to b.ts");
+    assert_eq!(edge.kind, soll_graph::types::EdgeKind::SideEffect);
+    let got = selected(&r, "src/b.ts");
+    assert!(got.contains("src/a.test.ts"), "selected: {got:?}");
+}
+
+#[test]
+fn type_only_selection_inline_import_without_verbatim_has_its_own_kind() {
+    let r = build_owned(&verbatim_project("\"strict\":true"));
+    let a = id_of(&r, "src/a.ts");
+    let edge = r.graph.imports(a).next().expect("a.ts has an edge to b.ts");
+    assert_eq!(format!("{:?}", edge.kind), "InlineTypeOnly");
+    let got = selected(&r, "src/b.ts");
+    assert!(!got.contains("src/a.test.ts"), "selected: {got:?}");
+    assert!(!got.contains("src/c.test.ts"), "selected: {got:?}");
+}
+
+#[test]
+fn type_only_selection_verbatim_in_extended_config_applies() {
+    let mut files = verbatim_project("\"extends\":\"./base.json\"");
+    files[0].1 = "{\"extends\":\"./base.json\"}".to_string();
+    files.push((
+        "base.json",
+        "{\n// comment\n\"compilerOptions\":{\"verbatimModuleSyntax\":true}}".to_string(),
+    ));
+    let r = build_owned(&files);
+    let got = selected(&r, "src/b.ts");
+    assert!(got.contains("src/a.test.ts"), "selected: {got:?}");
+}
+
+#[test]
+fn type_only_selection_explicit_type_import_is_erased_under_verbatim() {
+    let r = build_owned(&[
+        (
+            "tsconfig.json",
+            "{\"compilerOptions\":{\"verbatimModuleSyntax\":true}}".to_string(),
+        ),
+        ("src/b.ts", "export type T = number;".to_string()),
+        (
+            "src/a.ts",
+            "import type { T } from './b'; export const a: T = 1;".to_string(),
+        ),
+        ("src/a.test.ts", TEST.to_string()),
+    ]);
+    let got = selected(&r, "src/b.ts");
+    assert!(!got.contains("src/a.test.ts"), "selected: {got:?}");
+}
