@@ -723,11 +723,22 @@ fn config_without_exclude_skips_default_excluded_paths() {
         &[
             "app/format.test.ts",
             "dist/format.test.js",
+            "cypress/e2e/format.test.ts",
+            "build.config.test.ts",
             "vendor/node_modules/pkg/format.test.js",
+            ".git/hooks/format.test.js",
         ],
     );
 
-    assert_eq!(affected, vec!["app/format.test.ts"]);
+    assert_eq!(
+        affected,
+        vec![
+            "app/format.test.ts",
+            "dist/format.test.js",
+            "cypress/e2e/format.test.ts",
+            "build.config.test.ts",
+        ]
+    );
 }
 
 #[test]

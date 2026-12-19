@@ -43,16 +43,7 @@ fn vitest_config_types_default_include_exact_values() {
 
 #[test]
 fn vitest_config_types_default_exclude_exact_values() {
-    assert_eq!(
-        DEFAULT_EXCLUDE,
-        &[
-            "**/node_modules/**",
-            "**/dist/**",
-            "**/cypress/**",
-            "**/.{idea,git,cache,output,temp}/**",
-            "**/{karma,rollup,webpack,vite,vitest,jest,ava,babel,nyc,cypress,tsup,build,eslint,prettier}.config.*",
-        ]
-    );
+    assert_eq!(DEFAULT_EXCLUDE, &["**/node_modules/**", "**/.git/**"]);
 }
 
 // ── SkipReason roundtrip ──────────────────────────────────────────────────────

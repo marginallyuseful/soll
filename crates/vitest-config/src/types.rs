@@ -13,13 +13,7 @@ use serde::{Deserialize, Serialize};
 /// across the codebase.
 pub const DEFAULT_INCLUDE: &[&str] = &["**/*.{test,spec}.?(c|m)[jt]s?(x)"];
 
-pub const DEFAULT_EXCLUDE: &[&str] = &[
-    "**/node_modules/**",
-    "**/dist/**",
-    "**/cypress/**",
-    "**/.{idea,git,cache,output,temp}/**",
-    "**/{karma,rollup,webpack,vite,vitest,jest,ava,babel,nyc,cypress,tsup,build,eslint,prettier}.config.*",
-];
+pub const DEFAULT_EXCLUDE: &[&str] = &["**/node_modules/**", "**/.git/**"];
 
 /// Structured extraction result from a Vitest configuration file.
 ///
