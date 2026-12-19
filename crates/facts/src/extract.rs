@@ -27,17 +27,21 @@ use std::collections::{HashMap, HashSet};
 use crate::custom::non_literal::report_non_literal_specifiers;
 use crate::custom::registry::FactCollectorRegistry;
 use crate::custom::traits::{AstContext, CollectorContext, ImportAction};
-use crate::python::{doctest_imports, fact_annotations, is_doctest_text, PYTHON_OVERSIZED};
+use crate::python::{
+    doctest_imports, fact_annotations, has_python_references, is_doctest_text, PYTHON_OVERSIZED,
+};
 use crate::types::{ContentHash, FileFact};
 
-/// Gives a text file with doctest imports a Python fact, so the Python reducer adds its edges.
-/// A file above the Python parse limit, or without such an import, gets no fact, as before.
+/// Gives a text file with doctest examples a Python fact, so the Python reducer adds its edges.
+/// The examples get the path refs, sites and reports of the code of a Python file.
+/// A file above the Python parse limit, or with no import, path ref or site in its examples, gets no fact.
 fn extract_doctest_text(
     path: &Path,
     rel_path: RootRelativePath,
     file_id: FileId,
     interner: &mut Interner,
     vfs: &dyn Vfs,
+    diagnostics: &mut DiagnosticBag,
     registry: &FactCollectorRegistry,
 ) -> Option<FileFact> {
     let limit = source_parse_limit(Language::Python, &rel_path, registry) as u64;
@@ -46,9 +50,11 @@ fn extract_doctest_text(
     }
     let content = vfs.read_to_string(path).ok()?;
     let imports = doctest_imports(&content, &rel_path, file_id, interner);
-    if imports.is_empty() {
+    let annotations = fact_annotations(&Annotations::new(), &content, rel_path.as_str());
+    if imports.is_empty() && !has_python_references(&annotations) {
         return None;
     }
+    report_non_literal_specifiers(&annotations, rel_path.as_str(), diagnostics);
     Some(FileFact {
         file_id,
         path: rel_path,
@@ -60,7 +66,7 @@ fn extract_doctest_text(
             exports: Vec::new(),
             annotations: Annotations::new(),
         },
-        annotations: Annotations::new(),
+        annotations,
     })
 }
 
@@ -196,7 +202,15 @@ pub fn extract_file_fact(
     }
 
     if !matches!(category, FileCategory::Source(_)) && is_doctest_text(rel_path.as_str()) {
-        return extract_doctest_text(path, rel_path, file_id, interner, vfs, registry);
+        return extract_doctest_text(
+            path,
+            rel_path,
+            file_id,
+            interner,
+            vfs,
+            diagnostics,
+            registry,
+        );
     }
 
     let language = match category {

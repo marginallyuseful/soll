@@ -37,6 +37,18 @@ pub(crate) fn fact_annotations(parsed: &Annotations, source: &str, path: &str) -
     annotations
 }
 
+/// Returns true when the annotations hold a path ref or a site, so the file needs a Python fact.
+pub(crate) fn has_python_references(annotations: &Annotations) -> bool {
+    !annotations
+        .get(&PYTHON_PATH_REFS)
+        .unwrap_or_default()
+        .is_empty()
+        || !annotations
+            .get(&PYTHON_SITES)
+            .unwrap_or_default()
+            .is_empty()
+}
+
 fn has_unknown_reach(site: &PythonSite, file_name: &str) -> bool {
     match (site.kind, &site.class) {
         (PythonSiteKind::ExecOrEval | PythonSiteKind::SysModulesWrite, _) => false,

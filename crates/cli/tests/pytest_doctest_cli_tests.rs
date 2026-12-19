@@ -218,3 +218,21 @@ fn doctest_example_with_a_class4_site_taints_the_module_and_reports_it() {
         .collect();
     assert!(reported.contains(&"app/dyn.py"), "{envelope}");
 }
+
+const TEXT_WITH_READ_EXAMPLE: &str =
+    "Version\n=======\n\n    >>> open(\"data/v.txt\").read().strip()\n    '1.0'\n";
+const NOTES_TEXT: &str = "tests/test_notes.txt";
+
+#[test]
+fn doctest_text_example_that_reads_a_file_selects_the_text_file() {
+    let envelope = root_project_after(
+        &[
+            (NOTES_TEXT, TEXT_WITH_READ_EXAMPLE),
+            ("data/v.txt", "1.0\n"),
+            ("tests/test_other.py", PASSING_TEST),
+        ],
+        "data/v.txt",
+    );
+
+    assert_eq!(root_test_files(&envelope), [NOTES_TEXT]);
+}

@@ -422,3 +422,48 @@ fn doctest_example_class4_site_is_non_literal_import_with_a_report() {
         [DOCTEST_COMPUTED_IMPORT_REPORT]
     );
 }
+
+const TEXT_READ: &str = "Version\n=======\n\n>>> open(\"data/v.txt\").read().strip()\n'1.0'\n";
+const TEXT_COMPUTED_IMPORT: &str =
+    "Loader\n======\n\n>>> import importlib, os\n>>> importlib.import_module(os.environ[\"M\"])\n";
+const TEXT_COMPUTED_IMPORT_REPORT: &str = "docs/dyn.rst:5:5 cannot resolve \
+     'importlib.import_module(os.environ[\"M\"])' from 'docs/dyn.rst': \
+     the specifier is not a string literal";
+
+#[test]
+fn doctest_text_example_path_ref_gives_the_file_a_fact_with_the_path_ref() {
+    for path in ["tests/test_notes.txt", "docs/usage.rst", "docs/guide.md"] {
+        let extraction = extract(path, TEXT_READ);
+
+        let references = extraction
+            .fact
+            .annotations
+            .get(&PYTHON_PATH_REFS)
+            .unwrap_or_default();
+        let found: Vec<(&PythonPathAnchor, &str)> = references
+            .iter()
+            .map(|reference| (&reference.anchor, reference.path.as_str()))
+            .collect();
+        assert_eq!(found, [(&PythonPathAnchor::Cwd, "data/v.txt")], "{path}");
+        assert!(extraction.import_specifiers().is_empty(), "{path}");
+    }
+}
+
+#[test]
+fn doctest_text_example_class4_site_is_non_literal_import_with_a_report() {
+    let extraction = extract("docs/dyn.rst", TEXT_COMPUTED_IMPORT);
+
+    assert_eq!(
+        extraction.non_literal_calls(),
+        ["importlib.import_module(os.environ[\"M\"])"]
+    );
+    assert_eq!(
+        reports(&extraction.diagnostics, ErrorCode::UnresolvedImport),
+        [TEXT_COMPUTED_IMPORT_REPORT]
+    );
+}
+
+#[test]
+fn doctest_text_example_with_a_syntax_error_gives_no_path_ref_and_no_fact() {
+    assert!(try_extract("docs/bad.txt", ">>> open(\"data/v.txt\"\n").is_none());
+}
