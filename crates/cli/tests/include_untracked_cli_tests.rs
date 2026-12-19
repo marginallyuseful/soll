@@ -7,6 +7,7 @@ use tempfile::TempDir;
 
 const TRACKED_SOURCE: &str = "lib.ts";
 const UNTRACKED_IMPORTER: &str = "untracked.test.ts";
+const UNTRACKED_WITH_A_MISSING_IMPORT: &str = "untracked.broken.ts";
 
 fn git(root: &Path, args: &[&str]) {
     let output = Command::new("git")
@@ -128,4 +129,47 @@ fn include_untracked_absent_reads_tracked_files_only_on_a_ci_runner() {
     let envelope = soll_on_a_ci_runner(repo.path(), &["affected", "--changed", TRACKED_SOURCE]);
 
     assert_eq!(affected_paths(&envelope), paths(&[TRACKED_SOURCE]));
+}
+
+fn write_untracked_file_with_a_missing_import(root: &Path) {
+    std::fs::write(
+        root.join(UNTRACKED_WITH_A_MISSING_IMPORT),
+        "import { gone } from './gone';\nconsole.log(gone);\n",
+    )
+    .unwrap();
+}
+
+fn files_with_a_diagnostic(envelope: &Value) -> BTreeSet<String> {
+    envelope["errors"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no errors in {envelope}"))
+        .iter()
+        .filter_map(|error| error["file"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn include_untracked_absent_discovers_tracked_files_only_on_a_ci_runner_without_a_base() {
+    let repo = repo_with_untracked_importer();
+    write_untracked_file_with_a_missing_import(repo.path());
+
+    let affected = soll_on_a_ci_runner(repo.path(), &["affected"]);
+    let inspect = soll_on_a_ci_runner(repo.path(), &["inspect", UNTRACKED_IMPORTER]);
+
+    assert_eq!(files_with_a_diagnostic(&affected), paths(&[]));
+    assert_eq!(inspect["errors"][0]["code"], "FILE_NOT_FOUND");
+    assert_eq!(inspect_edges(&inspect), vec![]);
+}
+
+#[test]
+fn include_untracked_affected_discovers_untracked_files_on_a_ci_runner_without_a_base() {
+    let repo = repo_with_untracked_importer();
+    write_untracked_file_with_a_missing_import(repo.path());
+
+    let envelope = soll_on_a_ci_runner(repo.path(), &["affected", "--include-untracked"]);
+
+    assert_eq!(
+        files_with_a_diagnostic(&envelope),
+        paths(&[UNTRACKED_WITH_A_MISSING_IMPORT])
+    );
 }
