@@ -19,6 +19,7 @@
 //! }
 //! ```
 
+pub mod blob_oid;
 pub mod parse;
 pub mod validator;
 

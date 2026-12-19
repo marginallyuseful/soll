@@ -100,6 +100,7 @@ pub struct IndexEntry {
 pub struct GitIndex {
     entries: Vec<IndexEntry>,
     cache_tree_root: Option<[u8; 20]>,
+    file_mtime_sec: Option<u32>,
 }
 
 impl GitIndex {
@@ -144,6 +145,7 @@ impl GitIndex {
         Some(GitIndex {
             entries,
             cache_tree_root,
+            file_mtime_sec: None,
         })
     }
 
@@ -193,7 +195,25 @@ impl GitIndex {
         GitIndex {
             entries,
             cache_tree_root: None,
+            file_mtime_sec: None,
         }
+    }
+
+    pub fn with_file_mtime(mut self, mtime: std::time::SystemTime) -> Self {
+        self.file_mtime_sec = mtime
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map(|duration| duration.as_secs() as u32);
+        self
+    }
+
+    pub fn file_mtime_sec(&self) -> Option<u32> {
+        self.file_mtime_sec
+    }
+
+    pub fn is_racy(&self, stat: &IndexStat) -> bool {
+        self.file_mtime_sec
+            .is_some_and(|index_mtime_sec| stat.mtime_sec == index_mtime_sec)
     }
 }
 

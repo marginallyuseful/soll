@@ -21,7 +21,8 @@ use std::path::Path;
 use bstr::BString;
 use rustc_hash::FxHashSet;
 
-use crate::parse::{GitIndex, IndexStat};
+use crate::blob_oid::file_has_blob_oid;
+use crate::parse::{GitIndex, IndexEntry, IndexStat};
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
@@ -49,6 +50,7 @@ pub struct CacheValidator {
     /// Used in the second validation step: even when OIDs agree, the
     /// working-tree file may have been modified without a `git add`.
     index_stats: HashMap<BString, IndexStat>,
+    racy_oids: HashMap<BString, [u8; 20]>,
     stat_scan: Option<FxHashSet<BString>>,
 }
 
@@ -64,10 +66,14 @@ impl CacheValidator {
     pub fn new(current_index: &GitIndex, stored_oids: &HashMap<String, [u8; 20]>) -> Self {
         let mut changed_oids = FxHashSet::default();
         let mut index_stats = HashMap::with_capacity(current_index.len());
+        let mut racy_oids = HashMap::new();
 
         for entry in current_index.entries() {
             // Record the stat unconditionally — needed for unstaged-change detection.
             index_stats.insert(entry.path.clone(), entry.stat);
+            if current_index.is_racy(&entry.stat) {
+                racy_oids.insert(entry.path.clone(), entry.oid);
+            }
 
             // Look up the stored OID for this path.
             let path_str = entry.path.to_string();
@@ -86,6 +92,7 @@ impl CacheValidator {
         CacheValidator {
             changed_oids,
             index_stats,
+            racy_oids,
             stat_scan: None,
         }
     }
@@ -157,6 +164,10 @@ impl CacheValidator {
 
         // Step 5: compare size + mtime.
         index_stat.matches(&meta)
+            && self
+                .racy_oids
+                .get(&rel_bstr)
+                .is_none_or(|oid| file_has_blob_oid(abs_path, oid))
     }
 }
 
@@ -199,11 +210,7 @@ pub fn scan_working_tree(index: &GitIndex, root: &Path) -> WorkingTreeScan {
             .map(|part| {
                 scope.spawn(move || {
                     part.iter()
-                        .map(|entry| {
-                            let rel = String::from_utf8_lossy(entry.path.as_slice());
-                            std::fs::symlink_metadata(root.join(rel.as_ref()))
-                                .is_ok_and(|meta| entry.stat.matches(&meta))
-                        })
+                        .map(|entry| entry_matches_working_tree(index, entry, root))
                         .collect::<Vec<bool>>()
                 })
             })
@@ -219,4 +226,13 @@ pub fn scan_working_tree(index: &GitIndex, root: &Path) -> WorkingTreeScan {
         };
     }
     WorkingTreeScan { matches }
+}
+
+fn entry_matches_working_tree(index: &GitIndex, entry: &IndexEntry, root: &Path) -> bool {
+    let rel = String::from_utf8_lossy(entry.path.as_slice());
+    let path = root.join(rel.as_ref());
+    std::fs::symlink_metadata(&path).is_ok_and(|meta| {
+        entry.stat.matches(&meta)
+            && (!index.is_racy(&entry.stat) || file_has_blob_oid(&path, &entry.oid))
+    })
 }

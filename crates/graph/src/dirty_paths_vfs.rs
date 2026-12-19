@@ -32,8 +32,10 @@ impl<'a> DirtyPathsVfs<'a> {
     }
 
     fn has_dirty_descendant(&self, dir: &Path) -> bool {
-        dir.strip_prefix(&self.root)
-            .is_ok_and(|relative| self.dirty_dirs.contains(relative.to_string_lossy().as_ref()))
+        dir.strip_prefix(&self.root).is_ok_and(|relative| {
+            self.dirty_dirs
+                .contains(relative.to_string_lossy().as_ref())
+        })
     }
 
     fn is_dirty(&self, path: &Path) -> bool {
