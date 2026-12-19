@@ -6,8 +6,10 @@
 //! implementation safe or document where it leaks data / panics / hangs.
 
 use std::path::PathBuf;
+use std::sync::mpsc;
 use std::sync::{Arc, Barrier};
 use std::thread;
+use std::time::Duration;
 
 use soll_store::blob_store::BlobStore;
 use soll_store::traits::BlobCache;
@@ -254,6 +256,8 @@ fn open_on_regular_file_returns_none_gracefully() {
 // concurrent writer AND must hold a stable snapshot (no torn reads).
 // ───────────────────────────────────────────────────────────────────────────
 
+const SNAPSHOT_STEP_TIMEOUT: Duration = Duration::from_secs(30);
+
 #[test]
 fn long_read_snapshot_isolated_from_concurrent_write() {
     let tmp = TempDir::new().unwrap();
@@ -264,17 +268,33 @@ fn long_read_snapshot_isolated_from_concurrent_write() {
     }
     store.flush().expect("flush");
 
+    let (snapshot_open_tx, snapshot_open_rx) = mpsc::channel::<()>();
+    let (write_committed_tx, write_committed_rx) = mpsc::channel::<()>();
+
     let store_r = store.clone();
     let reader = thread::spawn(move || {
         let keep: std::collections::HashSet<[u8; 8]> =
             (0..2_500u64).map(|i| i.to_le_bytes()).collect();
-        store_r.keys_not_in(&keep).expect("keys_not_in")
+        store_r
+            .keys_not_in_with_snapshot_hook(&keep, || {
+                snapshot_open_tx.send(()).expect("announce open snapshot");
+                write_committed_rx
+                    .recv_timeout(SNAPSHOT_STEP_TIMEOUT)
+                    .expect("writer must commit while the read snapshot is open");
+            })
+            .expect("keys_not_in")
     });
 
     let store_w = store;
     let writer = thread::spawn(move || {
+        snapshot_open_rx
+            .recv_timeout(SNAPSHOT_STEP_TIMEOUT)
+            .expect("reader must open its snapshot");
         store_w.put(&fact(9_999_999, "late.ts"));
-        store_w.flush().expect("late flush")
+        store_w.flush().expect("late flush");
+        write_committed_tx
+            .send(())
+            .expect("announce committed write");
     });
 
     let orphans = reader.join().unwrap();
