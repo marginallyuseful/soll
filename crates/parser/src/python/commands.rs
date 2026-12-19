@@ -1,6 +1,6 @@
 use tree_sitter::Node;
 
-use super::analysis::{ends_with, is_exactly, ScopeRef};
+use super::analysis::{ends_with, is_exactly, Binding, ScopeRef};
 use super::extract::span_of;
 use super::literals::is_module_name;
 use super::paths::{literal_path, PathEval, PathValue};
@@ -477,7 +477,15 @@ impl<'t> Extractor<'_, 't> {
             let Some((depth, _)) = self.analysis.lookup(name, chain) else {
                 continue;
             };
-            for value in added_values(chain[depth].node, name, self.analysis.source) {
+            let mut values = mutator_values(chain[depth].node, name, self.analysis.source);
+            if matches!(self.extended_list(list, chain, 0), Command::Unknown) {
+                values.extend(extended_values(
+                    chain[depth].node,
+                    name,
+                    self.analysis.source,
+                ));
+            }
+            for value in values {
                 let class = self.param_class(value, chain);
                 self.push_site(call, PythonSiteKind::SubprocessUnresolved, Some(class));
             }
@@ -555,14 +563,7 @@ impl<'t> Extractor<'_, 't> {
             };
         }
         match node.kind() {
-            "list" | "tuple" => Command::Tokens {
-                tokens: named_children(node)
-                    .into_iter()
-                    .map(|element| self.token_of(element, chain))
-                    .collect(),
-                opaque: false,
-                shell: false,
-            },
+            "list" | "tuple" => self.list_command(node, chain, depth),
             "string" => Command::Tokens {
                 tokens: shell_tokens(self.interpolation_pieces(node)),
                 opaque: false,
@@ -570,7 +571,7 @@ impl<'t> Extractor<'_, 't> {
             },
             "identifier" => match self.analysis.single_assignment(node, chain) {
                 Some((found_at, value)) => self.command(value, &chain[..=found_at], depth + 1),
-                None => Command::Unknown,
+                None => self.extended_list(node, chain, depth),
             },
             "binary_operator" if self.analysis.operator_is(node, "+") => {
                 let (Some(left), Some(right)) = (
@@ -620,6 +621,121 @@ impl<'t> Extractor<'_, 't> {
             }
             _ => Command::Unknown,
         }
+    }
+
+    fn list_command(&self, list: Node<'t>, chain: &[ScopeRef<'t>], depth: usize) -> Command<'t> {
+        let mut tokens = Vec::new();
+        let mut opaque = false;
+        for element in named_children(list) {
+            match self.splatted_words(element, chain, depth) {
+                Some((words, words_opaque)) => {
+                    tokens.extend(words);
+                    opaque |= words_opaque;
+                }
+                None => tokens.push(self.token_of(element, chain)),
+            }
+        }
+        Command::Tokens {
+            tokens,
+            opaque,
+            shell: false,
+        }
+    }
+
+    fn splatted_words(
+        &self,
+        element: Node<'t>,
+        chain: &[ScopeRef<'t>],
+        depth: usize,
+    ) -> Option<(Vec<Token<'t>>, bool)> {
+        if element.kind() != "list_splat" {
+            return None;
+        }
+        let splatted = named_children(element).into_iter().next()?;
+        self.word_list(splatted, chain, depth + 1)
+    }
+
+    fn word_list(
+        &self,
+        node: Node<'t>,
+        chain: &[ScopeRef<'t>],
+        depth: usize,
+    ) -> Option<(Vec<Token<'t>>, bool)> {
+        match self.command(node, chain, depth) {
+            Command::Tokens {
+                tokens,
+                opaque,
+                shell: false,
+            } => Some((tokens, opaque)),
+            _ => None,
+        }
+    }
+
+    /// Reads a local list that one assignment creates and `+=` statements in the same block extend.
+    /// Each word of the list at the call is a word of one of these values, in source order.
+    fn extended_list(&self, name: Node<'t>, chain: &[ScopeRef<'t>], depth: usize) -> Command<'t> {
+        let Some((scope, first, extensions)) = self.list_extensions(name, chain) else {
+            return Command::Unknown;
+        };
+        let chain = &chain[..=scope];
+        let mut words = Vec::new();
+        let mut opaque = false;
+        for part in std::iter::once(first).chain(extensions) {
+            let Some((tokens, part_opaque)) = self.word_list(part, chain, depth + 1) else {
+                return Command::Unknown;
+            };
+            words.extend(tokens);
+            opaque |= part_opaque;
+        }
+        Command::Tokens {
+            tokens: words,
+            opaque,
+            shell: false,
+        }
+    }
+
+    fn list_extensions(
+        &self,
+        name: Node<'t>,
+        chain: &[ScopeRef<'t>],
+    ) -> Option<(usize, Node<'t>, Vec<Node<'t>>)> {
+        let source = self.analysis.source;
+        let name = text(name, source);
+        if self.analysis.is_reassigned(name) {
+            return None;
+        }
+        let (scope, bindings) = self.analysis.lookup(name, chain)?;
+        let assigned: Vec<Node<'t>> = bindings
+            .iter()
+            .filter_map(|binding| match binding {
+                Binding::Assign(value) => Some(*value),
+                _ => None,
+            })
+            .collect();
+        let [first] = assigned.as_slice() else {
+            return None;
+        };
+        let extensions = extended_values(chain[scope].node, name, source);
+        let others = bindings
+            .iter()
+            .filter(|binding| matches!(binding, Binding::Other))
+            .count();
+        let fits = !extensions.is_empty()
+            && others == extensions.len()
+            && bindings.len() == others + 1
+            && extensions.iter().all(|extension| {
+                first.end_byte() <= extension.start_byte()
+                    && self.is_plus_equals(*extension)
+                    && enclosing_block(*extension) == enclosing_block(*first)
+            });
+        fits.then_some((scope, *first, extensions))
+    }
+
+    fn is_plus_equals(&self, extension: Node<'t>) -> bool {
+        extension
+            .parent()
+            .and_then(|statement| statement.child_by_field_name("operator"))
+            .is_some_and(|operator| text(operator, self.analysis.source) == "+=")
     }
 
     fn interpolation_pieces(&self, node: Node<'t>) -> Vec<Piece<'t>> {
@@ -1874,28 +1990,37 @@ fn starts_with_words(segment: &[Token<'_>], words: &[&str]) -> bool {
         })
 }
 
-fn added_values<'t>(scope: Node<'t>, name: &str, source: &str) -> Vec<Node<'t>> {
-    let mut values = Vec::new();
-    let mut pending = vec![scope];
-    while let Some(node) = pending.pop() {
-        pending.extend(named_children(node));
-        match node.kind() {
-            "call" => values.extend(mutator_argument(node, name, source)),
-            "augmented_assignment" => {
-                let (Some(left), Some(right)) = (
-                    node.child_by_field_name("left"),
-                    node.child_by_field_name("right"),
-                ) else {
-                    continue;
-                };
-                if left.kind() == "identifier" && text(left, source) == name {
-                    values.push(right);
-                }
-            }
-            _ => {}
-        }
-    }
+fn mutator_values<'t>(scope: Node<'t>, name: &str, source: &str) -> Vec<Node<'t>> {
+    descendants(scope)
+        .filter(|node| node.kind() == "call")
+        .filter_map(|call| mutator_argument(call, name, source))
+        .collect()
+}
+
+fn extended_values<'t>(scope: Node<'t>, name: &str, source: &str) -> Vec<Node<'t>> {
+    let mut values: Vec<Node<'t>> = descendants(scope)
+        .filter(|node| node.kind() == "augmented_assignment")
+        .filter(|node| {
+            node.child_by_field_name("left")
+                .is_some_and(|left| left.kind() == "identifier" && text(left, source) == name)
+        })
+        .filter_map(|node| node.child_by_field_name("right"))
+        .collect();
+    values.sort_by_key(Node::start_byte);
     values
+}
+
+fn enclosing_block(value: Node<'_>) -> Option<Node<'_>> {
+    value.parent()?.parent()?.parent()
+}
+
+fn descendants(scope: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    let mut pending = vec![scope];
+    std::iter::from_fn(move || {
+        let node = pending.pop()?;
+        pending.extend(named_children(node));
+        Some(node)
+    })
 }
 
 fn mutator_argument<'t>(call: Node<'t>, name: &str, source: &str) -> Option<Node<'t>> {

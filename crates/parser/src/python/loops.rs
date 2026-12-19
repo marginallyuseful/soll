@@ -9,6 +9,8 @@ const TUPLE_TARGETS: &[&str] = &["pattern_list", "tuple_pattern", "list_pattern"
 
 const SPLATS: &[&str] = &["list_splat", "dictionary_splat", "parenthesized_list_splat"];
 
+const DICT_VIEWS: &[&str] = &["items", "keys", "values"];
+
 /// The values that the target names of one loop pass take: each name with its element node.
 pub(super) type LoopPass<'t> = Vec<(String, Node<'t>)>;
 
@@ -29,7 +31,7 @@ impl<'t> Analysis<'t> {
     ) -> Option<Vec<LoopPass<'t>>> {
         let left = clause.child_by_field_name("left")?;
         let right = clause.child_by_field_name("right")?;
-        let elements = sequence_items(right)?;
+        let elements = sequence_items(right).or_else(|| self.dict_view_items(right, scope))?;
         if elements.is_empty() {
             return None;
         }
@@ -79,14 +81,14 @@ impl<'t> Analysis<'t> {
     }
 
     fn target_parts(&self, left: Node<'t>, element: Node<'t>) -> Option<LoopPass<'t>> {
-        if left.kind() == "identifier" {
+        if left.kind() == "identifier" && element.kind() != "pair" {
             return Some(vec![(text(left, self.source).to_string(), element)]);
         }
         if !TUPLE_TARGETS.contains(&left.kind()) {
             return None;
         }
         let names = items(left);
-        let parts = sequence_items(element).filter(|parts| parts.len() == names.len())?;
+        let parts = element_parts(element).filter(|parts| parts.len() == names.len())?;
         names
             .into_iter()
             .zip(parts)
@@ -94,6 +96,53 @@ impl<'t> Analysis<'t> {
                 (name.kind() == "identifier").then(|| (text(name, self.source).to_string(), part))
             })
             .collect()
+    }
+
+    /// Gives the entries, keys or values of a literal dict that `items()`, `keys()` or `values()` returns.
+    /// The dict is a literal or a name with one assignment of a literal and no mutation.
+    fn dict_view_items(&self, call: Node<'t>, scope: ScopeRef<'t>) -> Option<Vec<Node<'t>>> {
+        let call = unwrap_parentheses(call);
+        let function = call.child_by_field_name("function")?;
+        let arguments = call.child_by_field_name("arguments")?;
+        let view = text(function.child_by_field_name("attribute")?, self.source);
+        if function.kind() != "attribute"
+            || !DICT_VIEWS.contains(&view)
+            || !items(arguments).is_empty()
+        {
+            return None;
+        }
+        let dict = self.literal_dict(function.child_by_field_name("object")?, scope)?;
+        let entries = items(dict);
+        if entries.iter().any(|entry| entry.kind() != "pair") {
+            return None;
+        }
+        let field = match view {
+            "keys" => "key",
+            "values" => "value",
+            _ => return Some(entries),
+        };
+        entries
+            .into_iter()
+            .map(|entry| entry.child_by_field_name(field))
+            .collect()
+    }
+
+    fn literal_dict(&self, object: Node<'t>, scope: ScopeRef<'t>) -> Option<Node<'t>> {
+        let object = unwrap_parentheses(object);
+        let dict = match object.kind() {
+            "identifier" => {
+                let name = text(object, self.source);
+                if self.is_reassigned(name) || self.is_mutated(name) {
+                    return None;
+                }
+                match self.scope_bindings(scope, name) {
+                    [Binding::Assign(value)] => unwrap_parentheses(*value),
+                    _ => return None,
+                }
+            }
+            _ => object,
+        };
+        (dict.kind() == "dictionary").then_some(dict)
     }
 
     fn is_bound_only_by_the_loop(
@@ -137,6 +186,15 @@ fn items(node: Node<'_>) -> Vec<Node<'_>> {
         .into_iter()
         .filter(|item| item.kind() != "comment")
         .collect()
+}
+
+fn element_parts(element: Node<'_>) -> Option<Vec<Node<'_>>> {
+    if element.kind() != "pair" {
+        return sequence_items(element);
+    }
+    let key = element.child_by_field_name("key")?;
+    let value = element.child_by_field_name("value")?;
+    Some(vec![key, value])
 }
 
 fn sequence_items(node: Node<'_>) -> Option<Vec<Node<'_>>> {
