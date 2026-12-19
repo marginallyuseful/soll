@@ -11,24 +11,31 @@ use soll_core::vfs::Vfs;
 
 const SOURCE_SUFFIX: &str = ".py";
 const COMPILED_SUFFIXES: [&str; 3] = [".pyx", ".so", ".pyd"];
-const PROJECT_FILES: [&str; 3] = ["pyproject.toml", "setup.cfg", "setup.py"];
+const PROJECT_FILES: [&str; 4] = ["pyproject.toml", "setup.cfg", "setup.py", "hatch.toml"];
 
 const ROOT_DIRECTORY_KEYS: [&[&str]; 3] = [
     &["tool", "maturin", "python-source"],
     &["tool", "uv", "build-backend", "module-root"],
     &["tool", "pdm", "build", "package-dir"],
 ];
+const HATCH_TABLE: &[&str] = &["tool", "hatch"];
 const HATCH_SOURCES_KEYS: [&[&str]; 2] = [
-    &["tool", "hatch", "build", "sources"],
-    &["tool", "hatch", "build", "targets", "wheel", "sources"],
+    &["build", "sources"],
+    &["build", "targets", "wheel", "sources"],
 ];
-const ROOT_DIRECTORY_LIST_KEYS: [&[&str]; 1] =
-    [&["tool", "setuptools", "packages", "find", "where"]];
-const PACKAGE_DIRECTORY_LIST_KEYS: [&[&str]; 3] = [
-    &["tool", "hatch", "build", "packages"],
-    &["tool", "hatch", "build", "targets", "wheel", "packages"],
-    SCIKIT_BUILD_WHEEL_PACKAGES,
+const HATCH_FORCE_INCLUDE_KEYS: [&[&str]; 2] = [
+    &["build", "force-include"],
+    &["build", "targets", "wheel", "force-include"],
 ];
+const HATCH_DEV_MODE_DIRECTORY_KEYS: [&[&str]; 2] = [
+    &["build", "dev-mode-dirs"],
+    &["build", "targets", "wheel", "dev-mode-dirs"],
+];
+const HATCH_PACKAGE_KEYS: [&[&str]; 2] = [
+    &["build", "packages"],
+    &["build", "targets", "wheel", "packages"],
+];
+const SETUPTOOLS_FIND_WHERE: &[&str] = &["tool", "setuptools", "packages", "find", "where"];
 const SCIKIT_BUILD_WHEEL_PACKAGES: &[&str] = &["tool", "scikit-build", "wheel", "packages"];
 const SCIKIT_BUILD_BACKEND: &str = "scikit_build_core.build";
 const SCIKIT_BUILD_DEFAULT_DIRECTORY: &str = "python";
@@ -67,6 +74,7 @@ impl ModuleCandidates {
 #[derive(Debug, Default)]
 pub struct PythonModuleIndex {
     directories: FxHashMap<String, FxHashMap<String, ModuleCandidates>>,
+    directories_with_name: FxHashMap<String, Vec<String>>,
 }
 
 impl PythonModuleIndex {
@@ -89,6 +97,14 @@ impl PythonModuleIndex {
         self.directories.get(directory)?.get(name)
     }
 
+    pub(crate) fn directories_with(&self, name: &str) -> impl Iterator<Item = &str> {
+        self.directories_with_name
+            .get(name)
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+    }
+
     pub(crate) fn module_names(&self, directory: &str) -> impl Iterator<Item = &str> {
         self.directories
             .get(directory)
@@ -99,9 +115,11 @@ impl PythonModuleIndex {
     fn add(&mut self, path: &str) {
         let (directory, file_name) = split_parent(path);
         if let Some(name) = file_name.strip_suffix(SOURCE_SUFFIX) {
+            self.note_entry(directory, name);
             self.candidates(directory, name).source = Some(path.to_string());
         } else if is_compiled_module(file_name) {
             let name = module_name(file_name);
+            self.note_entry(directory, name);
             self.candidates(directory, name)
                 .compiled
                 .push(path.to_string());
@@ -120,8 +138,16 @@ impl PythonModuleIndex {
                 return;
             }
             candidates.directory = Some(current.to_string());
+            self.note_entry(parent, name);
             current = parent;
         }
+    }
+
+    fn note_entry(&mut self, directory: &str, name: &str) {
+        self.directories_with_name
+            .entry(name.to_string())
+            .or_default()
+            .push(directory.to_string());
     }
 
     fn candidates(&mut self, directory: &str, name: &str) -> &mut ModuleCandidates {
@@ -139,6 +165,10 @@ pub(crate) fn split_parent(path: &str) -> (&str, &str) {
 
 pub(crate) fn module_name(file_name: &str) -> &str {
     file_name.split('.').next().unwrap_or(file_name)
+}
+
+fn is_python_module(file_name: &str) -> bool {
+    file_name.ends_with(SOURCE_SUFFIX) || is_compiled_module(file_name)
 }
 
 fn is_compiled_module(file_name: &str) -> bool {
@@ -182,7 +212,13 @@ impl PythonRoots {
         let mut discovery = RootDiscovery {
             repository_root,
             vfs,
-            directories: tracked_directories(tracked),
+            directories: directories_of(tracked.iter().map(AsRef::as_ref)),
+            module_directories: directories_of(
+                tracked
+                    .iter()
+                    .map(AsRef::as_ref)
+                    .filter(|path| is_python_module(split_parent(path).1)),
+            ),
             roots: Vec::new(),
             listed: FxHashSet::default(),
             diagnostics: Vec::new(),
@@ -205,6 +241,7 @@ struct RootDiscovery<'a> {
     repository_root: &'a Path,
     vfs: &'a dyn Vfs,
     directories: BTreeSet<String>,
+    module_directories: BTreeSet<String>,
     roots: Vec<String>,
     listed: FxHashSet<String>,
     diagnostics: Vec<Diagnostic>,
@@ -229,7 +266,16 @@ impl RootDiscovery<'_> {
             }
         };
         match file_name {
-            "pyproject.toml" => self.visit_pyproject(project, project_file, &content),
+            "pyproject.toml" => {
+                if let Some(manifest) = self.parse_toml(project_file, &content) {
+                    self.visit_pyproject(project, project_file, &manifest);
+                }
+            }
+            "hatch.toml" => {
+                if let Some(hatch) = self.parse_toml(project_file, &content) {
+                    self.visit_hatch(project, project_file, &hatch);
+                }
+            }
             "setup.cfg" => {
                 for (package, directory) in setup_cfg_package_dir(&content) {
                     self.add_package_directory(project, project_file, package, directory);
@@ -242,69 +288,58 @@ impl RootDiscovery<'_> {
         }
     }
 
-    fn visit_pyproject(&mut self, project: &str, project_file: &str, content: &str) {
-        let manifest = match content.parse::<toml::Table>() {
-            Ok(manifest) => manifest,
+    fn parse_toml(&mut self, project_file: &str, content: &str) -> Option<toml::Table> {
+        match content.parse::<toml::Table>() {
+            Ok(table) => Some(table),
             Err(error) => {
                 self.report(
                     ErrorCode::WorkspaceDiscoveryFailed,
                     project_file,
                     format!("soll cannot parse the project file: {error}"),
                 );
-                return;
+                None
             }
-        };
+        }
+    }
 
+    fn visit_pyproject(&mut self, project: &str, project_file: &str, manifest: &toml::Table) {
         for (package, directory) in
-            string_entries_at(&manifest, &["tool", "setuptools", "package-dir"])
+            string_entries_at(manifest, &["tool", "setuptools", "package-dir"])
         {
             self.add_package_directory(project, project_file, package, directory);
         }
 
         for key in ROOT_DIRECTORY_KEYS {
-            if let Some(directory) = string_at(&manifest, key) {
+            if let Some(directory) = string_at(manifest, key) {
                 self.add_directory(project, directory);
             }
         }
-        for key in ROOT_DIRECTORY_LIST_KEYS
-            .into_iter()
-            .chain(HATCH_SOURCES_KEYS)
-        {
-            for directory in strings_at(&manifest, key) {
-                self.add_directory(project, directory);
-            }
-        }
-        for key in HATCH_SOURCES_KEYS {
-            for (directory, prefix) in string_entries_at(&manifest, key) {
-                self.add_package_directory(project, project_file, prefix, directory);
-            }
+        for directory in strings_at(manifest, SETUPTOOLS_FIND_WHERE) {
+            self.add_directory(project, directory);
         }
 
-        for package in values_at(&manifest, &["tool", "poetry", "packages"]) {
-            if let Some(directory) = package.get("from").and_then(toml::Value::as_str) {
-                self.add_directory(project, directory);
-            }
+        if let Some(hatch) = table_at(manifest, HATCH_TABLE) {
+            self.visit_hatch(project, project_file, hatch);
         }
 
-        for key in PACKAGE_DIRECTORY_LIST_KEYS {
-            for package in strings_at(&manifest, key) {
-                if let Some(package_directory) = join(project, package) {
-                    self.add_root(split_parent(&package_directory).0.to_string());
-                }
-            }
+        for package in values_at(manifest, &["tool", "poetry", "packages"]) {
+            self.visit_poetry_package(project, project_file, package);
         }
 
-        for (package, directory) in string_entries_at(&manifest, SCIKIT_BUILD_WHEEL_PACKAGES) {
+        for package in strings_at(manifest, SCIKIT_BUILD_WHEEL_PACKAGES) {
+            self.add_parent_of_package_path(project, package);
+        }
+        for (package, directory) in string_entries_at(manifest, SCIKIT_BUILD_WHEEL_PACKAGES) {
             self.add_package_directory(project, project_file, package, directory);
         }
 
-        for pattern in strings_at(&manifest, &["tool", "uv", "workspace", "members"]) {
+        for pattern in strings_at(manifest, &["tool", "uv", "workspace", "members"]) {
             self.add_workspace_members(project, project_file, pattern);
         }
 
-        let backend = string_at(&manifest, &["build-system", "build-backend"]);
+        let backend = string_at(manifest, &["build-system", "build-backend"]);
         if backend == Some(SCIKIT_BUILD_BACKEND)
-            && value_at(&manifest, SCIKIT_BUILD_WHEEL_PACKAGES).is_none()
+            && value_at(manifest, SCIKIT_BUILD_WHEEL_PACKAGES).is_none()
         {
             self.add_subdirectory(project, SCIKIT_BUILD_DEFAULT_DIRECTORY);
         }
@@ -318,6 +353,56 @@ impl RootDiscovery<'_> {
                      Give the source directories to soll as extra roots."
                 ),
             );
+        }
+    }
+
+    fn visit_hatch(&mut self, project: &str, project_file: &str, hatch: &toml::Table) {
+        for key in HATCH_DEV_MODE_DIRECTORY_KEYS
+            .into_iter()
+            .chain(HATCH_SOURCES_KEYS)
+        {
+            for directory in strings_at(hatch, key) {
+                self.add_directory(project, directory);
+            }
+        }
+        for key in HATCH_SOURCES_KEYS {
+            for (directory, prefix) in string_entries_at(hatch, key) {
+                self.add_prefixed_path(project, project_file, prefix, directory);
+            }
+        }
+        for key in HATCH_FORCE_INCLUDE_KEYS {
+            for (source, target) in string_entries_at(hatch, key) {
+                self.add_forced_path(project, project_file, target, source);
+            }
+        }
+        for key in HATCH_PACKAGE_KEYS {
+            for package in strings_at(hatch, key) {
+                self.add_parent_of_package_path(project, package);
+            }
+        }
+    }
+
+    fn visit_poetry_package(&mut self, project: &str, project_file: &str, package: &toml::Value) {
+        let from = package.get("from").and_then(toml::Value::as_str);
+        let include = package.get("include").and_then(toml::Value::as_str);
+        let to = package.get("to").and_then(toml::Value::as_str);
+        if let Some(directory) = from {
+            self.add_directory(project, directory);
+        }
+        if let (Some(include), Some(to)) = (include, to) {
+            let directory = format!("{}/{include}", from.unwrap_or_default());
+            self.add_prefixed_path(
+                project,
+                project_file,
+                &format!("{to}/{include}"),
+                &directory,
+            );
+        }
+    }
+
+    fn add_parent_of_package_path(&mut self, project: &str, package: &str) {
+        if let Some(package_directory) = join(project, package) {
+            self.add_root(split_parent(&package_directory).0.to_string());
         }
     }
 
@@ -353,6 +438,30 @@ impl RootDiscovery<'_> {
                      soll cannot follow a package directory that has a different name."
                 ),
             ),
+        }
+    }
+
+    fn add_forced_path(&mut self, project: &str, project_file: &str, target: &str, source: &str) {
+        if let (Some(source_module), Some(target_module)) = (
+            source.strip_suffix(SOURCE_SUFFIX),
+            target.strip_suffix(SOURCE_SUFFIX),
+        ) {
+            self.add_prefixed_path(project, project_file, target_module, source_module);
+        } else if join(project, source).is_some_and(|path| self.module_directories.contains(&path))
+        {
+            self.add_prefixed_path(project, project_file, target, source);
+        }
+    }
+
+    fn add_prefixed_path(
+        &mut self,
+        project: &str,
+        project_file: &str,
+        prefix: &str,
+        directory: &str,
+    ) {
+        if let Some(prefix) = join("", prefix) {
+            self.add_package_directory(project, project_file, &prefix, directory);
         }
     }
 
@@ -420,10 +529,10 @@ const MEMBER_MATCH: glob::MatchOptions = glob::MatchOptions {
     require_literal_leading_dot: false,
 };
 
-fn tracked_directories<T: AsRef<str>>(tracked: &[T]) -> BTreeSet<String> {
+fn directories_of<'p>(paths: impl Iterator<Item = &'p str>) -> BTreeSet<String> {
     let mut directories = BTreeSet::new();
-    for path in tracked {
-        let mut current = split_parent(path.as_ref()).0;
+    for path in paths {
+        let mut current = split_parent(path).0;
         while !current.is_empty() && !directories.contains(current) {
             directories.insert(current.to_string());
             current = split_parent(current).0;
@@ -525,28 +634,40 @@ fn setup_cfg_find_where(content: &str) -> Vec<&str> {
 
 fn setup_cfg_values<'c>(content: &'c str, section: &str, key: &str) -> Vec<&'c str> {
     let mut in_section = false;
-    let mut in_key = false;
+    let mut open_key: Option<OpenKey> = None;
     let mut values = Vec::new();
     for line in content.lines() {
         let text = line.trim();
         if text.is_empty() || text.starts_with(['#', ';']) {
             continue;
         }
-        if line.starts_with([' ', '\t']) {
-            if in_key {
-                values.push(text);
+        let indentation = line.chars().take_while(|c| c.is_whitespace()).count();
+        if let Some(open) = &open_key {
+            if indentation > open.indentation {
+                if open.is_wanted {
+                    values.push(text);
+                }
+                continue;
             }
-            continue;
         }
-        in_key = false;
+        open_key = None;
         if let Some(name) = text.strip_prefix('[') {
             in_section = name.trim_end_matches(']').trim() == section;
         } else if let Some((name, value)) = text.split_once(['=', ':']) {
-            in_key = in_section && name.trim() == key;
-            if in_key {
+            let is_wanted = in_section && name.trim().replace('-', "_").to_lowercase() == key;
+            if is_wanted {
                 values.push(value.trim());
             }
+            open_key = Some(OpenKey {
+                indentation,
+                is_wanted,
+            });
         }
     }
     values
+}
+
+struct OpenKey {
+    indentation: usize,
+    is_wanted: bool,
 }

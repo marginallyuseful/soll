@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use soll_core::{ErrorCode, MemoryFs};
-use soll_resolver::python::{PythonResolution, PythonResolver};
+use soll_resolver::python::{PythonResolution, PythonResolver, UnresolvedReason};
 use soll_resolver::python_index::{PythonModuleIndex, PythonRoots};
 
 struct Layout {
@@ -122,6 +122,42 @@ const SETUP_CFG_WHERE_OUTSIDE_THE_PACKAGES_FIND_SECTION: &str = "
 where = lib
 ";
 
+const SETUP_CFG_PACKAGE_DIR_WITH_A_DASH: &str = "
+[options]
+package-dir =
+    =lib
+packages = pkg
+";
+
+const SETUP_CFG_WITH_AN_INDENTED_FIRST_KEY: [&str; 3] = [
+    "
+[options]
+packages = find:
+[options.packages.find]
+  where = lib
+",
+    "
+[options]
+packages = find:
+
+[options.packages.find]
+  exclude = tests
+  where = lib
+",
+    "
+[options]
+  package_dir =
+      =lib
+  packages = pkg
+",
+];
+
+const SETUP_CFG_WITH_A_LINE_THAT_CONTINUES_ANOTHER_KEY: &str = "
+[options.packages.find]
+exclude = tests
+  where = lib
+";
+
 const POETRY_PACKAGES: &str = r#"
 [tool.poetry]
 name = "example"
@@ -205,6 +241,54 @@ const HATCH_SOURCES_TABLE_WITH_A_PREFIX: &str = r#"
 const HATCH_SOURCES_TABLE_WITH_THE_PACKAGE_NAME: &str = r#"
 [tool.hatch.build.targets.wheel.sources]
 "lib/pkg" = "pkg"
+"#;
+
+const HATCH_TOML_TABLES_THAT_ADD_THE_PARENT_OF_THE_PACKAGE: [&str; 4] = [
+    "[build.targets.wheel]\npackages = [\"lib/pkg\"]\n",
+    "[build]\nsources = [\"lib\"]\n",
+    "[build]\ndev-mode-dirs = [\"lib\"]\n",
+    "[build.targets.wheel.force-include]\n\"lib/pkg\" = \"pkg\"\n",
+];
+
+const POETRY_PACKAGES_WITH_TO: &str = r#"
+[tool.poetry]
+packages = [{ include = "pkg", from = "lib", to = "ns" }]
+"#;
+
+const SETUP_CFG_WITH_UPPER_CASE_KEYS: [&str; 2] = [
+    "
+[options]
+Package_Dir =
+    =lib
+packages = pkg
+",
+    "
+[options]
+packages = find:
+
+[options.packages.find]
+Where = lib
+",
+];
+
+const HATCH_TABLE_PATHS: [&str; 2] = ["tool.hatch.build", "tool.hatch.build.targets.wheel"];
+
+const HATCH_SOURCES_WITH_A_NORMALIZED_PREFIX: [(&str, &str); 3] =
+    [("lib", "."), ("lib/pkg", "pkg/"), ("lib/pkg", "./pkg")];
+
+const HATCHLING_PYPROJECT: &str = r#"
+[build-system]
+build-backend = "hatchling.build"
+"#;
+
+const PYTEST_PYTHONPATH: &str = r#"
+[tool.pytest.ini_options]
+pythonpath = ["lib"]
+"#;
+
+const HATCH_TOML_WHEEL_PACKAGES: &str = r#"
+[build.targets.wheel]
+packages = ["lib/pkg"]
 "#;
 
 const BUILD_BACKEND_THAT_SOLL_DOES_NOT_READ: &str = r#"
@@ -490,6 +574,73 @@ mod python_roots {
     }
 
     #[test]
+    fn setup_cfg_package_dir_with_a_dash_adds_the_directory() {
+        let layout = discover(
+            &[
+                ("setup.cfg", SETUP_CFG_PACKAGE_DIR_WITH_A_DASH),
+                ("lib/pkg/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "lib"]);
+        assert_eq!(
+            layout.resolve("tests/t.py", "pkg"),
+            files(&["lib/pkg/__init__.py"])
+        );
+        assert!(layout.discovered.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn setup_cfg_keys_are_case_insensitive() {
+        for setup_cfg in SETUP_CFG_WITH_UPPER_CASE_KEYS {
+            let layout = discover(
+                &[("setup.cfg", setup_cfg), ("lib/pkg/__init__.py", "")],
+                NO_EXTRA_ROOTS,
+            );
+
+            assert_eq!(layout.roots(), ["", "lib"], "{setup_cfg}");
+            assert_eq!(
+                layout.resolve("tests/t.py", "pkg"),
+                files(&["lib/pkg/__init__.py"]),
+                "{setup_cfg}"
+            );
+        }
+    }
+
+    #[test]
+    fn setup_cfg_indented_first_key_is_read() {
+        for setup_cfg in SETUP_CFG_WITH_AN_INDENTED_FIRST_KEY {
+            let layout = discover(
+                &[("setup.cfg", setup_cfg), ("lib/pkg/__init__.py", "")],
+                NO_EXTRA_ROOTS,
+            );
+
+            assert_eq!(layout.roots(), ["", "lib"], "{setup_cfg}");
+            assert_eq!(
+                layout.resolve("tests/t.py", "pkg"),
+                files(&["lib/pkg/__init__.py"])
+            );
+        }
+    }
+
+    #[test]
+    fn setup_cfg_line_with_more_indentation_than_its_key_is_a_continuation() {
+        let layout = discover(
+            &[
+                (
+                    "setup.cfg",
+                    SETUP_CFG_WITH_A_LINE_THAT_CONTINUES_ANOTHER_KEY,
+                ),
+                ("lib/pkg/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), [""]);
+    }
+
+    #[test]
     fn setup_cfg_package_dir_on_one_line_adds_that_directory() {
         let layout = discover(
             &[
@@ -582,6 +733,43 @@ mod python_roots {
             layout.resolve("app/main.py", "pkg.mod"),
             files(&["proj/lib/pkg/__init__.py", "proj/lib/pkg/mod.py"])
         );
+    }
+
+    #[test]
+    fn poetry_packages_with_to_get_a_diagnostic() {
+        let layout = discover(
+            &[
+                ("pyproject.toml", POETRY_PACKAGES_WITH_TO),
+                ("lib/pkg/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "lib"]);
+        assert_eq!(layout.discovered.diagnostics.len(), 1);
+        let diagnostic = &layout.discovered.diagnostics[0];
+        assert_eq!(diagnostic.code, ErrorCode::WorkspaceDiscoveryFailed);
+        assert_eq!(diagnostic.file.as_deref(), Some("pyproject.toml"));
+        assert!(diagnostic.message.contains("ns/pkg"));
+        assert!(diagnostic.message.contains("lib/pkg"));
+        assert!(diagnostic.message.contains("different name"));
+    }
+
+    #[test]
+    fn poetry_packages_with_a_dot_for_to_get_no_diagnostic() {
+        let layout = discover(
+            &[
+                (
+                    "pyproject.toml",
+                    "[tool.poetry]\npackages = [{ include = \"pkg\", from = \"lib\", to = \".\" }]\n",
+                ),
+                ("lib/pkg/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "lib"]);
+        assert!(layout.discovered.diagnostics.is_empty());
     }
 
     #[test]
@@ -808,6 +996,7 @@ mod python_roots {
         assert_eq!(diagnostic.file.as_deref(), Some("pyproject.toml"));
         assert!(diagnostic.message.contains("renamed"));
         assert!(diagnostic.message.contains("lib"));
+        assert!(diagnostic.message.contains("different name"));
     }
 
     #[test]
@@ -821,6 +1010,347 @@ mod python_roots {
         );
 
         assert_eq!(layout.roots(), ["", "lib"]);
+        assert!(layout.discovered.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn hatch_force_include_directory_adds_the_parent() {
+        for table in HATCH_TABLE_PATHS {
+            let pyproject = format!("[{table}.force-include]\n\"lib/pkg\" = \"pkg\"\n");
+            let layout = discover(
+                &[
+                    ("pyproject.toml", &pyproject),
+                    ("lib/pkg/__init__.py", ""),
+                    ("lib/pkg/m.py", ""),
+                ],
+                NO_EXTRA_ROOTS,
+            );
+
+            assert_eq!(layout.roots(), ["", "lib"], "{pyproject}");
+            assert_eq!(
+                layout.resolve("tests/t.py", "pkg.m"),
+                files(&["lib/pkg/__init__.py", "lib/pkg/m.py"])
+            );
+            assert!(layout.discovered.diagnostics.is_empty());
+        }
+    }
+
+    #[test]
+    fn hatch_force_include_directory_is_relative_to_its_project() {
+        for table in HATCH_TABLE_PATHS {
+            let pyproject = format!("[{table}.force-include]\n\"lib/pkg\" = \"pkg\"\n");
+            let layout = discover(
+                &[
+                    ("packages/app/pyproject.toml", &pyproject),
+                    ("packages/app/lib/pkg/__init__.py", ""),
+                ],
+                NO_EXTRA_ROOTS,
+            );
+
+            assert_eq!(
+                layout.roots(),
+                ["", "packages/app", "packages/app/lib"],
+                "{pyproject}"
+            );
+            assert_eq!(
+                layout.resolve("packages/app/tests/t.py", "pkg"),
+                files(&["packages/app/lib/pkg/__init__.py"])
+            );
+            assert!(layout.discovered.diagnostics.is_empty());
+        }
+    }
+
+    #[test]
+    fn hatch_force_include_file_with_another_name_gets_a_diagnostic() {
+        for table in HATCH_TABLE_PATHS {
+            let pyproject = format!("[{table}.force-include]\n\"tools/v.py\" = \"pkg/v.py\"\n");
+            let layout = discover(
+                &[("pyproject.toml", &pyproject), ("tools/v.py", "")],
+                NO_EXTRA_ROOTS,
+            );
+
+            assert_eq!(layout.roots(), [""], "{pyproject}");
+            assert_eq!(layout.discovered.diagnostics.len(), 1, "{pyproject}");
+            let message = layout.diagnostic_messages()[0];
+            assert!(message.contains("pkg/v"));
+            assert!(message.contains("tools/v"));
+            assert!(message.contains("different name"));
+        }
+    }
+
+    #[test]
+    fn hatch_force_include_directory_with_another_name_gets_a_diagnostic() {
+        for table in HATCH_TABLE_PATHS {
+            let pyproject = format!("[{table}.force-include]\n\"lib/pkg\" = \"other\"\n");
+            let layout = discover(
+                &[("pyproject.toml", &pyproject), ("lib/pkg/__init__.py", "")],
+                NO_EXTRA_ROOTS,
+            );
+
+            assert_eq!(layout.roots(), [""], "{pyproject}");
+            assert_eq!(layout.discovered.diagnostics.len(), 1);
+            let message = layout.diagnostic_messages()[0];
+            assert!(message.contains("other"));
+            assert!(message.contains("lib/pkg"));
+            assert!(message.contains("different name"));
+        }
+    }
+
+    #[test]
+    fn hatch_force_include_file_with_the_same_name_adds_the_parent() {
+        for table in HATCH_TABLE_PATHS {
+            let pyproject = format!("[{table}.force-include]\n\"lib/m.py\" = \"m.py\"\n");
+            let layout = discover(
+                &[("pyproject.toml", &pyproject), ("lib/m.py", "")],
+                NO_EXTRA_ROOTS,
+            );
+
+            assert_eq!(layout.roots(), ["", "lib"], "{pyproject}");
+            assert_eq!(layout.resolve("tests/t.py", "m"), files(&["lib/m.py"]));
+            assert!(layout.discovered.diagnostics.is_empty());
+        }
+    }
+
+    #[test]
+    fn hatch_force_include_of_a_data_file_adds_no_root_and_no_diagnostic() {
+        let layout = discover(
+            &[
+                (
+                    "pyproject.toml",
+                    "[tool.hatch.build.force-include]\n\"LICENSE\" = \"pkg/LICENSE\"\n",
+                ),
+                ("LICENSE", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), [""]);
+        assert!(layout.discovered.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn hatch_force_include_of_a_data_directory_adds_no_root_and_no_diagnostic() {
+        for table in HATCH_TABLE_PATHS {
+            let pyproject = format!("[{table}.force-include]\n\"schemas\" = \"pkg/schemas\"\n");
+            let layout = discover(
+                &[("pyproject.toml", &pyproject), ("schemas/a.json", "")],
+                NO_EXTRA_ROOTS,
+            );
+
+            assert_eq!(layout.roots(), [""], "{pyproject}");
+            assert!(layout.discovered.diagnostics.is_empty(), "{pyproject}");
+        }
+    }
+
+    #[test]
+    fn hatch_force_include_of_a_directory_with_a_module_below_it_adds_the_parent() {
+        let layout = discover(
+            &[
+                (
+                    "pyproject.toml",
+                    "[tool.hatch.build.force-include]\n\"lib/pkg\" = \"pkg\"\n",
+                ),
+                ("lib/pkg/sub/m.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "lib"]);
+        assert!(layout.discovered.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn hatch_toml_build_settings_add_roots() {
+        for hatch_toml in HATCH_TOML_TABLES_THAT_ADD_THE_PARENT_OF_THE_PACKAGE {
+            let layout = discover(
+                &[
+                    ("pyproject.toml", HATCHLING_PYPROJECT),
+                    ("hatch.toml", hatch_toml),
+                    ("lib/pkg/__init__.py", ""),
+                ],
+                NO_EXTRA_ROOTS,
+            );
+
+            assert_eq!(layout.roots(), ["", "lib"], "{hatch_toml}");
+            assert_eq!(
+                layout.resolve("tests/t.py", "pkg"),
+                files(&["lib/pkg/__init__.py"]),
+                "{hatch_toml}"
+            );
+            assert!(layout.discovered.diagnostics.is_empty(), "{hatch_toml}");
+        }
+    }
+
+    #[test]
+    fn hatch_toml_is_relative_to_its_project() {
+        let layout = discover(
+            &[
+                ("proj/pyproject.toml", HATCHLING_PYPROJECT),
+                ("proj/hatch.toml", HATCH_TOML_WHEEL_PACKAGES),
+                ("proj/lib/pkg/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "proj", "proj/lib"]);
+    }
+
+    #[test]
+    fn hatch_toml_with_a_renamed_package_gets_a_diagnostic() {
+        let layout = discover(
+            &[
+                ("pyproject.toml", HATCHLING_PYPROJECT),
+                (
+                    "hatch.toml",
+                    "[build.targets.wheel.sources]\n\"lib\" = \"renamed\"\n",
+                ),
+                ("lib/pkg/__init__.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), [""]);
+        assert_eq!(layout.discovered.diagnostics.len(), 1);
+        let diagnostic = &layout.discovered.diagnostics[0];
+        assert_eq!(diagnostic.code, ErrorCode::WorkspaceDiscoveryFailed);
+        assert_eq!(diagnostic.file.as_deref(), Some("hatch.toml"));
+        assert!(diagnostic.message.contains("different name"));
+    }
+
+    #[test]
+    fn hatch_toml_with_a_syntax_error_gets_a_diagnostic() {
+        let layout = discover(
+            &[
+                ("pyproject.toml", HATCHLING_PYPROJECT),
+                ("hatch.toml", "[build\npackages = "),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), [""]);
+        assert_eq!(layout.discovered.diagnostics.len(), 1);
+        let diagnostic = &layout.discovered.diagnostics[0];
+        assert_eq!(diagnostic.code, ErrorCode::WorkspaceDiscoveryFailed);
+        assert_eq!(diagnostic.file.as_deref(), Some("hatch.toml"));
+    }
+
+    #[test]
+    fn hatch_dev_mode_dirs_add_each_directory() {
+        for table in HATCH_TABLE_PATHS {
+            let pyproject = format!("[{table}]\ndev-mode-dirs = [\"lib\", \"./other/\"]\n");
+            let layout = discover(
+                &[
+                    ("pyproject.toml", &pyproject),
+                    ("lib/pkg/__init__.py", ""),
+                    ("other/second/__init__.py", ""),
+                ],
+                NO_EXTRA_ROOTS,
+            );
+
+            assert_eq!(layout.roots(), ["", "lib", "other"], "{pyproject}");
+            assert_eq!(
+                layout.resolve("tests/t.py", "pkg"),
+                files(&["lib/pkg/__init__.py"])
+            );
+            assert!(layout.discovered.diagnostics.is_empty());
+        }
+    }
+
+    #[test]
+    fn hatch_dev_mode_dirs_are_relative_to_their_project() {
+        for table in HATCH_TABLE_PATHS {
+            let pyproject = format!("[{table}]\ndev-mode-dirs = [\"lib\"]\n");
+            let layout = discover(
+                &[
+                    ("packages/app/pyproject.toml", &pyproject),
+                    ("packages/app/lib/pkg/__init__.py", ""),
+                ],
+                NO_EXTRA_ROOTS,
+            );
+
+            assert_eq!(
+                layout.roots(),
+                ["", "packages/app", "packages/app/lib"],
+                "{pyproject}"
+            );
+            assert_eq!(
+                layout.resolve("packages/app/tests/t.py", "pkg"),
+                files(&["packages/app/lib/pkg/__init__.py"])
+            );
+        }
+    }
+
+    #[test]
+    fn hatch_sources_table_normalizes_the_prefix() {
+        for table in HATCH_TABLE_PATHS {
+            for (source, prefix) in HATCH_SOURCES_WITH_A_NORMALIZED_PREFIX {
+                let pyproject = format!("[{table}.sources]\n\"{source}\" = \"{prefix}\"\n");
+                let layout = discover(
+                    &[
+                        ("pyproject.toml", &pyproject),
+                        ("lib/pkg/__init__.py", ""),
+                        ("lib/pkg/m.py", ""),
+                    ],
+                    NO_EXTRA_ROOTS,
+                );
+
+                assert_eq!(layout.roots(), ["", "lib"], "{pyproject}");
+                assert_eq!(
+                    layout.resolve("tests/t.py", "pkg.m"),
+                    files(&["lib/pkg/__init__.py", "lib/pkg/m.py"]),
+                    "{pyproject}"
+                );
+                assert!(layout.discovered.diagnostics.is_empty(), "{pyproject}");
+            }
+        }
+    }
+
+    #[test]
+    fn package_below_a_directory_that_is_not_a_root_is_unresolved() {
+        let layout = discover(
+            &[
+                ("pyproject.toml", PYTEST_PYTHONPATH),
+                ("lib/pkg/__init__.py", ""),
+                ("tests/t.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), [""]);
+        assert_eq!(
+            layout.resolve("tests/t.py", "pkg"),
+            PythonResolution::Unresolved {
+                reason: UnresolvedReason::PackageOutsideRoots,
+                files: vec!["lib/pkg/__init__.py".to_string()],
+                compiled: Vec::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn fallback_adds_a_package_outside_the_roots_when_a_root_has_the_same_name() {
+        let layout = discover(
+            &[
+                ("services/api/pyproject.toml", EMPTY_PYPROJECT),
+                ("services/api/app/__init__.py", ""),
+                ("services/api/app/models.py", ""),
+                ("services/worker/app/__init__.py", ""),
+                ("services/worker/app/models.py", ""),
+                ("services/worker/tests/test_job.py", ""),
+            ],
+            NO_EXTRA_ROOTS,
+        );
+
+        assert_eq!(layout.roots(), ["", "services/api"]);
+        assert_eq!(
+            layout.resolve("services/worker/tests/test_job.py", "app.models"),
+            files(&[
+                "services/api/app/__init__.py",
+                "services/api/app/models.py",
+                "services/worker/app/__init__.py",
+                "services/worker/app/models.py",
+            ])
+        );
         assert!(layout.discovered.diagnostics.is_empty());
     }
 
