@@ -56,6 +56,10 @@ A cache answer must equal the answer of a fresh build. Each cache key covers eve
 
 `crates/cli/tests/cache_equals_fresh_tests.rs` checks the class: random edit sequences, and after each step the warm `soll affected` result equals the result of a copy of the repository without the cache directories.
 
+## Phase timing rule
+
+Every step of `soll affected` that can take more than 1 percent of the wall time has its own field in `timing.phases`, so `unaccountedUs` stays under 5 percent of `wallUs` in the first run after a commit and in a warm graph cache hit. A new step in `CachedGraphBuilder::build` adds its field in the same commit. A speed change counts only when the wall time of the same run drops; moving work into an untimed stretch is not a gain.
+
 ## Output contract (CLI)
 
 ```json
