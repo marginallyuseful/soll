@@ -17,6 +17,7 @@ use crate::extension_probing::probe_extensions;
 use crate::import_trace::{ImportSite, ImportTrace, UnresolvedImport, UnresolvedReason};
 use crate::tsconfig::TsconfigStore;
 use crate::types::{PackageJson, Resolve, ResolvedModule};
+use crate::workspace_util::probe_source_entry;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum WorkspaceImport {
@@ -125,33 +126,38 @@ pub fn resolve_workspace_specifier(
 /// main_entry if the source file does not exist on disk. When neither names
 /// an existing file, the root target of the `exports` field is tried, which
 /// covers a plain-string `exports` and a root export without a `types`
-/// condition. Returns `None` when no entry file exists: a package directory
-/// is not a resolved file.
+/// condition. When the declared entries name build output that does not
+/// exist, the source file next to a declared entry is tried (`lib/main.js`
+/// to `lib/main.ts`), then the conventional source entries such as
+/// `src/index.ts`. Returns `None` when no entry file exists: a package
+/// directory is not a resolved file.
 pub fn resolve_workspace_package(
     specifier: &str,
     topology: &WorkspaceTopology,
     vfs: &dyn Vfs,
 ) -> Option<PathBuf> {
     let pkg = topology.find_by_name(specifier)?;
+    let declared: Vec<PathBuf> = [&pkg.source_entry, &pkg.main_entry]
+        .into_iter()
+        .flatten()
+        .map(|entry| pkg.path.join(strip_dot_slash(entry)))
+        .collect();
 
-    // Try source_entry first, verify existence via VFS.
-    if let Some(entry) = &pkg.source_entry {
-        let clean = strip_dot_slash(entry);
-        let path = pkg.path.join(clean);
-        if vfs.is_file(&path) {
-            return Some(path);
-        }
-    }
+    declared
+        .iter()
+        .find(|entry| vfs.is_file(entry))
+        .cloned()
+        .or_else(|| exported_root_target(pkg, vfs))
+        .or_else(|| {
+            declared
+                .iter()
+                .find_map(|entry| probe_extensions(entry, vfs))
+                .map(|path| normalize_path(&path))
+        })
+        .or_else(|| probe_source_entry(&pkg.path, vfs).map(|entry| pkg.path.join(entry)))
+}
 
-    // Fall back to main_entry.
-    if let Some(entry) = &pkg.main_entry {
-        let clean = strip_dot_slash(entry);
-        let path = pkg.path.join(clean);
-        if vfs.is_file(&path) {
-            return Some(path);
-        }
-    }
-
+fn exported_root_target(pkg: &WorkspacePackage, vfs: &dyn Vfs) -> Option<PathBuf> {
     let package_json = PackageJson::from_path(&pkg.path.join("package.json"), vfs).ok()?;
     let exported = package_json.resolve_export(".")?;
     existing_export_target(&pkg.path.join(strip_dot_slash(&exported)), vfs)
