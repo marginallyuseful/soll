@@ -49,12 +49,13 @@ impl SpecifierReducer for WorkspaceReducer {
         "Workspace"
     }
 
-    /// Workspace package resolution depends on workspace topology (package.json
-    /// files and their declared names/exports), not on individual source file
-    /// contents. Results are safe to reuse across source-only changes and must
-    /// only be discarded when the topology invalidation key changes.
+    /// Workspace package resolution depends on the workspace topology and on
+    /// the discovered file set: subpath probing, the exact-target rule and the
+    /// source-entry fallbacks all ask which files exist. A commit that adds,
+    /// moves or deletes a file can change the result without a `package.json`
+    /// change, so a cached result is valid only while no file changed.
     fn cache_scope(&self) -> CacheScope {
-        CacheScope::TopologyDependent
+        CacheScope::Global
     }
 
     fn resolve_specifier(

@@ -452,7 +452,7 @@ impl CachedGraphBuilder {
             });
 
         // Load and invalidate the resolution cache.
-        let pre_resolved = resolve_resolution_cache(resolved_manifest.as_ref());
+        let pre_resolved = resolve_resolution_cache(resolved_manifest.as_ref(), &file_set);
 
         let pipeline_input = PipelineInput {
             files: &snapshot.all_files,
@@ -782,11 +782,15 @@ fn resolve_extension_index(
 ///
 /// Priority:
 /// 1. Manifest exact hit -> use all resolution entries without invalidation
-/// 2. Manifest ancestor hit -> apply per-scope invalidation using changed_since
+/// 2. Manifest ancestor hit -> apply per-scope invalidation using changed_since.
+///    A file-local or topology-dependent entry also needs a target that is
+///    still in `file_set`: a commit can move or delete the target without a
+///    change in the directory of the importer.
 ///
 /// Returns `None` on cold start (no manifest or key mismatch).
 fn resolve_resolution_cache(
     manifest: Option<&ResolvedManifest>,
+    file_set: &FxHashSet<String>,
 ) -> Option<Vec<ResolutionCacheEntry>> {
     let m = manifest?;
     let entries = m.resolutions.as_ref()?;
@@ -810,11 +814,15 @@ fn resolve_resolution_cache(
             .iter()
             .filter(|entry| {
                 let from_dir = entry.key.split('\0').next().unwrap_or("");
+                let target = entry.resolution.resolved_path.as_str();
+                let target_is_discovered = target.is_empty() || file_set.contains(target);
                 match entry.resolution.scope {
                     CachedCacheScope::Core | CachedCacheScope::FileLocal => {
-                        !changed_dirs.contains(from_dir)
+                        target_is_discovered && !changed_dirs.contains(from_dir)
                     }
-                    CachedCacheScope::TopologyDependent => !pkg_json_changed,
+                    CachedCacheScope::TopologyDependent => {
+                        target_is_discovered && !pkg_json_changed
+                    }
                     CachedCacheScope::Global => !has_changes,
                 }
             })
@@ -933,14 +941,15 @@ fn resolve_head_rev(root: &Path) -> Option<String> {
 ///
 /// Resolves [`FileId`] handles back to root-relative path strings via the
 /// interner so the cache file is self-contained across runs where the
-/// interner is rebuilt from scratch.
+/// interner is rebuilt from scratch. An unresolved specifier is not saved:
+/// a later commit can add its file, so each run asks the reducers again.
 fn build_resolution_cache_entries(
     entries: &[(String, SpecifierResolution, String, CacheScope)],
     result: &GraphBuildResult,
 ) -> Vec<ResolutionCacheEntry> {
     entries
         .iter()
-        .map(|(key, resolution, reducer_name, scope)| {
+        .filter_map(|(key, resolution, reducer_name, scope)| {
             let (resolved_path, is_external, external_package) = match resolution {
                 SpecifierResolution::Resolved { file_id } => {
                     let path = file_id.resolve(&result.interner).to_owned();
@@ -949,11 +958,9 @@ fn build_resolution_cache_entries(
                 SpecifierResolution::External { package_name } => {
                     (String::new(), true, package_name.clone())
                 }
-                SpecifierResolution::Unresolved | SpecifierResolution::Skip => {
-                    (String::new(), false, String::new())
-                }
+                SpecifierResolution::Unresolved | SpecifierResolution::Skip => return None,
             };
-            ResolutionCacheEntry {
+            Some(ResolutionCacheEntry {
                 key: key.clone(),
                 resolution: CachedResolution {
                     resolved_path,
@@ -966,7 +973,7 @@ fn build_resolution_cache_entries(
                         CacheScope::Global => CachedCacheScope::Global,
                     },
                 },
-            }
+            })
         })
         .collect()
 }

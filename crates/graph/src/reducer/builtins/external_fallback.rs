@@ -48,10 +48,12 @@ impl SpecifierReducer for ExternalFallbackReducer {
         "ExternalFallback"
     }
 
-    /// The classification depends on the specifier string and on the workspace
-    /// topology, which decides if the package is third-party.
+    /// This reducer runs only when no earlier reducer found a file. A commit
+    /// that adds the file must give an earlier reducer the chance to resolve
+    /// the specifier, so a cached classification is valid only while no file
+    /// changed.
     fn cache_scope(&self) -> CacheScope {
-        CacheScope::TopologyDependent
+        CacheScope::Global
     }
 
     fn resolve_specifier(

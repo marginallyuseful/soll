@@ -352,10 +352,10 @@ fn unresolved_evidence_graph_external_fallback_separates_workspace_from_third_pa
 }
 
 #[test]
-fn unresolved_evidence_graph_external_fallback_cache_follows_the_topology() {
+fn unresolved_evidence_graph_external_fallback_cache_is_dropped_when_a_file_changes() {
     assert_eq!(
         ExternalFallbackReducer::new().cache_scope(),
-        CacheScope::TopologyDependent
+        CacheScope::Global
     );
 }
 
