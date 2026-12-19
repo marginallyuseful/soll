@@ -181,6 +181,45 @@ mod python_computed_imports {
     }
 
     #[test]
+    fn literal_default_of_a_dict_get_joins_the_table() {
+        let source =
+            "T = {\"k\": \"x.a\"}\ndef f(key):\n    return import_module(T.get(key, \"x.b\"))\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::ComputedImport),
+            bounded_table(&["k", "x.a", "x.b"])
+        );
+    }
+
+    #[test]
+    fn constant_default_of_a_dict_get_joins_the_table() {
+        let source = "T = {\"k\": \"x.a\"}\nFALLBACK = \"x.z\"\ndef f(key):\n    return import_module(T.get(key, FALLBACK))\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::ComputedImport),
+            bounded_table(&["k", "x.a", "x.z"])
+        );
+    }
+
+    #[test]
+    fn parameter_default_of_a_dict_get_is_param() {
+        let source =
+            "T = {\"k\": \"x.a\"}\ndef f(key):\n    return import_module(T.get(key, key))\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::ComputedImport),
+            param("f", "key")
+        );
+    }
+
+    #[test]
+    fn splat_arguments_of_a_dict_get_are_not_a_bound() {
+        let source =
+            "T = {\"k\": \"x.a\"}\ndef f(*args):\n    return import_module(T.get(*args))\n";
+        assert_eq!(
+            parse(source).site_class(PythonSiteKind::ComputedImport),
+            Some(PythonSiteClass::Unbounded)
+        );
+    }
+
+    #[test]
     fn name_from_a_tuple_literal_loop_is_bounded_by_the_table() {
         let source = "def f():\n    for n in (\"x.a\", \"x.b\"):\n        import_module(n)\n";
         let parsed = parse(source);
