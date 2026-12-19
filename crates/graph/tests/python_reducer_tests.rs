@@ -3,12 +3,20 @@
 use std::path::{Path, PathBuf};
 
 use rustc_hash::FxHashSet;
-use soll_core::{ErrorCode, FileId, MemoryFs, Vfs, WorkspaceTopology};
+use soll_core::annotations::Annotations;
+use soll_core::category::{FileCategory, Language};
+use soll_core::path::RootRelativePath;
+use soll_core::{DiagnosticBag, ErrorCode, FileId, Interner, MemoryFs, Vfs, WorkspaceTopology};
+use soll_facts::types::{ContentHash, FactsMap, FileFact};
 use soll_graph::compose::PluginReducers;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::builtins::python::{PythonReducer, SysPathLookup};
 use soll_graph::reducer::cache::ReducerCache;
-use soll_graph::types::EdgeKind;
+use soll_graph::reducer::traits::GraphReducer;
+use soll_graph::reducer::types::ReducerContext;
+use soll_graph::types::{EdgeKind, ImportGraph};
+use soll_parser::python::{PythonTestLiteral, PYTHON_TEST_LITERALS};
+use soll_parser::types::ParsedFile;
 
 const ROOT: &str = "/project";
 const EMPTY: &str = "";
@@ -669,4 +677,99 @@ fn test_literal_that_names_nothing_in_the_repository_gets_no_edge_and_no_report(
 
     assert!(targets_of(&result, "tests/test_text.py").is_empty());
     assert!(unresolved_reports(&result).is_empty());
+}
+
+fn fact_with_literal(path: &str, literal: &str, interner: &mut Interner) -> FileFact {
+    let path = RootRelativePath::new(path.to_string());
+    let file_id = FileId::from_root_relative(&path, interner);
+    let mut annotations = Annotations::new();
+    annotations.set(
+        &PYTHON_TEST_LITERALS,
+        &vec![PythonTestLiteral {
+            value: literal.to_string(),
+            start: 0,
+            end: 0,
+        }],
+    );
+    FileFact {
+        file_id,
+        path,
+        category: FileCategory::Source(Language::Python),
+        content_hash: ContentHash::from_bytes(literal.as_bytes()),
+        parsed: ParsedFile {
+            file_id,
+            imports: Vec::new(),
+            exports: Vec::new(),
+            annotations: annotations.clone(),
+        },
+        annotations,
+    }
+}
+
+fn literal_targets_of_each_importer(
+    importers: &[&str],
+    tracked: &[&str],
+    literal: &str,
+) -> Vec<(String, Vec<String>)> {
+    let mut interner = Interner::new();
+    let mut facts = FactsMap::new();
+    for importer in importers {
+        facts.insert(fact_with_literal(importer, literal, &mut interner));
+    }
+    let file_set: FxHashSet<String> = tracked.iter().map(|path| path.to_string()).collect();
+    let mut graph = ImportGraph::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let mut cache = ReducerCache::new();
+    let fs = MemoryFs::new();
+    let topology = WorkspaceTopology::empty();
+    let mut ctx = ReducerContext {
+        graph: &mut graph,
+        facts: &facts,
+        interner: &mut interner,
+        vfs: &fs,
+        root: Path::new(ROOT),
+        diagnostics: &mut diagnostics,
+        topology: &topology,
+        file_set: Some(&file_set),
+        extension_index: None,
+        config: None,
+        reducer_cache: &mut cache,
+    };
+    PythonReducer::new().reduce(&mut ctx);
+    importers
+        .iter()
+        .map(|importer| {
+            let id = FileId::new(interner.intern(importer));
+            let mut targets: Vec<String> = graph
+                .imports(id)
+                .map(|edge| edge.to.resolve(&interner).to_string())
+                .collect();
+            targets.sort_unstable();
+            (importer.to_string(), targets)
+        })
+        .collect()
+}
+
+#[test]
+fn literal_in_a_production_file_gives_no_edge() {
+    let importers = ["pkg/runner.py", "tests/conftest.py", "tests/test_jobs.py"];
+    let tracked = [
+        "pkg/__init__.py",
+        "pkg/jobs.py",
+        "pkg/runner.py",
+        "tests/conftest.py",
+        "tests/test_jobs.py",
+    ];
+
+    let targets = literal_targets_of_each_importer(&importers, &tracked, "pkg.jobs");
+
+    let module = vec!["pkg/__init__.py".to_string(), "pkg/jobs.py".to_string()];
+    assert_eq!(
+        targets,
+        [
+            ("pkg/runner.py".to_string(), Vec::new()),
+            ("tests/conftest.py".to_string(), module.clone()),
+            ("tests/test_jobs.py".to_string(), module),
+        ]
+    );
 }

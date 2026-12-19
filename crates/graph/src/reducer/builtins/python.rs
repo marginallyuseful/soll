@@ -347,10 +347,13 @@ impl<'a> Repository<'a> {
             }
         }
 
-        let literals = fact
-            .annotations
-            .get(&PYTHON_TEST_LITERALS)
-            .unwrap_or_default();
+        let literals = if is_test_module(path) {
+            fact.annotations
+                .get(&PYTHON_TEST_LITERALS)
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         for literal in &literals {
             self.add_test_literal(&mut reach, &importer, &literal.value);
         }
@@ -586,6 +589,14 @@ fn runs_as_main_module(main_modules: &[PythonModuleMark], specifier: &str, span:
     main_modules
         .iter()
         .any(|mark| mark.module == specifier && mark.start == span.start && mark.end == span.end)
+}
+
+/// Returns true for a test file or a conftest.py by its name. Decision D1 takes class 2 literal edges only from these files.
+fn is_test_module(path: &str) -> bool {
+    let file_name = path.rsplit('/').next().unwrap_or(path);
+    file_name == "conftest.py"
+        || (file_name.starts_with("test_") && file_name.ends_with(".py"))
+        || file_name.ends_with("_test.py")
 }
 
 fn parent(path: &str) -> &str {
