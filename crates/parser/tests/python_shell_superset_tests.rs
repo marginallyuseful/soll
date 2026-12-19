@@ -115,11 +115,21 @@ fn plain_segments(command: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
+fn argv_element(word: &str) -> String {
+    match NAMES
+        .iter()
+        .find(|name| word == format!("{{{name}}}").as_str())
+    {
+        Some(name) => name.to_string(),
+        None => python_string(word),
+    }
+}
+
 fn plain_records(command: &str) -> Vec<PathRef> {
     plain_segments(command)
         .into_iter()
         .flat_map(|words| {
-            let argv: Vec<String> = words.iter().map(|word| python_string(word)).collect();
+            let argv: Vec<String> = words.iter().map(|word| argv_element(word)).collect();
             parse(&format!("{SETUP}subprocess.run([{}])\n", argv.join(", "))).path_refs()
         })
         .filter(|(_, _, file)| !file.contains(['$', '`']))
