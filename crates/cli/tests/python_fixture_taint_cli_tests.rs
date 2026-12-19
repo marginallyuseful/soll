@@ -182,3 +182,83 @@ fn missing_repository_fixture_taints() {
 
     assert_eq!(selected_by_unrelated_change(repository.path()), ALL_TESTS);
 }
+
+const REPOSITORY_TMP_PATH: (&str, &str) = (
+    "tests/sub/conftest.py",
+    "from pathlib import Path\n\nimport pytest\n\n\n@pytest.fixture\ndef tmp_path():\n    return Path(__file__).parent / \"r2\"\n",
+);
+
+#[test]
+fn repository_tmp_path_fixture_taints_the_files_that_use_the_parameter() {
+    let repository = repository_with(TEMP_CONFTEST, &[REPOSITORY_TMP_PATH]);
+
+    assert_eq!(selected_by_unrelated_change(repository.path()), ALL_TESTS);
+}
+
+#[test]
+fn module_assignment_of_tmp_path_taints_the_files_that_use_the_parameter() {
+    let assignment = (
+        "tests/test_assign.py",
+        "tmp_path = \"lib\"\n\n\ndef test_assign():\n    assert tmp_path\n",
+    );
+    let repository = repository_with(TEMP_CONFTEST, &[assignment]);
+
+    let selected = selected_by_unrelated_change(repository.path());
+
+    assert!(
+        selected.contains(&"tests/test_plain.py".to_string()),
+        "{selected:?}"
+    );
+}
+
+#[test]
+fn from_import_alias_of_the_fixture_name_taints() {
+    let alias = [
+        (
+            "tests/helpers.py",
+            "from pathlib import Path\n\nimport pytest\n\n\n@pytest.fixture\ndef repo_dir():\n    return Path(__file__).parent / \"sub\"\n",
+        ),
+        (
+            "tests/test_alias.py",
+            "from tests.helpers import repo_dir as modules_tmp_path\n\n\ndef test_alias(site_packages):\n    assert site_packages\n",
+        ),
+    ];
+    let repository = repository_with(TEMP_CONFTEST, &alias);
+
+    let selected = selected_by_unrelated_change(repository.path());
+
+    assert!(
+        selected.contains(&"tests/test_plain.py".to_string()),
+        "{selected:?}"
+    );
+}
+
+#[test]
+fn aliased_parametrize_over_the_fixture_name_taints() {
+    let parametrized = (
+        "tests/test_param.py",
+        "import pytest\n\nP = pytest.mark.parametrize\n\n\n@P(\"modules_tmp_path\", [\"lib2\"])\ndef test_param(site_packages):\n    assert site_packages\n",
+    );
+    let repository = repository_with(TEMP_CONFTEST, &[parametrized]);
+
+    let selected = selected_by_unrelated_change(repository.path());
+
+    assert!(
+        selected.contains(&"tests/test_plain.py".to_string()),
+        "{selected:?}"
+    );
+}
+
+#[test]
+fn temp_derived_definition_of_the_same_name_in_every_file_stays_temporary() {
+    let second = (
+        "tests/sub/conftest.py",
+        "import pytest\n\n\n@pytest.fixture\ndef modules_tmp_path(tmp_path):\n    rv = tmp_path / \"other\"\n    return rv\n",
+    );
+    let repository = repository_with(TEMP_CONFTEST, &[second]);
+
+    assert_eq!(
+        selected_by_unrelated_change(repository.path()),
+        ["tests/test_other.py"]
+    );
+}

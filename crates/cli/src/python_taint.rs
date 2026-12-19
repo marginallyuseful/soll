@@ -10,7 +10,7 @@ use soll_graph::types::FileNode;
 use soll_graph::ImportGraph;
 use soll_parser::python::{
     PythonFixtureValue, PythonSiteClass, PythonSiteKind, PYTHON_COMPUTED_FIXTURE_NAMES,
-    PYTHON_FIXTURES, PYTHON_PARAMETRIZED, PYTHON_SITES,
+    PYTHON_FIXTURES, PYTHON_PARAMETRIZED, PYTHON_SITES, PYTHON_TEMP_PARAM_USES,
 };
 use soll_plugin::builtins::pytest::PYTEST_TEST;
 
@@ -27,6 +27,7 @@ pub fn tainted_python_files(graph: &ImportGraph) -> Vec<FileId> {
                 || node.annotations.get(&PYTHON_OVERSIZED).unwrap_or_default()
                 || is_collected_with_an_unresolved_read(node)
                 || fixtures.has_an_unresolved_parameter_site(node)
+                || fixtures.uses_a_repository_bound_temporary_name(node)
         })
         .map(|node| node.file_id)
         .collect()
@@ -59,10 +60,15 @@ fn is_collected_with_an_unresolved_read(node: &FileNode) -> bool {
             })
 }
 
+const BUILTIN_TEMPORARY_NAMES: [&str; 4] =
+    ["tmp_path", "tmp_path_factory", "tmpdir", "tmpdir_factory"];
+
 /// The fixture names whose every repository definition gives a temporary path.
 /// A parametrize over the name or a computed fixture name anywhere in the repository disables the name.
+/// A built-in temporary name that the repository binds is no longer temporary in any file.
 struct TemporaryFixtures {
     names: HashSet<String>,
+    bound_builtin_names: HashSet<String>,
 }
 
 impl TemporaryFixtures {
@@ -85,9 +91,17 @@ impl TemporaryFixtures {
                 .get(&PYTHON_COMPUTED_FIXTURE_NAMES)
                 .unwrap_or_default();
         }
+        let bound_builtin_names = BUILTIN_TEMPORARY_NAMES
+            .iter()
+            .filter(|name| {
+                computed_names || definitions.contains_key(**name) || parametrized.contains(**name)
+            })
+            .map(|name| name.to_string())
+            .collect();
         if computed_names {
             return Self {
                 names: HashSet::new(),
+                bound_builtin_names,
             };
         }
         let names = definitions
@@ -96,7 +110,18 @@ impl TemporaryFixtures {
             .filter(|name| is_temporary(name, &definitions, &parametrized, &mut Vec::new()))
             .cloned()
             .collect();
-        Self { names }
+        Self {
+            names,
+            bound_builtin_names,
+        }
+    }
+
+    fn uses_a_repository_bound_temporary_name(&self, node: &FileNode) -> bool {
+        node.annotations
+            .get(&PYTHON_TEMP_PARAM_USES)
+            .unwrap_or_default()
+            .iter()
+            .any(|name| self.bound_builtin_names.contains(name))
     }
 
     fn has_an_unresolved_parameter_site(&self, node: &FileNode) -> bool {
