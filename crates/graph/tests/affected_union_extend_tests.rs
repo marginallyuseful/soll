@@ -122,3 +122,78 @@ fn apply_deopts_package_scope_propagates_to_external_importers() {
         "bar imports foo, so a package.json change in foo must propagate to bar (F-1 soundness)"
     );
 }
+
+fn bazel_package_deopt(dir: &str) -> soll_lockfile::manifest::Deopt {
+    soll_lockfile::manifest::Deopt {
+        reason: "bazel BUILD file changed".to_string(),
+        path: format!("{dir}/BUILD.bazel"),
+        scope: soll_lockfile::manifest::DeoptScope::BazelPackage(dir.to_string()),
+        precise: false,
+    }
+}
+
+#[test]
+fn apply_deopts_bazel_package_excludes_nested_packages() {
+    let mut interner = Interner::new();
+    let mut graph = ImportGraph::new();
+
+    let id_own = add_file(&mut graph, &mut interner, "pkg/foo/a.ts");
+    let id_sub = add_file(&mut graph, &mut interner, "pkg/foo/sub/b.ts");
+    let id_nested = add_file(&mut graph, &mut interner, "pkg/foo/nested/c.ts");
+    let id_nested_deep = add_file(&mut graph, &mut interner, "pkg/foo/nested/deep/d.ts");
+    let id_other = add_file(&mut graph, &mut interner, "pkg/bar/e.ts");
+    let id_sibling_prefix = add_file(&mut graph, &mut interner, "pkg/foobar/f.ts");
+
+    let mut affected = AffectedSet::compute(&[], &graph);
+    affected.apply_deopts_with_packages(&graph, &[bazel_package_deopt("pkg/foo")], &|dir| {
+        dir == "pkg/foo/nested"
+    });
+
+    assert!(affected.is_affected(id_own));
+    assert!(affected.is_affected(id_sub));
+    assert!(!affected.is_affected(id_nested));
+    assert!(!affected.is_affected(id_nested_deep));
+    assert!(!affected.is_affected(id_other));
+    assert!(!affected.is_affected(id_sibling_prefix));
+}
+
+#[test]
+fn apply_deopts_root_bazel_package_covers_files_outside_nested_packages() {
+    let mut interner = Interner::new();
+    let mut graph = ImportGraph::new();
+
+    let id_root = add_file(&mut graph, &mut interner, "a.ts");
+    let id_dir = add_file(&mut graph, &mut interner, "scripts/b.ts");
+    let id_nested = add_file(&mut graph, &mut interner, "pkg/c.ts");
+
+    let mut affected = AffectedSet::compute(&[], &graph);
+    affected.apply_deopts_with_packages(&graph, &[bazel_package_deopt("")], &|dir| dir == "pkg");
+
+    assert!(affected.is_affected(id_root));
+    assert!(affected.is_affected(id_dir));
+    assert!(!affected.is_affected(id_nested));
+}
+
+#[test]
+fn apply_deopts_bazel_package_propagates_to_importers_outside_the_package() {
+    use soll_graph::types::{EdgeKind, FileEdge};
+
+    let mut interner = Interner::new();
+    let mut graph = ImportGraph::new();
+
+    let id_lib = add_file(&mut graph, &mut interner, "pkg/foo/lib.ts");
+    let id_consumer = add_file(&mut graph, &mut interner, "pkg/bar/consumer.ts");
+    graph.add_edge(FileEdge {
+        from: id_consumer,
+        to: id_lib,
+        kind: EdgeKind::Resolved,
+        is_type_only: false,
+        symbol_flow: None,
+        raw_specifier: None,
+    });
+
+    let mut affected = AffectedSet::compute(&[], &graph);
+    affected.apply_deopts_with_packages(&graph, &[bazel_package_deopt("pkg/foo")], &|_| false);
+
+    assert!(affected.is_affected(id_consumer));
+}

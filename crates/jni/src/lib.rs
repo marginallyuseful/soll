@@ -237,7 +237,9 @@ impl SollJni {
         let (changed_packages, deopts) = self.resolve_manifest_changes(changed_files);
         let mut affected =
             AffectedSet::compute_with_deps(&changed_ids, &changed_packages, &self.result.graph);
-        affected.apply_deopts(&self.result.graph, &deopts);
+        affected.apply_deopts_with_packages(&self.result.graph, &deopts, &|dir| {
+            soll_lockfile::manifest::is_bazel_package_dir(&self.root, dir)
+        });
         affected
     }
 

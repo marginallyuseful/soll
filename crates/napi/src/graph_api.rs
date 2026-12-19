@@ -230,7 +230,9 @@ impl SollInner {
             &changed_packages,
             &self.result.graph,
         );
-        affected.apply_deopts(&self.result.graph, &deopts);
+        affected.apply_deopts_with_packages(&self.result.graph, &deopts, &|dir| {
+            soll_lockfile::manifest::is_bazel_package_dir(&self.root, dir)
+        });
 
         let affected_files: Vec<JsAffectedFile> = affected
             .all_files()

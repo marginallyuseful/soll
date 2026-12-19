@@ -56,20 +56,66 @@ fn bracket(pattern: &[char], at: usize, c: char) -> Option<(bool, usize)> {
     if end >= pattern.len() {
         return None;
     }
-    let negated = pattern[at + 1] == '!';
-    let items = &pattern[at + 1 + usize::from(negated)..end];
-    let mut found = false;
-    let mut k = 0;
-    while k < items.len() {
-        if k + 2 < items.len() && items[k + 1] == '-' {
-            found |= items[k] <= c && c <= items[k + 2];
-            k += 3;
-        } else {
-            found |= items[k] == c;
-            k += 1;
+    Some((bracket_contains(&pattern[at + 1..end], c), end + 1))
+}
+
+fn bracket_chunks(stuff: &[char]) -> Vec<Vec<char>> {
+    let mut chunks: Vec<Vec<char>> = Vec::new();
+    let mut start = 0;
+    let mut search = if stuff.first() == Some(&'!') { 2 } else { 1 };
+    while let Some(offset) = stuff
+        .get(search..)
+        .and_then(|rest| rest.iter().position(|c| *c == '-'))
+    {
+        let dash = search + offset;
+        chunks.push(stuff[start..dash].to_vec());
+        start = dash + 1;
+        search = dash + 3;
+    }
+    let last = stuff[start..].to_vec();
+    match (last.is_empty(), chunks.last_mut()) {
+        (true, Some(previous)) => previous.push('-'),
+        _ => chunks.push(last),
+    }
+    for index in (1..chunks.len()).rev() {
+        let reversed = matches!(
+            (chunks[index - 1].last(), chunks[index].first()),
+            (Some(low), Some(high)) if low > high
+        );
+        if reversed {
+            let next = chunks.remove(index);
+            let previous = &mut chunks[index - 1];
+            previous.pop();
+            previous.extend(next.into_iter().skip(1));
         }
     }
-    Some((found != negated, end + 1))
+    chunks
+}
+
+fn bracket_contains(stuff: &[char], c: char) -> bool {
+    let chunks = bracket_chunks(stuff);
+    let negated = chunks[0].first() == Some(&'!');
+    let mut singles: Vec<char> = Vec::new();
+    let mut ranges: Vec<(char, char)> = Vec::new();
+    for (index, chunk) in chunks.iter().enumerate() {
+        let first = if index == 0 { usize::from(negated) } else { 1 };
+        let last = if index + 1 < chunks.len() {
+            chunk.len().saturating_sub(1)
+        } else {
+            chunk.len()
+        };
+        singles.extend(chunk.get(first..last).unwrap_or_default());
+        if let (Some(&low), Some(&high)) = (
+            index
+                .checked_sub(1)
+                .and_then(|before| chunks[before].last()),
+            chunk.first(),
+        ) {
+            ranges.push((low, high));
+        }
+    }
+    let found = singles.contains(&c) || ranges.iter().any(|(low, high)| *low <= c && c <= *high);
+    found != negated
 }
 
 pub(crate) fn path_surely_matches(pattern: &str, path: &str) -> bool {
@@ -79,7 +125,16 @@ pub(crate) fn path_surely_matches(pattern: &str, path: &str) -> bool {
     !pattern.starts_with('/') && fnmatch(&format!("*/{pattern}"), &format!("/{path}"))
 }
 
+pub(crate) fn fnmatch_ignoring_case(pattern: &str, name: &str) -> bool {
+    fnmatch(pattern, name) || fnmatch(&pattern.to_ascii_lowercase(), &name.to_ascii_lowercase())
+}
+
 pub(crate) fn path_may_match(pattern: &str, path: &str) -> bool {
+    path_may_match_with_case(pattern, path)
+        || path_may_match_with_case(&pattern.to_ascii_lowercase(), &path.to_ascii_lowercase())
+}
+
+fn path_may_match_with_case(pattern: &str, path: &str) -> bool {
     if !pattern.contains('/') {
         return path_surely_matches(pattern, path);
     }

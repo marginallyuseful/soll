@@ -107,3 +107,57 @@ pub(crate) const CORE_LONG_OPTIONS: [&str; 107] = [
     "--version",
     "--xfail-tb",
 ];
+
+pub(crate) const CORE_VALUE_OPTIONS: [&str; 45] = [
+    "--assert",
+    "--basetemp",
+    "--capture",
+    "--code-highlight",
+    "--color",
+    "--confcutdir",
+    "--config-file",
+    "--deselect",
+    "--doctest-glob",
+    "--doctest-report",
+    "--durations",
+    "--durations-min",
+    "--ignore",
+    "--ignore-glob",
+    "--import-mode",
+    "--junit-prefix",
+    "--junit-xml",
+    "--junitprefix",
+    "--junitxml",
+    "--last-failed-no-failures",
+    "--lfnf",
+    "--log-auto-indent",
+    "--log-cli-date-format",
+    "--log-cli-format",
+    "--log-cli-level",
+    "--log-date-format",
+    "--log-disable",
+    "--log-file",
+    "--log-file-date-format",
+    "--log-file-format",
+    "--log-file-level",
+    "--log-file-mode",
+    "--log-format",
+    "--log-level",
+    "--max-warnings",
+    "--maxfail",
+    "--override-ini",
+    "--pastebin",
+    "--pdbcls",
+    "--pythonwarnings",
+    "--report-chars",
+    "--rootdir",
+    "--show-capture",
+    "--tb",
+    "--verbosity",
+];
+
+pub(crate) const CORE_OPTIONAL_VALUE_OPTIONS: [&str; 2] = ["--cache-show", "--debug"];
+
+pub(crate) const SHORT_FLAGS: [char; 7] = ['h', 'l', 'q', 's', 'v', 'V', 'x'];
+
+pub(crate) const SHORT_VALUE_OPTIONS: [char; 7] = ['c', 'k', 'm', 'o', 'p', 'r', 'W'];

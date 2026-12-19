@@ -435,12 +435,87 @@ fn a_bracket_expression_can_match_the_slash_before_the_relative_path() {
 
 #[test]
 fn a_config_directory_with_glob_characters_is_a_literal_prefix_of_testpaths() {
+    let literal_directory_file = "pkg[1]/tests/test_a.py";
+    let file_that_an_unescaped_pattern_would_select = "pkg1/tests/test_c.py";
     let p = projects(&[
         ("pytest.ini", "[pytest]\npython_files = check_*.py\n"),
         ("pkg[1]/pytest.ini", "[pytest]\ntestpaths = tests\n"),
-        ("pkg[1]/tests/test_a.py", ""),
-        ("pkg1/tests/test_c.py", ""),
+        (literal_directory_file, ""),
+        (file_that_an_unescaped_pattern_would_select, ""),
     ]);
-    assert!(p.is_test_file("pkg[1]/tests/test_a.py"));
-    assert!(!p.is_test_file("pkg1/tests/test_c.py"));
+    assert!(p.is_test_file(literal_directory_file));
+    assert!(!p.is_test_file(file_that_an_unescaped_pattern_would_select));
+}
+
+#[test]
+fn python_files_may_match_without_case() {
+    assert!(ini_with_files("", &["tests/Test_login.py"]).is_test_file("tests/Test_login.py"));
+    let p = ini_with_files(
+        "python_files = Check_*.py\n",
+        &["pkg/check_a.py", "pkg/CHECK_b.py"],
+    );
+    assert!(p.is_test_file("pkg/check_a.py"));
+    assert!(p.is_test_file("pkg/CHECK_b.py"));
+}
+
+#[test]
+fn a_pattern_with_a_slash_may_match_without_case() {
+    let p = ini_with_files("python_files = Tests/check_a.py\n", &["tests/check_a.py"]);
+    assert!(p.is_test_file("tests/check_a.py"));
+}
+
+#[test]
+fn a_doctest_glob_may_match_without_case() {
+    let p = ini("addopts = --doctest-glob=*.RST\n");
+    assert!(p.is_test_file("docs/a.rst"));
+}
+
+#[test]
+fn a_testpaths_literal_that_matches_only_without_case_keeps_the_whole_directory() {
+    let p = ini_with_files("testpaths = Tests\n", &["tests/test_a.py", "src/test_s.py"]);
+    assert!(p.is_test_file("tests/test_a.py"));
+    assert!(p.is_test_file("src/test_s.py"));
+}
+
+#[test]
+fn a_testpaths_wildcard_that_matches_only_without_case_keeps_the_whole_directory() {
+    let p = ini_with_files("testpaths = Te*\n", &["tests/test_a.py", "src/test_s.py"]);
+    assert!(p.is_test_file("tests/test_a.py"));
+    assert!(p.is_test_file("src/test_s.py"));
+}
+
+#[test]
+fn a_testpaths_entry_that_matches_with_case_prevents_the_fallback() {
+    let p = ini_with_files(
+        "testpaths = Tests docs\n",
+        &["tests/test_a.py", "docs/test_d.py", "src/test_s.py"],
+    );
+    assert!(p.is_test_file("tests/test_a.py"));
+    assert!(p.is_test_file("docs/test_d.py"));
+    assert!(!p.is_test_file("src/test_s.py"));
+}
+
+#[test]
+fn norecursedirs_stays_case_sensitive() {
+    let p = ini_with_files("norecursedirs = Skip\n", &["skip/test_a.py"]);
+    assert!(p.is_test_file("skip/test_a.py"));
+}
+
+#[test]
+fn a_bracket_with_a_reversed_range_follows_cpython() {
+    assert!(ini("python_files = test[?-/!].py\n").is_test_file("pkg/testa.py"));
+}
+
+#[test]
+fn testpaths_may_point_outside_the_config_directory() {
+    let p = projects(&[
+        (
+            "proj/pytest.ini",
+            "[pytest]\ntestpaths = ../shared/tests\npython_files = check_*.py\n",
+        ),
+        ("shared/tests/check_x.py", ""),
+        ("shared/check_y.py", ""),
+    ]);
+    assert!(p.is_test_file("shared/tests/check_x.py"));
+    assert!(!p.is_test_file("shared/check_y.py"));
 }

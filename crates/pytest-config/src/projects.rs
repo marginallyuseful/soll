@@ -4,7 +4,7 @@ use crate::config::{
     CONFIG_NAMES,
 };
 use crate::fnmatch::{fnmatch, path_may_match, path_surely_matches};
-use crate::glob;
+use crate::glob::{self, Case};
 use crate::paths::{
     directories_of, display_dir, file_name, is_below, join, join_normalized, parent,
 };
@@ -21,6 +21,21 @@ const DEFAULT_DOCTEST_GLOB: &str = "test*.txt";
 pub struct PluginModule {
     pub module: String,
     pub declared_in: String,
+}
+
+struct OutsideSession {
+    config_path: String,
+    dir: String,
+    roots: Vec<String>,
+}
+
+impl OutsideSession {
+    fn reaches(&self, path: &str) -> bool {
+        let is_conftest = file_name(path) == "conftest.py";
+        self.roots.iter().any(|root| {
+            root == path || is_below(path, root) || (is_conftest && is_below(root, parent(path)))
+        })
+    }
 }
 
 #[derive(Default)]
@@ -96,7 +111,108 @@ pub struct PytestProjects {
     defaults: Settings,
     diagnostics: Vec<Diagnostic>,
     testpath_roots: HashMap<(String, Variant), Vec<String>>,
+    outside_sessions: Vec<OutsideSession>,
     session_files: HashMap<String, SessionFiles>,
+}
+
+struct RootResolver<'a> {
+    projects: &'a PytestProjects,
+    existing: &'a BTreeSet<String>,
+    config: &'a ConfigFile,
+    settings: &'a Settings,
+    unresolved: Vec<String>,
+}
+
+impl RootResolver<'_> {
+    fn path_roots(&self, entry: &str, globbed: bool, case: Case) -> BTreeSet<String> {
+        let entry = if globbed {
+            entry.to_string()
+        } else {
+            glob::escape(entry)
+        };
+        let Some(pattern) = join_normalized(&glob::escape(&self.config.dir), &entry) else {
+            return BTreeSet::new();
+        };
+        self.existing
+            .iter()
+            .filter(|path| glob::matches(&pattern, path, case))
+            .cloned()
+            .collect()
+    }
+
+    fn module_roots(&self, entry: &str) -> BTreeSet<String> {
+        if entry.contains('/') {
+            return BTreeSet::new();
+        }
+        let module_path = entry.replace('.', "/");
+        let pythonpath = self
+            .settings
+            .pythonpath
+            .iter()
+            .filter_map(|dir| join_normalized(&self.config.dir, dir));
+        std::iter::once(self.config.dir.clone())
+            .chain(pythonpath)
+            .filter_map(|dir| join_normalized(&dir, &module_path))
+            .flat_map(|base| {
+                [
+                    (join(&base, "__init__.py"), base.clone()),
+                    (format!("{base}.py"), format!("{base}.py")),
+                ]
+            })
+            .filter(|(marker, _)| self.projects.tracked.contains(marker))
+            .map(|(_, root)| root)
+            .collect()
+    }
+
+    fn roots_of(
+        &mut self,
+        entries: &[String],
+        globbed: bool,
+        report: bool,
+        case: Case,
+    ) -> BTreeSet<String> {
+        let pyargs = self.settings.addopts.pyargs;
+        let mut roots = BTreeSet::new();
+        for entry in entries {
+            let mut found = self.path_roots(entry, globbed && !pyargs, case);
+            if pyargs {
+                found.extend(self.module_roots(entry));
+                if found.is_empty() && report {
+                    self.unresolved.push(entry.clone());
+                }
+            }
+            roots.extend(found);
+        }
+        roots
+    }
+
+    fn resolve(&mut self) -> BTreeSet<String> {
+        let settings = self.settings;
+        let certain = self.roots_of(
+            &settings.addopts.initial_paths,
+            false,
+            true,
+            Case::ExactOrFolded,
+        );
+        let uncertain = self.roots_of(
+            &settings.addopts.uncertain_paths,
+            false,
+            false,
+            Case::ExactOrFolded,
+        );
+        let mut roots: BTreeSet<String> = certain.union(&uncertain).cloned().collect();
+        if certain.is_empty() {
+            let exact = self.roots_of(&settings.testpaths, true, true, Case::ExactOnly);
+            if exact.is_empty() {
+                roots.insert(self.config.dir.clone());
+            }
+            roots.extend(self.roots_of(&settings.testpaths, true, false, Case::ExactOrFolded));
+        }
+        if !self.unresolved.is_empty() {
+            roots.insert(self.config.dir.clone());
+        }
+        roots
+    }
 }
 
 fn read(vfs: &dyn Vfs, root: &Path, path: &str, diagnostics: &mut Vec<Diagnostic>) -> String {
@@ -218,9 +334,13 @@ impl PytestProjects {
             defaults: Settings::default(),
             diagnostics,
             testpath_roots: HashMap::new(),
+            outside_sessions: Vec::new(),
             session_files: HashMap::new(),
         };
-        projects.testpath_roots = projects.resolve_testpaths();
+        let mut unresolved = Vec::new();
+        projects.testpath_roots = projects.resolve_roots(&mut unresolved);
+        projects.diagnostics.extend(unresolved);
+        projects.outside_sessions = projects.find_outside_sessions();
         projects.session_files = projects.index_session_files();
         projects
     }
@@ -308,6 +428,25 @@ impl PytestProjects {
                 }
             }
         }
+        for session in self
+            .outside_sessions
+            .iter()
+            .filter(|session| session.reaches(path))
+        {
+            for major in [PytestMajor::Nine, PytestMajor::Eight] {
+                let Some(config) = self
+                    .governing(&session.dir, major)
+                    .filter(|config| config.path == session.config_path)
+                else {
+                    continue;
+                };
+                for scope in self.scopes(Some(config), &session.dir) {
+                    if !scopes.iter().any(|known| known.is_same(&scope)) {
+                        scopes.push(scope);
+                    }
+                }
+            }
+        }
         scopes
     }
 
@@ -320,7 +459,10 @@ impl PytestProjects {
         existing
     }
 
-    fn resolve_testpaths(&self) -> HashMap<(String, Variant), Vec<String>> {
+    fn resolve_roots(
+        &self,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> HashMap<(String, Variant), Vec<String>> {
         let configured: Vec<(&ConfigFile, Variant, &Settings)> = self
             .configs()
             .flat_map(|config| {
@@ -328,7 +470,11 @@ impl PytestProjects {
                     .into_iter()
                     .map(move |(variant, settings)| (config, variant, settings))
             })
-            .filter(|(_, _, settings)| !settings.testpaths.is_empty() && !settings.addopts.pyargs)
+            .filter(|(_, _, settings)| {
+                !settings.testpaths.is_empty()
+                    || !settings.addopts.initial_paths.is_empty()
+                    || !settings.addopts.uncertain_paths.is_empty()
+            })
             .collect();
         if configured.is_empty() {
             return HashMap::new();
@@ -336,25 +482,52 @@ impl PytestProjects {
         let existing = self.existing_paths();
         let mut resolved = HashMap::new();
         for (config, variant, settings) in configured {
-            let mut matched = BTreeSet::new();
-            for entry in &settings.testpaths {
-                if let Some(pattern) = join_normalized(&glob::escape(&config.dir), entry) {
-                    matched.extend(
-                        existing
-                            .iter()
-                            .filter(|path| glob::matches(&pattern, path))
-                            .cloned(),
-                    );
+            let mut resolver = RootResolver {
+                projects: self,
+                existing: &existing,
+                config,
+                settings,
+                unresolved: Vec::new(),
+            };
+            let roots = resolver.resolve();
+            for entry in resolver.unresolved {
+                let diagnostic = Diagnostic {
+                    file: config.path.clone(),
+                    reason: format!(
+                        "--pyargs: soll cannot find the module or path {entry}, so it collects the whole directory"
+                    ),
+                };
+                if !diagnostics.contains(&diagnostic) {
+                    diagnostics.push(diagnostic);
                 }
             }
-            if !matched.is_empty() {
-                resolved.insert(
-                    (config.path.clone(), variant),
-                    matched.into_iter().collect(),
-                );
+            if !roots.is_empty() {
+                resolved.insert((config.path.clone(), variant), roots.into_iter().collect());
             }
         }
         resolved
+    }
+
+    fn find_outside_sessions(&self) -> Vec<OutsideSession> {
+        self.configs()
+            .flat_map(|config| {
+                variants_of(config)
+                    .into_iter()
+                    .filter_map(move |(variant, _)| {
+                        let roots = self.testpath_roots.get(&(config.path.clone(), variant))?;
+                        let outside: Vec<String> = roots
+                            .iter()
+                            .filter(|root| **root != config.dir && !is_below(root, &config.dir))
+                            .cloned()
+                            .collect();
+                        (!outside.is_empty()).then(|| OutsideSession {
+                            config_path: config.path.clone(),
+                            dir: config.dir.clone(),
+                            roots: outside,
+                        })
+                    })
+            })
+            .collect()
     }
 
     fn is_walked_directory(&self, dir: &str, settings: &Settings) -> bool {
@@ -464,7 +637,10 @@ impl PytestProjects {
                 continue;
             }
             let basedir = self.basedir(path);
-            for dir in directories_of(path) {
+            let session_dirs = directories_of(path)
+                .into_iter()
+                .chain(scopes.iter().map(|scope| scope.dir.clone()));
+            for dir in session_dirs {
                 if scope_dirs.contains(dir.as_str()) {
                     let files = index.entry(dir).or_default();
                     files.basedirs.insert(basedir.clone());
@@ -545,13 +721,32 @@ impl PytestProjects {
         dir.to_string()
     }
 
-    /// Returns the tracked files named like a config file in the directory of `path` and each ancestor.
-    /// It includes files that do not govern now, and the option files that addopts names with `@`.
+    /// Returns the tracked files named like a config file in the directory of `path`, each ancestor,
+    /// and the config directory of each session that collects `path` from outside its own directory.
+    /// It includes files that do not govern now, the option files that addopts names with `@`,
+    /// and the config files of the checkers that addopts enables, such as `.flake8`.
     pub fn config_files(&self, path: &str) -> Vec<String> {
-        let dirs = directories_of(path);
+        let mut dirs = directories_of(path);
+        for scope in self.scopes_of(path) {
+            if !dirs.contains(&scope.dir) {
+                dirs.push(scope.dir);
+            }
+        }
+        let checker_names: BTreeSet<&str> = dirs
+            .iter()
+            .filter_map(|dir| self.configs.get(dir))
+            .flatten()
+            .flat_map(|config| config.settings.addopts.checker_config_files())
+            .collect();
         let mut files: Vec<String> = dirs
             .iter()
-            .flat_map(|dir| CONFIG_NAMES.iter().map(move |name| join(dir, name)))
+            .flat_map(|dir| {
+                CONFIG_NAMES
+                    .iter()
+                    .copied()
+                    .chain(checker_names.iter().copied())
+                    .map(move |name| join(dir, name))
+            })
             .filter(|config| self.tracked.contains(config))
             .collect();
         let option_files: BTreeSet<String> = dirs
