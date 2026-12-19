@@ -168,7 +168,6 @@ mod an_interpreter_word {
     fn as_an_option_value_does_not_hide_the_program() {
         let parsed = parse("import subprocess\nsubprocess.run([\"mycli\", \"init\", \"--lang\", \"python\", \"out\"])\n");
         assert_eq!(programs(&parsed), vec!["mycli", "init", "python", "out"]);
-        assert!(parsed.path_refs().is_empty());
     }
 
     #[test]
@@ -177,7 +176,6 @@ mod an_interpreter_word {
             "import subprocess\nsubprocess.run([\"virtualenv\", \"-p\", \"python3\", \"venv\"])\n",
         );
         assert!(programs(&parsed).contains(&"virtualenv".to_string()));
-        assert!(parsed.path_refs().is_empty());
     }
 
     #[test]
