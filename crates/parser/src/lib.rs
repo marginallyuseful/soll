@@ -20,5 +20,5 @@ pub use kotlin::KotlinParser;
 pub use php::PhpParser;
 pub use rust::RustParser;
 pub use traits::{LanguageParser, TypeScriptParser};
-pub use ts_parser::parse_typescript;
+pub use ts_parser::{parse_typescript, TS_INLINE_TYPE_ONLY};
 pub use types::*;
