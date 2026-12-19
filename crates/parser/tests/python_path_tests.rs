@@ -2,13 +2,25 @@
 
 mod python_support;
 
-use python_support::parse;
+use python_support::{parse, Parsed};
 use soll_parser::python::{
     PythonPathAnchor, PythonPathBase, PythonPathKind, PythonSiteClass, PythonSiteKind,
+    PYTHON_PROGRAMS,
 };
 
 use PythonPathAnchor::{Cwd, FileDir};
 use PythonPathKind::{FileRead, Runpy, SpecFromFileLocation, Subprocess, SysPathInsert};
+
+fn programs(parsed: &Parsed) -> Vec<(String, String)> {
+    parsed
+        .file
+        .annotations
+        .get(&PYTHON_PROGRAMS)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|word| (word.value, parsed.text(word.start, word.end).to_string()))
+        .collect()
+}
 
 fn reference(
     kind: PythonPathKind,
@@ -1396,7 +1408,7 @@ mod python_shell_scripts_and_programs {
         let call = "subprocess.run([\"mytool\", \"--help\", \"sub\"])";
         let parsed = parse(&format!("import subprocess\n{call}\n"));
         assert_eq!(
-            parsed.programs(),
+            programs(&parsed),
             vec![
                 ("mytool".to_string(), call.to_string()),
                 ("sub".to_string(), call.to_string()),
@@ -1409,8 +1421,7 @@ mod python_shell_scripts_and_programs {
     #[test]
     fn wrapper_command_gives_the_wrapped_program() {
         let parsed = parse("import subprocess\nsubprocess.run([\"uv\", \"run\", \"mytool\"])\n");
-        let words: Vec<_> = parsed
-            .programs()
+        let words: Vec<_> = programs(&parsed)
             .into_iter()
             .map(|(word, _)| word)
             .collect();
@@ -1420,8 +1431,7 @@ mod python_shell_scripts_and_programs {
     #[test]
     fn shell_string_gives_the_programs_of_each_command() {
         let parsed = parse("import os\nos.system(\"mytool --x; other-tool y\")\n");
-        let words: Vec<_> = parsed
-            .programs()
+        let words: Vec<_> = programs(&parsed)
             .into_iter()
             .map(|(word, _)| word)
             .collect();
@@ -1432,8 +1442,7 @@ mod python_shell_scripts_and_programs {
     fn shell_dash_c_string_gives_the_programs_inside() {
         let parsed =
             parse("import subprocess\nsubprocess.run([\"bash\", \"-c\", \"mytool run\"])\n");
-        let words: Vec<_> = parsed
-            .programs()
+        let words: Vec<_> = programs(&parsed)
             .into_iter()
             .map(|(word, _)| word)
             .collect();
@@ -1448,7 +1457,7 @@ mod python_shell_scripts_and_programs {
             "import subprocess\ndef f(tool):\n    subprocess.run([tool, \"x\"])\n",
         ];
         for source in sources {
-            assert!(parse(source).programs().is_empty(), "{source}");
+            assert!(programs(&parse(source)).is_empty(), "{source}");
         }
     }
 
@@ -1486,7 +1495,7 @@ mod python_shell_scripts_and_programs {
     fn programs_that_only_start_like_python_are_not_interpreters() {
         let parsed = parse("import subprocess\nsubprocess.run([\"pytest\", \"tool.py\"])\n");
         assert!(parsed.path_refs().is_empty());
-        assert_eq!(parsed.programs().len(), 2);
+        assert_eq!(programs(&parsed).len(), 2);
     }
 }
 

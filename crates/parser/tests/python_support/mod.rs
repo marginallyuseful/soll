@@ -3,8 +3,8 @@
 use soll_core::{DiagnosticBag, FileId, Interner, RootRelativePath};
 use soll_parser::python::{
     PythonModuleMark, PythonPathAnchor, PythonPathKind, PythonSiteClass, PythonSiteKind,
-    PYTHON_HOOKS, PYTHON_MAIN_MODULES, PYTHON_PATH_REFS, PYTHON_PROGRAMS, PYTHON_SCRIPT,
-    PYTHON_SESSION_PLUGINS, PYTHON_SITES, PYTHON_STRING_TARGETS,
+    PYTHON_HOOKS, PYTHON_MAIN_MODULES, PYTHON_PATH_REFS, PYTHON_SCRIPT, PYTHON_SESSION_PLUGINS,
+    PYTHON_SITES, PYTHON_STRING_TARGETS,
 };
 use soll_parser::traits::LanguageParser;
 use soll_parser::{ParsedFile, PythonParser};
@@ -149,19 +149,6 @@ impl Parsed {
             .map(|mark| {
                 let text = self.text(mark.start, mark.end).to_string();
                 (mark.module, text)
-            })
-            .collect()
-    }
-
-    pub fn programs(&self) -> Vec<(String, String)> {
-        self.file
-            .annotations
-            .get(&PYTHON_PROGRAMS)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|word| {
-                let text = self.text(word.start, word.end).to_string();
-                (word.value, text)
             })
             .collect()
     }
