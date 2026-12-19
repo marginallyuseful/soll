@@ -11,7 +11,6 @@ use std::slice;
 use icu_normalizer::ComposingNormalizerBorrowed;
 
 use crate::python_index::{module_name, split_parent, ModuleCandidates, PythonModuleIndex};
-use crate::python_stdlib::is_standard_library_module;
 
 const PACKAGE_INIT: &str = "__init__";
 const MAIN_MODULE: &str = "__main__";
@@ -271,9 +270,6 @@ impl<'a> PythonResolver<'a> {
         let Some(top_level) = absolute_top_level(module) else {
             return resolution;
         };
-        if is_standard_library_module(top_level) {
-            return resolution;
-        }
         let mut candidates: Vec<PythonResolution> = self
             .ancestor_directories_with(importer, top_level)
             .iter()
