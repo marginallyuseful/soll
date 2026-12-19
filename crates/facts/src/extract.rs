@@ -605,8 +605,10 @@ fn source_type(is_tsx: bool, is_dts: bool) -> SourceType {
 /// and returns what an [`ErrorCode::IncompleteParse`] diagnostic reports.
 ///
 /// The full parser reads `content` and lists the source of each top-level
-/// static import and re-export. A source that `parsed` does not have is
-/// added as an import record, so the graph gets the edge. Text that only
+/// static import and re-export. A statement that `parsed` does not have at
+/// the same start offset with the same source is added as an import record,
+/// so the graph gets the edge. A second statement for a source that the
+/// scanner read one time is a different statement. Text that only
 /// looks like an import (in a template literal or a comment) is not in the
 /// syntax tree and causes no change. When the full parser cannot read the
 /// file, nothing can be recovered and the report says so.
@@ -622,17 +624,17 @@ fn recover_unscanned_imports(
         return Some(IncompleteParse::Unreadable);
     }
 
-    let mut scanned: HashSet<ModuleSpecifier> = parsed
+    let mut scanned: HashSet<(u32, ModuleSpecifier)> = parsed
         .imports
         .iter()
-        .map(|import| import.specifier)
+        .map(|import| (import.span.start, import.specifier))
         .collect();
     for export in &parsed.exports {
         match export.kind {
             ExportKind::ReExportNamed { source }
             | ExportKind::ReExportWildcard { source }
             | ExportKind::ReExportNamespace { source, .. } => {
-                scanned.insert(source);
+                scanned.insert((export.span.start, source));
             }
             ExportKind::Named | ExportKind::Default => {}
         }
@@ -651,7 +653,7 @@ fn recover_unscanned_imports(
             _ => continue,
         };
         let specifier = ModuleSpecifier::new(interner.intern(source.value.as_str()));
-        if scanned.insert(specifier) {
+        if scanned.insert((statement_span.start, specifier)) {
             let span = Span {
                 start: statement_span.start,
                 end: statement_span.end,

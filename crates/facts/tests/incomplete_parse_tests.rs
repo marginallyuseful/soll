@@ -10,6 +10,15 @@ use soll_store::traits::BlobCache;
 use soll_store::types::{CachedFileFact, ResolvedManifest};
 
 fn extract(path: &str, source: &str) -> (Vec<String>, Vec<String>) {
+    let (imports, reports) = extract_with_locations(path, source);
+    let reports = reports
+        .into_iter()
+        .map(|report| report.split_once(' ').expect("a location").1.to_string())
+        .collect();
+    (imports, reports)
+}
+
+fn extract_with_locations(path: &str, source: &str) -> (Vec<String>, Vec<String>) {
     let mut fs = MemoryFs::new();
     let absolute = format!("/project/{path}");
     fs.add_file(&absolute, source);
@@ -37,14 +46,70 @@ fn extract(path: &str, source: &str) -> (Vec<String>, Vec<String>) {
         .iter()
         .filter(|diagnostic| diagnostic.code == ErrorCode::IncompleteParse)
         .map(|diagnostic| {
+            let location = diagnostic.location.map_or("-".to_string(), |location| {
+                format!("{}:{}", location.line, location.column)
+            });
             format!(
-                "{} {}",
+                "{location} {} {}",
                 diagnostic.file.as_deref().unwrap_or("-"),
                 diagnostic.message
             )
         })
         .collect();
     (imports, reports)
+}
+
+#[test]
+fn incomplete_parse_lost_import_of_a_scanned_specifier_is_recovered_and_reported() {
+    let (imports, reports) = extract(
+        "src/twice.ts",
+        "import { a } from './x';\nif (a) /`/.test(a);\nimport { b } from './x';\n",
+    );
+
+    assert_eq!(imports, ["./x", "./x"]);
+    assert_eq!(
+        reports,
+        [
+            "src/twice.ts the import scanner did not read 1 module statement ('./x'); \
+          the full parser recovered it"
+        ]
+    );
+}
+
+#[test]
+fn incomplete_parse_lost_reexport_of_a_scanned_specifier_is_recovered_and_reported() {
+    let (imports, reports) = extract(
+        "src/twice.ts",
+        "import { a } from './x';\nexport { c } from './y';\nif (a) /`/.test(a);\n\
+         export { b } from './x';\nexport * from './y';\n",
+    );
+
+    assert_eq!(imports, ["./x", "./x", "./y"]);
+    assert_eq!(
+        reports,
+        [
+            "src/twice.ts the import scanner did not read 2 module statements ('./x', './y'); \
+          the full parser recovered them"
+        ]
+    );
+}
+
+#[test]
+fn incomplete_parse_report_in_a_source_with_a_hashbang_names_only_the_lost_statement() {
+    let (imports, reports) = extract_with_locations(
+        "src/cli.ts",
+        "#!/usr/bin/env node\nimport { a } from './a';\nexport * from './c';\nif (a) /`/.test(a);\n\
+         import { b } from './b';\n",
+    );
+
+    assert_eq!(imports, ["./a", "./b"]);
+    assert_eq!(
+        reports,
+        [
+            "5:1 src/cli.ts the import scanner did not read 1 module statement ('./b'); \
+          the full parser recovered it"
+        ]
+    );
 }
 
 #[test]
