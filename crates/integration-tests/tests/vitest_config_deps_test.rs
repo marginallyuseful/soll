@@ -873,3 +873,83 @@ export default {
         "a project setupFiles change should affect the tests of that project"
     );
 }
+
+#[test]
+fn project_extending_the_root_inherits_the_root_include() {
+    let affected = sources_affected_by_config_change(
+        r#"
+import { defineConfig } from 'vitest/config';
+export default defineConfig({
+  test: {
+    include: ['src/**/*.check.ts'],
+    projects: [{ extends: true, test: { name: 'node' } }],
+  },
+});
+"#,
+        &["src/a.check.ts", "src/a.test.ts"],
+    );
+
+    assert_eq!(affected, vec!["src/a.check.ts"]);
+}
+
+#[test]
+fn project_without_extends_uses_the_default_include() {
+    let affected = sources_affected_by_config_change(
+        r#"
+import { defineConfig } from 'vitest/config';
+export default defineConfig({
+  test: {
+    include: ['src/**/*.check.ts'],
+    projects: [{ test: { name: 'node' } }],
+  },
+});
+"#,
+        &["src/a.check.ts", "src/a.test.ts"],
+    );
+
+    assert_eq!(affected, vec!["src/a.test.ts"]);
+}
+
+#[test]
+fn project_root_moves_the_project_include_under_that_directory() {
+    let affected = sources_affected_by_config_change(
+        r#"
+import { defineConfig } from 'vitest/config';
+export default defineConfig({
+  test: {
+    projects: [
+      { test: { root: './packages/ui', include: ['src/**/*.test.ts'] } },
+    ],
+  },
+});
+"#,
+        &[
+            "packages/ui/src/x.test.ts",
+            "packages/ui/lib/y.test.ts",
+            "packages/api/src/z.test.ts",
+        ],
+    );
+
+    assert_eq!(affected, vec!["packages/ui/src/x.test.ts"]);
+}
+
+#[test]
+fn project_with_computed_root_keeps_the_root_include() {
+    let affected = sources_affected_by_config_change(
+        r#"
+import { resolve } from 'node:path';
+import { defineConfig } from 'vitest/config';
+export default defineConfig({
+  test: {
+    include: ['packages/**/*.test.ts'],
+    projects: [
+      { test: { root: resolve(__dirname, 'packages/ui'), include: ['src/**/*.test.ts'] } },
+    ],
+  },
+});
+"#,
+        &["packages/ui/src/x.test.ts", "tools/y.test.ts"],
+    );
+
+    assert_eq!(affected, vec!["packages/ui/src/x.test.ts"]);
+}

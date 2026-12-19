@@ -288,18 +288,127 @@ fn resolve_identifier<'a, 'b>(
 
 // ── config extraction ────────────────────────────────────────────────────────
 
+struct ExtractedProject {
+    config: VitestConfig,
+    own_include: bool,
+    own_exclude: bool,
+    inherits_parent: bool,
+    base_dir: BaseDir,
+}
+
+enum BaseDir {
+    Unset,
+    Static(String),
+    Unreadable,
+}
+
+impl ExtractedProject {
+    fn unreadable() -> Self {
+        Self {
+            config: empty_config(),
+            own_include: false,
+            own_exclude: false,
+            inherits_parent: false,
+            base_dir: BaseDir::Unreadable,
+        }
+    }
+
+    fn into_config(self, parent_include: &[String], parent_exclude: &[String]) -> VitestConfig {
+        let mut config = self.config;
+        if self.inherits_parent {
+            if !self.own_include {
+                config.include = parent_include.to_vec();
+            }
+            if !self.own_exclude {
+                config.exclude = parent_exclude.to_vec();
+            }
+        }
+        match self.base_dir {
+            BaseDir::Unset => {}
+            BaseDir::Static(base) => {
+                if !base.is_empty() && config.include != DEFAULT_INCLUDE {
+                    match put_under_directory(&base, &config.include) {
+                        Some(moved) => config.include = moved,
+                        None => append_missing(&mut config.include, parent_include),
+                    }
+                }
+            }
+            BaseDir::Unreadable => append_missing(&mut config.include, parent_include),
+        }
+        config
+    }
+}
+
+fn append_missing(patterns: &mut Vec<String>, extra: &[String]) {
+    for pattern in extra {
+        if !patterns.contains(pattern) {
+            patterns.push(pattern.clone());
+        }
+    }
+}
+
+fn put_under_directory(base: &str, patterns: &[String]) -> Option<Vec<String>> {
+    patterns
+        .iter()
+        .map(|pattern| {
+            let relative = pattern.trim_start_matches("./");
+            if relative.starts_with('/') || relative.starts_with("../") {
+                None
+            } else {
+                Some(format!("{base}/{relative}"))
+            }
+        })
+        .collect()
+}
+
+fn normalize_base_dir(value: &str) -> Option<String> {
+    let trimmed = value.trim_start_matches("./").trim_end_matches('/');
+    let trimmed = if trimmed == "." { "" } else { trimmed };
+    let unreadable = trimmed.starts_with('/')
+        || trimmed.split('/').any(|segment| segment == "..")
+        || trimmed.contains(['*', '?', '[', ']', '{', '}', '(', ')', '!']);
+    (!unreadable).then(|| trimmed.to_owned())
+}
+
+fn base_dir_from(values: &[Option<String>]) -> BaseDir {
+    match values {
+        [] => BaseDir::Unset,
+        [Some(value)] => normalize_base_dir(value).map_or(BaseDir::Unreadable, BaseDir::Static),
+        _ => BaseDir::Unreadable,
+    }
+}
+
+fn test_base_dir_values(test_obj: &oxc_ast::ast::ObjectExpression<'_>) -> Vec<Option<String>> {
+    test_obj
+        .properties
+        .iter()
+        .filter_map(|prop| match prop {
+            ObjectPropertyKind::ObjectProperty(p)
+                if matches!(p.key.static_name().as_deref(), Some("root" | "dir")) =>
+            {
+                Some(try_extract_static_string(&p.value))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn extract_from_object(obj: &oxc_ast::ast::ObjectExpression<'_>) -> VitestConfig {
+    extract_project(obj).config
+}
+
 /// Extract Vitest config from the top-level config object.
 ///
 /// Iterates over the object's properties looking for the `test` and `resolve`
 /// sub-objects. Test-related options are extracted from the `test` property,
 /// while `resolve.alias` is extracted from the `resolve` property. Spread
 /// elements at the top level are recorded as skipped entries.
-fn extract_from_object(obj: &oxc_ast::ast::ObjectExpression<'_>) -> VitestConfig {
+fn extract_project(obj: &oxc_ast::ast::ObjectExpression<'_>) -> ExtractedProject {
     let mut file_refs: Vec<ConfigFileRef> = Vec::new();
     let mut skipped: Vec<SkippedConfigKey> = Vec::new();
     let mut include: Option<Vec<String>> = None;
     let mut exclude: Option<Vec<String>> = None;
-    let mut projects: Vec<VitestConfig> = Vec::new();
+    let mut projects: Vec<ExtractedProject> = Vec::new();
     let mut include_source: Vec<String> = Vec::new();
     let mut benchmark_include: Vec<String> = Vec::new();
     let mut benchmark_exclude: Vec<String> = Vec::new();
@@ -307,6 +416,8 @@ fn extract_from_object(obj: &oxc_ast::ast::ObjectExpression<'_>) -> VitestConfig
     let mut typecheck_exclude: Vec<String> = Vec::new();
     let mut resolve_aliases: Vec<AliasEntry> = Vec::new();
     let mut test_aliases: Vec<AliasEntry> = Vec::new();
+    let mut inherits_parent = false;
+    let mut base_dir_values: Vec<Option<String>> = Vec::new();
 
     for prop in &obj.properties {
         match prop {
@@ -323,8 +434,14 @@ fn extract_from_object(obj: &oxc_ast::ast::ObjectExpression<'_>) -> VitestConfig
                 };
 
                 match key_name.as_ref() {
+                    "extends" => {
+                        inherits_parent =
+                            !matches!(&p.value, Expression::BooleanLiteral(lit) if !lit.value);
+                    }
+                    "root" => base_dir_values.push(try_extract_static_string(&p.value)),
                     "test" => {
                         if let Some(test_obj) = unwrap_to_object(&p.value) {
+                            base_dir_values.extend(test_base_dir_values(test_obj));
                             extract_test_options(
                                 test_obj,
                                 &mut file_refs,
@@ -352,19 +469,34 @@ fn extract_from_object(obj: &oxc_ast::ast::ObjectExpression<'_>) -> VitestConfig
         }
     }
 
-    VitestConfig {
-        file_refs,
-        include: include.unwrap_or_else(default_include),
-        exclude: exclude.unwrap_or_else(default_exclude),
-        include_source,
-        benchmark_include,
-        benchmark_exclude,
-        typecheck_include,
-        typecheck_exclude,
-        resolve_aliases,
-        test_aliases,
-        projects,
-        skipped,
+    let own_include = include.is_some();
+    let own_exclude = exclude.is_some();
+    let include = include.unwrap_or_else(default_include);
+    let exclude = exclude.unwrap_or_else(default_exclude);
+    let projects = projects
+        .into_iter()
+        .map(|project| project.into_config(&include, &exclude))
+        .collect();
+
+    ExtractedProject {
+        config: VitestConfig {
+            file_refs,
+            include,
+            exclude,
+            include_source,
+            benchmark_include,
+            benchmark_exclude,
+            typecheck_include,
+            typecheck_exclude,
+            resolve_aliases,
+            test_aliases,
+            projects,
+            skipped,
+        },
+        own_include,
+        own_exclude,
+        inherits_parent,
+        base_dir: base_dir_from(&base_dir_values),
     }
 }
 
@@ -380,7 +512,7 @@ fn extract_test_options(
     skipped: &mut Vec<SkippedConfigKey>,
     include: &mut Option<Vec<String>>,
     exclude: &mut Option<Vec<String>>,
-    projects: &mut Vec<VitestConfig>,
+    projects: &mut Vec<ExtractedProject>,
     include_source: &mut Vec<String>,
     benchmark_include: &mut Vec<String>,
     benchmark_exclude: &mut Vec<String>,
@@ -509,7 +641,7 @@ fn extract_test_options(
 
 fn extract_projects(
     expr: &Expression<'_>,
-    projects: &mut Vec<VitestConfig>,
+    projects: &mut Vec<ExtractedProject>,
     skipped: &mut Vec<SkippedConfigKey>,
 ) {
     let Some(arr) = unwrap_to_array(expr) else {
@@ -528,7 +660,7 @@ fn extract_projects(
                 };
                 let entry = unwrap_define_call(entry, "defineProject").unwrap_or(entry);
                 if let Some(obj) = unwrap_to_object(entry) {
-                    projects.push(extract_from_object(obj));
+                    projects.push(extract_project(obj));
                 } else if try_extract_static_string(entry).is_some() {
                     skip_project(SkipReason::ProjectPath, projects, skipped);
                 } else {
@@ -541,14 +673,14 @@ fn extract_projects(
 
 fn skip_project(
     reason: SkipReason,
-    projects: &mut Vec<VitestConfig>,
+    projects: &mut Vec<ExtractedProject>,
     skipped: &mut Vec<SkippedConfigKey>,
 ) {
     skipped.push(SkippedConfigKey {
         option: "projects".to_string(),
         reason,
     });
-    projects.push(empty_config());
+    projects.push(ExtractedProject::unreadable());
 }
 
 /// Extract `resolve.alias` from the `resolve` sub-object.
