@@ -764,11 +764,12 @@ describe("loadMutations", () => {
     expect(list[0].gap).toBe("test-order");
   });
 
-  test("accepts the setup-py-pytest11 gap marker", () => {
-    const list = load([
-      { id: "e", file: "a.py", kind: "break-return", find: "x", replace: "y", pattern: 3, gap: "setup-py-pytest11" },
-    ]);
-    expect(list[0].gap).toBe("setup-py-pytest11");
+  test("rejects setup-py-pytest11 as a gap marker, because the design gives soll a runAll for it", () => {
+    expect(() =>
+      load([
+        { id: "e", file: "a.py", kind: "break-return", find: "x", replace: "y", pattern: 3, gap: "setup-py-pytest11" },
+      ]),
+    ).toThrow(/unknown gap marker setup-py-pytest11/);
   });
 
   test("rejects an expect value other than no-failure", () => {

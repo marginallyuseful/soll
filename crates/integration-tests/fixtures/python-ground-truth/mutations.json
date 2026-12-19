@@ -1837,8 +1837,7 @@
     "kind": "raise-at-import",
     "find": "\"\"\"setuppy_plug/setuppy_plug_mod/plugin.py module.\"\"\"",
     "replace": "\"\"\"setuppy_plug/setuppy_plug_mod/plugin.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
-    "pattern": 72,
-    "gap": "setup-py-pytest11"
+    "pattern": 72
   },
   {
     "id": "break-setuppy-plug-fixture",
@@ -1846,8 +1845,7 @@
     "kind": "break-return",
     "find": "return \"setuppy\"",
     "replace": "return \"broken\"",
-    "pattern": 72,
-    "gap": "setup-py-pytest11"
+    "pattern": 72
   },
   {
     "id": "raise-buildsrc-bsrc-pkg-init",

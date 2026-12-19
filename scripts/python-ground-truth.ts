@@ -60,7 +60,6 @@ const GAP_MARKERS = [
   "exec-import",
   "sys-modules-alias",
   "test-order",
-  "setup-py-pytest11",
 ];
 const EXPECT_VALUES = ["no-failure"];
 const TEST_ROOTS = ["tests", "docs"];

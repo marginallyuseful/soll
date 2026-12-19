@@ -536,8 +536,7 @@
       "outcome": "failed",
       "failing_test_files": [
         "tests/test_setuppy_plug.py"
-      ],
-      "gap": "setup-py-pytest11"
+      ]
     },
     "break-sidefx-side-mod": {
       "outcome": "failed",
@@ -1210,8 +1209,7 @@
         "tests/test_subprocess_computed.py",
         "tests/test_type_checking.py",
         "tests/test_warns.py"
-      ],
-      "gap": "setup-py-pytest11"
+      ]
     },
     "raise-sidefx-side-mod": {
       "outcome": "failed",

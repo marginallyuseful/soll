@@ -95,7 +95,7 @@ Each pattern has a number. A mutation names its pattern in the `pattern` field.
 | 69 | A `.pyi` stub next to a `.py` file. Python does not load the stub, so a syntax error in `core.pyi` is a control. A raise in `core.py` fails its importer | `stubbed/` | `expect: no-failure` on `syntax-src-stubbed-core-pyi` |
 | 70 | `@opts.txt` in `addopts`. pytest reads the argument file, so an unknown flag in it is a startup failure. pytest does not load a `-p` plugin of the argument file: the early plugin scan sees only `@opts.txt`. So a raise in `tests_support/early2.py` is a control | `opts.txt`, `tests_support/early2.py` | `expect: no-failure` on `raise-tests-support-early2` |
 | 71 | A `python_files` mutation that adds the glob `check_*.py`. pytest then collects `tests/check_pending.py`, which fails. No marker, as for pattern 39 | `pyproject.toml`, `tests/check_pending.py` | |
-| 72 | `pytest11` entry point in `setup.py`. The driver installs `setuppy_plug/` as editable. A raise in the plugin is a startup failure. A changed fixture value fails its user. soll does not parse `setup.py` (design brief line 163). It gives a diagnostic and no edge, and its `runAll` is only planned | `setuppy_plug/` | `setup-py-pytest11` |
+| 72 | `pytest11` entry point in `setup.py`. The driver installs `setuppy_plug/` as editable. A raise in the plugin is a startup failure. A changed fixture value fails its user. soll does not parse `setup.py`, but the design gives it `runAll` for each unread entry point (design brief line 163 and the pytest section of the plugin README). So the mutations have no marker | `setuppy_plug/` | |
 | 73 | src layout that only the build config names: `[tool.setuptools.packages.find] where = ["src"]` in an editable subproject that is not on `pythonpath`. A raise in the package fails its importer | `buildsrc/`, `tests/test_build_src.py` | |
 | 74 | Ancestor pass: `tests/anc_tests/anc_inner/` is a package, so pytest puts `tests/anc_tests/` on `sys.path`. The test imports the top-level module `anc_top` from that ancestor directory, which is not a root. With `--doctest-modules`, pytest also imports `anc_top.py` as a module, so a raise there fails that file too | `tests/anc_tests/` | |
 | 75 | Module over 2 MiB: the test imports `oversized.big`. The repository keeps only the small head of `big.py`. The driver appends a string constant in each copy, so the module is larger than 2 MiB when pytest runs. A raise in it fails its importer, so soll must select the test despite `OversizedFile` | `oversized/`, `tests/test_oversized.py` | |
@@ -113,7 +113,6 @@ The class 4 patterns 53 to 59, 63 and 64 have no marker. soll taints these test 
 | `exec-import` | The import is in a string that `exec` runs |
 | `sys-modules-alias` | A module is installed in `sys.modules` under another name |
 | `test-order` | The result depends on the order of the test files. See the section on order dependence |
-| `setup-py-pytest11` | A `pytest11` entry point is declared in `setup.py`. soll does not parse `setup.py`, so it has no edge to the plugin (design brief line 163) |
 
 The driver rejects a `gap` value that is not in this table. The `expect` field has one value. `"expect": "no-failure"` marks a control: no test file may fail.
 
