@@ -117,7 +117,7 @@ pub struct PytestProjects {
 
 struct RootResolver<'a> {
     projects: &'a PytestProjects,
-    existing: &'a BTreeSet<String>,
+    existing: &'a BTreeSet<&'a str>,
     config: &'a ConfigFile,
     settings: &'a Settings,
     unresolved: Vec<String>,
@@ -136,7 +136,7 @@ impl RootResolver<'_> {
         self.existing
             .iter()
             .filter(|path| glob::matches(&pattern, path, case))
-            .cloned()
+            .map(|path| path.to_string())
             .collect()
     }
 
@@ -450,11 +450,14 @@ impl PytestProjects {
         scopes
     }
 
-    fn existing_paths(&self) -> BTreeSet<String> {
-        let mut existing = BTreeSet::from([String::new()]);
+    fn existing_paths(&self) -> BTreeSet<&str> {
+        let mut existing = BTreeSet::from([""]);
         for path in &self.tracked {
-            existing.extend(directories_of(path));
-            existing.insert(path.clone());
+            existing.insert(path.as_str());
+            let mut dir = parent(path);
+            while existing.insert(dir) {
+                dir = parent(dir);
+            }
         }
         existing
     }
