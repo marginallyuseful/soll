@@ -114,6 +114,48 @@ fn non_literal_specifier_vitest_mock_of_an_import_call_gives_one_diagnostic() {
 }
 
 #[test]
+fn non_literal_specifier_vitest_mock_of_an_import_call_gives_one_diagnostic_in_each_form() {
+    let long_name = "name".repeat(40);
+    for argument in [
+        "import( name )".to_string(),
+        "(import(name))".to_string(),
+        "import(name) as any".to_string(),
+        "import(name, { with: { type: \"json\" } })".to_string(),
+        "import(\n  name\n)".to_string(),
+        format!("import({long_name})"),
+    ] {
+        let extraction = extract(&format!("vi.mock({argument}, () => ({{}}));\n"));
+
+        assert_eq!(
+            extraction.unresolved.len(),
+            1,
+            "{argument}: {:?}",
+            extraction.unresolved
+        );
+        assert!(
+            extraction.unresolved[0].starts_with("src/app.test.ts:1:1 cannot resolve 'vi.mock("),
+            "{argument}: {:?}",
+            extraction.unresolved
+        );
+    }
+}
+
+#[test]
+fn non_literal_specifier_import_call_in_a_later_mock_argument_keeps_its_diagnostic() {
+    let extraction = extract("vi.mock(path, () => import(other));\n");
+
+    assert_eq!(
+        extraction.unresolved,
+        [
+            "src/app.test.ts:1:1 cannot resolve 'vi.mock(path)' from 'src/app.test.ts': \
+             the specifier is not a string literal",
+            "src/app.test.ts:1:21 cannot resolve 'import(other)' from 'src/app.test.ts': \
+             the specifier is not a string literal",
+        ]
+    );
+}
+
+#[test]
 fn non_literal_specifier_literal_calls_give_no_diagnostic() {
     let extraction = extract(
         "vi.mock(\"./a\", () => ({}));\nconst b = await import(\"./b\");\nconst c = await import(`./c`);\n",

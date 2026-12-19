@@ -22,6 +22,7 @@ pub struct NonLiteralSpecifier {
     pub line: u32,
     pub column: u32,
     pub call: String,
+    pub import_argument: Option<(u32, u32)>,
 }
 
 impl NonLiteralSpecifier {
@@ -41,13 +42,17 @@ impl NonLiteralSpecifier {
             line: location.line,
             column: location.column,
             call,
+            import_argument: None,
         }
     }
 
+    pub fn with_import_argument(mut self, import: Option<oxc_span::Span>) -> Self {
+        self.import_argument = import.map(|import| (import.start, import.end));
+        self
+    }
+
     fn has_as_path(&self, import: &Self) -> bool {
-        self.start <= import.start
-            && import.end <= self.end
-            && self.call.ends_with(&format!("({})", import.call))
+        self.import_argument == Some((import.start, import.end))
     }
 
     fn to_diagnostic(&self, file: &str) -> Diagnostic {

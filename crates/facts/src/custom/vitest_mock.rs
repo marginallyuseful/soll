@@ -140,6 +140,13 @@ fn literal_path<'a>(argument: &'a Argument<'_>) -> Option<&'a str> {
     }
 }
 
+fn import_call_span(argument: &Argument<'_>) -> Option<oxc_span::Span> {
+    match argument.as_expression()?.get_inner_expression() {
+        Expression::ImportExpression(import) => Some(import.span),
+        _ => None,
+    }
+}
+
 impl<'a> Visit<'a> for VitestCallVisitor<'_, '_> {
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
         if let (Some(name), Some(argument)) = (vitest_module_call(call), call.arguments.first()) {
@@ -151,12 +158,15 @@ impl<'a> Visit<'a> for VitestCallVisitor<'_, '_> {
                 Some(path) => self
                     .literal
                     .push((ModuleSpecifier::new(self.interner.intern(path)), span)),
-                None => self.non_literal.push(NonLiteralSpecifier::at(
-                    self.source,
-                    span,
-                    &format!("vi.{name}"),
-                    argument.span(),
-                )),
+                None => self.non_literal.push(
+                    NonLiteralSpecifier::at(
+                        self.source,
+                        span,
+                        &format!("vi.{name}"),
+                        argument.span(),
+                    )
+                    .with_import_argument(import_call_span(argument)),
+                ),
             }
         }
         walk::walk_call_expression(self, call);
