@@ -164,6 +164,26 @@ fn assert_a_moved_file_resolves_to_its_new_path_after_a_warm_run(
     assert_eq!(affected.files(), sorted([MAIN_TEST_TS, MAIN_TS, after]));
 }
 
+fn assert_an_added_file_with_a_higher_priority_replaces_the_target_after_a_warm_run(
+    specifier: &str,
+    cached: &str,
+    added: &str,
+) {
+    let repository = repository_importing(specifier, &[(cached, "export const value = 1;\n")]);
+
+    let warm = soll(repository.path(), &["inspect", MAIN_TS]);
+    assert_eq!(warm.edge(specifier), (cached, "Resolved"));
+
+    write(repository.path(), added, "export const value = 2;\n");
+    commit(repository.path(), "add a file with a higher priority");
+    let inspected = soll(repository.path(), &["inspect", MAIN_TS]);
+    let affected = soll(repository.path(), &["affected", "--changed", added]);
+
+    assert_eq!(inspected.edge(specifier), (added, "Resolved"));
+    assert_eq!(inspected.errors(), Vec::<&str>::new());
+    assert_eq!(affected.files(), sorted([MAIN_TEST_TS, MAIN_TS, added]));
+}
+
 #[test]
 fn workspace_warm_cache_cli_an_added_subpath_file_resolves_after_a_warm_run() {
     assert_an_added_file_resolves_after_a_warm_run(
@@ -221,5 +241,32 @@ fn workspace_warm_cache_cli_a_moved_relative_target_in_another_directory_resolve
         "../lib/util",
         "apps/web/lib/util.ts",
         "apps/web/lib/util/index.ts",
+    );
+}
+
+#[test]
+fn workspace_warm_cache_cli_an_added_file_replaces_an_index_target_in_another_directory() {
+    assert_an_added_file_with_a_higher_priority_replaces_the_target_after_a_warm_run(
+        "../lib/util",
+        "apps/web/lib/util/index.ts",
+        "apps/web/lib/util.ts",
+    );
+}
+
+#[test]
+fn workspace_warm_cache_cli_an_added_file_replaces_an_index_target_in_a_subdirectory() {
+    assert_an_added_file_with_a_higher_priority_replaces_the_target_after_a_warm_run(
+        "./sub/x",
+        "apps/web/src/sub/x/index.ts",
+        "apps/web/src/sub/x.ts",
+    );
+}
+
+#[test]
+fn workspace_warm_cache_cli_an_added_index_file_replaces_an_index_target_of_lower_priority() {
+    assert_an_added_file_with_a_higher_priority_replaces_the_target_after_a_warm_run(
+        "./sub/x",
+        "apps/web/src/sub/x/index.tsx",
+        "apps/web/src/sub/x/index.ts",
     );
 }

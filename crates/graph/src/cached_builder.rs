@@ -42,11 +42,13 @@ use crate::file_set_hash::order_independent_hash;
 use crate::graph_cache::{
     diagnostics_from_cached, diagnostics_to_cached, graph_from_cached, graph_to_cached,
 };
+use crate::reducer::builtins::resolve_utils::is_relative_specifier;
 use crate::reducer::cache::ReducerCache;
 use crate::reducer::types::{CacheScope, SpecifierResolution};
 
 use soll_resolver::composite_discovery::discover_topology_with_files;
 use soll_resolver::extension_probing::build_extension_index;
+use soll_resolver::typescript::strip_vite_query;
 use soll_store::gc;
 use soll_store::git_cache::{GitCache, ManifestWriteData};
 use soll_store::traits::BlobCache;
@@ -807,18 +809,27 @@ fn resolve_resolution_cache(
 
         let changed_dirs: FxHashSet<&str> = changed_since
             .iter()
-            .map(|cf| cf.rfind('/').map_or("", |i| &cf[..i]))
+            .map(|changed_file| directory_of(changed_file))
             .collect();
 
         let surviving: Vec<ResolutionCacheEntry> = entries
             .iter()
             .filter(|entry| {
-                let from_dir = entry.key.split('\0').next().unwrap_or("");
+                let mut key_parts = entry.key.split('\0');
+                let from_dir = key_parts.next().unwrap_or("");
+                let specifier = key_parts.next().unwrap_or("");
                 let target = entry.resolution.resolved_path.as_str();
                 let target_is_discovered = target.is_empty() || file_set.contains(target);
                 match entry.resolution.scope {
                     CachedCacheScope::Core | CachedCacheScope::FileLocal => {
-                        target_is_discovered && !changed_dirs.contains(from_dir)
+                        target_is_discovered
+                            && !changed_dirs.contains(from_dir)
+                            && !relative_candidate_directory_changed(
+                                from_dir,
+                                specifier,
+                                target,
+                                &changed_dirs,
+                            )
                     }
                     CachedCacheScope::TopologyDependent => {
                         target_is_discovered && !pkg_json_changed
@@ -833,6 +844,40 @@ fn resolve_resolution_cache(
     }
 
     None
+}
+
+fn relative_candidate_directory_changed(
+    from_dir: &str,
+    specifier: &str,
+    target: &str,
+    changed_dirs: &FxHashSet<&str>,
+) -> bool {
+    let specifier = strip_vite_query(specifier);
+    is_relative_specifier(specifier)
+        && (changed_dirs.contains(directory_of(target))
+            || changed_dirs.contains(file_candidate_directory(from_dir, specifier).as_str()))
+}
+
+fn directory_of(path: &str) -> &str {
+    path.rfind('/').map_or("", |separator| &path[..separator])
+}
+
+fn file_candidate_directory(from_dir: &str, specifier: &str) -> String {
+    let mut segments: Vec<&str> = from_dir
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .collect();
+    for segment in specifier.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                segments.pop();
+            }
+            name => segments.push(name),
+        }
+    }
+    segments.pop();
+    segments.join("/")
 }
 
 fn cached_graph_result(
