@@ -74,6 +74,20 @@ const KNOWN_PATH_FUNCTIONS: &[&str] = &[
     "int",
 ];
 
+const ALLOWED_METHODS: &[&str] = &[
+    "mkdir",
+    "touch",
+    "write_text",
+    "write_bytes",
+    "joinpath",
+    "with_name",
+    "with_suffix",
+    "resolve",
+    "absolute",
+];
+
+const ALLOWED_DOTTED_FUNCTIONS: &[&[&str]] = &[&["os", "makedirs"], &["os", "fspath"]];
+
 const NAMESPACE_FUNCTIONS: &[&str] = &["vars", "locals", "globals"];
 
 enum FixtureName {
@@ -295,8 +309,36 @@ impl<'t> Analysis<'t> {
             .is_some_and(|last| FIXTURE_DECORATORS.contains(&last.as_str()))
     }
 
+    fn is_allowed_method_call(&self, callee: Node<'t>) -> bool {
+        let is_allowed_method = callee.kind() == "attribute"
+            && callee
+                .child_by_field_name("attribute")
+                .is_some_and(|method| ALLOWED_METHODS.contains(&text(method, self.source)));
+        is_allowed_method
+            || self.dotted_names(callee).is_some_and(|names| {
+                ALLOWED_DOTTED_FUNCTIONS
+                    .iter()
+                    .any(|expected| is_exactly(&names, expected))
+            })
+    }
+
+    fn has_only_fixture_decorators(&self, function: Node<'t>) -> bool {
+        function
+            .parent()
+            .filter(|parent| parent.kind() == "decorated_definition")
+            .is_none_or(|decorated| {
+                named_children(decorated)
+                    .into_iter()
+                    .filter(|child| child.kind() == "decorator")
+                    .filter_map(|decorator| named_children(decorator).into_iter().next())
+                    .all(|expression| self.is_fixture_decorator(expression))
+            })
+    }
+
     fn fixture_value(&self, function: Node<'t>) -> PythonFixtureValue {
-        if calls_beyond_known_paths(function, self, &mut HashSet::new()) {
+        if !self.has_only_fixture_decorators(function)
+            || calls_beyond_known_paths(function, self, &mut HashSet::new())
+        {
             return PythonFixtureValue::Other;
         }
         let chain = scope_chain(function);
@@ -528,12 +570,15 @@ fn calls_beyond_known_paths<'t>(
         if analysis.is_link_call(node) {
             return true;
         }
-        let Some(callee) = node
-            .child_by_field_name("function")
-            .filter(|callee| callee.kind() == "identifier")
-        else {
-            continue;
+        let Some(callee) = node.child_by_field_name("function") else {
+            return true;
         };
+        if callee.kind() != "identifier" {
+            match analysis.is_allowed_method_call(callee) {
+                true => continue,
+                false => return true,
+            }
+        }
         let name = text(callee, analysis.source);
         if KNOWN_PATH_FUNCTIONS.contains(&name) {
             continue;

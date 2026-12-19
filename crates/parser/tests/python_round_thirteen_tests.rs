@@ -208,3 +208,53 @@ mod a_process_result_read_through_its_namespace {
         assert!(has_unbounded_site(&parsed), "{:?}", parsed.sites());
     }
 }
+
+mod a_fixture_that_looks_temporary {
+    use super::*;
+    use soll_parser::python::PythonFixtureValue;
+    use soll_parser::python::PYTHON_FIXTURES;
+
+    fn linked_values(body: &str) -> Vec<PythonFixtureValue> {
+        let parsed = parse_at("tests/conftest.py", &format!("{HEADER}{body}"));
+        parsed
+            .file
+            .annotations
+            .get(&PYTHON_FIXTURES)
+            .unwrap_or_default()
+            .remove("linked")
+            .unwrap_or_default()
+            .iter()
+            .map(|value| PythonFixtureValue::decode(value))
+            .collect()
+    }
+
+    #[test]
+    fn an_attribute_call_in_the_body_gives_other() {
+        assert_eq!(
+            linked_values(
+                "@pytest.fixture\ndef linked(tmp_path):\n    helpers.LINKER.mk(tmp_path)\n    return tmp_path\n"
+            ),
+            vec![PythonFixtureValue::Other]
+        );
+    }
+
+    #[test]
+    fn a_second_decorator_gives_other() {
+        assert_eq!(
+            linked_values(
+                "@pytest.fixture\n@helpers.linking\ndef linked(tmp_path):\n    return tmp_path\n"
+            ),
+            vec![PythonFixtureValue::Other]
+        );
+    }
+
+    #[test]
+    fn allowed_methods_keep_the_parameter() {
+        assert_eq!(
+            linked_values(
+                "@pytest.fixture(scope=\"function\")\ndef linked(tmp_path):\n    (tmp_path / \"a\").mkdir()\n    (tmp_path / \"a\" / \"b\").write_text(\"x\")\n    os.makedirs(tmp_path / \"c\")\n    return tmp_path\n"
+            ),
+            vec![PythonFixtureValue::Parameter("tmp_path".to_string())]
+        );
+    }
+}
