@@ -184,6 +184,10 @@ impl<'t> Analysis<'t> {
                 _ => PathEval::Unknown,
             };
         };
+        if let Some(active) = self.active_element(name, bindings) {
+            let scope = &chain[..found_at + usize::from(!active.outer)];
+            return self.eval_path(active.element, scope, depth + 1);
+        }
         let scope = &chain[..=found_at];
         let key = (chain[found_at].node.id(), name, depth);
         self.remembered(&self.path_memo, key, || {

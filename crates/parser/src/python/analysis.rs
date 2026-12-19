@@ -112,6 +112,7 @@ pub(super) struct Analysis<'t> {
     mutated: HashSet<String>,
     scopes: HashMap<usize, ScopeIndex<'t>>,
     names_in_evaluation: RefCell<HashSet<(usize, &'t str)>>,
+    pub(super) loop_elements: RefCell<HashMap<(usize, String), Node<'t>>>,
     pub(super) frames: RefCell<Vec<Frame<'t>>>,
     pub(super) path_memo: NameMemo<'t, PathEval>,
     pub(super) derivation_memo: NameMemo<'t, Derivation>,
@@ -144,6 +145,7 @@ impl<'t> Analysis<'t> {
             mutated: HashSet::new(),
             scopes: HashMap::new(),
             names_in_evaluation: RefCell::new(HashSet::new()),
+            loop_elements: RefCell::new(HashMap::new()),
             frames: RefCell::new(Vec::new()),
             path_memo: NameMemo::default(),
             derivation_memo: NameMemo::default(),
@@ -243,6 +245,13 @@ impl<'t> Analysis<'t> {
             }
         }
         None
+    }
+
+    pub(super) fn scope_bindings(&self, scope: ScopeRef<'t>, name: &str) -> &[Binding<'t>] {
+        self.scopes
+            .get(&scope.node.id())
+            .and_then(|index| index.get(name))
+            .map_or(&[], Vec::as_slice)
     }
 
     pub(super) fn imported_module(

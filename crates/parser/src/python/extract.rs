@@ -4,6 +4,7 @@ use tree_sitter::Node;
 
 use super::analysis::{ScopeKind, ScopeRef};
 use super::imports::{import_shapes, ImportShape};
+use super::loops::LoopPass;
 use super::paths::PathValue;
 use super::syntax::{is_comprehension, unwrap_parentheses};
 use super::{
@@ -22,6 +23,8 @@ enum Task<'t> {
     Node(Node<'t>, Visit),
     PushScope(ScopeRef<'t>),
     PopScope,
+    Activate(Node<'t>, LoopPass<'t>),
+    Deactivate(Node<'t>, LoopPass<'t>),
 }
 
 impl<'t> Extractor<'_, 't> {
@@ -41,6 +44,8 @@ impl<'t> Extractor<'_, 't> {
                 Task::PopScope => {
                     chain.pop();
                 }
+                Task::Activate(right, pass) => self.analysis.activate_loop_pass(right, &pass),
+                Task::Deactivate(right, pass) => self.analysis.deactivate_loop_pass(right, &pass),
                 Task::Node(node, visit) => self.visit(node, &chain, visit, &mut tasks),
             }
         }
@@ -79,7 +84,12 @@ impl<'t> Extractor<'_, 't> {
             }
             "class_definition" => return schedule_scoped(node, ScopeKind::Class, visit, tasks),
             _ if is_comprehension(node) => {
-                return schedule_scoped(node, ScopeKind::Comprehension, visit, tasks)
+                return self.schedule_comprehension(node, visit, tasks);
+            }
+            "for_statement" => {
+                if self.schedule_literal_loop(node, chain, visit, tasks) {
+                    return;
+                }
             }
             "call" => self.call(node, chain),
             "assignment" | "augmented_assignment" => self.assignment(node, chain),
@@ -87,6 +97,56 @@ impl<'t> Extractor<'_, 't> {
             _ => {}
         }
         schedule_children(node, visit, tasks);
+    }
+
+    fn schedule_comprehension(&self, node: Node<'t>, visit: Visit, tasks: &mut Vec<Task<'t>>) {
+        let scope = ScopeRef {
+            node,
+            kind: ScopeKind::Comprehension,
+        };
+        let clause = first_clause_of(node);
+        let right = clause.and_then(|clause| clause.child_by_field_name("right"));
+        let passes =
+            clause.and_then(|clause| self.analysis.literal_loop_passes(clause, node, scope));
+        let (Some(right), Some(passes)) = (right, passes) else {
+            return schedule_scoped(node, ScopeKind::Comprehension, visit, tasks);
+        };
+        for pass in passes.into_iter().rev() {
+            tasks.push(Task::Deactivate(right, pass.clone()));
+            schedule_scoped(node, ScopeKind::Comprehension, visit, tasks);
+            tasks.push(Task::Activate(right, pass));
+        }
+    }
+
+    fn schedule_literal_loop(
+        &self,
+        node: Node<'t>,
+        chain: &[ScopeRef<'t>],
+        visit: Visit,
+        tasks: &mut Vec<Task<'t>>,
+    ) -> bool {
+        let (Some(right), Some(body), Some(scope)) = (
+            node.child_by_field_name("right"),
+            node.child_by_field_name("body"),
+            chain.last(),
+        ) else {
+            return false;
+        };
+        let Some(passes) = self.analysis.literal_loop_passes(node, body, *scope) else {
+            return false;
+        };
+        for child in children_of(node).into_iter().rev() {
+            if child != body {
+                tasks.push(Task::Node(child, visit));
+                continue;
+            }
+            for pass in passes.iter().rev() {
+                tasks.push(Task::Deactivate(right, pass.clone()));
+                tasks.push(Task::Node(body, visit));
+                tasks.push(Task::Activate(right, pass.clone()));
+            }
+        }
+        true
     }
 
     fn schedule_conditional(

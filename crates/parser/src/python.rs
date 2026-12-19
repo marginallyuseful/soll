@@ -11,6 +11,7 @@ mod extract;
 mod helpers;
 mod imports;
 mod literals;
+mod loops;
 mod paths;
 mod resources;
 mod syntax;

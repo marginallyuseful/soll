@@ -138,6 +138,14 @@ impl<'t> Analysis<'t> {
             return None;
         }
         let (depth, bindings) = self.lookup(name, chain)?;
+        if let Some(active) = self.active_element(name, bindings) {
+            let depth = if active.outer {
+                depth.checked_sub(1)?
+            } else {
+                depth
+            };
+            return Some((depth, active.element));
+        }
         match bindings {
             [Binding::Assign(rhs)] => Some((depth, *rhs)),
             _ => None,
