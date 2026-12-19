@@ -99,6 +99,21 @@ fn non_literal_specifier_vitest_mock_path_gives_a_diagnostic() {
 }
 
 #[test]
+fn non_literal_specifier_vitest_mock_of_an_import_call_gives_one_diagnostic() {
+    let extraction = extract("vi.mock(import(name), () => ({}));\nconst other = import(path);\n");
+
+    assert_eq!(
+        extraction.unresolved,
+        [
+            "src/app.test.ts:1:1 cannot resolve 'vi.mock(import(name))' from 'src/app.test.ts': \
+             the specifier is not a string literal",
+            "src/app.test.ts:2:15 cannot resolve 'import(path)' from 'src/app.test.ts': \
+             the specifier is not a string literal",
+        ]
+    );
+}
+
+#[test]
 fn non_literal_specifier_literal_calls_give_no_diagnostic() {
     let extraction = extract(
         "vi.mock(\"./a\", () => ({}));\nconst b = await import(\"./b\");\nconst c = await import(`./c`);\n",

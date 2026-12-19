@@ -44,6 +44,12 @@ impl NonLiteralSpecifier {
         }
     }
 
+    fn has_as_path(&self, import: &Self) -> bool {
+        self.start <= import.start
+            && import.end <= self.end
+            && self.call.ends_with(&format!("({})", import.call))
+    }
+
     fn to_diagnostic(&self, file: &str) -> Diagnostic {
         Diagnostic::new(
             ErrorCode::UnresolvedImport,
@@ -83,10 +89,14 @@ pub fn report_non_literal_specifiers(
     file: &str,
     diagnostics: &mut DiagnosticBag,
 ) {
-    let mut sites: Vec<NonLiteralSpecifier> = [&NON_LITERAL_IMPORTS, &NON_LITERAL_VITEST_MOCKS]
+    let mocks = annotations
+        .get(&NON_LITERAL_VITEST_MOCKS)
+        .unwrap_or_default();
+    let imports = annotations.get(&NON_LITERAL_IMPORTS).unwrap_or_default();
+    let mut sites: Vec<NonLiteralSpecifier> = imports
         .into_iter()
-        .filter_map(|key| annotations.get(key))
-        .flatten()
+        .filter(|import| !mocks.iter().any(|mock| mock.has_as_path(import)))
+        .chain(mocks.iter().cloned())
         .collect();
     sites.sort_unstable_by_key(|site| (site.start, site.end));
     sites.dedup();
