@@ -986,7 +986,8 @@ fn resolve_head_rev(root: &Path) -> Option<String> {
 ///
 /// Resolves [`FileId`] handles back to root-relative path strings via the
 /// interner so the cache file is self-contained across runs where the
-/// interner is rebuilt from scratch.
+/// interner is rebuilt from scratch. An unresolved specifier is not saved:
+/// a later commit can add its file, so each run asks the reducers again.
 fn build_resolution_cache_entries(
     entries: &[(String, SpecifierResolution, String, CacheScope)],
     result: &GraphBuildResult,

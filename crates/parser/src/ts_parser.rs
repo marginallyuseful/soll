@@ -20,7 +20,8 @@ use crate::types::{
 /// Extracts static import and export declarations. Does NOT extract dynamic
 /// `import()` calls — no `ImportRecord` with `is_dynamic = true` is produced.
 /// The `is_tsx` and `is_dts` flags are accepted for API compatibility but have
-/// no effect.
+/// no effect. Each span is a byte range of `source`, also when `source` starts
+/// with a hashbang line.
 pub fn parse_typescript(
     source: &str,
     file_id: FileId,
