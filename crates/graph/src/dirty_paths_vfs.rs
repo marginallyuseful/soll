@@ -8,11 +8,32 @@ pub struct DirtyPathsVfs<'a> {
     inner: &'a dyn Vfs,
     root: PathBuf,
     dirty: FxHashSet<String>,
+    dirty_dirs: FxHashSet<String>,
 }
 
 impl<'a> DirtyPathsVfs<'a> {
     pub fn new(inner: &'a dyn Vfs, root: PathBuf, dirty: FxHashSet<String>) -> Self {
-        Self { inner, root, dirty }
+        let mut dirty_dirs = FxHashSet::default();
+        for path in &dirty {
+            let mut ancestor = Path::new(path).parent();
+            while let Some(dir) = ancestor {
+                if !dirty_dirs.insert(dir.to_string_lossy().into_owned()) {
+                    break;
+                }
+                ancestor = dir.parent();
+            }
+        }
+        Self {
+            inner,
+            root,
+            dirty,
+            dirty_dirs,
+        }
+    }
+
+    fn has_dirty_descendant(&self, dir: &Path) -> bool {
+        dir.strip_prefix(&self.root)
+            .is_ok_and(|relative| self.dirty_dirs.contains(relative.to_string_lossy().as_ref()))
     }
 
     fn is_dirty(&self, path: &Path) -> bool {
@@ -47,11 +68,19 @@ impl Vfs for DirtyPathsVfs<'_> {
     }
 
     fn is_dir(&self, path: &Path) -> bool {
-        self.inner.is_dir(path)
+        if self.has_dirty_descendant(path) {
+            OsFs.is_dir(path)
+        } else {
+            self.inner.is_dir(path)
+        }
     }
 
     fn read_dir(&self, dir: &Path) -> io::Result<Vec<PathBuf>> {
-        self.inner.read_dir(dir)
+        if self.has_dirty_descendant(dir) {
+            OsFs.read_dir(dir)
+        } else {
+            self.inner.read_dir(dir)
+        }
     }
 
     fn file_size(&self, path: &Path) -> io::Result<u64> {
