@@ -467,7 +467,7 @@ fn pytest_ini_change_runs_all_tests_of_its_project() {
 }
 
 #[test]
-fn nested_config_with_testpaths_outside_its_rootdir_runs_all_tests_of_its_entry() {
+fn nested_config_with_testpaths_outside_its_rootdir_deselects_by_the_node_id_of_each_file() {
     let repository = repository_with(&TESTPATHS_OUTSIDE_THE_ROOTDIR);
 
     let run = affected_by(repository.path(), "services/lib/tests/test_lib.py");
@@ -475,7 +475,7 @@ fn nested_config_with_testpaths_outside_its_rootdir_runs_all_tests_of_its_entry(
     assert_eq!(
         *run.data(),
         json!({
-            "runAll": true,
+            "runAll": false,
             "projects": [
                 {
                     "rootdir": ".",
@@ -490,10 +490,10 @@ fn nested_config_with_testpaths_outside_its_rootdir_runs_all_tests_of_its_entry(
                     "rootdir": "services/api",
                     "config": "services/api/pytest.ini",
                     "cwd": "services/api",
-                    "runAll": true,
+                    "runAll": false,
                     "testFiles": ["../lib/tests/test_lib.py"],
-                    "args": ["-c","pytest.ini","--rootdir","."],
-                    "reasons": [{"kind": "testFilesOutsideRootdir", "path": "services/lib/tests/test_lib.py"}],
+                    "args": ["-c","pytest.ini","--rootdir",".","--deselect","tests/test_api.py::"],
+                    "reasons": [],
                 },
             ],
         })
@@ -532,10 +532,7 @@ fn run_all_args_have_no_file_argument() {
                     "runAll": true,
                     "testFiles": [],
                     "args": ["-c","pytest.ini","--rootdir","."],
-                    "reasons": [
-                        {"kind": "deletedFile", "path": "services/api/gone.py"},
-                        {"kind": "testFilesOutsideRootdir", "path": "services/lib/tests/test_lib.py"},
-                    ],
+                    "reasons": [{"kind": "deletedFile", "path": "services/api/gone.py"}],
                 },
             ],
         })
@@ -1347,7 +1344,7 @@ fn setup_py_pytest11_entry_points_run_all_tests_of_each_entry() {
 }
 
 #[test]
-fn test_file_outside_the_rootdir_runs_all_tests_of_its_entry() {
+fn file_outside_the_rootdir_with_the_node_id_of_an_unselected_file_inside_is_not_deselected() {
     let repository = repository_with(&[
         (
             "pkg/pytest.ini",
@@ -1364,10 +1361,111 @@ fn test_file_outside_the_rootdir_runs_all_tests_of_its_entry() {
     );
 
     let project = run.project("pkg");
+    assert_eq!(project["runAll"], false, "{project}");
+    assert_eq!(project["reasons"], json!([]));
+    assert_eq!(
+        project["testFiles"],
+        json!(["sub/test_y.py", "../shared/sub/test_x.py"])
+    );
+    assert_eq!(
+        project["args"],
+        json!(["-c", "pytest.ini", "--rootdir", "."])
+    );
+}
+
+const OUTSIDE_TEST_FILES: [(&str, &str); 4] = [
+    ("pkg/sub/test_y.py", PASSING_TEST),
+    ("shared/a/test_a.py", PASSING_TEST),
+    ("shared/b/test_b.py", PASSING_TEST),
+    ("shared/test_top.py", PASSING_TEST),
+];
+
+fn outside_test_files_with(config: &str) -> TempDir {
+    let mut files = vec![("pkg/pytest.ini", config)];
+    files.extend(OUTSIDE_TEST_FILES);
+    repository_with(&files)
+}
+
+#[test]
+fn testpaths_entry_outside_the_rootdir_gives_node_ids_relative_to_it() {
+    let repository = outside_test_files_with(
+        "[pytest]\ntestpaths = sub ../shared\naddopts = --import-mode=importlib\n",
+    );
+
+    let run = affected_by(repository.path(), "shared/a/test_a.py");
+
+    let project = run.project("pkg");
+    assert_eq!(project["runAll"], false, "{project}");
+    assert_eq!(project["testFiles"], json!(["../shared/a/test_a.py"]));
+    assert_eq!(
+        project["args"],
+        json!([
+            "-c",
+            "pytest.ini",
+            "--rootdir",
+            ".",
+            "--deselect",
+            "b/test_b.py::",
+            "--deselect",
+            "sub/test_y.py::",
+            "--deselect",
+            "test_top.py::",
+        ])
+    );
+}
+
+#[test]
+fn glob_testpaths_entry_gives_node_ids_relative_to_each_match() {
+    let repository = outside_test_files_with("[pytest]\ntestpaths = ../shared/*\n");
+
+    let run = affected_by(repository.path(), "shared/b/test_b.py");
+
+    let project = run.project("pkg");
+    assert_eq!(project["runAll"], false, "{project}");
+    assert_eq!(project["testFiles"], json!(["../shared/b/test_b.py"]));
+    assert_eq!(
+        project["args"],
+        json!([
+            "-c",
+            "pytest.ini",
+            "--rootdir",
+            ".",
+            "--deselect",
+            "::",
+            "--deselect",
+            "sub/test_y.py::",
+            "--deselect",
+            "test_a.py::",
+        ])
+    );
+}
+
+#[test]
+fn file_argument_outside_the_rootdir_has_an_empty_node_id() {
+    let repository = outside_test_files_with("[pytest]\naddopts = ../shared/test_top.py sub\n");
+
+    let run = affected_by(repository.path(), "pkg/sub/test_y.py");
+
+    let project = run.project("pkg");
+    assert_eq!(project["runAll"], false, "{project}");
+    assert_eq!(project["testFiles"], json!(["sub/test_y.py"]));
+    assert_eq!(
+        project["args"],
+        json!(["-c", "pytest.ini", "--rootdir", ".", "--deselect", "::"])
+    );
+}
+
+#[test]
+fn file_below_two_initial_paths_outside_the_rootdir_runs_all_tests_of_its_entry() {
+    let repository = outside_test_files_with("[pytest]\ntestpaths = ../shared ../shared/a\n");
+
+    let run = affected_by(repository.path(), "shared/b/test_b.py");
+
+    let project = run.project("pkg");
     assert_eq!(project["runAll"], true, "{project}");
     assert_eq!(
         project["reasons"],
-        json!([{"kind": "testFilesOutsideRootdir", "path": "shared/sub/test_x.py"}])
+        json!([{"kind": "testFilesOutsideRootdir", "path": "shared/a/test_a.py"}])
     );
     assert_eq!(
         project["args"],
