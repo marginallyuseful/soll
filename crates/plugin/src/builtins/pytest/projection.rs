@@ -4,12 +4,9 @@
 //! the working directory. It names the config and the rootdir, because pytest takes them from the
 //! config that is nearest to a test file argument. An entry with a config keeps the confcutdir of
 //! the full run: the addopts value, else the directory of the config. An entry without a config
-//! sets the confcutdir to `cwd`. The selected files get each test file that assigns
-//! `pytest_plugins`, and `args` names each session conftest.py outside their directory chain.
-//! The narrowed run then loads the same conftest files and plugins as the full run.
-//! `args` lists the test files in the collection order of the full run, because a plugin acts only
-//! on the tests that pytest collects after the module that declares it. A path argument loads a
-//! conftest.py at startup. An entry runs all tests when that changes the result of the full run.
+//! sets the confcutdir to `cwd`. `args` has no path argument, so pytest collects like the full run
+//! and loads the same conftest files, plugins and test modules at the same time and in the same
+//! order. `args` deselects each test file of the run that is not selected.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,10 +16,8 @@ use soll_graph::affected::AffectedSet;
 use soll_graph::types::FileNode;
 
 use super::manifest::is_python_manifest;
-use super::{
-    ancestors, parent, PYTEST_COLLECTION_ROOTS, PYTEST_CONFIG_PARSED, PYTEST_DECLARES_PLUGINS,
-    PYTEST_NESTED_CONFTEST, PYTEST_SESSION_CONFTEST, PYTEST_STARTUP_HOOKS, PYTEST_TEST,
-};
+use super::manifest::REQUIREMENTS_DIRECTORY;
+use super::{ancestors, parent, PYTEST_CONFIG_PARSED, PYTEST_TEST};
 use crate::traits::ProjectionContext;
 
 const CONFIG_OPTION: &str = "-c";
@@ -31,8 +26,8 @@ const ROOTDIR_OPTION: &str = "--rootdir";
 const CONFCUTDIR_OPTION: &str = "--confcutdir";
 const WORKING_DIRECTORY: &str = ".";
 const PARENT_DIRECTORY: &str = "..";
-const ADDOPTION_HOOK: &str = "pytest_addoption";
-const CONFIGURE_HOOK: &str = "pytest_configure";
+const DESELECT_OPTION: &str = "--deselect";
+const ALL_ITEMS_OF_A_FILE: &str = "::";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,103 +54,22 @@ enum RunAllReason {
     UnparsedConfig { path: String },
     DeletedFile { path: String },
     ManifestChanged { path: String },
-    PluginsInNestedConftest { path: String },
-    HookInNestedConftest { path: String, hook: String },
-}
-
-struct NestedConftest {
-    path: String,
-    declares_plugins: bool,
-    startup_hooks: Vec<String>,
-}
-
-impl NestedConftest {
-    fn hook_acts_early_on_the_chain(&self, hook: &str, tests: &[String]) -> bool {
-        match hook {
-            ADDOPTION_HOOK => true,
-            CONFIGURE_HOOK => self.has_a_test_outside_its_directory(tests),
-            _ => false,
-        }
-    }
-
-    fn has_a_test_outside_its_directory(&self, tests: &[String]) -> bool {
-        let directory = parent(&self.path);
-        tests.iter().any(|test| !is_at_or_below(test, directory))
-    }
 }
 
 #[derive(Default)]
 struct Selection {
     config: Option<String>,
-    affected_tests: Vec<String>,
-    plugin_declarations: Vec<String>,
-    session_conftests: BTreeSet<String>,
-    collection_roots: Vec<String>,
-    nested_conftests: Vec<NestedConftest>,
+    test_files: BTreeSet<String>,
+    affected_tests: BTreeSet<String>,
     reasons: Vec<RunAllReason>,
 }
 
 impl Selection {
-    fn tests_to_run(&self) -> Vec<String> {
-        let mut tests = self.affected_tests.clone();
-        if !tests.is_empty() {
-            tests.extend(self.plugin_declarations.iter().cloned());
-        }
-        tests.sort_by(|left, right| {
-            self.collection_order_of(left)
-                .cmp(&self.collection_order_of(right))
-        });
-        tests.dedup();
-        tests
-    }
-
-    fn collection_order_of<'p>(&self, path: &'p str) -> (usize, Vec<&'p str>) {
-        let root_index = self
-            .collection_roots
-            .iter()
-            .position(|root| is_at_or_below(path, root))
-            .unwrap_or(self.collection_roots.len());
-        (root_index, path.split('/').collect())
-    }
-
-    fn nested_conftest_reasons(&self, tests: &[String]) -> Vec<RunAllReason> {
-        let outside_the_chain = self.conftests_outside_the_chain_of(tests);
-        let mut reasons = Vec::new();
-        for conftest in &self.nested_conftests {
-            if conftest.declares_plugins {
-                reasons.push(RunAllReason::PluginsInNestedConftest {
-                    path: conftest.path.clone(),
-                });
-            }
-            let is_outside_the_chain = outside_the_chain.contains(&conftest.path);
-            reasons.extend(
-                conftest
-                    .startup_hooks
-                    .iter()
-                    .filter(|hook| {
-                        is_outside_the_chain || conftest.hook_acts_early_on_the_chain(hook, tests)
-                    })
-                    .map(|hook| RunAllReason::HookInNestedConftest {
-                        path: conftest.path.clone(),
-                        hook: hook.clone(),
-                    }),
-            );
-        }
-        reasons
-    }
-
-    fn conftests_outside_the_chain_of(&self, tests: &[String]) -> Vec<String> {
-        if tests.is_empty() {
-            return Vec::new();
-        }
-        let chain: BTreeSet<&str> = tests
-            .iter()
-            .flat_map(|test| ancestors(parent(test)))
-            .collect();
-        self.session_conftests
-            .iter()
-            .filter(|conftest| !chain.contains(parent(conftest)))
-            .cloned()
+    fn deselected_files(&self, rootdir: &str) -> Vec<String> {
+        self.test_files
+            .difference(&self.affected_tests)
+            .map(|path| relative_to(path, rootdir))
+            .filter(|path| !path.starts_with(PARENT_DIRECTORY))
             .collect()
     }
 
@@ -182,25 +96,20 @@ impl Selection {
 }
 
 impl From<(String, Selection)> for Project {
-    fn from((rootdir, mut selection): (String, Selection)) -> Self {
-        let tests = selection.tests_to_run();
-        let nested_conftest_reasons = selection.nested_conftest_reasons(&tests);
-        selection.reasons.extend(nested_conftest_reasons);
+    fn from((rootdir, selection): (String, Selection)) -> Self {
         let run_all = !selection.reasons.is_empty();
-        let test_files: Vec<String> = tests
+        let test_files: Vec<String> = selection
+            .affected_tests
             .iter()
             .map(|path| relative_to(path, &rootdir))
             .collect();
 
         let mut args = selection.settings_args(&rootdir);
-        if !run_all {
-            args.extend(test_files.iter().cloned());
-            args.extend(
-                selection
-                    .conftests_outside_the_chain_of(&tests)
-                    .iter()
-                    .map(|conftest| relative_to(conftest, &rootdir)),
-            );
+        if !run_all && !test_files.is_empty() {
+            for file in selection.deselected_files(&rootdir) {
+                args.push(DESELECT_OPTION.to_string());
+                args.push(format!("{file}{ALL_ITEMS_OF_A_FILE}"));
+            }
         }
 
         let cwd = if rootdir.is_empty() {
@@ -230,8 +139,6 @@ pub(super) fn affected_tests(
     for node in ctx.graph.nodes() {
         add_governing_config(&mut selections, node);
         add_test_file(&mut selections, node, affected);
-        add_session_conftest(&mut selections, node);
-        add_nested_conftest(&mut selections, node);
     }
     for path in changed_manifests_with_a_node(ctx) {
         for rootdir in rootdirs_that_a_manifest_can_affect(&selections, path) {
@@ -263,10 +170,6 @@ fn add_governing_config(selections: &mut Selections, node: &FileNode) {
     let path = node.path.as_str();
     let selection = selections.entry(parent(path).to_string()).or_default();
     selection.config = Some(path.to_string());
-    selection.collection_roots = node
-        .annotations
-        .get(&PYTEST_COLLECTION_ROOTS)
-        .unwrap_or_default();
     if !parsed {
         selection.reasons.push(RunAllReason::UnparsedConfig {
             path: path.to_string(),
@@ -276,62 +179,18 @@ fn add_governing_config(selections: &mut Selections, node: &FileNode) {
 
 fn add_test_file(selections: &mut Selections, node: &FileNode, affected: &AffectedSet) {
     let rootdirs = node.annotations.get(&PYTEST_TEST).unwrap_or_default();
-    let declares_plugins = node
-        .annotations
-        .get(&PYTEST_DECLARES_PLUGINS)
-        .unwrap_or_default();
     let path = node.path.as_str();
     for rootdir in rootdirs {
         let selection = selections.entry(rootdir).or_default();
+        selection.test_files.insert(path.to_string());
         if affected.is_affected(node.file_id) {
-            selection.affected_tests.push(path.to_string());
+            selection.affected_tests.insert(path.to_string());
         }
-        if declares_plugins {
-            selection.plugin_declarations.push(path.to_string());
-        }
-    }
-}
-
-fn add_session_conftest(selections: &mut Selections, node: &FileNode) {
-    let rootdirs = node
-        .annotations
-        .get(&PYTEST_SESSION_CONFTEST)
-        .unwrap_or_default();
-    for rootdir in rootdirs {
-        selections
-            .entry(rootdir)
-            .or_default()
-            .session_conftests
-            .insert(node.path.as_str().to_string());
-    }
-}
-
-fn add_nested_conftest(selections: &mut Selections, node: &FileNode) {
-    let rootdirs = node
-        .annotations
-        .get(&PYTEST_NESTED_CONFTEST)
-        .unwrap_or_default();
-    for rootdir in rootdirs {
-        selections
-            .entry(rootdir)
-            .or_default()
-            .nested_conftests
-            .push(NestedConftest {
-                path: node.path.as_str().to_string(),
-                declares_plugins: node
-                    .annotations
-                    .get(&PYTEST_DECLARES_PLUGINS)
-                    .unwrap_or_default(),
-                startup_hooks: node
-                    .annotations
-                    .get(&PYTEST_STARTUP_HOOKS)
-                    .unwrap_or_default(),
-            });
     }
 }
 
 fn rootdirs_that_a_manifest_can_affect(selections: &Selections, manifest: &str) -> Vec<String> {
-    let directory = parent(manifest);
+    let directory = scope_directory(manifest);
     let governing = ancestors(directory).find(|rootdir| selections.contains_key(*rootdir));
     let rootdirs: Vec<String> = selections
         .keys()
@@ -343,6 +202,13 @@ fn rootdirs_that_a_manifest_can_affect(selections: &Selections, manifest: &str) 
     } else {
         rootdirs
     }
+}
+
+fn scope_directory(manifest: &str) -> &str {
+    ancestors(parent(manifest))
+        .filter(|directory| directory.rsplit('/').next() == Some(REQUIREMENTS_DIRECTORY))
+        .last()
+        .map_or(parent(manifest), parent)
 }
 
 fn is_at_or_below(path: &str, directory: &str) -> bool {

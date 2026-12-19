@@ -2,7 +2,7 @@
 
 use super::{ancestors, parent};
 
-const REQUIREMENTS_DIRECTORY: &str = "requirements";
+pub(super) const REQUIREMENTS_DIRECTORY: &str = "requirements";
 
 enum ManifestPattern {
     Name(&'static str),

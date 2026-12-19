@@ -268,7 +268,7 @@ fn conftest_above_a_nested_config_selects_the_test_in_the_entry_of_each_config()
                     "cwd": ".",
                     "runAll": false,
                     "testFiles": ["sub/tests/test_x.py"],
-                    "args": ["-c","pytest.ini","--rootdir",".","sub/tests/test_x.py"],
+                    "args": ["-c","pytest.ini","--rootdir","."],
                     "reasons": [],
                 },
                 {
@@ -277,7 +277,7 @@ fn conftest_above_a_nested_config_selects_the_test_in_the_entry_of_each_config()
                     "cwd": "sub",
                     "runAll": false,
                     "testFiles": ["tests/test_x.py"],
-                    "args": ["-c","pytest.ini","--rootdir",".","tests/test_x.py"],
+                    "args": ["-c","pytest.ini","--rootdir","."],
                     "reasons": [],
                 },
             ],
@@ -326,7 +326,7 @@ fn root_config_with_testpaths_lists_no_test_that_its_run_does_not_collect() {
                     "cwd": "services/api",
                     "runAll": false,
                     "testFiles": ["tests/test_orders.py"],
-                    "args": ["-c","pytest.ini","--rootdir",".","tests/test_orders.py"],
+                    "args": ["-c","pytest.ini","--rootdir","."],
                     "reasons": [],
                 },
             ],
@@ -360,7 +360,7 @@ fn default_session_at_the_root_has_its_own_entry_next_to_a_nested_config() {
                     "cwd": ".",
                     "runAll": false,
                     "testFiles": ["tests/test_root.py"],
-                    "args": ["-c","/dev/null","--rootdir",".","--confcutdir",".","tests/test_root.py"],
+                    "args": ["-c","/dev/null","--rootdir",".","--confcutdir","."],
                     "reasons": [],
                 },
                 {
@@ -401,7 +401,7 @@ fn root_conftest_change_selects_a_test_below_a_nested_pyproject_in_the_default_r
                     "cwd": ".",
                     "runAll": false,
                     "testFiles": ["packages/a/tests/test_a.py"],
-                    "args": ["-c","/dev/null","--rootdir",".","--confcutdir",".","packages/a/tests/test_a.py"],
+                    "args": ["-c","/dev/null","--rootdir",".","--confcutdir","."],
                     "reasons": [],
                 },
                 {
@@ -410,7 +410,7 @@ fn root_conftest_change_selects_a_test_below_a_nested_pyproject_in_the_default_r
                     "cwd": "packages/a",
                     "runAll": false,
                     "testFiles": ["tests/test_a.py"],
-                    "args": ["-c","pyproject.toml","--rootdir",".","tests/test_a.py"],
+                    "args": ["-c","pyproject.toml","--rootdir","."],
                     "reasons": [],
                 },
             ],
@@ -435,7 +435,7 @@ fn pytest_ini_change_runs_all_tests_of_its_project() {
                     "cwd": ".",
                     "runAll": false,
                     "testFiles": ["services/api/tests/test_orders.py","services/api/tests/unit/test_tax.py"],
-                    "args": ["-c","/dev/null","--rootdir",".","--confcutdir",".","services/api/tests/test_orders.py","services/api/tests/unit/test_tax.py"],
+                    "args": ["-c","/dev/null","--rootdir",".","--confcutdir",".","--deselect","services/web/tests/test_pages.py::"],
                     "reasons": [],
                 },
                 {
@@ -483,7 +483,7 @@ fn nested_config_with_testpaths_outside_its_rootdir_lists_the_test_in_its_entry(
                     "cwd": ".",
                     "runAll": false,
                     "testFiles": ["services/lib/tests/test_lib.py"],
-                    "args": ["-c","/dev/null","--rootdir",".","--confcutdir",".","services/lib/tests/test_lib.py"],
+                    "args": ["-c","/dev/null","--rootdir",".","--confcutdir",".","--deselect","services/api/tests/test_api.py::"],
                     "reasons": [],
                 },
                 {
@@ -492,7 +492,7 @@ fn nested_config_with_testpaths_outside_its_rootdir_lists_the_test_in_its_entry(
                     "cwd": "services/api",
                     "runAll": false,
                     "testFiles": ["../lib/tests/test_lib.py"],
-                    "args": ["-c","pytest.ini","--rootdir",".","../lib/tests/test_lib.py"],
+                    "args": ["-c","pytest.ini","--rootdir",".","--deselect","tests/test_api.py::"],
                     "reasons": [],
                 },
             ],
@@ -634,7 +634,7 @@ fn repository_without_a_config_has_one_project_at_the_root() {
                     "cwd": ".",
                     "runAll": false,
                     "testFiles": ["tests/test_a.py"],
-                    "args": ["-c","/dev/null","--rootdir",".","--confcutdir",".","tests/test_a.py"],
+                    "args": ["-c","/dev/null","--rootdir",".","--confcutdir","."],
                     "reasons": [],
                 },
             ],
@@ -643,7 +643,7 @@ fn repository_without_a_config_has_one_project_at_the_root() {
 }
 
 #[test]
-fn session_conftest_outside_the_chain_of_the_selected_test_is_an_argument() {
+fn session_conftest_outside_the_chain_of_the_selected_test_is_no_argument() {
     let repository = repository_with(&[
         ("pytest.ini", EMPTY_PYTEST_INI),
         (
@@ -661,19 +661,12 @@ fn session_conftest_outside_the_chain_of_the_selected_test_is_an_argument() {
     assert_eq!(run.test_files(ROOT), ["tests/test_root.py"]);
     assert_eq!(
         run.project(ROOT)["args"],
-        json!([
-            "-c",
-            "pytest.ini",
-            "--rootdir",
-            ".",
-            "tests/test_root.py",
-            "tools/conftest.py"
-        ])
+        json!(["-c", "pytest.ini", "--rootdir", "."])
     );
 }
 
 #[test]
-fn test_file_that_declares_pytest_plugins_runs_with_the_selected_test() {
+fn test_file_that_declares_pytest_plugins_is_collected_and_deselected() {
     let repository = repository_with(&[
         ("pytest.ini", "[pytest]\npythonpath = .\n"),
         (
@@ -692,7 +685,7 @@ fn test_file_that_declares_pytest_plugins_runs_with_the_selected_test() {
 
     let run = affected_by(repository.path(), "tests/test_b.py");
 
-    assert_eq!(run.test_files(ROOT), ["tests/test_a.py", "tests/test_b.py"]);
+    assert_eq!(run.test_files(ROOT), ["tests/test_b.py"]);
     assert_eq!(
         run.project(ROOT)["args"],
         json!([
@@ -700,8 +693,8 @@ fn test_file_that_declares_pytest_plugins_runs_with_the_selected_test() {
             "pytest.ini",
             "--rootdir",
             ".",
-            "tests/test_a.py",
-            "tests/test_b.py"
+            "--deselect",
+            "tests/test_a.py::"
         ])
     );
 }
@@ -718,19 +711,11 @@ fn config_entry_takes_the_confcutdir_of_its_addopts() {
 
     assert_eq!(
         run.project("pkg")["args"],
-        json!(["-c", "pytest.ini", "--rootdir", ".", "tests/test_p.py"])
+        json!(["-c", "pytest.ini", "--rootdir", "."])
     );
     assert_eq!(
         run.project(ROOT)["args"],
-        json!([
-            "-c",
-            "/dev/null",
-            "--rootdir",
-            ".",
-            "--confcutdir",
-            ".",
-            "pkg/tests/test_p.py"
-        ])
+        json!(["-c", "/dev/null", "--rootdir", ".", "--confcutdir", "."])
     );
 }
 
@@ -889,7 +874,7 @@ fn nested_pyproject_without_pytest_table_runs_all_tests_of_its_project() {
 }
 
 #[test]
-fn requirements_directory_file_runs_all_tests_of_the_governing_entry() {
+fn requirements_directory_file_runs_all_tests_of_each_entry_below_its_parent() {
     let repository = repository_with(&with_file(
         &TWO_PROJECTS,
         "requirements/dev.txt",
@@ -898,7 +883,11 @@ fn requirements_directory_file_runs_all_tests_of_the_governing_entry() {
 
     let run = affected_by(repository.path(), "requirements/dev.txt");
 
-    assert_manifest_runs_all(&run, &[ROOT], "requirements/dev.txt");
+    assert_manifest_runs_all(
+        &run,
+        &[ROOT, "services/api", "services/web"],
+        "requirements/dev.txt",
+    );
 }
 
 #[test]
@@ -1004,6 +993,13 @@ const PLUGIN_DECLARING_TEST: &str = "pytest_plugins = [\"myplug\"]\n\n\ndef test
 const NOT_STRICT_TEST: &str =
     "import os\n\n\ndef test_b():\n    assert os.environ.get(\"MODE\") != \"strict\"\n";
 
+fn assert_collects_like_the_full_run(run: &PytestRun, args: Value) {
+    assert_eq!(run.data()["runAll"], false);
+    assert_eq!(run.project(ROOT)["runAll"], false);
+    assert_eq!(run.project(ROOT)["reasons"], json!([]));
+    assert_eq!(run.project(ROOT)["args"], args);
+}
+
 fn assert_runs_all_for(run: &PytestRun, reasons: Value) {
     assert_eq!(run.data()["runAll"], true);
     assert_eq!(run.project(ROOT)["runAll"], true);
@@ -1011,7 +1007,7 @@ fn assert_runs_all_for(run: &PytestRun, reasons: Value) {
 }
 
 #[test]
-fn test_files_follow_the_testpaths_order_of_the_full_run() {
+fn testpaths_order_entry_deselects_the_plugin_declaring_file() {
     let repository = repository_with(&[
         (
             "pytest.ini",
@@ -1024,10 +1020,7 @@ fn test_files_follow_the_testpaths_order_of_the_full_run() {
 
     let run = affected_by(repository.path(), "tests1/test_b.py");
 
-    assert_eq!(
-        run.test_files(ROOT),
-        ["tests2/test_p.py", "tests1/test_b.py"]
-    );
+    assert_eq!(run.test_files(ROOT), ["tests1/test_b.py"]);
     assert_eq!(
         run.project(ROOT)["args"],
         json!([
@@ -1035,14 +1028,14 @@ fn test_files_follow_the_testpaths_order_of_the_full_run() {
             "pytest.ini",
             "--rootdir",
             ".",
-            "tests2/test_p.py",
-            "tests1/test_b.py"
+            "--deselect",
+            "tests2/test_p.py::"
         ])
     );
 }
 
 #[test]
-fn test_files_follow_the_directory_order_of_the_full_run() {
+fn directory_order_entry_deselects_the_plugin_declaring_file() {
     let repository = repository_with(&[
         ("pytest.ini", "[pytest]\npythonpath = .\n"),
         ("myplug.py", STRICT_MODE_PLUGIN),
@@ -1052,10 +1045,7 @@ fn test_files_follow_the_directory_order_of_the_full_run() {
 
     let run = affected_by(repository.path(), "tests/a-b/test_b.py");
 
-    assert_eq!(
-        run.test_files(ROOT),
-        ["tests/a/test_p.py", "tests/a-b/test_b.py"]
-    );
+    assert_eq!(run.test_files(ROOT), ["tests/a-b/test_b.py"]);
     assert_eq!(
         run.project(ROOT)["args"],
         json!([
@@ -1063,14 +1053,14 @@ fn test_files_follow_the_directory_order_of_the_full_run() {
             "pytest.ini",
             "--rootdir",
             ".",
-            "tests/a/test_p.py",
-            "tests/a-b/test_b.py"
+            "--deselect",
+            "tests/a/test_p.py::"
         ])
     );
 }
 
 #[test]
-fn files_and_directories_take_one_name_order() {
+fn test_files_are_sorted_by_path() {
     let repository = repository_with(&[
         ("pytest.ini", EMPTY_PYTEST_INI),
         ("tests/u/test_y.py", PASSING_TEST),
@@ -1088,7 +1078,7 @@ fn files_and_directories_take_one_name_order() {
 }
 
 #[test]
-fn plugins_in_a_conftest_that_the_full_run_collects_run_all() {
+fn plugins_in_a_conftest_that_the_full_run_collects_keep_the_full_collection() {
     let repository = repository_with(&[
         ("pytest.ini", "[pytest]\npythonpath = .\n"),
         ("myplug.py", "def pytest_configure(config):\n    pass\n"),
@@ -1101,14 +1091,11 @@ fn plugins_in_a_conftest_that_the_full_run_collects_run_all() {
 
     let run = affected_by(repository.path(), "tools/conftest.py");
 
-    assert_runs_all_for(
-        &run,
-        json!([{"kind": "pluginsInNestedConftest", "path": "tools/conftest.py"}]),
-    );
+    assert_collects_like_the_full_run(&run, json!(["-c", "pytest.ini", "--rootdir", "."]));
 }
 
 #[test]
-fn plugins_in_a_collected_conftest_on_the_chain_run_all() {
+fn plugins_in_a_collected_conftest_on_the_chain_keep_the_full_collection() {
     let repository = repository_with(&[
         (
             "pytest.ini",
@@ -1121,14 +1108,11 @@ fn plugins_in_a_collected_conftest_on_the_chain_run_all() {
 
     let run = affected_by(repository.path(), "tests/a/test_x.py");
 
-    assert_runs_all_for(
-        &run,
-        json!([{"kind": "pluginsInNestedConftest", "path": "tests/a/conftest.py"}]),
-    );
+    assert_collects_like_the_full_run(&run, json!(["-c", "pytest.ini", "--rootdir", "."]));
 }
 
 #[test]
-fn pytest_configure_in_a_collected_conftest_outside_the_chain_runs_all() {
+fn pytest_configure_in_a_collected_conftest_outside_the_chain_keeps_the_full_collection() {
     let repository = repository_with(&[
         ("pytest.ini", EMPTY_PYTEST_INI),
         (
@@ -1143,14 +1127,11 @@ fn pytest_configure_in_a_collected_conftest_outside_the_chain_runs_all() {
 
     let run = affected_by(repository.path(), "tests/test_root.py");
 
-    assert_runs_all_for(
-        &run,
-        json!([{"kind": "hookInNestedConftest", "path": "tools/conftest.py", "hook": "pytest_configure"}]),
-    );
+    assert_collects_like_the_full_run(&run, json!(["-c", "pytest.ini", "--rootdir", "."]));
 }
 
 #[test]
-fn pytest_addoption_in_a_collected_conftest_outside_the_chain_runs_all() {
+fn pytest_addoption_in_a_collected_conftest_outside_the_chain_keeps_the_full_collection() {
     let repository = repository_with(&[
         ("pytest.ini", "[pytest]\naddopts = --level=x\n"),
         (
@@ -1162,14 +1143,11 @@ fn pytest_addoption_in_a_collected_conftest_outside_the_chain_runs_all() {
 
     let run = affected_by(repository.path(), "tests/test_root.py");
 
-    assert_runs_all_for(
-        &run,
-        json!([{"kind": "hookInNestedConftest", "path": "tools/conftest.py", "hook": "pytest_addoption"}]),
-    );
+    assert_collects_like_the_full_run(&run, json!(["-c", "pytest.ini", "--rootdir", "."]));
 }
 
 #[test]
-fn pytest_configure_in_an_initial_conftest_is_an_argument() {
+fn pytest_configure_in_an_initial_conftest_is_no_argument() {
     let repository = repository_with(&[
         ("pytest.ini", "[pytest]\ntestpaths = tests tools\n"),
         (
@@ -1181,22 +1159,11 @@ fn pytest_configure_in_an_initial_conftest_is_an_argument() {
 
     let run = affected_by(repository.path(), "tests/test_root.py");
 
-    assert_eq!(run.project(ROOT)["runAll"], false);
-    assert_eq!(
-        run.project(ROOT)["args"],
-        json!([
-            "-c",
-            "pytest.ini",
-            "--rootdir",
-            ".",
-            "tests/test_root.py",
-            "tools/conftest.py"
-        ])
-    );
+    assert_collects_like_the_full_run(&run, json!(["-c", "pytest.ini", "--rootdir", "."]));
 }
 
 #[test]
-fn pytest_addoption_in_a_collected_conftest_on_the_chain_runs_all() {
+fn pytest_addoption_in_a_collected_conftest_on_the_chain_keeps_the_full_collection() {
     let repository = repository_with(&[
         (
             "pytest.ini",
@@ -1211,10 +1178,7 @@ fn pytest_addoption_in_a_collected_conftest_on_the_chain_runs_all() {
 
     let run = affected_by(repository.path(), "tests/unit/test_x.py");
 
-    assert_runs_all_for(
-        &run,
-        json!([{"kind": "hookInNestedConftest", "path": "tests/unit/conftest.py", "hook": "pytest_addoption"}]),
-    );
+    assert_collects_like_the_full_run(&run, json!(["-c", "pytest.ini", "--rootdir", "."]));
 }
 
 const MODE_CONFTEST: &str =
@@ -1222,8 +1186,8 @@ const MODE_CONFTEST: &str =
 const MODE_TEST: &str = "import os\n\nMODE = os.environ.get(\"MODE\")\n\n\ndef test_mode():\n    assert MODE == \"strict\"\n";
 
 #[test]
-fn pytest_configure_in_a_collected_conftest_on_the_chain_runs_all_with_a_selected_test_outside_its_directory(
-) {
+fn pytest_ini_change_with_pytest_configure_in_a_collected_conftest_runs_all_for_the_manifest_only()
+{
     let repository = repository_with(&[
         ("pytest.ini", "[pytest]\ntestpaths = tests\n"),
         ("tests/unit/conftest.py", MODE_CONFTEST),
@@ -1235,15 +1199,12 @@ fn pytest_configure_in_a_collected_conftest_on_the_chain_runs_all_with_a_selecte
 
     assert_runs_all_for(
         &run,
-        json!([
-            {"kind": "manifestChanged", "path": "pytest.ini"},
-            {"kind": "hookInNestedConftest", "path": "tests/unit/conftest.py", "hook": "pytest_configure"}
-        ]),
+        json!([{"kind": "manifestChanged", "path": "pytest.ini"}]),
     );
 }
 
 #[test]
-fn pytest_configure_in_a_collected_conftest_on_the_chain_of_each_selected_test_is_not_run_all() {
+fn pytest_configure_in_a_collected_conftest_on_the_chain_deselects_the_other_files() {
     let repository = repository_with(&[
         ("pytest.ini", "[pytest]\ntestpaths = tests\n"),
         ("tests/unit/conftest.py", MODE_CONFTEST),
@@ -1253,9 +1214,103 @@ fn pytest_configure_in_a_collected_conftest_on_the_chain_of_each_selected_test_i
 
     let run = affected_by(repository.path(), "tests/unit/test_x.py");
 
-    assert_eq!(run.project(ROOT)["runAll"], false);
+    assert_collects_like_the_full_run(
+        &run,
+        json!([
+            "-c",
+            "pytest.ini",
+            "--rootdir",
+            ".",
+            "--deselect",
+            "tests/a/test_y.py::"
+        ]),
+    );
+}
+
+const SESSIONSTART_CONFTEST: &str =
+    "import os\n\n\ndef pytest_sessionstart(session):\n    os.environ[\"READY\"] = \"1\"\n";
+const READY_TEST: &str =
+    "import os\n\n\ndef test_ready():\n    assert os.environ.get(\"READY\") == \"1\"\n";
+const MODULE_LEVEL_CONFTEST: &str = "import os\n\nos.environ[\"MODE\"] = \"x\"\n";
+const IMPORT_TIME_MODE_TEST: &str =
+    "import os\n\nMODE = os.environ.get(\"MODE\")\n\n\ndef test_mode():\n    assert MODE == \"x\"\n";
+
+#[test]
+fn glob_testpaths_entry_collects_like_the_full_run_and_deselects_the_other_files() {
+    let repository = repository_with(&[
+        (
+            "pytest.ini",
+            "[pytest]\ntestpaths = tests/z* tests/a*\npythonpath = .\n",
+        ),
+        ("myplug.py", STRICT_MODE_PLUGIN),
+        ("tests/zz/test_p.py", PLUGIN_DECLARING_TEST),
+        ("tests/aa/test_b.py", NOT_STRICT_TEST),
+    ]);
+
+    let run = affected_by(repository.path(), "tests/aa/test_b.py");
+
+    assert_eq!(run.test_files(ROOT), ["tests/aa/test_b.py"]);
     assert_eq!(
         run.project(ROOT)["args"],
-        json!(["-c", "pytest.ini", "--rootdir", ".", "tests/unit/test_x.py"])
+        json!([
+            "-c",
+            "pytest.ini",
+            "--rootdir",
+            ".",
+            "--deselect",
+            "tests/zz/test_p.py::"
+        ])
+    );
+}
+
+#[test]
+fn pytest_sessionstart_in_a_collected_conftest_keeps_the_full_collection() {
+    let repository = repository_with(&[
+        ("pytest.ini", EMPTY_PYTEST_INI),
+        ("tools/conftest.py", SESSIONSTART_CONFTEST),
+        ("tests/test_root.py", READY_TEST),
+        ("tests/test_other.py", PASSING_TEST),
+    ]);
+
+    let run = affected_by(repository.path(), "tests/test_root.py");
+
+    assert_eq!(run.project(ROOT)["runAll"], false);
+    assert_eq!(run.test_files(ROOT), ["tests/test_root.py"]);
+    assert_eq!(
+        run.project(ROOT)["args"],
+        json!([
+            "-c",
+            "pytest.ini",
+            "--rootdir",
+            ".",
+            "--deselect",
+            "tests/test_other.py::"
+        ])
+    );
+}
+
+#[test]
+fn module_level_code_in_a_collected_conftest_keeps_the_full_collection() {
+    let repository = repository_with(&[
+        ("pytest.ini", EMPTY_PYTEST_INI),
+        ("tools/conftest.py", MODULE_LEVEL_CONFTEST),
+        ("tests/test_root.py", IMPORT_TIME_MODE_TEST),
+        ("tests/test_other.py", PASSING_TEST),
+    ]);
+
+    let run = affected_by(repository.path(), "tests/test_root.py");
+
+    assert_eq!(run.project(ROOT)["runAll"], false);
+    assert_eq!(run.test_files(ROOT), ["tests/test_root.py"]);
+    assert_eq!(
+        run.project(ROOT)["args"],
+        json!([
+            "-c",
+            "pytest.ini",
+            "--rootdir",
+            ".",
+            "--deselect",
+            "tests/test_other.py::"
+        ])
     );
 }
