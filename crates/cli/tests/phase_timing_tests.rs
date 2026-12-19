@@ -10,6 +10,8 @@ const PHASE_KEYS: &[&str] = &[
     "configLoadUs",
     "gitCacheOpenUs",
     "packVfsUs",
+    "buildSetupUs",
+    "buildExitUs",
     "discoveryUs",
     "fileSetUs",
     "manifestLoadUs",

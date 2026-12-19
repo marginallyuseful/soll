@@ -262,6 +262,8 @@ fn since_us(start: Instant) -> u64 {
 pub struct CachedBuildTiming {
     /// Non-overlapping phases in microseconds.
     pub phases: BuildPhases,
+    /// Total elapsed time of the build call in microseconds, taken before it returns.
+    pub total_us: u64,
     /// Total elapsed time for the entire build call in milliseconds.
     pub total_ms: u64,
     /// Time spent enumerating source files (git index read / dirwalk) in milliseconds.
@@ -518,6 +520,7 @@ impl CachedGraphBuilder {
                                     content_hashes: Vec::new(),
                                 };
                                 let total_ms = total_start.elapsed().as_millis() as u64;
+                                let total_us = since_us(total_start);
                                 let listing_ms = snapshot.listing_ms;
                                 let diff_ms = snapshot.diff_ms;
                                 return Ok(CachedBuildResult {
@@ -529,6 +532,7 @@ impl CachedGraphBuilder {
                                     extension_index,
                                     timing: CachedBuildTiming {
                                         phases,
+                                        total_us,
                                         total_ms,
                                         listing_ms,
                                         diff_ms,
@@ -742,6 +746,7 @@ impl CachedGraphBuilder {
         let cache_flush_ms = cache_flush_start.elapsed().as_millis() as u64;
 
         let total_ms = total_start.elapsed().as_millis() as u64;
+        let total_us = since_us(total_start);
         let parse_timing = result.parse_timing.clone();
 
         let listing_ms = snapshot.listing_ms;
@@ -756,6 +761,7 @@ impl CachedGraphBuilder {
             extension_index,
             timing: CachedBuildTiming {
                 phases,
+                total_us,
                 total_ms,
                 listing_ms,
                 diff_ms,

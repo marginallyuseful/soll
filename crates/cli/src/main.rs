@@ -2041,6 +2041,8 @@ fn timing_to_output(gt: &GraphTiming, affected_ms: u64) -> Timing {
         facts_merge_ms: gt.build.facts_merge_ms,
         base_graph_ms: gt.build.base_graph_ms,
         phases: PhaseTiming {
+            build_setup_us: gt.setup_us,
+            build_exit_us: gt.exit_us,
             build: gt.phases,
             ..PhaseTiming::default()
         },

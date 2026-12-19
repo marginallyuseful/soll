@@ -130,6 +130,10 @@ pub struct PhaseTiming {
     pub git_cache_open_us: u64,
     /// `GitPackVfs::from_head` (HEAD tree walk and pack index setup).
     pub pack_vfs_us: u64,
+    /// Registry and builder derivation before the graph build call.
+    pub build_setup_us: u64,
+    /// Teardown of the graph build's locals between its own clock stop and its return.
+    pub build_exit_us: u64,
     /// Phases of the graph build, from discovery to cache write.
     #[serde(flatten)]
     pub build: BuildPhases,
@@ -157,6 +161,8 @@ impl PhaseTiming {
             + self.config_load_us
             + self.git_cache_open_us
             + self.pack_vfs_us
+            + self.build_setup_us
+            + self.build_exit_us
             + self.build.sum_us()
             + self.changed_files_us
             + self.deopts_us
