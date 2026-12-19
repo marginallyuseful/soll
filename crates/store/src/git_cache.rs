@@ -19,7 +19,7 @@
 
 use std::path::{Path, PathBuf};
 
-use soll_git_index::GitIndex;
+use soll_git_index::{GitIndex, WorkingTreeScan};
 use soll_git_odb::GitOdb;
 
 use crate::blob_store::BlobStore;
@@ -288,6 +288,10 @@ impl GitCache {
         }
 
         true
+    }
+
+    pub fn working_tree_matches_commit(&self, index: &GitIndex, scan: &WorkingTreeScan) -> bool {
+        self.is_tree_clean_for(index) && scan.all_match()
     }
 
     /// Borrow the inner content-addressed blob store.
