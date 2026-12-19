@@ -303,3 +303,25 @@ mod a_fixture_that_calls_a_function {
         );
     }
 }
+
+mod the_loop_pass_budget {
+    use super::*;
+
+    fn unrelated_loops(count: usize) -> String {
+        (0..count)
+            .map(|index| format!("for v in [\"a{index}\", \"b{index}\", \"c{index}\", \"d{index}\", \"e{index}\", \"f{index}\", \"g{index}\", \"h{index}\", \"i{index}\", \"j{index}\"]:\n    print(v)\n"))
+            .collect()
+    }
+
+    #[test]
+    fn applies_to_each_loop_nest() {
+        let source = format!(
+            "{}{}for name in {{\"a\": \"a.toml\", \"b\": \"b.toml\"}}.values():\n    open(ROOT / name)\n",
+            HEADER,
+            unrelated_loops(101)
+        );
+        let parsed = parse_at("pkg/mod.py", &source);
+        assert_records(&parsed, path(FileRead, FileDir, "a.toml"));
+        assert!(!has_unbounded_site(&parsed), "{:?}", parsed.sites());
+    }
+}

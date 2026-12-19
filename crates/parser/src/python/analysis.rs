@@ -15,6 +15,8 @@ const BINDING_VISIT_BUDGET: usize = 100_000;
 
 const LOOP_PASS_BUDGET: usize = 1_000;
 
+const FILE_LOOP_PASS_BUDGET: usize = 50_000;
+
 type NameKey<'t> = (usize, &'t str, usize);
 
 /// Results of names keyed by scope, name and depth, for an evaluation outside helper frames.
@@ -125,6 +127,7 @@ pub(super) struct Analysis<'t> {
     cuts: Cell<usize>,
     binding_visits: Cell<usize>,
     loop_passes: Cell<usize>,
+    loop_nest_passes: Cell<(usize, usize)>,
     pub(super) container_uses: ContainerUseIndex<'t>,
 }
 
@@ -163,6 +166,7 @@ impl<'t> Analysis<'t> {
             cuts: Cell::new(0),
             binding_visits: Cell::new(0),
             loop_passes: Cell::new(0),
+            loop_nest_passes: Cell::new((usize::MAX, 0)),
             container_uses: ContainerUseIndex::default(),
         };
         let mut pending = vec![root];
@@ -245,14 +249,18 @@ impl<'t> Analysis<'t> {
         true
     }
 
-    /// Counts the passes of literal loops in the file and tells if the budget allows more.
-    /// Nested loops multiply their passes, so a file budget keeps the walk linear.
-    pub(super) fn take_loop_passes(&self, passes: usize) -> bool {
-        let total = self.loop_passes.get() + passes;
-        if total > LOOP_PASS_BUDGET {
+    /// Counts the passes of literal loops and tells if the budgets allow more.
+    /// Nested loops multiply their passes, so each loop nest has a budget and the file has a cap.
+    pub(super) fn take_loop_passes(&self, loop_node: Node<'t>, passes: usize) -> bool {
+        let nest = outermost_loop(loop_node).id();
+        let (current, used) = self.loop_nest_passes.get();
+        let nest_total = passes + if current == nest { used } else { 0 };
+        let file_total = self.loop_passes.get() + passes;
+        if nest_total > LOOP_PASS_BUDGET || file_total > FILE_LOOP_PASS_BUDGET {
             return false;
         }
-        self.loop_passes.set(total);
+        self.loop_nest_passes.set((nest, nest_total));
+        self.loop_passes.set(file_total);
         true
     }
 
@@ -912,4 +920,24 @@ fn pattern_identifiers(target: Node<'_>) -> Vec<Node<'_>> {
             .collect(),
         _ => Vec::new(),
     }
+}
+
+const LOOP_KINDS: &[&str] = &[
+    "for_statement",
+    "list_comprehension",
+    "set_comprehension",
+    "dictionary_comprehension",
+    "generator_expression",
+];
+
+fn outermost_loop(node: Node<'_>) -> Node<'_> {
+    let mut outermost = node;
+    let mut current = node.parent();
+    while let Some(parent) = current {
+        if LOOP_KINDS.contains(&parent.kind()) {
+            outermost = parent;
+        }
+        current = parent.parent();
+    }
+    outermost
 }

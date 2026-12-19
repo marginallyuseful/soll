@@ -60,7 +60,7 @@ impl<'t> Analysis<'t> {
         let left = clause.child_by_field_name("left")?;
         let right = clause.child_by_field_name("right")?;
         let elements = sequence_items(right).or_else(|| self.dict_view_items(right, scope))?;
-        if elements.is_empty() || !self.take_loop_passes(elements.len()) {
+        if elements.is_empty() || !self.take_loop_passes(clause, elements.len()) {
             return None;
         }
         let passes = elements
