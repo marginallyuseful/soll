@@ -482,6 +482,9 @@ pub fn extract_file_fact(
             report_incomplete_parse(&annotations, rel_path.as_str(), diagnostics);
         }
     }
+    if let Some(starts) = parsed.annotations.get(&soll_parser::TS_INLINE_TYPE_ONLY) {
+        annotations.set(&soll_parser::TS_INLINE_TYPE_ONLY, &starts);
+    }
 
     // Step 8: run fact collectors if any registered collector needs deep AST
     // parsing for this specific file. Re-parse with oxc to get the Program AST
