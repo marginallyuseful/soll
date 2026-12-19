@@ -26,6 +26,7 @@ use soll_core::path::{normalize_path, RootRelativePath};
 use soll_core::{AnnotationKey, FileId, TypeTag, WorkspaceTopology};
 use soll_discovery::cargo::build_cargo_crate_map;
 use soll_parser::rust::GLOB_SPECIFIER_SUFFIX;
+use soll_resolver::cargo_targets::cargo_targets;
 use soll_resolver::rust::{DepScope, RustImportKind, RustResolver};
 
 use crate::reducer::traits::SpecifierReducer;
@@ -64,6 +65,12 @@ struct CrateInfo {
     ///
     /// Passed to [`RustResolver`] as the starting point for `crate::…` paths.
     crate_src_dir: PathBuf,
+
+    /// Absolute paths of all Cargo target roots of the package.
+    ///
+    /// Passed to [`RustResolver`] so that `mod` declarations in test, bench,
+    /// example and extra binary targets resolve from the target's directory.
+    target_roots: Vec<PathBuf>,
 
     /// Path-based production dependencies, keyed by normalised crate name.
     ///
@@ -125,6 +132,10 @@ impl CrateMap {
                 .unwrap_or("src/lib.rs");
             let crate_root = crate_dir.join(entry_rel);
             let crate_src_dir = crate_root.parent().unwrap_or(&crate_dir).to_path_buf();
+            let target_roots = cargo_targets(&crate_dir, vfs)
+                .into_iter()
+                .map(|t| t.root)
+                .collect();
 
             // Look up per-crate dependency metadata (hyphen-normalised crate name).
             let normalised_name = pkg.name.replace('-', "_");
@@ -149,6 +160,7 @@ impl CrateMap {
                 CrateInfo {
                     crate_root,
                     crate_src_dir,
+                    target_roots,
                     prod_deps,
                     dev_deps,
                 },
@@ -373,7 +385,8 @@ impl SpecifierReducer for RustReducer {
             crate_info.crate_src_dir.clone(),
             workspace_crates,
             DepScope::Prod,
-        );
+        )
+        .with_target_roots(crate_info.target_roots.clone());
 
         match resolver.resolve_with_kind(
             module_path,

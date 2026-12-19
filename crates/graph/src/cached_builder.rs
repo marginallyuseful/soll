@@ -22,6 +22,7 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use serde::Serialize;
 use xxhash_rust::xxh3::xxh3_64;
 
 use soll_core::config::SollConfig;
@@ -176,12 +177,98 @@ impl CachedBuildResult {
     }
 }
 
+/// Non-overlapping wall-clock phases of [`CachedGraphBuilder::build`] in microseconds.
+///
+/// Every field covers a distinct stretch of the build, so the fields sum to
+/// the build's wall time up to the few untimed statements between phases.
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BuildPhases {
+    /// Source discovery (git index read, listing, optional tree diff).
+    pub discovery_us: u64,
+    /// Root-relative file set construction.
+    pub file_set_us: u64,
+    /// Manifest lookup and decode (`GitCache::resolve_manifest`).
+    pub manifest_load_us: u64,
+    /// Topology from the manifest or full discovery.
+    pub topology_us: u64,
+    /// OID snapshot load and `CacheValidator` construction.
+    pub cache_validator_us: u64,
+    /// Extension index from the manifest or rebuild.
+    pub extension_index_us: u64,
+    /// HEAD revision lookup.
+    pub head_rev_us: u64,
+    /// Graph invalidation key and cached graph decode.
+    pub graph_cache_us: u64,
+    /// Index size map construction.
+    pub index_sizes_us: u64,
+    /// Resolution cache load and invalidation.
+    pub resolution_cache_us: u64,
+    /// Interner seeding from the manifest string table.
+    pub interner_seed_us: u64,
+    /// Fact collection and preset discovery.
+    pub facts_us: u64,
+    /// Base graph construction.
+    pub base_graph_us: u64,
+    /// Pre-resolved entry materialization and pipeline composition.
+    pub pre_resolved_us: u64,
+    /// All reducers (`Pipeline::execute`).
+    pub reducers_us: u64,
+    /// Result assembly after the reducers.
+    pub assembly_us: u64,
+    /// Pipeline call time not covered by the four pipeline phases above.
+    pub pipeline_other_us: u64,
+    /// Blob store flush.
+    pub blob_flush_us: u64,
+    /// OID snapshot write.
+    pub oid_snapshot_us: u64,
+    /// Manifest serialization and write.
+    pub manifest_write_us: u64,
+    /// Stale manifest pruning.
+    pub prune_us: u64,
+}
+
+impl BuildPhases {
+    /// Sum of all phase fields in microseconds.
+    pub fn sum_us(&self) -> u64 {
+        self.discovery_us
+            + self.file_set_us
+            + self.manifest_load_us
+            + self.topology_us
+            + self.cache_validator_us
+            + self.extension_index_us
+            + self.head_rev_us
+            + self.graph_cache_us
+            + self.index_sizes_us
+            + self.resolution_cache_us
+            + self.interner_seed_us
+            + self.facts_us
+            + self.base_graph_us
+            + self.pre_resolved_us
+            + self.reducers_us
+            + self.assembly_us
+            + self.pipeline_other_us
+            + self.blob_flush_us
+            + self.oid_snapshot_us
+            + self.manifest_write_us
+            + self.prune_us
+    }
+}
+
+fn since_us(start: Instant) -> u64 {
+    start.elapsed().as_micros() as u64
+}
+
 /// Per-phase wall-clock timing breakdown in milliseconds.
 ///
 /// Populated by [`CachedGraphBuilder::build`] from [`std::time::Instant`]
 /// measurements. All values are non-negative because `u64` cannot underflow.
 #[derive(Default)]
 pub struct CachedBuildTiming {
+    /// Non-overlapping phases in microseconds.
+    pub phases: BuildPhases,
+    /// Total elapsed time of the build call in microseconds, taken before it returns.
+    pub total_us: u64,
     /// Total elapsed time for the entire build call in milliseconds.
     pub total_ms: u64,
     /// Time spent enumerating source files (git index read / dirwalk) in milliseconds.
@@ -344,21 +431,27 @@ impl CachedGraphBuilder {
         // Compute the config hash up front before `self.config` is moved into the pipeline.
         let config_hash = manifest_config_hash(&self.config, self.source_hash.as_deref());
 
+        let mut phases = BuildPhases::default();
+
         // Phase 1: Discover source files.
+        let discovery_start = Instant::now();
         let snapshot = discover_sources(
             &self.root,
             self.files_override,
             self.base_ref.as_deref(),
             self.discovery_mode,
         )?;
+        phases.discovery_us = since_us(discovery_start);
 
         // Phase 2: Build a normalized file set for O(1) extension-probe lookups
         // and topology entry-point probing.
         let file_set_start = Instant::now();
         let file_set: FxHashSet<String> = snapshot.all_files_relative.iter().cloned().collect();
         let file_set_ms = file_set_start.elapsed().as_millis() as u64;
+        phases.file_set_us = since_us(file_set_start);
 
         // Resolve the best available manifest from the git-aware cache.
+        let manifest_start = Instant::now();
         let collector_fp = self
             .registry
             .as_ref()
@@ -367,6 +460,7 @@ impl CachedGraphBuilder {
         let resolved_manifest = self.git_cache.as_ref().and_then(|gc| {
             gc.resolve_manifest(100, CACHE_SCHEMA_VERSION, &collector_fp, config_hash)
         });
+        phases.manifest_load_us = since_us(manifest_start);
 
         // Phase 3: Discover workspace topology.
         let topology_start = Instant::now();
@@ -378,21 +472,28 @@ impl CachedGraphBuilder {
             resolved_manifest.as_ref(),
         );
         let topology_ms = topology_start.elapsed().as_millis() as u64;
+        phases.topology_us = since_us(topology_start);
 
         // Phase 3.5: Build CacheValidator from the git index + stored OID snapshot.
         let cache_validator_start = Instant::now();
         let cache_validator = build_cache_validator(&snapshot, self.git_cache.as_ref());
         let cache_validator_ms = cache_validator_start.elapsed().as_millis() as u64;
+        phases.cache_validator_us = since_us(cache_validator_start);
 
         // Build the extension index for single-lookup resolution.
         let ext_index_start = Instant::now();
         let extension_index: FxHashMap<String, String> =
             resolve_extension_index(&file_set, resolved_manifest.as_ref());
         let extension_index_ms = ext_index_start.elapsed().as_millis() as u64;
+        phases.extension_index_us = since_us(ext_index_start);
 
         // Resolve HEAD revision once — used for both graph invalidation key
         // and cache flush.
+        let head_rev_start = Instant::now();
         let head_rev = resolve_head_rev(&self.root);
+        phases.head_rev_us = since_us(head_rev_start);
+
+        let graph_cache_start = Instant::now();
 
         // Graph cache check: on exact manifest hit with no OID changes, try to
         // load the graph from the manifest.
@@ -403,12 +504,15 @@ impl CachedGraphBuilder {
             self.source_hash.as_deref(),
         );
         let has_oid_changes = cache_validator.as_ref().is_none_or(|v| v.has_oid_changes());
+        phases.graph_cache_us = since_us(graph_cache_start);
 
         let cached_result = (!has_oid_changes)
             .then(|| cached_graph_result(resolved_manifest.as_ref(), graph_inv_key))
             .flatten();
         if let Some(result) = cached_result {
+            phases.graph_cache_us = since_us(graph_cache_start);
             let total_ms = total_start.elapsed().as_millis() as u64;
+            let total_us = since_us(total_start);
             let listing_ms = snapshot.listing_ms;
             let diff_ms = snapshot.diff_ms;
             return Ok(CachedBuildResult {
@@ -419,6 +523,8 @@ impl CachedGraphBuilder {
                 file_set,
                 extension_index,
                 timing: CachedBuildTiming {
+                    phases,
+                    total_us,
                     total_ms,
                     listing_ms,
                     diff_ms,
@@ -440,8 +546,11 @@ impl CachedGraphBuilder {
             });
         }
 
+        phases.graph_cache_us = since_us(graph_cache_start);
+
         // Build a map of git index file sizes so the parallel extraction phase
         // can skip oversized files without a stat syscall.
+        let index_sizes_start = Instant::now();
         let index_sizes: Option<rustc_hash::FxHashMap<String, u32>> =
             snapshot.git_index.as_ref().map(|idx| {
                 idx.entries()
@@ -453,8 +562,12 @@ impl CachedGraphBuilder {
                     .collect()
             });
 
+        phases.index_sizes_us = since_us(index_sizes_start);
+
         // Load and invalidate the resolution cache.
+        let resolution_cache_start = Instant::now();
         let pre_resolved = resolve_resolution_cache(resolved_manifest.as_ref(), &file_set);
+        phases.resolution_cache_us = since_us(resolution_cache_start);
 
         let pipeline_input = PipelineInput {
             files: &snapshot.all_files,
@@ -478,6 +591,7 @@ impl CachedGraphBuilder {
         };
 
         // Extract manifest interner strings for seeding.
+        let interner_seed_start = Instant::now();
         let manifest_interner = resolved_manifest
             .as_ref()
             .and_then(|m| m.interner_strings.as_ref())
@@ -488,6 +602,8 @@ impl CachedGraphBuilder {
                 }
                 soll_core::interner::Interner::from_parts(map, strings.clone())
             });
+
+        phases.interner_seed_us = since_us(interner_seed_start);
 
         let pipeline_start = Instant::now();
         let (result, build_timing) = run_pipeline(
@@ -500,14 +616,30 @@ impl CachedGraphBuilder {
             self.plugin_reducers,
         );
         let pipeline_ms = pipeline_start.elapsed().as_millis() as u64;
+        let pipeline_total_us = since_us(pipeline_start);
+        phases.facts_us = build_timing.facts_us;
+        phases.base_graph_us = build_timing.base_graph_us;
+        phases.pre_resolved_us = build_timing.pre_resolved_us;
+        phases.reducers_us = build_timing.reducers_us;
+        phases.assembly_us = build_timing.assembly_us;
+        phases.pipeline_other_us = pipeline_total_us.saturating_sub(
+            build_timing.facts_us
+                + build_timing.base_graph_us
+                + build_timing.pre_resolved_us
+                + build_timing.reducers_us
+                + build_timing.assembly_us,
+        );
 
         // Phase 4: Flush the git-aware cache with OID snapshot, blobs, and manifest.
         let cache_flush_start = Instant::now();
         let flush_handle: Option<JoinHandle<()>> = None;
         if let Some(ref gc_ref) = self.git_cache {
+            let blob_flush_start = Instant::now();
             gc_ref.flush().ok();
+            phases.blob_flush_us = since_us(blob_flush_start);
 
             // Write OID snapshot via GitCache (worktree-specific git-dir).
+            let oid_snapshot_start = Instant::now();
             if self.store_oid_snapshot {
                 let oid_pairs_for_git: Vec<(String, [u8; 20])> = snapshot
                     .git_index
@@ -527,6 +659,9 @@ impl CachedGraphBuilder {
                     gc_ref.store_oid_snapshot(&borrowed);
                 }
             }
+            phases.oid_snapshot_us = since_us(oid_snapshot_start);
+
+            let manifest_write_start = Instant::now();
 
             if self.write_manifest && gc_ref.is_tree_clean() {
                 // Build resolution cache entries for the manifest.
@@ -591,16 +726,21 @@ impl CachedGraphBuilder {
                     .ok();
             }
 
+            phases.manifest_write_us = since_us(manifest_write_start);
+
             // Opportunistic age-based pruning (30-day retention).
+            let prune_start = Instant::now();
             let _ = gc::prune_stale_manifests(
                 gc_ref.manifests_dir(),
                 gc_ref.packs_dir(),
                 std::time::Duration::from_secs(30 * 24 * 3600),
             );
+            phases.prune_us = since_us(prune_start);
         }
         let cache_flush_ms = cache_flush_start.elapsed().as_millis() as u64;
 
         let total_ms = total_start.elapsed().as_millis() as u64;
+        let total_us = since_us(total_start);
         let parse_timing = result.parse_timing.clone();
 
         let listing_ms = snapshot.listing_ms;
@@ -614,6 +754,8 @@ impl CachedGraphBuilder {
             file_set,
             extension_index,
             timing: CachedBuildTiming {
+                phases,
+                total_us,
                 total_ms,
                 listing_ms,
                 diff_ms,
