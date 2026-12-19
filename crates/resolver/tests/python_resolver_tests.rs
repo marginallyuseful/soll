@@ -2200,6 +2200,124 @@ mod python_resolver {
         }
 
         #[test]
+        fn relative_from_import_in_a_regular_package_finds_a_portion_outside_the_roots() {
+            let repository = repository(
+                &[
+                    "src/acme/__init__.py",
+                    "src/acme/core.py",
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/ext.py",
+                ],
+                &["", "src"],
+            );
+
+            assert_eq!(
+                repository.resolve("src/acme/core.py", ".", &["ext"]),
+                files(&["plugins/acme/__init__.py", "plugins/acme/ext.py"])
+            );
+        }
+
+        #[test]
+        fn relative_from_import_in_a_portion_outside_the_roots_finds_the_portion_in_a_root() {
+            let repository = repository(
+                &[
+                    "src/acme/__init__.py",
+                    "src/acme/ext.py",
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/core.py",
+                ],
+                &["", "src"],
+            );
+
+            assert_eq!(
+                repository.resolve("plugins/acme/core.py", ".", &["ext"]),
+                files(&["src/acme/__init__.py", "src/acme/ext.py"])
+            );
+        }
+
+        #[test]
+        fn leaves_a_relative_from_import_without_a_portion_that_has_the_name_unchanged() {
+            let repository = repository(
+                &[
+                    "src/acme/__init__.py",
+                    "src/acme/core.py",
+                    "src/acme/main.py",
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/other.py",
+                ],
+                &["", "src"],
+            );
+
+            assert_eq!(
+                repository.resolve("src/acme/main.py", ".core", &["V"]),
+                files(&["src/acme/core.py"])
+            );
+            assert_eq!(
+                repository.resolve("src/acme/main.py", ".", &["CONSTANT"]),
+                files(&[])
+            );
+        }
+
+        #[test]
+        fn adds_a_portion_outside_the_roots_to_a_star_import_of_a_regular_package() {
+            let repository = repository(
+                &[
+                    "src/acme/__init__.py",
+                    "src/acme/core.py",
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/ext.py",
+                ],
+                &["", "src"],
+            );
+
+            assert_eq!(
+                repository.resolve_star("tests/t.py", "acme"),
+                files(&[
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/ext.py",
+                    "src/acme/__init__.py",
+                    "src/acme/core.py",
+                ])
+            );
+        }
+
+        #[test]
+        fn leaves_a_star_import_without_a_portion_that_has_the_package_unchanged() {
+            let repository = repository(
+                &[
+                    "src/acme/__init__.py",
+                    "src/acme/sub/__init__.py",
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/other.py",
+                ],
+                &["", "src"],
+            );
+
+            assert_eq!(
+                repository.resolve_star("tests/t.py", "acme.sub"),
+                files(&["src/acme/__init__.py", "src/acme/sub/__init__.py"])
+            );
+        }
+
+        #[test]
+        fn relative_star_import_in_a_regular_package_finds_a_portion_outside_the_roots() {
+            let repository = repository(
+                &[
+                    "src/acme/__init__.py",
+                    "src/acme/core.py",
+                    "plugins/acme/__init__.py",
+                    "plugins/acme/ext.py",
+                ],
+                &["", "src"],
+            );
+
+            assert_eq!(
+                repository.resolve_star("src/acme/core.py", "."),
+                files(&["plugins/acme/__init__.py", "plugins/acme/ext.py"])
+            );
+        }
+
+        #[test]
         fn leaves_a_module_that_python_loads_at_startup_external() {
             for name in [
                 "sys",
