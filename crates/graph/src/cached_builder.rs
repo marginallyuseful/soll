@@ -583,8 +583,8 @@ impl CachedGraphBuilder {
             .then(|| cached_graph_result(resolved_manifest.as_mut(), graph_inv_key, &mut discard))
             .flatten();
         if let Some(result) = cached_result {
-            phases.graph_cache_us = since_us(graph_cache_start)
-                .saturating_sub(phases.working_tree_us);
+            phases.graph_cache_us =
+                since_us(graph_cache_start).saturating_sub(phases.working_tree_us);
             let total_ms = total_start.elapsed().as_millis() as u64;
             let total_us = since_us(total_start);
             let listing_ms = snapshot.listing_ms;
