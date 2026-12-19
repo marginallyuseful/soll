@@ -70,3 +70,77 @@ impl Vfs for DirtyPathsVfs<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soll_core::vfs::MemoryFs;
+
+    fn head_with_two_directories(root: &Path) -> MemoryFs {
+        let mut head = MemoryFs::new();
+        head.add(&root.join("src/util/index.ts"), "export const u = 1;\n");
+        head.add(&root.join("src/clean/index.ts"), "export const c = 1;\n");
+        head.add(&root.join("src/main.ts"), "export const m = 1;\n");
+        head
+    }
+
+    fn working_tree_without_the_util_directory(root: &Path) {
+        std::fs::create_dir_all(root.join("src/clean")).unwrap();
+        std::fs::write(root.join("src/clean/index.ts"), "export const c = 1;\n").unwrap();
+        std::fs::write(root.join("src/main.ts"), "export const m = 1;\n").unwrap();
+    }
+
+    fn dirty(paths: &[&str]) -> FxHashSet<String> {
+        paths.iter().map(|path| (*path).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_directory_whose_last_file_is_deleted_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        working_tree_without_the_util_directory(&root);
+        let head = head_with_two_directories(&root);
+        let vfs = DirtyPathsVfs::new(&head, root.clone(), dirty(&["src/util/index.ts"]));
+
+        assert!(!vfs.is_dir(&root.join("src/util")));
+        assert!(!vfs.is_file(&root.join("src/util/index.ts")));
+    }
+
+    #[test]
+    fn the_listing_of_a_dirty_directory_omits_the_deleted_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        working_tree_without_the_util_directory(&root);
+        let head = head_with_two_directories(&root);
+        let vfs = DirtyPathsVfs::new(&head, root.clone(), dirty(&["src/util/index.ts"]));
+
+        let mut listing = vfs.read_dir(&root.join("src")).unwrap();
+        listing.sort();
+        assert_eq!(
+            listing,
+            vec![root.join("src/clean"), root.join("src/main.ts")]
+        );
+    }
+
+    #[test]
+    fn a_clean_directory_is_answered_from_the_head_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let head = head_with_two_directories(&root);
+        let vfs = DirtyPathsVfs::new(&head, root.clone(), dirty(&["src/util/index.ts"]));
+
+        assert!(vfs.is_dir(&root.join("src/clean")));
+    }
+
+    #[test]
+    fn a_directory_with_a_new_staged_file_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        std::fs::create_dir_all(root.join("src/added")).unwrap();
+        std::fs::write(root.join("src/added/index.ts"), "export const a = 1;\n").unwrap();
+        let head = MemoryFs::new();
+        let vfs = DirtyPathsVfs::new(&head, root.clone(), dirty(&["src/added/index.ts"]));
+
+        assert!(vfs.is_dir(&root.join("src/added")));
+    }
+}
