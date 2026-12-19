@@ -31,8 +31,9 @@ use soll_core::DiagnosticBag;
 use soll_core::WorkspaceTopology;
 use soll_discovery::types::{DiscoveryMode, SourceSnapshot};
 use soll_discovery::{DiscoveryOptions, ExplicitSources, GitSourceDiscovery, SourceDiscovery};
+use soll_facts::collection::effective_fingerprint;
 use soll_facts::custom::registry::FactCollectorRegistry;
-use soll_git_index::CacheValidator;
+use soll_git_index::{working_tree_matches_index, CacheValidator};
 
 use crate::compose::PluginReducers;
 use crate::facts_pipeline::{
@@ -447,11 +448,17 @@ impl CachedGraphBuilder {
 
         // Resolve the best available manifest from the git-aware cache.
         let manifest_start = Instant::now();
-        let collector_fp = self
+        let registry_fp = self
             .registry
             .as_ref()
             .map(|r| r.fingerprint())
             .unwrap_or_else(|| FactCollectorRegistry::new().with_defaults().fingerprint());
+        let versioned_source_hash = if self.config.cache.source_versioned {
+            self.source_hash.as_deref()
+        } else {
+            None
+        };
+        let collector_fp = effective_fingerprint(&registry_fp, versioned_source_hash);
         let resolved_manifest = self.git_cache.as_ref().and_then(|gc| {
             gc.resolve_manifest(100, CACHE_SCHEMA_VERSION, &collector_fp, config_hash)
         });
@@ -501,7 +508,16 @@ impl CachedGraphBuilder {
         let has_oid_changes = cache_validator.as_ref().is_none_or(|v| v.has_oid_changes());
         phases.graph_cache_us = since_us(graph_cache_start);
 
-        if !has_oid_changes {
+        let mut working_tree_matches_index: Option<bool> = None;
+        let graph_cache_candidate = !has_oid_changes
+            && resolved_manifest
+                .as_ref()
+                .is_some_and(|m| m.changed_since.is_none() && m.graph_bytes.is_some());
+        if graph_cache_candidate {
+            working_tree_matches_index = Some(check_working_tree(&snapshot, &self.root));
+        }
+
+        if working_tree_matches_index == Some(true) {
             if let Some(ref m) = resolved_manifest {
                 if m.changed_since.is_none() {
                     if let Some(ref graph_bytes) = m.graph_bytes {
@@ -596,11 +612,7 @@ impl CachedGraphBuilder {
                 .as_ref()
                 .map(|gc| gc.as_ref() as &dyn BlobCache),
             resolved_manifest: resolved_manifest.as_ref(),
-            source_hash: if self.config.cache.source_versioned {
-                self.source_hash.as_deref()
-            } else {
-                None
-            },
+            source_hash: versioned_source_hash,
         };
 
         // Extract manifest interner strings for seeding.
@@ -651,9 +663,14 @@ impl CachedGraphBuilder {
             gc_ref.flush().ok();
             phases.blob_flush_us = since_us(blob_flush_start);
 
+            let tree_clean = (self.store_oid_snapshot || self.write_manifest)
+                && gc_ref.is_tree_clean()
+                && working_tree_matches_index
+                    .unwrap_or_else(|| check_working_tree(&snapshot, &self.root));
+
             // Write OID snapshot via GitCache (worktree-specific git-dir).
             let oid_snapshot_start = Instant::now();
-            if self.store_oid_snapshot {
+            if self.store_oid_snapshot && tree_clean {
                 let oid_pairs_for_git: Vec<(String, [u8; 20])> = snapshot
                     .git_index
                     .as_ref()
@@ -676,7 +693,7 @@ impl CachedGraphBuilder {
 
             let manifest_write_start = Instant::now();
 
-            if self.write_manifest && gc_ref.is_tree_clean() {
+            if self.write_manifest && tree_clean {
                 // Build resolution cache entries for the manifest.
                 let manifest_res_entries = build_resolution_cache_entries(
                     &build_timing.pipeline.resolution_entries,
@@ -685,16 +702,9 @@ impl CachedGraphBuilder {
 
                 // Build graph cache bytes for the manifest.
                 let manifest_graph_bytes = {
-                    let skip = cache_validator
-                        .as_ref()
-                        .is_some_and(|v| v.has_oid_changes());
-                    if skip {
-                        None
-                    } else {
-                        let mut gcd = graph_to_cached(&result.graph, &result.interner);
-                        gcd.invalidation_key = graph_inv_key;
-                        postcard::to_allocvec(&gcd).ok()
-                    }
+                    let mut gcd = graph_to_cached(&result.graph, &result.interner);
+                    gcd.invalidation_key = graph_inv_key;
+                    postcard::to_allocvec(&gcd).ok()
                 };
 
                 // Build extension index entries for the manifest.
@@ -861,8 +871,21 @@ fn build_cache_validator(
 ) -> Option<CacheValidator> {
     let git_index = snapshot.git_index.as_ref()?;
     let gc = git_cache?;
-    let stored_oids = gc.load_oid_snapshot()?;
-    Some(CacheValidator::new(git_index, &stored_oids))
+    let (stored_oids, snapshot_head) = gc.load_oid_snapshot_with_head()?;
+    let mut validator = CacheValidator::new(git_index, &stored_oids);
+    let head = gc.odb().resolve_ref("HEAD")?;
+    if head != snapshot_head {
+        let moved = gc.odb().diff_tree_paths(&snapshot_head, &head)?;
+        validator.mark_changed(moved.iter().map(String::as_str));
+    }
+    Some(validator)
+}
+
+fn check_working_tree(snapshot: &SourceSnapshot, root: &Path) -> bool {
+    snapshot
+        .git_index
+        .as_ref()
+        .is_none_or(|index| working_tree_matches_index(index, root))
 }
 
 /// Resolves workspace topology from the manifest or full discovery.

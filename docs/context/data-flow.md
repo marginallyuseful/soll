@@ -33,6 +33,17 @@ All `FileId` values use **forward-slash, git-root-relative paths** throughout ev
 - Only re-process files with new hashes
 - One mmap + one parse + arena alloc per changed file (steady-state budget)
 
+## Cache validity rule
+
+A cache read that does not hash the file (tier 1 by path, the graph cache) and every cache write that other runs will trust (the manifest, the OID snapshot) must first show that the working tree equals the commit state it names:
+
+- the index OID of the path equals the stored snapshot, and the snapshot was written for a commit whose tree differs from HEAD only in the paths that the validator marks as changed;
+- the stat of the file (lstat) equals the stat in the index;
+- the path is not in the diff between the manifest commit and HEAD;
+- one fingerprint, `effective_fingerprint`, is used for the manifest write, the manifest lookup and the blob comparison.
+
+A path that fails any of these is read and hashed. A manifest or snapshot is written only when no tracked file fails them.
+
 ## Output contract (CLI)
 
 ```json

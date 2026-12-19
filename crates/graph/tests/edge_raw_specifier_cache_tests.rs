@@ -98,6 +98,50 @@ fn edge_raw_specifier_cache_none_round_trip() {
     );
 }
 
+#[test]
+fn edge_raw_specifier_none_survives_the_postcard_manifest_encoding() {
+    let mut interner = Interner::new();
+    let id_a = FileId::new(interner.intern("src/test.ts"));
+    let id_b = FileId::new(interner.intern("vitest.config.ts"));
+    let id_c = FileId::new(interner.intern("src/c.ts"));
+    let spec = ModuleSpecifier::new(interner.intern("./c"));
+
+    let mut graph = ImportGraph::new();
+    for (id, path) in [
+        (id_a, "src/test.ts"),
+        (id_b, "vitest.config.ts"),
+        (id_c, "src/c.ts"),
+    ] {
+        graph.add_node(FileNode {
+            file_id: id,
+            path: RootRelativePath::new(path),
+            annotations: Default::default(),
+        });
+    }
+    graph.add_edge(FileEdge {
+        from: id_a,
+        to: id_b,
+        kind: EdgeKind::Resolved,
+        is_type_only: false,
+        symbol_flow: None,
+        raw_specifier: None,
+    });
+    graph.add_edge(FileEdge {
+        from: id_a,
+        to: id_c,
+        kind: EdgeKind::Resolved,
+        is_type_only: false,
+        symbol_flow: None,
+        raw_specifier: Some(spec),
+    });
+
+    let cached = graph_to_cached(&graph, &interner);
+    let bytes = postcard::to_allocvec(&cached).expect("encode");
+    let decoded: GraphCacheFile = postcard::from_bytes(&bytes).expect("decode");
+
+    assert_eq!(decoded, cached);
+}
+
 /// Simulates loading a cache produced by an older binary by deserializing
 /// a JSON `GraphCacheFile` whose `CachedGraphEdge` entries lack the
 /// `raw_specifier` field. Deserialization must succeed and yield
