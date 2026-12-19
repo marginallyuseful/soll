@@ -1,0 +1,253 @@
+#!/usr/bin/env bun
+/**
+ * Compares the `soll affected pytest` selection with the pytest ground truth of the Python corpus.
+ * Each mutation runs in a fresh git repository with the corpus as HEAD~1 and the mutation as HEAD.
+ * Exits 1 when a mutation without a gap marker has a failing test file that soll does not select.
+ *
+ * Usage:
+ *   bun scripts/python-soll-check.ts --soll target/debug/soll
+ *   bun scripts/python-soll-check.ts --soll target/debug/soll --only <id>[,<id>]
+ */
+
+import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import {
+  applyEdit,
+  copyTracked,
+  gitEnv,
+  loadMutations,
+  selectMutations,
+  type Expected,
+  type Mutation,
+  type MutationResult,
+} from "./python-ground-truth";
+
+const FIXTURE_DIR = resolve(import.meta.dir, "../crates/integration-tests/fixtures/python-ground-truth");
+const REPO_DIR = join(FIXTURE_DIR, "repo");
+const EXPECTED_PATH = join(FIXTURE_DIR, "expected.json");
+const DEFAULT_SOLL = resolve(import.meta.dir, "../target/debug/soll");
+const REPOSITORY_ROOT = ".";
+
+export interface Selection {
+  files: string[];
+  runAllRoots: string[];
+}
+
+export type Status = "pass" | "miss" | "gap" | "control" | "error";
+
+export interface Judgement {
+  id: string;
+  status: Status;
+  failing: string[];
+  selected: string[];
+  missed: string[];
+  selectedCount: number;
+  size: number;
+  gap?: string;
+  error?: string;
+}
+
+interface Entry {
+  rootdir: string;
+  runAll?: boolean;
+  testFiles?: string[];
+}
+
+interface Envelope {
+  ok?: boolean;
+  data?: { runAll?: boolean; projects?: Entry[] };
+  errors?: { message?: string }[];
+}
+
+function repositoryPath(rootdir: string, file: string): string {
+  return rootdir === REPOSITORY_ROOT ? file : `${rootdir}/${file}`;
+}
+
+/** Read the selected repository paths and the roots of the entries that run all from a soll envelope. */
+export function readSelection(value: unknown): Selection {
+  const envelope = value as Envelope;
+  if (envelope.ok !== true || !envelope.data) {
+    const messages = (envelope.errors ?? []).map((error) => error.message ?? "").join("; ");
+    throw new Error(`soll returned no selection: ${messages}`);
+  }
+  const projects = envelope.data.projects ?? [];
+  const files = projects.flatMap((entry) =>
+    (entry.testFiles ?? []).map((file) => repositoryPath(entry.rootdir, file)),
+  );
+  const runAllRoots = envelope.data.runAll
+    ? [REPOSITORY_ROOT]
+    : projects.filter((entry) => entry.runAll).map((entry) => entry.rootdir);
+  return { files: [...new Set(files)].sort(), runAllRoots };
+}
+
+function isBelow(file: string, root: string): boolean {
+  return root === REPOSITORY_ROOT || file.startsWith(`${root}/`);
+}
+
+/** A file is selected when an entry lists it or when an entry that runs all has it below its root. */
+export function isSelected(file: string, selection: Selection): boolean {
+  return (
+    selection.files.includes(file) || selection.runAllRoots.some((root) => isBelow(file, root))
+  );
+}
+
+/** Compare one selection with the failing files of the ground truth. A gap or a control never fails the run. */
+export function judge(
+  m: Mutation,
+  truth: MutationResult,
+  selection: Selection,
+  allTestFiles: string[],
+): Judgement {
+  const failing = truth.failing_test_files;
+  const missed = failing.filter((file) => !isSelected(file, selection));
+  const selectedCount = allTestFiles.filter((file) => isSelected(file, selection)).length;
+  const status: Status =
+    m.expect === "no-failure" ? "control" : m.gap ? "gap" : missed.length === 0 ? "pass" : "miss";
+  const judgement: Judgement = {
+    id: m.id,
+    status,
+    failing,
+    selected: selection.runAllRoots.length > 0
+      ? selection.runAllRoots.map((root) => `runAll:${root}`)
+      : selection.files,
+    missed,
+    selectedCount,
+    size: allTestFiles.length === 0 ? 0 : selectedCount / allTestFiles.length,
+  };
+  if (m.gap) judgement.gap = m.gap;
+  return judgement;
+}
+
+export function median(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+function list(files: string[]): string {
+  return files.length === 0 ? "(none)" : files.join(",");
+}
+
+function round(value: number): number {
+  return Math.round(value * 1000) / 1000;
+}
+
+/** Render the summary line, then one line for each miss, error, gap and control, then the size of each mutation. */
+export function summarize(judgements: Judgement[], testFileCount: number): string[] {
+  const count = (status: Status) => judgements.filter((j) => j.status === status).length;
+  const sizes = judgements.filter((j) => j.status !== "error").map((j) => j.size);
+  const lines = [
+    `summary: mutations=${judgements.length} pass=${count("pass")} miss=${count("miss")} gap=${count("gap")} control=${count("control")} error=${count("error")} median-size=${round(median(sizes))} test-files=${testFileCount}`,
+  ];
+  for (const j of judgements.filter((j) => j.status === "miss"))
+    lines.push(`miss ${j.id}: failing=${list(j.failing)} selected=${list(j.selected)} missed=${list(j.missed)}`);
+  for (const j of judgements.filter((j) => j.status === "error"))
+    lines.push(`error ${j.id}: ${j.error}`);
+  for (const j of judgements.filter((j) => j.gap !== undefined))
+    lines.push(`gap ${j.id} (${j.gap}): missed=${list(j.missed)} selected=${list(j.selected)}`);
+  for (const j of judgements.filter((j) => j.status === "control"))
+    lines.push(`control ${j.id}: selected ${j.selectedCount}/${testFileCount}`);
+  for (const j of judgements)
+    lines.push(`size ${j.id}: ${j.selectedCount}/${testFileCount} (${j.status})`);
+  return lines;
+}
+
+export function hasFailure(judgements: Judgement[]): boolean {
+  return judgements.some((j) => j.status === "miss" || j.status === "error");
+}
+
+function git(repo: string, args: string[]): void {
+  const run = Bun.spawnSync(
+    ["git", "-c", "commit.gpgsign=false", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
+    { cwd: repo, env: gitEnv(process.env) },
+  );
+  if (run.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed: ${run.stderr.toString().trim()}`);
+}
+
+function commitAll(repo: string, message: string): void {
+  git(repo, ["add", "--all"]);
+  git(repo, ["commit", "-q", "-m", message]);
+}
+
+/** Copy `source` to `repo`, commit it, apply the mutation and commit again, so that HEAD~1 is the corpus. */
+export function prepareRepository(source: string, repo: string, m: Mutation): void {
+  cpSync(source, repo, { recursive: true });
+  git(repo, ["init", "-q"]);
+  commitAll(repo, "corpus");
+  applyEdit(repo, m);
+  commitAll(repo, `mutation ${m.id}`);
+}
+
+function runSoll(soll: string, repo: string): Selection {
+  const run = Bun.spawnSync([soll, "affected", "pytest", "--base", "HEAD~1"], {
+    cwd: repo,
+    env: gitEnv(process.env),
+  });
+  const stdout = run.stdout.toString();
+  try {
+    return readSelection(JSON.parse(stdout));
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`${reason} (exit ${run.exitCode}) ${run.stderr.toString().trim().slice(0, 400)}`);
+  }
+}
+
+function checkOne(soll: string, source: string, m: Mutation, expected: Expected): Judgement {
+  const truth = expected.mutations[m.id];
+  const tmp = mkdtempSync(join(tmpdir(), "soll-check-"));
+  try {
+    if (!truth) throw new Error("expected.json has no result for this mutation");
+    const repo = join(tmp, "repo");
+    prepareRepository(source, repo, m);
+    return judge(m, truth, runSoll(soll, repo), expected.baseline_test_files);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { id: m.id, status: "error", failing: truth?.failing_test_files ?? [], selected: [], missed: [], selectedCount: 0, size: 0, error: message };
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+function parseArgs(argv: string[]): { soll: string; only: string[] | null } {
+  const args = { soll: DEFAULT_SOLL, only: null as string[] | null };
+  for (let i = 0; i < argv.length; i++) {
+    const value = argv[i + 1];
+    if (value === undefined || value.startsWith("--")) throw new Error(`${argv[i]} needs a value`);
+    if (argv[i] === "--soll") args.soll = resolve(value);
+    else if (argv[i] === "--only") args.only = value.split(",");
+    else throw new Error(`unknown argument: ${argv[i]}`);
+    i++;
+  }
+  return args;
+}
+
+function main(): void {
+  const args = parseArgs(process.argv.slice(2));
+  const expected = JSON.parse(readFileSync(EXPECTED_PATH, "utf8")) as Expected;
+  const mutations = selectMutations(loadMutations(), args.only);
+  const snapshot = mkdtempSync(join(tmpdir(), "soll-check-src-"));
+  try {
+    const source = join(snapshot, "repo");
+    copyTracked(REPO_DIR, source);
+    const judgements = mutations.map((m, i) => {
+      const judgement = checkOne(args.soll, source, m, expected);
+      console.error(`[${i + 1}/${mutations.length}] ${m.id}: ${judgement.status}`);
+      return judgement;
+    });
+    for (const line of summarize(judgements, expected.baseline_test_files.length)) console.log(line);
+    if (hasFailure(judgements)) process.exitCode = 1;
+  } finally {
+    rmSync(snapshot, { recursive: true, force: true });
+  }
+}
+
+if (import.meta.main) {
+  try {
+    main();
+  } catch (error) {
+    console.error(`FAIL: ${error instanceof Error ? error.message : error}`);
+    process.exit(1);
+  }
+}
