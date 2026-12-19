@@ -6,6 +6,7 @@
 //! is stable before metadata is attached.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use rustc_hash::FxHashMap;
@@ -16,7 +17,7 @@ use crate::reducer::builtins::resolve_utils::{bare_package_name, is_relative_spe
 use crate::types::{EdgeKind, FileEdge};
 use soll_core::error::{Diagnostic, ErrorCode};
 use soll_core::symbol_flow::SymbolFlow;
-use soll_core::{FileId, WorkspaceTopology};
+use soll_core::{FileId, Vfs, WorkspaceTopology};
 use soll_parser::types::ExportKind;
 use soll_resolver::import_trace::{ImportSite, UnresolvedImport, UnresolvedReason};
 
@@ -366,6 +367,8 @@ impl Pipeline {
         let mut winner_cache: FxHashMap<String, Option<String>> =
             FxHashMap::with_capacity_and_hasher(resolved_work.len(), Default::default());
 
+        let mut importer_source = ImporterSource::default();
+
         let resolve_loop_start = Instant::now();
         for (
             from_file_id,
@@ -484,9 +487,9 @@ impl Pipeline {
                         );
 
                         // Compute 1-based line/column from byte offset if the
-                        // source is still readable (OS page cache makes this cheap).
-                        if let Ok(source) = ctx.vfs.read_to_string(&ctx.root.join(&from_path)) {
-                            diag = diag.with_location(span.start_line_column(&source));
+                        // source is still readable.
+                        if let Some(source) = importer_source.read(&from_path, ctx.root, ctx.vfs) {
+                            diag = diag.with_location(span.start_line_column(source));
                         }
 
                         ctx.diagnostics.push(diag);
@@ -496,11 +499,9 @@ impl Pipeline {
                             specifier: &specifier,
                             span: Some(span),
                         };
-                        let source = ctx.vfs.read_to_string(&ctx.root.join(&from_path)).ok();
-                        ctx.diagnostics.push(
-                            UnresolvedImport::at_site(&site, source.as_deref(), reason)
-                                .to_diagnostic(),
-                        );
+                        let source = importer_source.read(&from_path, ctx.root, ctx.vfs);
+                        ctx.diagnostics
+                            .push(UnresolvedImport::at_site(&site, source, reason).to_diagnostic());
                     }
                 }
             }
@@ -644,4 +645,20 @@ fn has_reexport(exports: &[soll_parser::types::ExportRecord]) -> bool {
                 | ExportKind::ReExportNamespace { .. }
         )
     })
+}
+
+#[derive(Default)]
+struct ImporterSource {
+    path: Option<PathBuf>,
+    text: Option<String>,
+}
+
+impl ImporterSource {
+    fn read(&mut self, importer: &Path, root: &Path, vfs: &dyn Vfs) -> Option<&str> {
+        if self.path.as_deref() != Some(importer) {
+            self.text = vfs.read_to_string(&root.join(importer)).ok();
+            self.path = Some(importer.to_path_buf());
+        }
+        self.text.as_deref()
+    }
 }

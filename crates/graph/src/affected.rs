@@ -369,7 +369,7 @@ impl Propagation<'_> {
     fn is_barrel(&self, file_id: FileId) -> bool {
         self.graph
             .node(file_id)
-            .is_some_and(|n| n.annotations.get(&BARREL).is_some())
+            .is_some_and(|n| n.annotations.has(&BARREL))
     }
 
     fn enqueue(&mut self, file_id: FileId) {

@@ -1,8 +1,9 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use soll_core::error::{Diagnostic, ErrorCode};
 use soll_core::workspace::{WorkspacePackage, WorkspaceTopology};
-use soll_core::{DiagnosticBag, Interner, MemoryFs};
+use soll_core::{DiagnosticBag, Interner, MemoryFs, Vfs};
 use soll_facts::types::FactsMap;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::builtins::external_fallback::ExternalFallbackReducer;
@@ -79,7 +80,10 @@ fn synthetic_topology() -> WorkspaceTopology {
 }
 
 fn build_synthetic_graph() -> GraphBuildResult {
-    let fs = synthetic_files();
+    build_synthetic_graph_on(&synthetic_files())
+}
+
+fn build_synthetic_graph_on(fs: &dyn Vfs) -> GraphBuildResult {
     let topology = synthetic_topology();
     let files: Vec<PathBuf> = [
         "/project/apps/web/src/main.ts",
@@ -94,7 +98,7 @@ fn build_synthetic_graph() -> GraphBuildResult {
         files: &files,
         root: Path::new(ROOT),
         topology: &topology,
-        vfs: &fs,
+        vfs: fs,
         file_set: None,
         extension_index: None,
         cache_validator: None,
@@ -390,5 +394,63 @@ fn unresolved_evidence_graph_attribution_does_not_count_an_unresolved_import() {
             ("ExternalFallback", 1),
             ("Workspace", 2)
         ]
+    );
+}
+
+struct CountingFs {
+    files: MemoryFs,
+    reads_of_main: AtomicUsize,
+}
+
+impl CountingFs {
+    fn count(&self, path: &Path) {
+        if path.ends_with(MAIN_TS) {
+            self.reads_of_main.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Vfs for CountingFs {
+    fn read_to_string(&self, path: &Path) -> std::io::Result<String> {
+        self.count(path);
+        self.files.read_to_string(path)
+    }
+
+    fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+        self.count(path);
+        self.files.read(path)
+    }
+
+    fn is_file(&self, path: &Path) -> bool {
+        self.files.is_file(path)
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        self.files.is_dir(path)
+    }
+
+    fn read_dir(&self, dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+        self.files.read_dir(dir)
+    }
+
+    fn file_size(&self, path: &Path) -> std::io::Result<u64> {
+        self.files.file_size(path)
+    }
+}
+
+#[test]
+fn unresolved_evidence_graph_reads_the_importer_once_for_its_unresolved_imports() {
+    let fs = CountingFs {
+        files: synthetic_files(),
+        reads_of_main: AtomicUsize::new(0),
+    };
+
+    let result = build_synthetic_graph_on(&fs);
+
+    assert_eq!(unresolved_diagnostics(&result).len(), 3);
+    let one_read_for_the_facts_and_one_for_the_diagnostics = 2;
+    assert_eq!(
+        fs.reads_of_main.load(Ordering::Relaxed),
+        one_read_for_the_facts_and_one_for_the_diagnostics
     );
 }
