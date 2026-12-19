@@ -18,7 +18,12 @@ use crate::python_startup::is_startup_module;
 
 const PACKAGE_INIT: &str = "__init__";
 const MAIN_MODULE: &str = "__main__";
-const PATH_EXTENSIONS: [&str; 3] = ["__path__", "extend_path", "declare_namespace"];
+const PATH_EXTENSIONS: [&str; 4] = [
+    "__path__",
+    "extend_path",
+    "declare_namespace",
+    "submodule_search_locations",
+];
 const IMPORT_DEPTH_LIMIT: usize = 4;
 
 /// The result of one Python import.

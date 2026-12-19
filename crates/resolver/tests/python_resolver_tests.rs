@@ -2555,7 +2555,12 @@ mod python_resolver {
 
         #[test]
         fn relative_import_counts_each_mention_of_a_path_extension() {
-            for mention in ["# __path__", "'declare_namespace'", "x = extend_path"] {
+            for mention in [
+                "# __path__",
+                "'declare_namespace'",
+                "x = extend_path",
+                "__spec__.submodule_search_locations.append(x)",
+            ] {
                 let repository =
                     repository_with_an_extending_package_before_the_importer(mention, mention);
 
