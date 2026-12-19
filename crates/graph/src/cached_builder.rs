@@ -133,6 +133,22 @@ pub struct CachedBuildResult {
     /// Callers should call `flush_handle.join()` after producing output
     /// but before process exit to ensure the cache is persisted to disk.
     pub flush_handle: Option<JoinHandle<()>>,
+    /// Build intermediates that nothing reads after the build.
+    ///
+    /// Dropping them frees tens of milliseconds of heap on a large graph. A
+    /// caller that exits the process right after printing can keep this value
+    /// alive until exit instead of paying for the frees.
+    pub discard: Discard,
+}
+
+/// Heap-heavy build intermediates handed back to the caller to drop when convenient.
+#[derive(Default)]
+pub struct Discard(Vec<Box<dyn std::any::Any + Send>>);
+
+impl Discard {
+    fn keep<T: Send + 'static>(&mut self, value: T) {
+        self.0.push(Box::new(value));
+    }
 }
 
 impl CachedBuildResult {
@@ -165,6 +181,7 @@ impl CachedBuildResult {
             extension_index: FxHashMap::default(),
             timing: CachedBuildTiming::default(),
             flush_handle: None,
+            discard: Discard::default(),
         }
     }
 
@@ -543,8 +560,9 @@ impl CachedGraphBuilder {
             phases.working_tree_us = since_us(working_tree_start);
         }
 
+        let mut discard = Discard::default();
         let cached_result = (working_tree_matches_index == Some(true))
-            .then(|| cached_graph_result(resolved_manifest.as_mut(), graph_inv_key))
+            .then(|| cached_graph_result(resolved_manifest.as_mut(), graph_inv_key, &mut discard))
             .flatten();
         if let Some(result) = cached_result {
             phases.graph_cache_us = since_us(graph_cache_start)
@@ -553,6 +571,8 @@ impl CachedGraphBuilder {
             let total_us = since_us(total_start);
             let listing_ms = snapshot.listing_ms;
             let diff_ms = snapshot.diff_ms;
+            discard.keep(resolved_manifest);
+            discard.keep(cache_validator);
             return Ok(CachedBuildResult {
                 result,
                 root: self.root,
@@ -581,6 +601,7 @@ impl CachedGraphBuilder {
                     cache_write_us: 0,
                 },
                 flush_handle: None,
+                discard,
             });
         }
 
@@ -795,6 +816,9 @@ impl CachedGraphBuilder {
 
         let listing_ms = snapshot.listing_ms;
         let diff_ms = snapshot.diff_ms;
+        discard.keep(resolved_manifest);
+        discard.keep(cache_validator);
+        discard.keep(index_sizes);
 
         Ok(CachedBuildResult {
             result,
@@ -824,6 +848,7 @@ impl CachedGraphBuilder {
                 parse_timing,
             },
             flush_handle,
+            discard,
         })
     }
 }
@@ -1101,6 +1126,7 @@ fn file_candidate_directory(from_dir: &str, specifier: &str) -> String {
 fn cached_graph_result(
     manifest: Option<&mut ResolvedManifest>,
     invalidation_key: [u8; 8],
+    discard: &mut Discard,
 ) -> Option<GraphBuildResult> {
     let manifest = manifest.filter(|manifest| manifest.changed_since.is_none())?;
     let graph_cache: GraphCacheFile = postcard::from_bytes(manifest.graph_bytes.as_ref()?).ok()?;
@@ -1109,13 +1135,15 @@ fn cached_graph_result(
     }
     let diagnostics = diagnostics_from_cached(&graph_cache.diagnostics)?;
     let (graph, interner) = graph_from_cached(&graph_cache);
+    let content_hashes = std::mem::take(&mut manifest.entries);
+    discard.keep(graph_cache);
     Some(GraphBuildResult {
         graph,
         parsed_files: HashMap::new(),
         diagnostics,
         interner,
         parse_timing: ParseTimingProfile::default(),
-        content_hashes: std::mem::take(&mut manifest.entries),
+        content_hashes,
     })
 }
 
