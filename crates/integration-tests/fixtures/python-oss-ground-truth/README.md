@@ -28,6 +28,8 @@ selection with these results. Each failed test file must be in the selection.
 - `break-function`: up to 3 module-level functions per package module.
 - `corrupt-data`: non-Python test files whose name a test source mentions.
 
+Not mutated: methods, nested functions, module-level functions after the third, and configuration files such as `pyproject.toml` or `tox.ini`.
+
 A `conftest.py` that pytest does not load in the run, such as one under `examples/`, gets outcome `no-failure`.
 
 ## Outcomes
@@ -35,7 +37,7 @@ A `conftest.py` that pytest does not load in the run, such as one under `example
 - `failed`: at least one test file has a new failing test.
 - `no-failure`: no test fails that did not fail in the baseline.
 - `startup-failure`: pytest wrote no report. All test files count as failed.
-- `timeout`: pytest ran longer than 10 minutes. The process group was killed. All test files count as failed.
+- `timeout`: pytest ran longer than 30 minutes. The process group was killed. All test files count as failed.
 - `error`: the driver failed on this mutation. All test files count as failed.
 
 ## Baseline exclusion

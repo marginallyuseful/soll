@@ -1,6 +1,14 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -571,6 +579,33 @@ describe("with pytest", () => {
     expect(raw.status).toBe("timeout");
     expect(raw.unseenFiles).toEqual(["tests/test_hang.py"]);
   }, 120_000);
+
+  test("the import check accepts a work directory behind a symlink", () => {
+    const link = join(scratch("link"), "root");
+    symlinkSync(scratch("real"), link);
+    const clean = join(link, "clean");
+    writeFiles(clean, { "pkg/__init__.py": "" });
+    const env: driver.Env = { root: link, cfg: CFG, venv, clean, timeoutMs: 1000 };
+    expect(() => driver.assertImportsFromCopy(env)).not.toThrow();
+    expect(existsSync(join(link, "copies", "probe"))).toBe(false);
+  });
+
+  test("the import check fails when the package comes from the installed environment", () => {
+    const env = makeEnv({ "tests/test_a.py": "" });
+    env.cfg = { ...CFG, pkgDir: "installedonly" };
+    const sitePackages = run([
+      join(venv, "bin/python"),
+      "-c",
+      "import site; print(site.getsitepackages()[0])",
+    ]).trim();
+    const installed = join(sitePackages, "installedonly");
+    writeFiles(sitePackages, { "installedonly/__init__.py": "" });
+    try {
+      expect(() => driver.assertImportsFromCopy(env)).toThrow(/not imported from the copy/);
+    } finally {
+      rmSync(installed, { recursive: true, force: true });
+    }
+  });
 
   test("freezePackages lists the installed packages with versions", () => {
     expect(driver.freezePackages(venv)).toContain("pytest==8.4.1");

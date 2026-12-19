@@ -27,11 +27,12 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 
 const FIXTURE_DIR = resolve(
   import.meta.dir,
@@ -39,7 +40,7 @@ const FIXTURE_DIR = resolve(
 );
 const MUTATION_MARK = 'raise RuntimeError("soll-mutation")';
 const BAD_DATA_LINE = "{% soll-mutation %}\n";
-const PYTEST_TIMEOUT_MS = 10 * 60 * 1000;
+const PYTEST_TIMEOUT_MS = 30 * 60 * 1000;
 const PYTHON_VERSION = "3.12";
 const PLUGIN_NAME = "soll_ground_truth";
 const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
@@ -798,6 +799,27 @@ export function analyzeBaseline(reports: Report[]): {
   };
 }
 
+/** Fail when the package imports from another place than the copy. The installed environment would hide a mutation. */
+export function assertImportsFromCopy(env: Env): void {
+  const probe = copyTree(env, "probe");
+  const modName = basename(env.cfg.pkgDir);
+  try {
+    const modFile = sh(
+      [
+        join(env.venv, "bin/python"),
+        "-c",
+        "import " + modName + ";print(" + modName + ".__file__)",
+      ],
+      probe,
+      { PYTHONPATH: resolve(probe, env.cfg.pythonPath) },
+    ).trim();
+    if (!realpathSync(modFile).startsWith(realpathSync(probe) + sep))
+      throw new Error("package is not imported from the copy: " + modFile);
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+}
+
 /** Run the baseline twice and return the summaries, the test files, the failing node ids and the flaky node ids. */
 export async function baseline(env: Env) {
   const reports: Report[] = [];
@@ -845,16 +867,7 @@ async function main() {
   ])
     .trim()
     .split(" ");
-  const probe = copyTree(env, "probe");
-  const modName = basename(cfg.pkgDir);
-  const modFile = sh(
-    [join(env.venv, "bin/python"), "-c", "import " + modName + ";print(" + modName + ".__file__)"],
-    probe,
-    { PYTHONPATH: resolve(probe, cfg.pythonPath) },
-  ).trim();
-  rmSync(probe, { recursive: true, force: true });
-  if (!modFile.startsWith(probe))
-    throw new Error("package is not imported from the copy: " + modFile);
+  assertImportsFromCopy(env);
   console.error("sha " + sha + ", python " + python[0] + ", pytest " + python[1]);
 
   const base = await baseline(env);
