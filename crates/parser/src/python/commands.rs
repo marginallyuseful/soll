@@ -407,11 +407,9 @@ impl<'t> Extractor<'_, 't> {
                 let class = self.param_class(*program, chain);
                 self.push_site(call, PythonSiteKind::SubprocessUnresolved, Some(class));
             }
-            Some(Token::Literal(program)) => {
+            Some(Token::Literal(_)) => {
                 self.record_program_words(call, segment);
-                if !PROGRAMS_WITH_ANOTHER_MODULE_FLAG.contains(&basename(program)) {
-                    self.record_module_flags(call, segment);
-                }
+                self.record_module_flags(call, segment);
             }
             _ => {}
         }
@@ -433,7 +431,13 @@ impl<'t> Extractor<'_, 't> {
     }
 
     fn record_module_flags(&mut self, call: Node<'t>, segment: &[Token<'t>]) {
-        for pair in segment.windows(2) {
+        let end = segment
+            .iter()
+            .position(|token| {
+                matches!(token, Token::Literal(word) if PROGRAMS_WITH_ANOTHER_MODULE_FLAG.contains(&basename(word)))
+            })
+            .unwrap_or(segment.len());
+        for pair in segment[..end].windows(2) {
             if let [Token::Literal(flag), Token::Literal(module)] = pair {
                 if flag == "-m" && is_module_name(module) {
                     self.push_main_module(module, call);
