@@ -396,8 +396,8 @@ impl CachedGraphBuilder {
 
     /// Sets the plugin-contributed reducers to include in the pipeline.
     ///
-    /// When provided, these reducers are passed through to
-    /// [`FactsPipelineBuilder::with_plugin_reducers`] during the build phase.
+    /// When provided, these reducers are composed once into the pipeline that
+    /// the build passes to [`FactsPipelineBuilder::with_pipeline`].
     /// When not set, the pipeline runs with only core reducers.
     pub fn with_plugin_reducers(mut self, reducers: PluginReducers) -> Self {
         self.plugin_reducers = Some(reducers);

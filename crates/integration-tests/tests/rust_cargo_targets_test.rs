@@ -4,10 +4,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use soll_core::config::SollConfig;
 use soll_core::vfs::OsFs;
 use soll_core::{FileId, WorkspaceDiscovery};
 use soll_discovery::CargoWorkspaceDiscovery;
 use soll_graph::affected::AffectedSet;
+use soll_graph::compose::compose_pipeline;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
 use soll_graph::reducer::builtins::rust_test_filter::NEXTEST_FILTER;
 use soll_graph::reducer::cache::ReducerCache;
@@ -91,7 +93,10 @@ fn affected_filters(root: &Path, changed: &str) -> Vec<(String, String)> {
     };
     let (result, _) = FactsPipelineBuilder::new()
         .with_registry(registry.build_fact_registry())
-        .with_plugin_reducers(registry.build_reducers())
+        .with_pipeline(compose_pipeline(
+            &SollConfig::default(),
+            registry.build_reducers(),
+        ))
         .build(&input, &mut ReducerCache::new());
     let changed_id = result
         .interner

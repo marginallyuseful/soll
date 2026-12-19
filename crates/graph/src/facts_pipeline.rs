@@ -147,13 +147,6 @@ pub struct FactsPipelineBuilder {
     /// (read-only shard lock) instead of the slow insert path. This
     /// eliminates ~520ms of per-string interning overhead on warm starts.
     base_interner: Option<Interner>,
-    /// Plugin-contributed reducers to include in the pipeline.
-    ///
-    /// When `None`, [`compose_pipeline`] uses [`PluginReducers::empty()`] (no
-    /// plugin reducers). Callers that have a `PluginRegistry` should call
-    /// `registry.build_reducers()` and pass the result via
-    /// [`with_plugin_reducers`](Self::with_plugin_reducers).
-    plugin_reducers: Option<PluginReducers>,
     pipeline: Option<Pipeline>,
 }
 
@@ -219,7 +212,6 @@ impl FactsPipelineBuilder {
             config: SollConfig::default(),
             pre_resolved: None,
             base_interner: None,
-            plugin_reducers: None,
             pipeline: None,
         }
     }
@@ -270,30 +262,15 @@ impl FactsPipelineBuilder {
         self
     }
 
-    /// Sets the plugin-contributed reducers to include in the pipeline.
-    ///
-    /// When a `PluginRegistry` is available, call `registry.build_reducers()`
-    /// and pass the result here. When not set, the pipeline runs with only
-    /// core reducers (no plugin specifier/graph/enrichment reducers).
-    pub fn with_plugin_reducers(mut self, reducers: PluginReducers) -> Self {
-        self.plugin_reducers = Some(reducers);
-        self
-    }
-
     pub fn with_pipeline(mut self, pipeline: Pipeline) -> Self {
         self.pipeline = Some(pipeline);
         self
     }
 
     fn take_pipeline(&mut self) -> Pipeline {
-        if let Some(pipeline) = self.pipeline.take() {
-            return pipeline;
-        }
-        let plugin_reducers = self
-            .plugin_reducers
+        self.pipeline
             .take()
-            .unwrap_or_else(PluginReducers::empty);
-        compose_pipeline(&self.config, plugin_reducers)
+            .unwrap_or_else(|| compose_pipeline(&self.config, PluginReducers::empty()))
     }
 
     /// Converts pre-resolved cache entries into the in-memory map the pipeline

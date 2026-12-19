@@ -6,9 +6,10 @@
 
 use std::path::Path;
 
+use soll_core::config::SollConfig;
 use soll_core::gha::{GhaJobInfo, GHA_ALL_JOBS, GHA_NEEDS_GRAPH};
 use soll_core::{MemoryFs, WorkspaceTopology};
-use soll_graph::compose::PluginReducers;
+use soll_graph::compose::{compose_pipeline, PluginReducers};
 use soll_graph::reducer::builtins::gha::GhaReducer;
 use soll_graph::types::EdgeKind;
 
@@ -44,7 +45,10 @@ fn build_gha_graph(
         source_hash: None,
     };
     let (result, _timing) = soll_graph::facts_pipeline::FactsPipelineBuilder::new()
-        .with_plugin_reducers(gha_plugin_reducers())
+        .with_pipeline(compose_pipeline(
+            &SollConfig::default(),
+            gha_plugin_reducers(),
+        ))
         .build(&input, &mut soll_graph::reducer::cache::ReducerCache::new());
     result
 }
