@@ -1428,6 +1428,110 @@ fn hook_after_the_deselect_step_in_a_plugin_module_runs_all_tests_of_each_entry(
     );
 }
 
+const MYPLUG_PYPROJECT: &str =
+    "[project]\nname = \"myplug\"\nversion = \"0.1\"\npackages = [\"myplug\"]\n";
+const MYPLUG_PYPROJECT_WITH_ENTRY_POINT: &str = "[project]\nname = \"myplug\"\nversion = \"0.1\"\npackages = [\"myplug\"]\n\n[project.entry-points.pytest11]\nmyplug = \"myplug.plugin\"\n";
+const MYPLUG_SETUP_CFG: &str = "[metadata]\nname = myplug\n";
+const MYPLUG_SETUP_CFG_WITH_ENTRY_POINT: &str =
+    "[metadata]\nname = myplug\n\n[options.entry_points]\npytest11 =\n    myplug = myplug.plugin\n";
+
+fn affected_by_a_manifest_edit(manifest: &str, before: &str, after: &str) -> PytestRun {
+    let repository = repository_with(&[
+        ("pytest.ini", EMPTY_PYTEST_INI),
+        ("tests/test_root.py", PASSING_TEST),
+        ("services/api/pytest.ini", EMPTY_PYTEST_INI),
+        ("services/api/tests/test_api.py", API_MODE_TEST),
+        (manifest, before),
+        ("plugins/myplug/myplug/__init__.py", EMPTY),
+        ("plugins/myplug/myplug/plugin.py", MYPLUG_PLUGIN),
+    ]);
+    write_file(repository.path(), manifest, after);
+    commit_all(repository.path(), "edit the manifest");
+    affected_by(repository.path(), manifest)
+}
+
+fn assert_each_entry_runs_all_for_the_declaration(run: &PytestRun, manifest: &str) {
+    let declaration = json!({"kind": "entryPointsChanged", "path": manifest});
+    for rootdir in [ROOT, "services/api"] {
+        let project = run.project(rootdir);
+        assert_eq!(project["runAll"], true, "{}", run.data());
+        assert!(
+            project["reasons"]
+                .as_array()
+                .is_some_and(|reasons| reasons.contains(&declaration)),
+            "{project}"
+        );
+    }
+    assert_eq!(run.project("services/api")["reasons"], json!([declaration]));
+}
+
+#[test]
+fn pyproject_change_that_adds_a_pytest11_group_runs_all_tests_of_each_entry() {
+    let manifest = "plugins/myplug/pyproject.toml";
+
+    let run = affected_by_a_manifest_edit(
+        manifest,
+        MYPLUG_PYPROJECT,
+        MYPLUG_PYPROJECT_WITH_ENTRY_POINT,
+    );
+
+    assert_each_entry_runs_all_for_the_declaration(&run, manifest);
+}
+
+#[test]
+fn pyproject_change_that_removes_a_pytest11_group_runs_all_tests_of_each_entry() {
+    let manifest = "plugins/myplug/pyproject.toml";
+
+    let run = affected_by_a_manifest_edit(
+        manifest,
+        MYPLUG_PYPROJECT_WITH_ENTRY_POINT,
+        MYPLUG_PYPROJECT,
+    );
+
+    assert_each_entry_runs_all_for_the_declaration(&run, manifest);
+}
+
+#[test]
+fn setup_cfg_change_that_adds_a_pytest11_group_runs_all_tests_of_each_entry() {
+    let manifest = "plugins/myplug/setup.cfg";
+
+    let run = affected_by_a_manifest_edit(
+        manifest,
+        MYPLUG_SETUP_CFG,
+        MYPLUG_SETUP_CFG_WITH_ENTRY_POINT,
+    );
+
+    assert_each_entry_runs_all_for_the_declaration(&run, manifest);
+}
+
+#[test]
+fn unreadable_pyproject_change_runs_all_tests_of_each_entry() {
+    let manifest = "plugins/myplug/pyproject.toml";
+
+    let run = affected_by_a_manifest_edit(manifest, MYPLUG_PYPROJECT, "[project\nname = \n");
+
+    assert_each_entry_runs_all_for_the_declaration(&run, manifest);
+}
+
+#[test]
+fn pyproject_change_without_a_pytest11_group_keeps_the_project_scope() {
+    let manifest = "plugins/myplug/pyproject.toml";
+
+    let run = affected_by_a_manifest_edit(
+        manifest,
+        MYPLUG_PYPROJECT,
+        "[project]\nname = \"myplug\"\nversion = \"0.2\"\npackages = [\"myplug\"]\n",
+    );
+
+    assert_eq!(
+        run.project("services/api")["runAll"],
+        false,
+        "{}",
+        run.data()
+    );
+    assert_eq!(run.project("services/api")["reasons"], json!([]));
+}
+
 const ITEM_LIST_READERS: [&str; 3] = [
     "def pytest_deselected(items):\n    os.environ[\"N\"] = str(len(items))\n",
     "def pytest_report_collectionfinish(config, start_path, items):\n    os.environ[\"N\"] = str(len(items))\n    return []\n",

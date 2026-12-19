@@ -13,10 +13,11 @@ use std::path::Path;
 
 use soll_core::annotations::{AnnotationKey, TypeTag};
 use soll_core::error::Diagnostic;
-use soll_core::Vfs;
+use soll_core::{FileId, Interner, Vfs};
 use soll_facts::custom::traits::FactCollector;
 use soll_graph::reducer::builtins::python::SysPathLookup;
 use soll_graph::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
+use soll_graph::ImportGraph;
 use soll_pytest_config::PytestProjects;
 
 use crate::traits::{Plugin, ProjectionContext, ReducerPhase};
@@ -52,6 +53,42 @@ pub const PYTEST_AFTER_DESELECT_HOOK: AnnotationKey<bool> =
 /// soll does not model environments, so the projection runs all tests of each entry.
 pub const PYTEST_UNREAD_ENTRY_POINTS: AnnotationKey<bool> =
     AnnotationKey::new("python.pytest_unread_entry_points", TypeTag::Bool);
+
+/// Annotation key on a changed `pyproject.toml`, `setup.cfg` or `setup.py` that can declare `pytest11`
+/// entry points in its old or new state. Such a file has the reach of an installed plugin,
+/// so the projection runs all tests of each entry.
+pub const PYTEST_CHANGED_ENTRY_POINTS: AnnotationKey<bool> =
+    AnnotationKey::new("python.pytest_changed_entry_points", TypeTag::Bool);
+
+/// Marks each changed entry-point manifest whose old or new text can declare `pytest11` entry points.
+/// `old_text` reads the file at the base revision and `new_text` reads it now. `None` means no file.
+/// The caller reads the texts, because the graph has no base revision.
+pub fn mark_changed_entry_point_manifests(
+    graph: &mut ImportGraph,
+    interner: &Interner,
+    changed_paths: &[String],
+    old_text: &dyn Fn(&str) -> Option<String>,
+    new_text: &dyn Fn(&str) -> Option<String>,
+) {
+    for path in changed_paths
+        .iter()
+        .filter(|path| manifest::is_entry_point_manifest(path))
+    {
+        let Some(node) = interner
+            .lookup(path)
+            .and_then(|id| graph.node_mut(FileId::new(id)))
+        else {
+            continue;
+        };
+        let declares = [old_text(path), new_text(path)]
+            .iter()
+            .flatten()
+            .any(|text| manifest::can_declare_entry_points(path, text));
+        if declares {
+            node.annotations.set(&PYTEST_CHANGED_ENTRY_POINTS, &true);
+        }
+    }
+}
 
 const UNKNOWN_ADDOPTS_OPTION: &str = "pytest configuration: addopts: soll does not know the option";
 

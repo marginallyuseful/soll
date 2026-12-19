@@ -58,7 +58,7 @@ use soll_facts::custom::jest_mock::JestMockCollector;
 use soll_facts::custom::react_lazy::ReactLazyCollector;
 use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_graph::affected::AffectedSet;
-use soll_plugin::builtins::pytest::is_selection_neutral;
+use soll_plugin::builtins::pytest::{is_selection_neutral, mark_changed_entry_point_manifests};
 use soll_plugin::registry::PluginRegistry;
 use soll_store::git_cache::GitCache;
 
@@ -496,9 +496,7 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
 
     let flush_handle = graph_input.flush_handle;
     let snapshot = graph_input.snapshot;
-    let build_result = graph_input.result;
-    let graph = &build_result.graph;
-    let interner = &build_result.interner;
+    let mut build_result = graph_input.result;
     let timing = graph_input.timing;
 
     // Determine the changed files (seed set for affected-set BFS).
@@ -507,6 +505,17 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     } else {
         snapshot.changed_files.unwrap_or_default()
     };
+    if args.plugin.is_some() {
+        mark_entry_point_manifests(
+            &mut build_result,
+            &changed_file_paths,
+            args.base.as_deref(),
+            &graph_input.root,
+            &cwd,
+        );
+    }
+    let graph = &build_result.graph;
+    let interner = &build_result.interner;
 
     // Resolve changed packages / deopts from the authoritative changed-file
     // set (either explicit --changed paths or git-discovered files from --base).
@@ -2202,34 +2211,7 @@ fn resolve_changed_packages(
             return (changed_packages, deopts);
         }
 
-        let base_ref = base.unwrap_or("HEAD");
-        let base_explicit = base.is_some();
-        let read_base = |p: &Path| {
-            // The input `p` is now root-relative (from the normalized vec).
-            // Pass it directly to git_show_base, which expects root-relative paths.
-            let p_str = p.to_string_lossy();
-            let candidate = git_show_base(base_ref, &p_str);
-
-            // When the caller didn't pin an explicit --base, "HEAD" is only a
-            // useful pre-image for the interactive case (uncommitted working-
-            // tree edit). CI/replay callers check out the changed commit as
-            // HEAD with a clean working tree, so HEAD and disk are identical
-            // and this degenerates to a no-op diff. Detect that and fall back
-            // to HEAD's parent, which is the actual pre-image for a fully
-            // committed change — otherwise a real bump silently looks like no
-            // change at all (F-1 again, one level up).
-            if !base_explicit {
-                if let Some(ref current) = candidate {
-                    let disk_path = root.join(p);
-                    if std::fs::read_to_string(&disk_path).ok().as_ref() == Some(current) {
-                        if let Some(parent) = git_show_base(&format!("{base_ref}~1"), &p_str) {
-                            return Some(parent);
-                        }
-                    }
-                }
-            }
-            candidate
-        };
+        let read_base = |p: &Path| base_text(base, root, &p.to_string_lossy());
         let read_current = |p: &Path| {
             // The input `p` is root-relative; join with root to read from disk.
             std::fs::read_to_string(root.join(p)).ok()
@@ -2244,6 +2226,60 @@ fn resolve_changed_packages(
     }
 
     (changed_packages, deopts)
+}
+
+/// Reads the text of a root-relative file before the change, like the manifest rule of F-1.
+/// Without `--base`, it reads HEAD. When HEAD has the text on disk, the change is committed,
+/// so it reads the parent of HEAD.
+fn base_text(base: Option<&str>, root: &Path, rel_path: &str) -> Option<String> {
+    let base_ref = base.unwrap_or("HEAD");
+    let base_explicit = base.is_some();
+    let candidate = git_show_base(base_ref, rel_path);
+    if !base_explicit {
+        if let Some(ref current) = candidate {
+            let disk_path = root.join(rel_path);
+            if std::fs::read_to_string(&disk_path).ok().as_ref() == Some(current) {
+                if let Some(parent) = git_show_base(&format!("{base_ref}~1"), rel_path) {
+                    return Some(parent);
+                }
+            }
+        }
+    }
+    candidate
+}
+
+/// Marks each changed manifest that can declare `pytest11` entry points in its old or new text.
+/// It reads the old text like the manifest rule, so a removed `pytest11` group also counts.
+fn mark_entry_point_manifests(
+    build_result: &mut soll_graph::GraphBuildResult,
+    changed: &[PathBuf],
+    base: Option<&str>,
+    root: &Path,
+    cwd: &Path,
+) {
+    let changed_paths: Vec<String> = changed
+        .iter()
+        .filter_map(|path| {
+            let absolute = if path.is_absolute() {
+                path.clone()
+            } else {
+                cwd.join(path)
+            };
+            soll_core::path::RootRelativePath::from_absolute(&absolute, root)
+                .map(|relative| relative.as_str().to_string())
+        })
+        .collect();
+    mark_changed_entry_point_manifests(
+        &mut build_result.graph,
+        &build_result.interner,
+        &changed_paths,
+        &|path| base_text(base, root, path),
+        &|path| {
+            std::fs::read(root.join(path))
+                .ok()
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        },
+    );
 }
 
 /// Reads the old (base-ref) version of a file from git.

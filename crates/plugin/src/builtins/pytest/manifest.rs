@@ -66,6 +66,39 @@ fn is_below_a_requirements_directory(path: &str) -> bool {
         .any(|directory| directory.rsplit('/').next() == Some(REQUIREMENTS_DIRECTORY))
 }
 
+const ENTRY_POINT_GROUP: &str = "pytest11";
+const PYPROJECT: &str = "pyproject.toml";
+const ENTRY_POINT_MANIFESTS: [&str; 3] = [PYPROJECT, "setup.cfg", "setup.py"];
+
+/// Tells if the file can declare the `pytest11` entry points of an installed distribution.
+pub(super) fn is_entry_point_manifest(path: &str) -> bool {
+    ENTRY_POINT_MANIFESTS.contains(&path.rsplit('/').next().unwrap_or(path))
+}
+
+/// Tells if a text of an entry-point manifest can declare `pytest11` entry points.
+/// A text that names the group, a TOML key with the group name, and a `pyproject.toml` that soll cannot parse count.
+pub(super) fn can_declare_entry_points(path: &str, text: &str) -> bool {
+    text.contains(ENTRY_POINT_GROUP)
+        || (path.rsplit('/').next() == Some(PYPROJECT)
+            && text
+                .parse::<toml::Table>()
+                .map_or(true, |document| has_entry_point_key(&document)))
+}
+
+fn has_entry_point_key(table: &toml::Table) -> bool {
+    table
+        .iter()
+        .any(|(key, value)| key == ENTRY_POINT_GROUP || value_has_entry_point_key(value))
+}
+
+fn value_has_entry_point_key(value: &toml::Value) -> bool {
+    match value {
+        toml::Value::Table(table) => has_entry_point_key(table),
+        toml::Value::Array(values) => values.iter().any(value_has_entry_point_key),
+        _ => false,
+    }
+}
+
 /// Tells if a change to the file can change the Python environment of the tests near it.
 /// No import edge points to these files, so the projection runs all tests of the project.
 pub(super) fn is_python_manifest(path: &str) -> bool {
@@ -134,6 +167,58 @@ mod tests {
     fn each_name_and_pattern_of_the_list_is_a_python_manifest() {
         for path in MANIFESTS {
             assert!(is_python_manifest(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn entry_point_manifests_are_pyproject_setup_cfg_and_setup_py() {
+        for path in ["pyproject.toml", "a/setup.cfg", "a/b/setup.py"] {
+            assert!(is_entry_point_manifest(path), "{path}");
+        }
+        for path in ["requirements.txt", "a/pytest.ini", "a/setup.py.orig"] {
+            assert!(!is_entry_point_manifest(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn texts_that_can_declare_entry_points() {
+        let declaring = [
+            (
+                "pyproject.toml",
+                "[project.entry-points.pytest11]\nx = \"x\"\n",
+            ),
+            (
+                "pyproject.toml",
+                "[tool.poetry.plugins.\"pytest11\"]\nx = \"x\"\n",
+            ),
+            (
+                "pyproject.toml",
+                "[tool.flit.entrypoints.\"\\u0070ytest11\"]\nx = \"x\"\n",
+            ),
+            ("pyproject.toml", "[project\n"),
+            (
+                "setup.cfg",
+                "[options.entry_points]\npytest11 =\n    x = x\n",
+            ),
+            (
+                "setup.py",
+                "setup(entry_points={\"pytest11\": [\"x = x\"]})\n",
+            ),
+        ];
+        for (path, text) in declaring {
+            assert!(can_declare_entry_points(path, text), "{path}: {text}");
+        }
+    }
+
+    #[test]
+    fn texts_without_a_pytest11_group_declare_no_entry_points() {
+        let other = [
+            ("pyproject.toml", "[project]\nname = \"x\"\n"),
+            ("setup.cfg", "[metadata]\nname = x\n"),
+            ("setup.py", "setup(name=\"x\")\n"),
+        ];
+        for (path, text) in other {
+            assert!(!can_declare_entry_points(path, text), "{path}: {text}");
         }
     }
 

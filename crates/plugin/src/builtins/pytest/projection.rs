@@ -9,6 +9,7 @@
 //! order. `args` deselects each test file of the run that is not selected.
 //! After pytest's deselect step, each difference to the full run sets `runAll`: a hook that sees
 //! the item list, a test file outside the rootdir, and a `pytest11` entry point of the environment.
+//! A changed file that can declare `pytest11` entry points has the reach of an installed plugin.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,8 +21,8 @@ use soll_graph::types::FileNode;
 use super::manifest::is_python_manifest;
 use super::manifest::REQUIREMENTS_DIRECTORY;
 use super::{
-    ancestors, parent, PYTEST_AFTER_DESELECT_HOOK, PYTEST_CONFIG_PARSED, PYTEST_SESSION_CONFTEST,
-    PYTEST_TEST, PYTEST_UNREAD_ENTRY_POINTS,
+    ancestors, parent, PYTEST_AFTER_DESELECT_HOOK, PYTEST_CHANGED_ENTRY_POINTS,
+    PYTEST_CONFIG_PARSED, PYTEST_SESSION_CONFTEST, PYTEST_TEST, PYTEST_UNREAD_ENTRY_POINTS,
 };
 use crate::traits::ProjectionContext;
 
@@ -61,6 +62,7 @@ enum RunAllReason {
     DeletedFile { path: String },
     ManifestChanged { path: String },
     UnreadEntryPoints { path: String },
+    EntryPointsChanged { path: String },
     AfterDeselectHook { path: String },
     TestFilesOutsideRootdir { path: String },
 }
@@ -151,12 +153,16 @@ pub(super) fn affected_tests(
     let affected = ctx.affected?;
     let mut selections = Selections::new();
     let mut unread_entry_points: Vec<&str> = Vec::new();
+    let mut changed_entry_points: Vec<&str> = Vec::new();
     let mut after_deselect_hooks: Vec<&FileNode> = Vec::new();
     for node in ctx.graph.nodes() {
         add_governing_config(&mut selections, node);
         add_test_file(&mut selections, node, affected);
         if node.annotations.has(&PYTEST_UNREAD_ENTRY_POINTS) {
             unread_entry_points.push(node.path.as_str());
+        }
+        if node.annotations.has(&PYTEST_CHANGED_ENTRY_POINTS) {
+            changed_entry_points.push(node.path.as_str());
         }
         if node.annotations.has(&PYTEST_AFTER_DESELECT_HOOK) {
             after_deselect_hooks.push(node);
@@ -166,6 +172,14 @@ pub(super) fn affected_tests(
     for path in unread_entry_points {
         for selection in selections.values_mut() {
             selection.reasons.push(RunAllReason::UnreadEntryPoints {
+                path: path.to_string(),
+            });
+        }
+    }
+    changed_entry_points.sort_unstable();
+    for path in changed_entry_points {
+        for selection in selections.values_mut() {
+            selection.reasons.push(RunAllReason::EntryPointsChanged {
                 path: path.to_string(),
             });
         }
