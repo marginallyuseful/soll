@@ -20,7 +20,8 @@ use crate::types::{
 /// Extracts static import and export declarations. Does NOT extract dynamic
 /// `import()` calls — no `ImportRecord` with `is_dynamic = true` is produced.
 /// The `is_tsx` and `is_dts` flags are accepted for API compatibility but have
-/// no effect.
+/// no effect. Each span is a byte range of `source`, also when `source` starts
+/// with a hashbang line.
 pub fn parse_typescript(
     source: &str,
     file_id: FileId,
@@ -98,6 +99,16 @@ pub fn parse_typescript(
         }
     }
 
+    let hashbang_length = (source.len() - effective_source.len()) as u32;
+    if hashbang_length > 0 {
+        let import_spans = imports.iter_mut().map(|import| &mut import.span);
+        let export_spans = exports.iter_mut().map(|export| &mut export.span);
+        for span in import_spans.chain(export_spans) {
+            span.start += hashbang_length;
+            span.end += hashbang_length;
+        }
+    }
+
     ParsedFile {
         file_id,
         imports,
@@ -128,7 +139,7 @@ fn strip_hashbang(source: &str) -> &str {
 /// with a full parser, which can. `parsed` must be the direct result of
 /// [`parse_typescript`] for the same `source`.
 pub fn has_unscanned_module_statement(source: &str, parsed: &ParsedFile) -> bool {
-    let source = strip_hashbang(source).as_bytes();
+    let source = source.as_bytes();
     let mut scanned: Vec<u32> = parsed
         .imports
         .iter()

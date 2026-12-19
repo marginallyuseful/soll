@@ -65,6 +65,48 @@ fn export_sources(source: &str) -> Vec<String> {
         .collect()
 }
 
+fn span_text(source: &str, span: soll_core::Span) -> &str {
+    &source[span.start as usize..span.end as usize]
+}
+
+#[test]
+fn parser_edge_cases_hashbang_spans_are_offsets_in_the_full_source() {
+    let source =
+        "#!/usr/bin/env node\nimport { foo } from './mod';\nexport * from './all';\nexport const one = 1;\n";
+    let (parsed, _) = parse(source);
+
+    assert_eq!(
+        span_text(source, parsed.imports[0].span),
+        "import { foo } from './mod'"
+    );
+    assert_eq!(
+        span_text(source, parsed.exports[0].span),
+        "export * from './all'"
+    );
+    assert_eq!(
+        span_text(source, parsed.exports[1].span),
+        "export const one"
+    );
+}
+
+#[test]
+fn parser_edge_cases_hashbang_without_a_newline_has_no_statement() {
+    let (parsed, _) = parse("#!/usr/bin/env node import { foo } from './mod';");
+
+    assert!(parsed.imports.is_empty());
+    assert!(parsed.exports.is_empty());
+}
+
+#[test]
+fn parser_edge_cases_hashbang_source_has_no_unscanned_statement() {
+    let source = "#!/usr/bin/env node\nimport { foo } from './mod';\nexport * from './all';\n";
+    let (parsed, _) = parse(source);
+
+    assert!(!soll_parser::ts_parser::has_unscanned_module_statement(
+        source, &parsed
+    ));
+}
+
 // ── Unterminated strings ─────────────────────────────────────────────────────
 
 #[test]

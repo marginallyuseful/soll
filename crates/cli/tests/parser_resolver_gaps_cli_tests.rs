@@ -437,3 +437,27 @@ fn parser_resolver_gaps_cli_import_lost_by_the_scanner_is_recovered_and_reported
         assert_eq!(reports, LOST_REPORT);
     }
 }
+
+const HASHBANG_TS: &str = "apps/web/src/script.ts";
+const HASHBANG_SOURCE: &str = "#!/usr/bin/env node\nimport { base } from './base';\n\
+     import { gone } from './gone';\nexport { other } from './other';\n";
+const HASHBANG_REPORTS: [&str; 2] = [
+    "apps/web/src/script.ts:3:1 cannot resolve './gone' from 'apps/web/src/script.ts': \
+     no discovered source file matches the relative path",
+    "apps/web/src/script.ts:4:1 cannot resolve './other' from 'apps/web/src/script.ts': \
+     no discovered source file matches the relative path",
+];
+
+#[test]
+fn parser_resolver_gaps_cli_unresolved_import_in_a_source_with_a_hashbang_has_its_own_line() {
+    let repository = synthetic_repository_with(&[(HASHBANG_TS, HASHBANG_SOURCE)]);
+
+    let run = soll(repository.path(), &["inspect", HASHBANG_TS]);
+
+    let reports: Vec<String> = run
+        .errors()
+        .into_iter()
+        .filter(|error| error.starts_with(HASHBANG_TS))
+        .collect();
+    assert_eq!(reports, HASHBANG_REPORTS);
+}
