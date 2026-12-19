@@ -1913,17 +1913,63 @@ mod python_resolver {
         }
 
         #[test]
-        fn leaves_a_module_file_and_a_directory_without_init_external() {
+        fn reports_a_module_file_and_a_namespace_directory_that_reach_code() {
+            let repository =
+                repository(&["lib/single.py", "lib/namespace/part.py"], REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve("tests/t.py", "single", &[]),
+                package_outside_roots(&["lib/single.py"])
+            );
+            assert_eq!(
+                repository.resolve("tests/t.py", "namespace.part", &[]),
+                package_outside_roots(&["lib/namespace/part.py"])
+            );
+            assert_eq!(
+                repository.resolve("tests/t.py", "namespace", &["part"]),
+                package_outside_roots(&["lib/namespace/part.py"])
+            );
+        }
+
+        #[test]
+        fn reports_a_compiled_module_outside_the_roots() {
+            let repository = repository(&["lib/fast.so"], REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve("tests/t.py", "fast", &[]),
+                package_outside_roots_with_compiled(&[], &["lib/fast.so"])
+            );
+        }
+
+        #[test]
+        fn reports_a_module_file_and_a_package_with_the_same_name_once() {
             let repository = repository(
                 &[
-                    "lib/single.py",
-                    "lib/namespace/part.py",
-                    "lib/pkg/__init__.pyi",
+                    "lib/shared.py",
+                    "lib/shared/__init__.py",
+                    "vendor/shared.py",
                 ],
                 REPOSITORY_ROOT,
             );
 
-            for name in ["single", "namespace", "pkg"] {
+            assert_eq!(
+                repository.resolve("tests/t.py", "shared", &[]),
+                package_outside_roots(&[
+                    "lib/shared.py",
+                    "lib/shared/__init__.py",
+                    "vendor/shared.py"
+                ])
+            );
+        }
+
+        #[test]
+        fn leaves_a_namespace_directory_and_a_stub_only_directory_external() {
+            let repository = repository(
+                &["lib/namespace/part.py", "lib/pkg/__init__.pyi"],
+                REPOSITORY_ROOT,
+            );
+
+            for name in ["namespace", "pkg"] {
                 assert_eq!(
                     repository.resolve("tests/t.py", name, &[]),
                     external(name),
