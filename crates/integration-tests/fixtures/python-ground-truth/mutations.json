@@ -1830,5 +1830,55 @@
     "find": "testpaths = [\"tests\", \"docs\"]",
     "replace": "testpaths = [\"tests\", \"docs\"]\npython_files = [\"test_*.py\", \"*_test.py\", \"check_*.py\"]",
     "pattern": 71
+  },
+  {
+    "id": "raise-setuppy-plug-plugin",
+    "file": "setuppy_plug/setuppy_plug_mod/plugin.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"setuppy_plug/setuppy_plug_mod/plugin.py module.\"\"\"",
+    "replace": "\"\"\"setuppy_plug/setuppy_plug_mod/plugin.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 72,
+    "gap": "setup-py-pytest11"
+  },
+  {
+    "id": "break-setuppy-plug-fixture",
+    "file": "setuppy_plug/setuppy_plug_mod/plugin.py",
+    "kind": "break-return",
+    "find": "return \"setuppy\"",
+    "replace": "return \"broken\"",
+    "pattern": 72,
+    "gap": "setup-py-pytest11"
+  },
+  {
+    "id": "raise-buildsrc-bsrc-pkg-init",
+    "file": "buildsrc/src/bsrc_pkg/__init__.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"buildsrc/src/bsrc_pkg/__init__.py module.\"\"\"",
+    "replace": "\"\"\"buildsrc/src/bsrc_pkg/__init__.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 73
+  },
+  {
+    "id": "raise-buildsrc-bsrc-pkg-core",
+    "file": "buildsrc/src/bsrc_pkg/core.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"buildsrc/src/bsrc_pkg/core.py module.\"\"\"",
+    "replace": "\"\"\"buildsrc/src/bsrc_pkg/core.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 73
+  },
+  {
+    "id": "raise-tests-anc-top",
+    "file": "tests/anc_tests/anc_top.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"tests/anc_tests/anc_top.py module.\"\"\"",
+    "replace": "\"\"\"tests/anc_tests/anc_top.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 74
+  },
+  {
+    "id": "break-tests-anc-top",
+    "file": "tests/anc_tests/anc_top.py",
+    "kind": "break-return",
+    "find": "return \"top\"",
+    "replace": "return \"broken\"",
+    "pattern": 74
   }
 ]

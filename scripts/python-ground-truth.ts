@@ -38,8 +38,11 @@ export const PYTEST_DEPENDENCY_PINS = ["pluggy==1.7.0", "iniconfig==2.3.1", "pac
 /** The pytest-mock pin for the `mocker.patch` pattern. It needs only pytest, so it adds no other float. */
 export const PYTEST_MOCK_PIN = "pytest-mock==3.15.1";
 
-/** The subproject with a `pytest11` entry point. uv installs it as editable, so a mutation of its source applies. */
-export const PYTEST11_PROJECT = "./localplug";
+/**
+ * The subprojects that uv installs as editable, so a mutation of their source applies:
+ * a `pytest11` entry point in `pyproject.toml`, one in `setup.py`, and a src layout that only the build config names.
+ */
+export const EDITABLE_PROJECTS = ["./localplug", "./setuppy_plug", "./buildsrc"];
 
 const DEFAULT_TIMEOUT_SECONDS = 120;
 const FIXTURE_DIR = resolve(
@@ -56,6 +59,7 @@ const GAP_MARKERS = [
   "exec-import",
   "sys-modules-alias",
   "test-order",
+  "setup-py-pytest11",
 ];
 const EXPECT_VALUES = ["no-failure"];
 const TEST_ROOTS = ["tests", "docs"];
@@ -495,8 +499,7 @@ export function pytestCommand(xmlPath: string): string[] {
     ...PYTEST_DEPENDENCY_PINS.flatMap((pin) => ["--with", pin]),
     "--with",
     PYTEST_MOCK_PIN,
-    "--with-editable",
-    PYTEST11_PROJECT,
+    ...EDITABLE_PROJECTS.flatMap((project) => ["--with-editable", project]),
     "pytest",
     "-q",
     "-p",

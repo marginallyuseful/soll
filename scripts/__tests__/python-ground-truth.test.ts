@@ -735,6 +735,13 @@ describe("loadMutations", () => {
     expect(list[0].gap).toBe("test-order");
   });
 
+  test("accepts the setup-py-pytest11 gap marker", () => {
+    const list = load([
+      { id: "e", file: "a.py", kind: "break-return", find: "x", replace: "y", pattern: 3, gap: "setup-py-pytest11" },
+    ]);
+    expect(list[0].gap).toBe("setup-py-pytest11");
+  });
+
   test("rejects an expect value other than no-failure", () => {
     expect(() =>
       load([
@@ -944,9 +951,10 @@ describe("pytestCommand: pins and plugins", () => {
       expect(cmd[cmd.indexOf(pin) - 1]).toBe("--with");
   });
 
-  test("installs the pytest11 plugin project as editable", () => {
+  test("installs each subproject as editable", () => {
     const cmd = driver.pytestCommand("/x.xml");
-    expect(cmd[cmd.indexOf("--with-editable") + 1]).toBe("./localplug");
+    const editables = cmd.flatMap((arg, i) => (cmd[i - 1] === "--with-editable" ? [arg] : []));
+    expect(editables).toEqual(["./localplug", "./setuppy_plug", "./buildsrc"]);
   });
 });
 
