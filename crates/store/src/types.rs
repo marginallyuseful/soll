@@ -25,7 +25,10 @@ use serde::{Deserialize, Serialize};
 ///   Cached graphs with the old names are discarded.
 /// - v7: Added resolution_stamp so resolutions are reused only while every
 ///   resolution input is unchanged.
-pub const CACHE_SCHEMA_VERSION: u32 = 7;
+/// - v8: the graph invalidation key covers the plugin snapshots that the
+///   enabled reducers read, and a graph hit returns the manifest content
+///   hashes. Graphs of v7 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 8;
 
 /// A single key-value annotation entry in the cached format.
 ///
