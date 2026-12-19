@@ -393,6 +393,11 @@ pub struct GraphCacheFile {
     /// Captures which project files import each external package so that
     /// reverse queries across the package boundary remain fast after a warm load.
     pub external_imported_by: Vec<(String, Vec<u32>)>,
+    /// Diagnostics of the build that made this graph.
+    ///
+    /// The default applies only to a self-describing format such as JSON. A
+    /// postcard payload without this field does not decode, and the caller
+    /// then builds the graph again.
     #[serde(default)]
     pub diagnostics: Vec<CachedDiagnostic>,
 }

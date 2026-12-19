@@ -104,7 +104,7 @@ Pattern rules:
 
 Resolution:
 
-1. The rule applies to a relative import and to an import of a workspace package (the `exports` map with the `types` condition first, then the default condition, then the plain subpath, and the entry fields for the package root). soll applies the usual extension candidates to each target (`file_pb.js` gives `file_pb.ts`).
+1. The rule applies to a relative import and to an import of a workspace package. For the package root, the candidates are the entry fields (`types`, then `main`), then the `exports` map with the `types` condition first, then the default condition. For a subpath, the candidates are the `exports` map in the same order, then the plain subpath. soll applies the usual extension candidates to each target (`file_pb.js` gives `file_pb.ts`).
 2. If a candidate is a discovered file, the usual resolution applies and the rule does nothing.
 3. If no candidate is a discovered file, the first candidate that matches an `output` pattern and has one or more discovered sources after substitution becomes a virtual graph node. The node has the annotation `generated-output = true` and no file on disk is necessary.
 4. The virtual node gets one edge to each discovered source. A change of a source selects each importer of the output and the tests of those importers.
