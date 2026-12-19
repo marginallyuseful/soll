@@ -527,3 +527,38 @@ fn an_uncommitted_edit_keeps_the_warm_result_equal_to_a_fresh_build() {
         }
     }
 }
+
+fn set_modified(path: &Path, time: std::time::SystemTime) {
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap_or_else(|e| panic!("open {}: {e}", path.display()))
+        .set_modified(time)
+        .unwrap();
+}
+
+#[test]
+fn a_same_size_edit_within_the_mtime_of_the_index_keeps_the_warm_result_equal_to_a_fresh_build() {
+    let dir = init_repo();
+    let root = dir.path();
+    run_soll(root, QUERIES[0], false);
+    run_soll(root, QUERIES[0], false);
+    let path = root.join("src/f3.ts");
+    let original = std::fs::metadata(&path).unwrap();
+    let mtime = original.modified().unwrap();
+    write(root, "src/f3.ts", &source(3, Some(1)));
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), original.len());
+    set_modified(&path, mtime);
+    set_modified(&root.join(".git/index"), mtime);
+    for query in QUERIES.iter().chain(["src/f1.ts"].iter()) {
+        let warm = run_soll(root, query, false);
+        let copy = fresh_copy(root);
+        let fresh = run_soll(copy.path(), query, true);
+        assert!(
+            warm == fresh,
+            "query {query}: warm {:?} fresh {:?}",
+            paths(&warm),
+            paths(&fresh)
+        );
+    }
+}

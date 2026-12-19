@@ -7,6 +7,8 @@ const IMPORTER: &str = "src/a.ts";
 const WORKSPACE_ENTRY: &str = "packages/p1/index.ts";
 const IMPORTER_OF_B: &str =
     "import { b } from './b';\nimport { p1 } from '@fx/p1';\nexport const a = b + p1;\n";
+const IMPORTER_OF_C_SAME_SIZE: &str =
+    "import { b } from './c';\nimport { p1 } from '@fx/p1';\nexport const a = b + p1;\n";
 const IMPORTER_OF_C: &str =
     "import { b } from './c';\nimport { p1 } from '@fx/p1';\nexport const a = b + p1 + 100;\n";
 
@@ -136,4 +138,51 @@ fn uncommitted_edit_of_package_json_gives_the_workspace_packages_of_the_working_
 
     assert_eq!(import_targets(root), vec!["src/b.ts"]);
     assert_eq!(affected_by(root, WORKSPACE_ENTRY), vec![WORKSPACE_ENTRY]);
+}
+
+fn set_modified(path: &Path, time: std::time::SystemTime) {
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap_or_else(|e| panic!("open {}: {e}", path.display()))
+        .set_modified(time)
+        .unwrap();
+}
+
+fn rewrite_within_the_mtime_of_the_index(root: &Path, relative: &str, content: &str) {
+    let path = root.join(relative);
+    let original = std::fs::metadata(&path).unwrap();
+    let mtime = original.modified().unwrap();
+    write_file(root, relative, content);
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), original.len());
+    set_modified(&path, mtime);
+    set_modified(&root.join(".git/index"), mtime);
+}
+
+#[test]
+fn a_same_size_edit_within_the_mtime_of_the_index_gives_the_edge_of_the_working_tree() {
+    let repository = committed_repository_with_a_warm_cache();
+    let root = repository.path();
+    rewrite_within_the_mtime_of_the_index(root, IMPORTER, IMPORTER_OF_C_SAME_SIZE);
+
+    assert_eq!(import_targets(root), vec![WORKSPACE_ENTRY, "src/c.ts"]);
+    assert_eq!(affected_by(root, "src/c.ts"), vec![IMPORTER, "src/c.ts"]);
+}
+
+#[test]
+fn a_same_size_edit_after_the_mtime_of_the_index_gives_the_edge_of_the_working_tree() {
+    let repository = committed_repository_with_a_warm_cache();
+    let root = repository.path();
+    let mtime = std::fs::metadata(root.join(IMPORTER))
+        .unwrap()
+        .modified()
+        .unwrap();
+    write_file(root, IMPORTER, IMPORTER_OF_C_SAME_SIZE);
+    set_modified(
+        &root.join(IMPORTER),
+        mtime + std::time::Duration::from_secs(5),
+    );
+
+    assert_eq!(import_targets(root), vec![WORKSPACE_ENTRY, "src/c.ts"]);
+    assert_eq!(affected_by(root, "src/c.ts"), vec![IMPORTER, "src/c.ts"]);
 }
