@@ -101,8 +101,8 @@ fn inspect_edges(envelope: &Value) -> Vec<(String, String)> {
 const AFFECTED_ARGS: [&str; 4] = ["affected", "--changed", "c.ts", "--include-untracked"];
 
 #[test]
-#[ignore = "records a known stale result: the warm cache does not see an edit of an untracked file; delete this test when the cache checks untracked files"]
-fn affected_default_run_serves_stale_graph_after_untracked_edit() {
+#[ignore = "known limit: the warm cache does not see an edit of an untracked file; workaround: --no-cache; https://github.com/marginallyuseful/soll/issues/152"]
+fn affected_default_run_reads_an_untracked_edit_after_a_warm_run() {
     let repo = fixture_with_untracked_file();
     let root = repo.path();
 
@@ -112,11 +112,7 @@ fn affected_default_run_serves_stale_graph_after_untracked_edit() {
     std::fs::write(root.join("u.ts"), UNTRACKED_AFTER).unwrap();
 
     let cached = run_soll(root, &AFFECTED_ARGS);
-    assert_eq!(
-        affected_paths(&cached),
-        vec!["c.ts"],
-        "premise: the warm cache hides the untracked edit"
-    );
+    assert_eq!(affected_paths(&cached), vec!["c.ts", "u.ts"]);
 }
 
 #[test]
@@ -136,8 +132,8 @@ fn affected_no_cache_computes_from_working_tree() {
 }
 
 #[test]
-#[ignore = "records a known stale result: the warm cache does not see an edit of an untracked file; delete this test when the cache checks untracked files"]
-fn inspect_default_run_serves_stale_graph_after_untracked_edit() {
+#[ignore = "known limit: the warm cache does not see an edit of an untracked file; workaround: --no-cache; https://github.com/marginallyuseful/soll/issues/152"]
+fn inspect_default_run_reads_an_untracked_edit_after_a_warm_run() {
     let repo = fixture_with_untracked_file();
     let root = repo.path();
 
@@ -152,8 +148,7 @@ fn inspect_default_run_serves_stale_graph_after_untracked_edit() {
     let cached = run_soll_outside_ci(root, &["inspect", "u.ts"]);
     assert_eq!(
         inspect_edges(&cached),
-        vec![("u.ts".to_owned(), "b.ts".to_owned())],
-        "premise: the warm cache hides the untracked edit"
+        vec![("u.ts".to_owned(), "c.ts".to_owned())]
     );
 }
 
