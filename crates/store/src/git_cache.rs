@@ -17,6 +17,7 @@
 //!   blobs/            # LMDB env (data.mdb + lock.mdb)
 //! ```
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use soll_git_index::{GitIndex, WorkingTreeScan};
@@ -288,6 +289,27 @@ impl GitCache {
         }
 
         true
+    }
+
+    pub fn index_paths_differing_from_head(&self, index: &GitIndex) -> Option<HashSet<String>> {
+        let head = self.odb.resolve_ref("HEAD")?;
+        if let Some(root) = index.cache_tree_root() {
+            if self.odb.commit_tree_oid(&head) == Some(root) {
+                return Some(HashSet::new());
+            }
+        }
+        let tree_oids = self.odb.collect_tree_oids(&head)?;
+        let mut differing = HashSet::new();
+        let mut indexed: HashSet<String> = HashSet::with_capacity(index.len());
+        for entry in index.entries() {
+            let path = String::from_utf8_lossy(entry.path.as_slice()).into_owned();
+            if tree_oids.get(&path) != Some(&entry.oid) {
+                differing.insert(path.clone());
+            }
+            indexed.insert(path);
+        }
+        differing.extend(tree_oids.into_keys().filter(|path| !indexed.contains(path)));
+        Some(differing)
     }
 
     pub fn working_tree_matches_commit(&self, index: &GitIndex, scan: &WorkingTreeScan) -> bool {

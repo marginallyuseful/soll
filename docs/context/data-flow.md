@@ -44,6 +44,8 @@ A cache read that does not hash the file (tier 1 by path, the graph cache) and e
 
 A path that fails any of these is read and hashed. A manifest or snapshot is written only when no tracked file fails them.
 
+A tracked path whose stat differs from the index, or whose index OID differs from HEAD, is read from the working tree and not from the HEAD pack. The cached workspace topology is not used while any such path exists.
+
 ## Cache key rule
 
 A cache answer must equal the answer of a fresh build. Each cache key covers every input that its builder reads:
@@ -54,7 +56,7 @@ A cache answer must equal the answer of a fresh build. Each cache key covers eve
 - a graph cache hit returns the same `content_hashes` as the build that wrote it;
 - a persisted encoding writes every field in every case, because postcard decodes by position.
 
-`crates/cli/tests/cache_equals_fresh_tests.rs` checks the class: random edit sequences, and after each step the warm `soll affected` result equals the result of a copy of the repository without the cache directories.
+`crates/cli/tests/cache_equals_fresh_tests.rs` checks the class: random edit sequences, and after each step the warm `soll affected` result equals the result of `--no-cache` on a copy of the repository without the cache directories. An edit of an import, `package.json` or `tsconfig.json` is left unstaged, staged or committed.
 
 ## Phase timing rule
 

@@ -33,9 +33,10 @@ use soll_discovery::types::{DiscoveryMode, SourceSnapshot};
 use soll_discovery::{DiscoveryOptions, ExplicitSources, GitSourceDiscovery, SourceDiscovery};
 use soll_facts::collection::{effective_fingerprint, FACTS_EXTRACTION_VERSION};
 use soll_facts::custom::registry::FactCollectorRegistry;
-use soll_git_index::{scan_working_tree, CacheValidator, WorkingTreeScan};
+use soll_git_index::{scan_working_tree, CacheValidator, GitIndex, WorkingTreeScan};
 
 use crate::compose::{compose_pipeline, PluginReducers};
+use crate::dirty_paths_vfs::DirtyPathsVfs;
 use crate::facts_pipeline::{
     BuildTiming, FactsPipelineBuilder, GraphBuildResult, ParseTimingProfile, PipelineInput,
     StampedResolutions,
@@ -483,6 +484,30 @@ impl CachedGraphBuilder {
         let file_set_ms = file_set_start.elapsed().as_millis() as u64;
         phases.file_set_us = since_us(file_set_start);
 
+        let working_tree_start = Instant::now();
+        let mut working_tree_scan: Option<WorkingTreeScan> = None;
+        let mut dirty_tracked_paths: FxHashSet<String> = FxHashSet::default();
+        if let (Some(index), Some(git_cache)) =
+            (snapshot.git_index.as_ref(), self.git_cache.as_ref())
+        {
+            let scan = scan_working_tree(index, &self.root);
+            dirty_tracked_paths = dirty_tracked_paths_of(index, &scan, git_cache);
+            working_tree_scan = Some(scan);
+        }
+        phases.working_tree_us = since_us(working_tree_start);
+        #[cfg(test)]
+        if let Some(hook) = self.after_early_scan.take() {
+            hook();
+        }
+        let dirty_paths_vfs;
+        let vfs: &dyn Vfs = if dirty_tracked_paths.is_empty() {
+            vfs
+        } else {
+            dirty_paths_vfs =
+                DirtyPathsVfs::new(vfs, self.root.clone(), dirty_tracked_paths.clone());
+            &dirty_paths_vfs
+        };
+
         // Resolve the best available manifest from the git-aware cache.
         let manifest_start = Instant::now();
         let registry_fp = self
@@ -508,7 +533,9 @@ impl CachedGraphBuilder {
             vfs,
             &snapshot,
             &file_set,
-            resolved_manifest.as_ref(),
+            resolved_manifest
+                .as_ref()
+                .filter(|_| dirty_tracked_paths.is_empty()),
         );
         let topology_ms = topology_start.elapsed().as_millis() as u64;
         phases.topology_us = since_us(topology_start);
@@ -516,6 +543,13 @@ impl CachedGraphBuilder {
         // Phase 3.5: Build CacheValidator from the git index + stored OID snapshot.
         let cache_validator_start = Instant::now();
         let mut cache_validator = build_cache_validator(&snapshot, self.git_cache.as_ref());
+        if let (Some(index), Some(validator), Some(scan)) = (
+            snapshot.git_index.as_ref(),
+            cache_validator.as_mut(),
+            working_tree_scan.as_ref(),
+        ) {
+            validator.apply_scan(index, scan);
+        }
         let cache_validator_ms = cache_validator_start.elapsed().as_millis() as u64;
         phases.cache_validator_us = since_us(cache_validator_start);
 
@@ -553,22 +587,6 @@ impl CachedGraphBuilder {
         let has_oid_changes = cache_validator.as_ref().is_none_or(|v| v.has_oid_changes());
         phases.graph_cache_us = since_us(graph_cache_start);
 
-        let mut working_tree_scan: Option<WorkingTreeScan> = None;
-        if resolved_manifest.is_some() {
-            if let (Some(index), Some(validator)) =
-                (snapshot.git_index.as_ref(), cache_validator.as_mut())
-            {
-                let working_tree_start = Instant::now();
-                let scan = scan_working_tree(index, &self.root);
-                validator.apply_scan(index, &scan);
-                working_tree_scan = Some(scan);
-                phases.working_tree_us = since_us(working_tree_start);
-            }
-        }
-        #[cfg(test)]
-        if let Some(hook) = self.after_early_scan.take() {
-            hook();
-        }
         let graph_cache_candidate = !has_oid_changes
             && resolved_manifest
                 .as_ref()
@@ -583,8 +601,7 @@ impl CachedGraphBuilder {
             .then(|| cached_graph_result(resolved_manifest.as_mut(), graph_inv_key, &mut discard))
             .flatten();
         if let Some(result) = cached_result {
-            phases.graph_cache_us =
-                since_us(graph_cache_start).saturating_sub(phases.working_tree_us);
+            phases.graph_cache_us = since_us(graph_cache_start);
             let total_ms = total_start.elapsed().as_millis() as u64;
             let total_us = since_us(total_start);
             let listing_ms = snapshot.listing_ms;
@@ -623,7 +640,7 @@ impl CachedGraphBuilder {
             });
         }
 
-        phases.graph_cache_us = since_us(graph_cache_start).saturating_sub(phases.working_tree_us);
+        phases.graph_cache_us = since_us(graph_cache_start);
 
         // Build a map of git index file sizes so the parallel extraction phase
         // can skip oversized files without a stat syscall.
@@ -1133,6 +1150,27 @@ fn file_candidate_directory(from_dir: &str, specifier: &str) -> String {
     }
     segments.pop();
     segments.join("/")
+}
+
+fn dirty_tracked_paths_of(
+    index: &GitIndex,
+    scan: &WorkingTreeScan,
+    git_cache: &GitCache,
+) -> FxHashSet<String> {
+    let mut dirty: FxHashSet<String> = scan
+        .mismatched_paths(index)
+        .map(|path| String::from_utf8_lossy(path.as_slice()).into_owned())
+        .collect();
+    match git_cache.index_paths_differing_from_head(index) {
+        Some(staged) => dirty.extend(staged),
+        None => dirty.extend(
+            index
+                .entries()
+                .iter()
+                .map(|entry| String::from_utf8_lossy(entry.path.as_slice()).into_owned()),
+        ),
+    }
+    dirty
 }
 
 fn cached_graph_result(

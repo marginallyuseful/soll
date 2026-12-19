@@ -91,14 +91,7 @@ impl CacheValidator {
     }
 
     pub fn apply_scan(&mut self, index: &GitIndex, scan: &WorkingTreeScan) {
-        let stat_differs = index
-            .entries()
-            .iter()
-            .zip(scan.matches.iter())
-            .filter(|(_, matches)| !**matches)
-            .map(|(entry, _)| entry.path.clone())
-            .collect();
-        self.stat_scan = Some(stat_differs);
+        self.stat_scan = Some(scan.mismatched_paths(index).cloned().collect());
     }
 
     pub fn mark_changed<'a>(&mut self, paths: impl IntoIterator<Item = &'a str>) {
@@ -174,6 +167,18 @@ pub struct WorkingTreeScan {
 impl WorkingTreeScan {
     pub fn all_match(&self) -> bool {
         self.matches.iter().all(|matches| *matches)
+    }
+
+    pub fn mismatched_paths<'a>(
+        &'a self,
+        index: &'a GitIndex,
+    ) -> impl Iterator<Item = &'a BString> + 'a {
+        index
+            .entries()
+            .iter()
+            .zip(self.matches.iter())
+            .filter(|(_, matches)| !**matches)
+            .map(|(entry, _)| &entry.path)
     }
 }
 
