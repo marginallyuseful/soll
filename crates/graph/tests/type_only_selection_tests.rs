@@ -257,3 +257,100 @@ fn type_only_selection_explicit_type_import_is_erased_under_verbatim() {
     let got = selected(&r, "src/b.ts");
     assert!(!got.contains("src/a.test.ts"), "selected: {got:?}");
 }
+
+#[test]
+fn type_only_selection_typecheck_task_keeps_every_edge() {
+    let r = build(&[
+        ("src/b.ts", "export type T = number;"),
+        (
+            "src/a.ts",
+            "import type { T } from './b'; export const a: T = 1;",
+        ),
+        (
+            "src/d.ts",
+            "import { type T } from './b'; export const d: T = 1;",
+        ),
+        ("src/e.ts", "export type { T } from './b';"),
+        ("src/a.test.ts", TEST),
+        ("src/d.test.ts", "import { d } from './d'; d;"),
+        ("src/e.test.ts", "import './e';"),
+    ]);
+    let b = id_of(&r, "src/b.ts");
+    let affected = AffectedSet::compute_for_task(&[b], &r.graph, SelectionTask::Typecheck);
+    for file in [
+        "src/a.test.ts",
+        "src/d.test.ts",
+        "src/e.test.ts",
+        "src/a.ts",
+    ] {
+        assert!(
+            affected.is_affected(id_of(&r, file)),
+            "{file} must be selected"
+        );
+    }
+    let test = AffectedSet::compute_for_task(&[b], &r.graph, SelectionTask::Test);
+    assert!(!test.is_affected(id_of(&r, "src/a.test.ts")));
+    assert!(!test.is_affected(id_of(&r, "src/d.test.ts")));
+    assert!(!test.is_affected(id_of(&r, "src/e.test.ts")));
+}
+
+const ALL_EDGES: &[(&str, &str)] = &[
+    ("src/b.ts", "export type T = number;"),
+    (
+        "src/a.ts",
+        "import type { T } from './b'; export const a: T = 1;",
+    ),
+    (
+        "src/d.ts",
+        "import { type T } from './b'; export const d: T = 1;",
+    ),
+    ("src/e.ts", "export type { T } from './b';"),
+    ("src/a.test.ts", TEST),
+    ("src/d.test.ts", "import { d } from './d'; d;"),
+    ("src/e.test.ts", "import './e';"),
+];
+
+#[test]
+fn type_only_selection_default_task_keeps_every_edge() {
+    let r = build(ALL_EDGES);
+    let b = id_of(&r, "src/b.ts");
+    let affected = AffectedSet::compute(&[b], &r.graph);
+    for file in ["src/a.test.ts", "src/d.test.ts", "src/e.test.ts"] {
+        assert!(
+            affected.is_affected(id_of(&r, file)),
+            "{file} must be selected"
+        );
+    }
+    assert_eq!(SelectionTask::default(), SelectionTask::Typecheck);
+}
+
+#[test]
+fn type_only_selection_default_deps_entry_point_keeps_every_edge() {
+    let r = build(ALL_EDGES);
+    let b = id_of(&r, "src/b.ts");
+    let affected = AffectedSet::compute_with_deps(&[b], &HashSet::new(), &r.graph);
+    for file in ["src/a.test.ts", "src/d.test.ts", "src/e.test.ts"] {
+        assert!(
+            affected.is_affected(id_of(&r, file)),
+            "{file} must be selected"
+        );
+    }
+}
+
+#[test]
+fn type_only_selection_test_task_drops_the_edges_through_the_deps_entry_point() {
+    let r = build(ALL_EDGES);
+    let b = id_of(&r, "src/b.ts");
+    let affected = AffectedSet::compute_with_deps_for_task(
+        &[b],
+        &HashSet::new(),
+        &r.graph,
+        SelectionTask::Test,
+    );
+    for file in ["src/a.test.ts", "src/d.test.ts", "src/e.test.ts"] {
+        assert!(
+            !affected.is_affected(id_of(&r, file)),
+            "{file} must not be selected"
+        );
+    }
+}
