@@ -555,8 +555,11 @@ impl CachedGraphBuilder {
 
         // Build the extension index for single-lookup resolution.
         let ext_index_start = Instant::now();
-        let extension_index: FxHashMap<String, String> =
-            resolve_extension_index(&file_set, resolved_manifest.as_ref());
+        let extension_index: FxHashMap<String, String> = resolve_extension_index(
+            &file_set,
+            resolved_manifest.as_ref(),
+            !dirty_tracked_paths.is_empty(),
+        );
         let extension_index_ms = ext_index_start.elapsed().as_millis() as u64;
         phases.extension_index_us = since_us(ext_index_start);
 
@@ -686,8 +689,12 @@ impl CachedGraphBuilder {
 
         // Extract manifest interner strings for seeding.
         let interner_seed_start = Instant::now();
+        let tracked_path_deleted = dirty_tracked_paths
+            .iter()
+            .any(|path| !file_set.contains(path));
         let manifest_interner = resolved_manifest
             .as_ref()
+            .filter(|_| !tracked_path_deleted)
             .and_then(|m| m.interner_strings.as_ref())
             .map(|strings| {
                 let mut map = rustc_hash::FxHashMap::default();
@@ -1028,10 +1035,11 @@ fn resolve_topology(
 fn resolve_extension_index(
     file_set: &FxHashSet<String>,
     manifest: Option<&ResolvedManifest>,
+    dirty_tree: bool,
 ) -> FxHashMap<String, String> {
     // Manifest exact hit: use extension index directly.
     if let Some(m) = manifest {
-        if m.changed_since.is_none() {
+        if m.changed_since.is_none() && !dirty_tree {
             if let Some(ref entries) = m.extension_index {
                 return entries.iter().cloned().collect();
             }
