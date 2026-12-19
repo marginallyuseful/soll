@@ -1894,5 +1894,111 @@
     "find": "return 42",
     "replace": "return 0",
     "pattern": 75
+  },
+  {
+    "id": "raise-poetryplug-plugin",
+    "file": "poetryplug/poetryplug_mod/plugin.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"poetryplug/poetryplug_mod/plugin.py module.\"\"\"",
+    "replace": "\"\"\"poetryplug/poetryplug_mod/plugin.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 76
+  },
+  {
+    "id": "raise-poetryplug-init",
+    "file": "poetryplug/poetryplug_mod/__init__.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"poetryplug/poetryplug_mod/__init__.py module.\"\"\"",
+    "replace": "\"\"\"poetryplug/poetryplug_mod/__init__.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 76
+  },
+  {
+    "id": "break-poetryplug-fixture",
+    "file": "poetryplug/poetryplug_mod/plugin.py",
+    "kind": "break-return",
+    "find": "return \"poetry\"",
+    "replace": "return \"broken\"",
+    "pattern": 76
+  },
+  {
+    "id": "raise-cfgplug-plugin",
+    "file": "cfgplug/cfgplug_mod/plugin.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"cfgplug/cfgplug_mod/plugin.py module.\"\"\"",
+    "replace": "\"\"\"cfgplug/cfgplug_mod/plugin.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 76
+  },
+  {
+    "id": "raise-cfgplug-init",
+    "file": "cfgplug/cfgplug_mod/__init__.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"cfgplug/cfgplug_mod/__init__.py module.\"\"\"",
+    "replace": "\"\"\"cfgplug/cfgplug_mod/__init__.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 76
+  },
+  {
+    "id": "break-cfgplug-fixture",
+    "file": "cfgplug/cfgplug_mod/plugin.py",
+    "kind": "break-return",
+    "find": "return \"cfg\"",
+    "replace": "return \"broken\"",
+    "pattern": 76
+  },
+  {
+    "id": "raise-localplug-init",
+    "file": "localplug/src/localplug_mod/__init__.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"localplug/src/localplug_mod/__init__.py module.\"\"\"",
+    "replace": "\"\"\"localplug/src/localplug_mod/__init__.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 60
+  },
+  {
+    "id": "addopts-no-plugin-localplug",
+    "file": "pyproject.toml",
+    "kind": "break-return",
+    "find": "--doctest-glob=test*.txt\"",
+    "replace": "--doctest-glob=test*.txt -p no:localplug\"",
+    "pattern": 77
+  },
+  {
+    "id": "addopts-import-mode-importlib",
+    "file": "pyproject.toml",
+    "kind": "break-return",
+    "find": "--doctest-glob=test*.txt\"",
+    "replace": "--doctest-glob=test*.txt --import-mode=importlib\"",
+    "pattern": 77
+  },
+  {
+    "id": "addopts-override-python-files",
+    "file": "pyproject.toml",
+    "kind": "break-return",
+    "find": "--doctest-glob=test*.txt\"",
+    "replace": "--doctest-glob=test*.txt -o python_files=check_*.py\"",
+    "pattern": 77,
+    "expect": "no-failure"
+  },
+  {
+    "id": "addopts-path-argument",
+    "file": "pyproject.toml",
+    "kind": "break-return",
+    "find": "--doctest-glob=test*.txt\"",
+    "replace": "--doctest-glob=test*.txt tests/test_basic_math.py\"",
+    "pattern": 77
+  },
+  {
+    "id": "addopts-pyargs",
+    "file": "pyproject.toml",
+    "kind": "break-return",
+    "find": "--doctest-glob=test*.txt\"",
+    "replace": "--doctest-glob=test*.txt --pyargs\"",
+    "pattern": 77,
+    "expect": "no-failure"
+  },
+  {
+    "id": "addopts-pyargs-test-package",
+    "file": "pyproject.toml",
+    "kind": "break-return",
+    "find": "--doctest-glob=test*.txt\"",
+    "replace": "--doctest-glob=test*.txt --pyargs tests.pkg_tests\"",
+    "pattern": 77
   }
 ]
