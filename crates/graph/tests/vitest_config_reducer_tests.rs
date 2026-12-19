@@ -12,13 +12,14 @@ use soll_core::annotations::Annotations;
 use soll_core::path::RootRelativePath;
 use soll_core::{DiagnosticBag, Interner, MemoryFs, WorkspaceTopology};
 use soll_facts::types::{ContentHash, FactsMap, FileFact};
-use soll_graph::reducer::builtins::vitest_config::VitestConfigReducer;
+use soll_graph::reducer::builtins::vitest_config::{VitestConfigReducer, VITEST_ALIASES};
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::reducer::traits::GraphReducer;
 use soll_graph::reducer::types::ReducerContext;
 use soll_graph::types::{EdgeKind, FileNode, ImportGraph};
 use soll_parser::types::ParsedFile;
-use soll_vitest_config::types::{ConfigFileRef, ConfigOption, VitestConfig};
+use soll_resolver::alias::AliasMap;
+use soll_vitest_config::types::{AliasEntry, ConfigFileRef, ConfigOption, VitestConfig};
 
 /// Build an empty ParsedFile for testing.
 fn empty_parsed_file(file_id: soll_core::FileId) -> ParsedFile {
@@ -1053,4 +1054,53 @@ fn global_setup_relative_creates_edge() {
         has_setup_edge,
         "config should have a resolved edge to global-setup.ts"
     );
+}
+
+// --- Test 18: Alias annotation follows the project that includes the file ---
+
+#[test]
+fn alias_annotation_uses_the_project_that_includes_the_file() {
+    let mut interner = Interner::new();
+    let mut facts = FactsMap::new();
+
+    let project_with_alias = |include: &str, find: &str, replacement: &str| VitestConfig {
+        include: vec![include.to_owned()],
+        resolve_aliases: vec![AliasEntry {
+            find: find.to_owned(),
+            replacement: replacement.to_owned(),
+        }],
+        ..default_vitest_config()
+    };
+    let config = VitestConfig {
+        projects: vec![
+            project_with_alias("app/**/*.test.ts", "@app", "./app"),
+            project_with_alias("scene/**/*.test.ts", "@scene", "./scene"),
+        ],
+        ..default_vitest_config()
+    };
+    let config_fact = make_vitest_config_fact("vitest.config.ts", &mut interner, &config);
+    facts.insert(config_fact);
+    let app_fact = make_source_fact("app/a.test.ts", &mut interner);
+    facts.insert(app_fact);
+    let scene_fact = make_source_fact("scene/b.test.ts", &mut interner);
+    facts.insert(scene_fact);
+
+    let mut graph = ImportGraph::new();
+    add_node(&mut graph, "vitest.config.ts", &mut interner);
+    let app_id = add_node(&mut graph, "app/a.test.ts", &mut interner);
+    let scene_id = add_node(&mut graph, "scene/b.test.ts", &mut interner);
+
+    let fs = MemoryFs::new();
+    let topology = WorkspaceTopology::empty();
+    run_reducer(&facts, &mut graph, &mut interner, &fs, &topology);
+
+    let alias_finds = |id: soll_core::FileId| -> Vec<String> {
+        let map: AliasMap = graph
+            .node(id)
+            .and_then(|node| node.annotations.get(&VITEST_ALIASES))
+            .expect("vitest_aliases annotation");
+        map.entries.iter().map(|entry| entry.find.clone()).collect()
+    };
+    assert_eq!(alias_finds(app_id), vec!["@app".to_owned()]);
+    assert_eq!(alias_finds(scene_id), vec!["@scene".to_owned()]);
 }

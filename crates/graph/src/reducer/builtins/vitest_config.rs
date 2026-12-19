@@ -392,10 +392,15 @@ impl GraphReducer for VitestConfigReducer {
                     find_closest_configs(file_path, &config_dir_index).unwrap_or(&[])
                 };
 
-                if let Some(&idx) = candidates
+                let with_aliases = candidates
                     .iter()
-                    .find(|&&idx| compiled_configs[idx].has_aliases)
-                {
+                    .copied()
+                    .filter(|&idx| compiled_configs[idx].has_aliases);
+                let including = with_aliases.clone().find(|&idx| {
+                    let cfg = &compiled_configs[idx];
+                    matches_include_exclude(file_path, &cfg.include, &cfg.exclude)
+                });
+                if let Some(idx) = including.or_else(|| with_aliases.clone().next()) {
                     let is_test = test_file_ids.contains(file_id);
                     alias_assignments.push((*file_id, is_test, idx));
                 }
@@ -648,20 +653,58 @@ fn expand_optional_groups(pattern: &str) -> Vec<String> {
         return vec![pattern.to_owned()];
     };
     let after_open = &pattern[start + 2..];
-    let Some(end) = after_open.find(')') else {
+    let Some(end) = matching_close_paren(after_open) else {
         return vec![pattern.to_owned()];
     };
     let head = &pattern[..start];
-    let alternatives = &after_open[..end];
     let tails = expand_optional_groups(&after_open[end + 1..]);
+    let choices: Vec<String> = std::iter::once(String::new())
+        .chain(
+            split_top_level_alternatives(&after_open[..end])
+                .into_iter()
+                .flat_map(expand_optional_groups),
+        )
+        .collect();
 
     let mut variants = Vec::new();
-    for choice in std::iter::once("").chain(alternatives.split('|')) {
+    for choice in &choices {
         for tail in &tails {
             variants.push(format!("{head}{choice}{tail}"));
         }
     }
     variants
+}
+
+fn matching_close_paren(text: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    for (index, ch) in text.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' if depth == 0 => return Some(index),
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+fn split_top_level_alternatives(group: &str) -> Vec<&str> {
+    let mut alternatives = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0;
+    for (index, ch) in group.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            '|' if depth == 0 => {
+                alternatives.push(&group[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    alternatives.push(&group[start..]);
+    alternatives
 }
 
 /// Build a `GlobSet` from a slice of glob pattern strings.

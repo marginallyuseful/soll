@@ -964,3 +964,27 @@ export default defineConfig({
 
     assert_eq!(affected, vec!["packages/ui/src/x.test.ts"]);
 }
+
+#[test]
+fn nested_optional_groups_in_include_match_every_variant() {
+    let affected = sources_affected_by_config_change(
+        r#"
+export default {
+  test: {
+    include: ['src/x?(a|?(b)).test.ts'],
+  },
+};
+"#,
+        &[
+            "src/x.test.ts",
+            "src/xa.test.ts",
+            "src/xb.test.ts",
+            "src/xc.test.ts",
+        ],
+    );
+
+    assert_eq!(
+        affected,
+        vec!["src/x.test.ts", "src/xa.test.ts", "src/xb.test.ts"]
+    );
+}
