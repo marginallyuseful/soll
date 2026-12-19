@@ -802,8 +802,7 @@
     "kind": "raise-at-import",
     "find": "\"\"\"src/hiddenpkg/__init__.py module.\"\"\"",
     "replace": "\"\"\"src/hiddenpkg/__init__.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
-    "pattern": 25,
-    "gap": "exec-import"
+    "pattern": 25
   },
   {
     "id": "raise-src-hiddenpkg-hidden-mod",
@@ -1409,8 +1408,8 @@
     "id": "config-strict-markers",
     "file": "pyproject.toml",
     "kind": "break-return",
-    "find": "--doctest-glob=*.rst\"",
-    "replace": "--doctest-glob=*.rst --strict-markers\"",
+    "find": "--doctest-glob=test*.txt\"",
+    "replace": "--doctest-glob=test*.txt --strict-markers\"",
     "pattern": 39,
     "gap": "config-change"
   },
@@ -1557,5 +1556,79 @@
     "find": "\"\"\"src/skippkg/ops.py module.\"\"\"",
     "replace": "\"\"\"src/skippkg/ops.py module.\"\"\"\nimport skippkg_missing_dependency",
     "pattern": 43
+  },
+  {
+    "id": "raise-extra-autouse",
+    "file": "tests_support/extra.py",
+    "kind": "raise-at-import",
+    "find": "def extra_session_guard():\n    return None",
+    "replace": "def extra_session_guard():\n    raise RuntimeError(\"mutation: autouse fixture failure\")",
+    "pattern": 44,
+    "gap": "test-order"
+  },
+  {
+    "id": "raise-src-opt-fast",
+    "file": "src/opt/fast.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/opt/fast.py module.\"\"\"",
+    "replace": "\"\"\"src/opt/fast.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 45
+  },
+  {
+    "id": "importerror-src-opt-fast",
+    "file": "src/opt/fast.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/opt/fast.py module.\"\"\"",
+    "replace": "\"\"\"src/opt/fast.py module.\"\"\"\nraise ImportError(\"mutation: optional module missing\")",
+    "pattern": 45,
+    "expect": "no-failure"
+  },
+  {
+    "id": "raise-src-dunderimp-target",
+    "file": "src/dunderimp/target.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/dunderimp/target.py module.\"\"\"",
+    "replace": "\"\"\"src/dunderimp/target.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 46
+  },
+  {
+    "id": "raise-src-pkgrel-c",
+    "file": "src/pkgrel/c.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/pkgrel/c.py module.\"\"\"",
+    "replace": "\"\"\"src/pkgrel/c.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 47
+  },
+  {
+    "id": "raise-src-concat-plugins-p-one",
+    "file": "src/concat/plugins/p_one.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/concat/plugins/p_one.py module.\"\"\"",
+    "replace": "\"\"\"src/concat/plugins/p_one.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 48
+  },
+  {
+    "id": "raise-src-my-tools-helper",
+    "file": "src/my-tools/helper.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/my-tools/helper.py module.\"\"\"",
+    "replace": "\"\"\"src/my-tools/helper.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 49
+  },
+  {
+    "id": "raise-src-patchpkg-client",
+    "file": "src/patchpkg/client.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/patchpkg/client.py module.\"\"\"",
+    "replace": "\"\"\"src/patchpkg/client.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 50
+  },
+  {
+    "id": "raise-src-prefixpkg-worker",
+    "file": "src/prefixpkg/Worker.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/prefixpkg/Worker.py module.\"\"\"",
+    "replace": "\"\"\"src/prefixpkg/Worker.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 51
   }
 ]

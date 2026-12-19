@@ -45,12 +45,12 @@ Each pattern has a number. A mutation names its pattern in the `pattern` field.
 | 22 | Class 2, literal caller: `load("params.target_a")` passes a literal to `importlib.import_module(name)` | `params/loader.py`, `params/target_a.py` | |
 | 23 | Class 2, computed caller: the name comes from `os.environ.get` with a default in `tests_support/targets.py` | `params/target_b.py` | `param-computed-caller` on the mutations of `params/target_b.py` |
 | 24 | Class 2, path parameter: `read_config(path)` calls `open(path)`. One test passes a literal path. The other builds the path from a variable | `params/reader.py`, `data/settings.json`, `data/extra.json` | `param-computed-caller` on `corrupt-params-extra` |
-| 25 | Class 3, `exec` of a string built from parts. The string imports a module | `hiddenpkg/` | `exec-import` |
+| 25 | Class 3, `exec` of a string built from parts. The string imports a module. The `__init__.py` mutation has no marker, because the test imports `hiddenpkg.runner` | `hiddenpkg/` | `exec-import` |
 | 26 | Class 3, `sys.modules` alias. `aliaspkg/installer.py` installs `aliaspkg.alias`. Mutations of `real_impl.py` and `installer.py` have the marker | `aliaspkg/` | `sys-modules-alias` |
 | 27 | Fixture imported from a helper module. Two forms: `from tests_support.fx import db` in a test file, and `from tests_support.fx_star import *` in a nested conftest | `tests_support/fx.py`, `tests_support/fx_star.py`, `tests/star_tests/` | |
 | 28 | Base test class in a file that pytest does not collect. The test file inherits `test_roundtrip` | `tests/codec_base.py`, `jsoncodec/` | |
 | 29 | Nested conftest with an effect on other directories. Form a: `pytest_collection_modifyitems` in `tests/hook_tests/conftest.py` runs for every item of the session. `break-hook-xfail-all` fails every test file. Form b: `tests/side_a_tests/conftest.py` changes `sys.path` for `tests/side_b_tests/` | `tests/hook_tests/`, `tests/side_a_tests/`, `tests/side_b_tests/`, `sidefx/` | `test-order` on form b |
-| 30 | Doctest text file. `--doctest-glob=*.rst` and `testpaths` with `docs` make pytest run `docs/usage.rst`. A change in `basic/` fails it | `docs/usage.rst` | |
+| 30 | Doctest text file. Two forms: `--doctest-glob=*.rst` and `testpaths` with `docs` make pytest run `docs/usage.rst`, and `--doctest-glob=test*.txt` keeps the pytest default glob, so pytest runs `tests/test_notes.txt`. A change in `basic/` fails both | `docs/usage.rst`, `tests/test_notes.txt` | |
 | 31 | Test package `__init__.py` that imports application code. A raise in `apiinit/core.py` fails each test file in `tests/api_tests/`, also the file that imports nothing | `tests/api_tests/`, `apiinit/` | |
 | 32 | Parametrize data from a file at collection time. Two forms: a literal path from `__file__`, and a helper that returns the path (`data("rows.json")`) | `tests/data/cases.json`, `tests_support/paths.py`, `tests_support/rows.json` | |
 | 33 | Package resource read: `importlib.resources.files` and `pkgutil.get_data` | `resread/` | |
@@ -64,6 +64,14 @@ Each pattern has a number. A mutation names its pattern in the `pattern` field.
 | 41 | Module loaded by file path with `importlib.util.spec_from_file_location` | `loadable/greeter.py` | |
 | 42 | `import_module(".target", package="relimp.sub")` | `relimp/` | |
 | 43 | `pytest.importorskip`. A missing dependency of the module turns the test into a skip | `skippkg/`, `tests/test_importorskip.py` | |
+| 44 | Autouse fixture in a plugin from `pytest_plugins` of a test module. The fixture applies to each test file that pytest collects after `tests/test_plugins_a.py` | `tests_support/extra.py` | `test-order` |
+| 45 | `try: from opt.fast import dumps` with `except ImportError:` and a fallback. A `RuntimeError` in `opt/fast.py` fails the test. `importerror-src-opt-fast` raises `ImportError` and is a control: the fallback hides the break | `opt/` | `expect: no-failure` on `importerror-src-opt-fast` |
+| 46 | `__import__("dunderimp.target", fromlist=[...])` with a literal name | `dunderimp/` | |
+| 47 | `import_module(".c", package=__package__)` | `pkgrel/` | |
+| 48 | `importlib.import_module` with a computed name (`"concat.plugins." + name` over a list) | `concat/` | |
+| 49 | A directory with a dash, imported by string: `import_module("my-tools.helper")` | `src/my-tools/` | |
+| 50 | `mock.patch("patchpkg.client.Client.fetch")`: a patch target with a class part and no other import of the module | `patchpkg/client.py`, `tests/test_patch_class.py` | |
+| 51 | `mock.patch("prefixpkg.Worker.run")` where the package defines class `Worker` and has a submodule `Worker.py`. The patch imports the submodule | `prefixpkg/`, `tests/test_patch_prefix.py` | |
 
 ## Markers
 
@@ -78,7 +86,7 @@ The `gap` field marks a mutation where a static import graph has no path to the 
 | `test-order` | The result depends on the order of the test files. See the section on order dependence |
 | `config-change` | The mutation edits the pytest config. Soll handles a config change with a deopt |
 
-The `expect` field has one value. `"expect": "no-failure"` marks a control: no test file may fail.
+The driver rejects a `gap` value that is not in this table. The `expect` field has one value. `"expect": "no-failure"` marks a control: no test file may fail.
 
 ## How the driver counts
 
@@ -88,7 +96,7 @@ Failures:
 - A collection error counts as a failure of the affected test files. A broken nested `conftest.py` fails every test file in its directory.
 - A test file that produces no testcase counts as failed.
 - The driver maps a testcase to a test file through the junit `classname`. Only a collection error with an empty `classname` can map to a directory.
-- The driver lists `test_*.py` and `*_test.py` under `tests`, and `*.rst` under `docs`.
+- The driver lists `test_*.py` and `*_test.py` under `tests` and `docs`. It also lists each file whose name matches a `--doctest-glob` value in `addopts` of `repo/pyproject.toml`. Without such a value, it uses the pytest default `test*.txt`.
 
 Startup failures:
 
@@ -116,7 +124,8 @@ The driver adds `--continue-on-collection-errors`. Without it, one collection er
 ## Pins and environment
 
 - pytest is pinned to 8.4.2 and Python to 3.12 (`uv run --python 3.12`). Both pins are in `expected.json`. A change of a pin fails `--check`.
-- The driver removes `PYTEST_*`, `VIRTUAL_ENV` and `UV_*` from the environment of pytest. It sets `PYTHONPATH` to empty.
+- The driver removes `PYTEST_*`, `PYTHON*`, `VIRTUAL_ENV` and `UV_*` from the environment of pytest. It sets `PYTHONPATH` to empty and `PYTHONDONTWRITEBYTECODE` to `1`.
+- The driver runs `uv run --no-config`, so a user or project `uv.toml` cannot change the run.
 
 ## Regenerate and check
 
@@ -142,4 +151,5 @@ Pytest runs test files and directories in name order. The results with the marke
 - Pattern 26: `tests/test_alias_b_only.py` imports `aliaspkg.alias` and does not import `aliaspkg.installer`. It passes only when `tests/test_alias_a_installs.py` ran first, because that file imports the installer and so writes the `sys.modules` entry. A run of the B file alone fails at collection. The gap marker on pattern 26 means: the B file fails, and a static import graph has no edge from the B file to `real_impl.py` or `installer.py`. The `__init__.py` mutation of `aliaspkg` has no marker, because the B file imports that package.
 - Pattern 29, form b: `tests/side_b_tests/test_side_b.py` imports `side_mod`. The directory `sidefx` is on `sys.path` only after pytest loads `tests/side_a_tests/conftest.py`.
 - Pattern 37: `tests/test_plugins_b.py` uses a fixture that `tests/test_plugins_a.py` declares in `pytest_plugins`. The plugin is global after pytest collects the A file.
+- Pattern 44: the autouse fixture of `tests_support/extra.py` applies only to the test files that pytest collects after `tests/test_plugins_a.py`, and to `docs/usage.rst`. The files before it pass.
 - Pattern 38: `tests/test_state_b.py` asserts the value that `tests/test_state_a.py` sets. An edit of the A file fails the B file.

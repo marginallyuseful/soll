@@ -25,26 +25,34 @@
     "tests/test_conftest_root.py",
     "tests/test_cycle.py",
     "tests/test_cycle_import_time.py",
+    "tests/test_dash_dir.py",
     "tests/test_data_file.py",
+    "tests/test_dunder_import.py",
     "tests/test_early_plugin.py",
     "tests/test_exec_import.py",
     "tests/test_fixture_import.py",
+    "tests/test_import_module_package_anchor.py",
     "tests/test_importlib_computed.py",
+    "tests/test_importlib_concat.py",
     "tests/test_importlib_literal.py",
     "tests/test_importorskip.py",
     "tests/test_json_codec.py",
     "tests/test_lazy.py",
     "tests/test_marks.py",
     "tests/test_monkeypatch_string.py",
+    "tests/test_notes.txt",
     "tests/test_ns_plugins.py",
     "tests/test_ns_rel.py",
     "tests/test_ns_src.py",
+    "tests/test_optional_import.py",
     "tests/test_param_file.py",
     "tests/test_param_helper.py",
     "tests/test_params_computed.py",
     "tests/test_params_literal.py",
     "tests/test_params_path_computed.py",
     "tests/test_params_path_literal.py",
+    "tests/test_patch_class.py",
+    "tests/test_patch_prefix.py",
     "tests/test_patch_string.py",
     "tests/test_plugin_fixture.py",
     "tests/test_plugins_a.py",
@@ -92,7 +100,8 @@
       "outcome": "failed",
       "failing_test_files": [
         "docs/usage.rst",
-        "tests/test_basic_math.py"
+        "tests/test_basic_math.py",
+        "tests/test_notes.txt"
       ]
     },
     "break-chain-other": {
@@ -208,26 +217,34 @@
         "tests/test_conftest_root.py",
         "tests/test_cycle.py",
         "tests/test_cycle_import_time.py",
+        "tests/test_dash_dir.py",
         "tests/test_data_file.py",
+        "tests/test_dunder_import.py",
         "tests/test_early_plugin.py",
         "tests/test_exec_import.py",
         "tests/test_fixture_import.py",
+        "tests/test_import_module_package_anchor.py",
         "tests/test_importlib_computed.py",
+        "tests/test_importlib_concat.py",
         "tests/test_importlib_literal.py",
         "tests/test_importorskip.py",
         "tests/test_json_codec.py",
         "tests/test_lazy.py",
         "tests/test_marks.py",
         "tests/test_monkeypatch_string.py",
+        "tests/test_notes.txt",
         "tests/test_ns_plugins.py",
         "tests/test_ns_rel.py",
         "tests/test_ns_src.py",
+        "tests/test_optional_import.py",
         "tests/test_param_file.py",
         "tests/test_param_helper.py",
         "tests/test_params_computed.py",
         "tests/test_params_literal.py",
         "tests/test_params_path_computed.py",
         "tests/test_params_path_literal.py",
+        "tests/test_patch_class.py",
+        "tests/test_patch_prefix.py",
         "tests/test_patch_string.py",
         "tests/test_plugin_fixture.py",
         "tests/test_plugins_a.py",
@@ -462,6 +479,11 @@
       ],
       "gap": "test-order"
     },
+    "importerror-src-opt-fast": {
+      "outcome": "no-failure",
+      "failing_test_files": [],
+      "expect": "no-failure"
+    },
     "missing-dep-skippkg-ops": {
       "outcome": "no-failure",
       "failing_test_files": [],
@@ -495,26 +517,34 @@
         "tests/test_conftest_root.py",
         "tests/test_cycle.py",
         "tests/test_cycle_import_time.py",
+        "tests/test_dash_dir.py",
         "tests/test_data_file.py",
+        "tests/test_dunder_import.py",
         "tests/test_early_plugin.py",
         "tests/test_exec_import.py",
         "tests/test_fixture_import.py",
+        "tests/test_import_module_package_anchor.py",
         "tests/test_importlib_computed.py",
+        "tests/test_importlib_concat.py",
         "tests/test_importlib_literal.py",
         "tests/test_importorskip.py",
         "tests/test_json_codec.py",
         "tests/test_lazy.py",
         "tests/test_marks.py",
         "tests/test_monkeypatch_string.py",
+        "tests/test_notes.txt",
         "tests/test_ns_plugins.py",
         "tests/test_ns_rel.py",
         "tests/test_ns_src.py",
+        "tests/test_optional_import.py",
         "tests/test_param_file.py",
         "tests/test_param_helper.py",
         "tests/test_params_computed.py",
         "tests/test_params_literal.py",
         "tests/test_params_path_computed.py",
         "tests/test_params_path_literal.py",
+        "tests/test_patch_class.py",
+        "tests/test_patch_prefix.py",
         "tests/test_patch_string.py",
         "tests/test_plugin_fixture.py",
         "tests/test_plugins_a.py",
@@ -543,6 +573,32 @@
       "failing_test_files": [
         "tests/devtools_tests/test_devtools_calc.py"
       ]
+    },
+    "raise-extra-autouse": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "docs/usage.rst",
+        "tests/test_plugins_a.py",
+        "tests/test_plugins_b.py",
+        "tests/test_prod_read_config.py",
+        "tests/test_prod_read_env.py",
+        "tests/test_prod_read_rates.py",
+        "tests/test_reexp_alpha.py",
+        "tests/test_reexp_beta.py",
+        "tests/test_rel_deep.py",
+        "tests/test_rel_import_module.py",
+        "tests/test_rel_sibling.py",
+        "tests/test_res_files.py",
+        "tests/test_res_pkgutil.py",
+        "tests/test_scan_discovery.py",
+        "tests/test_script_subprocess.py",
+        "tests/test_spec_load.py",
+        "tests/test_state_a.py",
+        "tests/test_state_b.py",
+        "tests/test_type_checking.py",
+        "tests/test_warns.py"
+      ],
+      "gap": "test-order"
     },
     "raise-loadable-greeter": {
       "outcome": "failed",
@@ -610,14 +666,16 @@
       "outcome": "failed",
       "failing_test_files": [
         "docs/usage.rst",
-        "tests/test_basic_math.py"
+        "tests/test_basic_math.py",
+        "tests/test_notes.txt"
       ]
     },
     "raise-src-basic-math-ops": {
       "outcome": "failed",
       "failing_test_files": [
         "docs/usage.rst",
-        "tests/test_basic_math.py"
+        "tests/test_basic_math.py",
+        "tests/test_notes.txt"
       ]
     },
     "raise-src-cfgpkg---init--": {
@@ -658,6 +716,12 @@
         "tests/test_chain_b.py"
       ]
     },
+    "raise-src-concat-plugins-p-one": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_importlib_concat.py"
+      ]
+    },
     "raise-src-cyc---init--": {
       "outcome": "failed",
       "failing_test_files": [
@@ -687,6 +751,12 @@
       "outcome": "failed",
       "failing_test_files": [
         "tests/test_cycle_import_time.py"
+      ]
+    },
+    "raise-src-dunderimp-target": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_dunder_import.py"
       ]
     },
     "raise-src-dyn---init--": {
@@ -736,8 +806,7 @@
       "outcome": "failed",
       "failing_test_files": [
         "tests/test_exec_import.py"
-      ],
-      "gap": "exec-import"
+      ]
     },
     "raise-src-hiddenpkg-hidden-mod": {
       "outcome": "failed",
@@ -788,6 +857,12 @@
         "tests/test_cli_module.py"
       ]
     },
+    "raise-src-my-tools-helper": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_dash_dir.py"
+      ]
+    },
     "raise-src-nsp-alpha": {
       "outcome": "failed",
       "failing_test_files": [
@@ -810,6 +885,12 @@
       "outcome": "failed",
       "failing_test_files": [
         "tests/test_ns_rel.py"
+      ]
+    },
+    "raise-src-opt-fast": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_optional_import.py"
       ]
     },
     "raise-src-params---init--": {
@@ -851,13 +932,32 @@
     "raise-src-patchpkg---init--": {
       "outcome": "failed",
       "failing_test_files": [
+        "tests/test_patch_class.py",
         "tests/test_patch_string.py"
+      ]
+    },
+    "raise-src-patchpkg-client": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_patch_class.py"
       ]
     },
     "raise-src-patchpkg-mod": {
       "outcome": "failed",
       "failing_test_files": [
         "tests/test_patch_string.py"
+      ]
+    },
+    "raise-src-pkgrel-c": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_import_module_package_anchor.py"
+      ]
+    },
+    "raise-src-prefixpkg-worker": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_patch_prefix.py"
       ]
     },
     "raise-src-prodenv---init--": {
@@ -1154,26 +1254,34 @@
         "tests/test_conftest_root.py",
         "tests/test_cycle.py",
         "tests/test_cycle_import_time.py",
+        "tests/test_dash_dir.py",
         "tests/test_data_file.py",
+        "tests/test_dunder_import.py",
         "tests/test_early_plugin.py",
         "tests/test_exec_import.py",
         "tests/test_fixture_import.py",
+        "tests/test_import_module_package_anchor.py",
         "tests/test_importlib_computed.py",
+        "tests/test_importlib_concat.py",
         "tests/test_importlib_literal.py",
         "tests/test_importorskip.py",
         "tests/test_json_codec.py",
         "tests/test_lazy.py",
         "tests/test_marks.py",
         "tests/test_monkeypatch_string.py",
+        "tests/test_notes.txt",
         "tests/test_ns_plugins.py",
         "tests/test_ns_rel.py",
         "tests/test_ns_src.py",
+        "tests/test_optional_import.py",
         "tests/test_param_file.py",
         "tests/test_param_helper.py",
         "tests/test_params_computed.py",
         "tests/test_params_literal.py",
         "tests/test_params_path_computed.py",
         "tests/test_params_path_literal.py",
+        "tests/test_patch_class.py",
+        "tests/test_patch_prefix.py",
         "tests/test_patch_string.py",
         "tests/test_plugin_fixture.py",
         "tests/test_plugins_a.py",
@@ -1223,26 +1331,34 @@
         "tests/test_conftest_root.py",
         "tests/test_cycle.py",
         "tests/test_cycle_import_time.py",
+        "tests/test_dash_dir.py",
         "tests/test_data_file.py",
+        "tests/test_dunder_import.py",
         "tests/test_early_plugin.py",
         "tests/test_exec_import.py",
         "tests/test_fixture_import.py",
+        "tests/test_import_module_package_anchor.py",
         "tests/test_importlib_computed.py",
+        "tests/test_importlib_concat.py",
         "tests/test_importlib_literal.py",
         "tests/test_importorskip.py",
         "tests/test_json_codec.py",
         "tests/test_lazy.py",
         "tests/test_marks.py",
         "tests/test_monkeypatch_string.py",
+        "tests/test_notes.txt",
         "tests/test_ns_plugins.py",
         "tests/test_ns_rel.py",
         "tests/test_ns_src.py",
+        "tests/test_optional_import.py",
         "tests/test_param_file.py",
         "tests/test_param_helper.py",
         "tests/test_params_computed.py",
         "tests/test_params_literal.py",
         "tests/test_params_path_computed.py",
         "tests/test_params_path_literal.py",
+        "tests/test_patch_class.py",
+        "tests/test_patch_prefix.py",
         "tests/test_patch_string.py",
         "tests/test_plugin_fixture.py",
         "tests/test_plugins_a.py",
@@ -1319,26 +1435,34 @@
         "tests/test_conftest_root.py",
         "tests/test_cycle.py",
         "tests/test_cycle_import_time.py",
+        "tests/test_dash_dir.py",
         "tests/test_data_file.py",
+        "tests/test_dunder_import.py",
         "tests/test_early_plugin.py",
         "tests/test_exec_import.py",
         "tests/test_fixture_import.py",
+        "tests/test_import_module_package_anchor.py",
         "tests/test_importlib_computed.py",
+        "tests/test_importlib_concat.py",
         "tests/test_importlib_literal.py",
         "tests/test_importorskip.py",
         "tests/test_json_codec.py",
         "tests/test_lazy.py",
         "tests/test_marks.py",
         "tests/test_monkeypatch_string.py",
+        "tests/test_notes.txt",
         "tests/test_ns_plugins.py",
         "tests/test_ns_rel.py",
         "tests/test_ns_src.py",
+        "tests/test_optional_import.py",
         "tests/test_param_file.py",
         "tests/test_param_helper.py",
         "tests/test_params_computed.py",
         "tests/test_params_literal.py",
         "tests/test_params_path_computed.py",
         "tests/test_params_path_literal.py",
+        "tests/test_patch_class.py",
+        "tests/test_patch_prefix.py",
         "tests/test_patch_string.py",
         "tests/test_plugin_fixture.py",
         "tests/test_plugins_a.py",
@@ -1388,7 +1512,8 @@
       "outcome": "failed",
       "failing_test_files": [
         "docs/usage.rst",
-        "tests/test_basic_math.py"
+        "tests/test_basic_math.py",
+        "tests/test_notes.txt"
       ]
     },
     "rename-cfg-const": {
@@ -1549,26 +1674,34 @@
         "tests/test_conftest_root.py",
         "tests/test_cycle.py",
         "tests/test_cycle_import_time.py",
+        "tests/test_dash_dir.py",
         "tests/test_data_file.py",
+        "tests/test_dunder_import.py",
         "tests/test_early_plugin.py",
         "tests/test_exec_import.py",
         "tests/test_fixture_import.py",
+        "tests/test_import_module_package_anchor.py",
         "tests/test_importlib_computed.py",
+        "tests/test_importlib_concat.py",
         "tests/test_importlib_literal.py",
         "tests/test_importorskip.py",
         "tests/test_json_codec.py",
         "tests/test_lazy.py",
         "tests/test_marks.py",
         "tests/test_monkeypatch_string.py",
+        "tests/test_notes.txt",
         "tests/test_ns_plugins.py",
         "tests/test_ns_rel.py",
         "tests/test_ns_src.py",
+        "tests/test_optional_import.py",
         "tests/test_param_file.py",
         "tests/test_param_helper.py",
         "tests/test_params_computed.py",
         "tests/test_params_literal.py",
         "tests/test_params_path_computed.py",
         "tests/test_params_path_literal.py",
+        "tests/test_patch_class.py",
+        "tests/test_patch_prefix.py",
         "tests/test_patch_string.py",
         "tests/test_plugin_fixture.py",
         "tests/test_plugins_a.py",
