@@ -72,6 +72,7 @@ fn write_and_resolve_manifest_exact_hit() {
                 extension_index: None,
                 topology_bytes: None,
                 interner_strings: None,
+                resolution_stamp: None,
             },
         )
         .unwrap();
@@ -107,6 +108,7 @@ fn resolve_manifest_ancestor_hit() {
                 extension_index: None,
                 topology_bytes: None,
                 interner_strings: None,
+                resolution_stamp: None,
             },
         )
         .unwrap();

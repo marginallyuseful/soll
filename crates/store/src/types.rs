@@ -23,7 +23,9 @@ use serde::{Deserialize, Serialize};
 /// - v6: Edge symbol names are the imported names (not local aliases), and
 ///   aliased re-exports and namespace re-exports record their names differently.
 ///   Cached graphs with the old names are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 6;
+/// - v7: Added resolution_stamp so resolutions are reused only while every
+///   resolution input is unchanged.
+pub const CACHE_SCHEMA_VERSION: u32 = 7;
 
 /// A single key-value annotation entry in the cached format.
 ///
@@ -517,6 +519,12 @@ pub struct Manifest {
     /// worktrees. Excluded from packs (`None`).
     #[serde(default)]
     pub interner_strings: Option<Vec<String>>,
+    /// Hash of every input the resolutions were computed from.
+    ///
+    /// Resolutions are reused only when the current stamp is equal. `None`
+    /// for manifests written without resolution data.
+    #[serde(default)]
+    pub resolution_stamp: Option<[u8; 8]>,
 }
 
 /// Result of resolving the best available manifest for the current HEAD.
@@ -563,6 +571,8 @@ pub struct ResolvedManifest {
     ///
     /// `None` when the manifest has no interner data (cold build, v1 manifest, pack).
     pub interner_strings: Option<Vec<String>>,
+    /// Stamp of the inputs the manifest's resolutions were computed from.
+    pub resolution_stamp: Option<[u8; 8]>,
 }
 
 /// Magic bytes identifying a cache pack file.

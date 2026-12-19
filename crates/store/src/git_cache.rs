@@ -47,6 +47,8 @@ pub struct ManifestWriteData {
     pub topology_bytes: Option<Vec<u8>>,
     /// Persisted interner string table ordered by `InternId`.
     pub interner_strings: Option<Vec<String>>,
+    /// Hash of every resolution input at write time.
+    pub resolution_stamp: Option<[u8; 8]>,
 }
 
 /// Git-aware cache orchestrator combining blob store, manifests, and git ODB.
@@ -146,6 +148,7 @@ impl GitCache {
                     extension_index: manifest.extension_index,
                     topology_bytes: manifest.topology_bytes,
                     interner_strings: manifest.interner_strings,
+                    resolution_stamp: manifest.resolution_stamp,
                 });
             }
         }
@@ -170,6 +173,7 @@ impl GitCache {
                         extension_index: manifest.extension_index,
                         topology_bytes: manifest.topology_bytes,
                         interner_strings: manifest.interner_strings,
+                        resolution_stamp: manifest.resolution_stamp,
                     });
                 }
             }
@@ -216,6 +220,7 @@ impl GitCache {
             extension_index: data.extension_index,
             topology_bytes: data.topology_bytes,
             interner_strings: data.interner_strings,
+            resolution_stamp: data.resolution_stamp,
         };
 
         write_manifest(&self.manifests_dir, &head, &manifest)
