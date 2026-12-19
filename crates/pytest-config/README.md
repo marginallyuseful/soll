@@ -20,7 +20,7 @@ This crate finds them, so a later slice can add the missing graph edges.
 | `session_conftests(path)` | Each conftest.py that a full run loads, also in other directories. |
 | `plugin_modules()` | Modules from `-p` in addopts and from `pytest11` entry points. |
 | `sys_path_roots(path)` | Directories that pytest can put on `sys.path`. |
-| `config_files(path)` | Files with a config name in the directory of the path and each ancestor, the option files that addopts names with `@`, and the config files of the checkers that addopts enables. |
+| `config_files(path)` | Files with a config name in the directory of the path, each ancestor and the config directory of each session that reaches the path from outside, the option files that addopts names with `@`, and the config files of the checkers that addopts enables. |
 | `diagnostics()` | Config files that do not parse, and other read problems. |
 
 Paths are root-relative strings with forward slashes. The root directory is the empty string.
@@ -47,19 +47,21 @@ Paths are root-relative strings with forward slashes. The root directory is the 
 - `--collect-in-virtualenv` in addopts switches the virtualenv markers off. `norecursedirs` still applies.
 - The config directory is a literal prefix of each `testpaths` entry. Glob characters in its name do not act as a pattern.
 - `testpaths` entries and initial paths can point outside the config directory. Soll adds a session for the config
-  to each file below such a root.
+  to each file below such a root, and to each conftest.py in a directory above such a root.
 - A word in addopts that is no option and no option value is an initial path. It replaces `testpaths`.
   Soll resolves it like a `testpaths` entry without a glob. A word that names no tracked path is dropped.
   Soll knows which core options take a value, so `--ignore src` and `-k src` give no path.
-  A word after an unknown option can be a value or a path, so soll reads both and also keeps `testpaths`.
+  Each word after an unknown option, up to the next option, can be a value or a path, so soll reads both and also keeps `testpaths`.
 - `--pyargs` in addopts makes pytest resolve each `testpaths` entry and each initial path as a module name first.
   For the entry `a.b`, soll looks for `a/b/__init__.py` and `a/b.py` below the config directory and below each
   `pythonpath` entry. A path that exists stays a root. An entry that resolves to nothing gives a diagnostic,
   and soll then adds the whole config directory.
 - An initial `.py`, `.txt` or `.rst` file is collected without `python_files` or a doctest glob.
 - `python_files` applies to `.py` files only.
-- `python_files`, doctest globs and `testpaths` ignore ASCII case in addition to the exact match, because `fnmatch` folds case on Windows.
+- `python_files` and doctest globs ignore ASCII case in addition to the exact match, because `fnmatch` folds case on Windows.
   The result is a superset on Linux and macOS. `norecursedirs` keeps the exact match, so it excludes fewer directories.
+- `testpaths` entries match with the exact case first. Only when no entry matches exactly does soll add the whole directory,
+  like pytest on Linux. A match without case adds a root and does not remove the fallback.
 - A bracket expression with a reversed range follows CPython: it drops the range and joins the characters around it.
 - A pattern with a slash matches the absolute path, so the checkout path is part of the match.
   Soll does not know that path. A `python_files` or doctest glob pattern therefore also matches
@@ -75,7 +77,7 @@ Paths are root-relative strings with forward slashes. The root directory is the 
   because `sys.path` grows during collection. Importlib mode adds no basedir.
 - `sys_path_roots` also adds the invocation directory of each session, in every import mode.
   `python -m pytest` puts it on `sys.path`.
-- `config_files` returns every tracked file with a config name in the path directory and each ancestor.
+- `config_files` returns every tracked file with a config name in the path directory, each ancestor and the directory of each session that reaches the path.
   An edit can make a file that does not govern now govern later.
 - `-o` and `--override-ini` in addopts replace `testpaths`, `python_files`, `norecursedirs`, `pythonpath` and
   `flake8-extensions` in pytest 9.2, one level deep. The last override of a key wins. An override of `addopts` has no effect.

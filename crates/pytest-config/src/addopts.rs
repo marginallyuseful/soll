@@ -32,7 +32,7 @@ pub struct AddOpts {
     pub argument_files: Vec<String>,
     pub unknown_options: Vec<String>,
     pub initial_paths: Vec<String>,
-    /// Words after an unknown option. Each one is a value or a path, so soll reads both.
+    /// Words after an unknown option, up to the next option. Each one is a value or a path, so soll reads both.
     pub uncertain_paths: Vec<String>,
 }
 
@@ -55,12 +55,25 @@ const SOURCE_CHECKER_FLAGS: [&str; 14] = [
 
 const SOURCE_CHECKER_VALUE_OPTIONS: [&str; 2] = ["--mypy-config-file", "--mypy-report-style"];
 
-const CHECKER_CONFIG_FILES: [(&str, &[&str]); 5] = [
+const CHECKER_CONFIG_FILES: [(&str, &[&str]); 6] = [
     ("flake8", &[".flake8"]),
     ("mypy", &["mypy.ini", ".mypy.ini"]),
     ("ruff", &["ruff.toml", ".ruff.toml"]),
-    ("pylint", &[".pylintrc"]),
-    ("isort", &[".isort.cfg"]),
+    (
+        "pylint",
+        &[".pylintrc", "pylintrc", "pylintrc.toml", ".pylintrc.toml"],
+    ),
+    ("isort", &[".isort.cfg", ".editorconfig"]),
+    (
+        "pydocstyle",
+        &[
+            ".pydocstyle",
+            ".pydocstyle.ini",
+            ".pydocstylerc",
+            ".pydocstylerc.ini",
+            ".pep257",
+        ],
+    ),
 ];
 
 enum Following {
@@ -233,6 +246,7 @@ impl AddOpts {
                     &mut opts.initial_paths
                 };
                 words.push(arg.to_string());
+                after_unknown_option = uncertain;
             }
         }
         opts

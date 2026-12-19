@@ -4,7 +4,7 @@ use crate::config::{
     CONFIG_NAMES,
 };
 use crate::fnmatch::{fnmatch, path_may_match, path_surely_matches};
-use crate::glob;
+use crate::glob::{self, Case};
 use crate::paths::{
     directories_of, display_dir, file_name, is_below, join, join_normalized, parent,
 };
@@ -27,6 +27,15 @@ struct OutsideSession {
     config_path: String,
     dir: String,
     roots: Vec<String>,
+}
+
+impl OutsideSession {
+    fn reaches(&self, path: &str) -> bool {
+        let is_conftest = file_name(path) == "conftest.py";
+        self.roots.iter().any(|root| {
+            root == path || is_below(path, root) || (is_conftest && is_below(root, parent(path)))
+        })
+    }
 }
 
 #[derive(Default)]
@@ -115,7 +124,7 @@ struct RootResolver<'a> {
 }
 
 impl RootResolver<'_> {
-    fn path_roots(&self, entry: &str, globbed: bool) -> BTreeSet<String> {
+    fn path_roots(&self, entry: &str, globbed: bool, case: Case) -> BTreeSet<String> {
         let entry = if globbed {
             entry.to_string()
         } else {
@@ -126,7 +135,7 @@ impl RootResolver<'_> {
         };
         self.existing
             .iter()
-            .filter(|path| glob::matches(&pattern, path))
+            .filter(|path| glob::matches(&pattern, path, case))
             .cloned()
             .collect()
     }
@@ -155,11 +164,17 @@ impl RootResolver<'_> {
             .collect()
     }
 
-    fn roots_of(&mut self, entries: &[String], globbed: bool, report: bool) -> BTreeSet<String> {
+    fn roots_of(
+        &mut self,
+        entries: &[String],
+        globbed: bool,
+        report: bool,
+        case: Case,
+    ) -> BTreeSet<String> {
         let pyargs = self.settings.addopts.pyargs;
         let mut roots = BTreeSet::new();
         for entry in entries {
-            let mut found = self.path_roots(entry, globbed && !pyargs);
+            let mut found = self.path_roots(entry, globbed && !pyargs, case);
             if pyargs {
                 found.extend(self.module_roots(entry));
                 if found.is_empty() && report {
@@ -173,15 +188,25 @@ impl RootResolver<'_> {
 
     fn resolve(&mut self) -> BTreeSet<String> {
         let settings = self.settings;
-        let certain = self.roots_of(&settings.addopts.initial_paths, false, true);
-        let uncertain = self.roots_of(&settings.addopts.uncertain_paths, false, false);
+        let certain = self.roots_of(
+            &settings.addopts.initial_paths,
+            false,
+            true,
+            Case::ExactOrFolded,
+        );
+        let uncertain = self.roots_of(
+            &settings.addopts.uncertain_paths,
+            false,
+            false,
+            Case::ExactOrFolded,
+        );
         let mut roots: BTreeSet<String> = certain.union(&uncertain).cloned().collect();
         if certain.is_empty() {
-            let configured = self.roots_of(&settings.testpaths, true, true);
-            if configured.is_empty() && !uncertain.is_empty() {
+            let exact = self.roots_of(&settings.testpaths, true, true, Case::ExactOnly);
+            if exact.is_empty() {
                 roots.insert(self.config.dir.clone());
             }
-            roots.extend(configured);
+            roots.extend(self.roots_of(&settings.testpaths, true, false, Case::ExactOrFolded));
         }
         if !self.unresolved.is_empty() {
             roots.insert(self.config.dir.clone());
@@ -403,12 +428,11 @@ impl PytestProjects {
                 }
             }
         }
-        for session in self.outside_sessions.iter().filter(|session| {
-            session
-                .roots
-                .iter()
-                .any(|root| root == path || is_below(path, root))
-        }) {
+        for session in self
+            .outside_sessions
+            .iter()
+            .filter(|session| session.reaches(path))
+        {
             for major in [PytestMajor::Nine, PytestMajor::Eight] {
                 let Some(config) = self
                     .governing(&session.dir, major)
@@ -697,11 +721,17 @@ impl PytestProjects {
         dir.to_string()
     }
 
-    /// Returns the tracked files named like a config file in the directory of `path` and each ancestor.
+    /// Returns the tracked files named like a config file in the directory of `path`, each ancestor,
+    /// and the config directory of each session that collects `path` from outside its own directory.
     /// It includes files that do not govern now, the option files that addopts names with `@`,
     /// and the config files of the checkers that addopts enables, such as `.flake8`.
     pub fn config_files(&self, path: &str) -> Vec<String> {
-        let dirs = directories_of(path);
+        let mut dirs = directories_of(path);
+        for scope in self.scopes_of(path) {
+            if !dirs.contains(&scope.dir) {
+                dirs.push(scope.dir);
+            }
+        }
         let checker_names: BTreeSet<&str> = dirs
             .iter()
             .filter_map(|dir| self.configs.get(dir))
