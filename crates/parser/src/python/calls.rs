@@ -145,17 +145,16 @@ impl<'t> Extractor<'_, 't> {
         match method {
             Some("import_module") => self.import_module(call, args, chain),
             Some("__import__") => {
-                let level = args.get(4, "level");
-                if level.is_some_and(|level| text(level, self.analysis.source) != "0") {
+                let Some(dots) = self.dunder_import_dots(&args) else {
                     self.push_site(
                         call,
                         PythonSiteKind::ComputedImport,
                         Some(PythonSiteClass::Unbounded),
                     );
                     return;
-                }
+                };
                 let from_list = self.fromlist_of(args.get(3, "fromlist"), chain);
-                self.dunder_import(call, args.get(0, "name"), &from_list, chain);
+                self.dunder_import(call, args.get(0, "name"), &dots, &from_list, chain);
             }
             Some("importorskip") => self.module_or_site(call, args.get(0, "modname"), chain),
             Some("run_module") => match args.get(0, "mod_name") {
@@ -276,10 +275,37 @@ impl<'t> Extractor<'_, 't> {
         from_list
     }
 
+    fn dunder_import_dots(&self, args: &Args<'t>) -> Option<String> {
+        let Some(level) = args.get(4, "level") else {
+            return Some(String::new());
+        };
+        let level: usize = text(unwrap_parentheses(level), self.analysis.source)
+            .parse()
+            .ok()?;
+        let module_globals = args
+            .get(1, "globals")
+            .is_some_and(|globals| self.is_globals_call(globals));
+        match level {
+            0 => Some(String::new()),
+            _ if module_globals => Some(".".repeat(level)),
+            _ => None,
+        }
+    }
+
+    fn is_globals_call(&self, node: Node<'t>) -> bool {
+        let node = unwrap_parentheses(node);
+        node.kind() == "call"
+            && node
+                .child_by_field_name("function")
+                .is_some_and(|function| self.is_identifier(function, "globals"))
+            && Args::of(node, self.analysis.source).positional_count() == 0
+    }
+
     fn dunder_import(
         &mut self,
         call: Node<'t>,
         name: Option<Node<'t>>,
+        dots: &str,
         from_list: &FromList,
         chain: &[ScopeRef<'t>],
     ) {
@@ -291,10 +317,11 @@ impl<'t> Extractor<'_, 't> {
             );
             return;
         };
-        let Some(module) = self.analysis.const_string(name, chain, 0) else {
+        let Some(literal) = self.analysis.const_string(name, chain, 0) else {
             let class = self.analysis.module_name_class(name, chain);
-            let keeps_bound = from_list.is_empty()
-                || matches!(class, PythonSiteClass::Bounded(PythonBound::Prefix(_)));
+            let keeps_bound = dots.is_empty()
+                && (from_list.is_empty()
+                    || matches!(class, PythonSiteClass::Bounded(PythonBound::Prefix(_))));
             let class = if keeps_bound {
                 class
             } else {
@@ -303,12 +330,15 @@ impl<'t> Extractor<'_, 't> {
             self.push_site(call, PythonSiteKind::ComputedImport, Some(class));
             return;
         };
+        let module = format!("{dots}{literal}");
+        let separator = if literal.is_empty() { "" } else { "." };
         self.push_dynamic(&module, call);
         for submodule in &from_list.names {
-            self.push_dynamic(&format!("{module}.{submodule}"), call);
+            self.push_dynamic(&format!("{module}{separator}{submodule}"), call);
         }
         if from_list.computed {
-            let class = PythonSiteClass::Bounded(PythonBound::Prefix(format!("{module}.")));
+            let class =
+                PythonSiteClass::Bounded(PythonBound::Prefix(format!("{module}{separator}")));
             self.push_site(call, PythonSiteKind::ComputedImport, Some(class));
         }
     }
@@ -370,6 +400,11 @@ impl<'t> Extractor<'_, 't> {
         } else if self.is_identifier(package, "__name__") {
             if self.analysis.is_init {
                 self.push_dynamic(module, call);
+            } else if let Some(sibling) = module
+                .strip_prefix('.')
+                .filter(|rest| rest.starts_with('.'))
+            {
+                self.push_dynamic(sibling, call);
             } else {
                 unresolved(self, PythonSiteClass::Unbounded);
             }
