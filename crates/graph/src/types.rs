@@ -118,6 +118,10 @@ pub struct FileEdge {
     pub is_type_only: bool,
     /// Symbol-level import information. `None` means file-level import (no named symbols).
     ///
+    /// Names are in the export name space of `to`: an import edge lists the imported
+    /// names, not the local aliases. A re-export edge lists the names that `from`
+    /// exposes, and an aliased re-export (`export { a as b }`) also lists the source name.
+    ///
     /// This replaces the generic `Annotations` bag previously used to store `SymbolFlow`
     /// under `SYMBOL_FLOW_KEY`. By storing `SymbolFlow` directly, we avoid three allocations
     /// per edge: the `Vec` for the annotations list, the `String` key, and the postcard
