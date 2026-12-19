@@ -17,15 +17,13 @@ use soll_resolver::python_index::{PythonModuleIndex, PythonRoots};
 
 use super::{
     ancestors, parent, sys_path_of, PYTEST_AFTER_DESELECT_HOOK, PYTEST_CHECKER_PLUGIN,
-    PYTEST_CONFIG_PARSED, PYTEST_NODE_ID_OUTSIDE_ROOTDIR, PYTEST_SESSION_CONFTEST, PYTEST_TEST,
-    PYTEST_UNREAD_ENTRY_POINTS,
+    PYTEST_CONFIG_PARSED, PYTEST_ENTRY_POINT_REFERENCE, PYTEST_NODE_ID_OUTSIDE_ROOTDIR,
+    PYTEST_SESSION_CONFTEST, PYTEST_TEST, PYTEST_UNREAD_ENTRY_POINTS,
 };
 
 const PYTHON_SUFFIX: &str = ".py";
 const CONFTEST: &str = "conftest.py";
 const PACKAGE_INIT: &str = "__init__.py";
-const SETUP_SCRIPT: &str = "setup.py";
-const ENTRY_POINT_GROUP: &str = "pytest11";
 const NO_IMPORTER: &str = "";
 const REPOSITORY_ROOT: &str = "";
 const MYPY_CHECKER: &str = "mypy";
@@ -365,18 +363,16 @@ fn report_untainted_sites(ctx: &mut ReducerContext<'_>) {
 }
 
 fn mark_unread_entry_points(ctx: &mut ReducerContext<'_>, projects: &PytestProjects) {
-    let setup_scripts: BTreeSet<String> = projects
-        .diagnostics()
-        .iter()
-        .filter(|problem| {
-            file_name(&problem.file) == SETUP_SCRIPT && problem.reason.contains(ENTRY_POINT_GROUP)
-        })
-        .map(|problem| problem.file.clone())
-        .collect();
-    for setup_script in setup_scripts {
-        let setup_node = node_of(ctx, &setup_script);
-        if let Some(node) = ctx.graph.node_mut(setup_node) {
+    for unread in projects.unread_entry_points() {
+        let manifest_node = node_of(ctx, &unread.declared_in);
+        if let Some(node) = ctx.graph.node_mut(manifest_node) {
             node.annotations.set(&PYTEST_UNREAD_ENTRY_POINTS, &true);
+        }
+        for reference in &unread.references {
+            let reference_node = node_of(ctx, reference);
+            if let Some(node) = ctx.graph.node_mut(reference_node) {
+                node.annotations.set(&PYTEST_ENTRY_POINT_REFERENCE, &true);
+            }
         }
     }
 }

@@ -66,37 +66,15 @@ fn is_below_a_requirements_directory(path: &str) -> bool {
         .any(|directory| directory.rsplit('/').next() == Some(REQUIREMENTS_DIRECTORY))
 }
 
-const ENTRY_POINT_GROUP: &str = "pytest11";
-const PYPROJECT: &str = "pyproject.toml";
-const ENTRY_POINT_MANIFESTS: [&str; 3] = [PYPROJECT, "setup.cfg", "setup.py"];
-
 /// Tells if the file can declare the `pytest11` entry points of an installed distribution.
 pub(super) fn is_entry_point_manifest(path: &str) -> bool {
-    ENTRY_POINT_MANIFESTS.contains(&path.rsplit('/').next().unwrap_or(path))
+    soll_pytest_config::is_entry_point_manifest(path)
 }
 
 /// Tells if a text of an entry-point manifest can declare `pytest11` entry points.
-/// A text that names the group, a TOML key with the group name, and a `pyproject.toml` that soll cannot parse count.
+/// It uses the classifier of the entry-point reader, so read and unread forms both count.
 pub(super) fn can_declare_entry_points(path: &str, text: &str) -> bool {
-    text.contains(ENTRY_POINT_GROUP)
-        || (path.rsplit('/').next() == Some(PYPROJECT)
-            && text
-                .parse::<toml::Table>()
-                .map_or(true, |document| has_entry_point_key(&document)))
-}
-
-fn has_entry_point_key(table: &toml::Table) -> bool {
-    table
-        .iter()
-        .any(|(key, value)| key == ENTRY_POINT_GROUP || value_has_entry_point_key(value))
-}
-
-fn value_has_entry_point_key(value: &toml::Value) -> bool {
-    match value {
-        toml::Value::Table(table) => has_entry_point_key(table),
-        toml::Value::Array(values) => values.iter().any(value_has_entry_point_key),
-        _ => false,
-    }
+    soll_pytest_config::classify_entry_points(path, text).can_declare()
 }
 
 /// Tells if a change to the file can change the Python environment of the tests near it.
@@ -196,6 +174,11 @@ mod tests {
                 "[tool.flit.entrypoints.\"\\u0070ytest11\"]\nx = \"x\"\n",
             ),
             ("pyproject.toml", "[project\n"),
+            (
+                "pyproject.toml",
+                "[project]\ndynamic = [\"entry-points\"]\n\n[tool.setuptools.dynamic]\nentry-points = { file = [\"ep.cfg\"] }\n",
+            ),
+            ("setup.cfg", "[options]\nentry_points = file: ep.cfg\n"),
             (
                 "setup.cfg",
                 "[options.entry_points]\npytest11 =\n    x = x\n",

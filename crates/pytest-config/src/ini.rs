@@ -4,10 +4,10 @@ pub(crate) struct Section {
 }
 
 impl Section {
-    pub fn value(&self, name: &str) -> Option<&str> {
+    pub fn value_ignoring_case(&self, name: &str) -> Option<&str> {
         self.entries
             .iter()
-            .find(|(key, _)| key == name)
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
             .map(|(_, value)| value.as_str())
     }
 }

@@ -1,5 +1,6 @@
 mod support;
 
+use soll_pytest_config::UnreadEntryPoints;
 use support::{ini, projects};
 
 #[test]
@@ -218,6 +219,36 @@ fn plugin_modules_come_from_poetry_plugins() {
 }
 
 #[test]
+fn plugin_modules_come_from_flit_entry_points() {
+    let p = projects(&[(
+        "pyproject.toml",
+        "[tool.flit.entrypoints.pytest11]\nflat = \"flat.plugin\"\n",
+    )]);
+    assert_eq!(p.plugin_modules()[0].module, "flat.plugin");
+    assert!(p.unread_entry_points().is_empty());
+}
+
+#[test]
+fn entry_points_file_of_setup_cfg_is_unread_with_its_reference() {
+    let p = projects(&[(
+        "plugins/p/setup.cfg",
+        "[options]\nentry_points = file: ep.cfg\n",
+    )]);
+    let unread = UnreadEntryPoints {
+        declared_in: "plugins/p/setup.cfg".to_string(),
+        references: vec!["plugins/p/ep.cfg".to_string()],
+    };
+    assert_eq!(p.unread_entry_points(), [unread]);
+    assert!(p.plugin_modules().is_empty());
+}
+
+#[test]
+fn setup_py_with_entry_points_is_unread() {
+    let p = projects(&[("setup.py", "setup(entry_points=ENTRY_POINTS)\n")]);
+    assert_eq!(p.unread_entry_points()[0].declared_in, "setup.py");
+}
+
+#[test]
 fn setup_py_with_pytest11_gives_a_diagnostic() {
     let p = projects(&[(
         "setup.py",
@@ -250,6 +281,7 @@ fn plugin_modules_are_empty_without_plugins() {
 fn invalid_entry_point_table_gives_a_diagnostic() {
     let p = projects(&[("pyproject.toml", "[project.entry-points.pytest11]\nx = 3\n")]);
     assert_eq!(p.diagnostics()[0].file, "pyproject.toml");
+    assert_eq!(p.unread_entry_points()[0].declared_in, "pyproject.toml");
 }
 
 #[test]

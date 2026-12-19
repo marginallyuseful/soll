@@ -1560,7 +1560,14 @@ fn assert_each_entry_runs_all_for_the_declaration(run: &PytestRun, manifest: &st
             "{project}"
         );
     }
-    assert_eq!(run.project("services/api")["reasons"], json!([declaration]));
+    let unread = json!({"kind": "unreadEntryPoints", "path": manifest});
+    let other_reasons: Vec<&Value> = run.project("services/api")["reasons"]
+        .as_array()
+        .expect("the project has reasons")
+        .iter()
+        .filter(|reason| **reason != declaration && **reason != unread)
+        .collect();
+    assert!(other_reasons.is_empty(), "{other_reasons:?}");
 }
 
 #[test]
@@ -1717,6 +1724,43 @@ fn mypy_plugin_option_in_addopts_runs_all_tests_of_its_entry() {
     }
 }
 
+const MYPLUG_ENTRY_POINTS_FILE: &str = "[pytest11]\nmyplug = myplug.plugin\n";
+const MYPLUG_SETUP_CFG_WITH_AN_ENTRY_POINTS_FILE: &str =
+    "[metadata]\nname = myplug\n\n[options]\npackages = myplug\nentry_points = file: ep.cfg\n";
+const MYPLUG_PYPROJECT_WITH_DYNAMIC_ENTRY_POINTS: &str = "[build-system]\nrequires = [\"setuptools\"]\nbuild-backend = \"setuptools.build_meta\"\n\n[project]\nname = \"myplug\"\nversion = \"0.1\"\ndynamic = [\"entry-points\"]\n\n[tool.setuptools]\npackages = [\"myplug\"]\n\n[tool.setuptools.dynamic]\nentry-points = { file = [\"ep.cfg\"] }\n";
+const MYPLUG_PYPROJECT_WITH_A_FLIT_TABLE: &str = "[build-system]\nrequires = [\"flit_core\"]\nbuild-backend = \"flit_core.buildapi\"\n\n[tool.flit.metadata]\nmodule = \"myplug\"\nauthor = \"Fixture\"\n\n[tool.flit.entrypoints.pytest11]\nmyplug = \"myplug.plugin\"\n";
+const PLUGIN_MODULE: &str = "plugins/myplug/myplug/plugin.py";
+const ENTRY_POINTS_FILE: &str = "plugins/myplug/ep.cfg";
+
+fn plugin_tree_with(manifest: (&'static str, &'static str)) -> TempDir {
+    repository_with(&[
+        ("pytest.ini", EMPTY_PYTEST_INI),
+        ("tests/test_root.py", PASSING_TEST),
+        ("services/api/pytest.ini", EMPTY_PYTEST_INI),
+        ("services/api/tests/test_api.py", API_MODE_TEST),
+        manifest,
+        (ENTRY_POINTS_FILE, MYPLUG_ENTRY_POINTS_FILE),
+        (
+            "plugins/myplug/myplug/__init__.py",
+            "\"\"\"A synthetic plugin.\"\"\"\n\n__version__ = \"0.1\"\n",
+        ),
+        (PLUGIN_MODULE, MYPLUG_PLUGIN),
+    ])
+}
+
+fn assert_each_entry_runs_all_with(run: &PytestRun, reason: &Value) {
+    for rootdir in [ROOT, "services/api"] {
+        let project = run.project(rootdir);
+        assert_eq!(project["runAll"], true, "{}", run.data());
+        assert!(
+            project["reasons"]
+                .as_array()
+                .is_some_and(|reasons| reasons.contains(reason)),
+            "{project}"
+        );
+    }
+}
+
 #[test]
 fn addopts_without_the_mypy_option_keep_the_deselection() {
     let repository = mypy_project(
@@ -1748,4 +1792,91 @@ fn mypy_option_runs_all_tests_of_the_entry_of_its_config_only() {
         json!([{"kind": "checkerPlugin", "option": "--mypy"}])
     );
     assert_eq!(run.project("services/web")["runAll"], false);
+}
+
+#[test]
+fn setup_cfg_entry_points_file_runs_all_tests_of_each_entry_for_a_plugin_change() {
+    let manifest = "plugins/myplug/setup.cfg";
+    let repository = plugin_tree_with((manifest, MYPLUG_SETUP_CFG_WITH_AN_ENTRY_POINTS_FILE));
+
+    let run = affected_by(repository.path(), PLUGIN_MODULE);
+
+    assert_each_entry_runs_all_with(
+        &run,
+        &json!({"kind": "unreadEntryPoints", "path": manifest}),
+    );
+}
+
+#[test]
+fn pyproject_dynamic_entry_points_run_all_tests_of_each_entry_for_a_plugin_change() {
+    let manifest = "plugins/myplug/pyproject.toml";
+    let repository = plugin_tree_with((manifest, MYPLUG_PYPROJECT_WITH_DYNAMIC_ENTRY_POINTS));
+
+    let run = affected_by(repository.path(), PLUGIN_MODULE);
+
+    assert_each_entry_runs_all_with(
+        &run,
+        &json!({"kind": "unreadEntryPoints", "path": manifest}),
+    );
+}
+
+#[test]
+fn change_to_a_referenced_entry_points_file_runs_all_tests_of_each_entry() {
+    for manifest in [
+        (
+            "plugins/myplug/setup.cfg",
+            MYPLUG_SETUP_CFG_WITH_AN_ENTRY_POINTS_FILE,
+        ),
+        (
+            "plugins/myplug/pyproject.toml",
+            MYPLUG_PYPROJECT_WITH_DYNAMIC_ENTRY_POINTS,
+        ),
+    ] {
+        let repository = plugin_tree_with(manifest);
+        write_file(repository.path(), ENTRY_POINTS_FILE, "[pytest11]\n");
+        commit_all(repository.path(), "edit the entry points file");
+
+        let run = affected_by(repository.path(), ENTRY_POINTS_FILE);
+
+        assert_each_entry_runs_all_with(
+            &run,
+            &json!({"kind": "entryPointsChanged", "path": ENTRY_POINTS_FILE}),
+        );
+    }
+}
+
+#[test]
+fn setup_cfg_change_that_adds_an_entry_points_file_runs_all_tests_of_each_entry() {
+    let manifest = "plugins/myplug/setup.cfg";
+
+    let run = affected_by_a_manifest_edit(
+        manifest,
+        MYPLUG_SETUP_CFG,
+        MYPLUG_SETUP_CFG_WITH_AN_ENTRY_POINTS_FILE,
+    );
+
+    assert_each_entry_runs_all_for_the_declaration(&run, manifest);
+}
+
+#[test]
+fn flit_entry_points_give_each_entry_the_tests_that_load_the_plugin() {
+    let repository = plugin_tree_with((
+        "plugins/myplug/pyproject.toml",
+        MYPLUG_PYPROJECT_WITH_A_FLIT_TABLE,
+    ));
+
+    let run = affected_by(repository.path(), PLUGIN_MODULE);
+
+    assert_eq!(
+        run.test_files(ROOT),
+        ["services/api/tests/test_api.py", "tests/test_root.py"],
+        "{}",
+        run.data()
+    );
+    assert_eq!(
+        run.test_files("services/api"),
+        ["tests/test_api.py"],
+        "{}",
+        run.data()
+    );
 }

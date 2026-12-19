@@ -1,8 +1,6 @@
 use crate::addopts::ImportMode;
-use crate::config::{
-    entry_point_modules, load, setup_cfg_entry_point_modules, ConfigFile, ConfigKind, Diagnostic,
-    CONFIG_NAMES,
-};
+use crate::config::{load, ConfigFile, ConfigKind, Diagnostic, CONFIG_NAMES};
+use crate::entry_points::{classify_entry_points, is_entry_point_manifest};
 use crate::fnmatch::{fnmatch, path_may_match, path_surely_matches};
 use crate::glob::{self, Case};
 use crate::paths::{
@@ -12,7 +10,6 @@ use crate::settings::Settings;
 use soll_core::vfs::Vfs;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
-use toml::Table;
 
 const DEFAULT_DOCTEST_GLOB: &str = "test*.txt";
 
@@ -21,6 +18,14 @@ const DEFAULT_DOCTEST_GLOB: &str = "test*.txt";
 pub struct PluginModule {
     pub module: String,
     pub declared_in: String,
+}
+
+/// A manifest whose `pytest11` declarations soll flags but does not resolve to modules.
+/// `references` holds the files that the declaration names, such as the file of `entry_points = file: ep.cfg`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadEntryPoints {
+    pub declared_in: String,
+    pub references: Vec<String>,
 }
 
 struct OutsideSession {
@@ -107,6 +112,7 @@ pub struct PytestProjects {
     configs: BTreeMap<String, Vec<ConfigFile>>,
     tracked: HashSet<String>,
     plugin_modules: Vec<PluginModule>,
+    unread_entry_points: Vec<UnreadEntryPoints>,
     doctest_skipped: HashSet<String>,
     defaults: Settings,
     diagnostics: Vec<Diagnostic>,
@@ -279,34 +285,27 @@ impl PytestProjects {
                     })
             })
             .collect();
-        for path in tracked.iter() {
-            let outcome = match file_name(path) {
-                "pyproject.toml" => read(vfs, root, path, &mut diagnostics)
-                    .parse::<Table>()
-                    .map_err(|error| error.message().to_string())
-                    .and_then(|document| entry_point_modules(&document)),
-                "setup.cfg" => {
-                    setup_cfg_entry_point_modules(&read(vfs, root, path, &mut diagnostics))
-                }
-                _ => continue,
+        let mut unread_entry_points = Vec::new();
+        for path in tracked.iter().filter(|path| is_entry_point_manifest(path)) {
+            let declarations =
+                classify_entry_points(path, &read(vfs, root, path, &mut diagnostics));
+            plugin_modules.extend(declarations.modules.into_iter().map(|module| PluginModule {
+                module,
+                declared_in: path.clone(),
+            }));
+            let Some(reason) = declarations.unread else {
+                continue;
             };
-            match outcome {
-                Ok(modules) => {
-                    plugin_modules.extend(modules.into_iter().map(|module| PluginModule {
-                        module,
-                        declared_in: path.clone(),
-                    }))
-                }
-                Err(reason) => {
-                    let already_reported = diagnostics.iter().any(|d| d.file == *path);
-                    if !already_reported {
-                        diagnostics.push(Diagnostic {
-                            file: path.clone(),
-                            reason,
-                        });
-                    }
-                }
+            if !diagnostics.iter().any(|d| d.file == *path) {
+                diagnostics.push(Diagnostic {
+                    file: path.clone(),
+                    reason,
+                });
             }
+            unread_entry_points.push(UnreadEntryPoints {
+                declared_in: path.clone(),
+                references: declarations.references,
+            });
         }
         plugin_modules
             .sort_by(|a, b| (&a.module, &a.declared_in).cmp(&(&b.module, &b.declared_in)));
@@ -318,18 +317,13 @@ impl PytestProjects {
             if text.contains("setuptools") || text.contains("distutils") {
                 doctest_skipped.insert(path.clone());
             }
-            if text.contains("pytest11") {
-                diagnostics.push(Diagnostic {
-                    file: path.clone(),
-                    reason: "pytest11 entry points in setup.py are not read".to_string(),
-                });
-            }
         }
 
         let mut projects = PytestProjects {
             configs,
             tracked: tracked_set,
             plugin_modules,
+            unread_entry_points,
             doctest_skipped,
             defaults: Settings::default(),
             diagnostics,
@@ -705,6 +699,12 @@ impl PytestProjects {
     /// Pytest loads them for the whole session, so every test of the project depends on them.
     pub fn plugin_modules(&self) -> &[PluginModule] {
         &self.plugin_modules
+    }
+
+    /// Returns each manifest with `pytest11` declarations that soll does not resolve to modules.
+    /// pytest loads such a plugin in every run of the environment, so each entry runs all its tests.
+    pub fn unread_entry_points(&self) -> &[UnreadEntryPoints] {
+        &self.unread_entry_points
     }
 
     /// Returns the directories pytest can put on `sys.path` for a test at `path`.

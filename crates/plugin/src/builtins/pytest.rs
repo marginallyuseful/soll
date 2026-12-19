@@ -63,7 +63,7 @@ pub const PYTEST_SESSION_CONFTEST: AnnotationKey<Vec<String>> =
 pub const PYTEST_AFTER_DESELECT_HOOK: AnnotationKey<bool> =
     AnnotationKey::new("python.pytest_after_deselect_hook", TypeTag::Bool);
 
-/// Annotation key on a `setup.py` that declares `pytest11` entry points.
+/// Annotation key on a manifest with `pytest11` declarations that soll does not resolve to modules.
 /// pytest loads an installed `pytest11` plugin in each run of the environment.
 /// soll does not model environments, so the projection runs all tests of each entry.
 pub const PYTEST_UNREAD_ENTRY_POINTS: AnnotationKey<bool> =
@@ -75,7 +75,13 @@ pub const PYTEST_UNREAD_ENTRY_POINTS: AnnotationKey<bool> =
 pub const PYTEST_CHANGED_ENTRY_POINTS: AnnotationKey<bool> =
     AnnotationKey::new("python.pytest_changed_entry_points", TypeTag::Bool);
 
-/// Marks each changed entry-point manifest whose old or new text can declare `pytest11` entry points.
+/// Annotation key on a file that an unread `pytest11` declaration names, such as `ep.cfg` of
+/// `entry_points = file: ep.cfg`. A change to the file counts as a change of entry points.
+pub const PYTEST_ENTRY_POINT_REFERENCE: AnnotationKey<bool> =
+    AnnotationKey::new("python.pytest_entry_point_reference", TypeTag::Bool);
+
+/// Marks each changed entry-point manifest whose old or new text can declare `pytest11` entry points,
+/// and each changed file that an unread declaration names.
 /// `old_text` reads the file at the base revision and `new_text` reads it now. `None` means no file.
 /// The caller reads the texts, because the graph has no base revision.
 pub fn mark_changed_entry_point_manifests(
@@ -85,20 +91,19 @@ pub fn mark_changed_entry_point_manifests(
     old_text: &dyn Fn(&str) -> Option<String>,
     new_text: &dyn Fn(&str) -> Option<String>,
 ) {
-    for path in changed_paths
-        .iter()
-        .filter(|path| manifest::is_entry_point_manifest(path))
-    {
+    for path in changed_paths {
         let Some(node) = interner
             .lookup(path)
             .and_then(|id| graph.node_mut(FileId::new(id)))
         else {
             continue;
         };
-        let declares = [old_text(path), new_text(path)]
-            .iter()
-            .flatten()
-            .any(|text| manifest::can_declare_entry_points(path, text));
+        let declares = node.annotations.has(&PYTEST_ENTRY_POINT_REFERENCE)
+            || (manifest::is_entry_point_manifest(path)
+                && [old_text(path), new_text(path)]
+                    .iter()
+                    .flatten()
+                    .any(|text| manifest::can_declare_entry_points(path, text)));
         if declares {
             node.annotations.set(&PYTEST_CHANGED_ENTRY_POINTS, &true);
         }
