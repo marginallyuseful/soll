@@ -785,16 +785,78 @@ impl<'t> Extractor<'_, 't> {
             match parent.kind() {
                 "parenthesized_expression" | "keyword_argument" => current = parent,
                 "argument_list" => {
-                    return parent
-                        .parent()
-                        .and_then(|call| call.child_by_field_name("function"))
+                    let Some(call) = parent.parent() else {
+                        return false;
+                    };
+                    let is_process_call = call
+                        .child_by_field_name("function")
                         .and_then(|function| self.analysis.dotted_names(function))
                         .is_some_and(|names| command_source(&names).is_some());
+                    return is_process_call && self.hides_the_argv_list(call);
                 }
                 _ => return false,
             }
         }
         false
+    }
+
+    /// Tells if the result of a process call cannot give the argv list back.
+    /// `Popen(cmd).args` and `run(cmd).args` are the same list object as `cmd`.
+    fn hides_the_argv_list(&self, call: Node<'t>) -> bool {
+        let Some(parent) = call.parent() else {
+            return true;
+        };
+        match parent.kind() {
+            "expression_statement" => true,
+            "attribute" => !self.is_args_attribute(parent),
+            "assignment" if parent.child_by_field_name("right") == Some(call) => parent
+                .child_by_field_name("left")
+                .filter(|target| target.kind() == "identifier")
+                .is_some_and(|target| self.name_reads_only_other_attributes(target)),
+            "as_pattern" => named_children(parent)
+                .into_iter()
+                .find(|child| child.kind() == "as_pattern_target")
+                .and_then(|target| named_children(target).into_iter().next())
+                .filter(|target| target.kind() == "identifier")
+                .is_some_and(|target| self.name_reads_only_other_attributes(target)),
+            _ => false,
+        }
+    }
+
+    fn is_args_attribute(&self, attribute: Node<'t>) -> bool {
+        attribute
+            .child_by_field_name("attribute")
+            .is_some_and(|name| text(name, self.analysis.source) == "args")
+    }
+
+    fn name_reads_only_other_attributes(&self, target: Node<'t>) -> bool {
+        let name = text(target, self.analysis.source);
+        let mut scope = target;
+        while let Some(parent) = scope.parent() {
+            scope = parent;
+            if matches!(scope.kind(), "function_definition" | "lambda" | "module") {
+                break;
+            }
+        }
+        let mut pending = vec![scope];
+        while let Some(node) = pending.pop() {
+            pending.extend(named_children(node));
+            if node.kind() != "identifier"
+                || node == target
+                || text(node, self.analysis.source) != name
+            {
+                continue;
+            }
+            let reads_another_attribute = node.parent().is_some_and(|parent| {
+                parent.kind() == "attribute"
+                    && parent.child_by_field_name("object") == Some(node)
+                    && !self.is_args_attribute(parent)
+            });
+            if !reads_another_attribute {
+                return false;
+            }
+        }
+        true
     }
 
     fn is_plus_equals(&self, extension: Node<'t>) -> bool {

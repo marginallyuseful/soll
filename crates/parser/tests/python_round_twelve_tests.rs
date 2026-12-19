@@ -217,3 +217,89 @@ mod a_module_namespace_call {
         assert!(!computed_names("def f():\n    return vars()\n"));
     }
 }
+
+mod a_process_call_that_returns_the_argv_list {
+    use super::*;
+
+    #[test]
+    fn popen_args_append_gives_an_unbounded_site() {
+        let parsed = parse_test(
+            "def test_a():\n    cmd = [sys.executable, \"-u\"]\n    cmd += [\"-B\"]\n    p = subprocess.Popen(cmd)\n    p.args.append(os.environ[\"S\"])\n    subprocess.run(cmd)\n",
+        );
+        assert!(has_unbounded_site(&parsed), "{:?}", parsed.sites());
+    }
+
+    #[test]
+    fn run_args_alias_gives_an_unbounded_site() {
+        let parsed = parse_test(
+            "def test_a():\n    cmd = [sys.executable, \"-u\"]\n    cmd += [\"-B\"]\n    other = subprocess.run(cmd).args\n    other.append(os.environ[\"S\"])\n    subprocess.run(cmd)\n",
+        );
+        assert!(has_unbounded_site(&parsed), "{:?}", parsed.sites());
+    }
+
+    #[test]
+    fn a_returncode_read_keeps_the_list_words() {
+        let parsed = parse_test(
+            "def test_a():\n    cmd = [sys.executable, \"-u\"]\n    cmd += [\"scripts/x.py\"]\n    p = subprocess.Popen(cmd)\n    p.wait()\n    assert subprocess.run(cmd).returncode == 0\n",
+        );
+        assert_records(&parsed, path(Subprocess, Cwd, "scripts/x.py"));
+    }
+}
+
+mod a_fixture_that_calls_a_function {
+    use super::*;
+    use soll_parser::python::{PythonFixtureValue, PYTHON_FIXTURES};
+
+    fn linked_values(body: &str) -> Vec<PythonFixtureValue> {
+        parse_at("tests/conftest.py", &format!("{HEADER}{body}"))
+            .file
+            .annotations
+            .get(&PYTHON_FIXTURES)
+            .unwrap_or_default()
+            .remove("linked")
+            .unwrap_or_default()
+            .iter()
+            .map(|value| PythonFixtureValue::decode(value))
+            .collect()
+    }
+
+    #[test]
+    fn is_other_when_a_helper_of_the_file_creates_a_link() {
+        assert_eq!(
+            linked_values(
+                "def make_link(base):\n    link = base / \"link\"\n    link.symlink_to(ROOT / \"plugins\")\n    return link\n@pytest.fixture\ndef linked(tmp_path):\n    return make_link(tmp_path)\n",
+            ),
+            vec![PythonFixtureValue::Other]
+        );
+    }
+
+    #[test]
+    fn is_other_when_a_nested_function_creates_a_link() {
+        assert_eq!(
+            linked_values(
+                "@pytest.fixture\ndef linked(tmp_path):\n    link = tmp_path / \"link\"\n    def mk():\n        link.symlink_to(ROOT / \"plugins\")\n    mk()\n    return link\n",
+            ),
+            vec![PythonFixtureValue::Other]
+        );
+    }
+
+    #[test]
+    fn is_other_after_a_call_to_an_imported_function() {
+        assert_eq!(
+            linked_values(
+                "from helpers import prepare\n@pytest.fixture\ndef linked(tmp_path):\n    prepare(tmp_path)\n    return tmp_path\n",
+            ),
+            vec![PythonFixtureValue::Other]
+        );
+    }
+
+    #[test]
+    fn stays_temporary_after_os_makedirs_and_a_helper_without_a_link() {
+        assert_eq!(
+            linked_values(
+                "def make_dir(base):\n    os.makedirs(base / \"d\")\n    return base / \"d\"\n@pytest.fixture\ndef linked(tmp_path):\n    return make_dir(tmp_path)\n",
+            ),
+            vec![PythonFixtureValue::Temporary]
+        );
+    }
+}

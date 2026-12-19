@@ -52,6 +52,28 @@ impl FixtureFacts {
     }
 }
 
+const KNOWN_PATH_FUNCTIONS: &[&str] = &[
+    "str",
+    "repr",
+    "Path",
+    "PurePath",
+    "PosixPath",
+    "open",
+    "print",
+    "len",
+    "list",
+    "dict",
+    "tuple",
+    "set",
+    "sorted",
+    "range",
+    "enumerate",
+    "zip",
+    "isinstance",
+    "bool",
+    "int",
+];
+
 const NAMESPACE_FUNCTIONS: &[&str] = &["vars", "locals", "globals"];
 
 enum FixtureName {
@@ -271,7 +293,7 @@ impl<'t> Analysis<'t> {
     }
 
     fn fixture_value(&self, function: Node<'t>) -> PythonFixtureValue {
-        if creates_a_link(function, self) {
+        if calls_beyond_known_paths(function, self, &mut HashSet::new()) {
             return PythonFixtureValue::Other;
         }
         let chain = scope_chain(function);
@@ -483,18 +505,74 @@ fn produced_values(function: Node<'_>) -> Vec<Option<Node<'_>>> {
     values
 }
 
-fn creates_a_link<'t>(function: Node<'t>, analysis: &Analysis<'t>) -> bool {
+fn calls_beyond_known_paths<'t>(
+    function: Node<'t>,
+    analysis: &Analysis<'t>,
+    visited: &mut HashSet<usize>,
+) -> bool {
+    if !visited.insert(function.id()) {
+        return false;
+    }
     let mut pending: Vec<Node<'t>> = function.child_by_field_name("body").into_iter().collect();
     while let Some(node) = pending.pop() {
         if NESTED_SCOPES.contains(&node.kind()) {
             continue;
         }
-        if node.kind() == "call" && analysis.is_link_call(node) {
+        pending.extend(named_children(node));
+        if node.kind() != "call" {
+            continue;
+        }
+        if analysis.is_link_call(node) {
             return true;
         }
-        pending.extend(named_children(node));
+        let Some(callee) = node
+            .child_by_field_name("function")
+            .filter(|callee| callee.kind() == "identifier")
+        else {
+            continue;
+        };
+        let name = text(callee, analysis.source);
+        if KNOWN_PATH_FUNCTIONS.contains(&name) {
+            continue;
+        }
+        match function_of_the_file(function, name, analysis.source) {
+            Some(called) if calls_beyond_known_paths(called, analysis, visited) => return true,
+            Some(_) => {}
+            None => return true,
+        }
     }
     false
+}
+
+fn function_of_the_file<'t>(caller: Node<'t>, name: &str, source: &str) -> Option<Node<'t>> {
+    let mut scope = Some(caller);
+    while let Some(current) = scope {
+        let body = match current.kind() {
+            "function_definition" => current.child_by_field_name("body"),
+            "module" => Some(current),
+            _ => None,
+        };
+        if let Some(found) = body.and_then(|body| defined_function(body, name, source)) {
+            return Some(found);
+        }
+        scope = current.parent();
+    }
+    None
+}
+
+fn defined_function<'t>(body: Node<'t>, name: &str, source: &str) -> Option<Node<'t>> {
+    named_children(body)
+        .into_iter()
+        .filter_map(|statement| match statement.kind() {
+            "decorated_definition" => statement.child_by_field_name("definition"),
+            _ => Some(statement),
+        })
+        .filter(|definition| definition.kind() == "function_definition")
+        .find(|definition| {
+            definition
+                .child_by_field_name("name")
+                .is_some_and(|found| text(found, source) == name)
+        })
 }
 
 fn root_of(node: Node<'_>) -> Node<'_> {
