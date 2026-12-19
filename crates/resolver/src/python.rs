@@ -6,6 +6,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt;
+use std::slice;
 
 use icu_normalizer::ComposingNormalizerBorrowed;
 
@@ -31,7 +32,7 @@ pub enum PythonResolution {
         files: Vec<String>,
     },
     /// No root has code for the top-level name, so an installed package supplies it.
-    /// A package of that name below a directory that is not a root gives `Unresolved` instead.
+    /// A package or module of that name in a directory that is not a root gives `Unresolved`.
     External { top_level: String },
     /// The import points into the repository, but no tracked module matches.
     /// `files` has the `.py` files that Python runs before the import fails.
@@ -52,8 +53,9 @@ pub enum UnresolvedReason {
     EmptyModuleName,
     /// The dots of a relative import go above each root that contains the importer.
     BeyondTopLevelPackage,
-    /// No root has the top-level name, but a package with that name is below a directory that
-    /// is not a root. A build setting that soll does not read can put that directory on `sys.path`.
+    /// No root has code for the top-level name, but a directory that is not a root has a package
+    /// or module with that name. A setting that soll does not read can put that directory on
+    /// `sys.path`.
     PackageOutsideRoots,
 }
 
@@ -68,7 +70,7 @@ impl fmt::Display for UnresolvedReason {
                 formatter.write_str("the relative import goes above the top-level package")
             }
             Self::PackageOutsideRoots => formatter.write_str(
-                "the repository has a package with this name below a directory that is not a root",
+                "the repository has a package or module with this name in a directory that is not a root",
             ),
         }
     }
@@ -88,6 +90,8 @@ pub enum StringTargetKind {
 /// Resolves Python imports against a [`PythonModuleIndex`] and a list of roots.
 ///
 /// A missed file is a missed test, so the resolver searches each root and keeps each match.
+/// It also searches each ancestor directory of the importer that is neither a root nor a package.
+/// The working directory of a test run is such a directory, and soll cannot see it.
 pub struct PythonResolver<'a> {
     index: &'a PythonModuleIndex,
     roots: &'a [String],
@@ -111,7 +115,9 @@ impl<'a> PythonResolver<'a> {
         let names: Vec<Cow<'_, str>> = names.iter().map(|name| nfkc(name)).collect();
         let names: Vec<&str> = names.iter().map(AsRef::as_ref).collect();
         let specifier = nfkc(specifier);
-        self.or_outside_roots(|resolver| resolver.resolve_exact(importer, &specifier, &names))
+        self.or_outside_roots(importer, &specifier, |resolver| {
+            resolver.resolve_exact(importer, &specifier, &names)
+        })
     }
 
     fn resolve_exact(&self, importer: &str, specifier: &str, names: &[&str]) -> PythonResolution {
@@ -141,7 +147,9 @@ impl<'a> PythonResolver<'a> {
     /// So the result also has each direct submodule of the package.
     pub fn resolve_star(&self, importer: &str, specifier: &str) -> PythonResolution {
         let specifier = nfkc(specifier);
-        self.or_outside_roots(|resolver| resolver.resolve_star_exact(importer, &specifier))
+        self.or_outside_roots(importer, &specifier, |resolver| {
+            resolver.resolve_star_exact(importer, &specifier)
+        })
     }
 
     fn resolve_star_exact(&self, importer: &str, specifier: &str) -> PythonResolution {
@@ -209,7 +217,8 @@ impl<'a> PythonResolver<'a> {
         dotted: &str,
         kind: StringTargetKind,
     ) -> PythonResolution {
-        self.or_outside_roots(|resolver| match kind {
+        let module = dotted.split_once(':').map_or(dotted, |(module, _)| module);
+        self.or_outside_roots(importer, module, |resolver| match kind {
             StringTargetKind::Module => resolver.resolve_exact(importer, dotted, &[]),
             StringTargetKind::Attribute => resolver.resolve_attribute_target(importer, dotted),
         })
@@ -219,7 +228,9 @@ impl<'a> PythonResolver<'a> {
     ///
     /// Both run the `__main__` module of a package, and an import does not.
     pub fn resolve_main_module(&self, importer: &str, dotted: &str) -> PythonResolution {
-        self.or_outside_roots(|resolver| resolver.resolve_main_module_exact(importer, dotted))
+        self.or_outside_roots(importer, dotted, |resolver| {
+            resolver.resolve_main_module_exact(importer, dotted)
+        })
     }
 
     fn resolve_main_module_exact(&self, importer: &str, dotted: &str) -> PythonResolution {
@@ -253,30 +264,63 @@ impl<'a> PythonResolver<'a> {
 
     fn or_outside_roots(
         &self,
+        importer: &str,
+        module: &str,
         resolve: impl Fn(&PythonResolver<'_>) -> PythonResolution,
     ) -> PythonResolution {
         let resolution = resolve(self);
-        let PythonResolution::External { top_level } = &resolution else {
+        let Some(top_level) = absolute_top_level(module) else {
             return resolution;
         };
-        let roots = self.roots_of_packages_outside_roots(top_level);
-        if roots.is_empty() {
+        if is_standard_library_module(top_level) {
             return resolution;
         }
+        let from_ancestors: Vec<PythonResolution> = self
+            .ancestor_directories_with(importer, top_level)
+            .iter()
+            .map(|directory| resolve(&PythonResolver::new(self.index, slice::from_ref(directory))))
+            .filter(|candidate| !matches!(candidate, PythonResolution::External { .. }))
+            .collect();
+        if !from_ancestors.is_empty() {
+            return merge_candidates(resolution, from_ancestors);
+        }
+        if matches!(resolution, PythonResolution::External { .. }) {
+            return self
+                .resolve_in_packages_anywhere(top_level, resolve)
+                .unwrap_or(resolution);
+        }
+        resolution
+    }
+
+    fn ancestor_directories_with(&self, importer: &str, name: &str) -> Vec<String> {
+        std::iter::successors(parent_directory(importer), |&directory| {
+            parent_directory(directory)
+        })
+        .filter(|directory| !self.is_root(directory) && !is_regular_package(self.index, directory))
+        .filter(|directory| self.index.lookup(directory, name).is_some())
+        .map(str::to_string)
+        .collect()
+    }
+
+    fn resolve_in_packages_anywhere(
+        &self,
+        top_level: &str,
+        resolve: impl Fn(&PythonResolver<'_>) -> PythonResolution,
+    ) -> Option<PythonResolution> {
+        let roots = self.roots_of_packages_outside_roots(top_level);
+        if roots.is_empty() {
+            return None;
+        }
         match resolve(&PythonResolver::new(self.index, &roots)) {
-            PythonResolution::Files(files) => outside_roots(files, Vec::new()),
-            PythonResolution::Compiled { paths, files } => outside_roots(files, paths),
-            PythonResolution::Unresolved {
-                files, compiled, ..
-            } => outside_roots(files, compiled),
-            PythonResolution::External { .. } => resolution,
+            PythonResolution::External { .. } => None,
+            candidate => {
+                let (files, compiled) = paths_of(&candidate);
+                Some(outside_roots(files.to_vec(), compiled.to_vec()))
+            }
         }
     }
 
     fn roots_of_packages_outside_roots(&self, top_level: &str) -> Vec<String> {
-        if is_standard_library_module(top_level) {
-            return Vec::new();
-        }
         let mut roots: Vec<String> = self
             .index
             .directories_named(top_level)
@@ -284,12 +328,16 @@ impl<'a> PythonResolver<'a> {
                 is_regular_package(self.index, directory) && !is_in_skipped_directory(directory)
             })
             .map(|directory| split_parent(directory).0)
-            .filter(|parent| !self.roots.iter().any(|root| root == parent))
+            .filter(|parent| !self.is_root(parent) && !is_regular_package(self.index, parent))
             .map(str::to_string)
             .collect();
         roots.sort_unstable();
         roots.dedup();
         roots
+    }
+
+    fn is_root(&self, directory: &str) -> bool {
+        self.roots.iter().any(|root| root == directory)
     }
 
     fn relative_packages<'s>(&'s self, importer: &'s str, level: usize) -> Option<Vec<&'s str>> {
@@ -547,6 +595,49 @@ fn unresolved(
 
 fn outside_roots(files: Vec<String>, compiled: Vec<String>) -> PythonResolution {
     unresolved(UnresolvedReason::PackageOutsideRoots, files, compiled)
+}
+
+fn absolute_top_level(module: &str) -> Option<&str> {
+    (!module.starts_with('.')).then(|| top_level_name(module))
+}
+
+fn merge_candidates(
+    resolution: PythonResolution,
+    candidates: Vec<PythonResolution>,
+) -> PythonResolution {
+    let mut files = BTreeSet::new();
+    let mut compiled = BTreeSet::new();
+    for candidate in std::iter::once(&resolution).chain(&candidates) {
+        let (candidate_files, candidate_compiled) = paths_of(candidate);
+        files.extend(candidate_files.iter().cloned());
+        compiled.extend(candidate_compiled.iter().cloned());
+    }
+    let files: Vec<String> = files.into_iter().collect();
+    let compiled: Vec<String> = compiled.into_iter().collect();
+    match resolution {
+        PythonResolution::Unresolved { reason, .. } => unresolved(reason, files, compiled),
+        PythonResolution::External { .. } => outside_roots(files, compiled),
+        PythonResolution::Files(_) | PythonResolution::Compiled { .. } if compiled.is_empty() => {
+            PythonResolution::Files(files)
+        }
+        PythonResolution::Files(_) | PythonResolution::Compiled { .. } => {
+            PythonResolution::Compiled {
+                paths: compiled,
+                files,
+            }
+        }
+    }
+}
+
+fn paths_of(resolution: &PythonResolution) -> (&[String], &[String]) {
+    match resolution {
+        PythonResolution::Files(files) => (files, &[]),
+        PythonResolution::Compiled { paths, files } => (files, paths),
+        PythonResolution::Unresolved {
+            files, compiled, ..
+        } => (files, compiled),
+        PythonResolution::External { .. } => (&[], &[]),
+    }
 }
 
 fn is_in_skipped_directory(directory: &str) -> bool {
