@@ -76,6 +76,7 @@ pub enum TypeTag {
     /// `[u8; 8]` — fixed-size content hash for chunk overlay nodes.
     ContentHash8 = 22,
     VecNonLiteralSpecifier = 23,
+    IncompleteParse = 24,
 }
 
 impl TypeTag {
@@ -109,6 +110,7 @@ impl TypeTag {
             21 => Some(TypeTag::VecKotlinDeclaration),
             22 => Some(TypeTag::ContentHash8),
             23 => Some(TypeTag::VecNonLiteralSpecifier),
+            24 => Some(TypeTag::IncompleteParse),
             _ => None,
         }
     }

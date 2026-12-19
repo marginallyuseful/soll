@@ -1,8 +1,13 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use soll_core::{DiagnosticBag, ErrorCode, FileId, Interner, MemoryFs};
+use soll_facts::collection::{collect_facts, CollectFactsContext};
 use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_facts::extract::extract_file_fact;
+use soll_facts::types::ContentHash;
+use soll_store::traits::BlobCache;
+use soll_store::types::{CachedFileFact, ResolvedManifest};
 
 fn extract(path: &str, source: &str) -> (Vec<String>, Vec<String>) {
     let mut fs = MemoryFs::new();
@@ -107,4 +112,128 @@ fn incomplete_parse_complete_source_has_no_report() {
 
     assert_eq!(imports, ["./a", "./b"]);
     assert_eq!(reports, Vec::<String>::new());
+}
+
+#[derive(Default)]
+struct MemoryBlobCache {
+    blobs: Mutex<Vec<CachedFileFact>>,
+}
+
+impl BlobCache for MemoryBlobCache {
+    fn get(&self, content_hash: &[u8; 8]) -> Option<CachedFileFact> {
+        self.blobs
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|blob| &blob.content_hash == content_hash)
+            .cloned()
+    }
+
+    fn put(&self, fact: &CachedFileFact) {
+        self.blobs.lock().unwrap().push(fact.clone());
+    }
+
+    fn flush(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+struct Collection {
+    reports: Vec<String>,
+    tier_one_hits: u64,
+}
+
+fn collect(
+    path: &str,
+    source: &str,
+    blob_cache: &MemoryBlobCache,
+    manifest: Option<&ResolvedManifest>,
+) -> Collection {
+    let mut fs = MemoryFs::new();
+    fs.add_file(&format!("/project/{path}"), source);
+    let registry = FactCollectorRegistry::new();
+    let ctx = CollectFactsContext {
+        root: Path::new("/project"),
+        vfs: &fs,
+        registry: &registry,
+        cache_validator: None,
+        index_sizes: None,
+        blob_cache: Some(blob_cache),
+        resolved_manifest: manifest,
+        source_hash: None,
+    };
+    let files = vec![PathBuf::from(format!("/project/{path}"))];
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let (_facts, _profile, timing) =
+        collect_facts(&files, &mut interner, &mut diagnostics, &ctx, None);
+    let reports = diagnostics
+        .diagnostics()
+        .iter()
+        .filter(|diagnostic| diagnostic.code == ErrorCode::IncompleteParse)
+        .map(|diagnostic| format!("{diagnostic:?}"))
+        .collect();
+    Collection {
+        reports,
+        tier_one_hits: timing.cache_tier1_hits,
+    }
+}
+
+fn manifest_of(path: &str, source: &str) -> ResolvedManifest {
+    ResolvedManifest {
+        commit: [0u8; 20],
+        entries: vec![(
+            path.to_owned(),
+            ContentHash::from_bytes(source.as_bytes()).0,
+        )],
+        collector_fingerprint: FactCollectorRegistry::new().fingerprint(),
+        config_hash: 0,
+        changed_since: None,
+        resolutions: None,
+        graph_bytes: None,
+        extension_index: None,
+        topology_bytes: None,
+        interner_strings: None,
+    }
+}
+
+fn assert_warm_run_repeats_the_report(path: &str, source: &str) {
+    let blob_cache = MemoryBlobCache::default();
+
+    let cold = collect(path, source, &blob_cache, None);
+    assert_eq!(cold.reports.len(), 1, "{:?}", cold.reports);
+    assert_eq!(cold.tier_one_hits, 0);
+
+    let warm = collect(path, source, &blob_cache, Some(&manifest_of(path, source)));
+    assert_eq!(warm.tier_one_hits, 1);
+    assert_eq!(warm.reports, cold.reports);
+}
+
+#[test]
+fn incomplete_parse_recovered_import_is_reported_on_a_warm_run() {
+    assert_warm_run_repeats_the_report(
+        "src/lost.ts",
+        "import { a } from './a';\nif (a) /`/.test(a);\nimport { b } from './b';\nexport * from './c';\n",
+    );
+}
+
+#[test]
+fn incomplete_parse_unreadable_source_is_reported_on_a_warm_run() {
+    assert_warm_run_repeats_the_report(
+        "src/broken.ts",
+        "import { a } from './a';\nconst text = `open\nimport { b } from './b';\n",
+    );
+}
+
+#[test]
+fn incomplete_parse_complete_source_has_no_report_on_a_warm_run() {
+    let path = "src/complete.ts";
+    let source = "import { a } from './a';\nimport { b } from './b';\n";
+    let blob_cache = MemoryBlobCache::default();
+    collect(path, source, &blob_cache, None);
+
+    let warm = collect(path, source, &blob_cache, Some(&manifest_of(path, source)));
+
+    assert_eq!(warm.tier_one_hits, 1);
+    assert_eq!(warm.reports, Vec::<String>::new());
 }

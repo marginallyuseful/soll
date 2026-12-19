@@ -27,6 +27,7 @@ use std::collections::{HashMap, HashSet};
 use crate::custom::non_literal::report_non_literal_specifiers;
 use crate::custom::registry::FactCollectorRegistry;
 use crate::custom::traits::{AstContext, CollectorContext, ImportAction};
+use crate::incomplete_parse::{report_incomplete_parse, IncompleteParse, INCOMPLETE_PARSE};
 use crate::types::{ContentHash, FileFact};
 
 /// Size in bytes above which a file is included without parsing.
@@ -472,15 +473,14 @@ pub fn extract_file_fact(
         }
     }
 
+    let mut annotations = Annotations::new();
     if soll_parser::ts_parser::has_unscanned_module_statement(&content, &parsed) {
-        recover_unscanned_imports(
-            &content,
-            source_type(is_tsx, is_dts),
-            rel_path.as_str(),
-            &mut parsed,
-            interner,
-            diagnostics,
-        );
+        if let Some(report) =
+            recover_unscanned_imports(&content, source_type(is_tsx, is_dts), &mut parsed, interner)
+        {
+            annotations.set(&INCOMPLETE_PARSE, &report);
+            report_incomplete_parse(&annotations, rel_path.as_str(), diagnostics);
+        }
     }
 
     // Step 8: run fact collectors if any registered collector needs deep AST
@@ -491,7 +491,6 @@ pub fn extract_file_fact(
     //
     // needs_deep_parse() checks each collector's language scope, AST requirement,
     // and optional file filter to decide per-file whether deep parsing is needed.
-    let mut annotations = Annotations::new();
     if registry.needs_deep_parse(&rel_path, language) {
         let allocator = oxc_allocator::Allocator::default();
         let parser_ret = Parser::new(&allocator, &content, source_type(is_tsx, is_dts)).parse();
@@ -603,35 +602,24 @@ fn source_type(is_tsx: bool, is_dts: bool) -> SourceType {
 }
 
 /// Adds the module statements that the import scanner left out of `parsed`
-/// and reports them with an [`ErrorCode::IncompleteParse`] diagnostic.
+/// and returns what an [`ErrorCode::IncompleteParse`] diagnostic reports.
 ///
 /// The full parser reads `content` and lists the source of each top-level
 /// static import and re-export. A source that `parsed` does not have is
 /// added as an import record, so the graph gets the edge. Text that only
 /// looks like an import (in a template literal or a comment) is not in the
 /// syntax tree and causes no change. When the full parser cannot read the
-/// file, nothing can be recovered and the diagnostic says so.
+/// file, nothing can be recovered and the report says so.
 fn recover_unscanned_imports(
     content: &str,
     source_type: SourceType,
-    rel_path: &str,
     parsed: &mut soll_parser::ParsedFile,
     interner: &mut Interner,
-    diagnostics: &mut DiagnosticBag,
-) {
+) -> Option<IncompleteParse> {
     let allocator = oxc_allocator::Allocator::default();
     let parser_ret = Parser::new(&allocator, content, source_type).parse();
     if parser_ret.panicked {
-        diagnostics.push(
-            Diagnostic::new(
-                ErrorCode::IncompleteParse,
-                "the import scanner did not read all module statements, and the full parser \
-                 could not read the file to recover them",
-            )
-            .with_file(rel_path.to_owned())
-            .with_help(INCOMPLETE_PARSE_HELP),
-        );
-        return;
+        return Some(IncompleteParse::Unreadable);
     }
 
     let mut scanned: HashSet<ModuleSpecifier> = parsed
@@ -650,7 +638,7 @@ fn recover_unscanned_imports(
         }
     }
 
-    let mut recovered: Vec<&str> = Vec::new();
+    let mut recovered: Vec<String> = Vec::new();
     let mut first_span: Option<Span> = None;
     for statement in &parser_ret.program.body {
         let (source, statement_span) = match statement {
@@ -668,7 +656,7 @@ fn recover_unscanned_imports(
                 start: statement_span.start,
                 end: statement_span.end,
             };
-            recovered.push(source.value.as_str());
+            recovered.push(source.value.to_string());
             first_span.get_or_insert(span);
             parsed.imports.push(ImportRecord {
                 specifier,
@@ -683,34 +671,8 @@ fn recover_unscanned_imports(
         }
     }
 
-    if let (Some(first), Some(span)) = (recovered.first(), first_span) {
-        let message = if recovered.len() == 1 {
-            format!(
-                "the import scanner did not read 1 module statement ('{first}'); \
-                 the full parser recovered it"
-            )
-        } else {
-            format!(
-                "the import scanner did not read {} module statements ('{}'); \
-                 the full parser recovered them",
-                recovered.len(),
-                recovered.join("', '")
-            )
-        };
-        diagnostics.push(
-            Diagnostic::new(ErrorCode::IncompleteParse, message)
-                .with_file(rel_path.to_owned())
-                .with_span(span)
-                .with_location(span.start_line_column(content))
-                .with_help(INCOMPLETE_PARSE_HELP),
-        );
-    }
+    first_span.map(|first| IncompleteParse::recovered(recovered, first, content))
 }
-
-/// Help text for an [`ErrorCode::IncompleteParse`] diagnostic.
-const INCOMPLETE_PARSE_HELP: &str =
-    "the import scanner lost its position in this file, so the affected set can be incomplete; \
-     run the full suite for a change to this file and report the source construct";
 
 /// Extracts a [`FileFact`] from a JSON or TOML data file by running matching collectors.
 ///

@@ -46,6 +46,7 @@ use crate::cache_convert::{from_cached_concurrent, to_cached};
 use crate::custom::non_literal::report_non_literal_specifiers;
 use crate::custom::registry::FactCollectorRegistry;
 use crate::extract::{extract_file_fact, report_oversized_file};
+use crate::incomplete_parse::report_incomplete_parse;
 use crate::types::{FactsMap, FileFact};
 
 /// Shared immutable context for a single [`collect_facts`] invocation.
@@ -329,6 +330,11 @@ pub fn collect_facts(
                                 tier1_hits = 1;
                                 let fact = from_cached_concurrent(&cached, &concurrent);
                                 report_skipped_parse(&fact, path, ctx, &mut local_diagnostics);
+                                report_incomplete_parse(
+                                    &fact.annotations,
+                                    fact.path.as_str(),
+                                    &mut local_diagnostics,
+                                );
                                 report_non_literal_specifiers(
                                     &fact.annotations,
                                     fact.path.as_str(),
@@ -528,7 +534,7 @@ pub fn collect_facts(
 ///
 /// Blobs are keyed by content hash. The source hash that protects them is absent
 /// when `source-versioned = false`.
-const FACTS_EXTRACTION_VERSION: u32 = 5;
+const FACTS_EXTRACTION_VERSION: u32 = 6;
 
 /// Mixes [`FACTS_EXTRACTION_VERSION`] into the fingerprint stored with each blob.
 fn blob_fingerprint(collector_fp: &[u8; 8]) -> [u8; 8] {
