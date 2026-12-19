@@ -50,12 +50,16 @@ const SINGLE_PROJECT_TESTS: [&str; 3] = [
 
 const API_CONFIG: &str = "services/api/pytest.ini";
 const API_MODULE: &str = "services/api/app/orders.py";
+const API_COMPILED_MODULE: &str = "services/api/app/fast.pyx";
+const API_DATA_FILE: &str = "services/api/tests/data/case.json";
 const WEB_CONFIG: &str = "services/web/pyproject.toml";
-const TWO_PROJECTS: [(&str, &str); 8] = [
+const TWO_PROJECTS: [(&str, &str); 10] = [
     ("README.md", "# Fixture\n"),
     (API_CONFIG, EMPTY_PYTEST_INI),
     ("services/api/app/__init__.py", EMPTY),
     (API_MODULE, "def total():\n    return 3\n"),
+    (API_COMPILED_MODULE, "def fast():\n    return 1\n"),
+    (API_DATA_FILE, "{}\n"),
     (
         "services/api/tests/test_orders.py",
         "from app.orders import total\n\n\ndef test_total():\n    assert total() == 3\n",
@@ -182,6 +186,33 @@ fn affected_pytest(repository: &Path, arguments: &[&str]) -> PytestRun {
 
 fn affected_by(repository: &Path, changed: &str) -> PytestRun {
     affected_pytest(repository, &["--changed", changed])
+}
+
+fn affected_by_the_deletion_of(deleted: &str) -> PytestRun {
+    let repository = repository_with(&TWO_PROJECTS);
+    git(repository.path(), &["rm", "-q", deleted]);
+    commit_all(repository.path(), "delete a file");
+    affected_by(repository.path(), deleted)
+}
+
+fn assert_each_project_runs_all(run: &PytestRun, rootdirs: &[&str], deleted: &str) {
+    let projects = run.data()["projects"]
+        .as_array()
+        .expect("the data has projects");
+    let found: Vec<&str> = projects
+        .iter()
+        .filter_map(|project| project["rootdir"].as_str())
+        .collect();
+    assert_eq!(found, rootdirs);
+    for project in projects {
+        assert_eq!(project["runAll"], true, "{project}");
+        assert_eq!(
+            project["reasons"],
+            json!([{"kind": "deletedFile", "path": deleted}]),
+            "{project}"
+        );
+    }
+    assert_eq!(run.data()["runAll"], true);
 }
 
 #[test]
@@ -371,20 +402,43 @@ fn unparsed_config_runs_all_tests_of_its_project() {
 }
 
 #[test]
-fn deleted_python_file_runs_all_tests_of_its_project() {
+fn deleted_python_file_runs_all_tests_of_each_project() {
+    let run = affected_by_the_deletion_of(API_MODULE);
+
+    assert_each_project_runs_all(&run, &["services/api", "services/web"], API_MODULE);
+}
+
+#[test]
+fn deleted_compiled_module_runs_all_tests_of_each_project() {
+    let run = affected_by_the_deletion_of(API_COMPILED_MODULE);
+
+    assert_each_project_runs_all(&run, &["services/api", "services/web"], API_COMPILED_MODULE);
+}
+
+#[test]
+fn deleted_data_file_runs_all_tests_of_each_project() {
+    let run = affected_by_the_deletion_of(API_DATA_FILE);
+
+    assert_each_project_runs_all(&run, &["services/api", "services/web"], API_DATA_FILE);
+}
+
+#[test]
+fn deleted_file_runs_all_tests_of_each_project_on_a_warm_cache() {
     let repository = repository_with(&TWO_PROJECTS);
-    git(repository.path(), &["rm", "-q", API_MODULE]);
-    commit_all(repository.path(), "delete a module");
+    affected_by(repository.path(), API_DATA_FILE);
+    git(repository.path(), &["rm", "-q", API_DATA_FILE]);
+    commit_all(repository.path(), "delete a file");
 
-    let run = affected_by(repository.path(), API_MODULE);
+    let run = affected_by(repository.path(), API_DATA_FILE);
 
-    assert_eq!(run.data()["runAll"], true);
-    assert_eq!(run.project("services/api")["runAll"], true);
-    assert_eq!(
-        run.project("services/api")["reasons"],
-        json!([{"kind": "deletedFile", "path": API_MODULE}])
-    );
-    assert_eq!(run.project("services/web")["runAll"], false);
+    assert_each_project_runs_all(&run, &["services/api", "services/web"], API_DATA_FILE);
+}
+
+#[test]
+fn deleted_config_file_runs_all_tests_of_each_project() {
+    let run = affected_by_the_deletion_of(API_CONFIG);
+
+    assert_each_project_runs_all(&run, &["", "services/web"], API_CONFIG);
 }
 
 #[test]

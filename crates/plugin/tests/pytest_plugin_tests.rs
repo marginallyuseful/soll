@@ -152,6 +152,15 @@ fn projection(result: &GraphBuildResult, changed: &[&str]) -> Value {
     serde_json::to_value(&*data).expect("the projection is JSON")
 }
 
+fn rootdirs(data: &Value) -> Vec<&str> {
+    data["projects"]
+        .as_array()
+        .expect("the data has projects")
+        .iter()
+        .filter_map(|project| project["rootdir"].as_str())
+        .collect()
+}
+
 fn project<'v>(data: &'v Value, rootdir: &str) -> &'v Value {
     data["projects"]
         .as_array()
@@ -422,46 +431,77 @@ fn projection_has_one_entry_per_project_with_paths_relative_to_the_rootdir() {
 }
 
 #[test]
-fn projection_runs_all_tests_of_the_project_of_a_deleted_python_file() {
+fn projection_runs_all_tests_of_each_project_for_each_changed_path_without_a_node() {
+    let result = build(&TWO_PROJECTS);
+
+    for deleted in [
+        "services/api/app/gone.py",
+        "services/api/app/gone.so",
+        "services/api/tests/data/gone.json",
+        "services/api/tox.ini",
+        "libs/gone.py",
+    ] {
+        let data = projection(&result, &[deleted]);
+
+        let reasons = json!([{"kind": "deletedFile", "path": deleted}]);
+        assert_eq!(data["runAll"], true, "{deleted}");
+        assert_eq!(
+            rootdirs(&data),
+            ["services/api", "services/web"],
+            "{deleted}"
+        );
+        for rootdir in ["services/api", "services/web"] {
+            assert_eq!(project(&data, rootdir)["runAll"], true, "{deleted}");
+            assert_eq!(project(&data, rootdir)["reasons"], reasons, "{deleted}");
+        }
+    }
+}
+
+#[test]
+fn projection_lists_each_changed_path_without_a_node_in_each_project() {
     let result = build(&TWO_PROJECTS);
 
     let data = projection(
         &result,
-        &["services/api/app/gone.py", "services/web/gone.md"],
+        &["services/web/gone.md", "services/api/app/gone.py", API_TEST],
     );
 
-    assert_eq!(data["runAll"], true);
+    let reasons = json!([
+        {"kind": "deletedFile", "path": "services/api/app/gone.py"},
+        {"kind": "deletedFile", "path": "services/web/gone.md"},
+    ]);
     assert_eq!(
-        *project(&data, "services/api"),
+        data,
         json!({
-            "rootdir": "services/api",
-            "config": API_CONFIG,
             "runAll": true,
-            "testFiles": [],
-            "reasons": [{"kind": "deletedFile", "path": "services/api/app/gone.py"}],
+            "projects": [
+                {
+                    "rootdir": "services/api",
+                    "config": API_CONFIG,
+                    "runAll": true,
+                    "testFiles": ["tests/test_orders.py"],
+                    "reasons": reasons,
+                },
+                {
+                    "rootdir": "services/web",
+                    "config": WEB_CONFIG,
+                    "runAll": true,
+                    "testFiles": [],
+                    "reasons": reasons,
+                },
+            ],
         })
     );
-    assert_eq!(project(&data, "services/web")["runAll"], false);
 }
 
 #[test]
-fn projection_runs_all_tests_from_the_root_for_a_deleted_python_file_outside_each_project() {
-    let result = build(&TWO_PROJECTS);
-
-    let data = projection(&result, &["libs/gone.py"]);
+fn projection_has_no_entry_for_a_deleted_file_in_a_repository_without_a_project() {
+    let result = build(&[("src/app.py", MODULE)]);
 
     assert_eq!(
-        *project(&data, ""),
-        json!({
-            "rootdir": "",
-            "config": null,
-            "runAll": true,
-            "testFiles": [],
-            "reasons": [{"kind": "deletedFile", "path": "libs/gone.py"}],
-        })
+        projection(&result, &["src/gone.py"]),
+        json!({"runAll": false, "projects": []})
     );
-    assert_eq!(project(&data, "services/api")["runAll"], false);
-    assert_eq!(project(&data, "services/web")["runAll"], false);
 }
 
 #[test]

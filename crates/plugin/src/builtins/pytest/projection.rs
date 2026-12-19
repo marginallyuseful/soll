@@ -7,10 +7,8 @@ use soll_core::FileId;
 use soll_graph::affected::AffectedSet;
 use soll_graph::types::FileNode;
 
-use super::{ancestors, parent, PYTEST_CONFIG_PARSED, PYTEST_TEST};
+use super::{parent, PYTEST_CONFIG_PARSED, PYTEST_TEST};
 use crate::traits::ProjectionContext;
-
-const PYTHON_SUFFIX: &str = ".py";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,8 +65,12 @@ pub(super) fn affected_tests(
         add_governing_config(&mut selections, node);
         add_test_file(&mut selections, node, affected);
     }
-    for path in deleted_python_files(ctx) {
-        add_deleted_file(&mut selections, path);
+    for path in changed_paths_without_a_node(ctx) {
+        for selection in selections.values_mut() {
+            selection.reasons.push(RunAllReason::DeletedFile {
+                path: path.to_string(),
+            });
+        }
     }
     let projects: Vec<Project> = selections.into_iter().map(Project::from).collect();
     Some(Box::new(AffectedTests {
@@ -102,28 +104,16 @@ fn add_test_file(selections: &mut Selections, node: &FileNode, affected: &Affect
     }
 }
 
-fn add_deleted_file(selections: &mut Selections, path: &str) {
-    let rootdir = ancestors(parent(path))
-        .find(|directory| selections.contains_key(*directory))
-        .unwrap_or_default()
-        .to_string();
-    let selection = selections.entry(rootdir).or_default();
-    selection.reasons.push(RunAllReason::DeletedFile {
-        path: path.to_string(),
-    });
-}
-
-fn deleted_python_files<'c>(ctx: &'c ProjectionContext<'_>) -> Vec<&'c str> {
-    let mut deleted: Vec<&str> = ctx
+fn changed_paths_without_a_node<'c>(ctx: &'c ProjectionContext<'_>) -> Vec<&'c str> {
+    let mut paths: Vec<&str> = ctx
         .changed_paths
         .iter()
         .map(String::as_str)
-        .filter(|path| path.ends_with(PYTHON_SUFFIX))
         .filter(|path| !has_node(ctx, path))
         .collect();
-    deleted.sort_unstable();
-    deleted.dedup();
-    deleted
+    paths.sort_unstable();
+    paths.dedup();
+    paths
 }
 
 fn has_node(ctx: &ProjectionContext<'_>, path: &str) -> bool {
