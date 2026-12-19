@@ -64,6 +64,16 @@ rules = [
 ]
 "#;
 
+const INVALID_RULE: &str = r#"[plugins.generated-sources]
+rules = [
+  { output = "packages/proto/src/generated/{path}_pb.ts", sources = ["proto/{name}.proto"] },
+]
+"#;
+
+const INVALID_RULE_MESSAGE: &str = "invalid [plugins.generated-sources] in soll.toml: source \
+     'proto/{name}.proto': placeholder '{name}' is not in output \
+     'packages/proto/src/generated/{path}_pb.ts'";
+
 const SUBPATH_DIAGNOSTIC: &str =
     "apps/web/src/upload.ts:1:1 cannot resolve '@acme/proto/file/v1/file' from \
      'apps/web/src/upload.ts': workspace package '@acme/proto' has no source file for this \
@@ -108,6 +118,7 @@ fn synthetic_repository(extra_files: &[(&str, &str)]) -> TempDir {
 
 struct SollRun {
     envelope: Value,
+    exit_code: Option<i32>,
 }
 
 impl SollRun {
@@ -166,6 +177,7 @@ fn soll(repository: &Path, args: &[&str]) -> SollRun {
     SollRun {
         envelope: serde_json::from_str(&stdout)
             .unwrap_or_else(|error| panic!("soll printed no JSON envelope: {error}: {stdout}")),
+        exit_code: output.status.code(),
     }
 }
 
@@ -342,4 +354,27 @@ fn generated_sources_cli_a_deleted_source_makes_the_import_unresolved_on_a_warm_
         after_delete.edge("@acme/proto/file/v1/file"),
         ("@acme/proto/file/v1/file", "Unresolved")
     );
+}
+
+#[test]
+fn generated_sources_cli_an_invalid_rule_is_an_error_in_the_envelope() {
+    let repository = synthetic_repository(&[("soll.toml", INVALID_RULE)]);
+
+    for arguments in [
+        vec!["affected", "--changed", FILE_PROTO],
+        vec!["inspect", UPLOAD_TS],
+        vec!["check", "generated"],
+    ] {
+        let run = soll(repository.path(), &arguments);
+
+        assert_eq!(run.envelope["ok"], false, "{arguments:?}");
+        assert_eq!(run.exit_code, Some(1), "{arguments:?}");
+        let messages: Vec<&str> = run.envelope["errors"]
+            .as_array()
+            .expect("the envelope has errors")
+            .iter()
+            .filter_map(|error| error["message"].as_str())
+            .collect();
+        assert_eq!(messages, [INVALID_RULE_MESSAGE], "{arguments:?}");
+    }
 }

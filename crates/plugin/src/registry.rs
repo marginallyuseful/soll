@@ -98,7 +98,10 @@ impl PluginRegistry {
     /// and which features have been overridden. This does not remove plugins from
     /// the internal list — disabled plugins are simply skipped during pipeline
     /// assembly.
-    pub fn with_config(mut self, config: &PluginConfig) -> Self {
+    ///
+    /// Returns `Err` with a message for the user when the configuration of a
+    /// plugin is not valid.
+    pub fn with_config(mut self, config: &PluginConfig) -> Result<Self, String> {
         for (name, entry) in &config.plugins {
             if !entry.is_enabled() {
                 self.disabled.insert(name.clone());
@@ -108,11 +111,14 @@ impl PluginRegistry {
                 self.overrides.insert(name.clone(), overrides.clone());
             }
         }
-        match GeneratedSourcesConfig::from_plugin_config(config) {
-            Ok(Some(rules)) => self.replace(GeneratedSourcesPlugin::new().with_config(rules)),
-            Ok(None) => self,
-            Err(error) => panic!("invalid [plugins.generated-sources] in soll.toml: {error}"),
-        }
+        let generated_sources =
+            GeneratedSourcesConfig::from_plugin_config(config).map_err(|error| {
+                format!("invalid [plugins.generated-sources] in soll.toml: {error}")
+            })?;
+        Ok(match generated_sources {
+            Some(rules) => self.replace(GeneratedSourcesPlugin::new().with_config(rules)),
+            None => self,
+        })
     }
 
     /// Returns the names of all registered plugins in insertion order.
@@ -369,7 +375,8 @@ mod tests {
 
         let reg = PluginRegistry::new()
             .add(TestPlugin { name: "alpha" })
-            .with_config(&config);
+            .with_config(&config)
+            .expect("a valid config");
         let features = reg.enabled_features("alpha");
         assert!(!features.contains("feat-a"));
         assert!(features.contains("feat-b"));
@@ -386,7 +393,8 @@ mod tests {
         let reg = PluginRegistry::new()
             .add(TestPlugin { name: "alpha" })
             .add(TestPlugin { name: "beta" })
-            .with_config(&config);
+            .with_config(&config)
+            .expect("a valid config");
         let names = reg.enabled_names();
         assert_eq!(names, vec!["beta"]);
     }
@@ -401,10 +409,14 @@ mod tests {
             r#"{ output = "generated/{path}_pb.ts", sources = ["proto/{path}.proto"] }"#,
         );
 
-        let configured = PluginRegistry::new().with_defaults().with_config(&config);
+        let configured = PluginRegistry::new()
+            .with_defaults()
+            .with_config(&config)
+            .expect("a valid config");
         let plain = PluginRegistry::new()
             .with_defaults()
-            .with_config(&PluginConfig::default());
+            .with_config(&PluginConfig::default())
+            .expect("a valid config");
 
         assert_eq!(
             configured.early_specifier_reducers().len(),
@@ -417,14 +429,22 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(
-        expected = "invalid [plugins.generated-sources] in soll.toml: source 'proto/{name}.proto': placeholder '{name}' is not in output 'generated/{path}_pb.ts'"
-    )]
-    fn generated_sources_registry_stops_on_an_invalid_rule() {
+    fn generated_sources_registry_returns_an_error_for_an_invalid_rule() {
         let config = generated_sources_plugins(
             r#"{ output = "generated/{path}_pb.ts", sources = ["proto/{name}.proto"] }"#,
         );
 
-        let _ = PluginRegistry::new().with_defaults().with_config(&config);
+        let error = PluginRegistry::new()
+            .with_defaults()
+            .with_config(&config)
+            .err();
+
+        assert_eq!(
+            error.as_deref(),
+            Some(
+                "invalid [plugins.generated-sources] in soll.toml: source 'proto/{name}.proto': \
+                 placeholder '{name}' is not in output 'generated/{path}_pb.ts'"
+            )
+        );
     }
 }

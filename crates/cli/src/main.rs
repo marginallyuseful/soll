@@ -481,7 +481,7 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     let generated_config = load_generated_config(&cwd).ok();
     let mut plugin_registry = PluginRegistry::new()
         .with_defaults()
-        .with_config(&config.plugins);
+        .with_config(&config.plugins)?;
     if let Some(gc) = generated_config {
         if !gc.files.is_empty() {
             plugin_registry = plugin_registry.replace(GeneratedPlugin::new().with_config(gc));
@@ -783,7 +783,8 @@ fn run_check(args: CheckArgs) -> Result<(), i32> {
     let generated_config = load_generated_config(&cwd).ok();
     let mut plugin_registry = PluginRegistry::new()
         .with_defaults()
-        .with_config(&config.plugins);
+        .with_config(&config.plugins)
+        .map_err(invalid_config)?;
     if let Some(gc) = generated_config {
         if !gc.files.is_empty() {
             plugin_registry = plugin_registry.replace(GeneratedPlugin::new().with_config(gc));
@@ -1066,7 +1067,8 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     let generated_config_inspect = load_generated_config(&cwd).ok();
     let mut plugin_registry = PluginRegistry::new()
         .with_defaults()
-        .with_config(&config.plugins);
+        .with_config(&config.plugins)
+        .map_err(invalid_config)?;
     if let Some(gc) = generated_config_inspect {
         if !gc.files.is_empty() {
             plugin_registry = plugin_registry.replace(GeneratedPlugin::new().with_config(gc));
@@ -1499,7 +1501,8 @@ fn run_config_generated_status(
 
     let mut plugin_registry = PluginRegistry::new()
         .with_defaults()
-        .with_config(&config.plugins);
+        .with_config(&config.plugins)
+        .map_err(invalid_config)?;
     plugin_registry =
         plugin_registry.replace(GeneratedPlugin::new().with_config(generated_config.clone()));
 
@@ -1645,7 +1648,8 @@ fn run_config_generated_write(
 
     let mut plugin_registry = PluginRegistry::new()
         .with_defaults()
-        .with_config(&config.plugins);
+        .with_config(&config.plugins)
+        .map_err(invalid_config)?;
     plugin_registry =
         plugin_registry.replace(GeneratedPlugin::new().with_config(generated_config.clone()));
 
@@ -2373,4 +2377,17 @@ fn open_git_cache(root: &std::path::Path, no_cache: bool) -> Option<Arc<GitCache
         return None;
     }
     GitCache::open(root).map(Arc::new)
+}
+
+fn invalid_config(message: String) -> i32 {
+    let response: CliResponse<serde_json::Value> = CliResponse::err(vec![CliError {
+        code: "INVALID_CONFIG".to_string(),
+        message,
+        file: None,
+        line: None,
+        column: None,
+        help: None,
+    }]);
+    response.print();
+    1
 }
