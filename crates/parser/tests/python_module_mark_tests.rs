@@ -119,6 +119,9 @@ mod python_main_modules {
             "subprocess.run([\"git\", \"commit\", \"-m\", \"init\"])",
             "subprocess.run([\"/usr/bin/git\", \"commit\", \"-m\", \"init\"])",
             "subprocess.run([\"pytest\", \"-m\", \"slow\"])",
+            "subprocess.run([\"uv\", \"run\", \"pytest\", \"-m\", \"slow\"])",
+            "subprocess.run([\"poetry\", \"run\", \"git\", \"commit\", \"-m\", \"init\"])",
+            "os.system(\"uv run pytest -m slow\")",
             "subprocess.run([\"coverage\", \"run\", \"-m\", \"two words\"])",
             "subprocess.run([\"coverage\", \"run\", \"-m\"])",
             "subprocess.run([\"ls\", \"-lm\", \"pkg\"])",
@@ -131,6 +134,17 @@ mod python_main_modules {
                 "{call}"
             );
         }
+    }
+
+    #[test]
+    fn dash_m_before_git_or_pytest_in_the_same_command_is_a_main_module() {
+        let call = "subprocess.run([\"coverage\", \"run\", \"-m\", \"pkg.cli\", \"--\", \"pytest\", \"-m\", \"slow\"])";
+        let modules: Vec<_> = parse(&format!("{call}\n"))
+            .main_modules()
+            .into_iter()
+            .map(|(module, _)| module)
+            .collect();
+        assert_eq!(modules, vec!["pkg.cli"]);
     }
 
     #[test]
