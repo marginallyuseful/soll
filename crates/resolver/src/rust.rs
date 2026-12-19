@@ -23,6 +23,8 @@
 //! |---------------------|-----------------|
 //! | `src/lib.rs`        | `src/`          |
 //! | `src/main.rs`       | `src/`          |
+//! | `tests/foo.rs`      | `tests/`        |
+//! | `tests/foo/main.rs` | `tests/foo/`    |
 //! | `src/foo/mod.rs`    | `src/foo/`      |
 //! | `src/foo.rs`        | `src/foo/`      |
 //!
@@ -152,6 +154,11 @@ pub struct RustResolver {
     /// `CrateRelative` paths start resolution from this directory.
     crate_src_dir: PathBuf,
 
+    /// Absolute paths of the other Cargo target roots of the package
+    /// (`tests/<stem>.rs`, `tests/<name>/main.rs`, `src/bin/…`, `benches/…`,
+    /// `examples/…`, declared `path`s). Each is a module root like `crate_root`.
+    target_roots: Vec<PathBuf>,
+
     /// Map from crate name to the root directory of that crate within the
     /// workspace.  Pre-filtered by the caller according to `dep_scope` — see
     /// module-level docs for the filtering contract.
@@ -183,9 +190,17 @@ impl RustResolver {
         Self {
             crate_root,
             crate_src_dir,
+            target_roots: Vec::new(),
             workspace_crates,
             dep_scope,
         }
+    }
+
+    /// Declares the Cargo target roots of the package so that `mod` and
+    /// `self::` resolution treats each as a module root, like `crate_root`.
+    pub fn with_target_roots(mut self, target_roots: Vec<PathBuf>) -> Self {
+        self.target_roots = target_roots;
+        self
     }
 
     /// Resolves a module specifier with an explicit import kind and optional
@@ -447,13 +462,14 @@ impl RustResolver {
     /// | File                        | Module directory        |
     /// |-----------------------------|------------------------|
     /// | `src/lib.rs` / `main.rs`    | `src/`                 |
+    /// | any other target root       | its parent directory   |
     /// | `src/foo/mod.rs`            | `src/foo/`             |
     /// | `src/foo.rs` (non-root)     | `src/foo/`             |
     fn module_dir_of(&self, file: &Path) -> PathBuf {
         let file_name = file.file_name().unwrap_or_default();
 
-        // Crate root (lib.rs / main.rs) — module dir is the parent (src/).
-        if file == self.crate_root {
+        // Crate root or any other Cargo target root — module dir is the parent.
+        if file == self.crate_root || self.target_roots.iter().any(|root| root == file) {
             return file.parent().unwrap_or(Path::new(".")).to_path_buf();
         }
 

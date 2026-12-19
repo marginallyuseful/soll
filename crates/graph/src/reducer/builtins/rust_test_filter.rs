@@ -11,7 +11,14 @@
 //!
 //! [`RustTestDetector`]: soll_facts::custom::rust_test::RustTestDetector
 
-use soll_core::{AnnotationKey, FileId, TypeTag};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use soll_core::{AnnotationKey, FileId, TypeTag, Vfs};
+use soll_resolver::cargo_targets::{
+    cargo_targets, package_dir_of, package_name, CargoTarget, TargetKind,
+};
 
 use crate::reducer::traits::EnrichmentReducer;
 use crate::reducer::types::ReducerContext;
@@ -79,11 +86,12 @@ impl EnrichmentReducer for RustTestFilterEnricher {
     /// Handles two kinds of test files:
     /// - **Source modules** (`src/**/*.rs`): derives a module path and builds a
     ///   `test()` filter scoped to that module.
-    /// - **Integration tests** (`tests/*.rs`): derives the binary name and builds
-    ///   a `binary()` filter targeting that test binary.
+    /// - **Integration tests** (the root file of a Cargo test target): takes the
+    ///   binary name from [`cargo_targets`] and builds a `binary()` filter
+    ///   targeting that test binary.
     fn enrich(&self, ctx: &mut ReducerContext<'_>) {
-        // Collect (file_id, module_path, filter) tuples from facts,
-        // then write annotations in a second pass to avoid borrow conflicts.
+        let target_cache: RefCell<HashMap<PathBuf, Vec<CargoTarget>>> =
+            RefCell::new(HashMap::new());
         let entries: Vec<(FileId, String, Option<String>)> = ctx
             .facts
             .iter()
@@ -99,8 +107,22 @@ impl EnrichmentReducer for RustTestFilterEnricher {
                     return None;
                 }
 
-                if let Some(module_path) = derive_module_path(path) {
-                    let filter = find_package_name(path, ctx).map(|pkg| {
+                let package = find_package(path, ctx);
+                let binary = package.as_ref().and_then(|(dir, _)| {
+                    let mut cache = target_cache.borrow_mut();
+                    let targets = cache
+                        .entry(dir.clone())
+                        .or_insert_with(|| cargo_targets(dir, ctx.vfs));
+                    test_target_name(targets, &ctx.root.join(path))
+                });
+
+                if let Some(binary) = binary {
+                    let filter = package
+                        .as_ref()
+                        .map(|(_, pkg)| format!("package({pkg}) & binary({binary})"));
+                    Some((fact.file_id, String::new(), filter))
+                } else if let Some(module_path) = derive_module_path(path) {
+                    let filter = package.as_ref().map(|(_, pkg)| {
                         if module_path.is_empty() {
                             format!("package({pkg})")
                         } else {
@@ -108,10 +130,6 @@ impl EnrichmentReducer for RustTestFilterEnricher {
                         }
                     });
                     Some((fact.file_id, module_path, filter))
-                } else if let Some(binary) = derive_integration_test_binary(path) {
-                    let filter = find_package_name(path, ctx)
-                        .map(|pkg| format!("package({pkg}) & binary({binary})"));
-                    Some((fact.file_id, String::new(), filter))
                 } else {
                     None
                 }
@@ -171,62 +189,47 @@ pub fn derive_module_path(root_relative_path: &str) -> Option<String> {
 
 /// Derives the nextest test binary name for an integration test file.
 ///
-/// Returns `Some(stem)` for paths matching `crates/*/tests/<stem>.rs`
-/// or `tests/<stem>.rs` (top-level). Returns `None` for non-test paths
-/// or paths in `tests/` subdirectories (helper modules).
+/// The name comes from the Cargo test targets of the owning package (see
+/// [`cargo_targets`]): `tests/<stem>.rs`, `tests/<name>/main.rs` and
+/// `[[test]]` entries with their own `path`. Returns `None` when the file is
+/// not the root of a test target, for example a helper module in `tests/`.
 ///
 /// # Examples
 ///
 /// - `crates/foo/tests/bar_tests.rs` → `Some("bar_tests")`
-/// - `crates/foo/tests/nested/helper.rs` → `None` (subdirectory helper)
-/// - `tests/integration.rs` → `Some("integration")` (top-level)
-/// - `crates/foo/src/lib.rs` → `None` (not a test file)
-pub fn derive_integration_test_binary(root_relative_path: &str) -> Option<String> {
-    let parts: Vec<&str> = root_relative_path.split('/').collect();
-
-    match parts.as_slice() {
-        // crates/<name>/tests/<stem>.rs — direct child only
-        [_, _, "tests", file] if file.ends_with(".rs") => {
-            Some(file.strip_suffix(".rs").unwrap().to_owned())
-        }
-        // tests/<stem>.rs — top-level crate integration test
-        ["tests", file] if file.ends_with(".rs") => {
-            Some(file.strip_suffix(".rs").unwrap().to_owned())
-        }
-        _ => None,
-    }
+/// - `crates/foo/tests/bar/main.rs` → `Some("bar")`
+/// - `crates/foo/tests/nested/helper.rs` → `None` (helper module)
+/// - `crates/foo/src/lib.rs` → `None` (not a test target)
+pub fn derive_integration_test_binary(
+    root: &Path,
+    root_relative_path: &str,
+    vfs: &dyn Vfs,
+) -> Option<String> {
+    let file = root.join(root_relative_path);
+    let package_dir = package_dir_of(&file, root, vfs)?;
+    test_target_name(&cargo_targets(&package_dir, vfs), &file)
 }
 
-/// Finds the Cargo package name for a file by reading the `Cargo.toml` in
-/// its crate directory.
-///
-/// Extracts the `crates/<name>/` prefix from the path, joins it with the
-/// workspace root from the reducer context, and reads the Cargo.toml.
-fn find_package_name(root_relative_path: &str, ctx: &ReducerContext<'_>) -> Option<String> {
-    let parts: Vec<&str> = root_relative_path.split('/').collect();
-    if parts.len() < 3 || parts[0] != "crates" {
-        return None;
-    }
-    let crate_dir = ctx.root.join("crates").join(parts[1]);
-    let cargo_toml = crate_dir.join("Cargo.toml");
-    let content = ctx.vfs.read_to_string(&cargo_toml).ok()?;
+fn test_target_name(targets: &[CargoTarget], file: &Path) -> Option<String> {
+    targets
+        .iter()
+        .find(|t| t.kind == TargetKind::Test && t.root == file)
+        .map(|t| t.name.clone())
+}
 
-    #[derive(serde::Deserialize)]
-    struct CargoToml {
-        package: Option<Package>,
-    }
-    #[derive(serde::Deserialize)]
-    struct Package {
-        name: String,
-    }
-
-    let parsed: CargoToml = toml::from_str(&content).ok()?;
-    parsed.package.map(|p| p.name)
+/// Finds the package directory and Cargo package name for a file by reading
+/// the `Cargo.toml` of the nearest enclosing package.
+fn find_package(root_relative_path: &str, ctx: &ReducerContext<'_>) -> Option<(PathBuf, String)> {
+    let file = ctx.root.join(root_relative_path);
+    let dir = package_dir_of(&file, ctx.root, ctx.vfs)?;
+    let name = package_name(&dir, ctx.vfs)?;
+    Some((dir, name))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use soll_core::MemoryFs;
 
     #[test]
     fn module_path_regular_file() {
@@ -281,10 +284,26 @@ mod tests {
         );
     }
 
+    fn binary(files: &[&str], manifest_dir: &str, manifest: &str, path: &str) -> Option<String> {
+        let mut vfs = MemoryFs::new();
+        vfs.add_file(&format!("/ws/{manifest_dir}/Cargo.toml"), manifest);
+        for file in files {
+            vfs.add_file(&format!("/ws/{file}"), "");
+        }
+        derive_integration_test_binary(Path::new("/ws"), path, &vfs)
+    }
+
+    const PKG: &str = "[package]\nname = \"foo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+
     #[test]
     fn integration_binary_crate_test_file() {
         assert_eq!(
-            derive_integration_test_binary("crates/foo/tests/bar_tests.rs"),
+            binary(
+                &["crates/foo/tests/bar_tests.rs"],
+                "crates/foo",
+                PKG,
+                "crates/foo/tests/bar_tests.rs"
+            ),
             Some("bar_tests".to_string())
         );
     }
@@ -292,7 +311,49 @@ mod tests {
     #[test]
     fn integration_binary_nested_helper_returns_none() {
         assert_eq!(
-            derive_integration_test_binary("crates/foo/tests/nested/helper.rs"),
+            binary(
+                &["crates/foo/tests/nested/helper.rs"],
+                "crates/foo",
+                PKG,
+                "crates/foo/tests/nested/helper.rs"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn integration_binary_crate_directory_target_main() {
+        assert_eq!(
+            binary(
+                &["crates/foo/tests/bar/main.rs"],
+                "crates/foo",
+                PKG,
+                "crates/foo/tests/bar/main.rs"
+            ),
+            Some("bar".to_string())
+        );
+    }
+
+    #[test]
+    fn integration_binary_top_level_directory_target_main() {
+        assert_eq!(
+            binary(&["tests/bar/main.rs"], "", PKG, "tests/bar/main.rs"),
+            Some("bar".to_string())
+        );
+    }
+
+    #[test]
+    fn integration_binary_directory_target_helper_returns_none() {
+        assert_eq!(
+            binary(
+                &[
+                    "crates/foo/tests/bar/main.rs",
+                    "crates/foo/tests/bar/helper.rs"
+                ],
+                "crates/foo",
+                PKG,
+                "crates/foo/tests/bar/helper.rs"
+            ),
             None
         );
     }
@@ -300,7 +361,7 @@ mod tests {
     #[test]
     fn integration_binary_top_level_test() {
         assert_eq!(
-            derive_integration_test_binary("tests/integration.rs"),
+            binary(&["tests/integration.rs"], "", PKG, "tests/integration.rs"),
             Some("integration".to_string())
         );
     }
@@ -308,8 +369,55 @@ mod tests {
     #[test]
     fn integration_binary_src_file_returns_none() {
         assert_eq!(
-            derive_integration_test_binary("crates/foo/src/lib.rs"),
+            binary(
+                &["crates/foo/src/lib.rs"],
+                "crates/foo",
+                PKG,
+                "crates/foo/src/lib.rs"
+            ),
             None
+        );
+    }
+
+    #[test]
+    fn integration_binary_declared_test_path_uses_declared_name() {
+        let manifest = format!("{PKG}\n[[test]]\nname = \"x\"\npath = \"it/x.rs\"\n");
+        assert_eq!(
+            binary(
+                &["crates/foo/it/x.rs"],
+                "crates/foo",
+                &manifest,
+                "crates/foo/it/x.rs"
+            ),
+            Some("x".to_string())
+        );
+    }
+
+    #[test]
+    fn integration_binary_autotests_false_hides_inferred_test() {
+        let manifest = format!("{PKG}autotests = false\n");
+        assert_eq!(
+            binary(
+                &["crates/foo/tests/bar.rs"],
+                "crates/foo",
+                &manifest,
+                "crates/foo/tests/bar.rs"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn integration_binary_renamed_test_target_uses_declared_name() {
+        let manifest = format!("{PKG}\n[[test]]\nname = \"renamed\"\npath = \"tests/bar.rs\"\n");
+        assert_eq!(
+            binary(
+                &["crates/foo/tests/bar.rs"],
+                "crates/foo",
+                &manifest,
+                "crates/foo/tests/bar.rs"
+            ),
+            Some("renamed".to_string())
         );
     }
 }
