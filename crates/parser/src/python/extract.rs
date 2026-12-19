@@ -219,15 +219,38 @@ fn schedule_children<'t>(node: Node<'t>, visit: Visit, tasks: &mut Vec<Task<'t>>
 
 fn schedule_scoped<'t>(node: Node<'t>, kind: ScopeKind, visit: Visit, tasks: &mut Vec<Task<'t>>) {
     let body = node.child_by_field_name("body");
+    let scope = ScopeRef { node, kind };
+    let first_clause = if kind == ScopeKind::Comprehension {
+        first_clause_of(node)
+    } else {
+        None
+    };
+    let first_iterable = first_clause.and_then(|clause| clause.child_by_field_name("right"));
     for child in children_of(node).into_iter().rev() {
-        if kind == ScopeKind::Comprehension || Some(child) == body {
+        if Some(child) == first_clause {
+            for part in children_of(child).into_iter().rev() {
+                if Some(part) == first_iterable {
+                    tasks.push(Task::Node(part, visit));
+                } else {
+                    tasks.push(Task::PopScope);
+                    tasks.push(Task::Node(part, visit));
+                    tasks.push(Task::PushScope(scope));
+                }
+            }
+        } else if kind == ScopeKind::Comprehension || Some(child) == body {
             tasks.push(Task::PopScope);
             tasks.push(Task::Node(child, visit));
-            tasks.push(Task::PushScope(ScopeRef { node, kind }));
+            tasks.push(Task::PushScope(scope));
         } else {
             tasks.push(Task::Node(child, visit));
         }
     }
+}
+
+fn first_clause_of(comprehension: Node<'_>) -> Option<Node<'_>> {
+    children_of(comprehension)
+        .into_iter()
+        .find(|child| child.kind() == "for_in_clause")
 }
 
 pub(super) fn span_of(node: Node<'_>) -> Span {

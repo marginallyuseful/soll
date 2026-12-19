@@ -227,6 +227,9 @@ impl<'t> Analysis<'t> {
                     [Binding::Loop(iterable)] => {
                         self.iterable_table(*iterable, &chain[..=found_at], depth + 1)
                     }
+                    [Binding::OuterLoop(iterable)] => {
+                        self.iterable_table(*iterable, &chain[..found_at], depth + 1)
+                    }
                     _ => None,
                 }
             }
