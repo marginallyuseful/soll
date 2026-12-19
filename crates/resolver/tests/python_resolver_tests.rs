@@ -1859,7 +1859,7 @@ mod python_resolver {
         }
 
         #[test]
-        fn import_inside_a_subpackage_with_a_third_party_name_is_unresolved() {
+        fn import_inside_a_subpackage_with_a_third_party_name_is_external() {
             let repository = repository(
                 &[
                     "pkg/__init__.py",
@@ -1872,7 +1872,7 @@ mod python_resolver {
 
             assert_eq!(
                 repository.resolve("pkg/integrations/celery/tasks.py", "celery", &[]),
-                package_outside_roots(&[])
+                external("celery")
             );
         }
 
@@ -1989,9 +1989,21 @@ mod python_resolver {
                 repository.resolve("tests/t.py", "pkg", &[]),
                 files(&["lib/pkg/__init__.py"])
             );
+        }
+
+        #[test]
+        fn adds_the_package_outside_the_roots_to_a_missing_module_of_a_root() {
+            let repository = repository(
+                &["lib/pkg/__init__.py", "vendor/pkg/__init__.py"],
+                &["", "lib"],
+            );
+
             assert_eq!(
                 repository.resolve("tests/t.py", "pkg.missing", &[]),
-                missing_module("pkg.missing", &["lib/pkg/__init__.py"])
+                missing_module(
+                    "pkg.missing",
+                    &["lib/pkg/__init__.py", "vendor/pkg/__init__.py"]
+                )
             );
         }
 
@@ -2012,6 +2024,108 @@ mod python_resolver {
             assert_eq!(
                 repository.resolve("tests/t.py", "requests", &[]),
                 external("requests")
+            );
+        }
+
+        #[test]
+        fn merges_a_namespace_portion_outside_the_roots_into_a_missing_module() {
+            let repository = repository(&["ns/a.py", "lib/ns/b.py"], REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve("tests/t.py", "ns", &["a", "b"]),
+                missing_module("ns.b", &["lib/ns/b.py", "ns/a.py"])
+            );
+        }
+
+        #[test]
+        fn merges_a_nested_namespace_portion_outside_the_roots_into_a_missing_module() {
+            let repository = repository(&["ns/sub/a.py", "lib/ns/sub/b.py"], REPOSITORY_ROOT);
+
+            assert_eq!(
+                repository.resolve("tests/t.py", "ns.sub", &["a", "b"]),
+                missing_module("ns.sub.b", &["lib/ns/sub/b.py", "ns/sub/a.py"])
+            );
+        }
+
+        #[test]
+        fn merges_a_namespace_portion_outside_the_roots_when_a_source_root_has_the_other_portion() {
+            let repository = repository(&["src/acme/core.py", "plugins/acme/ext.py"], &["", "src"]);
+
+            assert_eq!(
+                repository.resolve("tests/t.py", "acme", &["core", "ext"]),
+                missing_module("acme.ext", &["plugins/acme/ext.py", "src/acme/core.py"])
+            );
+        }
+
+        #[test]
+        fn leaves_a_module_that_python_loads_at_startup_external() {
+            for name in [
+                "sys",
+                "time",
+                "errno",
+                "itertools",
+                "builtins",
+                "_io",
+                "zipimport",
+                "__main__",
+            ] {
+                for (tracked, importer) in [
+                    (
+                        vec![
+                            "pandas/__init__.py".to_string(),
+                            format!("pandas/{name}/__init__.py"),
+                        ],
+                        "pandas/core/frame.py",
+                    ),
+                    (vec![format!("lib/{name}/__init__.py")], "tests/t.py"),
+                    (vec![format!("tools/{name}.py")], "tests/t.py"),
+                ] {
+                    let tracked: Vec<&str> = tracked.iter().map(String::as_str).collect();
+                    let repository = repository(&tracked, REPOSITORY_ROOT);
+
+                    assert_eq!(
+                        repository.resolve(importer, name, &[]),
+                        external(name),
+                        "{name} {tracked:?}"
+                    );
+                }
+            }
+        }
+
+        #[test]
+        fn keeps_a_module_that_python_loads_from_a_repository_directory() {
+            for name in [
+                "json", "types", "io", "os", "abc", "codecs", "stat", "zlib", "math",
+            ] {
+                let tracked = [format!("lib/{name}/__init__.py")];
+                let tracked: Vec<&str> = tracked.iter().map(String::as_str).collect();
+                let repository = repository(&tracked, REPOSITORY_ROOT);
+
+                assert_eq!(
+                    repository.resolve("tests/t.py", name, &[]),
+                    package_outside_roots(&[&format!("lib/{name}/__init__.py")]),
+                    "{name}"
+                );
+            }
+        }
+
+        #[test]
+        fn leaves_a_module_file_next_to_the_importer_external() {
+            let repository = repository(&["app/cache/redis.py"], &[]);
+
+            assert_eq!(
+                repository.resolve("app/cache/redis.py", "redis", &[]),
+                external("redis")
+            );
+        }
+
+        #[test]
+        fn keeps_a_compiled_module_next_to_the_importer() {
+            let repository = repository(&["app/cache/redis.py", "app/cache/redis.so"], &[]);
+
+            assert_eq!(
+                repository.resolve("app/cache/redis.py", "redis", &[]),
+                package_outside_roots_with_compiled(&[], &["app/cache/redis.so"])
             );
         }
     }
