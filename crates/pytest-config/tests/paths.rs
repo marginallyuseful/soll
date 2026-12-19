@@ -333,8 +333,21 @@ fn checker_config_files_are_config_files() {
         ("--mypy", vec!["mypy.ini", ".mypy.ini"]),
         ("--mypy-config-file=cfg.ini", vec!["mypy.ini", ".mypy.ini"]),
         ("--ruff", vec!["ruff.toml", ".ruff.toml"]),
-        ("--pylint", vec![".pylintrc"]),
-        ("--isort", vec![".isort.cfg"]),
+        (
+            "--pylint",
+            vec![".pylintrc", "pylintrc", "pylintrc.toml", ".pylintrc.toml"],
+        ),
+        ("--isort", vec![".isort.cfg", ".editorconfig"]),
+        (
+            "--pydocstyle",
+            vec![
+                ".pydocstyle",
+                ".pydocstyle.ini",
+                ".pydocstylerc",
+                ".pydocstylerc.ini",
+                ".pep257",
+            ],
+        ),
     ] {
         let mut files = vec![(
             "pytest.ini".to_string(),
@@ -410,4 +423,42 @@ fn an_option_file_is_read_from_the_directory_of_the_run() {
     assert!(p
         .config_files("a/b/test_x.py")
         .contains(&"a/b/args.txt".to_string()));
+}
+
+#[test]
+fn config_files_include_the_config_of_a_session_that_starts_outside_the_path() {
+    let p = projects(&[
+        (
+            "proj/pytest.ini",
+            "[pytest]\ntestpaths = ../shared/tests\naddopts = --flake8\n",
+        ),
+        ("proj/.flake8", ""),
+        ("shared/tests/test_x.py", ""),
+    ]);
+    let listed = p.config_files("shared/tests/test_x.py");
+    assert!(
+        listed.contains(&"proj/pytest.ini".to_string()),
+        "{listed:?}"
+    );
+    assert!(listed.contains(&"proj/.flake8".to_string()), "{listed:?}");
+}
+
+#[test]
+fn session_conftests_include_a_conftest_above_a_root_outside_the_config_directory() {
+    let p = projects(&[
+        (
+            "pyproject.toml",
+            "[tool.pytest.ini_options]\ntestpaths = [\"app/tests\"]\n",
+        ),
+        (
+            "app/pytest.ini",
+            "[pytest]\ntestpaths = tests ../lib/tests\n",
+        ),
+        ("app/tests/test_a.py", ""),
+        ("lib/conftest.py", ""),
+        ("lib/tests/test_l.py", ""),
+    ]);
+    assert!(p
+        .session_conftests("app/tests/test_a.py")
+        .contains(&"lib/conftest.py".to_string()));
 }

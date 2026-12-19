@@ -471,16 +471,27 @@ fn a_doctest_glob_may_match_without_case() {
 }
 
 #[test]
-fn a_testpaths_literal_may_match_without_case() {
+fn a_testpaths_literal_that_matches_only_without_case_keeps_the_whole_directory() {
     let p = ini_with_files("testpaths = Tests\n", &["tests/test_a.py", "src/test_s.py"]);
     assert!(p.is_test_file("tests/test_a.py"));
-    assert!(!p.is_test_file("src/test_s.py"));
+    assert!(p.is_test_file("src/test_s.py"));
 }
 
 #[test]
-fn a_testpaths_wildcard_may_match_without_case() {
+fn a_testpaths_wildcard_that_matches_only_without_case_keeps_the_whole_directory() {
     let p = ini_with_files("testpaths = Te*\n", &["tests/test_a.py", "src/test_s.py"]);
     assert!(p.is_test_file("tests/test_a.py"));
+    assert!(p.is_test_file("src/test_s.py"));
+}
+
+#[test]
+fn a_testpaths_entry_that_matches_with_case_prevents_the_fallback() {
+    let p = ini_with_files(
+        "testpaths = Tests docs\n",
+        &["tests/test_a.py", "docs/test_d.py", "src/test_s.py"],
+    );
+    assert!(p.is_test_file("tests/test_a.py"));
+    assert!(p.is_test_file("docs/test_d.py"));
     assert!(!p.is_test_file("src/test_s.py"));
 }
 

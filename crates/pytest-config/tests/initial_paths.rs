@@ -67,6 +67,16 @@ fn a_word_after_an_unknown_option_that_names_no_path_changes_nothing() {
 }
 
 #[test]
+fn each_word_after_an_unknown_option_is_read_as_a_value_and_as_a_path() {
+    let p = ini_with_files(
+        "addopts = --plugin-list a tests2\ntestpaths = tests\n",
+        &["a/test_a.py", "tests2/test_t2.py", "tests/test_t.py"],
+    );
+    assert!(p.is_test_file("tests/test_t.py"));
+    assert!(p.is_test_file("tests2/test_t2.py"));
+}
+
+#[test]
 fn a_path_in_addopts_that_does_not_exist_keeps_the_testpaths() {
     let p = ini_with_files(
         "addopts = missing\ntestpaths = tests\n",
