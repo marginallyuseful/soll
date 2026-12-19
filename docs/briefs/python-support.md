@@ -107,8 +107,25 @@ pytest `pythonpath` entries are relative to the directory of the config file, no
 #### Ambiguity and external names
 
 - A name that soll finds in two roots gets an edge to each candidate. The superset is safe.
-- A top-level name with no first-party match is external (standard library or third party).
-- A miss below a first-party name is `UnresolvedImport` with a reason.
+- A top-level name with no first-party match is external (standard library or third party). The resolver gives `External`.
+- A miss below a first-party name is `UnresolvedImport` with a reason. The resolver gives `Unresolved` with the reason `MissingModule`.
+
+soll cannot see each `sys.path` entry. So the resolver runs two more passes for an absolute import. A relative import skips them.
+
+- **Ancestor pass.** It runs for each absolute import. It searches each ancestor directory of the importer that is not a root and that has a package, a namespace directory or a module file with the top-level name. Each such directory is a root for that import. Reason: the working directory of `python -m pytest` and the pytest basedir are ancestors of the test file.
+- **Repository-wide pass.** It runs only when the first result is `External`. It searches each directory of the repository that is not a root and that has a module file, a compiled module or a subdirectory with the top-level name. Reason: a build setting that soll does not read can put such a directory on `sys.path`.
+
+A pass keeps a candidate only when the dotted path reaches code. The resolver merges the candidates into the first result:
+
+| First result | Result after the passes |
+|---|---|
+| `External` | `Unresolved` with the reason `PackageOutsideRoots`, with the candidate files and the compiled candidates. This is a reported superset. |
+| `Unresolved` (for example `MissingModule`) | The same reason, with the files of the first result and of the candidates. |
+| `Files` or `Compiled` | The files of the first result and of the candidates. A compiled candidate changes `Files` to `Compiled`. No diagnostic. |
+
+**Rule:** the resolver drops a candidate only when a Python or pytest run shows that the candidate cannot load. So the passes do not skip standard library names, hidden directories, `site-packages`, `node_modules` or directories with an `__init__.py`. Runs showed that a package in each of these places can load.
+
+**Documented limit:** an environment `sys.path` entry, such as `PYTHONPATH`, can shadow an import that a root resolves. The repository-wide pass does not run for that import. So soll gives no edge to a shadowing package in a directory that is not an ancestor of the importer.
 
 #### Stubs and compiled modules
 
@@ -146,7 +163,23 @@ A fixture can come from the test module, a `conftest.py` in the chain, a plugin,
 
 #### Projection
 
-`soll affected pytest` gives the selected test files, plus `runAll` and the reasons. CI passes the list to pytest.
+`soll affected pytest` gives one entry for each pytest config. Each entry has these fields:
+
+| Field | Content |
+|---|---|
+| `rootdir` | The pytest rootdir of the config. |
+| `config` | The config file. |
+| `runAll` | `true` when all tests of the config must run. |
+| `testFiles` | The selected test files, relative to `rootdir`. |
+| `reasons` | The reasons for the selection. |
+
+The output also has a top-level `runAll`.
+
+CI runs pytest from `rootdir` for each entry:
+
+- When `runAll` is `true`, CI runs all tests of the config.
+- Else, CI passes `testFiles` to pytest.
+- When `testFiles` is empty and `runAll` is `false`, CI does not run pytest for the config.
 
 ### 4. Unanalysable code
 
@@ -346,6 +379,8 @@ The mutation check runs on 2 or 3 public Python repositories at pinned commits.
 
 Each slice is a draft PR to `main`. There are no stacked PRs.
 
+S1, S2 and S3 are draft PRs: parser, resolver and pytest-config. The pytest-config PR (S3) is merged.
+
 | Slice | Content | Dependencies |
 |---|---|---|
 | S1 Language and parser | Import forms, literal dynamic forms, string targets, path references, diagnostic sites with their D1 class. | None |
@@ -353,6 +388,16 @@ Each slice is a draft PR to `main`. There are no stacked PRs.
 | S3 pytest-config crate | Config discovery, test files, doctest files, conftest chain, plugins, session-wide plugins, basedir. | None |
 | S4 Wiring | Facts dispatch, graph reducer, pytest plugin, diagnostics with taint, cycle check, manifest deopt, CLI tests, mutation check. | S1 to S3 merged. D3 to D8 decided. |
 | S5 Proof | The mutation check on public repositories. | S4 |
+
+S4 has these parts:
+
+| Part | Content |
+|---|---|
+| S4.1 | Facts dispatch and the Python import reducer. |
+| S4.2 | pytest edges and the `soll affected pytest` projection. |
+| S4.3 | Manifest deopt (D3). |
+| S4.4 | Taint and the diagnostic reports. |
+| S4.5 | The cycle check and the mutation check. |
 
 S1, S2 and S3 run in parallel and share no files. They do not depend on D3 to D8. Work on S4 can start on a local branch with S1 to S3. The S4 PR opens after S1 to S3 merge.
 
@@ -362,10 +407,17 @@ S1, S2 and S3 run in parallel and share no files. They do not depend on D3 to D8
 |---|---|---|
 | D1 | Which unanalysable sites taint their file | Classes 1 to 4 of section 4 |
 | D2 | Where soll reports reads with an unresolved path | Only in test files and `conftest.py`. Production reads are a documented gap. |
-
-## Open Questions
+| D3 | Changes to Python manifests and config files | A. A change to `pyproject.toml`, `setup.cfg`, `setup.py`, `requirements*.txt`, `uv.lock`, `poetry.lock`, `pytest.ini` or `tox.ini` selects all tests of that Python project. |
+| D4 | Precision | A. File-level edges only. No symbol filter through `__init__.py` re-exports. |
+| D5 | Consumer interface | A. The consumer interface is `soll affected pytest`. No PyPI plugin package. |
+| D6 | Measurement on application code | A. A read-only measurement ran on private application code. Its numbers stay private. |
+| D7 | Existing Python import cycles | A. Existing cycles go into a baseline. CI fails on a new cycle or a new member. |
+| D8 | Edges in the cycle check | A. The cycle check counts each runtime import, also imports inside functions. |
 
 ### D3. Changes to Python manifests and config files
+
+- **Decision:** A. A change to `pyproject.toml`, `setup.cfg`, `setup.py`, `requirements*.txt`, `uv.lock`, `poetry.lock`, `pytest.ini` or `tox.ini` selects all tests of that Python project.
+- **Reason:** A is safe and simple. A precise diff waits until a replay shows how often A fires.
 
 Files: `pyproject.toml`, `setup.cfg`, `setup.py`, `requirements*.txt`, `uv.lock`, `poetry.lock`, `pytest.ini`, `pytest.toml`, `tox.ini`.
 
@@ -374,6 +426,9 @@ Files: `pyproject.toml`, `setup.cfg`, `setup.py`, `requirements*.txt`, `uv.lock`
 
 ### D4. Precision
 
+- **Decision:** A. File-level edges only. No symbol filter through `__init__.py` re-exports.
+- **Reason:** An import-time failure in any re-exported module breaks every importer, so a symbol filter can miss tests.
+
 - **A:** file-level edges only.
 - **B:** symbol-level edges through `__init__.py` re-exports, as for TypeScript barrels.
 
@@ -381,10 +436,16 @@ Related facts: an import-time failure in any re-exported module breaks every imp
 
 ### D5. Consumer interface
 
+- **Decision:** A. The consumer interface is `soll affected pytest`. No PyPI plugin package.
+- **Reason:** The projection needs no second package, no release and no version pin.
+
 - **A:** the `soll affected pytest` projection.
 - **B:** a pytest plugin package on PyPI that calls soll.
 
 ### D6. Measurement on application code
+
+- **Decision:** A. A read-only measurement ran on private application code. Its numbers stay private.
+- **Reason:** The public numbers come from libraries and do not predict application code.
 
 The public measurements come from libraries. They do not predict application code or CI scripts.
 
@@ -393,10 +454,16 @@ The public measurements come from libraries. They do not predict application cod
 
 ### D7. Existing Python import cycles
 
+- **Decision:** A. Existing cycles go into a baseline. CI fails on a new cycle or a new member.
+- **Reason:** The check can start now, and the baseline stops new cycles while teams fix the old cycles.
+
 - **A:** a baseline with the member set of each cycle. CI fails on a new cycle or a new member. A cycle that loses members updates the baseline.
 - **B:** fix first. The Python cycle check starts after each cycle is removed.
 
 ### D8. Edges in the cycle check
+
+- **Decision:** A. The cycle check counts each runtime import, also imports inside functions.
+- **Reason:** A function-level import also runs in the tests, so a cycle through it also widens the selection.
 
 - **A:** each runtime import, also imports inside functions.
 - **B:** module-level imports only, as pylint `cyclic-import` does.
