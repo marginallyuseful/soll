@@ -1,0 +1,451 @@
+//! `soll affected pytest` on synthetic Python repositories.
+
+use std::path::Path;
+use std::process::Command;
+
+use serde_json::{json, Value};
+use tempfile::TempDir;
+
+const EMPTY: &str = "";
+const PASSING_TEST: &str = "def test_passes():\n    assert True\n";
+const EMPTY_PYTEST_INI: &str = "[pytest]\n";
+
+const SINGLE_PROJECT: [(&str, &str); 12] = [
+    ("README.md", "# Fixture\n"),
+    ("pytest.ini", EMPTY_PYTEST_INI),
+    ("conftest.py", "pytest_plugins = [\"fixtures.database\"]\n"),
+    ("fixtures/__init__.py", EMPTY),
+    (
+        "fixtures/database.py",
+        "import pytest\n\n\n@pytest.fixture\ndef database():\n    return {}\n",
+    ),
+    ("pkg/__init__.py", EMPTY),
+    ("pkg/mod.py", "def value():\n    return 1\n"),
+    (
+        "tests/conftest.py",
+        "import pytest\n\n\n@pytest.fixture\ndef answer():\n    return 42\n",
+    ),
+    (
+        "tests/helpers.py",
+        "def double(value):\n    return value * 2\n",
+    ),
+    (
+        "tests/test_helpers.py",
+        "import helpers\n\n\ndef test_double():\n    assert helpers.double(2) == 4\n",
+    ),
+    (
+        "tests/test_mod.py",
+        "from pkg.mod import value\n\n\ndef test_value():\n    assert value() == 1\n",
+    ),
+    (
+        "tests/unit/test_deep.py",
+        "def test_deep(answer):\n    assert answer == 42\n",
+    ),
+];
+const SINGLE_PROJECT_TESTS: [&str; 3] = [
+    "tests/test_helpers.py",
+    "tests/test_mod.py",
+    "tests/unit/test_deep.py",
+];
+
+const API_CONFIG: &str = "services/api/pytest.ini";
+const API_MODULE: &str = "services/api/app/orders.py";
+const WEB_CONFIG: &str = "services/web/pyproject.toml";
+const TWO_PROJECTS: [(&str, &str); 8] = [
+    ("README.md", "# Fixture\n"),
+    (API_CONFIG, EMPTY_PYTEST_INI),
+    ("services/api/app/__init__.py", EMPTY),
+    (API_MODULE, "def total():\n    return 3\n"),
+    (
+        "services/api/tests/test_orders.py",
+        "from app.orders import total\n\n\ndef test_total():\n    assert total() == 3\n",
+    ),
+    ("services/api/tests/unit/test_tax.py", PASSING_TEST),
+    (
+        WEB_CONFIG,
+        "[tool.pytest.ini_options]\ntestpaths = [\"tests\"]\n",
+    ),
+    ("services/web/tests/test_pages.py", PASSING_TEST),
+];
+
+fn git(repository: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .args(args)
+        .current_dir(repository)
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "commit.gpgsign")
+        .env("GIT_CONFIG_VALUE_0", "false")
+        .env("GIT_AUTHOR_NAME", "Fixture")
+        .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Fixture")
+        .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
+        .output()
+        .expect("git runs")
+        .status;
+    assert!(status.success(), "git {args:?}");
+}
+
+fn commit_all(repository: &Path, message: &str) {
+    git(repository, &["add", "--all"]);
+    git(repository, &["commit", "-q", "-m", message]);
+}
+
+fn write_file(repository: &Path, path: &str, content: &str) {
+    let file = repository.join(path);
+    std::fs::create_dir_all(file.parent().expect("a parent directory")).expect("directories");
+    std::fs::write(file, content).expect("a fixture file");
+}
+
+fn repository_with(files: &[(&str, &str)]) -> TempDir {
+    let repository = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    for (path, content) in files {
+        write_file(repository.path(), path, content);
+    }
+    git(repository.path(), &["init", "-q"]);
+    commit_all(repository.path(), "synthetic fixture");
+    repository
+}
+
+fn with_file<'a>(
+    files: &[(&'a str, &'a str)],
+    path: &'a str,
+    content: &'a str,
+) -> Vec<(&'a str, &'a str)> {
+    let mut replaced: Vec<(&str, &str)> = files
+        .iter()
+        .copied()
+        .filter(|(existing, _)| *existing != path)
+        .collect();
+    replaced.push((path, content));
+    replaced
+}
+
+struct PytestRun {
+    envelope: Value,
+    exit_code: i32,
+}
+
+impl PytestRun {
+    fn data(&self) -> &Value {
+        assert_eq!(self.envelope["ok"], true, "{}", self.envelope);
+        &self.envelope["data"]
+    }
+
+    fn project(&self, rootdir: &str) -> &Value {
+        self.data()["projects"]
+            .as_array()
+            .expect("the data has projects")
+            .iter()
+            .find(|project| project["rootdir"] == rootdir)
+            .unwrap_or_else(|| panic!("no project {rootdir:?} in {}", self.envelope["data"]))
+    }
+
+    fn test_files(&self, rootdir: &str) -> Vec<&str> {
+        self.project(rootdir)["testFiles"]
+            .as_array()
+            .expect("the project has test files")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect()
+    }
+
+    fn error_messages(&self) -> Vec<&str> {
+        self.envelope["errors"]
+            .as_array()
+            .expect("the envelope has errors")
+            .iter()
+            .filter_map(|error| error["message"].as_str())
+            .collect()
+    }
+
+    fn facts_cache(&self, counter: &str) -> u64 {
+        self.envelope["timing"]["factsCache"][counter]
+            .as_u64()
+            .unwrap_or(0)
+    }
+}
+
+fn affected_pytest(repository: &Path, arguments: &[&str]) -> PytestRun {
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(["affected", "pytest"])
+        .args(arguments)
+        .current_dir(repository)
+        .output()
+        .expect("soll runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    PytestRun {
+        envelope: serde_json::from_str(&stdout)
+            .unwrap_or_else(|error| panic!("soll printed no JSON envelope: {error}: {stdout}")),
+        exit_code: output.status.code().expect("an exit code"),
+    }
+}
+
+fn affected_by(repository: &Path, changed: &str) -> PytestRun {
+    affected_pytest(repository, &["--changed", changed])
+}
+
+#[test]
+fn conftest_change_selects_each_test_below_it() {
+    let repository = repository_with(&SINGLE_PROJECT);
+
+    let run = affected_by(repository.path(), "tests/conftest.py");
+
+    assert_eq!(run.test_files(""), SINGLE_PROJECT_TESTS);
+    assert_eq!(run.project("")["runAll"], false);
+}
+
+#[test]
+fn pytest_ini_change_selects_the_tests_of_its_project() {
+    let repository = repository_with(&TWO_PROJECTS);
+
+    let run = affected_by(repository.path(), API_CONFIG);
+
+    assert_eq!(
+        *run.data(),
+        json!({
+            "runAll": false,
+            "projects": [
+                {
+                    "rootdir": "services/api",
+                    "config": API_CONFIG,
+                    "runAll": false,
+                    "testFiles": ["tests/test_orders.py", "tests/unit/test_tax.py"],
+                    "reasons": [],
+                },
+                {
+                    "rootdir": "services/web",
+                    "config": WEB_CONFIG,
+                    "runAll": false,
+                    "testFiles": [],
+                    "reasons": [],
+                },
+            ],
+        })
+    );
+    assert!(
+        run.error_messages().is_empty(),
+        "{:?}",
+        run.error_messages()
+    );
+}
+
+#[test]
+fn pyproject_pytest_table_change_selects_the_tests_of_its_project() {
+    let repository = repository_with(&TWO_PROJECTS);
+
+    let run = affected_by(repository.path(), WEB_CONFIG);
+
+    assert_eq!(run.test_files("services/web"), ["tests/test_pages.py"]);
+    assert!(run.test_files("services/api").is_empty());
+}
+
+#[test]
+fn pytest_plugins_module_change_selects_each_test_of_the_session() {
+    let repository = repository_with(&SINGLE_PROJECT);
+
+    let run = affected_by(repository.path(), "fixtures/database.py");
+
+    assert_eq!(run.test_files(""), SINGLE_PROJECT_TESTS);
+}
+
+#[test]
+fn helper_change_selects_the_test_that_imports_it_without_an_init_file() {
+    let repository = repository_with(&SINGLE_PROJECT);
+
+    let run = affected_by(repository.path(), "tests/helpers.py");
+
+    assert_eq!(run.test_files(""), ["tests/test_helpers.py"]);
+}
+
+#[test]
+fn package_init_change_selects_each_test_of_the_package() {
+    let repository = repository_with(&[
+        ("pytest.ini", EMPTY_PYTEST_INI),
+        ("tests/__init__.py", EMPTY),
+        ("tests/test_a.py", PASSING_TEST),
+        ("tests/unit/__init__.py", EMPTY),
+        ("tests/unit/test_b.py", PASSING_TEST),
+        ("other/test_c.py", PASSING_TEST),
+    ]);
+
+    let run = affected_by(repository.path(), "tests/__init__.py");
+
+    assert_eq!(
+        run.test_files(""),
+        ["tests/test_a.py", "tests/unit/test_b.py"]
+    );
+}
+
+#[test]
+fn doctest_glob_file_change_selects_that_file() {
+    let repository = repository_with(&[
+        ("pytest.ini", "[pytest]\naddopts = --doctest-glob=*.txt\n"),
+        ("docs/usage.txt", ">>> 1 + 1\n2\n"),
+        ("tests/test_a.py", PASSING_TEST),
+    ]);
+
+    let run = affected_by(repository.path(), "docs/usage.txt");
+
+    assert_eq!(run.test_files(""), ["docs/usage.txt"]);
+    assert!(
+        run.error_messages().is_empty(),
+        "{:?}",
+        run.error_messages()
+    );
+}
+
+#[test]
+fn test_files_are_relative_to_the_rootdir_of_their_project() {
+    let repository = repository_with(&TWO_PROJECTS);
+
+    let run = affected_by(repository.path(), API_MODULE);
+
+    assert_eq!(run.test_files("services/api"), ["tests/test_orders.py"]);
+    assert!(run.test_files("services/web").is_empty());
+}
+
+#[test]
+fn repository_without_a_config_has_one_project_at_the_root() {
+    let repository = repository_with(&[
+        ("pkg/__init__.py", EMPTY),
+        ("tests/test_a.py", PASSING_TEST),
+    ]);
+
+    let run = affected_by(repository.path(), "tests/test_a.py");
+
+    assert_eq!(
+        *run.data(),
+        json!({
+            "runAll": false,
+            "projects": [{
+                "rootdir": "",
+                "config": null,
+                "runAll": false,
+                "testFiles": ["tests/test_a.py"],
+                "reasons": [],
+            }],
+        })
+    );
+}
+
+#[test]
+fn empty_selection_is_not_run_all() {
+    let repository = repository_with(&SINGLE_PROJECT);
+
+    let run = affected_by(repository.path(), "README.md");
+
+    assert_eq!(
+        *run.data(),
+        json!({
+            "runAll": false,
+            "projects": [{
+                "rootdir": "",
+                "config": "pytest.ini",
+                "runAll": false,
+                "testFiles": [],
+                "reasons": [],
+            }],
+        })
+    );
+    assert_eq!(run.exit_code, 0);
+}
+
+#[test]
+fn unparsed_config_runs_all_tests_of_its_project() {
+    let repository = repository_with(&with_file(&TWO_PROJECTS, API_CONFIG, "addopts = -q\n"));
+
+    let run = affected_by(repository.path(), "README.md");
+
+    assert_eq!(run.data()["runAll"], true);
+    assert_eq!(
+        *run.project("services/api"),
+        json!({
+            "rootdir": "services/api",
+            "config": API_CONFIG,
+            "runAll": true,
+            "testFiles": [],
+            "reasons": [{"kind": "unparsedConfig", "path": API_CONFIG}],
+        })
+    );
+    assert_eq!(run.project("services/web")["runAll"], false);
+}
+
+#[test]
+fn deleted_python_file_runs_all_tests_of_its_project() {
+    let repository = repository_with(&TWO_PROJECTS);
+    git(repository.path(), &["rm", "-q", API_MODULE]);
+    commit_all(repository.path(), "delete a module");
+
+    let run = affected_by(repository.path(), API_MODULE);
+
+    assert_eq!(run.data()["runAll"], true);
+    assert_eq!(run.project("services/api")["runAll"], true);
+    assert_eq!(
+        run.project("services/api")["reasons"],
+        json!([{"kind": "deletedFile", "path": API_MODULE}])
+    );
+    assert_eq!(run.project("services/web")["runAll"], false);
+}
+
+#[test]
+fn strict_exits_1_with_an_error_in_the_list() {
+    let repository = repository_with(&with_file(
+        &SINGLE_PROJECT,
+        "pytest.ini",
+        "[pytest]\naddopts = --frobnicate\n",
+    ));
+
+    let lenient = affected_by(repository.path(), "tests/helpers.py");
+    let strict = affected_pytest(
+        repository.path(),
+        &["--changed", "tests/helpers.py", "--strict"],
+    );
+
+    assert_eq!(lenient.exit_code, 0);
+    assert_eq!(strict.exit_code, 1);
+    assert_eq!(strict.test_files(""), ["tests/test_helpers.py"]);
+    assert!(
+        strict
+            .error_messages()
+            .iter()
+            .any(|message| message.contains("--frobnicate")),
+        "{:?}",
+        strict.error_messages()
+    );
+}
+
+#[test]
+fn strict_exits_0_with_an_empty_error_list() {
+    let repository = repository_with(&SINGLE_PROJECT);
+
+    let run = affected_pytest(
+        repository.path(),
+        &["--changed", "tests/helpers.py", "--strict"],
+    );
+
+    assert!(
+        run.error_messages().is_empty(),
+        "{:?}",
+        run.error_messages()
+    );
+    assert_eq!(run.exit_code, 0);
+    assert_eq!(run.test_files(""), ["tests/test_helpers.py"]);
+}
+
+#[test]
+fn warm_cache_gives_the_same_output() {
+    let repository = repository_with(&SINGLE_PROJECT);
+
+    let cold = affected_by(repository.path(), "tests/conftest.py");
+    let warm = affected_by(repository.path(), "tests/conftest.py");
+
+    assert!(
+        cold.facts_cache("misses") > 0,
+        "{}",
+        cold.envelope["timing"]
+    );
+    assert_eq!(warm.facts_cache("misses"), 0);
+    assert_eq!(cold.test_files(""), SINGLE_PROJECT_TESTS);
+    assert_eq!(cold.data(), warm.data());
+    assert_eq!(cold.envelope["errors"], warm.envelope["errors"]);
+}

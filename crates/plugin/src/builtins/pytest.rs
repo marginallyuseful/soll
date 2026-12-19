@@ -1,0 +1,145 @@
+//! Built-in plugin for pytest.
+//!
+//! pytest loads conftest.py files, plugins and config files that no import statement names.
+//! The plugin adds an edge from each test file to these files and gives the
+//! `soll affected pytest` projection.
+
+mod projection;
+mod reducer;
+
+use std::collections::HashSet;
+use std::path::Path;
+
+use soll_core::annotations::{AnnotationKey, TypeTag};
+use soll_core::Vfs;
+use soll_facts::custom::traits::FactCollector;
+use soll_graph::reducer::builtins::python::SysPathLookup;
+use soll_graph::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
+use soll_pytest_config::PytestProjects;
+
+use crate::traits::{Plugin, ProjectionContext, ReducerPhase};
+
+const REPOSITORY_ROOT_ON_SYS_PATH: &str = ".";
+
+/// Annotation key on each file that a pytest run collects. The value is the rootdir of its project.
+///
+/// The projection reads it, because a graph from the cache has no pytest configuration.
+pub const PYTEST_TEST: AnnotationKey<String> = AnnotationKey::new("python.test", TypeTag::String);
+
+/// Annotation key on the config file that governs a pytest project.
+///
+/// The value is false when soll cannot read the file. The tests of that project are then not known.
+pub const PYTEST_CONFIG_PARSED: AnnotationKey<bool> =
+    AnnotationKey::new("python.pytest_config_parsed", TypeTag::Bool);
+
+/// Reads the pytest configuration and returns the lookup from a file to the directories that
+/// pytest puts on `sys.path` for it. The Python reducer uses these directories as import roots.
+pub fn sys_path_lookup(root: &Path, tracked: &[&str], vfs: &dyn Vfs) -> SysPathLookup {
+    let tracked: Vec<String> = tracked.iter().map(|path| path.to_string()).collect();
+    let projects = PytestProjects::discover(vfs, root, &tracked);
+    Box::new(move |path| sys_path_of(&projects, path))
+}
+
+fn sys_path_of(projects: &PytestProjects, path: &str) -> Vec<String> {
+    projects
+        .sys_path_roots(path)
+        .into_iter()
+        .map(|directory| {
+            if directory == REPOSITORY_ROOT_ON_SYS_PATH {
+                String::new()
+            } else {
+                directory
+            }
+        })
+        .collect()
+}
+
+fn parent(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(parent, _name)| parent)
+}
+
+fn ancestors(directory: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(directory), |&directory| {
+        (!directory.is_empty()).then(|| parent(directory))
+    })
+}
+
+/// Built-in plugin for pytest.
+///
+/// Its reducer runs after the Python reducer. Its affected projection lists the test files
+/// to run for each pytest project, relative to the rootdir of the project.
+#[derive(Debug)]
+pub struct PytestPlugin;
+
+impl Plugin for PytestPlugin {
+    fn name(&self) -> &str {
+        "pytest"
+    }
+
+    fn fact_collectors(&self, _enabled: &HashSet<String>) -> Vec<Box<dyn FactCollector>> {
+        vec![]
+    }
+
+    fn specifier_reducers(
+        &self,
+        _enabled: &HashSet<String>,
+    ) -> Vec<(ReducerPhase, Box<dyn SpecifierReducer>)> {
+        vec![]
+    }
+
+    fn graph_reducers(&self, _enabled: &HashSet<String>) -> Vec<Box<dyn GraphReducer>> {
+        vec![Box::new(reducer::PytestReducer)]
+    }
+
+    fn enrichment_reducers(&self, _enabled: &HashSet<String>) -> Vec<Box<dyn EnrichmentReducer>> {
+        vec![]
+    }
+
+    fn affected_projection(
+        &self,
+        ctx: &ProjectionContext<'_>,
+    ) -> Option<Box<dyn erased_serde::Serialize>> {
+        projection::affected_tests(ctx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::registry::PluginRegistry;
+
+    #[test]
+    fn name_returns_pytest() {
+        assert_eq!(PytestPlugin.name(), "pytest");
+    }
+
+    #[test]
+    fn pytest_plugin_gives_one_graph_reducer_named_pytest() {
+        let enabled = HashSet::new();
+
+        let reducers = PytestPlugin.graph_reducers(&enabled);
+
+        assert_eq!(reducers.len(), 1);
+        assert_eq!(reducers[0].name(), "Pytest");
+        assert!(PytestPlugin.features().is_empty());
+        assert!(PytestPlugin.fact_collectors(&enabled).is_empty());
+        assert!(PytestPlugin.specifier_reducers(&enabled).is_empty());
+        assert!(PytestPlugin.enrichment_reducers(&enabled).is_empty());
+    }
+
+    #[test]
+    fn default_registry_runs_the_pytest_reducer_after_the_python_reducer() {
+        let registry = PluginRegistry::new().with_defaults();
+
+        let names: Vec<String> = registry
+            .graph_reducers()
+            .iter()
+            .map(|reducer| reducer.name().to_string())
+            .collect();
+        let python = names.iter().position(|name| name == "Python");
+        let pytest = names.iter().position(|name| name == "Pytest");
+
+        assert!(python.is_some());
+        assert!(python < pytest, "{names:?}");
+    }
+}

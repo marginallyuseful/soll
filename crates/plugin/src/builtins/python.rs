@@ -1,6 +1,7 @@
 //! Built-in plugin for Python projects.
 //!
 //! Registers the Python graph reducer, which adds the file-level edges of Python files.
+//! The reducer gets the `sys.path` directories of pytest as import roots.
 
 use std::collections::HashSet;
 
@@ -33,7 +34,9 @@ impl Plugin for PythonPlugin {
     }
 
     fn graph_reducers(&self, _enabled: &HashSet<String>) -> Vec<Box<dyn GraphReducer>> {
-        vec![Box::new(PythonReducer::new())]
+        vec![Box::new(PythonReducer::with_sys_path(
+            super::pytest::sys_path_lookup,
+        ))]
     }
 
     fn enrichment_reducers(&self, _enabled: &HashSet<String>) -> Vec<Box<dyn EnrichmentReducer>> {

@@ -173,7 +173,7 @@ struct ConfigArgs {
 /// Arguments for the `affected` sub-command.
 #[derive(Args, Debug)]
 struct AffectedArgs {
-    /// Plugin projection name (e.g., "gha").
+    /// Plugin projection name (e.g., "gha" or "pytest").
     ///
     /// When provided, runs the plugin's affected projection instead of
     /// the standard file-level affected output.
@@ -536,13 +536,17 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
     // FileIds are interned with root-relative paths, so we must convert
     // each changed file to a root-relative path before looking it up.
     let mut changed_ids: Vec<soll_core::FileId> = Vec::new();
+    let mut changed_root_relative: Vec<String> = Vec::new();
     for path in &changed_file_paths {
         let abs = if path.is_absolute() {
             path.clone()
         } else {
             cwd.join(path)
         };
-        match soll_core::path::RootRelativePath::from_absolute(&abs, &graph_input.root) {
+        let root_relative =
+            soll_core::path::RootRelativePath::from_absolute(&abs, &graph_input.root);
+        changed_root_relative.extend(root_relative.iter().map(|rel| rel.as_str().to_string()));
+        match root_relative {
             Some(rel) => match interner.lookup(rel.as_str()) {
                 Some(id) => changed_ids.push(soll_core::FileId::new(id)),
                 None => {
@@ -601,6 +605,7 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
             interner,
             inspected_file: None,
             root: &graph_input.root,
+            changed_paths: &changed_root_relative,
         };
         match plugin.affected_projection(&projection_ctx) {
             Some(data) => {
@@ -623,7 +628,11 @@ fn run_affected(args: AffectedArgs) -> Result<i32, String> {
         if let Some(handle) = flush_handle {
             let _ = handle.join();
         }
-        return Ok(0);
+        return Ok(if args.strict && !errors.is_empty() {
+            1
+        } else {
+            0
+        });
     }
 
     // Build the files list — always annotated, with optional explain reason.
@@ -850,6 +859,7 @@ fn run_check(args: CheckArgs) -> Result<(), i32> {
         interner,
         inspected_file: None,
         root: &graph_input.root,
+        changed_paths: &[],
     };
 
     let projection = plugin.affected_projection(&projection_ctx).ok_or_else(|| {
@@ -1108,6 +1118,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
             interner: &graph_input.result.interner,
             inspected_file: None,
             root: &graph_input.root,
+            changed_paths: &[],
         };
         let build_errors: Vec<serde_json::Value> = graph_input
             .result

@@ -15,6 +15,7 @@ pub mod jest;
 pub mod kotlin;
 pub mod php;
 pub mod playwright_config;
+pub mod pytest;
 pub mod python;
 pub mod rust;
 pub mod tsconfig_dep;
@@ -28,6 +29,7 @@ use crate::traits::Plugin;
 /// Language-specific plugins (kotlin, php, rust, gha, python) are registered first
 /// because their specifier reducers must run before framework-specific ones.
 /// This matches the previous `compose_pipeline()` ordering.
+/// The pytest plugin follows the python plugin, so its edges come after the import edges.
 pub fn default_plugins() -> Vec<Box<dyn Plugin>> {
     vec![
         Box::new(kotlin::KotlinPlugin),
@@ -35,6 +37,7 @@ pub fn default_plugins() -> Vec<Box<dyn Plugin>> {
         Box::new(rust::RustPlugin),
         Box::new(gha::GhaPlugin),
         Box::new(python::PythonPlugin),
+        Box::new(pytest::PytestPlugin),
         Box::new(jest::JestPlugin),
         Box::new(vitest::VitestPlugin),
         Box::new(bun::BunPlugin),

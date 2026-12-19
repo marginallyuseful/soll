@@ -55,6 +55,8 @@ pub struct ProjectionContext<'a> {
     pub inspected_file: Option<FileId>,
     /// Workspace root path.
     pub root: &'a Path,
+    /// Root-relative paths of the changed files. A deleted file is in this list and has no node.
+    pub changed_paths: &'a [String],
 }
 
 /// A compile-time plugin that groups related fact collectors, reducers,

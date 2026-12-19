@@ -336,6 +336,7 @@ mod tests {
             interner: &interner,
             inspected_file: None,
             root: Path::new("/tmp"),
+            changed_paths: &[],
         };
 
         let plugin = GeneratedPlugin::new();
@@ -362,6 +363,7 @@ mod tests {
             interner: &interner,
             inspected_file: None,
             root: Path::new("/tmp"),
+            changed_paths: &[],
         };
 
         let plugin = GeneratedPlugin::new();
@@ -401,6 +403,7 @@ mod tests {
             interner: &interner,
             inspected_file: None,
             root: Path::new("/tmp"),
+            changed_paths: &[],
         };
 
         let plugin = GeneratedPlugin::new();
