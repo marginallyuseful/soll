@@ -85,6 +85,10 @@ impl GraphReducer for BundlerReducer {
         "Bundler"
     }
 
+    fn input_snapshots(&self) -> &'static [&'static str] {
+        &[BUNDLER_SNAPSHOT]
+    }
+
     /// Read the bundler plugin snapshot and apply it to the graph.
     ///
     /// Steps:

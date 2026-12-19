@@ -5,12 +5,17 @@ use std::sync::Arc;
 
 use soll_core::annotations::TypeTag;
 use soll_core::config::SollConfig;
-use soll_core::OsFs;
+use soll_core::{FileId, OsFs};
 use soll_graph::cached_builder::{CachedBuildResult, CachedGraphBuilder};
+use soll_graph::compose::PluginReducers;
 use soll_graph::reducer::cache::ReducerCache;
+use soll_graph::reducer::traits::GraphReducer;
+use soll_graph::reducer::types::ReducerContext;
+use soll_graph::types::{EdgeKind, FileEdge};
 use soll_store::git_cache::GitCache;
 use soll_store::plugin_store::{
-    write_snapshot, PluginEdge, PluginNode, PluginSnapshot, PLUGIN_STORE_SCHEMA_VERSION,
+    read_snapshot, write_snapshot, PluginEdge, PluginNode, PluginSnapshot,
+    PLUGIN_STORE_SCHEMA_VERSION,
 };
 use soll_store::types::CachedAnnotation;
 use tempfile::TempDir;
@@ -169,4 +174,92 @@ fn a_new_browser_test_snapshot_at_the_same_head_replaces_the_cached_test_edges()
     assert_eq!(warm, fresh_edges(root));
     assert!(warm.contains(&edge("e2e/two.spec.ts", CHUNK)), "{warm:?}");
     assert!(!warm.contains(&edge("e2e/one.spec.ts", CHUNK)), "{warm:?}");
+}
+
+const CUSTOM_SNAPSHOT: &str = "custom";
+
+#[derive(Debug)]
+struct CustomSnapshotReducer;
+
+impl GraphReducer for CustomSnapshotReducer {
+    fn name(&self) -> &str {
+        "CustomSnapshot"
+    }
+
+    fn input_snapshots(&self) -> &'static [&'static str] {
+        &[CUSTOM_SNAPSHOT]
+    }
+
+    fn reduce(&self, ctx: &mut ReducerContext<'_>) {
+        let Ok(Some(snapshot)) = read_snapshot(ctx.root, CUSTOM_SNAPSHOT) else {
+            return;
+        };
+        for plugin_edge in &snapshot.edges {
+            let (Some(from), Some(to)) = (
+                ctx.interner.lookup(&plugin_edge.from),
+                ctx.interner.lookup(&plugin_edge.to),
+            ) else {
+                continue;
+            };
+            ctx.graph.add_edge(FileEdge {
+                from: FileId::new(from),
+                to: FileId::new(to),
+                kind: EdgeKind::Resolved,
+                is_type_only: false,
+                symbol_flow: None,
+                raw_specifier: None,
+            });
+        }
+    }
+}
+
+fn custom_reducers() -> PluginReducers {
+    let mut reducers = PluginReducers::empty();
+    reducers
+        .graph_reducers
+        .push(Box::new(CustomSnapshotReducer));
+    reducers
+}
+
+fn custom_warm_edges(root: &Path) -> BTreeSet<String> {
+    let cache = Arc::new(GitCache::open(root).expect("git cache"));
+    let mut reducers = ReducerCache::new();
+    let built = CachedGraphBuilder::new(root, config())
+        .with_git_cache(cache)
+        .with_source_hash(SOURCE_HASH.to_owned())
+        .with_plugin_reducers(custom_reducers())
+        .build(&OsFs, &mut reducers)
+        .expect("warm build");
+    edges_of(&built)
+}
+
+fn custom_fresh_edges(root: &Path) -> BTreeSet<String> {
+    let mut reducers = ReducerCache::new();
+    let built = CachedGraphBuilder::new(root, config())
+        .with_source_hash(SOURCE_HASH.to_owned())
+        .with_plugin_reducers(custom_reducers())
+        .build(&OsFs, &mut reducers)
+        .expect("fresh build");
+    edges_of(&built)
+}
+
+fn write_custom(root: &Path, edges: &[(&str, &str)]) {
+    write_snapshot(root, CUSTOM_SNAPSHOT, &snapshot(Vec::new(), edges)).expect("write custom");
+}
+
+#[test]
+fn a_snapshot_that_a_plugin_graph_reducer_declares_invalidates_the_cached_graph() {
+    let dir = init_repo();
+    let root = dir.path();
+    write_custom(root, &[("src/a.ts", "src/b.ts")]);
+    custom_warm_edges(root);
+    custom_warm_edges(root);
+    assert!(custom_warm_edges(root).contains(&edge("src/a.ts", "src/b.ts")));
+
+    write_custom(root, &[("src/b.ts", "src/a.ts")]);
+
+    let warm = custom_warm_edges(root);
+    assert_eq!(warm, custom_fresh_edges(root));
+    assert!(warm.contains(&edge("src/b.ts", "src/a.ts")), "{warm:?}");
+    assert!(!warm.contains(&edge("src/a.ts", "src/b.ts")), "{warm:?}");
 }

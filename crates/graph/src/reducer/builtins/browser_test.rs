@@ -73,6 +73,10 @@ impl GraphReducer for BrowserTestReducer {
         "BrowserTest"
     }
 
+    fn input_snapshots(&self) -> &'static [&'static str] {
+        &[BROWSER_TEST_SNAPSHOT]
+    }
+
     /// Read the browser-test plugin snapshot and apply it to the graph.
     ///
     /// Steps:

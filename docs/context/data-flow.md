@@ -48,7 +48,8 @@ A path that fails any of these is read and hashed. A manifest or snapshot is wri
 
 A cache answer must equal the answer of a fresh build. Each cache key covers every input that its builder reads:
 
-- the graph cache key covers HEAD, the file set, the config hash, the soll source hash and the bytes of each plugin snapshot that an enabled reducer reads (`BUNDLER_SNAPSHOT`, `BROWSER_TEST_SNAPSHOT` in `soll_store::plugin_store`);
+- the graph cache key covers HEAD, the file set, the config hash, the soll source hash and the bytes of each plugin snapshot that a graph reducer of the composed pipeline lists in `GraphReducer::input_snapshots`;
+- a graph reducer that reads a plugin snapshot lists its name in `input_snapshots`, and `Pipeline::input_snapshots` collects the names for the key;
 - a reducer that reads a new file adds that file to the key of every cache that stores its output;
 - a graph cache hit returns the same `content_hashes` as the build that wrote it;
 - a persisted encoding writes every field in every case, because postcard decodes by position.

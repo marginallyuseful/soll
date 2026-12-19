@@ -35,7 +35,7 @@ use soll_facts::collection::effective_fingerprint;
 use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_git_index::{working_tree_matches_index, CacheValidator};
 
-use crate::compose::PluginReducers;
+use crate::compose::{compose_pipeline, PluginReducers};
 use crate::facts_pipeline::{
     BuildTiming, FactsPipelineBuilder, GraphBuildResult, ParseTimingProfile, PipelineInput,
     StampedResolutions,
@@ -43,13 +43,14 @@ use crate::facts_pipeline::{
 use crate::file_set_hash::order_independent_hash;
 use crate::graph_cache::{graph_from_cached, graph_to_cached};
 use crate::reducer::cache::ReducerCache;
+use crate::reducer::pipeline::Pipeline;
 use crate::reducer::types::{CacheScope, SpecifierResolution};
 
 use soll_resolver::composite_discovery::discover_topology_with_files;
 use soll_resolver::extension_probing::build_extension_index;
 use soll_store::gc;
 use soll_store::git_cache::{GitCache, ManifestWriteData};
-use soll_store::plugin_store::{read_snapshot_bytes, BROWSER_TEST_SNAPSHOT, BUNDLER_SNAPSHOT};
+use soll_store::plugin_store::read_snapshot_bytes;
 use soll_store::traits::BlobCache;
 use soll_store::types::{
     CachedCacheScope, CachedResolution, ResolutionCacheEntry, ResolvedManifest,
@@ -420,7 +421,7 @@ impl CachedGraphBuilder {
     /// Returns `Err(String)` when discovery fails (e.g., not inside a git repo
     /// and no `files_override` was provided).
     pub fn build(
-        self,
+        mut self,
         vfs: &dyn Vfs,
         reducer_cache: &mut ReducerCache,
     ) -> Result<CachedBuildResult, String> {
@@ -501,9 +502,16 @@ impl CachedGraphBuilder {
 
         // Graph cache check: on exact manifest hit with no OID changes, try to
         // load the graph from the manifest.
+        let pipeline = compose_pipeline(
+            &self.config,
+            self.plugin_reducers
+                .take()
+                .unwrap_or_else(PluginReducers::empty),
+        );
         let graph_inv_key = graph_invalidation_key(
             &file_set,
             &self.config,
+            &pipeline,
             head_rev.as_deref(),
             self.source_hash.as_deref(),
             &self.root,
@@ -642,7 +650,7 @@ impl CachedGraphBuilder {
             reducer_cache,
             pre_resolved,
             manifest_interner,
-            self.plugin_reducers,
+            pipeline,
         );
         let pipeline_ms = pipeline_start.elapsed().as_millis() as u64;
         let pipeline_total_us = since_us(pipeline_start);
@@ -843,9 +851,11 @@ fn run_pipeline(
     reducer_cache: &mut ReducerCache,
     pre_resolved: Option<StampedResolutions>,
     manifest_interner: Option<soll_core::interner::Interner>,
-    plugin_reducers: Option<PluginReducers>,
+    pipeline: Pipeline,
 ) -> (GraphBuildResult, BuildTiming) {
-    let mut builder = FactsPipelineBuilder::new().with_config(config);
+    let mut builder = FactsPipelineBuilder::new()
+        .with_config(config)
+        .with_pipeline(pipeline);
     if let Some(registry) = registry {
         builder = builder.with_registry(registry);
     }
@@ -855,9 +865,6 @@ fn run_pipeline(
     }
     if let Some(resolutions) = pre_resolved {
         builder = builder.with_pre_resolved(resolutions);
-    }
-    if let Some(reducers) = plugin_reducers {
-        builder = builder.with_plugin_reducers(reducers);
     }
     builder.build(input, reducer_cache)
 }
@@ -1026,6 +1033,7 @@ fn surviving_resolution_entries(
 fn graph_invalidation_key(
     file_set: &FxHashSet<String>,
     config: &SollConfig,
+    pipeline: &Pipeline,
     head_rev: Option<&str>,
     source_hash: Option<&str>,
     root: &Path,
@@ -1045,7 +1053,7 @@ fn graph_invalidation_key(
             input.extend_from_slice(hash.as_bytes());
         }
     }
-    for name in reducer_snapshot_names(config) {
+    for name in pipeline.input_snapshots() {
         input.extend_from_slice(name.as_bytes());
         match read_snapshot_bytes(root, name) {
             Ok(Some(bytes)) => {
@@ -1057,18 +1065,6 @@ fn graph_invalidation_key(
         }
     }
     xxh3_64(&input).to_le_bytes()
-}
-
-/// Names of the plugin snapshots that an enabled graph reducer reads.
-fn reducer_snapshot_names(config: &SollConfig) -> Vec<&'static str> {
-    let mut names = Vec::new();
-    if config.analysis.bundler {
-        names.push(BUNDLER_SNAPSHOT);
-    }
-    if config.analysis.browser_test {
-        names.push(BROWSER_TEST_SNAPSHOT);
-    }
-    names
 }
 
 /// Resolves the current HEAD revision without shelling out.

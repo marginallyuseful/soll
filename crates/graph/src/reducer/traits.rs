@@ -55,6 +55,10 @@ pub trait GraphReducer: std::fmt::Debug {
     /// JSON timing envelope. Use a short PascalCase identifier.
     fn name(&self) -> &str;
 
+    fn input_snapshots(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     /// Apply this reducer's transformation to the graph.
     fn reduce(&self, ctx: &mut ReducerContext<'_>);
 }
