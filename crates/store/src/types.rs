@@ -20,7 +20,10 @@ use serde::{Deserialize, Serialize};
 ///   Old caches without the tag byte are incompatible and discarded.
 /// - v5: `CachedGraphEdge.raw_specifier` is always written, so that postcard can
 ///   decode edges without a specifier. Graph bytes of v4 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 5;
+/// - v6: Edge symbol names are the imported names (not local aliases), and
+///   aliased re-exports and namespace re-exports record their names differently.
+///   Cached graphs with the old names are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 6;
 
 /// A single key-value annotation entry in the cached format.
 ///
