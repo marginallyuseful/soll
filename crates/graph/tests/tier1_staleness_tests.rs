@@ -246,3 +246,18 @@ fn a_clean_checkout_after_an_edit_does_not_serve_the_edited_content() {
 
     assert_eq!(run.edges, cold_edges(root));
 }
+
+#[test]
+fn a_tracked_symlink_does_not_disable_the_graph_cache() {
+    let dir = init_repo();
+    let root = dir.path();
+    std::os::unix::fs::symlink("f0.ts", root.join("src/link-to-f0")).unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "add a symlink"]);
+    warm_clean_head(root);
+    run_with_cache(root);
+
+    let run = run_with_cache(root);
+
+    assert_eq!(run.parsed, 0, "the graph cache answers without a pipeline");
+}
