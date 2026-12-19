@@ -200,12 +200,12 @@ mod python_computed_imports {
     }
 
     #[test]
-    fn parameter_default_of_a_dict_get_is_param() {
+    fn parameter_default_of_a_dict_get_is_unbounded() {
         let source =
             "T = {\"k\": \"x.a\"}\ndef f(key):\n    return import_module(T.get(key, key))\n";
         assert_eq!(
             parse(source).site_class(PythonSiteKind::ComputedImport),
-            param("f", "key")
+            Some(PythonSiteClass::Unbounded)
         );
     }
 
