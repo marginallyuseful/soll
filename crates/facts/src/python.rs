@@ -2,9 +2,11 @@
 
 use soll_core::annotations::{AnnotationKey, Annotations, TypeTag};
 use soll_core::{DiagnosticBag, ErrorCode, FileId, Interner, LineColumn, RootRelativePath, Span};
-use soll_parser::python::{PythonSite, PythonSiteClass, PythonSiteKind, PYTHON_SITES};
+use soll_parser::python::{
+    PythonPathRef, PythonSite, PythonSiteClass, PythonSiteKind, PYTHON_PATH_REFS, PYTHON_SITES,
+};
 use soll_parser::traits::LanguageParser;
-use soll_parser::types::ImportRecord;
+use soll_parser::types::{ImportRecord, ParsedFile};
 use soll_parser::PythonParser;
 
 use crate::custom::non_literal::{NonLiteralSpecifier, NON_LITERAL_IMPORTS};
@@ -16,17 +18,19 @@ pub const PYTHON_OVERSIZED: AnnotationKey<bool> =
     AnnotationKey::new("python.oversized", TypeTag::Bool);
 
 /// Copies the parser annotations, because the facts cache stores only the fact annotations.
+/// The path refs and sites of the doctest examples join those of the code, so they get the same rules.
 /// Each site with an unknown reach also becomes a [`NON_LITERAL_IMPORTS`] entry, so each run reports it.
 pub(crate) fn fact_annotations(parsed: &Annotations, source: &str, path: &str) -> Annotations {
     let file_name = path.rsplit('/').next().unwrap_or(path);
-    let unknown_reach: Vec<NonLiteralSpecifier> = parsed
+    let mut annotations = parsed.clone();
+    add_doctest_path_refs_and_sites(&mut annotations, source, path);
+    let unknown_reach: Vec<NonLiteralSpecifier> = annotations
         .get(&PYTHON_SITES)
         .unwrap_or_default()
         .iter()
         .filter(|site| has_unknown_reach(site, file_name))
         .map(|site| non_literal_specifier(site, source))
         .collect();
-    let mut annotations = parsed.clone();
     if !unknown_reach.is_empty() {
         annotations.set(&NON_LITERAL_IMPORTS, &unknown_reach);
     }
@@ -77,6 +81,41 @@ pub(crate) fn is_doctest_text(path: &str) -> bool {
         .any(|suffix| path.ends_with(suffix))
 }
 
+fn add_doctest_path_refs_and_sites(annotations: &mut Annotations, source: &str, path: &str) {
+    let mut path_refs = annotations.get(&PYTHON_PATH_REFS).unwrap_or_default();
+    let mut sites = annotations.get(&PYTHON_SITES).unwrap_or_default();
+    let (path_count, site_count) = (path_refs.len(), sites.len());
+    let mut interner = Interner::new();
+    let file_id = FileId::new(interner.intern(path));
+    let path = RootRelativePath::new(path);
+    for example in doctest_examples(source) {
+        let Some(parsed) = parse_example(&example, &path, file_id, &mut interner) else {
+            continue;
+        };
+        let example_refs = parsed
+            .annotations
+            .get(&PYTHON_PATH_REFS)
+            .unwrap_or_default();
+        path_refs.extend(example_refs.into_iter().map(|reference| PythonPathRef {
+            start: example.source_offset(reference.start),
+            end: example.source_offset(reference.end),
+            ..reference
+        }));
+        let example_sites = parsed.annotations.get(&PYTHON_SITES).unwrap_or_default();
+        sites.extend(
+            example_sites
+                .into_iter()
+                .map(|site| example.source_site(site)),
+        );
+    }
+    if path_refs.len() > path_count {
+        annotations.set(&PYTHON_PATH_REFS, &path_refs);
+    }
+    if sites.len() > site_count {
+        annotations.set(&PYTHON_SITES, &sites);
+    }
+}
+
 /// Parses each doctest example of `source` and returns its imports.
 /// pytest runs the examples of `--doctest-modules` and of doctest text files, so their imports load modules.
 /// An example with a syntax error gives no import and no report. Each span is the span of the example in `source`.
@@ -95,34 +134,93 @@ pub(crate) fn doctest_imports(
 struct DoctestExample {
     code: String,
     span: Span,
+    lines: Vec<CodeLine>,
+}
+
+struct CodeLine {
+    code_start: u32,
+    source_start: u32,
+    line: u32,
+    prefix_columns: u32,
+}
+
+impl DoctestExample {
+    fn new(span: Span) -> Self {
+        Self {
+            code: String::new(),
+            span,
+            lines: Vec::new(),
+        }
+    }
+
+    fn push_line(&mut self, code: &str, source_start: u32, line: u32, prefix_columns: u32) {
+        self.lines.push(CodeLine {
+            code_start: self.code.len() as u32,
+            source_start,
+            line,
+            prefix_columns,
+        });
+        self.code.push_str(code);
+        self.code.push('\n');
+    }
+
+    fn code_line(&self, code_offset: u32) -> &CodeLine {
+        let index = self
+            .lines
+            .partition_point(|line| line.code_start <= code_offset);
+        &self.lines[index.saturating_sub(1)]
+    }
+
+    fn source_offset(&self, code_offset: u32) -> u32 {
+        let line = self.code_line(code_offset);
+        line.source_start + (code_offset - line.code_start)
+    }
+
+    fn source_site(&self, site: PythonSite) -> PythonSite {
+        let line = self.code_line(site.start);
+        PythonSite {
+            start: self.source_offset(site.start),
+            end: self.source_offset(site.end),
+            line: line.line,
+            column: site.column + line.prefix_columns,
+            ..site
+        }
+    }
 }
 
 fn doctest_examples(source: &str) -> Vec<DoctestExample> {
     let mut examples: Vec<DoctestExample> = Vec::new();
     let mut open = false;
     let mut offset = 0;
-    for line in source.split_inclusive('\n') {
+    for (index, line) in source.split_inclusive('\n').enumerate() {
         let start = offset;
         offset += line.len();
         let text = line.trim_end_matches(['\n', '\r']);
         let stripped = text.trim_start();
         let end = (start + text.len()) as u32;
+        let line_number = index as u32 + 1;
+        let code_position = |code: &str| {
+            let code_start = start + text.len() - code.len();
+            let prefix_columns = text[..text.len() - code.len()].chars().count() as u32;
+            (code_start as u32, prefix_columns)
+        };
         if let Some(code) = prompt_code(stripped, DOCTEST_PROMPT) {
-            examples.push(DoctestExample {
-                code: format!("{code}\n"),
-                span: Span {
-                    start: (start + text.len() - stripped.len()) as u32,
-                    end,
-                },
-            });
+            let (code_start, prefix_columns) = code_position(code);
+            let span = Span {
+                start: (start + text.len() - stripped.len()) as u32,
+                end,
+            };
+            let mut example = DoctestExample::new(span);
+            example.push_line(code, code_start, line_number, prefix_columns);
+            examples.push(example);
             open = true;
         } else if let (true, Some(code), Some(example)) = (
             open,
             prompt_code(stripped, DOCTEST_CONTINUATION),
             examples.last_mut(),
         ) {
-            example.code.push_str(code);
-            example.code.push('\n');
+            let (code_start, prefix_columns) = code_position(code);
+            example.push_line(code, code_start, line_number, prefix_columns);
             example.span.end = end;
         } else {
             open = false;
@@ -146,15 +244,9 @@ fn example_imports(
     file_id: FileId,
     interner: &mut Interner,
 ) -> Vec<ImportRecord> {
-    let mut diagnostics = DiagnosticBag::new();
-    let parsed = PythonParser.parse(&example.code, path, file_id, interner, &mut diagnostics);
-    let has_syntax_error = diagnostics
-        .diagnostics()
-        .iter()
-        .any(|diagnostic| diagnostic.code == ErrorCode::ParseError);
-    if has_syntax_error {
+    let Some(parsed) = parse_example(example, path, file_id, interner) else {
         return Vec::new();
-    }
+    };
     parsed
         .imports
         .into_iter()
@@ -163,4 +255,19 @@ fn example_imports(
             ..import
         })
         .collect()
+}
+
+fn parse_example(
+    example: &DoctestExample,
+    path: &RootRelativePath,
+    file_id: FileId,
+    interner: &mut Interner,
+) -> Option<ParsedFile> {
+    let mut diagnostics = DiagnosticBag::new();
+    let parsed = PythonParser.parse(&example.code, path, file_id, interner, &mut diagnostics);
+    let has_syntax_error = diagnostics
+        .diagnostics()
+        .iter()
+        .any(|diagnostic| diagnostic.code == ErrorCode::ParseError);
+    (!has_syntax_error).then_some(parsed)
 }

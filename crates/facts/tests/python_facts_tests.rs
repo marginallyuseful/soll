@@ -12,7 +12,9 @@ use soll_facts::custom::non_literal::NON_LITERAL_IMPORTS;
 use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_facts::extract::extract_file_fact;
 use soll_facts::types::{ContentHash, FileFact};
-use soll_parser::python::{PYTHON_SITES, PYTHON_STRING_TARGETS};
+use soll_parser::python::{
+    PythonPathAnchor, PYTHON_PATH_REFS, PYTHON_SITES, PYTHON_STRING_TARGETS,
+};
 use soll_store::traits::BlobCache;
 use soll_store::types::{CachedFileFact, ResolvedManifest};
 
@@ -383,4 +385,40 @@ fn text_file_without_a_doctest_import_gets_no_fact() {
     assert!(try_extract("docs/notes.txt", "Notes.\n").is_none());
     assert!(try_extract("docs/sum.rst", ">>> 1 + 1\n2\n").is_none());
     assert!(try_extract("data/values.csv", TEXT_EXAMPLES).is_none());
+}
+
+const DOCTEST_READ: &str = "def version():\n    \"\"\"Returns the version.\n\n    >>> open(\"data/v.txt\").read().strip()\n    '1.0'\n    \"\"\"\n";
+const DOCTEST_COMPUTED_IMPORT: &str = "def load():\n    \"\"\"Loads a module.\n\n    >>> import importlib, os\n    >>> importlib.import_module(os.environ[\"M\"])\n    \"\"\"\n";
+const DOCTEST_COMPUTED_IMPORT_REPORT: &str = "pkg/dyn.py:5:9 cannot resolve \
+     'importlib.import_module(os.environ[\"M\"])' from 'pkg/dyn.py': \
+     the specifier is not a string literal";
+
+#[test]
+fn doctest_example_path_ref_joins_the_path_refs_of_the_python_file() {
+    let extraction = extract("pkg/version.py", DOCTEST_READ);
+
+    let references = extraction
+        .fact
+        .annotations
+        .get(&PYTHON_PATH_REFS)
+        .unwrap_or_default();
+    let found: Vec<(&PythonPathAnchor, &str)> = references
+        .iter()
+        .map(|reference| (&reference.anchor, reference.path.as_str()))
+        .collect();
+    assert_eq!(found, [(&PythonPathAnchor::Cwd, "data/v.txt")]);
+}
+
+#[test]
+fn doctest_example_class4_site_is_non_literal_import_with_a_report() {
+    let extraction = extract("pkg/dyn.py", DOCTEST_COMPUTED_IMPORT);
+
+    assert_eq!(
+        extraction.non_literal_calls(),
+        ["importlib.import_module(os.environ[\"M\"])"]
+    );
+    assert_eq!(
+        reports(&extraction.diagnostics, ErrorCode::UnresolvedImport),
+        [DOCTEST_COMPUTED_IMPORT_REPORT]
+    );
 }

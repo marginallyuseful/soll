@@ -138,3 +138,83 @@ fn doctest_glob_rst_import_selects_it() {
 
     assert_eq!(selected, ["docs/usage.rst"]);
 }
+
+const VERSION_WITH_READ_EXAMPLE: &str = "def version():\n    \"\"\"Returns the version.\n\n    >>> open(\"data/v.txt\").read().strip()\n    '1.0'\n    \"\"\"\n";
+const DYNAMIC_IMPORT_EXAMPLE: &str = "def load():\n    \"\"\"Loads a module.\n\n    >>> import importlib, os\n    >>> importlib.import_module(os.environ[\"M\"])\n    \"\"\"\n";
+
+fn root_project_after(files: &[(&str, &str)], changed: &str) -> Value {
+    let repository = repository_with(files);
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(["affected", "pytest", "--changed", changed])
+        .current_dir(repository.path())
+        .output()
+        .expect("soll runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let envelope: Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("soll printed no JSON envelope: {error}: {stdout}"));
+    assert_eq!(envelope["ok"], true, "{envelope}");
+    envelope
+}
+
+fn root_test_files(envelope: &Value) -> Vec<&str> {
+    envelope["data"]["projects"]
+        .as_array()
+        .expect("the data has projects")
+        .iter()
+        .find(|project| project["rootdir"] == ROOT)
+        .unwrap_or_else(|| panic!("no root project in {envelope}"))["testFiles"]
+        .as_array()
+        .expect("the project has test files")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+#[test]
+fn doctest_example_that_reads_a_file_selects_the_module() {
+    let envelope = root_project_after(
+        &[
+            ("pytest.ini", DOCTEST_MODULES),
+            ("app/__init__.py", EMPTY),
+            ("app/version.py", VERSION_WITH_READ_EXAMPLE),
+            (
+                "app/other.py",
+                "def read():\n    return open(\"data/v.txt\").read()\n",
+            ),
+            ("data/v.txt", "1.0\n"),
+            ("tests/test_other.py", PASSING_TEST),
+        ],
+        "data/v.txt",
+    );
+
+    assert_eq!(
+        root_test_files(&envelope),
+        ["app/other.py", "app/version.py"]
+    );
+}
+
+#[test]
+fn doctest_example_with_a_class4_site_taints_the_module_and_reports_it() {
+    let envelope = root_project_after(
+        &[
+            ("pytest.ini", DOCTEST_MODULES),
+            ("app/__init__.py", EMPTY),
+            ("app/dyn.py", DYNAMIC_IMPORT_EXAMPLE),
+            ("app/other.py", "VALUE = 1\n"),
+            ("tests/test_other.py", PASSING_TEST),
+        ],
+        "app/other.py",
+    );
+
+    assert!(
+        root_test_files(&envelope).contains(&"app/dyn.py"),
+        "{envelope}"
+    );
+    let reported: Vec<&str> = envelope["errors"]
+        .as_array()
+        .expect("the envelope has errors")
+        .iter()
+        .filter_map(|error| error["file"].as_str())
+        .collect();
+    assert!(reported.contains(&"app/dyn.py"), "{envelope}");
+}
