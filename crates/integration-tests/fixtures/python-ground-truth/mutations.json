@@ -1749,5 +1749,36 @@
     "find": "{\"mode\": \"fast\"}",
     "replace": "{\"mode\": \"fast\"",
     "pattern": 64
+  },
+  {
+    "id": "delete-src-basic-math-ops",
+    "file": "src/basic/math_ops.py",
+    "kind": "delete-file",
+    "pattern": 65
+  },
+  {
+    "id": "break-hooks-only-xfail-all",
+    "file": "tests/hooks_only/conftest.py",
+    "kind": "break-return",
+    "find": "        item.user_properties.append((\"hooks_only\", pytest.__name__))",
+    "replace": "        item.add_marker(pytest.mark.xfail(strict=True))",
+    "pattern": 66
+  },
+  {
+    "id": "raise-src-dup-mod",
+    "file": "src/dup/mod.py",
+    "kind": "raise-at-import",
+    "pattern": 67,
+    "find": "\"\"\"src/dup/mod.py module.\"\"\"",
+    "replace": "\"\"\"src/dup/mod.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")"
+  },
+  {
+    "id": "raise-plugins-root-dup-mod",
+    "file": "plugins_root/dup/mod.py",
+    "kind": "raise-at-import",
+    "pattern": 67,
+    "expect": "no-failure",
+    "find": "\"\"\"plugins_root/dup/mod.py module.\"\"\"",
+    "replace": "\"\"\"plugins_root/dup/mod.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")"
   }
 ]

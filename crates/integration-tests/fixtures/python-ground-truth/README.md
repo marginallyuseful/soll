@@ -11,10 +11,11 @@ All code here is synthetic.
 - `mutations.json`: one entry per mutation. Each entry has `id`, `file`, `kind`, `pattern`, optional `gap` and optional `expect`.
   - An edit mutation has `find` and `replace`. The `find` text occurs once in `file`.
   - A mutation of kind `add-file` has `content` and creates `file`. The file must not exist.
+  - A mutation of kind `delete-file` has no other field and deletes `file`. The file must exist.
 - `expected.json`: the recorded ground truth. It has the pytest pin, the Python pin, the baseline test files and one result per mutation. Do not edit it by hand.
 - `../../../../scripts/python-ground-truth.ts`: the driver.
 
-Mutation kinds: `raise-at-import`, `raise-at-call`, `break-return`, `rename-symbol`, `corrupt-data`, `syntax-error` and `add-file`.
+Mutation kinds: `raise-at-import`, `raise-at-call`, `break-return`, `rename-symbol`, `corrupt-data`, `syntax-error`, `add-file` and `delete-file`.
 
 ## Patterns
 
@@ -86,6 +87,9 @@ Each pattern has a number. A mutation names its pattern in the `pattern` field.
 | 62 | Edit of `python_files` and `norecursedirs`. A narrowed `python_files` drops `tests/sum_test.py`. `norecursedirs` drops `tests/side_b_tests/`. No marker, as for pattern 39 | `pyproject.toml` | |
 | 63 | Class 4, `sys.path` edit that soll cannot evaluate: a conftest inserts a directory from the environment with a default. A raise in `extra/extra_mod.py` fails its importer | `extra/`, `tests/syspath_tests/` | |
 | 64 | Class 4, unresolved read in a `conftest.py`: a fixture reads `c.json` from a directory that comes from the environment. A corrupt file fails each user of the fixture | `data/c.json`, `tests/cfgread_tests/` | |
+| 65 | Deleted module. `delete-src-basic-math-ops` deletes `basic/math_ops.py`. Each importer fails. soll sets `runAll` with the reason `deletedFile` | `basic/math_ops.py` | |
+| 66 | Session conftest in a directory without a test file. `tests/hooks_only/conftest.py` has a `pytest_collection_modifyitems` hook. `break-hooks-only-xfail-all` makes the hook mark each item as strict xfail, so each test file fails | `tests/hooks_only/` | |
+| 67 | The same regular package `dup` in two roots. `src` comes first on `sys.path`, so `src/dup/mod.py` wins. A raise in `plugins_root/dup/mod.py` is a control. soll gives an edge to each candidate, so it selects the importer for both | `src/dup/`, `plugins_root/dup/`, `tests/test_dup_package.py` | `expect: no-failure` on `raise-plugins-root-dup-mod` |
 
 ## Markers
 

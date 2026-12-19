@@ -66,6 +66,7 @@ const KINDS = [
   "corrupt-data",
   "syntax-error",
   "add-file",
+  "delete-file",
 ];
 const STARTUP_LOG =
   /ImportError while loading conftest|Error importing plugin|_pytest[\\/]config[\\/]__init__\.py", line \d+, in (consider_\w+|import_plugin|_import_plugin_specs|_preparse|_prepareconfig)|^ERROR: |^usage: /m;
@@ -282,10 +283,14 @@ export function loadMutations(path = MUTATIONS_PATH): Mutation[] {
   for (const m of list) {
     for (const key of ["id", "file", "kind"] as const) requireText(m, key);
     if (!KINDS.includes(m.kind)) throw new Error(`mutation ${m.id}: unknown kind ${m.kind}`);
-    for (const key of m.kind === "add-file"
-      ? (["content"] as const)
-      : (["find", "replace"] as const))
-      requireText(m, key);
+    if (m.kind === "delete-file") {
+      if (m.find !== undefined || m.replace !== undefined || m.content !== undefined)
+        throw new Error(`mutation ${m.id}: delete-file takes no content, find or replace`);
+    } else
+      for (const key of m.kind === "add-file"
+        ? (["content"] as const)
+        : (["find", "replace"] as const))
+        requireText(m, key);
     if (!Number.isInteger(m.pattern))
       throw new Error(`mutation ${m.id}: pattern must be an integer`);
     if (m.gap !== undefined && !GAP_MARKERS.includes(m.gap))
@@ -309,6 +314,7 @@ export function selectMutations(all: Mutation[], only: string[] | null): Mutatio
 /**
  * Apply one mutation in place. An edit needs `find` to occur exactly once.
  * An add-file mutation creates a new file and refuses to overwrite one.
+ * A delete-file mutation removes an existing file.
  */
 export function applyEdit(root: string, m: Mutation): void {
   const path = join(root, m.file);
@@ -319,6 +325,10 @@ export function applyEdit(root: string, m: Mutation): void {
     return;
   }
   if (!existsSync(path)) throw new Error(`mutation ${m.id}: file not found: ${m.file}`);
+  if (m.kind === "delete-file") {
+    rmSync(path);
+    return;
+  }
   const { find, replace } = m;
   if (find === undefined || replace === undefined)
     throw new Error(`mutation ${m.id}: find and replace are required`);

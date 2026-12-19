@@ -634,6 +634,21 @@ describe("applyEdit", () => {
     expect(() => driver.applyEdit(root, m)).toThrow(/already exists/);
     expect(existsSync(join(root, "src/a.py"))).toBe(true);
   });
+
+  test("delete-file removes an existing file", () => {
+    const root = tempDir();
+    writeTree(root, { "src/a.py": "x", "src/b.py": "y" });
+    const m = { id: "del", file: "src/a.py", kind: "delete-file", pattern: 1 } as Mutation;
+    driver.applyEdit(root, m);
+    expect(existsSync(join(root, "src/a.py"))).toBe(false);
+    expect(existsSync(join(root, "src/b.py"))).toBe(true);
+  });
+
+  test("delete-file refuses a missing file", () => {
+    const root = tempDir();
+    const m = { id: "del", file: "src/a.py", kind: "delete-file", pattern: 1 } as Mutation;
+    expect(() => driver.applyEdit(root, m)).toThrow(/file not found/);
+  });
 });
 
 describe("loadMutations", () => {
@@ -649,6 +664,17 @@ describe("loadMutations", () => {
       { id: "add", file: "src/new.py", kind: "add-file", content: "X = 1\n", pattern: 3 },
     ]);
     expect(list).toHaveLength(1);
+  });
+
+  test("accepts a delete-file entry with a path only", () => {
+    const list = load([{ id: "del", file: "src/a.py", kind: "delete-file", pattern: 3 }]);
+    expect(list).toHaveLength(1);
+  });
+
+  test("rejects a delete-file entry with find, replace or content", () => {
+    expect(() =>
+      load([{ id: "del", file: "src/a.py", kind: "delete-file", content: "x", pattern: 3 }]),
+    ).toThrow(/delete-file takes no content/);
   });
 
   test("rejects an add-file entry without content", () => {
