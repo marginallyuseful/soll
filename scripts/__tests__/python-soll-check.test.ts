@@ -32,32 +32,43 @@ function envelope(data: unknown): unknown {
   return { ok: true, data, errors: [] };
 }
 
-function project(rootdir: string, testFiles: string[], runAll = false) {
-  return { rootdir, cwd: rootdir, runAll, testFiles };
+function project(rootdir: string, testFiles: string[], extra: { runAll?: boolean; deselect?: string[] } = {}) {
+  const deselect = (extra.deselect ?? []).flatMap((file) => ["--deselect", `${file}::`]);
+  return {
+    rootdir,
+    cwd: rootdir,
+    runAll: extra.runAll ?? false,
+    testFiles,
+    args: ["-c", "pytest.ini", "--rootdir", ".", ...deselect],
+  };
+}
+
+function selection(projects: ReturnType<typeof project>[], runAll = false): check.Selection {
+  return check.readSelection(envelope({ runAll, projects }));
 }
 
 describe("readSelection", () => {
-  test("maps the test files of each entry to repository paths", () => {
-    const selection = check.readSelection(
-      envelope({
-        runAll: false,
-        projects: [project(".", ["tests/test_a.py"]), project("pkg", ["tests/test_p.py"])],
-      }),
-    );
-    expect(selection.files).toEqual(["pkg/tests/test_p.py", "tests/test_a.py"]);
-    expect(selection.runAllRoots).toEqual([]);
+  test("reads the root, the run mode, the test files and the deselected prefixes of each entry", () => {
+    const read = selection([
+      project(".", ["tests/test_a.py"], { deselect: ["tests/test_b.py"] }),
+      project("pkg", [], { runAll: true }),
+    ]);
+    expect(read.runAll).toBe(false);
+    expect(read.entries).toEqual([
+      { rootdir: ".", runAll: false, testFiles: ["tests/test_a.py"], deselected: ["tests/test_b.py::"] },
+      { rootdir: "pkg", runAll: true, testFiles: [], deselected: [] },
+    ]);
   });
 
-  test("lists the root of each entry that runs all", () => {
-    const selection = check.readSelection(
-      envelope({ runAll: false, projects: [project("pkg", [], true)] }),
-    );
-    expect(selection.runAllRoots).toEqual(["pkg"]);
+  test("reads a top-level runAll", () => {
+    expect(check.readSelection(envelope({ runAll: true, projects: [] })).runAll).toBe(true);
   });
 
-  test("treats a top-level runAll as a run of the whole repository", () => {
-    const selection = check.readSelection(envelope({ runAll: true, projects: [] }));
-    expect(selection.runAllRoots).toEqual(["."]);
+  test("reads an entry without args as an entry that deselects nothing", () => {
+    const read = check.readSelection(
+      envelope({ runAll: false, projects: [{ rootdir: ".", runAll: false, testFiles: ["tests/test_a.py"] }] }),
+    );
+    expect(read.entries[0].deselected).toEqual([]);
   });
 
   test("rejects an envelope that is not ok", () => {
@@ -67,69 +78,119 @@ describe("readSelection", () => {
   });
 });
 
-describe("isSelected", () => {
-  const selection = { files: ["tests/test_a.py"], runAllRoots: ["pkg"] };
-
-  test("accepts a listed file", () => {
-    expect(check.isSelected("tests/test_a.py", selection)).toBe(true);
+describe("isRun: the command that CI runs", () => {
+  test("runs a file that the entry lists", () => {
+    expect(check.isRun("tests/test_a.py", selection([project(".", ["tests/test_a.py"])]))).toBe(true);
   });
 
-  test("accepts a file below a runAll root", () => {
-    expect(check.isSelected("pkg/tests/test_p.py", selection)).toBe(true);
+  test("runs a collected file that no deselect names", () => {
+    const read = selection([project("typed_proj", ["tests/test_service.py"])]);
+    expect(check.isRun("typed_proj/app/service.py", read)).toBe(true);
+    expect(check.isRun("typed_proj/app/__init__.py", read)).toBe(true);
   });
 
-  test("rejects a file outside the listed files and the runAll roots", () => {
-    expect(check.isSelected("tests/test_b.py", selection)).toBe(false);
-    expect(check.isSelected("pkgx/test_q.py", selection)).toBe(false);
+  test("skips a file that the args of its entry deselect", () => {
+    const read = selection([
+      project("typed_proj", ["tests/test_service.py"], { deselect: ["app/service.py", "app/__init__.py"] }),
+    ]);
+    expect(check.isRun("typed_proj/app/service.py", read)).toBe(false);
+    expect(check.isRun("typed_proj/app/__init__.py", read)).toBe(false);
+    expect(check.isRun("typed_proj/tests/test_service.py", read)).toBe(true);
   });
 
-  test("accepts each file when the runAll root is the repository root", () => {
-    expect(check.isSelected("tests/test_b.py", { files: [], runAllRoots: ["."] })).toBe(true);
+  test("reads a deselect relative to the root of its entry", () => {
+    const read = selection([project("pkg", ["tests/test_p.py"], { deselect: ["tests/test_q.py"] })]);
+    expect(check.isRun("pkg/tests/test_q.py", read)).toBe(false);
+    expect(check.isRun("tests/test_q.py", selection([project(".", ["tests/test_a.py"])]))).toBe(true);
+  });
+
+  test("skips a file when soll gives no entry whose root holds it", () => {
+    const read = selection([project("pkg", ["tests/test_p.py"])]);
+    expect(check.isRun("tests/test_a.py", read)).toBe(false);
+    expect(check.isRun("pkgx/tests/test_q.py", read)).toBe(false);
+  });
+
+  test("skips a file when CI starts no run for its entry", () => {
+    const read = selection([project("typed_proj", []), project(".", ["tests/test_a.py"])]);
+    expect(check.isRun("typed_proj/tests/test_service.py", read)).toBe(false);
+    expect(check.isRun("typed_proj/app/service.py", read)).toBe(false);
+  });
+
+  test("judges a file by the entry with the nearest root", () => {
+    const read = selection([project(".", ["tests/test_a.py"]), project("pkg", [], { deselect: ["tests/test_p.py"] })]);
+    expect(check.isRun("pkg/tests/test_p.py", read)).toBe(false);
+    expect(check.isRun("tests/test_a.py", read)).toBe(true);
+  });
+
+  test("runs each file of an entry that runs all", () => {
+    const read = selection([project("pkg", [], { runAll: true })]);
+    expect(check.isRun("pkg/tests/test_p.py", read)).toBe(true);
+    expect(check.isRun("pkg/app/service.py", read)).toBe(true);
+    expect(check.isRun("tests/test_a.py", read)).toBe(false);
+  });
+
+  test("runs each file when the top-level runAll is set", () => {
+    expect(check.isRun("tests/test_a.py", check.readSelection(envelope({ runAll: true, projects: [] })))).toBe(true);
   });
 });
 
 describe("judge", () => {
-  test("passes when each failing file is selected", () => {
+  test("passes when CI runs each failing file", () => {
     const result = check.judge(
       mutation(),
       failing(["tests/test_a.py"]),
-      { files: ["tests/test_a.py", "tests/test_b.py"], runAllRoots: [] },
+      selection([project(".", ["tests/test_a.py", "tests/test_b.py"], { deselect: ["pkg/tests/test_p.py", "tests/sub/test_c.py"] })]),
       ALL_TEST_FILES,
     );
     expect(result.status).toBe("pass");
     expect(result.missed).toEqual([]);
     expect(result.selectedCount).toBe(2);
     expect(result.share).toBe(0.5);
+    expect(result.selected).toEqual(["tests/test_a.py", "tests/test_b.py"]);
   });
 
-  test("misses and lists the failing files that no entry selects", () => {
+  test("counts a test file that soll does not list and does not deselect as run", () => {
+    const result = check.judge(mutation(), failing(["tests/test_a.py"]), selection([project(".", ["tests/test_b.py"])]), ALL_TEST_FILES);
+    expect(result.status).toBe("pass");
+    expect(result.selectedCount).toBe(4);
+  });
+
+  test("misses a failing file that the args deselect", () => {
     const result = check.judge(
       mutation(),
       failing(["tests/test_a.py", "tests/test_b.py"]),
-      { files: ["tests/test_a.py"], runAllRoots: [] },
+      selection([project(".", ["tests/test_a.py"], { deselect: ["tests/test_b.py"] })]),
       ALL_TEST_FILES,
     );
     expect(result.status).toBe("miss");
     expect(result.missed).toEqual(["tests/test_b.py"]);
   });
 
+  test("misses a failing file when soll prints no entry for it", () => {
+    const result = check.judge(mutation(), failing(["tests/test_a.py"]), selection([]), ALL_TEST_FILES);
+    expect(result.status).toBe("miss");
+    expect(result.missed).toEqual(["tests/test_a.py"]);
+    expect(result.selectedCount).toBe(0);
+  });
+
+  test("misses a failing file when its entry has no test file and no runAll", () => {
+    const result = check.judge(mutation(), failing(["tests/test_a.py"]), selection([project(".", [])]), ALL_TEST_FILES);
+    expect(result.status).toBe("miss");
+  });
+
   test("passes through runAll and counts the files below its root", () => {
-    const result = check.judge(
-      mutation(),
-      failing(["tests/test_a.py"]),
-      { files: [], runAllRoots: ["."] },
-      ALL_TEST_FILES,
-    );
+    const result = check.judge(mutation(), failing(["tests/test_a.py"]), selection([project(".", [], { runAll: true })]), ALL_TEST_FILES);
     expect(result.status).toBe("pass");
     expect(result.selectedCount).toBe(4);
     expect(result.share).toBe(1);
+    expect(result.selected).toEqual(["runAll:."]);
   });
 
   test("reports a miss of a gap mutation as a gap", () => {
     const result = check.judge(
       mutation({ gap: "exec-import" }),
       failing(["tests/test_a.py"], { gap: "exec-import" }),
-      { files: [], runAllRoots: [] },
+      selection([]),
       ALL_TEST_FILES,
     );
     expect(result.status).toBe("gap");
@@ -140,7 +201,7 @@ describe("judge", () => {
     const result = check.judge(
       mutation({ expect: "no-failure" }),
       failing([], { expect: "no-failure" }),
-      { files: ["tests/test_a.py"], runAllRoots: [] },
+      selection([project(".", ["tests/test_a.py"], { deselect: ["pkg/tests/test_p.py", "tests/sub/test_c.py", "tests/test_b.py"] })]),
       ALL_TEST_FILES,
     );
     expect(result.status).toBe("control");

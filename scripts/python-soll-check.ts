@@ -2,8 +2,9 @@
 /**
  * Compares the `soll affected pytest` selection with the pytest ground truth of each Python corpus.
  * Each mutation runs in a fresh git repository with the corpus as HEAD~1 and the mutation as HEAD.
- * Exits 1 when a mutation without a gap marker has a failing test file that soll does not select, in any corpus.
- * The report of each corpus has the counts, each miss and the median share of the test files that soll selects.
+ * Judges each mutation by the CI command of the plugin README: a failing file is missed when the printed args of its entry deselect it, or when CI starts no run for it.
+ * Exits 1 when a mutation without a gap marker has a missed file, in any corpus.
+ * The report of each corpus has the counts, each miss and the median share of the test files that the CI command runs.
  *
  * Usage:
  *   bun scripts/python-soll-check.ts --soll target/debug/soll
@@ -29,9 +30,16 @@ import {
 const DEFAULT_SOLL = resolve(import.meta.dir, "../target/debug/soll");
 const REPOSITORY_ROOT = ".";
 
+export interface Entry {
+  rootdir: string;
+  runAll: boolean;
+  testFiles: string[];
+  deselected: string[];
+}
+
 export interface Selection {
-  files: string[];
-  runAllRoots: string[];
+  runAll: boolean;
+  entries: Entry[];
 }
 
 export type Status = "pass" | "miss" | "gap" | "control" | "error";
@@ -48,15 +56,16 @@ export interface Judgement {
   error?: string;
 }
 
-interface Entry {
+interface PrintedEntry {
   rootdir: string;
   runAll?: boolean;
   testFiles?: string[];
+  args?: string[];
 }
 
 interface Envelope {
   ok?: boolean;
-  data?: { runAll?: boolean; projects?: Entry[] };
+  data?: { runAll?: boolean; projects?: PrintedEntry[] };
   errors?: { message?: string }[];
 }
 
@@ -64,32 +73,66 @@ function repositoryPath(rootdir: string, file: string): string {
   return rootdir === REPOSITORY_ROOT ? file : `${rootdir}/${file}`;
 }
 
-/** Read the selected repository paths and the roots of the entries that run all from a soll envelope. */
+function deselectedPrefixes(args: string[]): string[] {
+  return args.flatMap((arg, i) => (args[i - 1] === "--deselect" ? [arg] : []));
+}
+
+/** Read the entries of a soll envelope: the root, the run mode, the test files and the `--deselect` prefixes of each. */
 export function readSelection(value: unknown): Selection {
   const envelope = value as Envelope;
   if (envelope.ok !== true || !envelope.data) {
     const messages = (envelope.errors ?? []).map((error) => error.message ?? "").join("; ");
     throw new Error(`soll returned no selection: ${messages}`);
   }
-  const projects = envelope.data.projects ?? [];
-  const files = projects.flatMap((entry) =>
-    (entry.testFiles ?? []).map((file) => repositoryPath(entry.rootdir, file)),
-  );
-  const runAllRoots = envelope.data.runAll
-    ? [REPOSITORY_ROOT]
-    : projects.filter((entry) => entry.runAll).map((entry) => entry.rootdir);
-  return { files: [...new Set(files)].sort(), runAllRoots };
+  const entries = (envelope.data.projects ?? []).map((entry) => ({
+    rootdir: entry.rootdir,
+    runAll: entry.runAll === true,
+    testFiles: entry.testFiles ?? [],
+    deselected: deselectedPrefixes(entry.args ?? []),
+  }));
+  return { runAll: envelope.data.runAll === true, entries };
 }
 
 function isBelow(file: string, root: string): boolean {
   return root === REPOSITORY_ROOT || file.startsWith(`${root}/`);
 }
 
-/** A file is selected when an entry lists it or when an entry that runs all has it below its root. */
-export function isSelected(file: string, selection: Selection): boolean {
-  return (
-    selection.files.includes(file) || selection.runAllRoots.some((root) => isBelow(file, root))
-  );
+function nearestEntry(file: string, selection: Selection): Entry | undefined {
+  const holders = selection.entries.filter((entry) => isBelow(file, entry.rootdir));
+  return holders.sort((a, b) => b.rootdir.length - a.rootdir.length)[0];
+}
+
+function startsRun(entry: Entry): boolean {
+  return entry.runAll || entry.testFiles.length > 0;
+}
+
+function relativeTo(file: string, rootdir: string): string {
+  return rootdir === REPOSITORY_ROOT ? file : file.slice(rootdir.length + 1);
+}
+
+/**
+ * Tell whether the CI command of the plugin README runs the items of a file.
+ * CI starts the run of the entry with the nearest root, only when it runs all or lists a test file.
+ * That run collects the full initial paths and skips only the files that its `--deselect` prefixes name.
+ */
+export function isRun(file: string, selection: Selection): boolean {
+  if (selection.runAll) return true;
+  const entry = nearestEntry(file, selection);
+  if (!entry || !startsRun(entry)) return false;
+  return entry.runAll || !entry.deselected.includes(`${relativeTo(file, entry.rootdir)}::`);
+}
+
+function listedFiles(selection: Selection): string[] {
+  const files = selection.entries
+    .filter((entry) => !entry.runAll)
+    .flatMap((entry) => entry.testFiles.map((file) => repositoryPath(entry.rootdir, file)));
+  return [...new Set(files)].sort();
+}
+
+function describeSelection(selection: Selection): string[] {
+  if (selection.runAll) return [`runAll:${REPOSITORY_ROOT}`];
+  const runAllRoots = selection.entries.filter((entry) => entry.runAll).map((entry) => `runAll:${entry.rootdir}`);
+  return runAllRoots.length > 0 ? runAllRoots : listedFiles(selection);
 }
 
 /** Compare one selection with the failing files of the ground truth. A gap or a control never fails the run. */
@@ -100,17 +143,15 @@ export function judge(
   allTestFiles: string[],
 ): Judgement {
   const failing = truth.failing_test_files;
-  const missed = failing.filter((file) => !isSelected(file, selection));
-  const selectedCount = allTestFiles.filter((file) => isSelected(file, selection)).length;
+  const missed = failing.filter((file) => !isRun(file, selection));
+  const selectedCount = allTestFiles.filter((file) => isRun(file, selection)).length;
   const status: Status =
     m.expect === "no-failure" ? "control" : m.gap ? "gap" : missed.length === 0 ? "pass" : "miss";
   const judgement: Judgement = {
     id: m.id,
     status,
     failing,
-    selected: selection.runAllRoots.length > 0
-      ? selection.runAllRoots.map((root) => `runAll:${root}`)
-      : selection.files,
+    selected: describeSelection(selection),
     missed,
     selectedCount,
     share: allTestFiles.length === 0 ? 0 : selectedCount / allTestFiles.length,

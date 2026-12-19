@@ -193,7 +193,7 @@ bun scripts/python-soll-check.ts --soll target/release/soll
 bun scripts/python-soll-check.ts --soll target/release/soll --only <id>[,<id>]
 ```
 
-For each mutation, the script builds a git repository with the corpus as `HEAD~1` and the mutation as `HEAD`. It runs `soll affected pytest --base HEAD~1`. Each corpus has one report: the counts of pass, miss, gap, control and error, one line for each miss, and the median share of the test files that soll selects. The script exits 1 on a miss without a gap marker or on an error, in any corpus.
+For each mutation, the script builds a git repository with the corpus as `HEAD~1` and the mutation as `HEAD`. It runs `soll affected pytest --base HEAD~1`. Each corpus has one report: the counts of pass, miss, gap, control and error, one line for each miss, and the median share of the test files that soll selects. The script judges each mutation by the CI command of the plugin README (`crates/plugin/README.md`, section pytest): CI runs the full initial paths of the entry with the nearest root and deselects only the files in the printed `--deselect` arguments. A miss is a failing file that those arguments deselect, or a failing file whose entry gives no run: soll prints no entry for it, or its entry has no test file and no `runAll`. The share is the part of the baseline test files that this command runs. The script exits 1 on a miss without a gap marker or on an error, in any corpus.
 
 ## Order dependence
 
