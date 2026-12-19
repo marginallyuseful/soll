@@ -49,6 +49,7 @@ use soll_resolver::composite_discovery::discover_topology_with_files;
 use soll_resolver::extension_probing::build_extension_index;
 use soll_store::gc;
 use soll_store::git_cache::{GitCache, ManifestWriteData};
+use soll_store::plugin_store::{read_snapshot_bytes, BROWSER_TEST_SNAPSHOT, BUNDLER_SNAPSHOT};
 use soll_store::traits::BlobCache;
 use soll_store::types::{
     CachedCacheScope, CachedResolution, ResolutionCacheEntry, ResolvedManifest,
@@ -505,6 +506,7 @@ impl CachedGraphBuilder {
             &self.config,
             head_rev.as_deref(),
             self.source_hash.as_deref(),
+            &self.root,
         );
         let has_oid_changes = cache_validator.as_ref().is_none_or(|v| v.has_oid_changes());
         phases.graph_cache_us = since_us(graph_cache_start);
@@ -1016,14 +1018,16 @@ fn surviving_resolution_entries(
 /// Computes the invalidation key for the graph cache.
 ///
 /// The key is an xxHash3-64 digest of the HEAD revision (or a zero byte as
-/// fallback), the order-independent file set hash, the config hash, and
-/// optionally the soll source hash. Using `order_independent_hash` avoids
+/// fallback), the order-independent file set hash, the config hash, the hash
+/// of each plugin snapshot that an enabled reducer reads, and optionally the
+/// soll source hash. Using `order_independent_hash` avoids
 /// the O(n log n) sort and Vec allocation of the previous approach.
 fn graph_invalidation_key(
     file_set: &FxHashSet<String>,
     config: &SollConfig,
     head_rev: Option<&str>,
     source_hash: Option<&str>,
+    root: &Path,
 ) -> [u8; 8] {
     let mut input = Vec::new();
     if let Some(rev) = head_rev {
@@ -1040,7 +1044,30 @@ fn graph_invalidation_key(
             input.extend_from_slice(hash.as_bytes());
         }
     }
+    for name in reducer_snapshot_names(config) {
+        input.extend_from_slice(name.as_bytes());
+        match read_snapshot_bytes(root, name) {
+            Ok(Some(bytes)) => {
+                input.push(1);
+                input.extend_from_slice(&xxh3_64(&bytes).to_le_bytes());
+            }
+            Ok(None) => input.push(0),
+            Err(_) => input.push(2),
+        }
+    }
     xxh3_64(&input).to_le_bytes()
+}
+
+/// Names of the plugin snapshots that an enabled graph reducer reads.
+fn reducer_snapshot_names(config: &SollConfig) -> Vec<&'static str> {
+    let mut names = Vec::new();
+    if config.analysis.bundler {
+        names.push(BUNDLER_SNAPSHOT);
+    }
+    if config.analysis.browser_test {
+        names.push(BROWSER_TEST_SNAPSHOT);
+    }
+    names
 }
 
 /// Resolves the current HEAD revision without shelling out.
