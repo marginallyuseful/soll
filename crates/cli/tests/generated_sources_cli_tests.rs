@@ -64,7 +64,10 @@ rules = [
 ]
 "#;
 
-const INVALID_RULE: &str = r#"[plugins.generated-sources]
+const INVALID_RULE: &str = r#"[plugins.generated]
+files = ["packages/proto/scripts/*.mjs"]
+
+[plugins.generated-sources]
 rules = [
   { output = "packages/proto/src/generated/{path}_pb.ts", sources = ["proto/{name}.proto"] },
 ]
@@ -360,21 +363,22 @@ fn generated_sources_cli_a_deleted_source_makes_the_import_unresolved_on_a_warm_
 fn generated_sources_cli_an_invalid_rule_is_an_error_in_the_envelope() {
     let repository = synthetic_repository(&[("soll.toml", INVALID_RULE)]);
 
-    for arguments in [
-        vec!["affected", "--changed", FILE_PROTO],
-        vec!["inspect", UPLOAD_TS],
-        vec!["check", "generated"],
+    for (arguments, code) in [
+        (vec!["affected", "--changed", FILE_PROTO], "HARD_FAILURE"),
+        (vec!["inspect", UPLOAD_TS], "INVALID_CONFIG"),
+        (vec!["check", "generated"], "INVALID_CONFIG"),
+        (vec!["config", "generated"], "INVALID_CONFIG"),
     ] {
         let run = soll(repository.path(), &arguments);
 
         assert_eq!(run.envelope["ok"], false, "{arguments:?}");
         assert_eq!(run.exit_code, Some(1), "{arguments:?}");
-        let messages: Vec<&str> = run.envelope["errors"]
+        let errors: Vec<(&str, &str)> = run.envelope["errors"]
             .as_array()
             .expect("the envelope has errors")
             .iter()
-            .filter_map(|error| error["message"].as_str())
+            .filter_map(|error| Some((error["code"].as_str()?, error["message"].as_str()?)))
             .collect();
-        assert_eq!(messages, [INVALID_RULE_MESSAGE], "{arguments:?}");
+        assert_eq!(errors, [(code, INVALID_RULE_MESSAGE)], "{arguments:?}");
     }
 }
