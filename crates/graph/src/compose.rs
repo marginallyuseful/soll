@@ -18,6 +18,7 @@ use crate::reducer::builtins::package_imports::PackageImportsReducer;
 use crate::reducer::builtins::package_manager::PackageManagerReducer;
 use crate::reducer::builtins::package_node::PackageNodeReducer;
 use crate::reducer::builtins::playwright_config::PlaywrightConfigReducer;
+use crate::reducer::builtins::ts_replay::TsReplayReducer;
 use crate::reducer::builtins::tsconfig_dep::TsconfigDepReducer;
 use crate::reducer::builtins::tsconfig_paths::TsconfigPathsReducer;
 use crate::reducer::builtins::vite_config::ViteConfigReducer;
@@ -104,6 +105,10 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
 
     // 2. Core: ExactMatchReducer (always present).
     p = p.add_specifier_reducer(ExactMatchReducer);
+
+    if config.resolve.tsconfig_paths {
+        p = p.add_specifier_reducer(TsReplayReducer::new());
+    }
 
     // 3-4. Core: file-relative and package-manager reducers.
     if config.resolve.file_relative {

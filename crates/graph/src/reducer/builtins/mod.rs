@@ -49,6 +49,7 @@ pub mod resolve_utils;
 pub mod rust;
 /// Nextest filter expression enrichment for Rust test files.
 pub mod rust_test_filter;
+pub mod ts_replay;
 /// Tsconfig dependency graph wiring — adds source→tsconfig and
 /// tsconfig→extends_target edges so tsconfig changes propagate through
 /// the affected-set BFS.
