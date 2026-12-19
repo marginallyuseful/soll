@@ -1,11 +1,27 @@
 {
   "repo": "pallets/flask",
   "sha": "49943b5a94413a530761350f04e896f76e8d620e",
-  "python": "3.12.3",
-  "pytest": "9.2.0",
+  "python": "3.12.14",
+  "pytest": "9.1.1",
   "install": [
-    "uv pip install -q -p /tmp/gtw/flask/venv -e <clean> asgiref pytest python-dotenv"
+    "UV_PROJECT_ENVIRONMENT=<venv> uv sync --locked --no-default-groups --group tests --python 3.12"
   ],
+  "packages": [
+    "asgiref==3.12.1",
+    "blinker==1.9.0",
+    "click==8.4.2",
+    "iniconfig==2.3.0",
+    "itsdangerous==2.2.0",
+    "jinja2==3.1.6",
+    "markupsafe==3.0.3",
+    "packaging==26.2",
+    "pluggy==1.6.0",
+    "pygments==2.20.0",
+    "pytest==9.1.1",
+    "python-dotenv==1.2.2",
+    "werkzeug==3.1.8"
+  ],
+  "jobs": 2,
   "baseline_test_files": [
     "tests/test_appctx.py",
     "tests/test_async.py",
@@ -48,10 +64,10 @@
       "failing_files": []
     }
   ],
-  "flaky_files": [],
-  "baseline_failures": [],
+  "baseline_failing_tests": [],
+  "flaky_tests": [],
   "budget_minutes": 60,
-  "elapsed_seconds": 193,
+  "elapsed_seconds": 2473,
   "mutations": [
     {
       "id": "raise-at-import:src/flask/__init__.py",
@@ -751,6 +767,156 @@
         "tests/test_user_error_handler.py",
         "tests/test_views.py"
       ]
+    },
+    {
+      "id": "raise-at-import:tests/test_apps/blueprintapp/__init__.py",
+      "file": "tests/test_apps/blueprintapp/__init__.py",
+      "kind": "raise-at-import",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_blueprints.py",
+        "tests/test_templating.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:tests/test_apps/blueprintapp/apps/__init__.py",
+      "file": "tests/test_apps/blueprintapp/apps/__init__.py",
+      "kind": "raise-at-import",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_blueprints.py",
+        "tests/test_templating.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:tests/test_apps/blueprintapp/apps/admin/__init__.py",
+      "file": "tests/test_apps/blueprintapp/apps/admin/__init__.py",
+      "kind": "raise-at-import",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_blueprints.py",
+        "tests/test_templating.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:tests/test_apps/blueprintapp/apps/frontend/__init__.py",
+      "file": "tests/test_apps/blueprintapp/apps/frontend/__init__.py",
+      "kind": "raise-at-import",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_blueprints.py",
+        "tests/test_templating.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:tests/test_apps/cliapp/__init__.py",
+      "file": "tests/test_apps/cliapp/__init__.py",
+      "kind": "raise-at-import",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_cli.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:tests/test_apps/cliapp/app.py",
+      "file": "tests/test_apps/cliapp/app.py",
+      "kind": "raise-at-import",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_cli.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:tests/test_apps/cliapp/factory.py",
+      "file": "tests/test_apps/cliapp/factory.py",
+      "kind": "raise-at-import",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_cli.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:tests/test_apps/cliapp/importerrorapp.py",
+      "file": "tests/test_apps/cliapp/importerrorapp.py",
+      "kind": "raise-at-import",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_cli.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:tests/test_apps/cliapp/inner1/__init__.py",
+      "file": "tests/test_apps/cliapp/inner1/__init__.py",
+      "kind": "raise-at-import",
+      "outcome": "no-failure",
+      "failing_test_files": []
+    },
+    {
+      "id": "raise-at-import:tests/test_apps/cliapp/inner1/inner2/__init__.py",
+      "file": "tests/test_apps/cliapp/inner1/inner2/__init__.py",
+      "kind": "raise-at-import",
+      "outcome": "no-failure",
+      "failing_test_files": []
+    },
+    {
+      "id": "raise-at-import:tests/test_apps/cliapp/inner1/inner2/flask.py",
+      "file": "tests/test_apps/cliapp/inner1/inner2/flask.py",
+      "kind": "raise-at-import",
+      "outcome": "no-failure",
+      "failing_test_files": []
+    },
+    {
+      "id": "raise-at-import:tests/test_apps/cliapp/multiapp.py",
+      "file": "tests/test_apps/cliapp/multiapp.py",
+      "kind": "raise-at-import",
+      "outcome": "no-failure",
+      "failing_test_files": []
+    },
+    {
+      "id": "raise-at-import:tests/test_apps/helloworld/hello.py",
+      "file": "tests/test_apps/helloworld/hello.py",
+      "kind": "raise-at-import",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_cli.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:tests/test_apps/helloworld/wsgi.py",
+      "file": "tests/test_apps/helloworld/wsgi.py",
+      "kind": "raise-at-import",
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/test_cli.py"
+      ]
+    },
+    {
+      "id": "raise-at-import:tests/test_apps/subdomaintestmodule/__init__.py",
+      "file": "tests/test_apps/subdomaintestmodule/__init__.py",
+      "kind": "raise-at-import",
+      "outcome": "no-failure",
+      "failing_test_files": []
+    },
+    {
+      "id": "raise-at-import:tests/type_check/typing_app_decorators.py",
+      "file": "tests/type_check/typing_app_decorators.py",
+      "kind": "raise-at-import",
+      "outcome": "no-failure",
+      "failing_test_files": []
+    },
+    {
+      "id": "raise-at-import:tests/type_check/typing_error_handler.py",
+      "file": "tests/type_check/typing_error_handler.py",
+      "kind": "raise-at-import",
+      "outcome": "no-failure",
+      "failing_test_files": []
+    },
+    {
+      "id": "raise-at-import:tests/type_check/typing_route.py",
+      "file": "tests/type_check/typing_route.py",
+      "kind": "raise-at-import",
+      "outcome": "no-failure",
+      "failing_test_files": []
     },
     {
       "id": "break-function:src/flask/app.py::_make_timedelta",
