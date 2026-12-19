@@ -1660,3 +1660,92 @@ fn hook_that_reads_the_item_list_or_the_deselected_items_runs_all_tests_of_its_e
         );
     }
 }
+
+const MYPY_ONLY_MODULE: &str = "pkg/types.py";
+const MYPY_PROJECT_FILES: [(&str, &str); 3] = [
+    (MYPY_ONLY_MODULE, "VALUE: int = 1\n"),
+    ("tests/test_a.py", PASSING_TEST),
+    ("tests/test_b.py", PASSING_TEST),
+];
+const PYPROJECT_WITH_MYPY: &str = "[tool.pytest.ini_options]\naddopts = \"--mypy\"\n";
+
+fn mypy_project(config: &str, content: &str) -> TempDir {
+    let mut files = MYPY_PROJECT_FILES.to_vec();
+    files.push((config, content));
+    repository_with(&files)
+}
+
+fn assert_checker_plugin_runs_all(run: &PytestRun, config: &str, option: &str) {
+    assert_eq!(run.data()["runAll"], true, "{}", run.data());
+    assert_eq!(run.project(ROOT)["runAll"], true);
+    assert_eq!(
+        run.project(ROOT)["reasons"],
+        json!([{"kind": "checkerPlugin", "option": option}])
+    );
+    assert_eq!(
+        run.project(ROOT)["args"],
+        json!(["-c", config, "--rootdir", "."])
+    );
+}
+
+#[test]
+fn mypy_option_in_pytest_ini_addopts_runs_all_tests_of_its_entry() {
+    let repository = mypy_project("pytest.ini", "[pytest]\naddopts = -q --mypy\n");
+
+    let run = affected_by(repository.path(), MYPY_ONLY_MODULE);
+
+    assert_checker_plugin_runs_all(&run, "pytest.ini", "--mypy");
+}
+
+#[test]
+fn mypy_option_in_pyproject_addopts_runs_all_tests_of_its_entry() {
+    let repository = mypy_project("pyproject.toml", PYPROJECT_WITH_MYPY);
+
+    let run = affected_by(repository.path(), MYPY_ONLY_MODULE);
+
+    assert_checker_plugin_runs_all(&run, "pyproject.toml", "--mypy");
+}
+
+#[test]
+fn mypy_plugin_option_in_addopts_runs_all_tests_of_its_entry() {
+    for addopts in ["-p pytest_mypy", "-ppytest_mypy", "-p=pytest_mypy"] {
+        let repository = mypy_project("pytest.ini", &format!("[pytest]\naddopts = {addopts}\n"));
+
+        let run = affected_by(repository.path(), MYPY_ONLY_MODULE);
+
+        assert_checker_plugin_runs_all(&run, "pytest.ini", "-p pytest_mypy");
+    }
+}
+
+#[test]
+fn addopts_without_the_mypy_option_keep_the_deselection() {
+    let repository = mypy_project(
+        "pytest.ini",
+        "[pytest]\naddopts = -q -p myplug\npythonpath = .\n",
+    );
+    write_file(repository.path(), "myplug.py", "X = 1\n");
+    commit_all(repository.path(), "add the plugin");
+
+    let run = affected_by(repository.path(), "tests/test_a.py");
+
+    assert_eq!(run.data()["runAll"], false, "{}", run.data());
+    assert_eq!(run.project(ROOT)["reasons"], json!([]));
+    assert_eq!(run.test_files(ROOT), ["tests/test_a.py"]);
+}
+
+#[test]
+fn mypy_option_runs_all_tests_of_the_entry_of_its_config_only() {
+    let repository = repository_with(&with_file(
+        &TWO_PROJECTS,
+        API_CONFIG,
+        "[pytest]\naddopts = --mypy\n",
+    ));
+
+    let run = affected_by(repository.path(), "services/api/app/orders.py");
+
+    assert_eq!(
+        run.project("services/api")["reasons"],
+        json!([{"kind": "checkerPlugin", "option": "--mypy"}])
+    );
+    assert_eq!(run.project("services/web")["runAll"], false);
+}
