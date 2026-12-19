@@ -62,6 +62,7 @@ impl<'t> Analysis<'t> {
             } => PythonSiteClass::Param {
                 function,
                 parameter,
+                prefix: None,
             },
             Derivation::Constant | Derivation::Opaque => PythonSiteClass::Unbounded,
         }

@@ -1,4 +1,4 @@
-//! String literals of test files that name a module or a repository path.
+//! String literals of Python files that name a module or a repository path.
 
 mod python_support;
 
@@ -50,17 +50,23 @@ mod python_test_literal_files {
     }
 
     #[test]
-    fn other_files_record_nothing() {
+    fn literals_of_a_non_default_test_file_name_are_recorded() {
+        let source = r#"load_plugin("app.plugins.csv")"#;
         for path in [
+            "app/tests.py",
+            "app/check_a.py",
             "pkg/mod.py",
             "tests/helpers.py",
             "tests/test.py",
             "tests/contest.py",
         ] {
-            let parsed = parse_at(path, SOURCE);
+            let literals = literals_in(path, source);
             assert_eq!(
-                parsed.file.annotations.get(&PYTHON_TEST_LITERALS),
-                None,
+                literals
+                    .iter()
+                    .map(|(value, _)| value.as_str())
+                    .collect::<Vec<_>>(),
+                vec!["app.plugins.csv"],
                 "{path}"
             );
         }
@@ -68,7 +74,7 @@ mod python_test_literal_files {
 
     #[test]
     fn test_file_without_a_matching_literal_has_no_annotation() {
-        let parsed = parse_at(TEST_FILE, r#"x = "hello""#);
+        let parsed = parse_at(TEST_FILE, r#"x = "hello world""#);
         assert_eq!(parsed.file.annotations.get(&PYTHON_TEST_LITERALS), None);
     }
 }
@@ -85,46 +91,24 @@ mod python_test_literal_modules {
     }
 
     #[test]
-    fn single_segment_without_an_import_is_not_recorded() {
-        assert!(values(r#"x = "pkg""#).is_empty());
+    fn single_segment_identifiers_are_recorded_without_an_import() {
+        assert_eq!(
+            values(r#"plugin_loader("myext"); x = ["pkg", "_p", "Plug9"]"#),
+            vec!["myext", "pkg", "_p", "Plug9"]
+        );
     }
 
     #[test]
-    fn single_segment_equal_to_an_imported_top_level_name_is_recorded() {
-        let imports = [
-            "import pkg",
-            "import pkg.sub.mod",
-            "import pkg.sub as s",
-            "from pkg import mod",
-            "from pkg.sub import mod",
-        ];
-        for import in imports {
-            let source = format!("{import}\nx = \"pkg\"\n");
-            assert_eq!(values(&source), vec!["pkg"], "{import}");
+    fn single_segment_is_recorded_with_or_without_an_import() {
+        for import in ["import pkg", "from pkg import mod", "from . import mod", ""] {
+            let source = format!("{import}\nx = \"pkg\"\ny = \"mod\"\n");
+            assert_eq!(values(&source), vec!["pkg", "mod"], "{import}");
         }
     }
 
     #[test]
-    fn name_bound_by_an_import_is_not_a_top_level_name() {
-        let source = "from pkg import mod\nx = \"mod\"\n";
-        assert!(values(source).is_empty());
-    }
-
-    #[test]
-    fn relative_import_gives_no_top_level_name() {
-        let source = "from . import mod\nfrom .sub import other\nx = \"mod\"\ny = \"sub\"\n";
-        assert!(values(source).is_empty());
-    }
-
-    #[test]
-    fn dynamic_import_gives_a_top_level_name() {
-        let source = "import_module(\"pkg.mod\")\nx = \"pkg\"\n";
-        assert_eq!(values(source), vec!["pkg.mod", "pkg"]);
-    }
-
-    #[test]
-    fn strings_that_are_not_dotted_names_are_not_recorded() {
-        let source = r#"x = ["", "a..b", ".a.b", "a.b.", "1a.b", "a.1", "1.5", "v1.2", "a-b.c", "a b.c", "hello world", "pkg"]"#;
+    fn strings_that_name_neither_a_module_nor_a_path_are_not_recorded() {
+        let source = r#"x = ["", "a-b", "hello world", "a.", "1a", "a b", "a-b.longer7", ".", ".a.b-c", "a.b.c-d"]"#;
         assert!(values(source).is_empty());
     }
 }
@@ -141,7 +125,7 @@ mod python_test_literal_paths {
     }
 
     #[test]
-    fn strings_with_a_known_suffix_are_recorded() {
+    fn strings_with_a_file_suffix_are_recorded() {
         let source = r#"x = ["a.py", "a.json", "a.yaml", "a.yml", "a.toml", "a.txt", "a.csv", "a.cfg", "a.ini", "a-b c.json"]"#;
         assert_eq!(
             values(source),
@@ -161,6 +145,28 @@ mod python_test_literal_paths {
     }
 
     #[test]
+    fn strings_with_any_short_alphanumeric_suffix_are_recorded() {
+        let source = r#"x = ["schema.xml", "page.html", "q.sql", "r.md", "t.j2", "m.pkl", "z.zip", "a.gz", "i.png", "my file.docx", "a-b.bin", "v1.2"]"#;
+        assert_eq!(
+            values(source),
+            vec![
+                "schema.xml",
+                "page.html",
+                "q.sql",
+                "r.md",
+                "t.j2",
+                "m.pkl",
+                "z.zip",
+                "a.gz",
+                "i.png",
+                "my file.docx",
+                "a-b.bin",
+                "v1.2"
+            ]
+        );
+    }
+
+    #[test]
     fn suffix_match_ignores_the_case() {
         assert_eq!(values(r#"x = "DATA-1.JSON""#), vec!["DATA-1.JSON"]);
     }
@@ -173,8 +179,8 @@ mod python_test_literal_paths {
     }
 
     #[test]
-    fn name_without_a_slash_or_a_known_suffix_is_not_recorded() {
-        assert!(values(r#"x = ["data", "a-b.bin", "my file"]"#).is_empty());
+    fn name_without_a_slash_or_a_suffix_that_is_not_an_identifier_is_not_recorded() {
+        assert!(values(r#"x = ["a-b", "my file", "my file.", "a-b.suffix7"]"#).is_empty());
     }
 }
 
@@ -182,9 +188,15 @@ mod python_test_literal_exclusions {
     use super::*;
 
     #[test]
-    fn f_strings_are_not_recorded() {
-        let source = "x = f\"pkg.{name}\"\ny = f\"data/a.json\"\nz = rf\"a.b/{c}\"\n";
+    fn f_strings_with_a_placeholder_are_not_recorded() {
+        let source = "x = f\"pkg.{name}\"\nz = rf\"a.b/{c}\"\nw = f\"a.{{b}}.json\"\n";
         assert!(values(source).is_empty());
+    }
+
+    #[test]
+    fn f_strings_without_a_placeholder_are_recorded() {
+        let source = "y = f\"data/a.json\"\nz = rf\"b/c\"\n";
+        assert_eq!(values(source), vec!["data/a.json", "b/c"]);
     }
 
     #[test]
@@ -255,7 +267,10 @@ mod python_test_literal_spans {
 def test_it(module):
     run(config="conf/a.yaml", extra={"k": "e.f"})
 "#;
-        assert_eq!(values(source), vec!["a.b", "c.d", "conf/a.yaml", "e.f"]);
+        assert_eq!(
+            values(source),
+            vec!["module", "a.b", "c.d", "conf/a.yaml", "k", "e.f"]
+        );
     }
 
     #[test]

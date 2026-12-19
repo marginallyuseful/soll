@@ -76,11 +76,14 @@ pub enum PythonPathKind {
 /// The base of a path reference: the directory of the file, the working directory or the file of an imported module.
 ///
 /// `ModuleFile` has the dotted module name. Its path is relative to that file: `.` is the file and `..` is its directory.
+/// `ImportedNameFile` has the dotted name that `from a import name` binds, as `a.name`. The name is the module `a.name`
+/// or an attribute of `a` that can refer to any module, so the file is only known when no attribute hides the module.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PythonPathAnchor {
     FileDir,
     Cwd,
     ModuleFile(String),
+    ImportedNameFile(String),
 }
 
 /// A repository path that the parser evaluated statically, normalised and relative to its anchor.
@@ -105,6 +108,7 @@ pub enum PythonSiteKind {
     SysModulesWrite,
     ReaderUnresolved,
     SubprocessUnresolved,
+    ComputedMainModule,
 }
 
 /// What limits the set of modules or paths that a site can reach.
@@ -115,11 +119,24 @@ pub enum PythonBound {
     Table(Vec<String>),
 }
 
+/// The constant directory in front of a path that a parameter completes, evaluated like a [`PythonPathRef`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PythonPathBase {
+    pub anchor: PythonPathAnchor,
+    pub path: String,
+}
+
 /// How far a site reaches: a known bound, a function parameter, or anything.
+///
+/// `prefix` is the constant directory that the path starts with: `os.path.join(FIXTURES, name)` has `FIXTURES`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PythonSiteClass {
     Bounded(PythonBound),
-    Param { function: String, parameter: String },
+    Param {
+        function: String,
+        parameter: String,
+        prefix: Option<PythonPathBase>,
+    },
     Unbounded,
 }
 
@@ -151,6 +168,10 @@ pub const PYTHON_MAIN_MODULES: AnnotationKey<Vec<PythonModuleMark>> =
 /// Annotation key for the records of a module-level `pytest_plugins` assignment. pytest loads them for the whole session.
 pub const PYTHON_SESSION_PLUGINS: AnnotationKey<Vec<PythonModuleMark>> =
     AnnotationKey::new("python.session_plugins", TypeTag::VecPythonModuleMark);
+
+/// Annotation key for the literal words of the commands that run no Python interpreter. Absent when the file has none.
+pub const PYTHON_PROGRAMS: AnnotationKey<Vec<PythonTestLiteral>> =
+    AnnotationKey::new("python.programs", TypeTag::VecPythonTestLiteral);
 
 /// Annotation key for the statically evaluated repository paths.
 pub const PYTHON_PATH_REFS: AnnotationKey<Vec<PythonPathRef>> =
