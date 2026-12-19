@@ -247,7 +247,10 @@ impl<'t> Analysis<'t> {
                 }),
                 None => PathEval::Unknown,
             },
-            None if TEMPORARY_NAMES.contains(&name) => PathEval::External,
+            None if TEMPORARY_NAMES.contains(&name) => {
+                self.record_temp_param_use(name);
+                PathEval::External
+            }
             None => PathEval::Unknown,
         }
     }

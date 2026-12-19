@@ -18,7 +18,7 @@ mod resources;
 mod syntax;
 mod values;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use soll_core::annotations::{AnnotationKey, TypeTag};
@@ -230,12 +230,17 @@ pub const PYTHON_HOOKS: AnnotationKey<Vec<String>> =
     AnnotationKey::new("python.hooks", TypeTag::VecString);
 
 /// Annotation key for the fixture definitions: each fixture name with the encoded [`PythonFixtureValue`] of each definition.
-pub const PYTHON_FIXTURES: AnnotationKey<HashMap<String, Vec<String>>> =
+pub const PYTHON_FIXTURES: AnnotationKey<BTreeMap<String, Vec<String>>> =
     AnnotationKey::new("python.fixtures", TypeTag::HashMapStringVecString);
 
 /// Annotation key for the argument names of the parametrize calls and marks. Absent when the file has none.
 pub const PYTHON_PARAMETRIZED: AnnotationKey<Vec<String>> =
     AnnotationKey::new("python.parametrized", TypeTag::VecString);
+
+/// Annotation key for the built-in temporary names that a function parameter of the file reads as a temporary path.
+/// The taint step uses it when the repository binds such a name, because the dropped sites can then read a repository path.
+pub const PYTHON_TEMP_PARAM_USES: AnnotationKey<Vec<String>> =
+    AnnotationKey::new("python.temp_param_uses", TypeTag::VecString);
 
 /// Annotation key set to `true` when a parametrize call or a fixture `name=` argument is computed.
 pub const PYTHON_COMPUTED_FIXTURE_NAMES: AnnotationKey<bool> =
@@ -357,6 +362,11 @@ impl LanguageParser for PythonParser {
             parsed.annotations.set(&PYTHON_SCRIPT, &true);
         }
         fixture_facts.annotate(&mut parsed.annotations);
+        set_if_not_empty(
+            &mut parsed.annotations,
+            &PYTHON_TEMP_PARAM_USES,
+            extractor.analysis.temp_param_uses(),
+        );
         parsed
     }
 }

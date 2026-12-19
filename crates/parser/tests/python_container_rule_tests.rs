@@ -181,8 +181,7 @@ fn two_nested_literal_loops_keep_a_record_for_each_pass() {
 }
 
 #[test]
-#[ignore = "takes 11.6 s in a release build: the scan of 3000 words at each of 300 calls remains"]
-fn many_plus_equals_steps_and_calls_finish_fast() {
+fn many_plus_equals_steps_and_calls_finish_fast_and_give_a_site() {
     let mut body = String::from("def test_steps():\n    cmd = [sys.executable]\n");
     for index in 0..3000 {
         body.push_str(&format!("    cmd += [\"-X{index}\"]\n"));
@@ -195,7 +194,7 @@ fn many_plus_equals_steps_and_calls_finish_fast() {
     let elapsed = started.elapsed();
     assert!(elapsed < time_limit(Duration::from_secs(1)), "{elapsed:?}");
     assert!(
-        !has_unbounded_subprocess_site(&parsed),
+        has_unbounded_subprocess_site(&parsed),
         "{:?}",
         parsed.sites()
     );

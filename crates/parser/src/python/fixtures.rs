@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 use soll_core::Annotations;
 use tree_sitter::Node;
@@ -22,7 +22,7 @@ const NESTED_SCOPES: &[&str] = &["function_definition", "lambda", "class_definit
 /// The fixture definitions and parametrize names of one file.
 /// The taint step joins them over all files to decide on [`PythonSiteClass::FixtureParam`] sites.
 pub(super) struct FixtureFacts {
-    definitions: HashMap<String, Vec<(usize, PythonFixtureValue)>>,
+    definitions: BTreeMap<String, Vec<(usize, PythonFixtureValue)>>,
     parametrized: Vec<String>,
     computed_names: bool,
 }
@@ -30,7 +30,7 @@ pub(super) struct FixtureFacts {
 impl FixtureFacts {
     pub(super) fn annotate(self, annotations: &mut Annotations) {
         if !self.definitions.is_empty() {
-            let encoded: HashMap<String, Vec<String>> = self
+            let encoded: BTreeMap<String, Vec<String>> = self
                 .definitions
                 .into_iter()
                 .map(|(name, mut values)| {
@@ -60,10 +60,13 @@ enum FixtureName {
 impl<'t> Analysis<'t> {
     pub(super) fn fixture_facts(&self, root: Node<'t>) -> FixtureFacts {
         let mut facts = FixtureFacts {
-            definitions: HashMap::new(),
+            definitions: BTreeMap::new(),
             parametrized: Vec::new(),
             computed_names: false,
         };
+        if self.is_conftest_or_test_module() {
+            self.add_module_bindings(root, &mut facts);
+        }
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {
             pending.extend(named_children(node));
@@ -86,6 +89,38 @@ impl<'t> Analysis<'t> {
             }
         }
         facts
+    }
+
+    fn add_module_bindings(&self, root: Node<'t>, facts: &mut FixtureFacts) {
+        let fixture_functions = self.module_fixture_function_names(root);
+        for (name, bindings) in self.module_bindings(root) {
+            let fixture_count = fixture_functions
+                .iter()
+                .filter(|function| **function == name)
+                .count();
+            if bindings.len() > fixture_count {
+                let pseudo = (usize::MAX, PythonFixtureValue::Other);
+                facts
+                    .definitions
+                    .entry(name.to_string())
+                    .or_default()
+                    .push(pseudo);
+            }
+        }
+        if has_a_star_import(root) {
+            facts.computed_names = true;
+        }
+    }
+
+    fn module_fixture_function_names(&self, root: Node<'t>) -> Vec<&'t str> {
+        named_children(root)
+            .into_iter()
+            .filter(|statement| statement.kind() == "decorated_definition")
+            .filter_map(|statement| statement.child_by_field_name("definition"))
+            .filter(|definition| self.fixture_name(*definition).is_some())
+            .filter_map(|definition| definition.child_by_field_name("name"))
+            .map(|name| text(name, self.source))
+            .collect()
     }
 
     /// Gives the site class of a path that is temporary when one fixture parameter is a temporary path.
@@ -293,10 +328,34 @@ impl<'t> Analysis<'t> {
     }
 
     fn is_parametrize_call(&self, call: Node<'t>) -> bool {
-        call.child_by_field_name("function")
-            .filter(|function| function.kind() == "attribute")
-            .and_then(|function| function.child_by_field_name("attribute"))
-            .is_some_and(|attribute| text(attribute, self.source) == "parametrize")
+        let Some(function) = call.child_by_field_name("function") else {
+            return false;
+        };
+        match function.kind() {
+            "attribute" => function
+                .child_by_field_name("attribute")
+                .is_some_and(|attribute| text(attribute, self.source) == "parametrize"),
+            "identifier" => self.is_parametrize_alias(root_of(call), function),
+            _ => false,
+        }
+    }
+
+    fn is_parametrize_alias(&self, root: Node<'t>, callee: Node<'t>) -> bool {
+        let module = ScopeRef {
+            node: root,
+            kind: ScopeKind::Module,
+        };
+        let is_parametrize = |names: Option<Vec<String>>| {
+            names.is_some_and(|names| names.last().is_some_and(|last| last == "parametrize"))
+        };
+        let name = text(callee, self.source);
+        self.scope_bindings(module, name)
+            .iter()
+            .any(|binding| match binding {
+                Binding::Assign(value) => is_parametrize(self.dotted_names(*value)),
+                Binding::Import { .. } => is_parametrize(self.dotted_names(callee)),
+                _ => false,
+            })
     }
 
     fn parametrize_names(&self, call: Node<'t>) -> Option<Vec<String>> {
@@ -325,6 +384,17 @@ impl<'t> Analysis<'t> {
                 .collect(),
         )
     }
+}
+
+fn has_a_star_import(root: Node<'_>) -> bool {
+    named_children(root)
+        .into_iter()
+        .filter(|statement| statement.kind() == "import_from_statement")
+        .any(|statement| {
+            named_children(statement)
+                .into_iter()
+                .any(|child| child.kind() == "wildcard_import")
+        })
 }
 
 fn produced_values(function: Node<'_>) -> Vec<Option<Node<'_>>> {

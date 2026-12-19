@@ -8,6 +8,8 @@ use super::paths::{literal_path, PathEval, PathValue};
 use super::syntax::{named_children, text, unwrap_parentheses, Args};
 use super::values::{python_escape, Escape};
 
+const MAX_PLUS_EQUALS_STEPS: usize = 256;
+
 const WORD_CONVERSIONS: &[&[&str]] =
     &[&["str"], &["os", "fspath"], &["pathlib", "Path"], &["Path"]];
 use super::{
@@ -488,7 +490,13 @@ impl<'t> Extractor<'_, 't> {
                 })
                 .collect();
             if matches!(self.extended_list(list, chain, 0), Command::Unknown) {
-                values.extend(extended_values(&uses));
+                let extensions = extended_values(&uses);
+                if extensions.len() > MAX_PLUS_EQUALS_STEPS {
+                    let class = Some(PythonSiteClass::Unbounded);
+                    self.push_site(call, PythonSiteKind::SubprocessUnresolved, class);
+                    continue;
+                }
+                values.extend(extensions);
             }
             for value in values {
                 let class = self.param_class(value, chain);
@@ -728,6 +736,9 @@ impl<'t> Extractor<'_, 't> {
             return None;
         }
         let extensions = extended_values(&uses);
+        if extensions.len() > MAX_PLUS_EQUALS_STEPS {
+            return None;
+        }
         let others = bindings
             .iter()
             .filter(|binding| matches!(binding, Binding::Other))
@@ -1169,12 +1180,20 @@ impl<'t> Extractor<'_, 't> {
                         self.push_path_ref(call, PythonPathKind::FileRead, &path);
                     }
                 }
-                Token::Expression(node) => {
-                    if self.analysis.eval_path(*node, chain, 0) == PathEval::Unknown {
+                Token::Expression(node) => match self.analysis.eval_path(*node, chain, 0) {
+                    PathEval::Unknown => {
                         let class = self.param_class(*node, chain);
                         self.push_site(call, PythonSiteKind::ReaderUnresolved, Some(class));
                     }
-                }
+                    PathEval::Repo(path) => {
+                        if let Some(path) = cwd_data_path(path, cwd) {
+                            if !self.has_path_ref(call, &path) {
+                                self.push_path_ref(call, PythonPathKind::FileRead, &path);
+                            }
+                        }
+                    }
+                    PathEval::External => {}
+                },
                 Token::Word(_) | Token::Separator(_) => {}
             }
         }
@@ -1965,6 +1984,17 @@ fn data_path(word: &str, cwd: &Directory<'_>) -> Option<PathValue> {
         return None;
     };
     if path.is_directory_of_the_file_or_an_ancestor() {
+        return None;
+    }
+    match cwd {
+        Directory::Inherited => Some(path),
+        Directory::Known(base) => Some(path.under(base.clone())),
+        Directory::External | Directory::Computed(_) => None,
+    }
+}
+
+fn cwd_data_path(path: PathValue, cwd: &Directory<'_>) -> Option<PathValue> {
+    if path.anchor != PythonPathAnchor::Cwd || path.is_directory_of_the_file_or_an_ancestor() {
         return None;
     }
     match cwd {

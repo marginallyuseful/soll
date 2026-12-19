@@ -1,5 +1,5 @@
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use tree_sitter::Node;
 
@@ -121,6 +121,7 @@ pub(super) struct Analysis<'t> {
     pub(super) path_memo: NameMemo<'t, PathEval>,
     pub(super) derivation_memo: NameMemo<'t, Derivation>,
     pub(super) module_fixture_names: OnceCell<HashSet<String>>,
+    temp_param_uses: RefCell<BTreeSet<String>>,
     cuts: Cell<usize>,
     binding_visits: Cell<usize>,
     loop_passes: Cell<usize>,
@@ -158,6 +159,7 @@ impl<'t> Analysis<'t> {
             path_memo: NameMemo::default(),
             derivation_memo: NameMemo::default(),
             module_fixture_names: OnceCell::new(),
+            temp_param_uses: RefCell::new(BTreeSet::new()),
             cuts: Cell::new(0),
             binding_visits: Cell::new(0),
             loop_passes: Cell::new(0),
@@ -274,6 +276,25 @@ impl<'t> Analysis<'t> {
             }
         }
         None
+    }
+
+    pub(super) fn module_bindings(
+        &self,
+        module: Node<'t>,
+    ) -> impl Iterator<Item = (&str, &[Binding<'t>])> {
+        self.scopes
+            .get(&module.id())
+            .into_iter()
+            .flat_map(|index| index.iter())
+            .map(|(name, bindings)| (name.as_str(), bindings.as_slice()))
+    }
+
+    pub(super) fn record_temp_param_use(&self, name: &str) {
+        self.temp_param_uses.borrow_mut().insert(name.to_string());
+    }
+
+    pub(super) fn temp_param_uses(&self) -> Vec<String> {
+        self.temp_param_uses.borrow().iter().cloned().collect()
     }
 
     pub(super) fn scope_bindings(&self, scope: ScopeRef<'t>, name: &str) -> &[Binding<'t>] {
