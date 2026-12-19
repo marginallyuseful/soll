@@ -84,6 +84,13 @@ impl<'t> Args<'t> {
         })
     }
 
+    pub(super) fn values(&self) -> impl Iterator<Item = Node<'t>> + '_ {
+        self.positional
+            .iter()
+            .copied()
+            .chain(self.keywords.iter().map(|(_, value)| *value))
+    }
+
     pub(super) fn positional_count(&self) -> usize {
         self.positional.len()
     }

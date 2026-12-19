@@ -58,7 +58,8 @@ const PROCESS_CALLS: &[(&[&str], CommandSource)] = &[
 
 const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh"];
 
-const PROGRAMS_WITH_ANOTHER_MODULE_FLAG: &[&str] = &["git", "pytest", "py.test"];
+const PROGRAMS_WITH_ANOTHER_MODULE_FLAG: &[&str] =
+    &["git", "pytest", "py.test", "hg", "svn", "docker"];
 
 enum Token<'t> {
     Literal(String),
@@ -490,7 +491,7 @@ impl<'t> Extractor<'_, 't> {
         match module {
             Some(Token::Literal(module)) => self.push_main_module(module, call),
             Some(Token::Expression(node)) => {
-                let class = self.param_class(*node, chain);
+                let class = self.analysis.module_name_class(*node, chain);
                 self.push_site(call, PythonSiteKind::ComputedMainModule, Some(class));
             }
             _ => {}

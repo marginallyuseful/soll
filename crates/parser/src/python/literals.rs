@@ -106,11 +106,12 @@ fn is_identifier(segment: &str) -> bool {
 }
 
 fn names_a_path(value: &str) -> bool {
-    let looks_like_a_path = value.contains('/') || has_file_suffix(value);
+    let is_one_word = !value.is_empty() && !value.contains(char::is_whitespace);
+    let looks_like_a_path = is_one_word || value.contains('/') || has_file_suffix(value);
     looks_like_a_path && matches!(literal_path(value), PathEval::Repo(_))
 }
 
-fn has_file_suffix(value: &str) -> bool {
+pub(super) fn has_file_suffix(value: &str) -> bool {
     value.rsplit_once('.').is_some_and(|(_, suffix)| {
         (1..=MAX_SUFFIX_LENGTH).contains(&suffix.len())
             && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric())

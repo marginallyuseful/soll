@@ -1799,7 +1799,10 @@ mod python_package_resource_readers {
     #[test]
     fn local_function_named_like_a_package_reader_is_not_a_reader() {
         let parsed = parse("get_data(\"pkg\", \"x.json\")\nread_text(\"pkg\", \"x\")\n");
-        assert!(parsed.path_refs().is_empty());
+        assert_eq!(
+            parsed.path_refs(),
+            vec![(FileRead, Cwd, "x.json".to_string())]
+        );
         assert!(parsed.sites().is_empty());
     }
 }

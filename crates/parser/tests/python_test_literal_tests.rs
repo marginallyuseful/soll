@@ -107,8 +107,8 @@ mod python_test_literal_modules {
     }
 
     #[test]
-    fn strings_that_name_neither_a_module_nor_a_path_are_not_recorded() {
-        let source = r#"x = ["", "a-b", "hello world", "a.", "1a", "a b", "a-b.longer7", ".", ".a.b-c", "a.b.c-d"]"#;
+    fn empty_strings_and_text_with_whitespace_are_not_recorded() {
+        let source = r#"x = ["", "hello world", "a b", "my file", "my file."]"#;
         assert!(values(source).is_empty());
     }
 }
@@ -179,8 +179,26 @@ mod python_test_literal_paths {
     }
 
     #[test]
-    fn name_without_a_slash_or_a_suffix_that_is_not_an_identifier_is_not_recorded() {
-        assert!(values(r#"x = ["a-b", "my file", "my file.", "a-b.suffix7"]"#).is_empty());
+    fn any_relative_word_is_recorded() {
+        let source =
+            r#"x = ["a-b", "a.", "1a", "a-b.longer7", ".a.b-c", "a.b.c-d", "demo-project"]"#;
+        assert_eq!(
+            values(source),
+            vec![
+                "a-b",
+                "a.",
+                "1a",
+                "a-b.longer7",
+                ".a.b-c",
+                "a.b.c-d",
+                "demo-project"
+            ]
+        );
+    }
+
+    #[test]
+    fn absolute_words_are_not_recorded() {
+        assert!(values(r#"x = ["/etc/x", "~/x", "https://x.org/a"]"#).is_empty());
     }
 }
 

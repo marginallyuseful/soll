@@ -3,11 +3,13 @@ use tree_sitter::Node;
 use super::analysis::{ends_with, is_exactly, ScopeRef};
 use super::extract::span_of;
 use super::imports::embedded_imports;
-use super::paths::{literal_path, PathEval};
+use super::literals::has_file_suffix;
+use super::paths::{literal_path, PathEval, PathValue};
 use super::resources::is_package_reader;
 use super::syntax::{named_children, text, unwrap_parentheses, Args};
 use super::{
-    Extractor, PythonBound, PythonPathKind, PythonSiteClass, PythonSiteKind, PythonStringTarget,
+    Extractor, PythonBound, PythonPathAnchor, PythonPathKind, PythonSiteClass, PythonSiteKind,
+    PythonStringTarget,
 };
 
 const OPENER_FUNCTIONS: &[(&[&str], &str)] = &[
@@ -88,6 +90,48 @@ impl<'t> Extractor<'_, 't> {
         self.package_reader_call(call, names.as_deref(), &args, chain);
         self.chdir_call(call, function, &args, chain);
         self.pytest_plugins_call(call, function, &args, chain);
+        self.path_arguments(call, &args, chain);
+    }
+
+    fn path_arguments(&mut self, call: Node<'t>, args: &Args<'t>, chain: &[ScopeRef<'t>]) {
+        let span = span_of(call);
+        let builds_a_path = self.analysis.eval_path(call, chain, 0) != PathEval::Unknown;
+        let is_handled = self
+            .path_refs
+            .iter()
+            .map(|reference| reference.start)
+            .chain(self.sites.iter().map(|site| site.start))
+            .any(|start| start == span.start);
+        if builds_a_path || is_handled {
+            return;
+        }
+        for argument in args.values() {
+            let Some(path) = self.argument_path(argument, chain) else {
+                continue;
+            };
+            self.push_path_ref(call, PythonPathKind::FileRead, &path);
+        }
+    }
+
+    fn argument_path(&self, argument: Node<'t>, chain: &[ScopeRef<'t>]) -> Option<PathValue> {
+        if argument.kind() == "string" {
+            let literal = self.analysis.const_string(argument, chain, 0)?;
+            let looks_like_a_path = !literal.contains([' ', '\t', '\n', '*', '?', '['])
+                && (literal.contains('/') || has_file_suffix(&literal));
+            return match literal_path(&literal) {
+                PathEval::Repo(path) if looks_like_a_path => Some(path),
+                _ => None,
+            };
+        }
+        match self.analysis.eval_path(argument, chain, 0) {
+            PathEval::Repo(path)
+                if path.anchor != PythonPathAnchor::Cwd
+                    && !path.is_directory_of_the_file_or_an_ancestor() =>
+            {
+                Some(path)
+            }
+            _ => None,
+        }
     }
 
     pub(super) fn assignment(&mut self, node: Node<'t>, chain: &[ScopeRef<'t>]) {
@@ -170,7 +214,7 @@ impl<'t> Extractor<'_, 't> {
                 Some(name) => match self.analysis.const_string(name, chain, 0) {
                     Some(module) => self.push_main_module(&module, call),
                     None => {
-                        let class = self.param_class(name, chain);
+                        let class = self.analysis.module_name_class(name, chain);
                         self.push_site(call, PythonSiteKind::ComputedMainModule, Some(class));
                     }
                 },
