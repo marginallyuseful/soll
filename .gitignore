@@ -17,3 +17,5 @@ docs/plans/.mutants-watermark
 
 # Local tdd-guard / secrets
 .env
+
+crates/integration-tests/fixtures/**/__pycache__/

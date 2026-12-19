@@ -1340,3 +1340,64 @@ describe("loadRuns: editable", () => {
     );
   });
 });
+
+describe("main corpus: tainted conftest", () => {
+  const main = driver.FIXTURES[0];
+  const global = driver.FIXTURES[2];
+
+  function conftests(repo: string): string[] {
+    return (readdirSync(repo, { recursive: true }) as string[]).filter((rel) => rel.endsWith("conftest.py"));
+  }
+
+  test("has no conftest that reads the environment", () => {
+    const readers = conftests(main.repo).filter((rel) =>
+      /environ|getenv/.test(readFileSync(join(main.repo, rel), "utf8")),
+    );
+    expect(readers).toEqual([]);
+  });
+
+  test("moved the sys.path edit and the unresolved read to the global corpus", () => {
+    for (const dir of ["tests/syspath_tests", "tests/cfgread_tests"]) {
+      expect(existsSync(join(main.repo, dir))).toBe(false);
+      expect(readFileSync(join(global.repo, dir, "conftest.py"), "utf8")).toMatch(/environ/);
+    }
+  });
+
+  test("moved the files that the two patterns read", () => {
+    for (const rel of ["extra/extra_mod.py", "data/c.json"]) {
+      expect(existsSync(join(main.repo, rel))).toBe(false);
+      expect(existsSync(join(global.repo, rel))).toBe(true);
+    }
+  });
+
+  test("runs the mutations of patterns 63 and 64 in the global session", () => {
+    const moved = driver.loadMutations(global.mutationsPath).filter((m) => [63, 64].includes(m.pattern));
+    expect(moved.map((m) => m.id).sort()).toEqual(["corrupt-data-c", "raise-extra-extra-mod"]);
+    for (const m of moved) expect(m.run).toBe("global");
+    const inMain = driver.loadMutations(main.mutationsPath).filter((m) => [63, 64].includes(m.pattern));
+    expect(inMain).toEqual([]);
+  });
+
+  test("keeps no result of the moved mutations in the main expected.json", () => {
+    const expected = JSON.parse(readFileSync(main.expectedPath, "utf8")) as Expected;
+    expect(Object.keys(expected.mutations)).not.toContain("corrupt-data-c");
+    expect(Object.keys(expected.mutations)).not.toContain("raise-extra-extra-mod");
+  });
+});
+
+describe("fixture bytecode", () => {
+  const root = join(dirname(driver.FIXTURES[0].repo), "..");
+
+  test("tracks no bytecode below the fixtures", () => {
+    const run = Bun.spawnSync(["git", "ls-files", "."], { cwd: root });
+    const tracked = run.stdout.toString().split("\n");
+    expect(tracked.filter((path) => /__pycache__|\.pyc$/.test(path))).toEqual([]);
+  });
+
+  test("ignores bytecode below each fixture repository", () => {
+    for (const fixture of driver.FIXTURES) {
+      const path = join(fixture.repo, "pkg/__pycache__/mod.cpython-312.pyc");
+      expect(Bun.spawnSync(["git", "check-ignore", "-q", path], { cwd: root }).exitCode).toBe(0);
+    }
+  });
+});

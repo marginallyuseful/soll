@@ -1719,22 +1719,6 @@
     "pattern": 62
   },
   {
-    "id": "raise-extra-extra-mod",
-    "file": "extra/extra_mod.py",
-    "kind": "raise-at-import",
-    "pattern": 63,
-    "find": "\"\"\"extra/extra_mod.py module.\"\"\"",
-    "replace": "\"\"\"extra/extra_mod.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")"
-  },
-  {
-    "id": "corrupt-data-c",
-    "file": "data/c.json",
-    "kind": "corrupt-data",
-    "find": "{\"mode\": \"fast\"}",
-    "replace": "{\"mode\": \"fast\"",
-    "pattern": 64
-  },
-  {
     "id": "delete-src-basic-math-ops",
     "file": "src/basic/math_ops.py",
     "kind": "delete-file",

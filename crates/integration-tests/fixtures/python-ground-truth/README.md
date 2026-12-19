@@ -4,9 +4,9 @@ A synthetic Python project with a pytest suite. It gives the ground truth for th
 
 All code here is synthetic.
 
-A second corpus with several pytest sessions is in `../python-ground-truth-config/`. A third corpus has the patterns that make soll run all tests of the project, in `../python-ground-truth-global/`. The same driver runs all three.
+A second corpus with several pytest sessions is in `../python-ground-truth-config/`. A third corpus has the patterns that make soll run all tests of the project or select each test file, in `../python-ground-truth-global/`. The same driver runs all three.
 
-This corpus has none of those patterns. So the share of test files that soll selects for a mutation measures the precision of the selection.
+This corpus has none of those patterns. It also has no `conftest.py` that soll taints (patterns 63 and 64 are in the global corpus), because such a conftest makes each test file below it depend on the unknown, and each mutation then selects every test file. So the share of test files that soll selects for a mutation measures the precision of the selection.
 
 ## Files
 
@@ -90,8 +90,6 @@ Each pattern has a number. A mutation names its pattern in the `pattern` field.
 | 60 | `pytest11` entry point. pytest loads the plugin for each run. A raise is a startup failure. A changed fixture value fails its user | `localplug/` | |
 | 61 | `*_test.py` file name, the second default of `python_files`. The `basic/` mutations fail it | `tests/sum_test.py` | |
 | 62 | Edit of `python_files` and `norecursedirs`. A narrowed `python_files` drops `tests/sum_test.py`. `norecursedirs` drops `tests/side_b_tests/`. No marker, as for pattern 39 | `pyproject.toml` | |
-| 63 | Class 4, `sys.path` edit that soll cannot evaluate: a conftest inserts a directory from the environment with a default. A raise in `extra/extra_mod.py` fails its importer | `extra/`, `tests/syspath_tests/` | |
-| 64 | Class 4, unresolved read in a `conftest.py`: a fixture reads `c.json` from a directory that comes from the environment. A corrupt file fails each user of the fixture | `data/c.json`, `tests/cfgread_tests/` | |
 | 65 | Deleted module. `delete-src-basic-math-ops` deletes `basic/math_ops.py`. Each importer fails. soll sets `runAll` with the reason `deletedFile` | `basic/math_ops.py` | |
 | 67 | The same regular package `dup` in two roots. `src` comes first on `sys.path`, so `src/dup/mod.py` wins. A raise in `plugins_root/dup/mod.py` is a control. soll gives an edge to each candidate, so it selects the importer for both | `src/dup/`, `plugins_root/dup/`, `tests/test_dup_package.py` | `expect: no-failure` on `raise-plugins-root-dup-mod` |
 | 68 | `mocker.patch("mockpkg.mod.fetch")` with pytest-mock pinned. The test has no other import of the module. A raise in `mockpkg/mod.py` fails the test | `mockpkg/`, `tests/test_mocker_patch.py` | |
@@ -107,7 +105,7 @@ Each pattern has a number. A mutation names its pattern in the `pattern` field.
 
 The `gap` field marks a mutation where a static import graph has no path to the failing test file. The marker names the reason.
 
-The class 4 patterns 53 to 59, 63 and 64 have no marker. soll taints these test files, so it selects them.
+The class 4 patterns 53 to 59 have no marker. soll taints these test files, so it selects them.
 
 | Marker | Meaning |
 |--------|---------|
@@ -195,7 +193,7 @@ bun scripts/python-soll-check.ts --soll target/release/soll
 bun scripts/python-soll-check.ts --soll target/release/soll --only <id>[,<id>]
 ```
 
-For each mutation, the script builds a git repository with the corpus as `HEAD~1` and the mutation as `HEAD`. It runs `soll affected pytest --base HEAD~1`. Each corpus has one report: the counts of pass, miss, gap, control and error, one line for each miss, and the median share of the test files that soll selects. A miss is a failing test file that soll does not select. The script exits 1 on a miss without a gap marker or on an error, in any corpus.
+For each mutation, the script builds a git repository with the corpus as `HEAD~1` and the mutation as `HEAD`. It runs `soll affected pytest --base HEAD~1`. Each corpus has one report: the counts of pass, miss, gap, control and error, one line for each miss, and the median share of the test files that soll selects. The script exits 1 on a miss without a gap marker or on an error, in any corpus.
 
 ## Order dependence
 
