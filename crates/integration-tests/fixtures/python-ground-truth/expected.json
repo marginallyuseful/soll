@@ -7,6 +7,9 @@
     "tests/api_tests/test_api_two.py",
     "tests/auto_tests/test_autouse_a.py",
     "tests/auto_tests/test_autouse_b.py",
+    "tests/cfgread_tests/test_cfg_a.py",
+    "tests/cfgread_tests/test_cfg_b.py",
+    "tests/cfgread_tests/test_cfg_none.py",
     "tests/chain_tests/test_conftest_nested_only.py",
     "tests/chain_tests/test_conftest_override.py",
     "tests/devtools_tests/test_devtools_calc.py",
@@ -19,6 +22,7 @@
     "tests/star_tests/test_star_plain.py",
     "tests/star_tests/test_star_uses.py",
     "tests/sum_test.py",
+    "tests/syspath_tests/test_extra_mod.py",
     "tests/test_alias_a_installs.py",
     "tests/test_alias_b_only.py",
     "tests/test_basic_math.py",
@@ -225,6 +229,9 @@
         "tests/api_tests/test_api_two.py",
         "tests/auto_tests/test_autouse_a.py",
         "tests/auto_tests/test_autouse_b.py",
+        "tests/cfgread_tests/test_cfg_a.py",
+        "tests/cfgread_tests/test_cfg_b.py",
+        "tests/cfgread_tests/test_cfg_none.py",
         "tests/chain_tests/test_conftest_nested_only.py",
         "tests/chain_tests/test_conftest_override.py",
         "tests/devtools_tests/test_devtools_calc.py",
@@ -237,6 +244,7 @@
         "tests/star_tests/test_star_plain.py",
         "tests/star_tests/test_star_uses.py",
         "tests/sum_test.py",
+        "tests/syspath_tests/test_extra_mod.py",
         "tests/test_alias_a_installs.py",
         "tests/test_alias_b_only.py",
         "tests/test_basic_math.py",
@@ -456,6 +464,13 @@
         "tests/test_marks.py"
       ]
     },
+    "corrupt-data-c": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/cfgread_tests/test_cfg_a.py",
+        "tests/cfgread_tests/test_cfg_b.py"
+      ]
+    },
     "corrupt-data-unresolved": {
       "outcome": "failed",
       "failing_test_files": [
@@ -557,6 +572,9 @@
         "tests/api_tests/test_api_two.py",
         "tests/auto_tests/test_autouse_a.py",
         "tests/auto_tests/test_autouse_b.py",
+        "tests/cfgread_tests/test_cfg_a.py",
+        "tests/cfgread_tests/test_cfg_b.py",
+        "tests/cfgread_tests/test_cfg_none.py",
         "tests/chain_tests/test_conftest_nested_only.py",
         "tests/chain_tests/test_conftest_override.py",
         "tests/devtools_tests/test_devtools_calc.py",
@@ -569,6 +587,7 @@
         "tests/star_tests/test_star_plain.py",
         "tests/star_tests/test_star_uses.py",
         "tests/sum_test.py",
+        "tests/syspath_tests/test_extra_mod.py",
         "tests/test_alias_a_installs.py",
         "tests/test_alias_b_only.py",
         "tests/test_basic_math.py",
@@ -672,6 +691,12 @@
         "tests/test_warns.py"
       ]
     },
+    "raise-extra-extra-mod": {
+      "outcome": "failed",
+      "failing_test_files": [
+        "tests/syspath_tests/test_extra_mod.py"
+      ]
+    },
     "raise-loadable-greeter": {
       "outcome": "failed",
       "failing_test_files": [
@@ -692,6 +717,9 @@
         "tests/api_tests/test_api_two.py",
         "tests/auto_tests/test_autouse_a.py",
         "tests/auto_tests/test_autouse_b.py",
+        "tests/cfgread_tests/test_cfg_a.py",
+        "tests/cfgread_tests/test_cfg_b.py",
+        "tests/cfgread_tests/test_cfg_none.py",
         "tests/chain_tests/test_conftest_nested_only.py",
         "tests/chain_tests/test_conftest_override.py",
         "tests/devtools_tests/test_devtools_calc.py",
@@ -704,6 +732,7 @@
         "tests/star_tests/test_star_plain.py",
         "tests/star_tests/test_star_uses.py",
         "tests/sum_test.py",
+        "tests/syspath_tests/test_extra_mod.py",
         "tests/test_alias_a_installs.py",
         "tests/test_alias_b_only.py",
         "tests/test_basic_math.py",
@@ -1453,6 +1482,9 @@
         "tests/api_tests/test_api_two.py",
         "tests/auto_tests/test_autouse_a.py",
         "tests/auto_tests/test_autouse_b.py",
+        "tests/cfgread_tests/test_cfg_a.py",
+        "tests/cfgread_tests/test_cfg_b.py",
+        "tests/cfgread_tests/test_cfg_none.py",
         "tests/chain_tests/test_conftest_nested_only.py",
         "tests/chain_tests/test_conftest_override.py",
         "tests/devtools_tests/test_devtools_calc.py",
@@ -1465,6 +1497,7 @@
         "tests/star_tests/test_star_plain.py",
         "tests/star_tests/test_star_uses.py",
         "tests/sum_test.py",
+        "tests/syspath_tests/test_extra_mod.py",
         "tests/test_alias_a_installs.py",
         "tests/test_alias_b_only.py",
         "tests/test_basic_math.py",
@@ -1541,6 +1574,9 @@
         "tests/api_tests/test_api_two.py",
         "tests/auto_tests/test_autouse_a.py",
         "tests/auto_tests/test_autouse_b.py",
+        "tests/cfgread_tests/test_cfg_a.py",
+        "tests/cfgread_tests/test_cfg_b.py",
+        "tests/cfgread_tests/test_cfg_none.py",
         "tests/chain_tests/test_conftest_nested_only.py",
         "tests/chain_tests/test_conftest_override.py",
         "tests/devtools_tests/test_devtools_calc.py",
@@ -1553,6 +1589,7 @@
         "tests/star_tests/test_star_plain.py",
         "tests/star_tests/test_star_uses.py",
         "tests/sum_test.py",
+        "tests/syspath_tests/test_extra_mod.py",
         "tests/test_alias_a_installs.py",
         "tests/test_alias_b_only.py",
         "tests/test_basic_math.py",
@@ -1656,6 +1693,9 @@
         "tests/api_tests/test_api_two.py",
         "tests/auto_tests/test_autouse_a.py",
         "tests/auto_tests/test_autouse_b.py",
+        "tests/cfgread_tests/test_cfg_a.py",
+        "tests/cfgread_tests/test_cfg_b.py",
+        "tests/cfgread_tests/test_cfg_none.py",
         "tests/chain_tests/test_conftest_nested_only.py",
         "tests/chain_tests/test_conftest_override.py",
         "tests/devtools_tests/test_devtools_calc.py",
@@ -1668,6 +1708,7 @@
         "tests/star_tests/test_star_plain.py",
         "tests/star_tests/test_star_uses.py",
         "tests/sum_test.py",
+        "tests/syspath_tests/test_extra_mod.py",
         "tests/test_alias_a_installs.py",
         "tests/test_alias_b_only.py",
         "tests/test_basic_math.py",
@@ -1908,6 +1949,9 @@
         "tests/api_tests/test_api_two.py",
         "tests/auto_tests/test_autouse_a.py",
         "tests/auto_tests/test_autouse_b.py",
+        "tests/cfgread_tests/test_cfg_a.py",
+        "tests/cfgread_tests/test_cfg_b.py",
+        "tests/cfgread_tests/test_cfg_none.py",
         "tests/chain_tests/test_conftest_nested_only.py",
         "tests/chain_tests/test_conftest_override.py",
         "tests/devtools_tests/test_devtools_calc.py",
@@ -1920,6 +1964,7 @@
         "tests/star_tests/test_star_plain.py",
         "tests/star_tests/test_star_uses.py",
         "tests/sum_test.py",
+        "tests/syspath_tests/test_extra_mod.py",
         "tests/test_alias_a_installs.py",
         "tests/test_alias_b_only.py",
         "tests/test_basic_math.py",

@@ -84,12 +84,14 @@ Each pattern has a number. A mutation names its pattern in the `pattern` field.
 | 60 | `pytest11` entry point. pytest loads the plugin for each run. A raise is a startup failure. A changed fixture value fails its user | `localplug/` | |
 | 61 | `*_test.py` file name, the second default of `python_files`. The `basic/` mutations fail it | `tests/sum_test.py` | |
 | 62 | Edit of `python_files` and `norecursedirs`. A narrowed `python_files` drops `tests/sum_test.py`. `norecursedirs` drops `tests/side_b_tests/`. No marker, as for pattern 39 | `pyproject.toml` | |
+| 63 | Class 4, `sys.path` edit that soll cannot evaluate: a conftest inserts a directory from the environment with a default. A raise in `extra/extra_mod.py` fails its importer | `extra/`, `tests/syspath_tests/` | |
+| 64 | Class 4, unresolved read in a `conftest.py`: a fixture reads `c.json` from a directory that comes from the environment. A corrupt file fails each user of the fixture | `data/c.json`, `tests/cfgread_tests/` | |
 
 ## Markers
 
 The `gap` field marks a mutation where a static import graph has no path to the failing test file. The marker names the reason.
 
-The class 4 patterns 53 to 59 have no marker. soll taints these test files, so it selects them.
+The class 4 patterns 53 to 59, 63 and 64 have no marker. soll taints these test files, so it selects them.
 
 | Marker | Meaning |
 |--------|---------|
