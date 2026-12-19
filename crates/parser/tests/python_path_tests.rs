@@ -1347,6 +1347,16 @@ mod python_shell_scripts_and_programs {
                 "scripts/build.sh",
             ),
             (
+                "import subprocess\nsubprocess.run([\"bash\", \"-euo\", \"pipefail\", \"x.sh\"])\n",
+                Cwd,
+                "x.sh",
+            ),
+            (
+                "import subprocess\nsubprocess.run([\"sh\", \"+o\", \"errexit\", \"-O\", \"extglob\", \"x.sh\"])\n",
+                Cwd,
+                "x.sh",
+            ),
+            (
                 "import subprocess\nsubprocess.run([\"zsh\", str(Path(__file__).parent / \"run.sh\")])\n",
                 FileDir,
                 "run.sh",
