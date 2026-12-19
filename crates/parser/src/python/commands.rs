@@ -512,10 +512,34 @@ impl<'t> Extractor<'_, 't> {
     }
 
     fn token_of(&self, node: Node<'t>, chain: &[ScopeRef<'t>]) -> Token<'t> {
-        match self.analysis.const_string(node, chain, 0) {
+        let literal = self
+            .analysis
+            .const_string(node, chain, 0)
+            .or_else(|| self.which_lookup(node, chain));
+        match literal {
             Some(literal) => Token::Literal(literal),
             None => Token::Expression(node),
         }
+    }
+
+    /// Gives the literal argument of `shutil.which("node")`.
+    /// The lookup returns the path of that command on PATH, or None, so the command name stands for it.
+    fn which_lookup(&self, node: Node<'t>, chain: &[ScopeRef<'t>]) -> Option<String> {
+        let node = unwrap_parentheses(node);
+        if node.kind() != "call" {
+            return None;
+        }
+        let names = self
+            .analysis
+            .dotted_names(node.child_by_field_name("function")?)?;
+        if !is_exactly(&names, &["shutil", "which"]) {
+            return None;
+        }
+        let args = Args::of(node, self.analysis.source);
+        if args.opaque || args.positional_count() != 1 {
+            return None;
+        }
+        self.analysis.const_string(args.get(0, "cmd")?, chain, 0)
     }
 
     fn command(&self, node: Node<'t>, chain: &[ScopeRef<'t>], depth: usize) -> Command<'t> {
@@ -919,10 +943,16 @@ impl<'t> Extractor<'_, 't> {
         chain: &[ScopeRef<'t>],
     ) {
         match segment.first() {
-            Some(Token::Expression(program)) => {
-                let class = self.param_class(*program, chain);
-                self.push_site(call, PythonSiteKind::SubprocessUnresolved, Some(class));
-            }
+            Some(Token::Expression(program)) => match self.analysis.eval_path(*program, chain, 0) {
+                evaluated @ PathEval::Repo(_) => {
+                    self.record_command_path(call, evaluated, Some(*program), cwd, chain)
+                }
+                PathEval::External => {}
+                PathEval::Unknown => {
+                    let class = self.param_class(*program, chain);
+                    self.push_site(call, PythonSiteKind::SubprocessUnresolved, Some(class));
+                }
+            },
             Some(Token::Word(pieces)) => self.word_script(call, pieces, cwd, chain),
             Some(Token::Literal(_)) => {
                 self.record_program_words(call, segment, cwd);
