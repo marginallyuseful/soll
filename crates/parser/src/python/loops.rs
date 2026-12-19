@@ -375,6 +375,7 @@ fn binding_node<'t>(binding: &Binding<'t>) -> Option<Node<'t>> {
         Binding::Assign(node)
         | Binding::Loop(node)
         | Binding::OuterLoop(node)
+        | Binding::Default(node)
         | Binding::With(node)
         | Binding::Function(node)
         | Binding::Unpack { value: node, .. } => Some(*node),

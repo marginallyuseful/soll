@@ -1606,17 +1606,11 @@ mod python_working_directory {
     }
 
     #[test]
-    fn chdir_to_the_file_directory_or_an_ancestor_changes_nothing() {
+    fn chdir_to_a_temporary_or_the_working_directory_changes_nothing() {
         let calls = [
-            "os.chdir(os.path.dirname(__file__))",
-            "os.chdir(Path(__file__).parent)",
-            "os.chdir(Path(__file__).parents[1])",
-            "os.chdir(\"..\")",
             "os.chdir(\".\")",
-            "monkeypatch.chdir(HERE)",
-            "monkeypatch.chdir(HERE.parent)",
             "monkeypatch.chdir(tmp_path)",
-            "contextlib.chdir(HERE)",
+            "contextlib.chdir(tmp_path)",
         ];
         for call in calls {
             let source = format!(
@@ -1629,11 +1623,11 @@ mod python_working_directory {
     }
 
     #[test]
-    fn relative_read_after_a_chdir_to_the_file_directory_keeps_the_working_directory_anchor() {
+    fn relative_read_after_a_chdir_to_the_file_directory_gives_an_unbounded_site() {
         let source = "from pathlib import Path\nHERE = Path(__file__).parent\ndef test_x(monkeypatch):\n    monkeypatch.chdir(HERE)\n    open(\"data/a.json\")\n";
         assert_eq!(
-            only_reference(source),
-            (FileRead, Cwd, "data/a.json".to_string())
+            parse(source).site_class(PythonSiteKind::ReaderUnresolved),
+            Some(PythonSiteClass::Unbounded)
         );
     }
 
@@ -1642,6 +1636,12 @@ mod python_working_directory {
         let calls = [
             "os.chdir(Path(__file__).parent / \"sub\")",
             "os.chdir(\"sub\")",
+            "os.chdir(os.path.dirname(__file__))",
+            "os.chdir(Path(__file__).parent)",
+            "os.chdir(Path(__file__).parents[1])",
+            "os.chdir(\"..\")",
+            "monkeypatch.chdir(Path(__file__).parent)",
+            "contextlib.chdir(Path(__file__).parent)",
             "monkeypatch.chdir(os.environ[\"X\"])",
             "monkeypatch.chdir(Path(pkg.__file__).parent)",
         ];
@@ -1673,7 +1673,7 @@ mod python_working_directory {
 
     #[test]
     fn chdir_without_an_argument_is_not_a_site() {
-        let parsed = parse("def test_x(tmpdir):\n    tmpdir.chdir()\n");
+        let parsed = parse_test_module("def test_x(tmpdir):\n    tmpdir.chdir()\n");
         assert!(parsed.sites().is_empty());
     }
 }

@@ -808,7 +808,7 @@ impl<'t> Extractor<'_, 't> {
         };
         match parent.kind() {
             "expression_statement" => true,
-            "attribute" => !self.is_args_attribute(parent),
+            "attribute" => !self.exposes_the_argv_list(parent),
             "assignment" if parent.child_by_field_name("right") == Some(call) => parent
                 .child_by_field_name("left")
                 .filter(|target| target.kind() == "identifier")
@@ -823,10 +823,10 @@ impl<'t> Extractor<'_, 't> {
         }
     }
 
-    fn is_args_attribute(&self, attribute: Node<'t>) -> bool {
+    fn exposes_the_argv_list(&self, attribute: Node<'t>) -> bool {
         attribute
             .child_by_field_name("attribute")
-            .is_some_and(|name| text(name, self.analysis.source) == "args")
+            .is_some_and(|name| matches!(text(name, self.analysis.source), "args" | "__dict__"))
     }
 
     fn name_reads_only_other_attributes(&self, target: Node<'t>) -> bool {
@@ -850,7 +850,7 @@ impl<'t> Extractor<'_, 't> {
             let reads_another_attribute = node.parent().is_some_and(|parent| {
                 parent.kind() == "attribute"
                     && parent.child_by_field_name("object") == Some(node)
-                    && !self.is_args_attribute(parent)
+                    && !self.exposes_the_argv_list(parent)
             });
             if !reads_another_attribute {
                 return false;

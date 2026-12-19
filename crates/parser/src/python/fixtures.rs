@@ -142,19 +142,22 @@ impl<'t> Analysis<'t> {
             if NESTED_SCOPES.contains(&node.kind()) {
                 continue;
             }
-            let is_namespace_call = node.kind() == "call"
-                && node
-                    .child_by_field_name("function")
-                    .filter(|function| function.kind() == "identifier")
-                    .is_some_and(|function| {
-                        NAMESPACE_FUNCTIONS.contains(&text(function, self.source))
-                    });
-            if is_namespace_call {
+            if self.is_namespace_reference(node) {
                 return true;
             }
             pending.extend(named_children(node));
         }
         false
+    }
+
+    fn is_namespace_reference(&self, node: Node<'t>) -> bool {
+        match node.kind() {
+            "identifier" => NAMESPACE_FUNCTIONS.contains(&text(node, self.source)),
+            "attribute" => node
+                .child_by_field_name("attribute")
+                .is_some_and(|attribute| text(attribute, self.source) == "__dict__"),
+            _ => false,
+        }
     }
 
     fn module_fixture_function_names(&self, root: Node<'t>) -> Vec<&'t str> {

@@ -82,6 +82,7 @@ pub(super) struct ScopeRef<'t> {
 pub(super) enum Binding<'t> {
     Assign(Node<'t>),
     Param { function: String },
+    Default(Node<'t>),
     Import { module: String, from_import: bool },
     Loop(Node<'t>),
     OuterLoop(Node<'t>),
@@ -579,16 +580,27 @@ impl<'t> Analysis<'t> {
                 }
                 _ => None,
             };
+            let binding = match self.collected_default(parameters, parameter) {
+                Some(default) => Binding::Default(default),
+                None => Binding::Param {
+                    function: function.to_string(),
+                },
+            };
             if let Some(name) = name {
-                self.bind(
-                    index,
-                    name,
-                    Binding::Param {
-                        function: function.to_string(),
-                    },
-                );
+                self.bind(index, name, binding);
             }
         }
+    }
+
+    fn collected_default(&self, parameters: Node<'t>, parameter: Node<'t>) -> Option<Node<'t>> {
+        let has_default = matches!(
+            parameter.kind(),
+            "default_parameter" | "typed_default_parameter"
+        );
+        let function = parameters.parent()?;
+        (has_default && self.requests_fixtures(function))
+            .then(|| parameter.child_by_field_name("value"))
+            .flatten()
     }
 
     fn collect_statements(&self, container: Node<'t>, index: &mut ScopeIndex<'t>) {

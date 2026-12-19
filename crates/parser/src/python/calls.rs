@@ -580,18 +580,21 @@ impl<'t> Extractor<'_, 't> {
         args: &Args<'t>,
         chain: &[ScopeRef<'t>],
     ) {
-        if self.method_name(function).as_deref() != Some("chdir") {
-            return;
-        }
-        let Some(target) = args.get(0, "path") else {
+        let receiver = function.child_by_field_name("object");
+        let target = match self.method_name(function).as_deref() {
+            Some("chdir") => args.get(0, "path").or(receiver),
+            Some("as_cwd") => receiver,
+            _ => None,
+        };
+        let Some(target) = target else {
             return;
         };
-        let keeps_reads_covered = match self.analysis.eval_path(target, chain, 0) {
+        let keeps_the_directory = match self.analysis.eval_path(target, chain, 0) {
             PathEval::External => true,
-            PathEval::Repo(directory) => directory.is_directory_of_the_file_or_an_ancestor(),
+            PathEval::Repo(directory) => directory.is_the_working_directory(),
             PathEval::Unknown => false,
         };
-        if !keeps_reads_covered {
+        if !keeps_the_directory {
             let class = self.param_class(target, chain);
             self.push_site(call, PythonSiteKind::ReaderUnresolved, Some(class));
         }

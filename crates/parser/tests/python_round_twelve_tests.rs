@@ -143,14 +143,11 @@ mod an_absolute_value_after_a_temporary_base {
     }
 
     #[test]
-    fn gives_an_unknown_parameter_operand_its_own_parameter() {
+    fn takes_the_absolute_default_of_a_parameter_operand() {
         let parsed = parse_test(
             "def test_a(tmp_path, s=os.path.abspath(\"scripts/x.py\")):\n    subprocess.run([sys.executable, tmp_path / s])\n",
         );
-        assert_eq!(
-            param_classes(&parsed),
-            vec![("test_a".to_string(), "s".to_string())]
-        );
+        assert_records(&parsed, path(Subprocess, Cwd, "scripts/x.py"));
     }
 }
 

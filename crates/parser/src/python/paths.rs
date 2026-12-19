@@ -8,6 +8,17 @@ use super::{PythonPathAnchor, PythonPathBase};
 
 const MAX_DEPTH: usize = 24;
 
+const BASE_KEEPING_METHODS: &[&str] = &[
+    "with_name",
+    "with_suffix",
+    "resolve",
+    "absolute",
+    "as_posix",
+    "relative_to",
+    "mktemp",
+    "getbasetemp",
+];
+const BASE_KEEPING_ATTRIBUTES: &[&str] = &["parent", "parents", "name", "stem", "suffix"];
 const TEMPORARY_NAMES: &[&str] = &["tmp_path", "tmpdir", "tmp_path_factory", "tmpdir_factory"];
 
 const PATH_CONSTRUCTORS: &[&str] = &["Path", "PurePath", "PosixPath", "PurePosixPath"];
@@ -145,6 +156,10 @@ impl PathValue {
         ) && self.segments.iter().all(|segment| segment == "..")
     }
 
+    pub(super) fn is_the_working_directory(&self) -> bool {
+        self.anchor == PythonPathAnchor::Cwd && self.segments.is_empty()
+    }
+
     pub(super) fn base(&self) -> PythonPathBase {
         PythonPathBase {
             anchor: self.anchor.clone(),
@@ -226,6 +241,9 @@ impl<'t> Analysis<'t> {
                             self.eval_unpacked(*value, *index, scope, depth + 1)
                         }
                         Binding::Param { .. } => self.eval_param(chain[found_at], name, depth + 1),
+                        Binding::Default(value) => {
+                            self.eval_path(*value, &chain[..found_at], depth + 1)
+                        }
                         _ => PathEval::Unknown,
                     };
                     let decides_an_unknown = bindings.len() > 1 && result != PathEval::External;
@@ -313,7 +331,11 @@ impl<'t> Analysis<'t> {
             return PathEval::External;
         }
         match self.eval_path(object, chain, depth + 1) {
-            PathEval::External => PathEval::External,
+            PathEval::External
+                if BASE_KEEPING_ATTRIBUTES.contains(&text(attribute, self.source)) =>
+            {
+                PathEval::External
+            }
             PathEval::Repo(value) if text(attribute, self.source) == "parent" => {
                 PathEval::Repo(value.parent(1))
             }
@@ -480,7 +502,12 @@ impl<'t> Analysis<'t> {
         ) {
             (_, "symlink_to" | "hardlink_to") => PathEval::Unknown,
             (base, "joinpath") if !args.opaque => self.join_values(base, operands(0).into_iter()),
-            (PathEval::External, _) => PathEval::External,
+            (PathEval::External, "join") if !args.opaque => {
+                self.join_values(PathEval::External, operands(0).into_iter())
+            }
+            (PathEval::External, method) if BASE_KEEPING_METHODS.contains(&method) => {
+                PathEval::External
+            }
             (PathEval::Repo(value), "resolve" | "absolute") => {
                 PathEval::Repo(value.made_absolute())
             }
