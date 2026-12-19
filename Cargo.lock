@@ -2442,6 +2442,7 @@ name = "soll-resolver"
 version = "0.1.0"
 dependencies = [
  "glob",
+ "icu_normalizer",
  "ignore",
  "postcard",
  "rayon",
@@ -2455,6 +2456,7 @@ dependencies = [
  "soll-facts",
  "soll-lockfile",
  "soll-parser",
+ "toml 0.8.23",
  "xxhash-rust",
 ]
 
