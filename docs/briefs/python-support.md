@@ -112,10 +112,10 @@ pytest `pythonpath` entries are relative to the directory of the config file, no
 
 soll cannot see each `sys.path` entry. So the resolver runs two more passes for an absolute import. A relative import skips them.
 
-- **Ancestor pass.** It runs for each absolute import. It searches each ancestor directory of the importer that is not a root and that has a package, a namespace directory or a module file with the top-level name. Each such directory is a root for that import. Reason: the working directory of `python -m pytest` and the pytest basedir are ancestors of the test file.
-- **Repository-wide pass.** It runs only when the first result is `External`. It searches each directory of the repository that is not a root and that has a module file, a compiled module or a subdirectory with the top-level name. Reason: a build setting that soll does not read can put such a directory on `sys.path`.
+- **Ancestor pass.** It runs for each absolute import. It searches each ancestor directory of the importer that is not a root and that has a package, a namespace directory, a module file or a compiled module (`.so`, `.pyd`, `.pyx`) with the top-level name. Each such directory is a root for that import. Reason: the working directory of `python -m pytest` and the pytest basedir are ancestors of the test file.
+- **Repository-wide pass.** It runs only when the first result is `External`, or `Unresolved` with the reason `MissingModule`. It searches each directory of the repository that is not a root and that has a module file, a compiled module or a subdirectory with the top-level name. Reason: a build setting that soll does not read can put such a directory on `sys.path`.
 
-A pass keeps a candidate only when the dotted path reaches code. The resolver merges the candidates into the first result:
+A pass keeps a candidate only when a module on the dotted path has code. The resolver merges the candidates into the first result:
 
 | First result | Result after the passes |
 |---|---|
@@ -139,7 +139,7 @@ A pass keeps a candidate only when the dotted path reaches code. The resolver me
 
 #### Config discovery
 
-- Config files: `pytest.toml` and `.pytest.toml` (pytest 9), `pytest.ini`, `pyproject.toml` (`[tool.pytest.ini_options]` and `[tool.pytest]`), `tox.ini`, `setup.cfg`.
+- Config files: `pytest.toml` and `.pytest.toml` (pytest 9), `pytest.ini`, `.pytest.ini`, `pyproject.toml` (`[tool.pytest.ini_options]` and `[tool.pytest]`), `tox.ini`, `setup.cfg`.
 - The nearest directory wins first. The file-name order applies only inside one directory.
 - Ini files use iniconfig rules. An inline comment stays in the value.
 - soll then reads `rootdir`, `testpaths`, `python_files`, `norecursedirs` and `addopts` (`-p`, `--import-mode`, `--doctest-modules`).
@@ -153,7 +153,9 @@ A pass keeps a candidate only when the dotted path reaches code. The resolver me
 #### Edges for each test file
 
 - An edge to each `conftest.py` from its directory up to the repository root.
+- An edge to each `conftest.py` that a session of the config loads (`session_conftests`). Its session hooks can act on any test.
 - An edge to each `pytest_plugins` module and each `-p` module.
+- An edge to each module of a `pytest11` entry point of a project in the repository (`plugin_modules`). pytest loads these plugins automatically, also from an editable install.
 - An edge to the config files.
 - `pytest_plugins` in a test module applies to the whole session. Autouse fixtures in a plugin also apply to the whole session. So each test file in the session gets an edge to these modules.
 
@@ -163,19 +165,19 @@ A fixture can come from the test module, a `conftest.py` in the chain, a plugin,
 
 #### Projection
 
-`soll affected pytest` gives one entry for each pytest config. Each entry has these fields:
+`soll affected pytest` gives one entry for each pytest config. A repository without a pytest config gets one entry with the default settings. Each entry has these fields:
 
 | Field | Content |
 |---|---|
-| `rootdir` | The pytest rootdir of the config. |
-| `config` | The config file. |
+| `rootdir` | The pytest rootdir of the config. For an entry without a config, the repository root. |
+| `config` | The config file. For an entry without a config, `null`. |
 | `runAll` | `true` when all tests of the config must run. |
 | `testFiles` | The selected test files, relative to `rootdir`. |
 | `reasons` | The reasons for the selection. |
 
 The output also has a top-level `runAll`.
 
-CI runs pytest from `rootdir` for each entry:
+CI runs `pytest -c <config> --rootdir <rootdir> <testFiles>` for each entry. Reason: pytest finds the config from the arguments. Without `-c`, a nested config takes over, and the root `conftest.py` then does not load. For an entry without a config, CI omits `-c <config>`.
 
 - When `runAll` is `true`, CI runs all tests of the config.
 - Else, CI passes `testFiles` to pytest.
@@ -407,7 +409,7 @@ S1, S2 and S3 run in parallel and share no files. They do not depend on D3 to D8
 |---|---|---|
 | D1 | Which unanalysable sites taint their file | Classes 1 to 4 of section 4 |
 | D2 | Where soll reports reads with an unresolved path | Only in test files and `conftest.py`. Production reads are a documented gap. |
-| D3 | Changes to Python manifests and config files | A. A change to `pyproject.toml`, `setup.cfg`, `setup.py`, `requirements*.txt`, `uv.lock`, `poetry.lock`, `pytest.ini` or `tox.ini` selects all tests of that Python project. |
+| D3 | Changes to Python manifests and config files | A. A change to `pyproject.toml`, `setup.cfg`, `setup.py`, `hatch.toml`, `requirements*.txt`, each `.txt` file in a directory named `requirements`, `constraints*.txt`, `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile`, `Pipfile.lock`, `pylock.toml`, `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini` or `tox.ini` selects all tests of that Python project. |
 | D4 | Precision | A. File-level edges only. No symbol filter through `__init__.py` re-exports. |
 | D5 | Consumer interface | A. The consumer interface is `soll affected pytest`. No PyPI plugin package. |
 | D6 | Measurement on application code | A. A read-only measurement ran on private application code. Its numbers stay private. |
@@ -416,10 +418,10 @@ S1, S2 and S3 run in parallel and share no files. They do not depend on D3 to D8
 
 ### D3. Changes to Python manifests and config files
 
-- **Decision:** A. A change to `pyproject.toml`, `setup.cfg`, `setup.py`, `requirements*.txt`, `uv.lock`, `poetry.lock`, `pytest.ini` or `tox.ini` selects all tests of that Python project.
+- **Decision:** A. A change to `pyproject.toml`, `setup.cfg`, `setup.py`, `hatch.toml`, `requirements*.txt`, each `.txt` file in a directory named `requirements`, `constraints*.txt`, `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile`, `Pipfile.lock`, `pylock.toml`, `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini` or `tox.ini` selects all tests of that Python project.
 - **Reason:** A is safe and simple. A precise diff waits until a replay shows how often A fires.
 
-Files: `pyproject.toml`, `setup.cfg`, `setup.py`, `requirements*.txt`, `uv.lock`, `poetry.lock`, `pytest.ini`, `pytest.toml`, `tox.ini`.
+Files: `pyproject.toml`, `setup.cfg`, `setup.py`, `hatch.toml`, `requirements*.txt`, each `.txt` file in a directory named `requirements`, `constraints*.txt`, `uv.lock`, `poetry.lock`, `pdm.lock`, `Pipfile`, `Pipfile.lock`, `pylock.toml`, `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `tox.ini`.
 
 - **A:** select all tests of that Python project. This is the deopt that `package.json` uses (see `f1-lockfile-deopt.md`).
 - **B:** a precise diff (distribution names to import names, pytest section diff).
