@@ -10,7 +10,7 @@ use tempfile::TempDir;
 
 const SEEDS: [u64; 12] = [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233];
 const PLUGIN_OP: usize = 5;
-const OP_WEIGHTS: [usize; 9] = [1, 1, 3, 3, 1, 6, 1, 0, 1];
+const OP_WEIGHTS: [usize; 9] = [1, 1, 3, 3, 1, 6, 1, 1, 1];
 const STEPS: usize = 12;
 const SOURCE_FILES: usize = 6;
 const CHUNK: &str = ".soll/chunks/main.js";
