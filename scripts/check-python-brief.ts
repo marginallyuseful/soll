@@ -84,8 +84,7 @@ const IDENTIFIER = /[A-Za-z0-9_]+/g;
 const OPTION_TOKEN = /--[A-Za-z][A-Za-z0-9-]*/g;
 const ANNOTATION_KEY_TOKEN = /python\.[a-z][a-z0-9_]*/g;
 const MEMBER_PATH_HEAD = /^([A-Za-z][A-Za-z0-9_]*)::/;
-const RUST_BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;
-const RUST_LINE_COMMENT = /^[ \t]*\/\/.*$/gm;
+const RUST_RAW_STRING_START = /b?r(#*)"/y;
 
 /** Returns each inline code span of the text, with its line number, outside fenced blocks. */
 export function extractSpans(text: string): Span[] {
@@ -130,8 +129,72 @@ function codeNameOfSpan(span: string): string | undefined {
   return isCodeName(span) ? span : annotationKeyOfSpan(span);
 }
 
-function withoutRustComments(content: string): string {
-  return content.replace(RUST_BLOCK_COMMENT, "").replace(RUST_LINE_COMMENT, "");
+function endOfQuoted(source: string, start: number): number {
+  let index = start + 1;
+  while (index < source.length) {
+    if (source[index] === "\\") index += 2;
+    else if (source[index] === '"') return index + 1;
+    else index += 1;
+  }
+  return source.length;
+}
+
+function endOfRawString(source: string, start: number, hashes: string): number {
+  const closing = '"' + hashes;
+  const found = source.indexOf(closing, start);
+  return found === -1 ? source.length : found + closing.length;
+}
+
+function endOfCharLiteral(source: string, start: number): number | undefined {
+  if (source[start + 1] === "\\") {
+    const found = source.indexOf("'", start + 3);
+    return found === -1 ? undefined : found + 1;
+  }
+  return source[start + 2] === "'" ? start + 3 : undefined;
+}
+
+function endOfLiteral(source: string, start: number): number | undefined {
+  if (source[start] === '"') return endOfQuoted(source, start);
+  if (source[start] === "'") return endOfCharLiteral(source, start);
+  RUST_RAW_STRING_START.lastIndex = start;
+  const raw = RUST_RAW_STRING_START.exec(source);
+  return raw === null ? undefined : endOfRawString(source, RUST_RAW_STRING_START.lastIndex, raw[1]);
+}
+
+function endOfBlockComment(source: string, start: number): number {
+  let depth = 1;
+  let index = start + 2;
+  while (index < source.length && depth > 0) {
+    const pair = source.slice(index, index + 2);
+    if (pair === "/*") depth += 1;
+    else if (pair === "*/") depth -= 1;
+    index += pair === "/*" || pair === "*/" ? 2 : 1;
+  }
+  return index;
+}
+
+function endOfLineComment(source: string, start: number): number {
+  const lineEnd = source.indexOf("\n", start);
+  return lineEnd === -1 ? source.length : lineEnd;
+}
+
+function withoutRustComments(source: string): string {
+  let result = "";
+  let index = 0;
+  while (index < source.length) {
+    const pair = source.slice(index, index + 2);
+    if (pair === "//") {
+      index = endOfLineComment(source, index);
+    } else if (pair === "/*") {
+      index = endOfBlockComment(source, index);
+      result += " ";
+    } else {
+      const end = endOfLiteral(source, index) ?? index + 1;
+      result += source.slice(index, end);
+      index = end;
+    }
+  }
+  return result;
 }
 
 function* filesUnder(dir: string): Generator<string> {
