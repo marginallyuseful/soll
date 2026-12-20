@@ -227,16 +227,23 @@ impl<'t> Analysis<'t> {
                     || self.is_temporary_descriptor(node, chain, depth)
                     || self.eval_path(node, chain, 0) == PathEval::External
             }
-            "identifier" => match self.lookup(text(node, self.source), chain) {
-                Some((found_at, [Binding::Assign(value) | Binding::With(value)])) => {
-                    self.is_temporary(*value, &chain[..=found_at], depth + 1)
-                }
-                Some((found_at, [Binding::Unpack { value, .. }])) => {
-                    self.is_temporary(*value, &chain[..=found_at], depth + 1)
-                }
-                _ => self.eval_path(node, chain, 0) == PathEval::External,
-            },
+            "identifier" => {
+                self.eval_path(node, chain, 0) == PathEval::External
+                    || self.is_temporary_binding(node, chain, depth)
+            }
             _ => self.eval_path(node, chain, 0) == PathEval::External,
+        }
+    }
+
+    fn is_temporary_binding(&self, name: Node<'t>, chain: &[ScopeRef<'t>], depth: usize) -> bool {
+        match self.lookup(text(name, self.source), chain) {
+            Some((found_at, [Binding::Assign(value) | Binding::With(value)])) => {
+                self.is_temporary(*value, &chain[..=found_at], depth + 1)
+            }
+            Some((found_at, [Binding::Unpack { value, .. }])) if value.kind() == "call" => {
+                self.is_temporary_descriptor(*value, &chain[..=found_at], depth + 1)
+            }
+            _ => false,
         }
     }
 

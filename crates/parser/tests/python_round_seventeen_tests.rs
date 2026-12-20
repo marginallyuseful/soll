@@ -114,6 +114,13 @@ mod m2_a_call_with_a_temporary_target {
     }
 
     #[test]
+    fn a_temporary_path_from_a_tuple_gives_an_unbounded_site() {
+        assert_unbounded(
+            "    out, base = tmp_path / \"out.sh\", ROOT\n    out.write_text(f\"python3 {target}\\n\")\n",
+        );
+    }
+
+    #[test]
     fn os_write_of_a_literal_gives_no_site() {
         assert_no_site(
             "    fd = os.open(script, os.O_WRONLY | os.O_CREAT)\n    os.write(fd, b\"echo hi\\n\")\n    os.close(fd)\n",
