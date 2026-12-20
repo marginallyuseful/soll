@@ -156,6 +156,19 @@ function check(root: string, work: string, targetDir: string): number {
   build("added_non_rust_file");
   fs.rmSync(inTree(probe));
 
+  const artifact = "crates/napi/source_hash_probe.node";
+  const outputBefore = fs.statSync(newestBuildOutput(targetDir, "soll-cli")).mtimeMs;
+  fs.writeFileSync(inTree(artifact), "probe\n");
+  build("added_napi_artifact");
+  const outputAfter = fs.statSync(newestBuildOutput(targetDir, "soll-cli")).mtimeMs;
+  fs.rmSync(inTree(artifact));
+  if (outputAfter === outputBefore) {
+    console.log(`ok: adding ${artifact} does not re-run the build script`);
+  } else {
+    console.log(`FAIL: adding ${artifact} re-ran the build script`);
+    failures += 1;
+  }
+
   expectSame("soll-napi hash equal to the soll-cli hash", h4, buildNapiAndReadHash(tree, targetDir));
 
   console.log(`failures: ${failures}`);
