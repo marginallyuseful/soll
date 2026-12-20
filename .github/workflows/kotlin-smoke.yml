@@ -1,0 +1,70 @@
+name: Kotlin smoke tests
+
+on:
+  schedule:
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/kotlin-smoke.yml"
+      - "crates/integration-tests/**"
+      - "crates/plugin/src/builtins/kotlin.rs"
+      - "crates/parser/src/kotlin.rs"
+      - "crates/resolver/src/kotlin*.rs"
+      - "crates/jni/src/**"
+      - "crates/facts/**"
+      - "crates/graph/src/**"
+      - "crates/store/**"
+
+concurrency:
+  group: kotlin-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  CARGO_TERM_COLOR: always
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  kotlin-smoke:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    steps:
+      - uses: actions/checkout@v6
+
+      - run: mkdir -p ~/.local/bin
+
+      - uses: ./.github/actions/stickydisk-mount
+        with:
+          key: marginallyuseful/soll-mise-${{ runner.arch }}
+          path: ~/mise-cache
+
+      - uses: ./.github/actions/mise
+
+      - uses: ./.github/actions/stickydisk
+        with:
+          key: cargo-registry
+          path: ~/.cargo/registry
+          commit: "false"
+
+      - uses: ./.github/actions/stickydisk
+        with:
+          key: check-crates
+          path: target
+          commit: "false"
+
+      - name: Run the ignored Kotlin tests
+        run: cargo test --no-fail-fast -p integration-tests --test kotlin_affected_smoke --test kotlin_oss_tests -- --ignored
+
+      - name: Open an issue for a failed scheduled run
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: Daily Kotlin smoke tests failed
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          open="$(gh issue list --state open --limit 200 --json title --jq '.[].title')"
+          grep -qxF "$TITLE" <<<"$open" || gh issue create --title "$TITLE" --body "The scheduled run failed: $RUN_URL"

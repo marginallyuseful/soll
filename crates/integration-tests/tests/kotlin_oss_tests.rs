@@ -10,13 +10,13 @@ use std::time::Instant;
 
 use integration_tests::harness::RepoFixture;
 use integration_tests::repos;
-use integration_tests::suite::collect_kt_files;
+use integration_tests::suite::{collect_kt_files, plugin_pipeline_builder};
 use soll_core::vfs::OsFs;
 use soll_core::workspace::WorkspaceDiscovery;
 use soll_core::ErrorCode;
 use soll_discovery::MavenWorkspaceDiscovery;
 use soll_graph::affected::AffectedSet;
-use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
+use soll_graph::facts_pipeline::{GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::SelectionTask;
 
@@ -56,7 +56,7 @@ mod kotlin_oss {
             resolved_manifest: None,
             source_hash: None,
         };
-        let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
+        let (result, _timing) = plugin_pipeline_builder().build(&input, &mut ReducerCache::new());
         (result, topology)
     }
 
