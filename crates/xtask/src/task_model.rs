@@ -664,6 +664,50 @@ pub(crate) mod tests {
         assert!(position("\"phases\"") < position("\"tasks\""));
     }
 
+    fn committed_plan_paths() -> Vec<PathBuf> {
+        let plans = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/plans");
+        let mut paths = Vec::new();
+        for dir in [plans.join("todo"), plans.join("done")] {
+            for entry in fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.extension().is_some_and(|ext| ext == "json") {
+                    paths.push(path);
+                }
+            }
+        }
+        paths.sort();
+        paths
+    }
+
+    #[test]
+    fn save_leaves_the_bytes_of_every_committed_plan_unchanged() {
+        let paths = committed_plan_paths();
+        assert!(!paths.is_empty(), "no plan files found in docs/plans");
+        let tmp = TempDir::new().unwrap();
+        let mut changed = Vec::new();
+        for path in &paths {
+            let name = path.file_name().unwrap();
+            let copy = tmp.path().join(name);
+            match load(path) {
+                Ok(file) => save(&copy, &file).unwrap(),
+                Err(err) => {
+                    changed.push(format!("{}: {err}", path.display()));
+                    continue;
+                }
+            }
+            if fs::read(path).unwrap() != fs::read(&copy).unwrap() {
+                changed.push(path.display().to_string());
+            }
+        }
+        assert!(
+            changed.is_empty(),
+            "save(load(file)) changes {} of {} plan files:\n{}",
+            changed.len(),
+            paths.len(),
+            changed.join("\n")
+        );
+    }
+
     // -- resolve_plan --
 
     #[test]
