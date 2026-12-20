@@ -45,7 +45,7 @@ Python is harder to analyse than the current languages. An import runs code in e
 
 ### 1. Import forms (parser)
 
-**Location:** `crates/parser/src/python.rs`
+**Location:** `crates/parser/src/python.rs` and the modules in `crates/parser/src/python/` (`extract.rs`, `analysis.rs` and `calls.rs` are the main ones)
 
 The parser makes an import record for each of these forms:
 
@@ -145,6 +145,8 @@ Discovery gives the error `WorkspaceDiscoveryFailed` in these cases:
 - a `setup.py` has the text `package_dir`, because soll does not run `setup.py`;
 - a package setting maps a package to a directory with another name;
 - a `pyproject.toml` or a `hatch.toml` does not parse, or a workspace member pattern does not parse.
+
+A root setting of a project file that points outside the repository adds no root and gives no error.
 
 A project file that soll cannot read gives the error `IoError`, not `WorkspaceDiscoveryFailed`.
 
@@ -251,7 +253,7 @@ A candidate must resolve to at least one file or compiled module. The resolver m
 - `test*.txt` files are doctest items by default, also without `--doctest-modules`.
 - With `--doctest-modules`, each module is a test file. `conftest.py` is also a doctest source. `__main__.py` is not a doctest source. A `setup.py` whose text has `setuptools` or `distutils` is not one either.
 - A run does not walk a directory that `norecursedirs` matches surely. A pattern without `/` matches surely when it matches the directory name. A relative pattern with `/` matches surely when it matches the end of the path. This means the last whole components of the path relative to the repository root. The `*` can cross `/`. An absolute pattern never counts. A run does not walk a virtualenv directory either: a directory with `pyvenv.cfg` or `conda-meta/history`, unless `--collect-in-virtualenv` is set. A file below such a directory is not collected.
-- A `norecursedirs` match does not stop the walk of an initial path that is a directory. It stops only the directories below it, as in pytest. A file that is itself an initial path is collected, also when its directory is not walked. A `.py` file that is an initial path is a test file whatever `python_files` says. A `.txt` or `.rst` file that is an initial path is a doctest file.
+- A `norecursedirs` match does not stop the walk of an initial path that is a directory. It stops only the directories below it, as in pytest. A file that is itself an initial path is collected, also when its directory is not walked. A `.py` file that is an initial path is a test file whatever `python_files` says. With pytest 9.2.0, a file that is an initial path inside a directory that is also an initial path is collected only when `python_files` matches it. soll lists it anyway. This is a superset. A `.txt` or `.rst` file that is an initial path is a doctest file.
 - soll takes the union of pytest 8 and pytest 9. pytest 8 reads only `pytest.ini`, `.pytest.ini`, `[tool.pytest.ini_options]`, `tox.ini` and `setup.cfg`. pytest 9 also reads `pytest.toml`, `.pytest.toml` and `[tool.pytest]`. A file is a test file when either version collects it.
 - soll reads `-o` and `--override-ini` in `addopts` as a second settings set. A file is a test file when the settings with the override or the settings without it collect it.
 
@@ -289,7 +291,7 @@ A root `tox.ini` without `[pytest]` and a root `setup.cfg` without `[tool:pytest
 
 A test file is in the entry of each run that collects it:
 
-- the run of its governing config (`config_for`): the config in the nearest directory with a config. A `pyproject.toml` without a pytest table counts only when no real config exists above it. A file of the governing config that its run does not collect is listed, and the run deselects all items;
+- the run of its governing config (`config_for`): the config in the nearest directory with a config. A `pyproject.toml` without a pytest table counts only when no real config exists above it. A file of the governing config that its run does not collect is listed, and the run deselects all items. An entry with the reason `unparsedConfig` lists no test file of its own config, and it has `runAll`;
 - the run of each config above it whose run collects it;
 - the run of each config whose `testpaths` reach it;
 - the default run at the repository root, when the root has no config and that run collects the file.
@@ -430,8 +432,8 @@ The ground-truth corpus has mutations for these gaps. The mutation check measure
 
   The full list is `reader_call`, `directory_scan_call` and `OPENER_FUNCTIONS` in `crates/parser/src/python/calls.rs`. The methods `open`, `glob`, `rglob`, `iterdir` and `walk` give a record or a site only when soll can show that the receiver is a path (limit L17). `read_text` and `read_bytes` need no path-like receiver: they give a record or a site by the rules below.
 
-- soll turns an evaluable path into a file or directory edge. Evaluable means a string literal (soll decodes the Python escapes), or a path built from a literal or from `__file__` with `os.path.join`, `os.path.dirname`, `Path`, `/`, `.parent`, `.resolve()` or `.joinpath()`. A name assigned once to one of these is evaluable. So is a tuple target of such a value, and the return value of a helper function of the same file (two calls deep).
-- A concatenation of string literals in a part of a path join evaluates as a literal. An f-string with only literal parts also evaluates as a literal.
+- soll turns an evaluable path into a file or directory edge. Evaluable means a string literal (soll decodes the Python escapes), or a path built from a literal or from `__file__` with `os.path.join`, `os.path.dirname`, `Path`, `PurePath`, `PosixPath`, `PurePosixPath`, `/`, `.parent`, `.resolve()` or `.joinpath()`. A name assigned once to one of these is evaluable. So is a tuple target of such a value, and the return value of a helper function of the same file (two calls deep).
+- A concatenation of string literals in a part of a path join evaluates as a literal. An f-string with no replacement field also evaluates as a literal. An f-string with a replacement field does not evaluate, also when the field holds a literal, for example `f"{'a'}.txt"`.
 - A directory edge to a directory with more than 16 files (`DIRECTORY_EDGE_LIMIT`) becomes the annotation `python.directory_dependencies` (tag 31) of the reading file. It replaces one edge for each file. For each non-empty change, the CLI adds each file that reads a directory above an affected file or above a changed path that exists and has no node. A deleted path adds no reader. It gets `deletedFile` instead. It also adds the files that reach such a reader. It repeats this step until it finds no new reader.
 - A Param site of a reader call or of a program word can have a prefix: the constant directory that the path of the helper starts with. soll reads the prefix from a join, an f-string, a concatenation and a `+` chain (`crates/parser/src/python/paths.rs`). Examples: `os.path.join(FIXTURES, name)`, `f"{FIXTURES}/{name}"`, `"tests/fixtures/" + name` and `DATA + "/" + name`. The rules are:
   - a first expression that evaluates to a repository path is the base;
@@ -498,15 +500,15 @@ The ground-truth corpus has mutations for these gaps. The mutation check measure
   The decision reads the facts of all files, so it runs on each soll run with a non-empty change. A fixture parameter that fails one condition keeps the site of its file, with the taint rules of its class. This site (`FixtureParam`) taints its file and gives no report.
 
 - Binding rule: a fixture name is temp-derived only when each binding of the name is temp-derived. A binding that soll cannot read is not temp-derived. The bindings are these:
-  - A fixture definition. It is temp-derived when each return and yield value is a temporary path, or a parameter that names a temp-derived fixture of the repository. A bare parameter counts only when the repository defines a temp-derived fixture of that name. A definition whose values differ in kind is not temp-derived.
+  - A fixture definition. It is temp-derived when each return and yield value is a temporary path, or a parameter that names a temp-derived fixture of the repository. A bare parameter counts only when the repository defines a temp-derived fixture of that name. Example: `return tmp_path / "w"` is temp-derived. `return tmp_path` is not, because the repository defines no fixture named `tmp_path`. A definition whose values differ in kind is not temp-derived.
   - Another module-level binding in a `conftest.py` or a test module, for example an import, an import alias or an assignment. It is never temp-derived.
   - A `parametrize` call, also through a one-step alias (`P = pytest.mark.parametrize` or an import alias). It disables the name.
   - A built-in temporary name (`tmp_path`, `tmpdir` and their factories) counts only when the repository does not bind it. When the repository binds it, each file whose parameters read that name as a temporary path (`python.temp_param_uses`) is tainted. When any file sets the computed fixture names flag, all built-in temporary names count as bound. Then each file that reads such a name as a temporary path is tainted. Example: a star import in a `conftest.py` sets the flag, so a test that uses `tmp_path` is tainted.
 - The binding rule reads only these places: the module scope of a file with a fixed test name (`test_*.py`, `*_test.py` or `conftest.py`), and the module namespace writes below outside a nested scope. `setattr` counts only through `sys.modules[...]`. A binding in another place is not seen. This is limit L1 (see "Known limits"). Example: `class TestB: X = repo_method` in a test module. Effect: soll reads X as temporary, and a test that reads a repository path through X can be missed.
 - A fixture definition is temporary only under an allow list:
-  - each decorator is a dotted name that ends in `fixture` or `yield_fixture`, for example `pytest.fixture`, with or without keyword arguments;
+  - each decorator is a dotted name that ends in `fixture` or `yield_fixture`, for example `pytest.fixture`, with or without arguments (keyword or positional);
   - each call in the body is on the allowed call list. The list has the known path functions, the functions of the same file that the rule follows, `os.makedirs` and `os.fspath`. It also has the methods `mkdir`, `touch`, `write_text`, `write_bytes`, `joinpath`, `with_name`, `with_suffix`, `resolve` and `absolute`;
-  - an allowed method call has a temporary receiver, and its arguments have no path anchored at the file, the working directory or a module. A constant string is not such a path;
+  - an allowed method call has a temporary receiver, and its arguments have no path anchored at the file, the working directory or a module. A constant string is not such a path. An allowed method that writes path text makes the fixture not temporary;
   - the body has no link call (`symlink_to`, `hardlink_to`, `os.symlink`, `os.link`).
 
   A fixture can request the built-in fixtures `tmp_path`, `tmpdir`, `tmp_path_factory`, `tmpdir_factory`, `monkeypatch` and `request`. A fixture can also request repository fixtures. Then each requested fixture, except the returned parameter, must be a temporary fixture of the same file. The returned parameter follows the binding rule. Each other fixture has the value Other. An autouse fixture with the value Other sets the annotation `python.autouse_other` of its file. The parser writes this annotation. No step reads it yet.
@@ -520,7 +522,14 @@ The ground-truth corpus has mutations for these gaps. The mutation check measure
 
 #### Subprocess calls
 
-A subprocess call of a repository script with a literal or `__file__` path becomes an edge. soll reads command strings (`shell=True`), argv lists and `-c` scripts of these shells: `sh`, `bash`, `zsh`, `dash` and `ksh`. soll skips these wrapper programs to find a Python interpreter after them:
+A subprocess call of a repository script with a literal or `__file__` path becomes an edge. The launch calls are `PROCESS_CALLS` in `crates/parser/src/python/commands.rs`:
+
+- `subprocess.run`, `call`, `check_call`, `check_output`, `Popen`, `getoutput` and `getstatusoutput`
+- `os.system` and `os.popen`
+- `asyncio.create_subprocess_shell` and `asyncio.create_subprocess_exec`
+- `os.exec*`, `os.spawn*` and `os.posix_spawn*`
+
+soll reads command strings (`shell=True`), argv lists and `-c` scripts of these shells: `sh`, `bash`, `zsh`, `dash` and `ksh`. soll skips these wrapper programs to find a Python interpreter after them:
 
 - `env`
 - `uv run`
@@ -530,7 +539,7 @@ A subprocess call of a repository script with a literal or `__file__` path becom
 - `hatch run`
 - `conda run`
 
-A wrapper option and a `NAME=value` word after the wrapper are skipped too. With a `cwd=` that evaluates to a repository directory, a wrapper word with `/` before the interpreter gives a subprocess record below that directory. Example: `conda run -p ./envs/x python` with `cwd=ROOT`. Without `cwd=`, a wrapper word with a slash gives a record anchored at the working directory. After an option without `=`, soll tries the next word as the option value and as the program. Example: in `conda run -n env python`, soll finds `python`.
+A wrapper option and a `NAME=value` word after the wrapper are skipped too. With a `cwd=` that evaluates to a repository directory, a wrapper word with `/` before the interpreter gives a subprocess record below that directory. Example: `conda run -p ./envs/x python` with `cwd=ROOT`. With `cwd=`, the word also gives a record at the working directory (`record_program_words` in `crates/parser/src/python/commands.rs`). The effect is over-selection. Without `cwd=`, a wrapper word with a slash gives a record anchored at the working directory. After an option without `=`, soll tries the next word as the option value and as the program. Example: in `conda run -n env python`, soll finds `python`.
 
 Another program after a wrapper is a data argument of the wrapper. soll does not scan its `-c` script. Example: `["env", "bash", "-c", "python tools/gen.py"]` gives no edge and no report. A shell directly in the call, `["bash", "-c", ...]`, is scanned. A computed program after a wrapper is a reader site (D2).
 
@@ -539,7 +548,7 @@ After another program, literal or computed, soll also finds an interpreter at an
 **Program words.**
 
 - A program word that evaluates to a repository path gives a subprocess record. A program word below a temporary directory gives no record.
-- In an argv list with no `cwd=`, a relative literal program word with a slash gives a record anchored at the working directory. Examples: `["./tools/run.sh"]` and `["tools/run.sh"]`. With a `cwd=` that evaluates to a repository directory, the record is below that directory. A word without a slash is a program name that the system looks up in `PATH`, and it gives no record. An absolute word and a word with `~`, `$` or a backquote give no record.
+- In an argv list with no `cwd=`, a relative literal program word with a slash gives a record anchored at the working directory. Examples: `["./tools/run.sh"]` and `["tools/run.sh"]`. With a `cwd=` that evaluates to a repository directory, the record is below that directory. The word also gives a record at the working directory. The effect is over-selection. A word without a slash is a program name that the system looks up in `PATH`, and it gives no record. An absolute word and a word with `~`, `$` or a backquote give no record.
 - A computed program word whose path ends in an interpreter name counts as that interpreter. The name is `py`, `python` or `pypy`. `python` and `pypy` take an optional version of digits and dots, for example `python3.12`. `py` takes no version.
 - In an argv list, `sys.executable` counts as an interpreter. An expression that evaluates to a repository path whose relative path ends in an interpreter name also counts as an interpreter, as for a shell word. Example: in `[ROOT / ".venv/bin/python", "tools/gen.py"]`, `tools/gen.py` is the script and gives a record. An expression outside the repository is not an interpreter, also when it ends in an interpreter name (limit L10).
 - `shutil.which` with a literal argument is that literal.
@@ -580,6 +589,7 @@ A dict view must be the iterable of a loop. A nested function that binds the sam
 - soll evaluates the words of a shell script in each directory that a subset of its `cd` commands gives. A script with more than 4 `cd` commands gives a class 4 site. soll then uses the starting directory and the directory after all `cd` commands.
 - A `-c` script of a shell (`sh`, `bash`, `zsh`, `dash` or `ksh`) is scanned from its pieces. The scan follows nested `-c` scripts up to depth 8. A `-c` script at the limit gives a class 4 site. A `python -c` script gives a class 4 site.
 - soll decodes the full Python escapes of a string before the shell reads it. A `\N{name}` escape gives a class 4 site, because soll does not decode names.
+- The shell tokenizer ignores backslashes: a quote ends at the next quote character of the same kind. Example: the shell text `bash -c "sh -c \"python tools/e.py\""` gives no edge and no report. Only a constructed input reaches this form.
 
 #### Cost bound
 
@@ -639,7 +649,7 @@ These rules let soll select fewer tests. Each rule has a gain, a cost, a check a
 - **Rule:** a `conftest.py` imports only pytest, plugins and test-support modules. Tests import the application modules.
 - **Gain:** each test has an edge to each `conftest.py` above it. A module that the root `conftest.py` imports reaches every test. With the rule, a change in that module selects only its importers.
 - **Cost:** fixtures that build application objects move into the tests, or into a `conftest.py` next to the tests that use them.
-- **Check:** a soll check on the number of application files in the closure of each `conftest.py`. No ruff rule exists.
+- **Check:** planned, not built. The check counts the application files in the closure of each `conftest.py`. No soll check and no ruff rule exists.
 - **Baseline:** the closure size of each `conftest.py` today. The check fails when a closure grows.
 
 #### C2. Test-support code that soll can analyse
@@ -657,9 +667,9 @@ These rules let soll select fewer tests. Each rule has a gain, a cost, a check a
 #### C3. Tool configuration outside pyproject.toml
 
 - **Rule:** pytest config goes in `pytest.ini` (or `pytest.toml`), ruff config goes in `ruff.toml`, and the other `[tool.*]` tables go in their own files. `pyproject.toml` keeps the project metadata and the dependencies.
-- **Gain:** with D3 A, each `pyproject.toml` change selects all tests of the project. With the rule, a change of a ruff setting or of another non-pytest `[tool.*]` table does not. A pytest setting change still selects all tests of that project, because `pytest.ini` and `pytest.toml` are in the D3 list. D3 B gives the same gain without the rule.
+- **Gain:** with D3 A, each `pyproject.toml` change selects all tests of the project. With the rule, a change of a ruff setting or of another non-pytest `[tool.*]` table does not. A pytest setting change still selects all tests of that project, because `pytest.ini` and `pytest.toml` are in the D3 list. A tool section in `setup.cfg` or `tox.ini` also gives `runAll`, because both files are in the D3 list. D3 B gives the same gain without the rule.
 - **Cost:** one move per project.
-- **Check:** a soll check for `[tool.*]` tables in `pyproject.toml`. No ruff rule exists.
+- **Check:** planned, not built. The check finds `[tool.*]` tables in `pyproject.toml`. No soll check and no ruff rule exists.
 - **Baseline:** not necessary. The move is one change per project.
 
 #### C4. `__init__.py` files have no imports and no code
@@ -668,7 +678,7 @@ These rules let soll select fewer tests. Each rule has a gain, a cost, a check a
 - **Gain:** importing `pkg.sub.mod` runs `pkg/__init__.py`. A re-export there makes each importer of any module in `pkg` depend on each re-exported module. With the rule, an importer depends only on the modules it names.
 - Symbol-level filtering through a re-exporting `__init__.py` is not safe. An import-time failure in any re-exported module breaks every importer. So this rule is the only safe way to remove that fan-out.
 - **Cost:** call sites change from `from pkg import X` to `from pkg.mod import X`. A codemod does most of it. Public library packages need a deprecation step.
-- **Check:** a soll check. ruff has no rule for it (F401 flags only unused imports).
+- **Check:** planned, not built. No soll check exists. ruff has no rule for it (F401 flags only unused imports).
 - **Baseline:** the list of `__init__.py` files with imports today.
 
 #### C5. No import cycles
