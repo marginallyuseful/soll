@@ -52,6 +52,8 @@ const PATH_METHODS: &[&str] = &[
     "as_posix",
 ];
 
+const PATH_TEXT_ATTRIBUTES: &[&str] = &["name", "stem", "suffix"];
+
 const CONSTANT_TEXT_PARTS: &[&str] = &[
     "string_start",
     "string_content",
@@ -358,11 +360,17 @@ impl<'t> Analysis<'t> {
         if self.eval_path(node, chain, 0) == PathEval::External {
             return false;
         }
+        if self.is_text_part_of_a_temporary_path(node, chain) {
+            return true;
+        }
         let derived = |part: Option<Node<'t>>, visited: &mut HashSet<usize>| {
             part.is_some_and(|part| self.is_path_derived(part, chain, depth + 1, visited))
         };
         match node.kind() {
             "identifier" => self.is_path_derived_name(node, chain, depth, visited),
+            "string" | "concatenated_string" | "interpolation" => named_children(node)
+                .into_iter()
+                .any(|part| derived(Some(part), visited)),
             "binary_operator" if self.operator_is(node, "/") => {
                 let (left, right) = (
                     node.child_by_field_name("left"),
@@ -386,6 +394,16 @@ impl<'t> Analysis<'t> {
             "call" => self.is_path_call(node, chain, depth, visited),
             _ => false,
         }
+    }
+
+    fn is_text_part_of_a_temporary_path(&self, node: Node<'t>, chain: &[ScopeRef<'t>]) -> bool {
+        node.kind() == "attribute"
+            && node
+                .child_by_field_name("attribute")
+                .is_some_and(|name| PATH_TEXT_ATTRIBUTES.contains(&text(name, self.source)))
+            && node
+                .child_by_field_name("object")
+                .is_some_and(|object| self.eval_path(object, chain, 0) == PathEval::External)
     }
 
     fn is_path_derived_name(

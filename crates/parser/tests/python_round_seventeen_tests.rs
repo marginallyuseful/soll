@@ -204,8 +204,8 @@ mod f1_a_text_with_only_temporary_parts {
     use super::*;
 
     #[test]
-    fn the_name_of_a_temporary_path_gives_no_site() {
-        assert_no_site(
+    fn the_name_of_a_temporary_path_gives_an_unbounded_site() {
+        assert_unbounded(
             "    name = (tmp_path / \"x\").name\n    script.write_text(f\"echo {name}\\n\")\n",
         );
     }
