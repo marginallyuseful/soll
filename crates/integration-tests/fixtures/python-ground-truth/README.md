@@ -1,6 +1,6 @@
 # python-ground-truth
 
-A synthetic Python project with a pytest suite. It gives the ground truth for the soll pytest selection: for each mutation, the test files that fail in a full pytest run. The soll selection must contain every failing test file. The slice that compares them comes later.
+A synthetic Python project with a pytest suite. It gives the ground truth for the soll pytest selection: for each mutation, the test files that fail in a full pytest run. The soll selection must contain every failing test file. `scripts/python-soll-check.ts` compares them (section "Check the soll selection").
 
 All code here is synthetic.
 
@@ -94,6 +94,7 @@ Each pattern has a number. A mutation names its pattern in the `pattern` field.
 | 67 | The same regular package `dup` in two roots. `src` comes first on `sys.path`, so `src/dup/mod.py` wins. A raise in `plugins_root/dup/mod.py` is a control. soll gives an edge to each candidate, so it selects the importer for both | `src/dup/`, `plugins_root/dup/`, `tests/test_dup_package.py` | `expect: no-failure` on `raise-plugins-root-dup-mod` |
 | 68 | `mocker.patch("mockpkg.mod.fetch")` with pytest-mock pinned. The test has no other import of the module. A raise in `mockpkg/mod.py` fails the test | `mockpkg/`, `tests/test_mocker_patch.py` | |
 | 69 | A `.pyi` stub next to a `.py` file. Python does not load the stub, so a syntax error in `core.pyi` is a control. A raise in `core.py` fails its importer | `stubbed/` | `expect: no-failure` on `syntax-src-stubbed-core-pyi` |
+| 8a | A compiled module next to a `.py` file. The corpus has no such module: a compiled module is platform-specific, and the corpus has no binary. The `.pyi` stub of pattern 69 is the control | none | no mutation |
 | 71 | A `python_files` mutation that adds the glob `check_*.py`. pytest then collects `tests/check_pending.py`, which fails. No marker, as for pattern 39 | `pyproject.toml`, `tests/check_pending.py` | |
 | 73 | src layout that only the build config names: `[tool.setuptools.packages.find] where = ["src"]` in an editable subproject that is not on `pythonpath`. A raise in the package fails its importer | `buildsrc/`, `tests/test_build_src.py` | |
 | 74 | Ancestor pass: `tests/anc_tests/anc_inner/` is a package, so pytest puts `tests/anc_tests/` on `sys.path`. The test imports the top-level module `anc_top` from that ancestor directory, which is not a root. With `--doctest-modules`, pytest also imports `anc_top.py` as a module, so a raise there fails that file too | `tests/anc_tests/` | |
@@ -161,10 +162,10 @@ The driver adds `--continue-on-collection-errors`. Without it, one collection er
 - The driver also pins the pytest dependencies: pluggy 1.7.0, iniconfig 2.3.1 and packaging 26.4.
 - The driver installs pytest-mock 3.15.1 for pattern 68. It depends only on pytest.
 - `repo/localplug/pyproject.toml` pins the build backend to setuptools 84.2.1. uv builds the editable install with it. The first build needs network access to fetch it.
-- The driver removes `PYTEST_*`, `PYTHON*`, `VIRTUAL_ENV`, `UV_*` and `GT_*` from the environment of pytest. The fixture reads `GT_*` variables, so a host value could change a result. It sets `PYTHONPATH` to empty and `PYTHONDONTWRITEBYTECODE` to `1`.
+- The driver removes `PYTEST_*`, `PYTHON*`, `MYPY*`, `VIRTUAL_ENV`, `UV_*` and `GT_*` from the environment of pytest. The fixture reads `GT_*` variables, so a host value could change a result. A host `MYPYPATH` also changes the result of pytest-mypy. It sets `PYTHONPATH` to empty and `PYTHONDONTWRITEBYTECODE` to `1`.
 - The driver runs `uv run --no-config`, so a user or project `uv.toml` cannot change the run.
 - The driver copies only the files of `repo/` that git tracks and that the working tree has. A scratch file or a `.venv` does not go into a run. A deleted tracked file stays deleted. Run `git add` for a new fixture file before `--write`.
-- `git ls-files` runs without the host `GIT_DIR` and `GIT_WORK_TREE`, so a git hook cannot change the file list.
+- Each git command of the driver and of the soll check runs without the host `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_COMMON_DIR`, `GIT_NAMESPACE` and `GIT_PREFIX`. A git hook cannot change the file list, and the check cannot write to the index of the host.
 - The driver removes its temp directories on each exit path. It keeps the log directory only when it reports a failure.
 
 ## Regenerate and check
@@ -193,7 +194,7 @@ bun scripts/python-soll-check.ts --soll target/release/soll
 bun scripts/python-soll-check.ts --soll target/release/soll --only <id>[,<id>]
 ```
 
-For each mutation, the script builds a git repository with the corpus as `HEAD~1` and the mutation as `HEAD`. It runs `soll affected pytest --base HEAD~1`. Each corpus has one report: the counts of pass, miss, gap, control and error, one line for each miss, and the median share of the test files that soll selects. The script judges each mutation by the CI command of the plugin README (`crates/plugin/README.md`, section pytest): CI runs the full initial paths of the entry with the nearest root and deselects only the files in the printed `--deselect` arguments. A miss is a failing file that those arguments deselect, or a failing file whose entry gives no run: soll prints no entry for it, or its entry has no test file and no `runAll`. The share is the part of the baseline test files that this command runs. The script exits 1 on a miss without a gap marker or on an error, in any corpus.
+For each mutation, the script builds a git repository with the corpus as `HEAD~1` and the mutation as `HEAD`. In the main corpus, it grows `src/oversized/big.py` above 2 MiB with the function of the driver (pattern 75). It runs `soll affected pytest --base HEAD~1`. Each corpus has one report: the counts of pass, miss, gap, control and error, one line for each miss, one `stale` line for each gap marker on a mutation that soll now selects in full, and the median share of the test files that soll selects. The script judges each mutation by the CI command of the plugin README (`crates/plugin/README.md`, section pytest): CI runs the full initial paths of the entry with the nearest root and deselects the files that the printed `--deselect` arguments name, as a file (with or without the trailing `::`) or as a directory. A miss is a failing file that those arguments deselect, or a failing file whose entry gives no run: soll prints no entry for it, or its entry has no test file and no `runAll`. The share is the part of the baseline test files that this command runs. The script exits 1 on a miss without a gap marker or on an error, in any corpus.
 
 ## Order dependence
 
