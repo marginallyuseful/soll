@@ -983,3 +983,33 @@ fn helper_that_joins_a_suffix_to_a_parameter_keeps_its_edges_and_depends_on_the_
         ["tests/data"]
     );
 }
+
+#[test]
+fn literal_in_a_module_named_with_the_test_suffix_gives_an_edge() {
+    let importers = ["pkg/x_test.py"];
+    let tracked = ["pkg/__init__.py", "pkg/jobs.py", "pkg/x_test.py"];
+
+    let targets = literal_targets_of_each_importer(&importers, &tracked, "pkg.jobs");
+
+    assert_eq!(
+        targets,
+        [("pkg/x_test.py".to_string(), vec!["pkg/jobs.py".to_string()])]
+    );
+}
+
+#[test]
+fn directory_edge_limit_is_sixteen_files() {
+    let sixteen = files_in("tests/data", 16);
+    let seventeen = files_in("tests/data", 17);
+
+    let narrow = build_with_files(&[TEST_THAT_READS_DATA], &sixteen);
+    let wide = build_with_files(&[TEST_THAT_READS_DATA], &seventeen);
+
+    assert_eq!(targets_of(&narrow, "tests/test_data.py").len(), 16);
+    assert!(directory_dependencies_of(&narrow, "tests/test_data.py").is_empty());
+    assert!(targets_of(&wide, "tests/test_data.py").is_empty());
+    assert_eq!(
+        directory_dependencies_of(&wide, "tests/test_data.py"),
+        ["tests/data"]
+    );
+}
