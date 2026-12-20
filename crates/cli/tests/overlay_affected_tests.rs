@@ -459,6 +459,60 @@ fn a_staged_new_file_keeps_the_full_rebuild() {
     assert!(overlay.contains("src/lib/d.ts"));
 }
 
+fn repository_with_an_untracked_importee() -> (TempDir, Vec<String>) {
+    let repository = committed_repository_with_a_warm_cache();
+    let root = repository.path();
+    write_file(root, "src/lib/new.ts", "export const n = 4;\n");
+    write_file(
+        root,
+        "src/app/lazy-target.ts",
+        "import { n } from '../lib/new';\nexport const t = n;\n",
+    );
+    let changed = vec![
+        "src/lib/new.ts".to_string(),
+        "src/app/lazy-target.ts".to_string(),
+    ];
+    (repository, changed)
+}
+
+fn overlay_and_fresh_envelopes(
+    root: &Path,
+    changed: &[String],
+    flags: &[&str],
+) -> (serde_json::Value, serde_json::Value) {
+    let mut args = changed_args(changed, "typecheck");
+    args.extend_from_slice(flags);
+    let overlay = affected_envelope(root, &args);
+    let mut fresh_args = vec!["--no-cache"];
+    fresh_args.extend(args);
+    (overlay, affected_envelope(root, &fresh_args))
+}
+
+#[test]
+fn an_untracked_new_file_keeps_the_full_rebuild() {
+    let (repository, changed) = repository_with_an_untracked_importee();
+
+    let (envelope, fresh) =
+        overlay_and_fresh_envelopes(repository.path(), &changed, &["--include-untracked"]);
+
+    assert_eq!(fallback_of(&envelope).as_deref(), Some("graph-key"));
+    assert!(rebuild_phase_us(&envelope) > 0);
+    assert_eq!(affected_paths(&envelope), affected_paths(&fresh));
+    assert!(affected_paths(&envelope).contains("src/lib/new.ts"));
+}
+
+#[test]
+fn an_untracked_new_file_outside_the_graph_takes_the_overlay() {
+    let (repository, changed) = repository_with_an_untracked_importee();
+
+    let (envelope, fresh) = overlay_and_fresh_envelopes(repository.path(), &changed, &[]);
+
+    assert!(fallback_of(&envelope).is_none());
+    assert_eq!(rebuild_phase_us(&envelope), 0);
+    assert_eq!(affected_paths(&envelope), affected_paths(&fresh));
+    assert!(!affected_paths(&envelope).contains("src/lib/new.ts"));
+}
+
 #[test]
 fn the_overlay_affected_set_equals_the_fresh_build_over_generated_edit_scripts() {
     let mut rng = Rng(0x5011_0a77_1e5c_0de1);
