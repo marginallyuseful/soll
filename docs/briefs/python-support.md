@@ -250,7 +250,7 @@ A fixture can come from the test module, a `conftest.py` in the chain, a plugin,
 
 A test file is in the entry of each run that collects it:
 
-- the run of its governing config (`config_for`): the config in the nearest directory with a config. A `pyproject.toml` without a pytest table counts only when no real config exists above it;
+- the run of its governing config (`config_for`): the config in the nearest directory with a config. A `pyproject.toml` without a pytest table counts only when no real config exists above it. A file of the governing config that its run does not collect is listed, and the run deselects all items;
 - the run of each config above it whose run collects it;
 - the run of each config whose `testpaths` reach it;
 - the default run at the repository root, when the root has no config and that run collects the file.
@@ -530,10 +530,12 @@ Replaced rules of section 4:
 
 **Rule:** an import cycle between Python files is a defect for soll.
 
-- The check reports one diagnostic per cycle, with the member files and the import site of each edge.
-- CI fails on a new cycle. CI also fails on a known cycle that gets a new member.
+- The command is `soll check python-cycles`. The baseline is `python-cycles.baseline.json` at the repository root: a JSON list of cycles, each a list of paths.
+- The output has `cycles`, `stale` and `removable`. `cycles` has one entry for each strongly connected group of Python files, with its member paths. The output has no import site.
+- `stale` has each cycle that is not inside one baseline cycle, with `newFiles`, the members that no baseline cycle names. `removable` has each baseline cycle that is not a current cycle.
+- With `--strict`, the command exits with 1 when `stale` is not empty. CI runs it with `--strict`.
 - Edges in the check: each runtime import edge. D8 decides if imports inside functions are part of it.
-- Not in the check: `if TYPE_CHECKING` imports and the excluded `__init__.py` edges of section 2.
+- Not in the check: `if TYPE_CHECKING` imports, the excluded `__init__.py` edges of section 2, and each edge that no import statement makes, such as the `conftest.py`, plugin and config edges of section 3.
 - D7 decides how to handle existing cycles.
 - Cost of the check: one linear pass (Tarjan) over the Python part of the graph, with the existing `cycles.rs` code. S4 measures its time on the synthetic repositories and the public test repositories.
 - Cost for the code: each existing cycle needs a baseline entry or a refactor.
@@ -640,18 +642,18 @@ For flask, the range is the last 20 non-merge commits at HEAD 49943b5a. A manife
 
 ### 7. Crate changes
 
-| Crate           | Change                                                                                                                            |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `core`          | `Language::Python`                                                                                                                |
-| `store`         | `CachedLanguage::Python`, appended to the enum                                                                                    |
-| `facts`         | `extract.rs` dispatch (lines 122-131, plus a block next to the Kotlin block at lines 242-262). `cache_convert.rs` (2 match arms). |
-| `parser`        | `python.rs`                                                                                                                       |
-| `resolver`      | `python.rs` and `python_index.rs`                                                                                                 |
-| `graph`         | `reducer/builtins/python.rs`, one line in `builtins/mod.rs`, and the Python cycle check with `cycles.rs`                          |
-| `plugin`        | `builtins/python.rs`, `builtins/pytest.rs` and the modules in `builtins/pytest/` (reducer, projection, manifest)                  |
-| `pytest-config` | New crate                                                                                                                         |
-| `lockfile`      | `manifest.rs` classifies the Python manifests                                                                                     |
-| `cli`           | `diagnose` detects a Python project. `python_taint.rs` adds the taint.                                                            |
+| Crate           | Change                                                                                                                                                          |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `core`          | `Language::Python`                                                                                                                                              |
+| `store`         | `CachedLanguage::Python`, appended to the enum                                                                                                                  |
+| `facts`         | `extract.rs` dispatch (lines 122-131, plus a block next to the Kotlin block at lines 242-262). `cache_convert.rs` (2 match arms).                               |
+| `parser`        | `python.rs`                                                                                                                                                     |
+| `resolver`      | `python.rs` and `python_index.rs`                                                                                                                               |
+| `graph`         | `reducer/builtins/python.rs` and one line in `builtins/mod.rs`. The cycle check reuses `cycles.rs` without a change                                             |
+| `plugin`        | `builtins/python.rs`, `builtins/python_cycles.rs` (the cycle check), `builtins/pytest.rs` and the modules in `builtins/pytest/` (reducer, projection, manifest) |
+| `pytest-config` | New crate                                                                                                                                                       |
+| `lockfile`      | `manifest.rs` classifies the Python manifests                                                                                                                   |
+| `cli`           | `diagnose` detects a Python project. `python_taint.rs` adds the taint.                                                                                          |
 
 The safety work also changes `facts` and `graph`. Coordinate the line ranges with it before a change in these crates.
 
@@ -730,7 +732,7 @@ The owner decided that a form that only a constructed input reaches is a named l
 
   Effect: soll reads a fixture as temporary, and a test that reads a repository path through it can be missed.
 
-  A sys.path edit has the same effect (the FixtureParam class). Example: `class TestB: X = repo_dir` next to a temporary fixture `X`, and `def add_path(X): sys.path.insert(0, str(X))`. soll reads X as temporary, so the edit gives no site.
+  A sys.path edit has the same effect (the FixtureParam class). Example: `class TestB: X = repo_method` next to a temporary fixture `X`, and `def add_path(X): sys.path.insert(0, str(X))`. soll reads X as temporary, so the edit gives no site. A static import of a repository module still gives a candidate report.
 
   A read through a fixture name that module scope binds to a repository path is not L1. Example: `X = repo_fixture` with an imported `repo_fixture`. The read gives a Param site, and this is the class 2 gap (issue #181).
 
@@ -739,7 +741,7 @@ The owner decided that a form that only a constructed input reaches is a named l
 - **L5. A text with a repository path in other process channels** (see "File reads"). Examples: the `env` argument of `os.exec*e` and `os.spawn*e`, and a stdin stream with another name, for example `w = p.stdin` and then `w.write(text)`. Effect: a test that runs a program with that text can be missed.
 - **L6. A shell word with `$`, a backquote or `~`** (see "Data arguments"). Example: `subprocess.run("tool $HOME/x.txt", shell=True)` where the word names a repository file. Effect: the word gives no record, and a change of that file can be missed.
 - **L7. A value that names the working directory, the directory of the file or one of their ancestors, in a literal or a working-directory value** (see "Data arguments"). Examples: `.`, `..` and `Path.cwd()`. A computed value anchored at `__file__` gives a record. Effect: a tool that reads the directory as a whole has no edge to the files below it.
-- **L8. The argument list of the CI command.** The entry has one `--deselect` pair for each unselected test file. With a path of 30 characters, 3 000 test files give about 174 000 bytes with the pointers (126 000 bytes of strings and 48 000 bytes of pointers). The argument size limit of a default Linux system is 2 MiB (`getconf ARG_MAX` gives 2097152), for the strings and their pointers. Effect: with this path length, a repository with about 36 000 test files reaches the limit, and the command does not start.
+- **L8. The argument list of the CI command.** The entry has one `--deselect` pair for each unselected test file. With a path of 30 characters, 3 000 test files give about 180 000 bytes with the pointers (132 000 bytes of strings and 48 000 bytes of pointers). Each unselected file gives the two arguments `--deselect` and `<path>::`, which use 44 bytes of strings and 16 bytes of pointers, 60 bytes in total. The argument size limit of a default Linux system is 2 MiB (`getconf ARG_MAX` gives 2097152), for the strings and their pointers. Effect: with this path length, a repository with about 35 000 test files reaches the limit, and the command does not start.
 - **L9. A text that reaches a temporary write through another binding form** (see "File reads"). Examples: a loop over a literal list, a default in a helper whose call passes no text, and `.parts`. Effect: the write gives no site, and a test that runs the written script can be missed. A fixture that returns a repository path is the class 2 gap (issue #181).
 - **L10. A computed interpreter outside the repository** (see "Program words"). Example: in a helper module, `[Path("/usr/bin/python3"), "tools/gen.py"]`. The expression is not an interpreter, so `tools/gen.py` gives no record and no site. Effect: a change of `tools/gen.py` can miss the test.
 - **L11. The output for many unread doctest files** (see "Config discovery"). Each file that a `--doctest-glob` pattern matches with an unread suffix gives one error and one reason. Effect: a repository with many such files gets a long output. No test file is missed, because the entry gets `runAll`.
