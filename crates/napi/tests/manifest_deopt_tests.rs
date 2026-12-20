@@ -83,7 +83,10 @@ fn napi_get_affected_files_selects_importer_of_bumped_lockfile_package() {
     fs::write(root.join("pnpm-lock.yaml"), pnpm_lock("4.17.21")).unwrap();
 
     let scope = build(root);
-    let result = scope.get_affected_files(&["pnpm-lock.yaml".to_string()]);
+    let result = scope.get_affected_files(
+        &["pnpm-lock.yaml".to_string()],
+        soll_graph::SelectionTask::default(),
+    );
 
     let paths: Vec<&str> = result
         .affected_files
@@ -125,7 +128,10 @@ fn napi_get_affected_files_deopts_to_workspace_for_new_lockfile() {
     };
     let (scope, _result) = SollInner::build(input, &OsFs);
 
-    let result = scope.get_affected_files(&["pnpm-lock.yaml".to_string()]);
+    let result = scope.get_affected_files(
+        &["pnpm-lock.yaml".to_string()],
+        soll_graph::SelectionTask::default(),
+    );
     let paths: Vec<&str> = result
         .affected_files
         .iter()
@@ -158,7 +164,10 @@ fn napi_get_affected_files_honours_manifest_deopt_config_toggle() {
     };
     let (scope, _result) = SollInner::build(input, &OsFs);
 
-    let result = scope.get_affected_files(&["pnpm-lock.yaml".to_string()]);
+    let result = scope.get_affected_files(
+        &["pnpm-lock.yaml".to_string()],
+        soll_graph::SelectionTask::default(),
+    );
     assert!(
         result.affected_files.is_empty(),
         "manifest-deopt = false must disable auto-detection on the napi path too, got: {:?}",
@@ -179,7 +188,10 @@ fn napi_get_affected_files_detects_committed_bump_on_default_branch() {
     git(root, &["commit", "-m", "bump lodash to 4.17.21"]);
 
     let scope = build(root);
-    let result = scope.get_affected_files(&["pnpm-lock.yaml".to_string()]);
+    let result = scope.get_affected_files(
+        &["pnpm-lock.yaml".to_string()],
+        soll_graph::SelectionTask::default(),
+    );
 
     let paths: Vec<&str> = result
         .affected_files
@@ -194,7 +206,8 @@ fn napi_get_affected_files_detects_committed_bump_on_default_branch() {
 }
 
 fn affected_paths_of(scope: &SollInner, changed: &str) -> Vec<String> {
-    let result = scope.get_affected_files(&[changed.to_string()]);
+    let result =
+        scope.get_affected_files(&[changed.to_string()], soll_graph::SelectionTask::default());
     let mut paths: Vec<String> = result
         .affected_files
         .iter()

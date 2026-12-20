@@ -27,6 +27,7 @@ use soll_discovery::SourceSnapshot;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::types::{FileEdge, FileNode};
+use soll_graph::SelectionTask;
 use soll_lockfile::composite::compute_composite_hashes;
 use soll_lockfile::parser::parser_for_path;
 use soll_lockfile::types::PackageCompositeHash;
@@ -206,14 +207,10 @@ impl SollInner {
     /// Changed file paths may be absolute or root-relative. Absolute paths
     /// are converted to root-relative before looking up in the interner,
     /// because FileIds are interned with root-relative keys.
-    pub fn get_affected_files(&self, changed_files: &[String]) -> JsAffectedResult {
-        self.get_affected_files_for_task(changed_files, soll_graph::SelectionTask::default())
-    }
-
-    pub fn get_affected_files_for_task(
+    pub fn get_affected_files(
         &self,
         changed_files: &[String],
-        task: soll_graph::SelectionTask,
+        task: SelectionTask,
     ) -> JsAffectedResult {
         let changed_ids: Vec<soll_core::FileId> = changed_files
             .iter()
@@ -233,7 +230,7 @@ impl SollInner {
         // actually call, so it needs the same F-1 handling as the CLI.
         let (changed_packages, deopts) = self.resolve_manifest_changes(changed_files);
 
-        let mut affected = soll_graph::affected::AffectedSet::compute_with_deps_for_task(
+        let mut affected = soll_graph::affected::AffectedSet::compute_with_deps(
             &changed_ids,
             &changed_packages,
             &self.result.graph,
@@ -1025,7 +1022,7 @@ impl Soll {
     ) -> napi::Result<JsAffectedResult> {
         let task = crate::conversions::selection_task(options.as_ref())
             .map_err(napi::Error::from_reason)?;
-        Ok(self.inner.get_affected_files_for_task(&changed_files, task))
+        Ok(self.inner.get_affected_files(&changed_files, task))
     }
 
     /// Returns all file paths in the graph.

@@ -154,6 +154,7 @@ mod tests {
     use soll_facts::types::FactsMap;
     use soll_graph::affected::AffectedSet;
     use soll_graph::types::{FileNode, ImportGraph};
+    use soll_graph::SelectionTask;
 
     use crate::traits::{Plugin, ProjectionContext};
 
@@ -227,7 +228,7 @@ mod tests {
         );
 
         // Only "build" is affected.
-        let affected = AffectedSet::compute(&[build_id], &graph);
+        let affected = AffectedSet::compute(&[build_id], &graph, SelectionTask::default());
         let facts = FactsMap::new();
 
         let ctx = ProjectionContext {

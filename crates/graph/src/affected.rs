@@ -131,19 +131,6 @@ impl AffectedSet {
         changed_files: &[FileId],
         changed_packages: &HashSet<String>,
         graph: &ImportGraph,
-    ) -> Self {
-        Self::compute_with_deps_for_task(
-            changed_files,
-            changed_packages,
-            graph,
-            SelectionTask::default(),
-        )
-    }
-
-    pub fn compute_with_deps_for_task(
-        changed_files: &[FileId],
-        changed_packages: &HashSet<String>,
-        graph: &ImportGraph,
         task: SelectionTask,
     ) -> Self {
         // Resolve changed packages to source files.
@@ -154,7 +141,7 @@ impl AffectedSet {
             }
         }
         // Reuse the standard BFS from the combined seed set.
-        Self::compute_for_task(&seed_files, graph, task)
+        Self::compute(&seed_files, graph, task)
     }
 
     /// Computes the affected set from a set of changed file ids.
@@ -167,11 +154,7 @@ impl AffectedSet {
     /// only when its edge reads a changed name or carries no name.
     ///
     /// Symbol-level filtering through barrels assumes that a re-exported module has no top-level side effects.
-    pub fn compute(changed: &[FileId], graph: &ImportGraph) -> Self {
-        Self::compute_for_task(changed, graph, SelectionTask::default())
-    }
-
-    pub fn compute_for_task(changed: &[FileId], graph: &ImportGraph, task: SelectionTask) -> Self {
+    pub fn compute(changed: &[FileId], graph: &ImportGraph, task: SelectionTask) -> Self {
         let mut reached: HashMap<FileId, Changed> = HashMap::new();
         let mut queue: VecDeque<FileId> = VecDeque::new();
         let mut queued: HashSet<FileId> = HashSet::new();
@@ -344,7 +327,7 @@ impl AffectedSet {
                         .collect()
                 }
             };
-            let closure = Self::compute(&seeds, graph);
+            let closure = Self::compute(&seeds, graph, SelectionTask::default());
             self.union_extend(closure.all_files().iter().copied());
         }
     }

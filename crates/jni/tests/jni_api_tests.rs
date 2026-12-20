@@ -77,7 +77,8 @@ mod jni_api {
     fn affected_files_includes_dependents() {
         let (fs, files) = build_ts_project();
         let (inner, _result) = SollJni::build("project", &files, &fs);
-        let affected = inner.get_affected_files(&["src/utils.ts".to_string()]);
+        let affected =
+            inner.get_affected_files(&["src/utils.ts".to_string()], SelectionTask::default());
         let paths: Vec<&str> = affected
             .affected_files
             .iter()
@@ -91,7 +92,8 @@ mod jni_api {
     fn affected_files_excludes_unrelated() {
         let (fs, files) = build_ts_project();
         let (inner, _result) = SollJni::build("project", &files, &fs);
-        let affected = inner.get_affected_files(&["src/utils.ts".to_string()]);
+        let affected =
+            inner.get_affected_files(&["src/utils.ts".to_string()], SelectionTask::default());
         let paths: Vec<&str> = affected
             .affected_files
             .iter()
@@ -123,7 +125,11 @@ mod jni_api {
         let (fs, files) = build_ts_project();
         let (inner, _result) = SollJni::build("project", &files, &fs);
         let test_files = vec!["src/app.ts".to_string()];
-        let result = inner.get_affected_tests(&["src/utils.ts".to_string()], &test_files);
+        let result = inner.get_affected_tests(
+            &["src/utils.ts".to_string()],
+            &test_files,
+            SelectionTask::default(),
+        );
         assert!(
             result.affected_tests.contains(&"src/app.ts".to_string()),
             "app.ts depends on utils.ts and is a test file"
@@ -135,7 +141,11 @@ mod jni_api {
         let (fs, files) = build_ts_project();
         let (inner, _result) = SollJni::build("project", &files, &fs);
         let test_files = vec!["src/standalone.ts".to_string()];
-        let result = inner.get_affected_tests(&["src/utils.ts".to_string()], &test_files);
+        let result = inner.get_affected_tests(
+            &["src/utils.ts".to_string()],
+            &test_files,
+            SelectionTask::default(),
+        );
         assert!(
             result.affected_tests.is_empty(),
             "standalone.ts is not affected by utils.ts change"
@@ -171,7 +181,8 @@ mod jni_api {
     fn affected_files_default_keeps_a_type_only_edge() {
         let (fs, files) = build_type_only_project();
         let (inner, _result) = SollJni::build("project", &files, &fs);
-        let affected = inner.get_affected_files(&["src/b.ts".to_string()]);
+        let affected =
+            inner.get_affected_files(&["src/b.ts".to_string()], SelectionTask::default());
         assert!(affected
             .affected_files
             .iter()
@@ -183,7 +194,7 @@ mod jni_api {
         let (fs, files) = build_type_only_project();
         let (inner, _result) = SollJni::build("project", &files, &fs);
         let affected =
-            inner.get_affected_files_for_task(&["src/b.ts".to_string()], SelectionTask::Typecheck);
+            inner.get_affected_files(&["src/b.ts".to_string()], SelectionTask::Typecheck);
         assert!(affected
             .affected_files
             .iter()
@@ -194,8 +205,7 @@ mod jni_api {
     fn affected_files_for_the_test_task_drop_a_type_only_edge() {
         let (fs, files) = build_type_only_project();
         let (inner, _result) = SollJni::build("project", &files, &fs);
-        let affected =
-            inner.get_affected_files_for_task(&["src/b.ts".to_string()], SelectionTask::Test);
+        let affected = inner.get_affected_files(&["src/b.ts".to_string()], SelectionTask::Test);
         assert!(!affected
             .affected_files
             .iter()
@@ -207,7 +217,11 @@ mod jni_api {
         let (fs, files) = build_type_only_project();
         let (inner, _result) = SollJni::build("project", &files, &fs);
         let test_files = vec!["src/a.test.ts".to_string()];
-        let result = inner.get_affected_tests(&["src/b.ts".to_string()], &test_files);
+        let result = inner.get_affected_tests(
+            &["src/b.ts".to_string()],
+            &test_files,
+            SelectionTask::default(),
+        );
         assert_eq!(result.affected_tests, test_files);
     }
 
@@ -216,11 +230,8 @@ mod jni_api {
         let (fs, files) = build_type_only_project();
         let (inner, _result) = SollJni::build("project", &files, &fs);
         let test_files = vec!["src/a.test.ts".to_string()];
-        let result = inner.get_affected_tests_for_task(
-            &["src/b.ts".to_string()],
-            &test_files,
-            SelectionTask::Test,
-        );
+        let result =
+            inner.get_affected_tests(&["src/b.ts".to_string()], &test_files, SelectionTask::Test);
         assert!(result.affected_tests.is_empty());
     }
 
@@ -229,7 +240,7 @@ mod jni_api {
         let (fs, files) = build_type_only_project();
         let (inner, _result) = SollJni::build("project", &files, &fs);
         let test_files = vec!["src/a.test.ts".to_string()];
-        let result = inner.get_affected_tests_for_task(
+        let result = inner.get_affected_tests(
             &["src/b.ts".to_string()],
             &test_files,
             SelectionTask::Typecheck,

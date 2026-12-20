@@ -9,6 +9,7 @@ use soll_core::interner::{Interner, InternerExt};
 use soll_core::path::RootRelativePath;
 use soll_graph::affected::AffectedSet;
 use soll_graph::types::{EdgeKind, ExternalNode, FileEdge, FileNode, ImportGraph};
+use soll_graph::SelectionTask;
 
 fn make_file_id(interner: &mut Interner, path: &str) -> FileId {
     FileId::new(interner.intern_path(&PathBuf::from(path)))
@@ -46,7 +47,8 @@ fn affected_with_deps_file_only_changes_backward_compat() {
         raw_specifier: None,
     });
 
-    let affected = AffectedSet::compute_with_deps(&[id_a], &HashSet::new(), &graph);
+    let affected =
+        AffectedSet::compute_with_deps(&[id_a], &HashSet::new(), &graph, SelectionTask::default());
     // b imports a → both are affected.
     assert!(affected.is_affected(id_a));
     assert!(affected.is_affected(id_b));
@@ -67,7 +69,12 @@ fn affected_with_deps_package_only_change_finds_importing_files() {
     graph.add_file_to_external_edge(id_a, "lodash");
     // b does NOT import lodash.
 
-    let affected = AffectedSet::compute_with_deps(&[], &pkg_set(&["lodash"]), &graph);
+    let affected = AffectedSet::compute_with_deps(
+        &[],
+        &pkg_set(&["lodash"]),
+        &graph,
+        SelectionTask::default(),
+    );
     assert!(
         affected.is_affected(id_a),
         "a imports lodash and must be affected"
@@ -99,7 +106,8 @@ fn affected_with_deps_package_change_propagates_to_importers_of_importers() {
         raw_specifier: None,
     });
 
-    let affected = AffectedSet::compute_with_deps(&[], &pkg_set(&["react"]), &graph);
+    let affected =
+        AffectedSet::compute_with_deps(&[], &pkg_set(&["react"]), &graph, SelectionTask::default());
     assert!(affected.is_affected(id_a), "a imports react");
     assert!(
         affected.is_affected(id_b),
@@ -134,7 +142,12 @@ fn affected_with_deps_mixed_file_and_package_changes() {
     });
 
     // Changed: file a and package lodash.
-    let affected = AffectedSet::compute_with_deps(&[id_a], &pkg_set(&["lodash"]), &graph);
+    let affected = AffectedSet::compute_with_deps(
+        &[id_a],
+        &pkg_set(&["lodash"]),
+        &graph,
+        SelectionTask::default(),
+    );
     assert!(affected.is_affected(id_a), "a is directly changed");
     assert!(affected.is_affected(id_b), "b imports a");
     assert!(affected.is_affected(id_c), "c imports changed lodash");
@@ -147,13 +160,19 @@ fn affected_with_deps_unknown_package_ignored() {
     let mut graph = ImportGraph::new();
     let id_a = add_file(&mut graph, &mut interner, "src/a.ts");
 
-    let affected = AffectedSet::compute_with_deps(&[], &pkg_set(&["unknown-pkg"]), &graph);
+    let affected = AffectedSet::compute_with_deps(
+        &[],
+        &pkg_set(&["unknown-pkg"]),
+        &graph,
+        SelectionTask::default(),
+    );
     assert!(!affected.is_affected(id_a));
 }
 
 #[test]
 fn affected_with_deps_both_empty_empty_result() {
     let graph = ImportGraph::new();
-    let affected = AffectedSet::compute_with_deps(&[], &HashSet::new(), &graph);
+    let affected =
+        AffectedSet::compute_with_deps(&[], &HashSet::new(), &graph, SelectionTask::default());
     assert_eq!(affected.all_files().len(), 0);
 }

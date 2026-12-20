@@ -40,7 +40,7 @@ use clap::{Args, Parser, Subcommand};
 
 use soll_cli::affected::{AffectedData, AffectedFileEntry, DeoptInfo};
 use soll_cli::diagnose::{generate_toml_recommendation, DiagnoseResult};
-use soll_cli::explain::{explain_affected_for_task, resolve_path};
+use soll_cli::explain::{explain_affected, resolve_path};
 use soll_cli::graph_builder::{build_graph, build_graph_with_mode, GraphBuildOptions, GraphTiming};
 use soll_cli::output::{
     AnalysisData, CliError, CliResponse, ConfigData, FactsCacheTiming, FileTimingEntry,
@@ -629,12 +629,8 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     let changed_files_us = (affected_start - changed_files_start)
         .as_micros()
         .saturating_sub(deopts_us as u128) as u64;
-    let mut affected = AffectedSet::compute_with_deps_for_task(
-        &changed_ids,
-        &changed_packages,
-        graph,
-        args.task.into(),
-    );
+    let mut affected =
+        AffectedSet::compute_with_deps(&changed_ids, &changed_packages, graph, args.task.into());
 
     // Conservative-deopt safety net (F-1): a manifest change that could not
     // be diffed precisely must never leave the affected set empty. Union in
@@ -706,7 +702,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
 
     // Build the files list — always annotated, with optional explain reason.
     let files: Vec<AffectedFileEntry> = if args.explain {
-        let explained = explain_affected_for_task(
+        let explained = explain_affected(
             &changed_ids,
             &changed_packages,
             graph,
@@ -920,7 +916,7 @@ fn run_check(args: CheckArgs) -> Result<(), i32> {
     // command examines every generated file, not just those reachable from
     // a set of changed files.
     let all_file_ids: Vec<soll_core::FileId> = graph.nodes().map(|node| node.file_id).collect();
-    let affected = AffectedSet::compute(&all_file_ids, graph);
+    let affected = AffectedSet::compute(&all_file_ids, graph, SelectionTask::default());
 
     // Run the plugin's affected projection.
     let facts = FactsMap::new();

@@ -32,24 +32,21 @@ fn paths(result: soll_napi::conversions::JsAffectedResult) -> Vec<String> {
 #[test]
 fn napi_affected_task_default_keeps_a_type_only_edge() {
     let inner = build();
-    let got = paths(inner.get_affected_files(&["src/b.ts".to_string()]));
+    let got = paths(inner.get_affected_files(&["src/b.ts".to_string()], SelectionTask::default()));
     assert!(got.contains(&"src/a.test.ts".to_string()), "got: {got:?}");
 }
 
 #[test]
 fn napi_affected_task_typecheck_keeps_a_type_only_edge() {
     let inner = build();
-    let got = paths(
-        inner.get_affected_files_for_task(&["src/b.ts".to_string()], SelectionTask::Typecheck),
-    );
+    let got = paths(inner.get_affected_files(&["src/b.ts".to_string()], SelectionTask::Typecheck));
     assert!(got.contains(&"src/a.test.ts".to_string()), "got: {got:?}");
 }
 
 #[test]
 fn napi_affected_task_test_drops_a_type_only_edge() {
     let inner = build();
-    let got =
-        paths(inner.get_affected_files_for_task(&["src/b.ts".to_string()], SelectionTask::Test));
+    let got = paths(inner.get_affected_files(&["src/b.ts".to_string()], SelectionTask::Test));
     assert!(!got.contains(&"src/a.test.ts".to_string()), "got: {got:?}");
     assert!(got.contains(&"src/b.ts".to_string()), "got: {got:?}");
 }

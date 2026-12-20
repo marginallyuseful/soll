@@ -45,7 +45,7 @@ fn id_of(result: &GraphBuildResult, suffix: &str) -> FileId {
 
 fn selected(result: &GraphBuildResult, changed: &str) -> HashSet<String> {
     let changed_id = id_of(result, changed);
-    let affected = AffectedSet::compute_for_task(&[changed_id], &result.graph, SelectionTask::Test);
+    let affected = AffectedSet::compute(&[changed_id], &result.graph, SelectionTask::Test);
     result
         .graph
         .nodes()
@@ -277,7 +277,7 @@ fn type_only_selection_typecheck_task_keeps_every_edge() {
         ("src/e.test.ts", "import './e';"),
     ]);
     let b = id_of(&r, "src/b.ts");
-    let affected = AffectedSet::compute_for_task(&[b], &r.graph, SelectionTask::Typecheck);
+    let affected = AffectedSet::compute(&[b], &r.graph, SelectionTask::Typecheck);
     for file in [
         "src/a.test.ts",
         "src/d.test.ts",
@@ -289,7 +289,7 @@ fn type_only_selection_typecheck_task_keeps_every_edge() {
             "{file} must be selected"
         );
     }
-    let test = AffectedSet::compute_for_task(&[b], &r.graph, SelectionTask::Test);
+    let test = AffectedSet::compute(&[b], &r.graph, SelectionTask::Test);
     assert!(!test.is_affected(id_of(&r, "src/a.test.ts")));
     assert!(!test.is_affected(id_of(&r, "src/d.test.ts")));
     assert!(!test.is_affected(id_of(&r, "src/e.test.ts")));
@@ -315,7 +315,7 @@ const ALL_EDGES: &[(&str, &str)] = &[
 fn type_only_selection_default_task_keeps_every_edge() {
     let r = build(ALL_EDGES);
     let b = id_of(&r, "src/b.ts");
-    let affected = AffectedSet::compute(&[b], &r.graph);
+    let affected = AffectedSet::compute(&[b], &r.graph, SelectionTask::default());
     for file in ["src/a.test.ts", "src/d.test.ts", "src/e.test.ts"] {
         assert!(
             affected.is_affected(id_of(&r, file)),
@@ -329,7 +329,8 @@ fn type_only_selection_default_task_keeps_every_edge() {
 fn type_only_selection_default_deps_entry_point_keeps_every_edge() {
     let r = build(ALL_EDGES);
     let b = id_of(&r, "src/b.ts");
-    let affected = AffectedSet::compute_with_deps(&[b], &HashSet::new(), &r.graph);
+    let affected =
+        AffectedSet::compute_with_deps(&[b], &HashSet::new(), &r.graph, SelectionTask::default());
     for file in ["src/a.test.ts", "src/d.test.ts", "src/e.test.ts"] {
         assert!(
             affected.is_affected(id_of(&r, file)),
@@ -342,12 +343,8 @@ fn type_only_selection_default_deps_entry_point_keeps_every_edge() {
 fn type_only_selection_test_task_drops_the_edges_through_the_deps_entry_point() {
     let r = build(ALL_EDGES);
     let b = id_of(&r, "src/b.ts");
-    let affected = AffectedSet::compute_with_deps_for_task(
-        &[b],
-        &HashSet::new(),
-        &r.graph,
-        SelectionTask::Test,
-    );
+    let affected =
+        AffectedSet::compute_with_deps(&[b], &HashSet::new(), &r.graph, SelectionTask::Test);
     for file in ["src/a.test.ts", "src/d.test.ts", "src/e.test.ts"] {
         assert!(
             !affected.is_affected(id_of(&r, file)),
@@ -398,7 +395,7 @@ fn verbatim_barrel_project() -> Vec<(&'static str, String)> {
 }
 
 fn selected_for(result: &GraphBuildResult, changed: &str, task: SelectionTask) -> HashSet<String> {
-    let affected = AffectedSet::compute_for_task(&[id_of(result, changed)], &result.graph, task);
+    let affected = AffectedSet::compute(&[id_of(result, changed)], &result.graph, task);
     result
         .graph
         .nodes()

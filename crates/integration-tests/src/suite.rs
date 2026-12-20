@@ -16,6 +16,7 @@ use soll_core::FileId;
 use soll_graph::affected::AffectedSet;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
+use soll_graph::SelectionTask;
 use soll_resolver::composite_discovery::CompositeWorkspaceDiscovery;
 
 use crate::harness::{RepoFixture, RepoSpec};
@@ -159,7 +160,7 @@ pub fn assert_standard_suite(fixture: &RepoFixture, spec: &RepoSpec, output: &Re
         .map(FileId::new);
 
     if let Some(id) = changed_id {
-        let affected = AffectedSet::compute(&[id], &output.result.graph);
+        let affected = AffectedSet::compute(&[id], &output.result.graph, SelectionTask::default());
         let affected_count = affected.all_files().len();
         let total = output.files.len();
         let fraction = affected_count as f64 / total as f64;

@@ -76,25 +76,6 @@ pub fn explain_affected(
     interner: &Interner,
     root: &Path,
     depth: Option<usize>,
-) -> Vec<(FileId, AffectedReason)> {
-    explain_affected_for_task(
-        changed_file_ids,
-        changed_packages,
-        graph,
-        interner,
-        root,
-        depth,
-        SelectionTask::default(),
-    )
-}
-
-pub fn explain_affected_for_task(
-    changed_file_ids: &[FileId],
-    changed_packages: &HashSet<String>,
-    graph: &ImportGraph,
-    interner: &Interner,
-    root: &Path,
-    depth: Option<usize>,
     task: SelectionTask,
 ) -> Vec<(FileId, AffectedReason)> {
     // Maps each discovered FileId -> the BFS path from the seed to its predecessor.

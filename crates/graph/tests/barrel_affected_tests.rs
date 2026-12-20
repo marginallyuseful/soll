@@ -11,6 +11,7 @@ use soll_core::{FileId, Interner, SymbolId};
 use soll_graph::affected::AffectedSet;
 use soll_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL};
 use soll_graph::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
+use soll_graph::SelectionTask;
 
 /// Helper: intern a path and create a FileNode with configurable barrel status.
 fn add_node(
@@ -95,7 +96,7 @@ fn barrel_affected_named_reexport_filters_consumers() {
     add_edge_with_symbols(&mut graph, consumer_a, barrel, vec![foo]);
     add_edge_with_symbols(&mut graph, consumer_b, barrel, vec![baz]);
 
-    let affected = AffectedSet::compute(&[impl_ts], &graph);
+    let affected = AffectedSet::compute(&[impl_ts], &graph, SelectionTask::default());
 
     assert!(affected.is_affected(impl_ts));
     assert!(affected.is_affected(barrel));
@@ -126,7 +127,7 @@ fn barrel_affected_star_export_propagates_all() {
     add_edge_with_symbols(&mut graph, consumer_a, barrel, vec![foo]);
     add_edge_with_symbols(&mut graph, consumer_b, barrel, vec![bar]);
 
-    let affected = AffectedSet::compute(&[impl_ts], &graph);
+    let affected = AffectedSet::compute(&[impl_ts], &graph, SelectionTask::default());
 
     assert!(affected.is_affected(impl_ts));
     assert!(affected.is_affected(barrel));
@@ -155,7 +156,7 @@ fn barrel_affected_non_barrel_propagates_all() {
     add_edge_with_symbols(&mut graph, consumer_a, lib, vec![foo]);
     add_edge_with_symbols(&mut graph, consumer_b, lib, vec![bar]);
 
-    let affected = AffectedSet::compute(&[lib], &graph);
+    let affected = AffectedSet::compute(&[lib], &graph, SelectionTask::default());
 
     assert!(affected.is_affected(lib));
     assert!(
@@ -187,7 +188,7 @@ fn barrel_affected_nested_barrel_chain() {
     add_edge_with_symbols(&mut graph, consumer_foo, outer_barrel, vec![foo]);
     add_edge_with_symbols(&mut graph, consumer_bar, outer_barrel, vec![bar]);
 
-    let affected = AffectedSet::compute(&[impl_ts], &graph);
+    let affected = AffectedSet::compute(&[impl_ts], &graph, SelectionTask::default());
 
     assert!(affected.is_affected(impl_ts));
     assert!(affected.is_affected(inner_barrel));
@@ -221,7 +222,7 @@ fn barrel_affected_nested_chain_star_collapses() {
     add_edge_with_symbols(&mut graph, consumer_foo, outer_barrel, vec![foo]);
     add_edge_with_symbols(&mut graph, consumer_bar, outer_barrel, vec![bar]);
 
-    let affected = AffectedSet::compute(&[impl_ts], &graph);
+    let affected = AffectedSet::compute(&[impl_ts], &graph, SelectionTask::default());
 
     assert!(affected.is_affected(impl_ts));
     assert!(affected.is_affected(inner_barrel));
@@ -253,7 +254,7 @@ fn barrel_affected_multiple_sources() {
     add_edge_with_symbols(&mut graph, barrel, src_b, vec![y]);
     add_edge_with_symbols(&mut graph, consumer, barrel, vec![x]);
 
-    let affected_a = AffectedSet::compute(&[src_a], &graph);
+    let affected_a = AffectedSet::compute(&[src_a], &graph, SelectionTask::default());
     assert!(affected_a.is_affected(src_a));
     assert!(affected_a.is_affected(barrel));
     assert!(
@@ -261,7 +262,7 @@ fn barrel_affected_multiple_sources() {
         "consumer imports {{x}} from src_a"
     );
 
-    let affected_b = AffectedSet::compute(&[src_b], &graph);
+    let affected_b = AffectedSet::compute(&[src_b], &graph, SelectionTask::default());
     assert!(affected_b.is_affected(src_b));
     assert!(affected_b.is_affected(barrel));
     assert!(
@@ -289,7 +290,7 @@ fn barrel_affected_renamed_reexport_propagates_to_consumers() {
     add_edge_with_symbols(&mut graph, barrel, use_sentry, vec![sym_use_sentry]);
     add_edge_with_symbols(&mut graph, test_file, barrel, vec![sym_use_sentry]);
 
-    let affected = AffectedSet::compute(&[use_sentry], &graph);
+    let affected = AffectedSet::compute(&[use_sentry], &graph, SelectionTask::default());
 
     assert!(affected.is_affected(use_sentry));
     assert!(affected.is_affected(barrel));
@@ -318,7 +319,7 @@ fn barrel_affected_seed_barrel_propagates_unconditionally() {
     add_edge_with_symbols(&mut graph, barrel, use_sentry, vec![sym_use_sentry]);
     add_edge_with_symbols(&mut graph, test_file, barrel, vec![sym_use_sentry]);
 
-    let affected = AffectedSet::compute(&[barrel], &graph);
+    let affected = AffectedSet::compute(&[barrel], &graph, SelectionTask::default());
 
     assert!(affected.is_affected(barrel));
     assert!(
@@ -353,7 +354,7 @@ fn barrel_affected_reprocesses_barrel_when_a_source_joins_late() {
     add_edge_with_symbols(&mut graph, consumer_a, barrel, vec![a]);
     add_edge_with_symbols(&mut graph, consumer_b, barrel, vec![b]);
 
-    let affected = AffectedSet::compute(&[c], &graph);
+    let affected = AffectedSet::compute(&[c], &graph, SelectionTask::default());
 
     assert!(affected.is_affected(consumer_a), "a is re-exported from c");
     assert!(

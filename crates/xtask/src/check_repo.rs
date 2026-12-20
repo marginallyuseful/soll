@@ -13,6 +13,7 @@ use integration_tests::harness::{RepoFixture, RepoSpec};
 use integration_tests::suite::{assert_standard_suite, build_repo_graph, RepoBuildOutput};
 use soll_core::FileId;
 use soll_graph::affected::AffectedSet;
+use soll_graph::SelectionTask;
 
 /// Run the standard integration test suite against an arbitrary git repository.
 ///
@@ -126,7 +127,8 @@ fn extract_soll_affected(
 
     match changed_id {
         Some(id) => {
-            let affected = AffectedSet::compute(&[id], &output.result.graph);
+            let affected =
+                AffectedSet::compute(&[id], &output.result.graph, SelectionTask::default());
             affected
                 .all_files()
                 .iter()
