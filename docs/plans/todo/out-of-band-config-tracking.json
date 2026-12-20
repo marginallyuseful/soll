@@ -36,8 +36,6 @@
   ],
   "tasks": [
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/out-of-band-config-tracking.md",
         "crates/facts/src/custom/bun_config.rs",
@@ -66,7 +64,6 @@
         "specific": "New vite_config.rs collector with VITE_CONFIG_KEY/VALUE constants, ViteConfigCollector struct with file_filter glob. New ViteConfigPlugin in plugin/builtins/. Register plugin in default_plugins().",
         "timebound": "Yes"
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/facts/tests/vite_config_collector_tests.rs",
       "test_filter": "test(/vite_config_collector/)",
@@ -74,8 +71,6 @@
       "verify_command": "cargo xtask verify --filter 'test(/vite_config_collector/)'"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/out-of-band-config-tracking.md",
         "crates/graph/src/reducer/builtins/bundler.rs",
@@ -106,7 +101,6 @@
         "specific": "New vite_config.rs reducer. Adds module declaration in builtins/mod.rs. Adds ViteConfigReducer::new() in compose_pipeline after BundlerReducer, gated by config.analysis.bundler.",
         "timebound": "Yes"
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/graph/tests/vite_config_reducer_tests.rs",
       "test_filter": "test(/vite_config_reducer/)",
@@ -114,8 +108,6 @@
       "verify_command": "cargo xtask verify --filter 'test(/vite_config_reducer/)'"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/out-of-band-config-tracking.md",
         "crates/resolver/src/tsconfig.rs",
@@ -145,7 +137,6 @@
         "specific": "Add tsconfig_path: PathBuf field to TsconfigPaths and set it in parse_tsconfig_paths_inner. New tsconfig_dep.rs collector with data_file_filter for tsconfig.json. New TsconfigDepPlugin in plugin/builtins/. Update existing tsconfig parse tests for new field.",
         "timebound": "Yes"
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/facts/tests/tsconfig_dep_collector_tests.rs",
       "test_filter": "test(/tsconfig_dep/) | test(/tsconfig_paths_field/)",
@@ -153,8 +144,6 @@
       "verify_command": "cargo xtask verify --filter 'test(/tsconfig_dep/) | test(/tsconfig_paths_field/)'"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/out-of-band-config-tracking.md",
         "crates/graph/src/reducer/builtins/bundler.rs",
@@ -186,7 +175,6 @@
         "specific": "New tsconfig_dep.rs reducer with TsconfigStore integration. Module declaration in builtins/mod.rs. TsconfigDepReducer in compose_pipeline after TsconfigPathsReducer, gated by config.resolve.tsconfig_paths.",
         "timebound": "Yes"
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/graph/tests/tsconfig_dep_reducer_tests.rs",
       "test_filter": "test(/tsconfig_dep_reducer/)",
@@ -194,8 +182,6 @@
       "verify_command": "cargo xtask verify --filter 'test(/tsconfig_dep_reducer/)'"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/out-of-band-config-tracking.md",
         "crates/facts/src/custom/vite_config.rs",
@@ -222,7 +208,6 @@
         "specific": "New css_pipeline.rs collector with CSS_PIPELINE_CONFIG_KEY/VALUE constants. New CssPipelinePlugin in plugin/builtins/. Register plugin in default_plugins(). Glob matches both postcss.config.* and tailwind.config.* files.",
         "timebound": "Yes"
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/facts/tests/css_pipeline_collector_tests.rs",
       "test_filter": "test(/css_pipeline_collector/)",
@@ -230,8 +215,6 @@
       "verify_command": "cargo xtask verify --filter 'test(/css_pipeline_collector/)'"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/out-of-band-config-tracking.md",
         "crates/graph/src/reducer/builtins/vite_config.rs",
@@ -260,7 +243,6 @@
         "specific": "New css_pipeline.rs reducer. Module declaration in builtins/mod.rs. CssPipelineReducer in compose_pipeline after ViteConfigReducer, gated by config.analysis.bundler.",
         "timebound": "Yes"
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/graph/tests/css_pipeline_reducer_tests.rs",
       "test_filter": "test(/css_pipeline_reducer/)",
@@ -268,8 +250,6 @@
       "verify_command": "cargo xtask verify --filter 'test(/css_pipeline_reducer/)'"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/out-of-band-config-tracking.md",
         "crates/facts/src/custom/vite_config.rs",
@@ -296,7 +276,6 @@
         "specific": "New playwright_config.rs collector with PLAYWRIGHT_CONFIG_KEY/VALUE and PLAYWRIGHT_SETUP_KEY/VALUE constants. Glob matches playwright.config.* plus well-known setup/teardown filenames. Conditional annotation: playwright_config vs playwright_setup based on filename.",
         "timebound": "Yes"
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/facts/tests/playwright_config_collector_tests.rs",
       "test_filter": "test(/playwright_config_collector/)",
@@ -304,8 +283,6 @@
       "verify_command": "cargo xtask verify --filter 'test(/playwright_config_collector/)'"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/out-of-band-config-tracking.md",
         "crates/graph/src/reducer/builtins/browser_test.rs",
@@ -337,7 +314,6 @@
         "specific": "New playwright_config.rs reducer. Module declaration in builtins/mod.rs. PlaywrightConfigReducer in compose_pipeline after BrowserTestReducer, gated by config.analysis.browser_test.",
         "timebound": "Yes"
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/graph/tests/playwright_config_reducer_tests.rs",
       "test_filter": "test(/playwright_config_reducer/)",

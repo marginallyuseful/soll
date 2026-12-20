@@ -52,8 +52,6 @@
   ],
   "tasks": [
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/vitest-support.md",
         "crates/jest-config/Cargo.toml",
@@ -73,7 +71,6 @@
       "depends_on": [],
       "id": "VCONF-001",
       "interface_contract": "// crates/vitest-config/Cargo.toml\n// [package]\n// name = \"soll-vitest-config\"\n// version = \"0.1.0\"\n// edition = \"2021\"\n// [dependencies]\n// oxc_allocator, oxc_ast, oxc_parser, oxc_span = \"=0.123.0\"\n// serde = { version = \"1\", features = [\"derive\"] }\n// serde_json = \"1\"\n\n// crates/vitest-config/src/lib.rs\npub mod js;\npub mod json;\npub mod types;\npub use js::parse_js;\npub use js::parse_workspace_js;\npub use json::parse_workspace_json;\npub use types::*;\n\n// crates/vitest-config/src/types.rs\npub const DEFAULT_INCLUDE: &[&str] = &[\n    \"**/*.test.{js,ts,mjs,mts}\",\n    \"**/*.spec.{js,ts,mjs,mts}\",\n];\n\n#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\npub struct VitestConfig {\n    pub file_refs: Vec<ConfigFileRef>,\n    pub include: Vec<String>,\n    pub exclude: Vec<String>,\n    pub include_source: Vec<String>,\n    pub benchmark_include: Vec<String>,\n    pub benchmark_exclude: Vec<String>,\n    pub typecheck_include: Vec<String>,\n    pub typecheck_exclude: Vec<String>,\n    pub resolve_aliases: Vec<AliasEntry>,\n    pub test_aliases: Vec<AliasEntry>,\n    pub skipped: Vec<SkippedConfigKey>,\n}\n\n#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\npub struct VitestWorkspace {\n    pub project_globs: Vec<String>,\n    pub inline_projects: Vec<VitestConfig>,\n    pub skipped: Vec<SkippedConfigKey>,\n}\n\n#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\npub struct AliasEntry {\n    pub find: String,\n    pub replacement: String,\n}\n\n#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\npub struct ConfigFileRef {\n    pub option: ConfigOption,\n    pub specifier: String,\n}\n\n#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\npub enum ConfigOption {\n    SetupFiles, GlobalSetup, Environment,\n    SnapshotSerializers, CoverageProvider, CoverageReporter,\n    Reporters, TypecheckChecker, BrowserProvider,\n}\n\n#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\npub struct SkippedConfigKey {\n    pub option: String,\n    pub reason: SkipReason,\n}\n\n#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\npub enum SkipReason {\n    ComputedValue, SpreadElement, TemplateLiteral, NonStaticArray,\n}",
-      "notes": null,
       "objective": "Create the vitest-config crate with Cargo.toml, module structure, and all public types (VitestConfig, VitestWorkspace, ConfigOption, AliasEntry, SkipReason). These types are the data contract consumed by all downstream tasks.",
       "smart": {
         "actionable": "Yes — types mirror jest-config types.rs with Vitest-specific additions (aliases, workspace). jest-config/src/types.rs is the template.",
@@ -82,7 +79,6 @@
         "specific": "Produces vitest-config crate with Cargo.toml, lib.rs, types.rs (all public types), stub js.rs and json.rs modules, and types_tests.rs verifying serde roundtrip and default values.",
         "timebound": "Yes — type definitions with derives, completable in one session."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/vitest-config/tests/types_tests.rs",
       "test_filter": "test(vitest_config_types)",
@@ -90,8 +86,6 @@
       "verify_command": "cargo xtask verify --filter vitest_config_types"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/vitest-support.md",
         "crates/jest-config/src/js.rs",
@@ -115,7 +109,6 @@
         "specific": "Produces js.rs with parse_js() handling all Vitest config patterns. Test file covers: 6 export patterns, defineConfig wrapping, test property nesting, each ConfigOption, alias object form, alias array form, environment mapping (all 5 cases), include/exclude defaults, skip reasons, nested coverage/typecheck/benchmark extraction, comprehensive config.",
         "timebound": "Yes — largest parser task but well-scoped with clear patterns."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/vitest-config/tests/js_parser_tests.rs",
       "test_filter": "test(vitest_js_parser)",
@@ -123,8 +116,6 @@
       "verify_command": "cargo xtask verify --filter vitest_js_parser"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/vitest-support.md",
         "crates/vitest-config/src/types.rs",
@@ -150,7 +141,6 @@
         "specific": "Produces parse_workspace_js() and parse_workspace_json(). Test file covers: glob-only workspace, inline-config workspace, mixed workspace, empty workspace, defineWorkspace wrapper, JSON array, non-extractable elements produce SkippedConfigKey.",
         "timebound": "Yes — simpler than config parser, reuses existing extraction functions."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/vitest-config/tests/workspace_parser_tests.rs",
       "test_filter": "test(vitest_workspace_parser)",
@@ -158,8 +148,6 @@
       "verify_command": "cargo xtask verify --filter vitest_workspace_parser"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/vitest-support.md",
         "crates/facts/src/custom/jest_config.rs",
@@ -189,7 +177,6 @@
         "specific": "Produces vitest_config.rs collector, registers in registry.rs with_defaults(), adds soll-vitest-config dep to facts Cargo.toml. Tests verify annotation storage for config and workspace files.",
         "timebound": "Yes — thin wrapper around vitest-config parsing."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/facts/tests/vitest_config_collector_tests.rs",
       "test_filter": "test(vitest_config_collector)",
@@ -197,8 +184,6 @@
       "verify_command": "cargo xtask verify --filter vitest_config_collector"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/vitest-support.md",
         "crates/facts/src/custom/jest_mock.rs",
@@ -214,7 +199,6 @@
       "depends_on": [],
       "id": "VFACT-002",
       "interface_contract": "// crates/facts/src/custom/vitest_mock.rs\npub struct VitestMockCollector;\nimpl FactCollector for VitestMockCollector {\n    fn name(&self) -> &str { \"VitestMock\" }\n    fn languages(&self) -> &[Language] { &[Language::TypeScript, Language::TypeScriptReact, Language::JavaScript, Language::JavaScriptReact] }\n    fn ast_requirement(&self) -> AstRequirement { AstRequirement::FullAst }\n    fn collect(&self, ...) -> CollectorOutput;\n}\n// Internal: enum VitestCallKind { Mock, DoMock, Unmock, DoUnmock, ImportActual, ImportMock }\n// AST walk: look for vi.X() where vi is Identifier, X matches a call kind\n// Net action: removed = (mocked ∪ doMocked) - unmocked - doUnmocked - importActual'd\n// importActual -> ImportAction::Add (always wins)\n// importMock -> ImportAction::Add\n// net mock -> ImportAction::Remove",
-      "notes": null,
       "objective": "Implement the VitestMockCollector that detects vi.mock(), vi.doMock(), vi.unmock(), vi.doUnmock(), vi.importActual(), and vi.importMock() calls and produces ImportAction entries.",
       "smart": {
         "actionable": "Yes — structural copy of JestMockCollector with 'vi' instead of 'jest'.",
@@ -223,7 +207,6 @@
         "specific": "Produces vitest_mock.rs with vi.mock detection. Tests cover each call type, net action computation, importActual always wins, non-vi calls ignored.",
         "timebound": "Yes — structurally identical to JestMockCollector."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/facts/tests/vitest_mock_collector_tests.rs",
       "test_filter": "test(vitest_mock_collector)",
@@ -231,8 +214,6 @@
       "verify_command": "cargo xtask verify --filter vitest_mock_collector"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/vitest-support.md",
         "crates/facts/src/custom/traits.rs",
@@ -257,7 +238,6 @@
         "specific": "Produces vitest_in_source.rs with AST-based import.meta.vitest detection and comment-based @vitest-environment parsing. Tests cover: import.meta.vitest present/absent, @vitest-environment in line/block comments, both annotations, directive after code ignored.",
         "timebound": "Yes — small collector with two detection patterns."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/facts/tests/vitest_in_source_collector_tests.rs",
       "test_filter": "test(vitest_in_source_collector)",
@@ -265,8 +245,6 @@
       "verify_command": "cargo xtask verify --filter vitest_in_source_collector"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/vitest-support.md",
         "crates/graph/Cargo.toml",
@@ -289,7 +267,6 @@
         "specific": "Adds globset dep, replaces custom glob functions with GlobSet. All existing Jest tests pass.",
         "timebound": "Yes — mechanical replacement."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/graph/tests/jest_config_reducer_tests.rs",
       "test_filter": "test(jest_config)",
@@ -297,8 +274,6 @@
       "verify_command": "cargo xtask verify --filter jest_config"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/vitest-support.md",
         "crates/graph/src/reducer/builtins/jest_config.rs",
@@ -330,7 +305,6 @@
         "specific": "Produces vitest_config.rs reducer, registers in builtins/mod.rs, adds soll-vitest-config to graph Cargo.toml. Tests cover: no-op with no configs, setupFiles edge, external edges, environment mapping, test matching, closest-config monorepo, in-source annotation, per-file environment, benchmark/typecheck.",
         "timebound": "Yes — largest task but all patterns established in Jest."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/graph/tests/vitest_config_reducer_tests.rs",
       "test_filter": "test(vitest_config_reducer)",
@@ -338,8 +312,6 @@
       "verify_command": "cargo xtask verify --filter vitest_config_reducer"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/vitest-support.md",
         "crates/graph/src/reducer/builtins/vitest_config.rs",
@@ -354,7 +326,6 @@
       ],
       "id": "VGRAPH-002",
       "interface_contract": "// Extend VitestConfigReducer::reduce():\n// After finding vitest_config annotations, also scan for 'vitest_workspace'.\n// For each workspace:\n//   expand project_globs against file_set\n//   for directory matches: look for vitest.config.* files\n//   create edge: workspace -> project config (EdgeKind::Resolved)\n//   for inline_projects: add to configs list with workspace dir as config_dir\n// Helpers:\n// fn expand_workspace_globs(globs: &[String], file_set: &FxHashSet<String>) -> Vec<String>\n// fn find_config_in_dir(dir: &str, file_set: &FxHashSet<String>) -> Option<String>",
-      "notes": null,
       "objective": "Extend VitestConfigReducer to handle vitest_workspace annotations: expand project globs, resolve directories to vitest.config.* files, create workspace->project edges, treat inline configs as standalone.",
       "smart": {
         "actionable": "Yes — incremental addition to existing reducer. Glob expansion uses globset or substring matching against file_set.",
@@ -363,7 +334,6 @@
         "specific": "Extends reducer with workspace glob expansion, directory-to-config resolution, workspace->project edges, inline project handling. Tests cover: workspace with globs, workspace->config edges, inline projects, correct test assignment per project.",
         "timebound": "Yes — incremental addition, completable in one session."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/graph/tests/vitest_workspace_reducer_tests.rs",
       "test_filter": "test(vitest_workspace_reducer)",
@@ -371,8 +341,6 @@
       "verify_command": "cargo xtask verify --filter vitest_workspace_reducer"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/vitest-support.md",
         "crates/resolver/src/lib.rs",
@@ -398,7 +366,6 @@
         "specific": "Produces alias.rs with AliasMap, AliasEntry, resolve(). Tests cover: exact match, prefix match with subpath, regex with backreference, no match, first wins, empty map, serde roundtrip.",
         "timebound": "Yes — focused type + resolve logic."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/resolver/tests/alias_tests.rs",
       "test_filter": "test(alias_resolution)",
@@ -406,8 +373,6 @@
       "verify_command": "cargo xtask verify --filter alias_resolution"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/vitest-support.md",
         "crates/graph/src/reducer/builtins/vitest_config.rs",
@@ -437,7 +402,6 @@
         "specific": "Produces vitest_alias.rs SpecifierReducer, extends vitest_config.rs alias annotation writing, registers before tsconfig_paths. Tests cover: alias rewrite for test file, non-test file (no test.alias), skip when no annotation, test.alias overrides resolve.alias.",
         "timebound": "Yes — focused integration task."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/graph/tests/vitest_alias_reducer_tests.rs",
       "test_filter": "test(vitest_alias_reducer)",
@@ -445,8 +409,6 @@
       "verify_command": "cargo xtask verify --filter vitest_alias_reducer"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/vitest-support.md",
         "crates/integration-tests/tests/jest_config_deps_test.rs",
@@ -471,7 +433,6 @@
         "specific": "Produces 9 integration test scenarios covering full pipeline. Uses MemoryFs pattern from jest_config_deps_test.rs.",
         "timebound": "Yes — well-defined scenarios with exact file structures."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/integration-tests/tests/vitest_config_deps_test.rs",
       "test_filter": "test(vitest_config_deps)",

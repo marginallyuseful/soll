@@ -38,8 +38,6 @@
   ],
   "tasks": [
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/soundness-shadow-validation.md",
         "scripts/affected.ts",
@@ -54,7 +52,6 @@
       "depends_on": [],
       "id": "SHADOW-001",
       "interface_contract": "// scripts/shadow/types.ts\nexport type TestStatus = \"pass\" | \"fail\" | \"skip\";\nexport interface TestResult { id: string; status: TestStatus; }\nexport type GroundTruthSource = \"replay\" | \"red-ci\";\nexport type MissTag = \"resolver-gap\" | \"missing-deopt\" | \"untagged\";\nexport interface ChangeRecord {\n  repo: string;\n  changeId: string;        // commit sha or PR number\n  source: GroundTruthSource;\n  selected: string[];      // test ids soll selected (sorted, deduped)\n  flips: string[];         // ground-truth change-induced test ids (sorted, deduped)\n  totalTests: number;\n  sound: boolean;          // every flip is in selected\n  misses: string[];        // flips not in selected\n  prunedFraction: number;  // (totalTests - selected.length) / totalTests\n}\n\n// scripts/shadow/results.ts\n// parseJUnit: read <testsuite>/<testcase> nodes; id = `${classname}#${name}` (classname omitted -> just name);\n//   status = fail if child <failure> or <error>, skip if <skipped>, else pass.\n// parseTap: parse node:test TAP14; id = test description; status from `ok`/`not ok`/`# SKIP`.\nexport function parseJUnit(xml: string): TestResult[];\nexport function parseTap(tap: string): TestResult[];",
-      "notes": null,
       "objective": "Define the shared TypeScript types for the shadow harness and a pure parser that turns a test runner's JUnit XML or node:test TAP output into a normalized TestResult[]. This is the trust-critical input layer: every downstream number derives from these parsed results.",
       "smart": {
         "actionable": "Self-contained: parser logic plus inline fixture strings; no external repo needed.",
@@ -63,7 +60,6 @@
         "specific": "scripts/shadow/types.ts (exact types above) + scripts/shadow/results.ts exporting parseJUnit and parseTap.",
         "timebound": "Yes - single session."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "scripts/shadow/__tests__/results.test.ts",
       "test_filter": "scripts/shadow/__tests__/results.test.ts",
@@ -71,8 +67,6 @@
       "verify_command": "bun test scripts/shadow/__tests__/results.test.ts"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/soundness-shadow-validation.md",
         "scripts/shadow/types.ts",
@@ -87,7 +81,6 @@
       ],
       "id": "SHADOW-002",
       "interface_contract": "// scripts/shadow/flip.ts\n// A flip is any test id where:\n//   - status differs between base and head (pass<->fail, pass<->skip counts only if head is fail), OR\n//   - present in head as fail but absent in base (newly added failing test).\n// Skips are never flips on their own. Returns sorted, deduped ids.\nimport type { TestResult } from \"./types.ts\";\nexport function computeFlips(base: TestResult[], head: TestResult[]): string[];",
-      "notes": null,
       "objective": "Implement the pure ground-truth function: given base and head test results for one change, return the set of test ids whose outcome flipped (pass<->fail) or that newly fail in head. This is the empirical 'true failure' set the soundness claim is checked against.",
       "smart": {
         "actionable": "Pure function over two TestResult[]; fixtures inline.",
@@ -96,7 +89,6 @@
         "specific": "scripts/shadow/flip.ts exporting computeFlips with the flip definition above.",
         "timebound": "Yes - single session."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "scripts/shadow/__tests__/flip.test.ts",
       "test_filter": "scripts/shadow/__tests__/flip.test.ts",
@@ -104,8 +96,6 @@
       "verify_command": "bun test scripts/shadow/__tests__/flip.test.ts"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/soundness-shadow-validation.md",
         "scripts/shadow/types.ts"
@@ -119,7 +109,6 @@
       ],
       "id": "SHADOW-003",
       "interface_contract": "// scripts/shadow/compare.ts\n// sound = flips.every(f => selectedSet.has(f))\n// misses = flips not in selected (sorted, deduped)\n// prunedFraction = totalTests === 0 ? 0 : (totalTests - selected.length) / totalTests\n// Throws if selected.length > totalTests (invariant violation).\nexport interface CompareInput { selected: string[]; flips: string[]; totalTests: number; }\nexport interface CompareResult { sound: boolean; misses: string[]; prunedFraction: number; }\nexport function compareSelection(input: CompareInput): CompareResult;",
-      "notes": null,
       "objective": "Implement the pure comparator that decides, for one change, whether soll was sound (selected superset of the flip set), which flips it missed, and the pruning fraction. This is the single function whose correctness the soundness number depends on.",
       "smart": {
         "actionable": "Pure function; fixtures inline.",
@@ -128,7 +117,6 @@
         "specific": "scripts/shadow/compare.ts exporting compareSelection with CompareInput/CompareResult.",
         "timebound": "Yes - single session."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "scripts/shadow/__tests__/compare.test.ts",
       "test_filter": "scripts/shadow/__tests__/compare.test.ts",
@@ -136,8 +124,6 @@
       "verify_command": "bun test scripts/shadow/__tests__/compare.test.ts"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/soundness-shadow-validation.md",
         "scripts/shadow/types.ts",
@@ -153,7 +139,6 @@
       ],
       "id": "SHADOW-004",
       "interface_contract": "// scripts/shadow/aggregate.ts\nimport type { ChangeRecord, MissTag } from \"./types.ts\";\nexport interface RepoMeta { repo: string; messy: boolean; }\nexport interface TaggedMiss { repo: string; changeId: string; testIds: string[]; tag: MissTag; }\nexport interface RepoPruning { repo: string; messy: boolean; median: number; n: number; }\nexport interface Report {\n  totalMisses: number;              // count of records with sound === false\n  misses: TaggedMiss[];\n  medianPruningMessy: number;       // median prunedFraction over messy repos only\n  perRepoPruning: RepoPruning[];    // median prunedFraction per repo\n}\n// tags: map from `${repo}:${changeId}` to MissTag; absent or \"untagged\" => untagged.\nexport function aggregate(records: ChangeRecord[], repos: RepoMeta[], tags: Record<string, MissTag>): Report;\n// validateReport returns human-readable problems; empty array means the report meets the bar.\n// Problems: any miss with tag \"untagged\"; medianPruningMessy is NaN (no messy data); perRepoPruning empty.\nexport function validateReport(report: Report): string[];",
-      "notes": null,
       "objective": "Implement the pure aggregator that rolls many ChangeRecords plus per-change miss tags into the final Report (the two headline numbers + per-repo pruning distribution + tagged misses), and a validator that enforces the brief's bar: zero untagged misses and both headline numbers present.",
       "smart": {
         "actionable": "Pure functions over arrays; fixtures inline.",
@@ -162,7 +147,6 @@
         "specific": "scripts/shadow/aggregate.ts exporting aggregate, validateReport, and the Report/RepoMeta/TaggedMiss/RepoPruning types.",
         "timebound": "Yes - single session."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "scripts/shadow/__tests__/aggregate.test.ts",
       "test_filter": "scripts/shadow/__tests__/aggregate.test.ts",
@@ -170,8 +154,6 @@
       "verify_command": "bun test scripts/shadow/__tests__/aggregate.test.ts"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/soundness-shadow-validation.md",
         "scripts/affected.ts",
@@ -186,7 +168,6 @@
       ],
       "id": "SHADOW-005",
       "interface_contract": "// scripts/shadow/select.ts\n// soll envelope: { ok: boolean, data: { files: { path: string }[], ... }, errors?: unknown[] }\n// mapAffectedToTests: intersect affected file paths with the repo's known test files;\n//   the selected test id for a test file is its repo-relative path (matches replay's test-file id scheme).\nexport function mapAffectedToTests(affectedPaths: string[], testFiles: string[]): string[];\n// selectTests: run soll, parse envelope, call mapAffectedToTests. sollBin defaults to \"soll\" (PATH) or env SOLL_BIN.\nexport async function selectTests(args: {\n  repoRoot: string;\n  changedFiles: string[];\n  testFiles: string[];\n  sollBin?: string;\n}): Promise<string[]>;",
-      "notes": null,
       "objective": "Wrap `soll affected --changed <files> --json` and map its affected-file set onto the repo's test files, yielding the selected test-id set for a change. Factor out a pure mapper so the affected->tests mapping is unit-tested independently of the subprocess.",
       "smart": {
         "actionable": "Pure mapper tested directly; the subprocess path is exercised in SHADOW-008's integration test, not here.",
@@ -195,7 +176,6 @@
         "specific": "scripts/shadow/select.ts exporting mapAffectedToTests (pure) and selectTests (subprocess wrapper).",
         "timebound": "Yes - single session."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "scripts/shadow/__tests__/select.test.ts",
       "test_filter": "scripts/shadow/__tests__/select.test.ts",
@@ -203,8 +183,6 @@
       "verify_command": "bun test scripts/shadow/__tests__/select.test.ts"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/soundness-shadow-validation.md",
         "scripts/shadow/types.ts"
@@ -218,7 +196,6 @@
       ],
       "id": "SHADOW-006",
       "interface_contract": "// scripts/shadow/mine-red.ts\nexport interface GhRun {\n  databaseId: number;\n  headSha: string;\n  conclusion: string;        // \"failure\" | \"success\" | ...\n  workflowName: string;\n  displayTitle: string;\n}\nexport interface RedCandidate { runId: number; headSha: string; workflow: string; }\n// selectRedCandidates: keep runs with conclusion === \"failure\" whose workflowName matches a test/CI pattern\n//   (case-insensitive /test|ci|check|unit|e2e/), deduped by headSha (first occurrence wins). Sorted by headSha.\nexport function selectRedCandidates(runs: GhRun[]): RedCandidate[];",
-      "notes": null,
       "objective": "Implement the pure filter that turns a list of GitHub Actions workflow runs (as returned by `gh run list --json`) into red candidates that failed on a test job specifically, extracting the head commit sha so the replay driver can reproduce and read the failing tests locally.",
       "smart": {
         "actionable": "Pure filter over fixture JSON; the live `gh run list` call is operator-driven in SHADOW-009.",
@@ -227,7 +204,6 @@
         "specific": "scripts/shadow/mine-red.ts exporting GhRun, RedCandidate, selectRedCandidates.",
         "timebound": "Yes - single session."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "scripts/shadow/__tests__/mine-red.test.ts",
       "test_filter": "scripts/shadow/__tests__/mine-red.test.ts",
@@ -235,8 +211,6 @@
       "verify_command": "bun test scripts/shadow/__tests__/mine-red.test.ts"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/soundness-shadow-validation.md",
         "crates/integration-tests/src/repos.rs",
@@ -251,7 +225,6 @@
       ],
       "id": "SHADOW-007",
       "interface_contract": "// scripts/shadow/repos.ts\nimport type { GroundTruthSource } from \"./types.ts\";\nexport interface RepoConfig {\n  name: string;\n  url: string;\n  commit: string;            // pinned 40-char sha\n  messy: boolean;\n  suiteCommand: string;      // shell command run at repo root that writes JUnit to junitGlob\n  junitGlob: string;         // glob locating the JUnit XML the suite produces\n  testFileGlob: string;      // glob enumerating repo-relative test files\n  sources: GroundTruthSource[];\n}\nexport const REPOS: RepoConfig[];",
-      "notes": null,
       "objective": "Encode the 5 curated OSS monorepos as a typed registry (name, url, pinned commit, messy flag, suite command, junit/test-file globs, ground-truth sources), and a guard test asserting the brief's corpus constraints (>=5 repos, >=3 messy, every repo pinned to a concrete commit).",
       "smart": {
         "actionable": "Final repo list is chosen by the operator during a reproducibility pre-screen (clone + run suite once); the task encodes the vetted result. Candidate pool from the brief (NestJS apps, TypeORM consumers, Angular/Nx workspaces, Effect-TS).",
@@ -260,7 +233,6 @@
         "specific": "scripts/shadow/repos.ts exporting RepoConfig and a REPOS array of 5 curated, reproducibility-vetted repos.",
         "timebound": "Yes - single session once the pre-screen list is known."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "scripts/shadow/__tests__/repos.test.ts",
       "test_filter": "scripts/shadow/__tests__/repos.test.ts",
@@ -268,8 +240,6 @@
       "verify_command": "bun test scripts/shadow/__tests__/repos.test.ts"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/soundness-shadow-validation.md",
         "scripts/shadow/flip.ts",
@@ -291,7 +261,6 @@
       ],
       "id": "SHADOW-008",
       "interface_contract": "// scripts/shadow/replay.ts\nimport type { ChangeRecord } from \"./types.ts\";\nimport type { RepoConfig } from \"./repos.ts\";\n// replayChange: in repoRoot (already cloned), run the suite at baseRef and headRef, parse JUnit from\n//   repo.junitGlob, computeFlips, enumerate testFiles via repo.testFileGlob, get changed files via\n//   `git diff --name-only baseRef headRef`, call selectTests, compareSelection -> ChangeRecord.\n//   suiteRunner is injectable for tests: (cwd, command) => { junitXml: string }.\nexport interface ReplayDeps {\n  runSuite: (cwd: string, command: string) => { junitXml: string };\n  sollBin?: string;\n}\nexport async function replayChange(\n  repo: RepoConfig,\n  repoRoot: string,\n  baseRef: string,\n  headRef: string,\n  deps?: ReplayDeps,\n): Promise<ChangeRecord>;\n\n// scripts/shadow.ts (CLI)\n// `bun scripts/shadow.ts run --repo <name> [--source replay|red-ci]` -> writes docs/validation/results/<name>.json (ChangeRecord[])\n// `bun scripts/shadow.ts check-results` -> exits non-zero unless every REPOS entry has a valid results file\n// `bun scripts/shadow.ts report` -> reads all results, aggregates, writes docs/validation/report.json + soundness-shadow-report.md\n// `bun scripts/shadow.ts check-report` -> runs validateReport over docs/validation/report.json; exits non-zero on problems",
-      "notes": null,
       "objective": "Wire the pure pieces into a replay driver that, for one change, checks out base and head, runs the suite at each, parses results, computes the flip set, runs soll selection on the diff, and emits a ChangeRecord; plus a CLI entrypoint that runs a repo and writes its records to docs/validation/results/<repo>.json. Integration-tested against a throwaway git fixture so the orchestration wiring is verified without the live OSS corpus.",
       "smart": {
         "actionable": "Driver composes already-tested pure functions; the only new logic is git/process orchestration, covered by the temp-repo integration test.",
@@ -300,7 +269,6 @@
         "specific": "scripts/shadow/replay.ts (replayChange with injectable suite runner) and scripts/shadow.ts (run/check-results/report/check-report subcommands).",
         "timebound": "Yes - single session."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "scripts/shadow/__tests__/replay.test.ts",
       "test_filter": "scripts/shadow/__tests__/replay.test.ts",
@@ -308,8 +276,6 @@
       "verify_command": "bun test scripts/shadow/__tests__/replay.test.ts"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/soundness-shadow-validation.md",
         "scripts/shadow.ts",
@@ -335,7 +301,6 @@
         "specific": "docs/validation/results/<repo>.json (a ChangeRecord[]) for every entry in REPOS, covering both replay and reproducible red-ci changes.",
         "timebound": "No - multi-session operator work; this is the experiment itself, gated by check-results."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "scripts/shadow/__tests__/replay.test.ts",
       "test_filter": "scripts/shadow/__tests__/replay.test.ts",
@@ -343,8 +308,6 @@
       "verify_command": "bun scripts/shadow.ts check-results"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/soundness-shadow-validation.md",
         "scripts/shadow/aggregate.ts",
@@ -371,7 +334,6 @@
         "specific": "docs/validation/report.json, docs/validation/soundness-shadow-report.md, and the operator-authored docs/validation/miss-tags.json.",
         "timebound": "Yes once SHADOW-009 corpus exists - single session for tagging + writeup."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "scripts/shadow/__tests__/aggregate.test.ts",
       "test_filter": "scripts/shadow/__tests__/aggregate.test.ts",

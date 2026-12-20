@@ -32,8 +32,6 @@
   ],
   "tasks": [
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/superpowers/specs/2026-04-25-webpack-integration-design.md",
         "docs/superpowers/plans/2026-04-25-webpack-integration.md",
@@ -51,7 +49,6 @@
       "depends_on": [],
       "id": "WPK-001",
       "interface_contract": "// packages/webpack/package.json\n// name: @marginallyuseful/soll-webpack\n// type: module\n// main: ./dist/index.cjs\n// module: ./dist/index.js\n// types: ./dist/index.d.ts\n// peerDependencies: webpack >=5.0.0\n// dependencies: @marginallyuseful/soll-native workspace:*\n// devDependencies: @marginallyuseful/soll-build-tools workspace:*, oxc-transform, typescript, webpack\n// scripts: build (node build.mjs), test (bun test), typecheck (tsc --noEmit)\n\n// packages/webpack/build.mjs\n// SOURCE_FILES = [\"src/index.ts\", \"src/path-utils.ts\"]\n// Same dual-format build as packages/jest/build.mjs",
-      "notes": null,
       "objective": "Create the @marginallyuseful/soll-webpack package with package.json, tsconfig.json, build.mjs, and README.md. This establishes the workspace package that all downstream tasks build on.",
       "smart": {
         "actionable": "Yes — packages/jest/ is the structural template. All values specified in the plan.",
@@ -60,7 +57,6 @@
         "specific": "Produces package.json with correct exports/deps/scripts, tsconfig.json extending workspace base, build.mjs with dual-format output, and README.md with usage docs.",
         "timebound": "Yes — file creation only, completable in one session."
       },
-      "started_at": null,
       "status": "done",
       "test_file": "packages/webpack/src/__tests__/path-utils.test.ts",
       "test_filter": "packages/webpack/",
@@ -68,8 +64,6 @@
       "verify_command": "cd packages/webpack && bun install && bun run typecheck"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/superpowers/specs/2026-04-25-webpack-integration-design.md",
         "docs/superpowers/plans/2026-04-25-webpack-integration.md"
@@ -83,7 +77,6 @@
       ],
       "id": "WPK-002",
       "interface_contract": "// packages/webpack/src/path-utils.ts\n\nexport function toGitRelative(absolutePath: string, gitRoot: string): string | null\n// Normalizes backslashes, strips gitRoot prefix, returns null if outside root.\n\nexport function isInsideRoot(absolutePath: string, gitRoot: string): boolean\n// Returns true if inside gitRoot and not in node_modules/.\n\nexport function stripQuery(resource: string): string\n// Strips everything from first '?' in a webpack module resource path.",
-      "notes": null,
       "objective": "Implement toGitRelative(), isInsideRoot(), and stripQuery() for normalizing webpack module resource paths to git-root-relative paths. These are consumed by the plugin in WPK-003.",
       "smart": {
         "actionable": "Yes — all function signatures and test cases specified in the plan. Identical to soll-vite path-utils plus stripQuery.",
@@ -92,7 +85,6 @@
         "specific": "Produces path-utils.ts with three exported functions and path-utils.test.ts with 12 test cases covering: git-relative conversion, backslash normalization, outside-root null, partial prefix null, node_modules filtering, query stripping with single/multiple/empty/no params.",
         "timebound": "Yes — pure functions with no I/O, completable in one session."
       },
-      "started_at": null,
       "status": "done",
       "test_file": "packages/webpack/src/__tests__/path-utils.test.ts",
       "test_filter": "packages/webpack/src/__tests__/path-utils",
@@ -100,8 +92,6 @@
       "verify_command": "bun test packages/webpack/src/__tests__/path-utils.test.ts"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/superpowers/specs/2026-04-25-webpack-integration-design.md",
         "docs/superpowers/plans/2026-04-25-webpack-integration.md",
@@ -125,7 +115,6 @@
         "specific": "Produces index.ts with SollWebpackPlugin class and index.test.ts with 10 test cases covering: basic extraction, node_modules filtering, external-only chunks, non-.js files, multiple chunks, content hash divergence, query string stripping, ConcatenatedModule unwrapping, modules without resource, empty compilation.",
         "timebound": "Yes — single file with well-defined mock patterns, completable in one session."
       },
-      "started_at": null,
       "status": "done",
       "test_file": "packages/webpack/src/__tests__/index.test.ts",
       "test_filter": "packages/webpack/src/__tests__/index",
@@ -133,8 +122,6 @@
       "verify_command": "bun test packages/webpack/src/__tests__/index.test.ts"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/superpowers/plans/2026-04-25-webpack-integration.md",
         "packages/webpack/package.json",
@@ -153,7 +140,6 @@
       ],
       "id": "WPK-004",
       "interface_contract": "// No new code — verification only.\n// Expected outputs:\n// dist/index.js, dist/index.cjs, dist/index.d.ts, dist/index.d.cts\n// dist/path-utils.js, dist/path-utils.cjs, dist/path-utils.d.ts, dist/path-utils.d.cts",
-      "notes": null,
       "objective": "Run all package tests, typecheck, build dual-format output, and run full workspace verification to confirm the webpack package integrates correctly with the monorepo.",
       "smart": {
         "actionable": "Yes — all verification commands specified. Fix any issues that arise.",
@@ -162,7 +148,6 @@
         "specific": "Produces dist/ with dual-format output for index and path-utils. All 22 tests pass, typecheck clean, build succeeds, full workspace verification passes.",
         "timebound": "Yes — verification and fixups only, completable in one session."
       },
-      "started_at": null,
       "status": "done",
       "test_file": "packages/webpack/src/__tests__/index.test.ts",
       "test_filter": "packages/webpack/",

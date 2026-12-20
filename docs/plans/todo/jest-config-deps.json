@@ -29,8 +29,6 @@
   ],
   "tasks": [
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/jest-config-deps.md",
         "Cargo.toml",
@@ -57,7 +55,6 @@
         "specific": "New crate with types.rs (JestConfig, ConfigFileRef, ConfigOption, SkippedConfigKey, SkipReason) and json.rs (parse_json). Depends on serde, serde_json.",
         "timebound": "Yes"
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/jest-config/tests/json_parser_tests.rs",
       "test_filter": "package(soll-jest-config)",
@@ -65,8 +62,6 @@
       "verify_command": "cargo xtask verify --filter package(soll-jest-config)"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/jest-config-deps.md",
         "crates/jest-config/src/types.rs",
@@ -85,7 +80,6 @@
       ],
       "id": "JCFG-002",
       "interface_contract": "pub fn parse_js<'a>(program: &'a oxc_ast::ast::Program<'a>) -> JestConfig\n\nSupported export patterns:\n- module.exports = { ... }\n- module.exports = { ... } satisfies Config\n- export default { ... }\n- export default { ... } satisfies Config\n- const config = { ... }; export default config; (single-hop binding)\n- const config = { ... }; module.exports = config; (single-hop binding)\n\nFor each known config key, extract:\n- String literal -> ConfigFileRef\n- require.resolve(\"string\") -> ConfigFileRef\n- Array of strings/require.resolve -> Vec<ConfigFileRef>\n- Transform object values -> extract transformer module path\n- Anything else -> SkippedConfigKey with appropriate SkipReason\n\nUnrecognized export patterns emit empty JestConfig (no panic).",
-      "notes": null,
       "objective": "Implement parse_js() that walks an oxc Program AST to extract Jest config options from module.exports/export default object literals, handling string literals, require.resolve(), arrays, and transform tuples.",
       "smart": {
         "actionable": "Yes — JestMockCollector in jest_mock.rs demonstrates all needed oxc AST walking patterns.",
@@ -94,7 +88,6 @@
         "specific": "js.rs implementing parse_js() using oxc_ast walking. Adds oxc_allocator, oxc_ast, oxc_parser, oxc_span dependencies.",
         "timebound": "Yes"
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/jest-config/tests/js_parser_tests.rs",
       "test_filter": "package(soll-jest-config)",
@@ -102,8 +95,6 @@
       "verify_command": "cargo xtask verify --filter package(soll-jest-config)"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/jest-config-deps.md",
         "crates/facts/src/custom/traits.rs",
@@ -129,7 +120,6 @@
         "specific": "Add data_file_filter() to FactCollector, AstContext::Json to AstContext, needs_data_file_parse() to registry, JSON extraction path to extract_file_fact.",
         "timebound": "Yes"
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/facts/tests/data_file_collector_tests.rs",
       "test_filter": "test(data_file_collector)",
@@ -137,8 +127,6 @@
       "verify_command": "cargo xtask verify --filter data_file_collector"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/jest-config-deps.md",
         "crates/jest-config/src/lib.rs",
@@ -162,7 +150,6 @@
       ],
       "id": "JCFG-004",
       "interface_contract": "pub struct JestConfigCollector;\n\nimpl FactCollector for JestConfigCollector {\n  fn name(&self) -> &str { \"JestConfig\" }\n  fn languages(&self) -> &[Language] { &[TypeScript, JavaScript, TypeScriptReact, JavaScriptReact] }\n  fn ast_requirement(&self) -> AstRequirement { AstRequirement::FullAst }\n  fn file_filter(&self) -> Option<&FileFilter> // matches jest.config.{ts,js,mjs,cjs}\n  fn data_file_filter(&self) -> Option<&FileFilter> // matches jest.config.json\n  fn collect(&self, ctx, interner, diagnostics) -> CollectorOutput\n    // AstContext::TypeScript -> jest_config::parse_js(program)\n    // AstContext::Json -> jest_config::parse_json(value)\n    // Stores result as annotation \"jest_config\"\n    // Emits SkippedConfigKey entries as diagnostics\n}\n\nRegistered in FactCollectorRegistry::with_defaults() after JestMockCollector.",
-      "notes": null,
       "objective": "Create the JestConfigCollector fact collector that recognizes jest.config.* files (JS/TS via file_filter, JSON via data_file_filter), parses them via the jest-config crate, and stores JestConfig as a \"jest_config\" annotation.",
       "smart": {
         "actionable": "Yes — follows JestMockCollector pattern exactly, delegates to jest-config crate for parsing.",
@@ -171,7 +158,6 @@
         "specific": "jest_config.rs with JestConfigCollector struct, FactCollector impl, registered in with_defaults(). Adds soll-jest-config dependency to crates/facts/Cargo.toml.",
         "timebound": "Yes"
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/facts/tests/jest_config_collector_tests.rs",
       "test_filter": "test(jest_config_collector)",
@@ -179,8 +165,6 @@
       "verify_command": "cargo xtask verify --filter jest_config_collector"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/jest-config-deps.md",
         "crates/facts/src/collection.rs",
@@ -208,7 +192,6 @@
         "specific": "discover_preset_configs() function, called in facts_pipeline.rs after collect_facts. Resolves relative preset specifiers and re-extracts.",
         "timebound": "Yes"
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/facts/tests/preset_discovery_tests.rs",
       "test_filter": "test(preset_discovery)",
@@ -216,8 +199,6 @@
       "verify_command": "cargo xtask verify --filter preset_discovery"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/jest-config-deps.md",
         "crates/graph/src/reducer/traits.rs",
@@ -252,7 +233,6 @@
         "specific": "jest_config.rs with JestConfigReducer, registered in compose.rs as always-on GraphReducer. Adds soll-jest-config and glob dependencies to crates/graph/Cargo.toml.",
         "timebound": "Yes"
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/graph/tests/jest_config_reducer_tests.rs",
       "test_filter": "test(jest_config_reducer)",
@@ -260,8 +240,6 @@
       "verify_command": "cargo xtask verify --filter jest_config_reducer"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "docs/briefs/jest-config-deps.md",
         "crates/integration-tests/src/lib.rs",
@@ -280,7 +258,6 @@
       ],
       "id": "JCFG-007",
       "interface_contract": "Test file: crates/integration-tests/tests/jest_config_deps_test.rs\n\nTest scenarios using in-memory VFS with fixture files:\n1. Single config: jest.config.ts with globalSetup -> change globalSetup file -> all tests affected\n2. Single config: jest.config.ts with transform \"@swc/jest\" -> config change -> all tests affected\n3. Monorepo: two configs, change in one config's dep -> only that config's tests affected\n4. Preset (relative): jest.config.ts preset: \"./preset\" -> change preset's globalSetup -> all tests affected\n5. Transitive dep: globalSetup imports db-seed -> change db-seed -> all tests affected\n6. jest.config.json: JSON config with setupFiles -> change setup file -> all tests affected\n7. Config file itself changed -> all tests affected\n8. testMatch filtering: only files matching testMatch patterns get test->config edges",
-      "notes": null,
       "objective": "Create an integration test that exercises the full pipeline: jest.config.ts with globalSetup, transform, setupFiles, and a preset -> verify that affected set propagation works correctly through the config star topology.",
       "smart": {
         "actionable": "Yes — all pipeline components from prior tasks are available, in-memory VFS pattern exists in test infrastructure.",
@@ -289,7 +266,6 @@
         "specific": "Integration test file with 8 scenarios covering config deps, presets, monorepo, JSON, transitive propagation, and testMatch filtering.",
         "timebound": "Yes"
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/integration-tests/tests/jest_config_deps_test.rs",
       "test_filter": "test(jest_config_deps)",

@@ -42,8 +42,6 @@
   ],
   "tasks": [
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "crates/store/src/lib.rs",
         "crates/store/src/types.rs",
@@ -68,7 +66,6 @@
         "specific": "Create PluginSnapshot/PluginNode/PluginEdge types, write_snapshot and read_snapshot functions in crates/store/src/plugin_store.rs. Wire in lib.rs.",
         "timebound": "Yes — single module with 4 tests."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/store/tests/plugin_store_tests.rs",
       "test_filter": "test(plugin_store)",
@@ -76,8 +73,6 @@
       "verify_command": "cargo xtask verify --filter plugin_store"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "crates/graph/src/reducer/traits.rs",
         "crates/graph/src/reducer/types.rs",
@@ -108,7 +103,6 @@
         "specific": "Create BundlerReducer in crates/graph/src/reducer/builtins/bundler.rs implementing GraphReducer. Move CHUNK_KIND_KEY/CHUNK_CONTENT_HASH_KEY here.",
         "timebound": "Yes — single reducer file plus test file."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/graph/tests/bundler_reducer_tests.rs",
       "test_filter": "test(bundler_reducer)",
@@ -116,8 +110,6 @@
       "verify_command": "cargo xtask verify --filter bundler_reducer"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "crates/graph/src/reducer/traits.rs",
         "crates/graph/src/reducer/types.rs",
@@ -145,7 +137,6 @@
         "specific": "Create BrowserTestReducer in crates/graph/src/reducer/builtins/browser_test.rs implementing GraphReducer.",
         "timebound": "Yes — single reducer file plus test file."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/graph/tests/browser_test_reducer_tests.rs",
       "test_filter": "test(browser_test_reducer)",
@@ -153,8 +144,6 @@
       "verify_command": "cargo xtask verify --filter browser_test_reducer"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "crates/core/src/config.rs",
         "crates/graph/src/compose.rs",
@@ -183,7 +172,6 @@
         "specific": "Add bundler/browser_test fields to AnalysisConfig, wire into compose_pipeline, add --enable CLI flag, remove --include-chunks.",
         "timebound": "Yes — three files, mechanical wiring."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/core/tests/config_tests.rs",
       "test_filter": "test(enable_provision)",
@@ -191,8 +179,6 @@
       "verify_command": "cargo xtask verify --filter enable_provision"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "crates/napi/src/graph_api.rs",
         "crates/napi/src/index.ts",
@@ -221,7 +207,6 @@
         "specific": "Add enable constructor option, addNode with plugin scope, addEdge with optional plugin scope, commit(pluginName) to NAPI Soll class. Track mutations in HashMap<String, PluginSnapshot>.",
         "timebound": "Yes — single NAPI file plus tests."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "crates/napi/tests/plugin_api_tests.rs",
       "test_filter": "test(plugin_api)",
@@ -229,8 +214,6 @@
       "verify_command": "cargo xtask verify --filter plugin_api"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "packages/vite/src/index.ts",
         "packages/vite/src/__tests__/index.test.ts",
@@ -247,7 +230,6 @@
       ],
       "id": "PLG-006",
       "interface_contract": "In packages/vite/src/index.ts: configResolved() creates this.soll = new Soll({ root: gitRoot, enable: ['bundler'] }). writeBundle() iterates chunks, calls this.soll.addNode(chunkPath, { plugin: 'bundler', annotations: { type: 'chunk' } }) and this.soll.addEdge(chunkPath, sourcePath, { plugin: 'bundler' }) for each source. After all chunks processed, calls this.soll.commit('bundler'). Remove import of writeChunkOverlay. Update tests to mock the new API shape.",
-      "notes": null,
       "objective": "Rewrite the Vite plugin to use new Soll({ enable: ['bundler'] }), soll.addNode(), soll.addEdge(), soll.commit('bundler') instead of writeChunkOverlay(). Remove dependency on standalone NAPI functions.",
       "smart": {
         "actionable": "Yes — current index.ts and new NAPI types in index.ts provide all needed info.",
@@ -256,7 +238,6 @@
         "specific": "Rewrite Vite plugin to use Soll instance with addNode/addEdge/commit instead of writeChunkOverlay.",
         "timebound": "Yes — one source file plus test file."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "packages/vite/src/__tests__/index.test.ts",
       "test_filter": "vite plugin",
@@ -264,8 +245,6 @@
       "verify_command": "cd packages/vite && bun test"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "packages/playwright/src/fixture.ts",
         "packages/playwright/src/index.ts",
@@ -286,7 +265,6 @@
       ],
       "id": "PLG-007",
       "interface_contract": "In fixture.ts: sollPageFixture creates const soll = new Soll({ root: gitRoot, enable: ['bundler', 'browser-test'] }). Selection: const affected = soll.getAffectedFiles(changedFiles); const isAffected = affected.affectedFiles.some(f => f.path === testFile). Recording: after test, resolve URLs to chunk paths, call soll.addEdge(testFile, chunkPath, { plugin: 'browser-test' }) for each, then soll.commit('browser-test'). Export computeSelection as a thin wrapper for testing: takes { scope, testFile, changedFiles, config } and returns SelectionReason. The alwaysRun config pattern stays. Remove imports of loadEdges/appendEdge/loadTestChunkEdges. Update tests to mock Soll with the simpler affected-set-based selection.",
-      "notes": null,
       "objective": "Rewrite the Playwright fixture to use new Soll({ enable: ['bundler', 'browser-test'] }), check getAffectedFiles() directly for test selection, and use soll.addEdge() + soll.commit('browser-test') for recording. Remove computeSelection, loadEdges, appendEdge, and all overlay/edge store logic.",
       "smart": {
         "actionable": "Yes — current fixture.ts and new NAPI types provide all needed info.",
@@ -295,7 +273,6 @@
         "specific": "Rewrite Playwright fixture to use Soll({ enable: ['bundler', 'browser-test'] }) with affected-set-based selection and addEdge/commit for recording.",
         "timebound": "Yes — fixture.ts rewrite plus test updates."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "packages/playwright/src/__tests__/fixture.test.ts",
       "test_filter": "fixture",
@@ -303,8 +280,6 @@
       "verify_command": "cd packages/playwright && bun test"
     },
     {
-      "assignee": null,
-      "completed_at": null,
       "context_files": [
         "crates/store/src/chunk_overlay.rs",
         "crates/store/src/test_chunk_edges.rs",
@@ -343,7 +318,6 @@
         "specific": "Delete 8 files, remove module declarations, remove standalone NAPI functions, remove --include-chunks, remove old TS types/exports.",
         "timebound": "Yes — deletion and import cleanup, compiler-guided."
       },
-      "started_at": null,
       "status": "pending",
       "test_file": "",
       "test_filter": "",

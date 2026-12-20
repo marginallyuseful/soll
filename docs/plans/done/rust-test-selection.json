@@ -25,7 +25,6 @@
   ],
   "tasks": [
     {
-      "assignee": null,
       "completed_at": "2026-04-11T00:00:00Z",
       "context_files": [
         "crates/xtask/src/main.rs",
@@ -41,7 +40,6 @@
       "depends_on": [],
       "id": "VERIFY-001",
       "interface_contract": "pub(crate) fn compute_affected_packages() -> Result<Vec<String>, String>; fn parse_affected_files(json: &str) -> Result<Vec<String>, String>; fn map_files_to_packages(files: &[String], workspace_root: &Path) -> Vec<String>;",
-      "notes": null,
       "objective": "Create crates/xtask/src/affected.rs with functions to run soll affected, parse its JSON output, and map affected file paths to Cargo package names.",
       "smart": {
         "actionable": "Yes — soll CLI JSON output format is documented in crates/cli/src/main.rs, path mapping uses Cargo.toml parsing via toml crate.",
@@ -58,7 +56,6 @@
       "verify_command": "cargo xtask verify --filter affected::tests"
     },
     {
-      "assignee": null,
       "completed_at": "2026-04-11T00:00:00Z",
       "context_files": [
         "crates/xtask/src/verify.rs"
@@ -71,7 +68,6 @@
       ],
       "id": "VERIFY-002",
       "interface_contract": "fn build_verify_steps(filter: Option<&str>, mutants: bool, post_plan: bool, affected_packages: Option<&[String]>) -> Result<Vec<VerifyStep>, String>;",
-      "notes": null,
       "objective": "Add affected_packages parameter to build_verify_steps to support package-scoped nextest steps, including empty-set skip and conflict detection with --filter.",
       "smart": {
         "actionable": "Yes — pure function modification with clear match arm additions. All existing tests updated to pass None.",
@@ -88,7 +84,6 @@
       "verify_command": "cargo xtask verify --filter verify::tests"
     },
     {
-      "assignee": null,
       "completed_at": "2026-04-11T00:00:00Z",
       "context_files": [
         "crates/xtask/src/verify.rs",
@@ -103,7 +98,6 @@
       ],
       "id": "VERIFY-003",
       "interface_contract": "#[arg(long, conflicts_with = \"filter\")] pub affected: bool; In run(): when affected is true, call compute_affected_packages(); Ok(packages) -> Some(packages), Err(e) -> eprintln warning + None.",
-      "notes": null,
       "objective": "Add --affected bool flag to VerifyArgs (conflicts_with filter), wire compute_affected_packages into run() with fallback to full suite on failure, and print informational messages about affected crate count.",
       "smart": {
         "actionable": "Yes — VerifyArgs is a clap derive struct, run() is the entry point. compute_affected_packages is available from affected module.",
