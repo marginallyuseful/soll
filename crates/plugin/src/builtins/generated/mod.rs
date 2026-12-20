@@ -198,15 +198,17 @@ impl Plugin for GeneratedPlugin {
     fn affected_projection(
         &self,
         ctx: &ProjectionContext<'_>,
-    ) -> Option<Box<dyn erased_serde::Serialize>> {
-        let affected = ctx.affected?;
+    ) -> Result<Option<Box<dyn erased_serde::Serialize>>, String> {
+        let Some(affected) = ctx.affected else {
+            return Ok(None);
+        };
         let data = classify_nodes(
             affected
                 .all_files()
                 .iter()
                 .filter_map(|&file_id| ctx.graph.node(file_id)),
         );
-        Some(Box::new(data))
+        Ok(Some(Box::new(data)))
     }
 
     /// Returns a classification of all generated files in the graph.
@@ -349,7 +351,7 @@ mod tests {
         };
 
         let plugin = GeneratedPlugin::new();
-        let projection = plugin.affected_projection(&ctx);
+        let projection = plugin.affected_projection(&ctx).unwrap();
         assert!(projection.is_some());
 
         let json = serde_json::to_value(&*projection.unwrap()).unwrap();
@@ -376,7 +378,7 @@ mod tests {
         };
 
         let plugin = GeneratedPlugin::new();
-        assert!(plugin.affected_projection(&ctx).is_none());
+        assert!(plugin.affected_projection(&ctx).unwrap().is_none());
     }
 
     #[test]

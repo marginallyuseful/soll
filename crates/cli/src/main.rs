@@ -785,7 +785,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
             root: &graph_input.root,
             changed_paths: &changed_root_relative,
         };
-        match plugin.try_affected_projection(&projection_ctx)? {
+        match plugin.affected_projection(&projection_ctx)? {
             Some(data) => {
                 let json_value = serde_json::to_value(&*data).map_err(|e| e.to_string())?;
                 let envelope = serde_json::json!({
@@ -1110,7 +1110,7 @@ fn run_check(args: CheckArgs) -> Result<(), i32> {
     };
 
     let projection = plugin
-        .try_affected_projection(&projection_ctx)
+        .affected_projection(&projection_ctx)
         .map_err(invalid_config)?
         .ok_or_else(|| {
             let response: CliResponse<serde_json::Value> = CliResponse::err(vec![CliError {

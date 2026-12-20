@@ -257,8 +257,8 @@ impl Plugin for PytestPlugin {
     fn affected_projection(
         &self,
         ctx: &ProjectionContext<'_>,
-    ) -> Option<Box<dyn erased_serde::Serialize>> {
-        projection::affected_tests(ctx)
+    ) -> Result<Option<Box<dyn erased_serde::Serialize>>, String> {
+        Ok(projection::affected_tests(ctx))
     }
 }
 

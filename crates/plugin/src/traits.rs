@@ -86,23 +86,14 @@ pub trait Plugin: Send + Sync + std::fmt::Debug {
     fn enrichment_reducers(&self, enabled: &HashSet<String>) -> Vec<Box<dyn EnrichmentReducer>>;
 
     /// Plugin-specific projection for `soll affected <plugin>`.
+    ///
+    /// Returns `Err` with a message when the projection fails, for example on a
+    /// baseline file that does not parse.
     fn affected_projection(
         &self,
         _ctx: &ProjectionContext<'_>,
-    ) -> Option<Box<dyn erased_serde::Serialize>> {
-        None
-    }
-
-    /// Like [`Plugin::affected_projection`], with a message for a failure of the projection.
-    ///
-    /// `soll check` and `soll affected <plugin>` call this method. The default
-    /// wraps `affected_projection`. A plugin overrides it when its projection
-    /// can fail, for example on a baseline file that does not parse.
-    fn try_affected_projection(
-        &self,
-        ctx: &ProjectionContext<'_>,
     ) -> Result<Option<Box<dyn erased_serde::Serialize>>, String> {
-        Ok(self.affected_projection(ctx))
+        Ok(None)
     }
 
     /// Plugin-specific projection for `soll inspect <plugin>`.

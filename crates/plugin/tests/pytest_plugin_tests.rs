@@ -172,6 +172,7 @@ fn projection(result: &GraphBuildResult, changed: &[&str]) -> Value {
         .get("pytest")
         .expect("the pytest plugin is a default plugin")
         .affected_projection(&ctx)
+        .expect("the pytest projection succeeds")
         .expect("the pytest plugin has an affected projection");
     serde_json::to_value(&*data).expect("the projection is JSON")
 }

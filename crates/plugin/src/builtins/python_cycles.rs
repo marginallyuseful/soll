@@ -69,13 +69,6 @@ impl Plugin for PythonCyclesPlugin {
     fn affected_projection(
         &self,
         ctx: &ProjectionContext<'_>,
-    ) -> Option<Box<dyn erased_serde::Serialize>> {
-        self.try_affected_projection(ctx).ok().flatten()
-    }
-
-    fn try_affected_projection(
-        &self,
-        ctx: &ProjectionContext<'_>,
     ) -> Result<Option<Box<dyn erased_serde::Serialize>>, String> {
         let baseline = read_baseline(ctx.root, BASELINE_FILE)?;
         let cycles = python_import_cycles(ctx.graph);
