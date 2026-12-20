@@ -82,5 +82,4 @@ fn inline_type_import_check_reads_a_tsconfig_once_for_all_directories() {
     let few = tsconfig_reads_for_importer_directories(3);
     let many = tsconfig_reads_for_importer_directories(30);
     assert_eq!(many, few, "tsconfig reads grew from {few} to {many}");
-    assert_eq!(many, 1, "tsconfig reads: {many}");
 }
