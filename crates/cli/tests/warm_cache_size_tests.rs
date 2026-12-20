@@ -313,6 +313,131 @@ fn warm_graph_cache_has_no_test_path_argument_literals() {
     }
 }
 
+const DIRECTORY_KEY: &str = "read_inputs.directory_dependencies";
+const WIDE_FILES: usize = 20;
+const NARROW_FILES: usize = 3;
+const LISTING_TEST: &str = "packages/wide/test/lists.test.ts";
+const LISTED_DIRECTORY: &str = "packages/wide/test/fixtures";
+const LOADER: &str = "packages/wide/src/loader.ts";
+const DATA_DIRECTORY: &str = "packages/wide/src/assets/data";
+const NARROW_TEST: &str = "packages/wide/test/narrow.test.ts";
+const NARROW_DIRECTORY: &str = "packages/wide/test/small";
+
+fn directory_repository() -> TempDir {
+    let repository = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let root = repository.path();
+    write_repository(root, &SMALL);
+    write(
+        root,
+        "packages/wide/package.json",
+        "{ \"name\": \"@synth/wide\", \"version\": \"1.0.0\" }\n",
+    );
+    write(
+        root,
+        LISTING_TEST,
+        "import { readdirSync } from \"node:fs\";\n\nreaddirSync(\"./fixtures\");\n",
+    );
+    write(
+        root,
+        NARROW_TEST,
+        "import { readdirSync } from \"node:fs\";\n\nreaddirSync(\"./small\");\n",
+    );
+    write(
+        root,
+        LOADER,
+        "import { readdirSync } from \"node:fs\";\nimport { join } from \"node:path\";\n\nexport const items = readdirSync(join(import.meta.dirname, \"assets\", \"data\"));\n",
+    );
+    for (directory, files) in [
+        (LISTED_DIRECTORY, WIDE_FILES),
+        (DATA_DIRECTORY, WIDE_FILES),
+        (NARROW_DIRECTORY, NARROW_FILES),
+    ] {
+        for index in 0..files {
+            write(
+                root,
+                &format!("{directory}/entry-{index:02}.json"),
+                "{ \"entry\": true }\n",
+            );
+        }
+    }
+    git(root, &["init", "--quiet"]);
+    git(root, &["add", "--all"]);
+    git(root, &["commit", "--quiet", "-m", "fixture"]);
+    affected(root, DATA_FIXTURE, &[]);
+    assert!(affected(root, DATA_FIXTURE, &[]).graph_cache_hit());
+    repository
+}
+
+fn edges_into(graph: &GraphCacheFile, reader: &str, directory: &str) -> usize {
+    let prefix = format!("{directory}/");
+    graph
+        .edges
+        .iter()
+        .filter(|edge| graph.strings[edge.from_idx as usize] == reader)
+        .filter(|edge| graph.strings[edge.to_idx as usize].starts_with(&prefix))
+        .count()
+}
+
+fn directory_dependencies(graph: &GraphCacheFile, reader: &str) -> Vec<String> {
+    graph
+        .nodes
+        .iter()
+        .find(|node| node.path == reader)
+        .and_then(|node| {
+            node.annotations
+                .iter()
+                .find(|annotation| annotation.key == DIRECTORY_KEY)
+        })
+        .map(|annotation| {
+            postcard::from_bytes(&annotation.value[1..]).expect("the annotation decodes")
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn warm_graph_cache_has_one_directory_dependency_for_a_directory_of_20_files() {
+    let repository = directory_repository();
+    let graph = cached_graph(repository.path());
+    for (reader, directory) in [(LISTING_TEST, LISTED_DIRECTORY), (LOADER, DATA_DIRECTORY)] {
+        assert_eq!(
+            edges_into(&graph, reader, directory),
+            0,
+            "{reader} has an edge to a file of {directory}"
+        );
+        assert_eq!(
+            directory_dependencies(&graph, reader),
+            [directory],
+            "{reader} has one directory dependency"
+        );
+    }
+}
+
+#[test]
+fn warm_graph_cache_keeps_the_edges_of_a_directory_of_3_files() {
+    let repository = directory_repository();
+    let graph = cached_graph(repository.path());
+    assert_eq!(
+        edges_into(&graph, NARROW_TEST, NARROW_DIRECTORY),
+        NARROW_FILES
+    );
+    assert!(directory_dependencies(&graph, NARROW_TEST).is_empty());
+}
+
+#[test]
+fn warm_graph_cache_edge_count_of_the_fixtures() {
+    for (label, repository) in [
+        ("small", warm_repository()),
+        ("directories", directory_repository()),
+    ] {
+        let graph = cached_graph(repository.path());
+        println!(
+            "GRAPH {label} nodes={} edges={}",
+            graph.nodes.len(),
+            graph.edges.len()
+        );
+    }
+}
+
 #[test]
 fn default_output_has_no_test_input_literals() {
     let repository = warm_repository();
