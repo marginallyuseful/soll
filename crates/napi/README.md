@@ -27,16 +27,15 @@ The crate is both a Rust library (`lib` crate type for unit testing) and a C dyn
 
 ## API
 
-| Function                             | Description                                               |
-| ------------------------------------ | --------------------------------------------------------- |
-| `buildGraph(options)`                | Parses files, builds import graph, stores in module state |
-| `getAffectedFiles(changedFiles)`     | All transitively affected files (source + test)           |
-| `getAffectedTests(changedFiles)`     | Only affected test files                                  |
-| `getAffectedTestCases(changedFiles)` | Affected test cases at symbol granularity                 |
+| Function                             | Description                                                     |
+| ------------------------------------ | --------------------------------------------------------------- |
+| `new Soll(options)`                  | Parses files, builds the import graph, holds it in the instance |
+| `getAffectedFiles(changedFiles)`     | All transitively affected files (source + test)                 |
+| `getAffectedTestFiles(changedFiles)` | Affected files selected for running tests                       |
 
-Call `buildGraph()` once, then call any `getAffected*()` function. The graph is held in module-level state until the next `buildGraph()` call.
+Construct `new Soll(options)` once, then call `getAffectedFiles()` or `getAffectedTestFiles()`. Each instance holds its own graph.
 
-`getAffectedFiles(changedFiles)` follows every edge. It takes no task.
+`getAffectedFiles(changedFiles)` follows every edge. It takes no second argument. A second argument, for example `{ task: "test" }`, throws an Error that names `getAffectedTestFiles`.
 
 Test runners select tests with `getAffectedTestFiles(changedFiles)`. It skips explicit type-only edges and keeps a test that loads a barrel.
 
@@ -56,13 +55,13 @@ The build script compiles the Rust crate and copies the resulting binary into `c
 ## Consuming from TypeScript
 
 ```ts
-import { buildGraph, getAffectedTests } from "@marginallyuseful/soll-native";
+import { Soll } from "@marginallyuseful/soll-native";
 
-const graph = buildGraph({ root: "/path/to/repo", include: files });
-const affected = getAffectedTests(changedFiles);
+const soll = new Soll({ root: "/path/to/repo", include: files });
+const affected = soll.getAffectedTestFiles(changedFiles);
 ```
 
-All types are exported from `index.d.ts`: `GraphOptions`, `GraphResult`, `AffectedFile`, `AffectedResult`, `AffectedTestCase`, `Diagnostic`.
+The types are exported from `index.d.ts`, for example `GraphOptions`, `GraphResult`, `AffectedFile`, `AffectedResult` and `Diagnostic`.
 
 ## Developing
 
