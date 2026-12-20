@@ -217,11 +217,12 @@ fn type_only_selection_preserve_value_imports_keeps_inline_import_as_side_effect
 }
 
 #[test]
-fn type_only_selection_inline_import_without_verbatim_has_its_own_kind() {
+fn type_only_selection_inline_import_without_verbatim_is_marked_type_only() {
     let r = build_owned(&verbatim_project("\"strict\":true"));
     let a = id_of(&r, "src/a.ts");
     let edge = r.graph.imports(a).next().expect("a.ts has an edge to b.ts");
-    assert_eq!(format!("{:?}", edge.kind), "InlineTypeOnly");
+    assert_eq!(edge.kind, soll_graph::types::EdgeKind::Resolved);
+    assert!(edge.is_type_only);
     let got = selected(&r, "src/b.ts");
     assert!(!got.contains("src/a.test.ts"), "selected: {got:?}");
     assert!(!got.contains("src/c.test.ts"), "selected: {got:?}");
@@ -448,4 +449,19 @@ fn type_only_selection_solution_style_tsconfig_keeps_the_inline_import_for_the_t
     let a = id_of(&r, "src/a.ts");
     let edge = r.graph.imports(a).next().expect("a.ts has an edge to b.ts");
     assert_eq!(edge.kind, soll_graph::types::EdgeKind::SideEffect);
+}
+
+#[test]
+fn type_only_selection_resolved_and_unresolved_inline_edges_share_one_representation() {
+    let r = build(&[
+        ("src/b.ts", "export type T = number;"),
+        (
+            "src/a.ts",
+            "import { type T } from './b'; import { type U } from './missing'; export const a = 1;",
+        ),
+    ]);
+    let a = id_of(&r, "src/a.ts");
+    let edges: Vec<_> = r.graph.imports(a).collect();
+    assert_eq!(edges.len(), 2, "edges: {edges:?}");
+    assert!(edges.iter().all(|e| e.is_type_only), "edges: {edges:?}");
 }

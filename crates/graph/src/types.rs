@@ -42,8 +42,6 @@ pub enum EdgeKind {
     /// computation still follows them.
     Dynamic,
 
-    InlineTypeOnly,
-
     /// Side-effect-only import (`import './styles.css'` or `import './polyfill'`).
     ///
     /// No symbols are imported; the import is kept purely for its side effects.

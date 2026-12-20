@@ -413,7 +413,7 @@ impl Pipeline {
             symbol_flow,
             span,
             is_dynamic,
-            inline_type_only,
+            all_specifiers_type,
         ) in resolved_work
         {
             let from_str = from_path.to_str().unwrap_or("");
@@ -463,8 +463,7 @@ impl Pipeline {
                 }
             }
 
-            let inline_kept = inline_type_only
-                && !is_type_only
+            let inline_kept = all_specifiers_type
                 && *inline_kept_by_dir
                     .entry(
                         from_path
@@ -478,25 +477,21 @@ impl Pipeline {
                             ctx.vfs,
                         )
                     });
-            let erased_by_compiler = is_type_only || (inline_type_only && !inline_kept);
+            let erased_by_compiler = is_type_only || (all_specifiers_type && !inline_kept);
 
             match resolution {
                 SpecifierResolution::Resolved { file_id, .. } => {
                     let kind = if is_dynamic {
                         EdgeKind::Dynamic
-                    } else if inline_type_only && !is_type_only {
-                        if inline_kept {
-                            EdgeKind::SideEffect
-                        } else {
-                            EdgeKind::InlineTypeOnly
-                        }
+                    } else if inline_kept {
+                        EdgeKind::SideEffect
                     } else {
                         EdgeKind::Resolved
                     };
                     ctx.graph.add_edge(FileEdge {
                         from: from_file_id,
                         to: file_id,
-                        is_type_only,
+                        is_type_only: erased_by_compiler,
                         kind,
                         symbol_flow,
                         raw_specifier: Some(spec_id),

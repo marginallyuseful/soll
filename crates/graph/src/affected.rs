@@ -43,11 +43,11 @@ impl SelectionTask {
     pub fn follows(self, edge: &FileEdge) -> bool {
         match self {
             SelectionTask::Typecheck => true,
-            SelectionTask::Test => !(edge.is_type_only || edge.kind == EdgeKind::InlineTypeOnly),
+            SelectionTask::Test => !edge.is_type_only,
         }
     }
 
-    pub fn symbol_flow(self, edge: &FileEdge) -> Option<&SymbolFlow> {
+    fn symbol_flow(self, edge: &FileEdge) -> Option<&SymbolFlow> {
         match (self, edge.kind) {
             (SelectionTask::Test, EdgeKind::SideEffect) => None,
             _ => edge.symbol_flow.as_ref(),
