@@ -15,7 +15,8 @@ use crate::types::{EdgeKind, FileEdge};
 /// literal names.
 ///
 /// A literal resolves against the directory of the test, the package root of
-/// the test, the repository root and the workspace package names. A test that
+/// the test, the repository root and the workspace package names. A literal
+/// without a `/` resolves to an exact file only, never to a directory. A test that
 /// scans or reads a path that is not a literal depends on each file of its
 /// package, or on each file of its own directory tree when the package root is
 /// the repository root.
@@ -75,9 +76,12 @@ impl Files<'_> {
             .collect()
     }
 
-    fn targets(&self, candidate: &str, package: &str) -> Vec<FileId> {
+    fn targets(&self, candidate: &str, package: &str, exact_only: bool) -> Vec<FileId> {
         if let Some(id) = self.by_path.get(candidate) {
             return vec![*id];
+        }
+        if exact_only {
+            return Vec::new();
         }
         if contains(candidate, package) && candidate != package {
             return Vec::new();
@@ -152,8 +156,9 @@ impl GraphReducer for TestInputsReducer {
                         candidates.extend(normalize(path, rest));
                     }
                 }
+                let exact_only = !literal.contains('/');
                 for candidate in candidates.iter().filter(|candidate| !candidate.is_empty()) {
-                    targets.extend(files.targets(candidate, &package));
+                    targets.extend(files.targets(candidate, &package, exact_only));
                 }
             }
             if test.scans_package {
@@ -203,6 +208,8 @@ fn package_root(ctx: &ReducerContext<'_>, directory: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use soll_core::InternId;
+
     use super::*;
 
     #[test]
@@ -215,9 +222,20 @@ mod tests {
     }
 
     #[test]
+    fn test_inputs_targets_of_a_bare_word_are_an_exact_file_only() {
+        let mut by_path: BTreeMap<String, FileId> = BTreeMap::new();
+        by_path.insert("docs/guide.md".to_string(), FileId::new(InternId(1)));
+        by_path.insert("Makefile".to_string(), FileId::new(InternId(2)));
+        let files = Files { by_path: &by_path };
+        assert!(files.targets("docs", "", true).is_empty());
+        assert_eq!(files.targets("docs", "", false).len(), 1);
+        assert_eq!(files.targets("Makefile", "", true).len(), 1);
+    }
+
+    #[test]
     fn test_inputs_targets_skip_an_ancestor_of_the_package() {
         let by_path: BTreeMap<String, FileId> = BTreeMap::new();
         let files = Files { by_path: &by_path };
-        assert!(files.targets("packages", "packages/ui").is_empty());
+        assert!(files.targets("packages", "packages/ui", false).is_empty());
     }
 }
