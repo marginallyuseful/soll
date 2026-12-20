@@ -148,12 +148,6 @@ fn annotation_keys(graph: &ImportGraph) -> HashSet<(String, String)> {
         .collect()
 }
 
-/// Maximum number of threads that the per-plugin graph builds of one `diagnose` run share.
-///
-/// Each build holds a full graph in memory. The cap bounds the peak memory of a large
-/// repository while the builds still overlap.
-const MAX_PLUGIN_BUILD_THREADS: usize = 4;
-
 /// Measures what one built-in plugin adds to the graph of `root`.
 ///
 /// Builds the graph with `plugin_name` disabled from the shared `inputs` and compares
@@ -179,7 +173,7 @@ pub fn measure_plugin_contribution(
 ///
 /// For every plugin in [`ALL_BUILTIN_PLUGINS`] that is not in `skip`, builds the
 /// graph with that plugin disabled and compares it with `full_graph`. The builds
-/// share `inputs` and run in parallel on at most [`MAX_PLUGIN_BUILD_THREADS`] threads.
+/// share `inputs` and run in parallel on the global rayon pool.
 /// Returns the count of graph elements per plugin name.
 pub fn measure_plugin_contributions(
     root: &Path,
@@ -193,18 +187,10 @@ pub fn measure_plugin_contributions(
         .copied()
         .filter(|plugin_name| !skip.contains(*plugin_name))
         .collect();
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(MAX_PLUGIN_BUILD_THREADS)
-        .build()
-        .map_err(|error| format!("cannot start the plugin build threads: {error}"))?;
-    let counts: Vec<Result<usize, String>> = pool.install(|| {
-        plugins
-            .par_iter()
-            .map(|plugin_name| {
-                measure_plugin_contribution(root, vfs, inputs, full_graph, plugin_name)
-            })
-            .collect()
-    });
+    let counts: Vec<Result<usize, String>> = plugins
+        .par_iter()
+        .map(|plugin_name| measure_plugin_contribution(root, vfs, inputs, full_graph, plugin_name))
+        .collect();
     plugins
         .into_iter()
         .zip(counts)
