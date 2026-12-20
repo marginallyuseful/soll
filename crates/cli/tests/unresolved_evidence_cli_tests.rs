@@ -213,3 +213,29 @@ fn unresolved_evidence_cli_inspect_reports_each_unresolved_import_with_its_locat
 
     assert_eq!(run.errors(), UNRESOLVED_IMPORTS);
 }
+
+fn codes_and_helps(run: &SollRun) -> Vec<(String, Value)> {
+    run.envelope["errors"]
+        .as_array()
+        .expect("the envelope has errors")
+        .iter()
+        .map(|error| {
+            (
+                error["code"].as_str().unwrap_or("-").to_string(),
+                error["help"].clone(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn unresolved_evidence_cli_affected_keeps_the_generic_code_for_typescript() {
+    let repository = synthetic_repository();
+
+    let affected = soll(repository.path(), &["affected", "--changed", MAIN_TS]);
+    let inspect = soll(repository.path(), &["inspect", MAIN_TS]);
+
+    let generic = vec![("DIAGNOSTIC".to_string(), Value::Null); UNRESOLVED_IMPORTS.len()];
+    assert_eq!(codes_and_helps(&affected), generic);
+    assert_eq!(codes_and_helps(&inspect), generic);
+}

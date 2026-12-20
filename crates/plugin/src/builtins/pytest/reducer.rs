@@ -315,6 +315,10 @@ fn below<'p>(path: &'p str, directory: &str) -> Option<&'p str> {
     (!rest.is_empty()).then_some(rest)
 }
 
+pub(super) fn is_config_file(path: &str) -> bool {
+    CONFIG_FILE_NAMES.contains(&file_name(path))
+}
+
 fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }

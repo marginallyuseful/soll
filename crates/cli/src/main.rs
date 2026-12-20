@@ -58,7 +58,9 @@ use soll_facts::custom::jest_mock::JestMockCollector;
 use soll_facts::custom::react_lazy::ReactLazyCollector;
 use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_graph::affected::{AffectedSet, SelectionTask};
-use soll_plugin::builtins::pytest::{is_selection_neutral, mark_changed_entry_point_manifests};
+use soll_plugin::builtins::pytest::{
+    is_python_report, is_selection_neutral, mark_changed_entry_point_manifests,
+};
 use soll_plugin::registry::PluginRegistry;
 use soll_store::git_cache::GitCache;
 
@@ -851,13 +853,22 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
 }
 
 fn cli_error_of_diagnostic(diagnostic: &Diagnostic) -> CliError {
-    CliError {
-        code: screaming_snake_case(&format!("{:?}", diagnostic.code)),
+    let generic = CliError {
+        code: "DIAGNOSTIC".to_string(),
         message: diagnostic.message.clone(),
         file: diagnostic.file.clone(),
         line: diagnostic.location.map(|l| l.line),
         column: diagnostic.location.map(|l| l.column),
-        help: diagnostic.help.clone(),
+        help: None,
+    };
+    if is_python_report(diagnostic) {
+        CliError {
+            code: screaming_snake_case(&format!("{:?}", diagnostic.code)),
+            help: diagnostic.help.clone(),
+            ..generic
+        }
+    } else {
+        generic
     }
 }
 

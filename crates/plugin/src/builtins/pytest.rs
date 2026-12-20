@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use soll_core::annotations::{AnnotationKey, TypeTag};
+use soll_core::category::{FileCategory, Language};
 use soll_core::error::Diagnostic;
 use soll_core::{FileId, Interner, Vfs};
 use soll_facts::custom::traits::FactCollector;
@@ -119,6 +120,15 @@ const UNKNOWN_ADDOPTS_OPTION: &str = "pytest configuration: addopts: soll does n
 /// The CLI lists it as a warning, so `--strict` does not fail on it.
 pub fn is_selection_neutral(diagnostic: &Diagnostic) -> bool {
     diagnostic.message.starts_with(UNKNOWN_ADDOPTS_OPTION)
+}
+
+/// Returns true for a diagnostic of the Python and pytest pipeline: its file is a Python file
+/// or a pytest configuration file. The CLI gives only these diagnostics the name of their code.
+pub fn is_python_report(diagnostic: &Diagnostic) -> bool {
+    diagnostic.file.as_deref().is_some_and(|file| {
+        FileCategory::from_path(Path::new(file)) == FileCategory::Source(Language::Python)
+            || reducer::is_config_file(file)
+    })
 }
 
 type SysPathKey = (String, Vec<usize>);
