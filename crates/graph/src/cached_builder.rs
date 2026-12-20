@@ -1432,7 +1432,7 @@ mod tests {
         files: &[&str],
     ) -> Vec<ResolutionCacheEntry> {
         let manifest = manifest(Some(entries.to_vec()), Some(changed));
-        surviving_resolution_entries(Some(&manifest), &file_set(files))
+        surviving_resolution_entries(Some(&manifest), &file_set(files), false)
             .expect("an ancestor manifest with resolutions yields entries")
     }
 
@@ -1651,7 +1651,7 @@ mod tests {
         ];
         let manifest = manifest(Some(entries.clone()), None);
 
-        let survivors = surviving_resolution_entries(Some(&manifest), &file_set(&[]));
+        let survivors = surviving_resolution_entries(Some(&manifest), &file_set(&[]), false);
 
         assert_eq!(survivors, Some(entries));
     }
@@ -1660,9 +1660,12 @@ mod tests {
     fn no_entries_come_back_without_a_manifest_or_without_resolutions() {
         let without_resolutions = manifest(None, Some(&[]));
 
-        assert_eq!(surviving_resolution_entries(None, &file_set(&[])), None);
         assert_eq!(
-            surviving_resolution_entries(Some(&without_resolutions), &file_set(&[])),
+            surviving_resolution_entries(None, &file_set(&[]), false),
+            None
+        );
+        assert_eq!(
+            surviving_resolution_entries(Some(&without_resolutions), &file_set(&[]), false),
             None
         );
     }
