@@ -419,6 +419,28 @@ const LIT_SEED_TESTS: [&str; 2] = [
     "packages/lit/test/seed/second.test.ts",
 ];
 const LIT_THIRD_TEST: &str = "packages/lit/test/seed/third.test.ts";
+const LIT_GUIDE: &str = "docs/guide.md";
+const LIT_DATA_FIXTURE: &str = "packages/lit/fixtures/data.json";
+const LIT_PACKAGE_NAME_TEST: &str = "packages/lit/test/package-name.test.ts";
+const LIT_ROOT_RELATIVE_TEST: &str = "packages/lit/test/root-relative.test.ts";
+const LIT_PARENT_TEST: &str = "packages/lit/test/parent.test.ts";
+const LIT_NON_RESOLVING_TESTS: [(&str, &str); 6] = [
+    ("packages/lit/test/empty.test.ts", ""),
+    (
+        "packages/lit/test/url.test.ts",
+        "https://example.invalid/docs/guide.md",
+    ),
+    ("packages/lit/test/absolute.test.ts", "/docs/guide.md"),
+    (
+        "packages/lit/test/above-root.test.ts",
+        "../../../../docs/guide.md",
+    ),
+    ("packages/lit/test/bare-name.test.ts", "guide.md"),
+    (
+        "packages/lit/test/too-long.test.ts",
+        "fixtures/data.json/fixtures/data.json/fixtures/data.json/fixtures/data.json/fixtures/data.json/fixtures/data.json/fixtures/data.json",
+    ),
+];
 
 fn literal_test_source(literal: &str) -> String {
     format!(
@@ -474,6 +496,16 @@ fn literal_repository() -> TempDir {
         add_file(root, path, LIT_SEED_TEST_SOURCE);
     }
     add_file(root, LIT_THIRD_TEST, "export {};\n");
+    for (path, literal) in [
+        (LIT_PACKAGE_NAME_TEST, "@acme/lit/fixtures/data.json"),
+        (LIT_ROOT_RELATIVE_TEST, "docs/guide.md"),
+        (LIT_PARENT_TEST, "../fixtures/data.json"),
+    ] {
+        add_file(root, path, &literal_test_source(literal));
+    }
+    for (path, literal) in LIT_NON_RESOLVING_TESTS {
+        add_file(root, path, &literal_test_source(literal));
+    }
     repository
 }
 
@@ -529,4 +561,36 @@ fn test_inputs_bare_word_naming_a_file_selects_the_test_for_that_file() {
         "packages/lit/test/Makefile",
         LIT_MAKE_TEST,
     );
+}
+
+#[test]
+fn test_inputs_package_name_literal_selects_the_test_for_a_file_of_that_package() {
+    let repository = literal_repository();
+    assert_selects(repository.path(), LIT_DATA_FIXTURE, LIT_PACKAGE_NAME_TEST);
+}
+
+#[test]
+fn test_inputs_repository_relative_literal_selects_the_test_for_its_file() {
+    let repository = literal_repository();
+    assert_selects(repository.path(), LIT_GUIDE, LIT_ROOT_RELATIVE_TEST);
+}
+
+#[test]
+fn test_inputs_parent_relative_literal_selects_the_test_for_its_file() {
+    let repository = literal_repository();
+    assert_selects(repository.path(), LIT_DATA_FIXTURE, LIT_PARENT_TEST);
+}
+
+#[test]
+fn test_inputs_literal_that_cannot_resolve_selects_no_test() {
+    let repository = literal_repository();
+    for changed in [LIT_GUIDE, LIT_DATA_FIXTURE] {
+        let files = selected(repository.path(), changed);
+        for (test, literal) in LIT_NON_RESOLVING_TESTS {
+            assert!(
+                !files.contains(test),
+                "{changed} selects {test} through {literal:?}; selected: {files:?}"
+            );
+        }
+    }
 }
