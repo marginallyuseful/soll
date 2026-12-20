@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 /**
- * check-source-hash-rebuild.ts: check that adding or removing a file under crates/ changes SOLL_SOURCE_HASH (#173).
+ * check-source-hash-rebuild.ts: check that adding or removing a file under crates/ changes SOLL_SOURCE_HASH (#173),
+ * and that soll-cli and soll-napi embed the same hash.
  *
  * Usage: bun scripts/check-source-hash-rebuild.ts
  * Exit code: 0 when each check passes, 1 when a check fails, 2 on a setup or control failure.
@@ -32,11 +33,11 @@ function copyTree(root: string, tree: string): void {
   }
 }
 
-function newestBuildOutput(targetDir: string): string {
+function newestBuildOutput(targetDir: string, crate: string): string {
   const buildDir = path.join(targetDir, "debug", "build");
   const candidates = fs
     .readdirSync(buildDir, { recursive: true, encoding: "utf8" })
-    .filter((entry) => entry.includes("soll-cli"))
+    .filter((entry) => entry.includes(crate))
     .filter((entry) => path.basename(entry) === "output" || entry.endsWith(`run${path.sep}stdout`))
     .map((entry) => path.join(buildDir, entry))
     .filter((file) => fs.statSync(file).isFile())
@@ -48,6 +49,27 @@ function newestBuildOutput(targetDir: string): string {
   return candidates[0];
 }
 
+function readHash(targetDir: string, crate: string, label: string): string {
+  const output = fs.readFileSync(newestBuildOutput(targetDir, crate), "utf8");
+  const match = /^cargo:rustc-env=SOLL_SOURCE_HASH=(.*)$/m.exec(output);
+  if (!match) throw new SetupError(`no SOLL_SOURCE_HASH line in the ${crate} build output at ${label}`);
+  return match[1].trim();
+}
+
+function buildNapiAndReadHash(tree: string, targetDir: string): string {
+  const start = performance.now();
+  const build = spawnSync("cargo", ["build", "-q", "-p", "soll-napi"], {
+    cwd: tree,
+    stdio: "inherit",
+    env: { ...process.env, CARGO_TARGET_DIR: targetDir },
+  });
+  const seconds = (performance.now() - start) / 1000;
+  if (build.status !== 0) throw new SetupError("soll-napi build failed");
+  const hash = readHash(targetDir, "soll-napi", "soll-napi");
+  console.error(`soll-napi hash=${hash} build_seconds=${seconds.toFixed(1)}`);
+  return hash;
+}
+
 function buildAndReadHash(tree: string, targetDir: string, label: string): string {
   const start = performance.now();
   const build = spawnSync("cargo", ["build", "-q", "-p", "soll-cli", "--bin", "soll"], {
@@ -57,10 +79,7 @@ function buildAndReadHash(tree: string, targetDir: string, label: string): strin
   });
   const seconds = (performance.now() - start) / 1000;
   if (build.status !== 0) throw new SetupError(`build failed at ${label}`);
-  const output = fs.readFileSync(newestBuildOutput(targetDir), "utf8");
-  const match = /^cargo:rustc-env=SOLL_SOURCE_HASH=(.*)$/m.exec(output);
-  if (!match) throw new SetupError(`no SOLL_SOURCE_HASH line in the build output at ${label}`);
-  const hash = match[1].trim();
+  const hash = readHash(targetDir, "soll-cli", label);
   const binary = fs.readFileSync(path.join(targetDir, "debug", "soll"));
   if (!binary.includes(hash)) {
     throw new SetupError(`binary does not contain the hash ${hash} at ${label}`);
@@ -136,6 +155,8 @@ function check(root: string, work: string, targetDir: string): number {
   fs.writeFileSync(inTree(probe), "probe\n");
   build("added_non_rust_file");
   fs.rmSync(inTree(probe));
+
+  expectSame("soll-napi hash equal to the soll-cli hash", h4, buildNapiAndReadHash(tree, targetDir));
 
   console.log(`failures: ${failures}`);
   return failures === 0 ? 0 : 1;

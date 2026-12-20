@@ -168,6 +168,7 @@ jobs:
       - name: Check that SOLL_SOURCE_HASH follows added and removed files
         if: |
           contains(needs.scope.outputs.changed-files || '', '"crates/cli/build.rs"') ||
+          contains(needs.scope.outputs.changed-files || '', '"crates/napi/build.rs"') ||
           contains(needs.scope.outputs.changed-files || '', '"scripts/check-source-hash-rebuild.ts"')
         run: bun scripts/check-source-hash-rebuild.ts
 
