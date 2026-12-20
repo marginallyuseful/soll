@@ -17,4 +17,5 @@ toml = "0.8"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 
 [dev-dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
 tempfile = "3"

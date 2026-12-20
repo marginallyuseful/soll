@@ -2471,6 +2471,7 @@ dependencies = [
  "oxc_span",
  "serde",
  "serde_json",
+ "soll-core",
 ]
 
 [[package]]
@@ -2621,6 +2622,7 @@ dependencies = [
  "oxc_span",
  "serde",
  "serde_json",
+ "soll-core",
 ]
 
 [[package]]
