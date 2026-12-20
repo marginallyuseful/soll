@@ -222,6 +222,81 @@ impl Annotations {
     /// The tag byte enables [`get`](Self::get) to reject reads with a
     /// mismatched type, eliminating accidental cross-type deserialization.
     /// If the key already exists, its value is overwritten in place.
+    ///
+    /// A payload with a deterministic byte form compiles:
+    ///
+    /// ```
+    /// use soll_core::annotations::{AnnotationKey, Annotations, TypeTag};
+    ///
+    /// const KEY: AnnotationKey<Vec<String>> = AnnotationKey::new("k", TypeTag::VecString);
+    ///
+    /// let mut annotations = Annotations::new();
+    /// annotations.set(&KEY, &vec!["a".to_owned()]);
+    /// assert!(annotations.has(&KEY));
+    /// ```
+    ///
+    /// A `HashMap` payload does not compile. Use [`set_map`](Self::set_map).
+    ///
+    /// ```compile_fail,E0277
+    /// use std::collections::HashMap;
+    /// use soll_core::annotations::{AnnotationKey, Annotations, TypeTag};
+    ///
+    /// const KEY: AnnotationKey<HashMap<String, String>> =
+    ///     AnnotationKey::new("k", TypeTag::HashMapStringString);
+    ///
+    /// let mut annotations = Annotations::new();
+    /// annotations.set(&KEY, &HashMap::new());
+    /// ```
+    ///
+    /// An `FxHashMap` payload does not compile.
+    ///
+    /// ```compile_fail,E0277
+    /// use rustc_hash::FxHashMap;
+    /// use soll_core::annotations::{AnnotationKey, Annotations, TypeTag};
+    ///
+    /// const KEY: AnnotationKey<FxHashMap<String, String>> =
+    ///     AnnotationKey::new("k", TypeTag::HashMapStringString);
+    ///
+    /// let mut annotations = Annotations::new();
+    /// annotations.set(&KEY, &FxHashMap::default());
+    /// ```
+    ///
+    /// A `HashSet` payload does not compile.
+    ///
+    /// ```compile_fail,E0277
+    /// use std::collections::HashSet;
+    /// use soll_core::annotations::{AnnotationKey, Annotations, TypeTag};
+    ///
+    /// const KEY: AnnotationKey<HashSet<String>> = AnnotationKey::new("k", TypeTag::VecString);
+    ///
+    /// let mut annotations = Annotations::new();
+    /// annotations.set(&KEY, &HashSet::new());
+    /// ```
+    ///
+    /// An `FxHashSet` payload does not compile.
+    ///
+    /// ```compile_fail,E0277
+    /// use rustc_hash::FxHashSet;
+    /// use soll_core::annotations::{AnnotationKey, Annotations, TypeTag};
+    ///
+    /// const KEY: AnnotationKey<FxHashSet<String>> = AnnotationKey::new("k", TypeTag::VecString);
+    ///
+    /// let mut annotations = Annotations::new();
+    /// annotations.set(&KEY, &FxHashSet::default());
+    /// ```
+    ///
+    /// A `Vec` that holds a `HashMap` does not compile.
+    ///
+    /// ```compile_fail,E0277
+    /// use std::collections::HashMap;
+    /// use soll_core::annotations::{AnnotationKey, Annotations, TypeTag};
+    ///
+    /// const KEY: AnnotationKey<Vec<HashMap<String, String>>> =
+    ///     AnnotationKey::new("k", TypeTag::VecString);
+    ///
+    /// let mut annotations = Annotations::new();
+    /// annotations.set(&KEY, &vec![HashMap::new()]);
+    /// ```
     pub fn set<T: Serialize>(&mut self, key: &AnnotationKey<T>, value: &T) {
         let payload = postcard::to_allocvec(value).expect("postcard serialization must not fail");
         self.set_payload(key.name, key.tag, &payload);
