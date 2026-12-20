@@ -75,6 +75,7 @@ jobs:
     needs: scope
     if: |
       !cancelled() && (
+        needs.scope.result == 'failure' ||
         contains(needs.scope.outputs.affected-files || '', '".claude/hooks.json"') ||
         contains(needs.scope.outputs.affected-files || '', '".pi/extensions/hooks.ts"') ||
         contains(needs.scope.outputs.affected-files || '', '"scripts/check-hooks-parity.ts"') ||
@@ -92,6 +93,7 @@ jobs:
     needs: scope
     if: |
       !cancelled() && (
+        needs.scope.result == 'failure' ||
         contains(needs.scope.outputs.affected-files || '', '"docs/plans/') ||
         contains(needs.scope.outputs.affected-files || '', '"scripts/check-plans.ts"') ||
         contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), 'check-plans') ||
@@ -145,6 +147,7 @@ jobs:
     needs: scope
     if: |
       !cancelled() && (
+        needs.scope.result == 'failure' ||
         contains(needs.scope.outputs.affected-files || '', '"crates/') ||
         contains(needs.scope.outputs.changed-files || '', '"Cargo.lock"') ||
         contains(needs.scope.outputs.changed-files || '', '"scripts/check-source-hash-rebuild.ts"') ||
@@ -204,13 +207,14 @@ jobs:
 
       - name: Check that SOLL_SOURCE_HASH follows added and removed files
         if: |
+          needs.scope.result == 'failure' ||
           contains(needs.scope.outputs.changed-files || '', '"crates/cli/build.rs"') ||
           contains(needs.scope.outputs.changed-files || '', '"crates/napi/build.rs"') ||
           contains(needs.scope.outputs.changed-files || '', '"scripts/check-source-hash-rebuild.ts"')
         run: bun scripts/check-source-hash-rebuild.ts
 
       - name: Run soll-core doctests
-        if: contains(needs.scope.outputs.affected-files || '', '"crates/core/')
+        if: needs.scope.result == 'failure' || contains(needs.scope.outputs.affected-files || '', '"crates/core/')
         run: cargo test --doc -p soll-core
 
   # ─── Perf gate ────────────────────────────────────────────────────
