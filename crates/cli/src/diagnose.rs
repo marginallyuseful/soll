@@ -6,13 +6,19 @@
 //! `soll.toml` that enables only the provisions, collectors, and plugins
 //! the project actually needs.
 //!
-//! No bespoke detection heuristics — the existing reducers *are* the
-//! detection logic. If `FileRelativeReducer` resolves imports, the
-//! project needs `file-relative`. If `Rust` reducer resolves specifiers,
-//! the project needs the `rust` plugin. Plugin-contributed reducers are
-//! mapped back to their owning plugin via [`reducer_to_plugin`].
-//! The Python and pytest plugins add graph edges, not specifier wins, so the
-//! graph nodes show them: a `.py` file, and a file that a pytest run collects.
+//! Three signals decide the recommendation:
+//!
+//! - The reducers. If `FileRelativeReducer` resolves imports, the project
+//!   needs `file-relative`. If the `Rust` reducer resolves specifiers, the
+//!   project needs the `rust` plugin. [`reducer_to_plugin`] maps a
+//!   plugin-contributed reducer to its owning plugin.
+//! - The graph nodes. The Python and pytest plugins add graph edges, not
+//!   specifier wins, so a `.py` file and a file that a pytest run collects
+//!   show them.
+//! - The measured contribution. [`measure_plugin_contributions`] builds the
+//!   graph once for each remaining plugin with that plugin disabled. The plugin
+//!   is enabled when the full graph has edges, annotations or external
+//!   packages that the build without it lacks.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -28,6 +34,11 @@ use soll_plugin::builtins::pytest::PYTEST_TEST;
 use soll_plugin::registry::PluginRegistry;
 
 use crate::graph_builder::DiagnoseInputs;
+
+/// Number of per-plugin diagnose builds that run at the same time.
+///
+/// Each build holds a full graph in memory, so the peak memory grows with this width.
+pub const MAX_CONCURRENT_PLUGIN_BUILDS: usize = 3;
 
 const PYTHON_SUFFIX: &str = ".py";
 const PYTHON_PLUGIN: &str = "python";
@@ -106,8 +117,8 @@ impl DiagnoseResult {
 /// Counts the graph elements that `with_plugin` has and `without_plugin` lacks.
 ///
 /// Elements are file edges (by importer path, target path and kind), node
-/// annotation keys (by path) and external packages. An annotation whose
-/// payload is all zero bytes (an empty list, `None`, `false`) is not counted.
+/// annotation keys (by path) and external packages. An annotation that
+/// [`soll_core::annotations::Annotation::is_empty`] reports as empty is not counted.
 pub fn graph_contribution(with_plugin: &ImportGraph, without_plugin: &ImportGraph) -> usize {
     let edges_without = edge_keys(without_plugin);
     let annotations_without = annotation_keys(without_plugin);
@@ -142,7 +153,7 @@ fn annotation_keys(graph: &ImportGraph) -> HashSet<(String, String)> {
             node.annotations
                 .raw_entries()
                 .iter()
-                .filter(|annotation| annotation.value.iter().skip(1).any(|byte| *byte != 0))
+                .filter(|annotation| !annotation.is_empty())
                 .map(move |annotation| (path.to_owned(), annotation.key.clone()))
         })
         .collect()
@@ -173,7 +184,8 @@ pub fn measure_plugin_contribution(
 ///
 /// For every plugin in [`ALL_BUILTIN_PLUGINS`] that is not in `skip`, builds the
 /// graph with that plugin disabled and compares it with `full_graph`. The builds
-/// share `inputs` and run in parallel on the global rayon pool.
+/// share `inputs` and run on the global rayon pool, at most
+/// [`MAX_CONCURRENT_PLUGIN_BUILDS`] at a time.
 /// Returns the count of graph elements per plugin name.
 pub fn measure_plugin_contributions(
     root: &Path,
@@ -187,14 +199,32 @@ pub fn measure_plugin_contributions(
         .copied()
         .filter(|plugin_name| !skip.contains(*plugin_name))
         .collect();
-    let counts: Vec<Result<usize, String>> = plugins
-        .par_iter()
-        .map(|plugin_name| measure_plugin_contribution(root, vfs, inputs, full_graph, plugin_name))
-        .collect();
+    let counts = par_map_in_chunks(&plugins, MAX_CONCURRENT_PLUGIN_BUILDS, |plugin_name| {
+        measure_plugin_contribution(root, vfs, inputs, full_graph, plugin_name)
+    });
     plugins
         .into_iter()
         .zip(counts)
         .map(|(plugin_name, count)| Ok((plugin_name.to_owned(), count?)))
+        .collect()
+}
+
+/// Maps `items` with `map` on the global rayon pool, `width` items at a time.
+///
+/// Splits `items` into chunks of `width` and finishes each chunk before the next starts.
+/// Returns the results in the order of `items`.
+pub fn par_map_in_chunks<T, R>(
+    items: &[T],
+    width: usize,
+    map: impl Fn(&T) -> R + Sync + Send,
+) -> Vec<R>
+where
+    T: Sync,
+    R: Send,
+{
+    items
+        .chunks(width.max(1))
+        .flat_map(|chunk| chunk.par_iter().map(&map).collect::<Vec<R>>())
         .collect()
 }
 

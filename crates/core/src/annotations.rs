@@ -211,6 +211,19 @@ pub struct Annotation {
     pub value: Vec<u8>,
 }
 
+impl Annotation {
+    /// Returns `true` when the payload encodes an empty value.
+    ///
+    /// A typed value is one tag byte followed by the postcard payload, as
+    /// [`Annotations::set`] writes it. An empty list, an empty map, an empty
+    /// string, `false` and `0` encode as zero bytes only, so the check skips
+    /// the tag byte and looks for any other byte. A value with no payload
+    /// bytes is empty.
+    pub fn is_empty(&self) -> bool {
+        self.value.iter().skip(1).all(|byte| *byte == 0)
+    }
+}
+
 /// A typed key-value bag of opaque metadata.
 ///
 /// Used on graph nodes, edges, and file facts to carry arbitrary data from
