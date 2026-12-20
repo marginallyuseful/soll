@@ -1,8 +1,6 @@
 use crate::addopts::ImportMode;
-use crate::config::{
-    entry_point_modules, load, setup_cfg_entry_point_modules, ConfigFile, ConfigKind, Diagnostic,
-    CONFIG_NAMES,
-};
+use crate::config::{load, ConfigFile, ConfigKind, Diagnostic, CONFIG_NAMES};
+use crate::entry_points::{classify_entry_points, is_entry_point_manifest};
 use crate::fnmatch::{fnmatch, path_may_match, path_surely_matches};
 use crate::glob::{self, Case};
 use crate::paths::{
@@ -10,9 +8,10 @@ use crate::paths::{
 };
 use crate::settings::Settings;
 use soll_core::vfs::Vfs;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
-use toml::Table;
+use std::rc::Rc;
 
 const DEFAULT_DOCTEST_GLOB: &str = "test*.txt";
 
@@ -21,6 +20,14 @@ const DEFAULT_DOCTEST_GLOB: &str = "test*.txt";
 pub struct PluginModule {
     pub module: String,
     pub declared_in: String,
+}
+
+/// A manifest whose `pytest11` declarations soll flags but does not resolve to modules.
+/// `references` holds the files that the declaration names, such as the file of `entry_points = file: ep.cfg`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadEntryPoints {
+    pub declared_in: String,
+    pub references: Vec<String>,
 }
 
 struct OutsideSession {
@@ -70,6 +77,16 @@ enum Variant {
     Overridden,
 }
 
+fn doctest_globs(settings: &Settings) -> impl Iterator<Item = &str> {
+    let configured = settings.addopts.doctest_globs.iter().map(String::as_str);
+    let default = settings
+        .addopts
+        .doctest_globs
+        .is_empty()
+        .then_some(DEFAULT_DOCTEST_GLOB);
+    configured.chain(default)
+}
+
 fn variants_of(config: &ConfigFile) -> Vec<(Variant, &Settings)> {
     let mut variants = vec![(Variant::Base, &config.settings)];
     if let Some(overridden) = config.settings.override_variant.as_deref() {
@@ -105,8 +122,10 @@ impl Scope<'_> {
 /// Query it per path. Soll uses it to add the edges that no import statement names.
 pub struct PytestProjects {
     configs: BTreeMap<String, Vec<ConfigFile>>,
+    config_dirs: HashSet<String>,
     tracked: HashSet<String>,
     plugin_modules: Vec<PluginModule>,
+    unread_entry_points: Vec<UnreadEntryPoints>,
     doctest_skipped: HashSet<String>,
     defaults: Settings,
     diagnostics: Vec<Diagnostic>,
@@ -117,7 +136,7 @@ pub struct PytestProjects {
 
 struct RootResolver<'a> {
     projects: &'a PytestProjects,
-    existing: &'a BTreeSet<String>,
+    existing: &'a [&'a str],
     config: &'a ConfigFile,
     settings: &'a Settings,
     unresolved: Vec<String>,
@@ -136,7 +155,7 @@ impl RootResolver<'_> {
         self.existing
             .iter()
             .filter(|path| glob::matches(&pattern, path, case))
-            .cloned()
+            .map(|path| path.to_string())
             .collect()
     }
 
@@ -256,6 +275,7 @@ impl PytestProjects {
             .filter(|path| CONFIG_NAMES.contains(&file_name(path)))
             .map(|path| parent(path))
             .collect();
+        let config_dirs: HashSet<String> = dirs.iter().map(|dir| dir.to_string()).collect();
         let mut configs = BTreeMap::new();
         for dir in dirs {
             let found = configs_in_directory(vfs, root, dir, &tracked_set, &mut diagnostics);
@@ -279,34 +299,27 @@ impl PytestProjects {
                     })
             })
             .collect();
-        for path in tracked.iter() {
-            let outcome = match file_name(path) {
-                "pyproject.toml" => read(vfs, root, path, &mut diagnostics)
-                    .parse::<Table>()
-                    .map_err(|error| error.message().to_string())
-                    .and_then(|document| entry_point_modules(&document)),
-                "setup.cfg" => {
-                    setup_cfg_entry_point_modules(&read(vfs, root, path, &mut diagnostics))
-                }
-                _ => continue,
+        let mut unread_entry_points = Vec::new();
+        for path in tracked.iter().filter(|path| is_entry_point_manifest(path)) {
+            let declarations =
+                classify_entry_points(path, &read(vfs, root, path, &mut diagnostics));
+            plugin_modules.extend(declarations.modules.into_iter().map(|module| PluginModule {
+                module,
+                declared_in: path.clone(),
+            }));
+            let Some(reason) = declarations.unread else {
+                continue;
             };
-            match outcome {
-                Ok(modules) => {
-                    plugin_modules.extend(modules.into_iter().map(|module| PluginModule {
-                        module,
-                        declared_in: path.clone(),
-                    }))
-                }
-                Err(reason) => {
-                    let already_reported = diagnostics.iter().any(|d| d.file == *path);
-                    if !already_reported {
-                        diagnostics.push(Diagnostic {
-                            file: path.clone(),
-                            reason,
-                        });
-                    }
-                }
+            if !diagnostics.iter().any(|d| d.file == *path) {
+                diagnostics.push(Diagnostic {
+                    file: path.clone(),
+                    reason,
+                });
             }
+            unread_entry_points.push(UnreadEntryPoints {
+                declared_in: path.clone(),
+                references: declarations.references,
+            });
         }
         plugin_modules
             .sort_by(|a, b| (&a.module, &a.declared_in).cmp(&(&b.module, &b.declared_in)));
@@ -318,18 +331,14 @@ impl PytestProjects {
             if text.contains("setuptools") || text.contains("distutils") {
                 doctest_skipped.insert(path.clone());
             }
-            if text.contains("pytest11") {
-                diagnostics.push(Diagnostic {
-                    file: path.clone(),
-                    reason: "pytest11 entry points in setup.py are not read".to_string(),
-                });
-            }
         }
 
         let mut projects = PytestProjects {
             configs,
+            config_dirs,
             tracked: tracked_set,
             plugin_modules,
+            unread_entry_points,
             doctest_skipped,
             defaults: Settings::default(),
             diagnostics,
@@ -404,9 +413,7 @@ impl PytestProjects {
     }
 
     fn has_config_file(&self, dir: &str) -> bool {
-        CONFIG_NAMES
-            .iter()
-            .any(|name| self.tracked.contains(&join(dir, name)))
+        self.config_dirs.contains(dir)
     }
 
     fn scopes_of(&self, path: &str) -> Vec<Scope<'_>> {
@@ -450,12 +457,22 @@ impl PytestProjects {
         scopes
     }
 
-    fn existing_paths(&self) -> BTreeSet<String> {
-        let mut existing = BTreeSet::from([String::new()]);
+    fn existing_paths(&self) -> Vec<&str> {
+        let mut directories: HashSet<&str> = HashSet::from([""]);
         for path in &self.tracked {
-            existing.extend(directories_of(path));
-            existing.insert(path.clone());
+            let mut dir = parent(path);
+            while directories.insert(dir) {
+                dir = parent(dir);
+            }
         }
+        let mut existing: Vec<&str> = self
+            .tracked
+            .iter()
+            .map(String::as_str)
+            .chain(directories)
+            .collect();
+        existing.sort_unstable();
+        existing.dedup();
         existing
     }
 
@@ -576,9 +593,30 @@ impl PytestProjects {
     /// Tells whether some full pytest run collects `path` as a test item file.
     /// A run from any ancestor directory uses one config for the whole session, and soll takes the union.
     pub fn is_test_file(&self, path: &str) -> bool {
-        self.scopes_of(path)
-            .iter()
-            .any(|scope| self.collects(scope, path))
+        self.may_be_item_file(path) && self.collects_in(&self.scopes_of(path), path)
+    }
+
+    fn collects_in(&self, scopes: &[Scope], path: &str) -> bool {
+        scopes.iter().any(|scope| self.collects(scope, path))
+    }
+
+    /// Returns a view that computes the scopes of each `sys_path_key` once.
+    /// Use it to query many paths of one directory.
+    pub fn with_scope_cache(&self) -> ScopeCache<'_> {
+        ScopeCache {
+            projects: self,
+            scopes: RefCell::default(),
+        }
+    }
+
+    fn may_be_item_file(&self, path: &str) -> bool {
+        let mut configs = self.configs();
+        configs.any(|config| {
+            !config.parsed
+                || variants_of(config)
+                    .iter()
+                    .any(|(_, settings)| self.is_item_file(path, settings, true))
+        }) || self.is_item_file(path, &self.defaults, true)
     }
 
     fn is_item_file(&self, path: &str, settings: &Settings, initial: bool) -> bool {
@@ -599,25 +637,14 @@ impl PytestProjects {
             && is_python
             && file_name(path) != "__main__.py"
             && !self.doctest_skipped.contains(path);
-        let default_globs = [DEFAULT_DOCTEST_GLOB.to_string()];
-        let globs = if settings.addopts.doctest_globs.is_empty() {
-            &default_globs[..]
-        } else {
-            &settings.addopts.doctest_globs[..]
-        };
         let doctest_file = (initial && (path.ends_with(".txt") || path.ends_with(".rst")))
-            || globs.iter().any(|glob| path_may_match(glob, path));
+            || doctest_globs(settings).any(|glob| path_may_match(glob, path));
         python_file || checked || flake8_item || doctest_source || doctest_file
     }
 
     fn index_session_files(&self) -> HashMap<String, SessionFiles> {
         let scope_dirs: HashSet<&str> = std::iter::once("")
-            .chain(
-                self.tracked
-                    .iter()
-                    .filter(|path| CONFIG_NAMES.contains(&file_name(path)))
-                    .map(|path| parent(path)),
-            )
+            .chain(self.config_dirs.iter().map(String::as_str))
             .collect();
         let mut index: HashMap<String, SessionFiles> = HashMap::new();
         for path in &self.tracked {
@@ -667,8 +694,12 @@ impl PytestProjects {
     /// Its session hooks can act on `path` from another directory. It includes the `conftest_chain`
     /// and the conftest.py of each `test*` directory below an initial path, even when norecursedirs skips it.
     pub fn session_conftests(&self, path: &str) -> Vec<String> {
+        self.session_conftests_in(&self.scopes_of(path), path)
+    }
+
+    fn session_conftests_in(&self, scopes: &[Scope], path: &str) -> Vec<String> {
         let mut found: BTreeSet<String> = self.conftest_chain(path).into_iter().collect();
-        for scope in self.scopes_of(path) {
+        for scope in scopes {
             if let Some(files) = self.session_files.get(&scope.dir) {
                 found.extend(files.conftests.iter().cloned());
             }
@@ -676,10 +707,26 @@ impl PytestProjects {
         found.into_iter().collect()
     }
 
+    /// Returns the initial paths outside `dir` of each full run with a config file in `dir`.
+    /// pytest gives a test file outside the rootdir a node id relative to the nearest initial path above it.
+    pub fn initial_paths_outside(&self, dir: &str) -> BTreeSet<String> {
+        self.outside_sessions
+            .iter()
+            .filter(|session| session.dir == dir)
+            .flat_map(|session| session.roots.iter().cloned())
+            .collect()
+    }
+
     /// Returns the plugin modules named by `-p` in addopts and by pytest11 entry points.
     /// Pytest loads them for the whole session, so every test of the project depends on them.
     pub fn plugin_modules(&self) -> &[PluginModule] {
         &self.plugin_modules
+    }
+
+    /// Returns each manifest with `pytest11` declarations that soll does not resolve to modules.
+    /// pytest loads such a plugin in every run of the environment, so each entry runs all its tests.
+    pub fn unread_entry_points(&self) -> &[UnreadEntryPoints] {
+        &self.unread_entry_points
     }
 
     /// Returns the directories pytest can put on `sys.path` for a test at `path`.
@@ -713,6 +760,19 @@ impl PytestProjects {
         roots.iter().map(|root| display_dir(root)).collect()
     }
 
+    /// Returns the inputs of `sys_path_roots`: the directory of `path` and the outside sessions that reach it.
+    /// Two paths with the same key get the same roots, so a caller can share one result between them.
+    pub fn sys_path_key<'p>(&self, path: &'p str) -> (&'p str, Vec<usize>) {
+        let reaching = self
+            .outside_sessions
+            .iter()
+            .enumerate()
+            .filter(|(_, session)| session.reaches(path))
+            .map(|(index, _)| index)
+            .collect();
+        (parent(path), reaching)
+    }
+
     fn basedir(&self, path: &str) -> String {
         let mut dir = parent(path);
         while !dir.is_empty() && self.tracked.contains(&join(dir, "__init__.py")) {
@@ -726,10 +786,14 @@ impl PytestProjects {
     /// It includes files that do not govern now, the option files that addopts names with `@`,
     /// and the config files of the checkers that addopts enables, such as `.flake8`.
     pub fn config_files(&self, path: &str) -> Vec<String> {
+        self.config_files_in(&self.scopes_of(path), path)
+    }
+
+    fn config_files_in(&self, scopes: &[Scope], path: &str) -> Vec<String> {
         let mut dirs = directories_of(path);
-        for scope in self.scopes_of(path) {
+        for scope in scopes {
             if !dirs.contains(&scope.dir) {
-                dirs.push(scope.dir);
+                dirs.push(scope.dir.clone());
             }
         }
         let checker_names: BTreeSet<&str> = dirs
@@ -762,5 +826,44 @@ impl PytestProjects {
             .collect();
         files.extend(option_files);
         files
+    }
+}
+
+type ScopeKey = (String, Vec<usize>);
+
+/// Answers the per-path queries of [`PytestProjects`] with the scopes of each `sys_path_key` computed once.
+/// The scopes of a path depend only on its directory and on the outside sessions that reach it.
+pub struct ScopeCache<'p> {
+    projects: &'p PytestProjects,
+    scopes: RefCell<HashMap<ScopeKey, Rc<[Scope<'p>]>>>,
+}
+
+impl<'p> ScopeCache<'p> {
+    fn scopes_of(&self, path: &str) -> Rc<[Scope<'p>]> {
+        let (directory, reaching) = self.projects.sys_path_key(path);
+        let key = (directory.to_string(), reaching);
+        if let Some(found) = self.scopes.borrow().get(&key) {
+            return Rc::clone(found);
+        }
+        let found: Rc<[Scope<'p>]> = self.projects.scopes_of(path).into();
+        self.scopes.borrow_mut().insert(key, Rc::clone(&found));
+        found
+    }
+
+    /// Gives the same answer as [`PytestProjects::is_test_file`].
+    pub fn is_test_file(&self, path: &str) -> bool {
+        self.projects.may_be_item_file(path)
+            && self.projects.collects_in(&self.scopes_of(path), path)
+    }
+
+    /// Gives the same answer as [`PytestProjects::session_conftests`].
+    pub fn session_conftests(&self, path: &str) -> Vec<String> {
+        self.projects
+            .session_conftests_in(&self.scopes_of(path), path)
+    }
+
+    /// Gives the same answer as [`PytestProjects::config_files`].
+    pub fn config_files(&self, path: &str) -> Vec<String> {
+        self.projects.config_files_in(&self.scopes_of(path), path)
     }
 }

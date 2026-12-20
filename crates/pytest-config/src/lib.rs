@@ -5,6 +5,7 @@
 
 mod addopts;
 mod config;
+mod entry_points;
 mod fnmatch;
 mod glob;
 mod ini;
@@ -16,5 +17,6 @@ mod words;
 
 pub use addopts::{AddOpts, ImportMode};
 pub use config::{ConfigFile, ConfigKind, Diagnostic};
-pub use projects::{PluginModule, PytestProjects};
+pub use entry_points::{classify_entry_points, is_entry_point_manifest, EntryPointDeclarations};
+pub use projects::{PluginModule, PytestProjects, ScopeCache, UnreadEntryPoints};
 pub use settings::Settings;
