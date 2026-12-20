@@ -7,7 +7,6 @@ mod config_struct {
     fn default_config_has_expected_values() {
         let cfg = SollConfig::default();
         assert!(cfg.resolve.file_relative);
-        assert!(!cfg.resolve.tsconfig_paths);
         assert!(cfg.resolve.workspaces);
         assert!(cfg.analysis.barrels);
     }
@@ -16,7 +15,6 @@ mod config_struct {
     fn default_resolve_config() {
         let r = ResolveConfig::default();
         assert!(r.file_relative);
-        assert!(!r.tsconfig_paths);
         assert!(r.workspaces);
         assert!(!r.package_manager);
     }
@@ -78,7 +76,7 @@ mod config_struct {
         let toml_str = toml::to_string(&cfg).expect("serialize");
         // TOML keys should use kebab-case, not snake_case
         assert!(toml_str.contains("file-relative"));
-        assert!(toml_str.contains("tsconfig-paths"));
+        assert!(!toml_str.contains("tsconfig-paths"));
         assert!(!toml_str.contains("file_relative"));
         assert!(!toml_str.contains("tsconfig_paths"));
     }
@@ -96,7 +94,6 @@ mod config_struct {
         assert!(!parsed.resolve.workspaces);
         // Other fields should still have defaults
         assert!(parsed.resolve.file_relative);
-        assert!(!parsed.resolve.tsconfig_paths);
         assert!(parsed.analysis.barrels);
     }
 
@@ -148,7 +145,6 @@ barrels = false
 "#;
         let cfg = SollConfig::from_toml(toml_str).expect("valid TOML should parse");
         assert!(!cfg.resolve.file_relative);
-        assert!(cfg.resolve.tsconfig_paths);
         assert!(!cfg.resolve.workspaces);
         assert!(!cfg.analysis.barrels);
     }
@@ -194,6 +190,60 @@ barrels = false
             err.contains("unknown"),
             "error should mention unknown key: {err}"
         );
+    }
+
+    const DEPRECATED_KEY_VALUES: [&str; 6] =
+        ["true", "false", "\"yes\"", "3", "[1, 2]", "{ a = 1 }"];
+
+    #[test]
+    fn from_toml_accepts_any_value_of_the_deprecated_tsconfig_paths_key() {
+        for value in DEPRECATED_KEY_VALUES {
+            let toml_text = format!("[resolve]\ntsconfig-paths = {value}\n");
+
+            let cfg = SollConfig::from_toml(&toml_text)
+                .unwrap_or_else(|e| panic!("tsconfig-paths = {value}: {e}"));
+
+            assert_eq!(cfg, SollConfig::default(), "{value}");
+        }
+    }
+
+    #[test]
+    fn from_toml_keeps_the_other_resolve_values_next_to_the_deprecated_key() {
+        let cfg = SollConfig::from_toml("[resolve]\ntsconfig-paths = true\nworkspaces = false\n")
+            .expect("the key must load");
+
+        assert_eq!(
+            cfg,
+            SollConfig::from_toml("[resolve]\nworkspaces = false\n").unwrap()
+        );
+    }
+
+    #[test]
+    fn content_hash_is_the_same_with_and_without_the_deprecated_key() {
+        let hash = |toml_text: &str| SollConfig::from_toml(toml_text).unwrap().content_hash();
+        let without_key = hash("");
+
+        for value in DEPRECATED_KEY_VALUES {
+            let toml_text = format!("[resolve]\ntsconfig-paths = {value}\n");
+
+            assert_eq!(hash(&toml_text), without_key, "{value}");
+        }
+    }
+
+    #[test]
+    fn from_toml_still_rejects_an_unknown_resolve_key_next_to_the_deprecated_key() {
+        let result = SollConfig::from_toml("[resolve]\ntsconfig-paths = true\nbogus = true\n");
+
+        let err = result.expect_err("an unknown resolve key must stay an error");
+        assert!(err.contains("bogus"), "{err}");
+    }
+
+    #[test]
+    fn from_toml_names_the_line_of_an_unknown_resolve_key() {
+        let result = SollConfig::from_toml("[resolve]\nbogus = true\n");
+
+        let err = result.expect_err("an unknown resolve key must stay an error");
+        assert!(err.contains("line 2"), "{err}");
     }
 
     #[test]
@@ -394,6 +444,19 @@ mod config_warnings {
         assert_eq!(load(Some("[resolve]\nworkspaces = true\n")), vec![]);
         assert_eq!(load(Some("")), vec![]);
         assert_eq!(load(None), vec![]);
+    }
+
+    #[test]
+    fn load_returns_one_warning_for_any_value_of_the_key() {
+        for value in ["true", "false", "\"yes\"", "3", "[1, 2]", "{ a = 1 }"] {
+            let warnings = load(Some(&format!("[resolve]\ntsconfig-paths = {value}\n")));
+
+            assert_eq!(
+                warnings,
+                vec![ConfigWarning::TsconfigPathsHasNoEffect],
+                "{value}"
+            );
+        }
     }
 
     #[test]

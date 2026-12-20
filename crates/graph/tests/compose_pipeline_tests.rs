@@ -125,7 +125,6 @@ mod compose_pipeline {
         cfg.resolve.workspaces = false;
         cfg.resolve.package_manager = false;
         cfg.resolve.package_imports = false;
-        cfg.resolve.tsconfig_paths = false;
         cfg
     }
 
@@ -329,7 +328,7 @@ mod compose_pipeline {
     }
 
     /// End-to-end repro of the bug fixed by the ExternalFallbackReducer split:
-    /// with `workspaces=true` and `tsconfig_paths=true`, a bare specifier that
+    /// with `workspaces=true`, a bare specifier that
     /// matches a tsconfig `paths` alias must resolve to the aliased source file
     /// instead of being shadowed as External by WorkspaceReducer.
     ///
@@ -347,10 +346,7 @@ mod compose_pipeline {
         fs.add_file("/p/src/entry.ts", r#"import { a } from "@/utils";"#);
         fs.add_file("/p/src/utils/index.ts", "export const a = 1;");
 
-        let mut cfg = SollConfig::default();
-        // Defaults: workspaces=true, file_relative=true, package_imports=true,
-        // barrels=true. tsconfig_paths defaults to false — enable it for the repro.
-        cfg.resolve.tsconfig_paths = true;
+        let cfg = SollConfig::default();
 
         let topology = WorkspaceTopology::empty();
         let files = vec!["/p/src/entry.ts".into(), "/p/src/utils/index.ts".into()];

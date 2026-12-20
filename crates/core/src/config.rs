@@ -43,12 +43,11 @@ impl fmt::Display for ConfigWarning {
     }
 }
 
-/// Returns `true` when the TOML text sets `resolve.tsconfig-paths`, to any value.
-fn sets_tsconfig_paths(toml_text: &str) -> bool {
-    toml_text
-        .parse::<toml::Table>()
-        .ok()
-        .and_then(|table| table.get("resolve")?.get("tsconfig-paths").map(|_| ()))
+fn strip_tsconfig_paths(table: &mut toml::Table) -> bool {
+    table
+        .get_mut("resolve")
+        .and_then(toml::Value::as_table_mut)
+        .and_then(|resolve| resolve.remove("tsconfig-paths"))
         .is_some()
 }
 
@@ -115,7 +114,6 @@ impl SollConfig {
         Self {
             resolve: ResolveConfig {
                 file_relative: false,
-                tsconfig_paths: false,
                 workspaces: false,
                 package_manager: false,
                 package_imports: false,
@@ -140,7 +138,6 @@ impl SollConfig {
         Self {
             resolve: ResolveConfig {
                 file_relative: true,
-                tsconfig_paths: true,
                 workspaces: true,
                 package_manager: true,
                 package_imports: true,
@@ -166,10 +163,7 @@ impl SollConfig {
         let mut warnings = Vec::new();
         match name {
             "file-relative" => self.resolve.file_relative = true,
-            "tsconfig-paths" => {
-                warnings.push(ConfigWarning::TsconfigPathsHasNoEffect);
-                self.resolve.tsconfig_paths = true;
-            }
+            "tsconfig-paths" => warnings.push(ConfigWarning::TsconfigPathsHasNoEffect),
             "workspaces" => self.resolve.workspaces = true,
             "package-manager" => self.resolve.package_manager = true,
             "package-imports" => self.resolve.package_imports = true,
@@ -206,8 +200,21 @@ impl SollConfig {
     /// Returns `Err(String)` when the TOML is syntactically invalid or contains
     /// unknown keys in sub-sections (enforced by `deny_unknown_fields` on
     /// `ResolveConfig`, `AnalysisConfig`, and `CacheConfig`).
+    ///
+    /// The deprecated key `resolve.tsconfig-paths` is accepted with any value
+    /// and dropped before the deserialization.
     pub fn from_toml(s: &str) -> Result<Self, String> {
-        toml::from_str(s).map_err(|e| e.to_string())
+        Self::parse_toml(s).map(|(config, _)| config)
+    }
+
+    fn parse_toml(s: &str) -> Result<(Self, bool), String> {
+        let mut table: toml::Table = s.parse().map_err(|e: toml::de::Error| e.to_string())?;
+        if !strip_tsconfig_paths(&mut table) {
+            let config = toml::from_str(s).map_err(|e: toml::de::Error| e.to_string())?;
+            return Ok((config, false));
+        }
+        let config = table.try_into().map_err(|e| e.to_string())?;
+        Ok((config, true))
     }
 
     /// Loads config from `soll.toml` in `root`, or returns [`Default`] if missing.
@@ -223,13 +230,14 @@ impl SollConfig {
         let config_path = root.join("soll.toml");
         match vfs.read_to_string(&config_path) {
             Ok(contents) => {
-                let config = Self::from_toml(&contents).unwrap_or_else(|e| {
-                    panic!(
-                        "failed to parse soll.toml at {}: {e}",
-                        config_path.display()
-                    )
-                });
-                let warnings = if sets_tsconfig_paths(&contents) {
+                let (config, had_deprecated_key) =
+                    Self::parse_toml(&contents).unwrap_or_else(|e| {
+                        panic!(
+                            "failed to parse soll.toml at {}: {e}",
+                            config_path.display()
+                        )
+                    });
+                let warnings = if had_deprecated_key {
                     vec![ConfigWarning::TsconfigPathsHasNoEffect]
                 } else {
                     Vec::new()
@@ -254,15 +262,6 @@ pub struct ResolveConfig {
     /// Default: `true`.
     #[serde(default = "default_true")]
     pub file_relative: bool,
-
-    /// Deprecated and without effect.
-    ///
-    /// The TypeScript replay resolves the imports of script files in every
-    /// configuration. A `soll.toml` or a `--provision` flag that sets this
-    /// field gives a warning on stderr.
-    /// Default: `false`.
-    #[serde(default)]
-    pub tsconfig_paths: bool,
 
     /// When `true`, enables workspace package specifier resolution.
     ///
@@ -293,7 +292,6 @@ impl Default for ResolveConfig {
     fn default() -> Self {
         Self {
             file_relative: true,
-            tsconfig_paths: false,
             workspaces: true,
             package_manager: false,
             package_imports: true,
@@ -420,18 +418,33 @@ impl Default for CacheConfig {
 mod tests {
     use super::*;
 
-    #[test]
-    fn sets_tsconfig_paths_detects_the_key_with_either_value() {
-        assert!(sets_tsconfig_paths("[resolve]\ntsconfig-paths = true\n"));
-        assert!(sets_tsconfig_paths("[resolve]\ntsconfig-paths = false\n"));
+    fn sets_tsconfig_paths(toml_text: &str) -> Option<bool> {
+        SollConfig::parse_toml(toml_text)
+            .ok()
+            .map(|(_, had_deprecated_key)| had_deprecated_key)
     }
 
     #[test]
-    fn sets_tsconfig_paths_ignores_other_keys_and_invalid_text() {
-        assert!(!sets_tsconfig_paths("[resolve]\nworkspaces = true\n"));
-        assert!(!sets_tsconfig_paths("[analysis]\ntsconfig-paths = true\n"));
-        assert!(!sets_tsconfig_paths("not toml ["));
-        assert!(!sets_tsconfig_paths(""));
+    fn parse_toml_detects_the_key_with_any_value() {
+        for value in ["true", "false", "\"yes\"", "{ a = 1 }"] {
+            let toml_text = format!("[resolve]\ntsconfig-paths = {value}\n");
+
+            assert_eq!(sets_tsconfig_paths(&toml_text), Some(true), "{value}");
+        }
+    }
+
+    #[test]
+    fn parse_toml_ignores_other_keys_and_rejects_invalid_text() {
+        assert_eq!(
+            sets_tsconfig_paths("[resolve]\nworkspaces = true\n"),
+            Some(false)
+        );
+        assert_eq!(sets_tsconfig_paths(""), Some(false));
+        assert_eq!(
+            sets_tsconfig_paths("[analysis]\ntsconfig-paths = true\n"),
+            None
+        );
+        assert_eq!(sets_tsconfig_paths("not toml ["), None);
     }
 
     #[test]

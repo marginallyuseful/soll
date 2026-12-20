@@ -2,13 +2,12 @@
 
 #[cfg(test)]
 mod cli_config {
-    use soll_core::config::{SollConfig, KNOWN_COLLECTORS, KNOWN_PROVISIONS};
+    use soll_core::config::{ConfigWarning, SollConfig, KNOWN_COLLECTORS, KNOWN_PROVISIONS};
 
     #[test]
     fn core_only_disables_all_provisions() {
         let config = SollConfig::core_only();
         assert!(!config.resolve.file_relative);
-        assert!(!config.resolve.tsconfig_paths);
         assert!(!config.resolve.workspaces);
         assert!(!config.resolve.package_manager);
         assert!(!config.analysis.barrels);
@@ -20,7 +19,6 @@ mod cli_config {
     fn all_provisions_enables_everything() {
         let config = SollConfig::all_provisions();
         assert!(config.resolve.file_relative);
-        assert!(config.resolve.tsconfig_paths);
         assert!(config.resolve.workspaces);
         assert!(config.resolve.package_manager);
         assert!(config.analysis.barrels);
@@ -33,7 +31,6 @@ mod cli_config {
         let mut config = SollConfig::core_only();
         config.enable_provision("file-relative").unwrap();
         assert!(config.resolve.file_relative);
-        assert!(!config.resolve.tsconfig_paths);
     }
 
     #[test]
@@ -66,9 +63,9 @@ mod cli_config {
     #[test]
     fn merge_provision_flags_onto_loaded_config() {
         let mut config = SollConfig::default();
-        assert!(!config.resolve.tsconfig_paths);
-        config.enable_provision("tsconfig-paths").unwrap();
-        assert!(config.resolve.tsconfig_paths);
+        let warnings = config.enable_provision("tsconfig-paths").unwrap();
+        assert_eq!(warnings, vec![ConfigWarning::TsconfigPathsHasNoEffect]);
+        assert_eq!(config, SollConfig::default());
         assert!(config.resolve.file_relative);
     }
 
@@ -86,7 +83,6 @@ mod cli_config {
             config.enable_provision(name).unwrap();
         }
         assert!(config.resolve.file_relative);
-        assert!(config.resolve.tsconfig_paths);
         assert!(config.resolve.workspaces);
         assert!(config.resolve.package_manager);
         assert!(config.analysis.barrels);
@@ -109,7 +105,6 @@ mod cli_config_command {
             config_file: None,
             resolve: ResolveData {
                 file_relative: config.resolve.file_relative,
-                tsconfig_paths: config.resolve.tsconfig_paths,
                 workspaces: config.resolve.workspaces,
                 package_manager: config.resolve.package_manager,
                 package_imports: config.resolve.package_imports,
@@ -126,7 +121,7 @@ mod cli_config_command {
 
         assert_eq!(json["ok"], true);
         assert!(json["data"]["resolve"]["fileRelative"].is_boolean());
-        assert!(json["data"]["resolve"]["tsconfigPaths"].is_boolean());
+        assert!(json["data"]["resolve"].get("tsconfigPaths").is_none());
         assert!(json["data"]["resolve"]["workspaces"].is_boolean());
         assert!(json["data"]["resolve"]["packageManager"].is_boolean());
         assert!(json["data"]["resolve"]["packageImports"].is_boolean());
@@ -142,7 +137,6 @@ mod cli_config_command {
             config_file: Some("/project/soll.toml".to_string()),
             resolve: ResolveData {
                 file_relative: true,
-                tsconfig_paths: false,
                 workspaces: true,
                 package_manager: false,
                 package_imports: true,
@@ -168,7 +162,6 @@ mod cli_config_command {
             config_file: None,
             resolve: ResolveData {
                 file_relative: config.resolve.file_relative,
-                tsconfig_paths: config.resolve.tsconfig_paths,
                 workspaces: config.resolve.workspaces,
                 package_manager: config.resolve.package_manager,
                 package_imports: config.resolve.package_imports,
@@ -182,7 +175,7 @@ mod cli_config_command {
 
         let json = serde_json::to_value(&data).unwrap();
         assert_eq!(json["resolve"]["fileRelative"], false);
-        assert_eq!(json["resolve"]["tsconfigPaths"], false);
+        assert!(json["resolve"].get("tsconfigPaths").is_none());
         assert_eq!(json["resolve"]["workspaces"], false);
         assert_eq!(json["resolve"]["packageManager"], false);
         assert_eq!(json["resolve"]["packageImports"], false);

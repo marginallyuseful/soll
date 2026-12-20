@@ -1762,7 +1762,6 @@ fn run_config_display(cwd: &Path, args: &ConfigArgs) -> Result<(), i32> {
         config_file,
         resolve: ResolveData {
             file_relative: config.resolve.file_relative,
-            tsconfig_paths: config.resolve.tsconfig_paths,
             workspaces: config.resolve.workspaces,
             package_manager: config.resolve.package_manager,
             package_imports: config.resolve.package_imports,

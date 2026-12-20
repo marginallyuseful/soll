@@ -78,7 +78,7 @@ pub struct JsSollConfig {
 pub struct JsResolveConfig {
     /// Enable file-relative import resolution.
     pub file_relative: Option<bool>,
-    /// Enable tsconfig paths resolution.
+    /// Accepted and ignored. The TypeScript replay resolves script files in every configuration.
     pub tsconfig_paths: Option<bool>,
     /// Enable workspace package resolution.
     pub workspaces: Option<bool>,
@@ -313,7 +313,6 @@ impl From<JsSollConfig> for soll_core::config::SollConfig {
         let resolve = if let Some(r) = js.resolve {
             soll_core::config::ResolveConfig {
                 file_relative: r.file_relative.unwrap_or(defaults.resolve.file_relative),
-                tsconfig_paths: r.tsconfig_paths.unwrap_or(defaults.resolve.tsconfig_paths),
                 workspaces: r.workspaces.unwrap_or(defaults.resolve.workspaces),
                 package_manager: r
                     .package_manager

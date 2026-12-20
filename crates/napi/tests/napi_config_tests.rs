@@ -4,8 +4,24 @@
 mod napi_config {
     use soll_core::config::SollConfig;
     use soll_core::vfs::MemoryFs;
-    use soll_napi::conversions::JsGraphOptions;
+    use soll_napi::conversions::{JsGraphOptions, JsResolveConfig, JsSollConfig};
     use soll_napi::graph_api::{BuildGraphInput, SollInner};
+
+    #[test]
+    fn the_tsconfig_paths_option_is_accepted_and_has_no_effect() {
+        let js = JsSollConfig {
+            resolve: Some(JsResolveConfig {
+                file_relative: None,
+                tsconfig_paths: Some(true),
+                workspaces: None,
+                package_manager: None,
+                package_imports: None,
+            }),
+            analysis: None,
+        };
+
+        assert_eq!(SollConfig::from(js), SollConfig::default());
+    }
 
     #[test]
     fn build_graph_with_default_config() {
@@ -52,7 +68,6 @@ mod napi_config {
         let config = SollConfig {
             resolve: soll_core::config::ResolveConfig {
                 file_relative: true,
-                tsconfig_paths: false,
                 workspaces: false,
                 package_manager: false,
                 package_imports: false,

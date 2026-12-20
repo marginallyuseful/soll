@@ -369,8 +369,7 @@ fn inspect_cli_raw_specifier_synthetic_edge_absent() {
     fs.add_file("/p/src/entry.ts", r#"import { a } from "@/utils";"#);
     fs.add_file("/p/src/utils/index.ts", "export const a = 1;");
 
-    let mut cfg = SollConfig::default();
-    cfg.resolve.tsconfig_paths = true;
+    let cfg = SollConfig::default();
 
     let result = build_with_config(
         &fs,
