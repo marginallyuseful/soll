@@ -13,9 +13,12 @@ use soll_graph::types::EdgeKind;
 use soll_plugin::builtins::generated::comment_syntax::CommentSyntax;
 use soll_plugin::builtins::generated::config::GeneratedConfig;
 use soll_plugin::builtins::generated::header::parse_header;
-use soll_plugin::builtins::generated_sources::config::{parse_rules, GeneratedSourceRule};
+use soll_plugin::builtins::generated_sources::config::{
+    GeneratedSourceRule, GeneratedSourcesConfig,
+};
 use soll_plugin::builtins::generated_sources::reducer::workspace_output_bases;
 use soll_resolver::typescript::strip_vite_query;
+use toml_edit::{Array, DocumentMut, Item, Table, TableLike, Value};
 
 use crate::graph_builder::DiagnoseBuild;
 
@@ -69,60 +72,6 @@ impl GeneratedSetup {
             uncovered,
             generated_files: header_file_globs(&build.files, root),
         }
-    }
-
-    /// Merges the generated-file sections of an existing `soll.toml` into the detected values.
-    ///
-    /// Existing rules come first in their order. A detected rule with the output of an existing
-    /// rule is dropped, so the existing rule wins. The globs of both sources are sorted and
-    /// deduplicated. A group of uncovered imports is dropped when a rule has an output below its
-    /// directory. Returns an error text when a section of the file does not parse.
-    pub fn merge_existing(&mut self, existing_toml: &str) -> Result<(), String> {
-        let parsed: toml::Value =
-            toml::from_str(existing_toml).map_err(|error| format!("soll.toml: {error}"))?;
-        let generated_files = match plugin_section(&parsed, "generated") {
-            Some(section) => {
-                GeneratedConfig::from_toml(section)
-                    .map_err(|error| section_error("generated", &error))?
-                    .files
-            }
-            None => Vec::new(),
-        };
-        let existing_rules = match plugin_section(&parsed, "generated-sources") {
-            Some(section) => {
-                parse_rules(section).map_err(|error| section_error("generated-sources", &error))?
-            }
-            None => Vec::new(),
-        };
-
-        let mut rules: Vec<SourceRule> = existing_rules
-            .iter()
-            .map(|rule| SourceRule {
-                output: rule.output().to_string(),
-                sources: rule.sources().map(str::to_string).collect(),
-                imports: 0,
-            })
-            .collect();
-        for detected in std::mem::take(&mut self.rules) {
-            match rules.iter_mut().find(|rule| rule.output == detected.output) {
-                Some(existing) if existing.sources == detected.sources => {
-                    existing.imports = detected.imports;
-                }
-                Some(_) => {}
-                None => rules.push(detected),
-            }
-        }
-        self.rules = rules;
-
-        self.generated_files.extend(generated_files);
-        self.generated_files.sort_unstable();
-        self.generated_files.dedup();
-        let rules = &self.rules;
-        self.uncovered.retain(|group| {
-            let prefix = format!("{}/", group.directory);
-            !rules.iter().any(|rule| rule.output.starts_with(&prefix))
-        });
-        Ok(())
     }
 }
 
@@ -549,17 +498,7 @@ pub fn append_generated_setup(toml: &str, setup: &GeneratedSetup) -> String {
             files.join(", ")
         ));
     }
-    let uncovered_lines: Vec<String> = setup
-        .uncovered
-        .iter()
-        .map(|group| {
-            format!(
-                "# {} into the ignored directory {} have no consistent source pattern",
-                imports_text(group.imports),
-                group.directory
-            )
-        })
-        .collect();
+    let uncovered_lines: Vec<String> = setup.uncovered.iter().map(uncovered_line).collect();
     if setup.rules.is_empty() && uncovered_lines.is_empty() {
         return text;
     }
@@ -576,10 +515,7 @@ pub fn append_generated_setup(toml: &str, setup: &GeneratedSetup) -> String {
         for rule in &setup.rules {
             let sources: Vec<String> = rule.sources.iter().map(|s| quoted(s)).collect();
             if rule.imports > 0 {
-                text.push_str(&format!(
-                    "  # {} resolved by this rule\n",
-                    imports_text(rule.imports)
-                ));
+                text.push_str(&format!("  {}\n", rule_count_note(rule.imports)));
             }
             text.push_str(&format!(
                 "  {{ output = {}, sources = [{}] }},\n",
@@ -590,4 +526,402 @@ pub fn append_generated_setup(toml: &str, setup: &GeneratedSetup) -> String {
         text.push_str("]\n");
     }
     text
+}
+
+const STALE_MARKER: &str = "# no file matches this rule";
+const UNCOVERED_INFIX: &str = " unresolved import(s) into the ignored directory ";
+const UNCOVERED_SUFFIX: &str = " have no consistent source pattern";
+const RULE_COUNT_SUFFIX: &str = " unresolved import(s) resolved by this rule";
+
+fn rule_count_note(count: usize) -> String {
+    format!("# {count}{RULE_COUNT_SUFFIX}")
+}
+
+fn is_rule_count_note(line: &str) -> bool {
+    line.starts_with("# ") && line.ends_with(RULE_COUNT_SUFFIX)
+}
+
+fn is_stale_note(line: &str) -> bool {
+    line == STALE_MARKER
+}
+
+fn uncovered_directory(line: &str) -> Option<&str> {
+    let text = line
+        .trim_start()
+        .strip_prefix("# ")?
+        .strip_suffix(UNCOVERED_SUFFIX)?;
+    text.split_once(UNCOVERED_INFIX)
+        .map(|(_, directory)| directory)
+}
+
+fn uncovered_line(group: &UncoveredGroup) -> String {
+    format!(
+        "# {}{UNCOVERED_INFIX}{}{UNCOVERED_SUFFIX}",
+        imports_text(group.imports),
+        group.directory
+    )
+}
+
+fn value_prefix(value: &Value) -> &str {
+    value
+        .decor()
+        .prefix()
+        .and_then(|prefix| prefix.as_str())
+        .unwrap_or("")
+}
+
+fn rewrite_notes(value: &mut Value, notes: &[String], is_note: impl Fn(&str) -> bool) {
+    let prefix = value_prefix(value);
+    let mut parts: Vec<&str> = prefix.split('\n').collect();
+    let indent = parts.pop().unwrap_or("");
+    let kept: Vec<&str> = parts
+        .into_iter()
+        .filter(|line| !is_note(line.trim()))
+        .collect();
+    let had_notes = kept.len() != prefix.split('\n').count() - 1;
+    if notes.is_empty() && !had_notes {
+        return;
+    }
+    let note_indent = if indent.is_empty() { "  " } else { indent };
+    let mut rewritten = String::new();
+    for line in kept {
+        rewritten.push_str(line);
+        rewritten.push('\n');
+    }
+    if !notes.is_empty() && !rewritten.starts_with('\n') && !rewritten.contains('\n') {
+        rewritten.push('\n');
+    }
+    for note in notes {
+        rewritten.push_str(note_indent);
+        rewritten.push_str(note);
+        rewritten.push('\n');
+    }
+    rewritten.push_str(indent);
+    value.decor_mut().set_prefix(rewritten);
+}
+
+fn is_multiline(array: &Array) -> bool {
+    array.iter().any(|value| value_prefix(value).contains('\n'))
+        || array
+            .trailing()
+            .as_str()
+            .is_some_and(|trailing| trailing.contains('\n'))
+}
+
+fn push_entry(array: &mut Array, mut value: Value, notes: &[String], multiline: bool) {
+    if !multiline {
+        array.push(value);
+        return;
+    }
+    let mut prefix = String::from("\n");
+    for note in notes {
+        prefix.push_str(&format!("  {note}\n"));
+    }
+    prefix.push_str("  ");
+    value.decor_mut().set_prefix(prefix);
+    value.decor_mut().set_suffix("");
+    array.push_formatted(value);
+    if !array
+        .trailing()
+        .as_str()
+        .is_some_and(|trailing| trailing.contains('\n'))
+    {
+        array.set_trailing("\n");
+    }
+    array.set_trailing_comma(true);
+}
+
+fn glob_matches_any_file(glob: &str, files: &[String]) -> bool {
+    let filter = FileFilter::Glob(vec![glob.to_string()]);
+    files
+        .iter()
+        .any(|file| filter.matches(&RootRelativePath::new(file)))
+}
+
+fn clean_copy(table: &Table) -> Table {
+    let mut copy = Table::new();
+    *copy.decor_mut() = table.decor().clone();
+    for (key, item) in table.iter() {
+        match table.get_key_value(key) {
+            Some((formatted, _)) => copy.insert_formatted(formatted, item.clone()),
+            None => copy.insert(key, item.clone()),
+        };
+    }
+    copy
+}
+
+fn replace_scalars(existing: &mut Table, fresh: &Table) {
+    for (key, item) in fresh.iter() {
+        if let Some(fresh_table) = item.as_table() {
+            match existing.get_mut(key) {
+                Some(current) => {
+                    if let Some(current) = current.as_table_mut() {
+                        replace_scalars(current, fresh_table);
+                    }
+                }
+                None => {
+                    existing.insert(key, Item::Table(clean_copy(fresh_table)));
+                }
+            }
+            continue;
+        }
+        match existing.get_mut(key) {
+            Some(current) => {
+                if let (Some(current_value), Some(fresh_value)) =
+                    (current.as_value(), item.as_value())
+                {
+                    let mut value = fresh_value.clone();
+                    *value.decor_mut() = current_value.decor().clone();
+                    *current = Item::Value(value);
+                }
+            }
+            None => match fresh.get_key_value(key) {
+                Some((fresh_key, _)) => {
+                    existing.insert_formatted(fresh_key, item.clone());
+                }
+                None => {
+                    existing.insert(key, item.clone());
+                }
+            },
+        }
+    }
+}
+
+fn plugin_entry<'a>(
+    document: &'a mut DocumentMut,
+    name: &str,
+) -> Result<&'a mut dyn TableLike, String> {
+    let plugins = document.entry("plugins").or_insert_with(|| {
+        let mut table = Table::new();
+        table.set_implicit(true);
+        Item::Table(table)
+    });
+    let plugins = plugins
+        .as_table_like_mut()
+        .ok_or_else(|| "soll.toml: plugins is not a table".to_string())?;
+    let section = plugins.entry(name).or_insert_with(|| {
+        let mut table = Table::new();
+        table.decor_mut().set_prefix("\n");
+        Item::Table(table)
+    });
+    section
+        .as_table_like_mut()
+        .ok_or_else(|| format!("soll.toml: plugins.{name} is not a table"))
+}
+
+fn array_entry<'a>(section: &'a mut dyn TableLike, key: &str) -> Result<&'a mut Array, String> {
+    let item = section
+        .entry(key)
+        .or_insert_with(|| Item::Value(Value::Array(Array::new())));
+    if item.is_array_of_tables() {
+        item.make_value();
+    }
+    item.as_array_mut()
+        .ok_or_else(|| format!("soll.toml: {key} is not an array"))
+}
+
+fn merge_globs(
+    document: &mut DocumentMut,
+    setup: &GeneratedSetup,
+    files: &[String],
+    had_section: bool,
+) -> Result<(), String> {
+    if !had_section && setup.generated_files.is_empty() {
+        return Ok(());
+    }
+    let section = plugin_entry(document, "generated")?;
+    let globs = array_entry(section, "files")?;
+    let multiline = is_multiline(globs);
+    let present: Vec<String> = globs
+        .iter()
+        .filter_map(|value| value.as_str().map(str::to_string))
+        .collect();
+    for value in globs.iter_mut() {
+        let stale = value
+            .as_str()
+            .is_some_and(|glob| !glob_matches_any_file(glob, files));
+        let notes: Vec<String> = stale
+            .then(|| STALE_MARKER.to_string())
+            .into_iter()
+            .collect();
+        rewrite_notes(value, &notes, is_stale_note);
+    }
+    for glob in &setup.generated_files {
+        if !present.contains(glob) {
+            push_entry(globs, Value::from(glob.as_str()), &[], multiline);
+        }
+    }
+    Ok(())
+}
+
+fn rule_of(value: &Value) -> Option<GeneratedSourceRule> {
+    let table = value.as_inline_table()?;
+    let output = table.get("output")?.as_str()?;
+    let sources: Vec<&str> = table
+        .get("sources")?
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    GeneratedSourceRule::new(output, &sources).ok()
+}
+
+fn rule_value(rule: &SourceRule) -> Result<Value, String> {
+    let sources: Vec<String> = rule.sources.iter().map(|source| quoted(source)).collect();
+    format!(
+        "{{ output = {}, sources = [{}] }}",
+        quoted(&rule.output),
+        sources.join(", ")
+    )
+    .parse::<Value>()
+    .map_err(|error| error.to_string())
+}
+
+fn merge_rules(
+    document: &mut DocumentMut,
+    setup: &GeneratedSetup,
+    files: &[String],
+    has_rules: bool,
+) -> Result<Vec<String>, String> {
+    if !has_rules && setup.rules.is_empty() {
+        return Ok(Vec::new());
+    }
+    let section = plugin_entry(document, "generated-sources")?;
+    let rules = array_entry(section, "rules")?;
+    let existing: Vec<Option<GeneratedSourceRule>> = rules.iter().map(rule_of).collect();
+    for (value, rule) in rules.iter_mut().zip(&existing) {
+        let Some(rule) = rule else {
+            continue;
+        };
+        let imports = setup
+            .rules
+            .iter()
+            .find(|detected| {
+                detected.output == rule.output()
+                    && detected
+                        .sources
+                        .iter()
+                        .map(String::as_str)
+                        .eq(rule.sources())
+            })
+            .map_or(0, |detected| detected.imports);
+        let mut notes = Vec::new();
+        if imports > 0 {
+            notes.push(rule_count_note(imports));
+        } else if !rule.matches_any_source(files) {
+            notes.push(STALE_MARKER.to_string());
+        }
+        rewrite_notes(value, &notes, |line| {
+            is_rule_count_note(line) || is_stale_note(line)
+        });
+    }
+    let mut outputs: Vec<String> = existing
+        .iter()
+        .flatten()
+        .map(|rule| rule.output().to_string())
+        .collect();
+    let multiline = rules.is_empty() || is_multiline(rules);
+    for detected in &setup.rules {
+        if !outputs.contains(&detected.output) {
+            let notes: Vec<String> = (detected.imports > 0)
+                .then(|| rule_count_note(detected.imports))
+                .into_iter()
+                .collect();
+            push_entry(rules, rule_value(detected)?, &notes, multiline);
+            outputs.push(detected.output.clone());
+        }
+    }
+    Ok(outputs)
+}
+
+fn refresh_uncovered(text: String, groups: &[UncoveredGroup]) -> String {
+    let mut written: Vec<&str> = Vec::new();
+    let mut result = String::new();
+    for line in text.split_inclusive('\n') {
+        let Some(directory) = uncovered_directory(line.trim_end_matches('\n')) else {
+            result.push_str(line);
+            continue;
+        };
+        let group = groups
+            .iter()
+            .find(|group| group.directory == directory && !written.contains(&directory));
+        if let Some(group) = group {
+            let indent = &line[..line.len() - line.trim_start().len()];
+            result.push_str(indent);
+            result.push_str(&uncovered_line(group));
+            result.push('\n');
+            written.push(&group.directory);
+        }
+    }
+    let missing: Vec<&UncoveredGroup> = groups
+        .iter()
+        .filter(|group| !written.contains(&group.directory.as_str()))
+        .collect();
+    if missing.is_empty() {
+        return result;
+    }
+    if !result.is_empty() {
+        if !result.ends_with('\n') {
+            result.push('\n');
+        }
+        if !result.ends_with("\n\n") {
+            result.push('\n');
+        }
+    }
+    for group in missing {
+        result.push_str(&uncovered_line(group));
+        result.push('\n');
+    }
+    result
+}
+
+/// Merges the diagnose result into an existing `soll.toml` and returns the new text.
+///
+/// The function replaces the values of the keys that `recommendation` writes and adds the keys
+/// that the file lacks. It keeps every other section, key and comment of `existing`. Detected
+/// globs and rules are appended to the generated-file sections. A glob or rule of the file that
+/// no discovered file matches gets the comment line `# no file matches this rule` and stays.
+/// Returns an error text when `existing` or a generated-file section does not parse.
+pub fn merge_into_existing(
+    existing: &str,
+    recommendation: &str,
+    setup: &GeneratedSetup,
+    files: &[String],
+) -> Result<String, String> {
+    let parsed: toml::Value =
+        toml::from_str(existing).map_err(|error| format!("soll.toml: {error}"))?;
+    let generated = plugin_section(&parsed, "generated");
+    if let Some(section) = generated {
+        section
+            .clone()
+            .try_into::<GeneratedConfig>()
+            .map_err(|error| section_error("generated", &error.to_string()))?;
+    }
+    let sources = plugin_section(&parsed, "generated-sources");
+    if let Some(section) = sources {
+        GeneratedSourcesConfig::from_toml(section)
+            .map_err(|error| section_error("generated-sources", &error))?;
+    }
+    let has_files = generated.is_some_and(|section| section.get("files").is_some());
+    let has_rules = sources.is_some_and(|section| section.get("rules").is_some());
+
+    let mut document: DocumentMut = existing
+        .parse()
+        .map_err(|error| format!("soll.toml: {error}"))?;
+    let fresh: DocumentMut = recommendation
+        .parse()
+        .map_err(|error| format!("recommendation: {error}"))?;
+    replace_scalars(document.as_table_mut(), fresh.as_table());
+    merge_globs(&mut document, setup, files, has_files)?;
+    let outputs = merge_rules(&mut document, setup, files, has_rules)?;
+    let uncovered: Vec<UncoveredGroup> = setup
+        .uncovered
+        .iter()
+        .filter(|group| {
+            let prefix = format!("{}/", group.directory);
+            !outputs.iter().any(|output| output.starts_with(&prefix))
+        })
+        .cloned()
+        .collect();
+    Ok(refresh_uncovered(document.to_string(), &uncovered))
 }

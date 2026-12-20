@@ -73,6 +73,15 @@ impl GeneratedSourceRule {
         self.sources.iter().map(PathPattern::as_str)
     }
 
+    /// Returns true when a file of `files` matches the pattern of a source of the rule.
+    pub fn matches_any_source(&self, files: &[String]) -> bool {
+        files.iter().any(|file| {
+            self.sources
+                .iter()
+                .any(|source| source.captures(file).is_some())
+        })
+    }
+
     pub fn sources_for(&self, path: &str) -> Option<Vec<String>> {
         let captures = self.output.captures(path)?;
         Some(

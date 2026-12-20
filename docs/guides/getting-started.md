@@ -62,7 +62,9 @@ rules = [
 - The tracked scripts that a `generate` script of the package runs are sources without a placeholder.
 - A group without a consistent input pattern gets one comment line with its import count and no rule.
 - Diagnose ignores an import into a `node_modules` directory.
-- A second `--write` keeps the rules and globs of the existing `soll.toml`. A rule that you wrote wins over a detected rule with the same output. Diagnose stops with an error when a generated-file section does not parse.
+- A second `--write` keeps every section, key and comment of the existing `soll.toml` that diagnose does not write. Diagnose replaces the values of the `[resolve]`, `[analysis]` and `[plugins]` keys that it writes. It appends the detected globs and rules to the generated-file sections. A rule that you wrote wins over a detected rule with the same output.
+- A glob or a rule that matches no discovered file stays in the file. Diagnose adds the comment line `# no file matches this rule` above it. Diagnose never removes an entry.
+- Diagnose stops with an error when the file or a generated-file section does not parse.
 
 Tracked files with a `@soll-generated` header in a `dist`, `build`, `generated` or `out` directory give the `files` globs of `[plugins.generated]`:
 

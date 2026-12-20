@@ -41,7 +41,7 @@ use clap::{Args, Parser, Subcommand};
 use soll_cli::affected::{AffectedData, AffectedFileEntry, DeoptInfo};
 use soll_cli::diagnose::{generate_toml_recommendation, DiagnoseResult};
 use soll_cli::explain::{explain_affected, resolve_path};
-use soll_cli::generated_setup::{append_generated_setup, GeneratedSetup};
+use soll_cli::generated_setup::{append_generated_setup, merge_into_existing, GeneratedSetup};
 use soll_cli::graph_builder::{
     build_graph, build_graph_with_mode, build_graph_with_overlay, GraphBuildOptions, GraphTiming,
 };
@@ -1438,19 +1438,21 @@ fn run_diagnose(args: DiagnoseArgs) -> Result<(), i32> {
     })?;
 
     let diagnose_result = DiagnoseResult::from_attribution(&build.attribution, &build.result.graph);
-    let mut setup = GeneratedSetup::detect(&build, &cwd, &OsFs);
+    let setup = GeneratedSetup::detect(&build, &cwd, &OsFs);
     let config_path = cwd.join("soll.toml");
-    if config_path.is_file() {
+    let recommendation = generate_toml_recommendation(&diagnose_result);
+    let toml = if config_path.is_file() {
         let existing = std::fs::read_to_string(&config_path).map_err(|e| {
             eprintln!("error: failed to read {}: {e}", config_path.display());
             1i32
         })?;
-        setup.merge_existing(&existing).map_err(|e| {
+        merge_into_existing(&existing, &recommendation, &setup, &build.files).map_err(|e| {
             eprintln!("error: {e}");
             1i32
-        })?;
-    }
-    let toml = append_generated_setup(&generate_toml_recommendation(&diagnose_result), &setup);
+        })?
+    } else {
+        append_generated_setup(&recommendation, &setup)
+    };
 
     if args.write {
         std::fs::write(&config_path, &toml).map_err(|e| {
