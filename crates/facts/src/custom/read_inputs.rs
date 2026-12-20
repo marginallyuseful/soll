@@ -19,7 +19,8 @@ pub const TEST_INPUT_LITERALS: AnnotationKey<Vec<String>> =
 
 /// Path literals that are the path argument of an fs or bundler call of a test
 /// file, in the form that [`TEST_INPUT_LITERALS`] holds them. A path without a
-/// `/` has the trailing `/` of its second entry. A literal of
+/// `/` has the trailing `/` of its second entry. A test file that imports
+/// `child_process` has each of its literals in this list. Any other literal of
 /// [`TEST_INPUT_LITERALS`] that is not in this list did not come from such a
 /// call.
 pub const TEST_PATH_ARGUMENT_LITERALS: AnnotationKey<Vec<String>> =
@@ -86,6 +87,8 @@ const INPUT_MODULES: [&str; 13] = [
     "tsdown",
 ];
 
+const CHILD_PROCESS_MODULES: [&str; 2] = ["node:child_process", "child_process"];
+
 const PATH_JOINS: [&str; 2] = ["join", "resolve"];
 
 const PATH_MODULES: [&str; 2] = ["node:path", "path"];
@@ -104,6 +107,11 @@ const MODULE_TEXT_MARKERS: [&str; 3] = ["join", "resolve", "URL"];
 /// such a call that has no `/` gets a second entry with a trailing `/`, so
 /// that it still names a directory. Each literal path of such a call also gives
 /// one entry of [`TEST_PATH_ARGUMENT_LITERALS`].
+///
+/// A test file that has a value import or a `require` of `node:child_process`
+/// or `child_process` spawns a process that reads the files of the package at
+/// run time, so each of its literals also gives one entry of
+/// [`TEST_PATH_ARGUMENT_LITERALS`], without the trailing `/` entry.
 ///
 /// A source module outside the test globs gives only the path literals of
 /// `join` and `resolve` calls that are bound to `node:path` or `path`, and of
@@ -169,6 +177,7 @@ impl FactCollector for ReadInputsCollector {
         }
         let mut bindings = ImportBindings::default();
         bindings.visit_program(program);
+        let spawns_processes = bindings.spawns_processes;
         let mut visitor = InputVisitor {
             bindings,
             ..InputVisitor::default()
@@ -181,6 +190,9 @@ impl FactCollector for ReadInputsCollector {
             output.annotations.set(&TEST_INPUT_LITERALS, &literals);
         }
         let mut path_arguments = visitor.path_arguments;
+        if spawns_processes {
+            path_arguments.extend(literals.iter().cloned());
+        }
         path_arguments.sort_unstable();
         path_arguments.dedup();
         if !path_arguments.is_empty() {
@@ -229,6 +241,7 @@ enum Binding {
 #[derive(Default)]
 struct ImportBindings {
     by_local: HashMap<String, Binding>,
+    spawns_processes: bool,
 }
 
 #[derive(Default)]
@@ -252,7 +265,7 @@ impl InputVisitor {
     }
 }
 
-fn required_module(call: &CallExpression<'_>) -> Option<String> {
+fn required_source(call: &CallExpression<'_>) -> Option<String> {
     let Expression::Identifier(callee) = call.callee.get_inner_expression() else {
         return None;
     };
@@ -260,7 +273,10 @@ fn required_module(call: &CallExpression<'_>) -> Option<String> {
         return None;
     }
     string_value(call.arguments.first()?.as_expression()?)
-        .filter(|module| INPUT_MODULES.contains(&module.as_str()))
+}
+
+fn required_module(call: &CallExpression<'_>) -> Option<String> {
+    required_source(call).filter(|module| INPUT_MODULES.contains(&module.as_str()))
 }
 
 impl ImportBindings {
@@ -316,9 +332,13 @@ impl ImportBindings {
 
 impl<'a> Visit<'a> for ImportBindings {
     fn visit_import_declaration(&mut self, declaration: &ImportDeclaration<'a>) {
-        if declaration.import_kind.is_type()
-            || !INPUT_MODULES.contains(&declaration.source.value.as_str())
-        {
+        if declaration.import_kind.is_type() {
+            return;
+        }
+        if CHILD_PROCESS_MODULES.contains(&declaration.source.value.as_str()) {
+            self.spawns_processes = true;
+        }
+        if !INPUT_MODULES.contains(&declaration.source.value.as_str()) {
             return;
         }
         for specifier in declaration.specifiers.iter().flatten() {
@@ -354,6 +374,12 @@ impl<'a> Visit<'a> for ImportBindings {
             }
         }
         walk::walk_variable_declarator(self, declarator);
+    }
+
+    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        self.spawns_processes |= required_source(call)
+            .is_some_and(|module| CHILD_PROCESS_MODULES.contains(&module.as_str()));
+        walk::walk_call_expression(self, call);
     }
 }
 
@@ -693,6 +719,47 @@ mod tests {
             "import { readdirSync } from \"node:fs\";\nconst a = \"./\";\nreaddirSync(\"./fixtures\");\nreaddirSync(new URL(\"../\", import.meta.url));\nreaddirSync(\"data\");\n",
         );
         assert_eq!(arguments, vec!["../", "./fixtures", "data/"]);
+    }
+
+    #[test]
+    fn read_inputs_collector_gives_a_child_process_test_path_argument_literals() {
+        for import in [
+            "import { execFile } from \"node:child_process\";",
+            "import { spawn } from \"child_process\";",
+            "const { execFile } = require(\"node:child_process\");",
+            "const cp = require(\"child_process\");",
+            "import \"child_process\";",
+        ] {
+            let source = format!(
+                "{import}\nconst root = new URL(\"../..\", import.meta.url);\nconst a = \"docs\";\n"
+            );
+            let output = collect_output("pkg/test/a/b.test.ts", &source);
+            let arguments = output
+                .annotations
+                .get(&TEST_PATH_ARGUMENT_LITERALS)
+                .unwrap_or_default();
+            let literals = output
+                .annotations
+                .get(&TEST_INPUT_LITERALS)
+                .unwrap_or_default();
+            assert_eq!(arguments, literals, "{import}");
+            assert!(arguments.contains(&"../..".to_string()), "{import}");
+            assert!(arguments.contains(&"docs".to_string()), "{import}");
+            assert!(!arguments.contains(&"docs/".to_string()), "{import}");
+        }
+    }
+
+    #[test]
+    fn read_inputs_collector_gives_no_path_argument_to_a_test_without_a_child_process_import() {
+        for import in [
+            "import type { ExecFileOptions } from \"node:child_process\";",
+            "import { execFile } from \"./child_process\";",
+            "const cp = require(\"./child_process\");",
+        ] {
+            let source = format!("{import}\nconst root = new URL(\"../..\", import.meta.url);\n");
+            let arguments = path_arguments("pkg/test/a/b.test.ts", &source);
+            assert!(arguments.is_empty(), "{import}: {arguments:?}");
+        }
     }
 
     #[test]
