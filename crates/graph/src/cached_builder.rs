@@ -1361,3 +1361,7 @@ fn build_resolution_cache_entries(
         })
         .collect()
 }
+
+#[cfg(test)]
+#[path = "cached_builder_key_tests.rs"]
+mod key_tests;
