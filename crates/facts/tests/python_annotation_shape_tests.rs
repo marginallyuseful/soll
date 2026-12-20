@@ -1,7 +1,7 @@
 use std::fmt::Debug;
 
 use serde::{de::DeserializeOwned, Serialize};
-use soll_core::annotations::{AnnotationKey, Annotations, TypeTag};
+use soll_core::annotations::{AnnotationKey, Annotations, OrderedPayload, TypeTag};
 use soll_parser::python::{
     PythonBound, PythonModuleMark, PythonPathAnchor, PythonPathBase, PythonPathKind, PythonPathRef,
     PythonSite, PythonSiteClass, PythonSiteKind, PythonStringTarget, PythonTestLiteral,
@@ -31,13 +31,13 @@ fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn stored_hex<T: Serialize>(key: &AnnotationKey<T>, value: &T) -> String {
+fn stored_hex<T: Serialize + OrderedPayload>(key: &AnnotationKey<T>, value: &T) -> String {
     let mut annotations = Annotations::new();
     annotations.set(key, value);
     to_hex(&annotations.raw_entries()[0].value)
 }
 
-fn assert_shape<T: Serialize + DeserializeOwned + Debug + PartialEq>(
+fn assert_shape<T: Serialize + OrderedPayload + DeserializeOwned + Debug + PartialEq>(
     key: &AnnotationKey<T>,
     value: &T,
     golden_bytes: &str,

@@ -102,7 +102,7 @@ impl GraphReducer for PythonReducer {
             Some(_) => Vec::new(),
             None => ctx
                 .graph
-                .nodes()
+                .nodes_by_path()
                 .map(|node| node.path.as_str().to_owned())
                 .collect(),
         };

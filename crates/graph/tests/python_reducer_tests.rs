@@ -135,6 +135,7 @@ fn unresolved_reports(result: &GraphBuildResult) -> Vec<String> {
         .collect()
 }
 
+#[allow(clippy::disallowed_methods)]
 fn has_node(result: &GraphBuildResult, path: &str) -> bool {
     result.graph.nodes().any(|node| node.path.as_str() == path)
 }
@@ -810,6 +811,7 @@ fn literal_in_a_production_file_gives_no_edge() {
     );
 }
 
+#[allow(clippy::disallowed_methods)]
 fn directory_dependencies_of(result: &GraphBuildResult, importer: &str) -> Vec<String> {
     result
         .graph
