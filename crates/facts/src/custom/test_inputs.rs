@@ -1,10 +1,10 @@
-//! `TestInputsCollector` records the files that a test reads without an import.
+//! `TestInputsCollector` records the files that a test or a source module reads without an import.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use oxc_ast::ast::{
     Argument, BindingPattern, CallExpression, Expression, ImportDeclaration,
-    ImportDeclarationSpecifier, NewExpression, TemplateLiteral, VariableDeclarator,
+    ImportDeclarationSpecifier, NewExpression, Program, TemplateLiteral, VariableDeclarator,
 };
 use oxc_ast_visit::{walk, Visit};
 use soll_core::{category::Language, AnnotationKey, DiagnosticBag, Interner, TypeTag};
@@ -16,6 +16,16 @@ use crate::custom::traits::{
 /// Path literals of a test file, each a candidate input file or directory.
 pub const TEST_INPUT_LITERALS: AnnotationKey<Vec<String>> =
     AnnotationKey::new("test_input_literals", TypeTag::VecString);
+
+/// Path literals of a source module that start at the module itself, as in
+/// `join(import.meta.dirname, "..", "db")` or `new URL("../db", import.meta.url)`.
+pub const MODULE_ANCHORED_LITERALS: AnnotationKey<Vec<String>> =
+    AnnotationKey::new("module_anchored_literals", TypeTag::VecString);
+
+/// Path literals of a source module from a `join` or `resolve` call whose base
+/// is not the location of the module.
+pub const MODULE_UNANCHORED_LITERALS: AnnotationKey<Vec<String>> =
+    AnnotationKey::new("module_unanchored_literals", TypeTag::VecString);
 
 /// Set on a test file that scans, reads or bundles a path that is not a literal.
 pub const TEST_SCANS_PACKAGE: AnnotationKey<bool> =
@@ -70,6 +80,10 @@ const INPUT_MODULES: [&str; 13] = [
 
 const PATH_JOINS: [&str; 2] = ["join", "resolve"];
 
+const PATH_MODULES: [&str; 2] = ["node:path", "path"];
+
+const MODULE_TEXT_MARKERS: [&str; 3] = ["join", "resolve", "URL"];
+
 /// Records path literals and non-literal input calls of test files.
 ///
 /// A string literal, a `new URL(literal, import.meta.url)` and a
@@ -81,6 +95,14 @@ const PATH_JOINS: [&str; 2] = ["join", "resolve"];
 /// or bundler module, or is a member of such a binding. The literal path of
 /// such a call that has no `/` gets a second entry with a trailing `/`, so
 /// that it still names a directory.
+///
+/// A source module outside the test globs gives only the path literals of
+/// `join` and `resolve` calls that are bound to `node:path` or `path`, and of
+/// `new URL(literal, import.meta.url)`. A literal whose base is
+/// `import.meta.dirname`, `__dirname` or `import.meta.url` gives an entry of
+/// [`MODULE_ANCHORED_LITERALS`]. A literal of a `join` or `resolve` call with
+/// another base gives an entry of [`MODULE_UNANCHORED_LITERALS`]. Plain string
+/// literals of a source module give no entry.
 #[derive(Debug)]
 pub struct TestInputsCollector {
     filter: FileFilter,
@@ -122,10 +144,6 @@ impl FactCollector for TestInputsCollector {
         AstRequirement::FullAst
     }
 
-    fn file_filter(&self) -> Option<&FileFilter> {
-        Some(&self.filter)
-    }
-
     fn collect(
         &self,
         ctx: &CollectorContext<'_>,
@@ -133,12 +151,13 @@ impl FactCollector for TestInputsCollector {
         _diagnostics: &mut DiagnosticBag,
     ) -> CollectorOutput {
         let mut output = CollectorOutput::default();
-        if !self.filter.matches(ctx.path) {
-            return output;
-        }
         let AstContext::TypeScript { program, .. } = &ctx.ast else {
             return output;
         };
+        if !self.filter.matches(ctx.path) {
+            collect_module(ctx.source, program, &mut output);
+            return output;
+        }
         let mut bindings = ImportBindings::default();
         bindings.visit_program(program);
         let mut visitor = InputVisitor {
@@ -156,6 +175,32 @@ impl FactCollector for TestInputsCollector {
             output.annotations.set(&TEST_SCANS_PACKAGE, &true);
         }
         output
+    }
+}
+
+fn collect_module(source: &str, program: &Program<'_>, output: &mut CollectorOutput) {
+    if !MODULE_TEXT_MARKERS
+        .iter()
+        .any(|marker| source.contains(marker))
+    {
+        return;
+    }
+    let mut bindings = PathBindings::default();
+    bindings.visit_program(program);
+    let mut visitor = ModuleVisitor {
+        bindings,
+        ..ModuleVisitor::default()
+    };
+    visitor.visit_program(program);
+    for (key, mut literals) in [
+        (&MODULE_ANCHORED_LITERALS, visitor.anchored),
+        (&MODULE_UNANCHORED_LITERALS, visitor.unanchored),
+    ] {
+        literals.sort_unstable();
+        literals.dedup();
+        if !literals.is_empty() {
+            output.annotations.set(key, &literals);
+        }
     }
 }
 
@@ -319,7 +364,14 @@ fn url_literal(new: &NewExpression<'_>) -> Option<String> {
 }
 
 fn joined_literal(call: &CallExpression<'_>) -> Option<String> {
-    if !PATH_JOINS.contains(&callee_name(call)?) || call.arguments.len() < 2 {
+    if !PATH_JOINS.contains(&callee_name(call)?) {
+        return None;
+    }
+    joined_segments(call)
+}
+
+fn joined_segments(call: &CallExpression<'_>) -> Option<String> {
+    if call.arguments.len() < 2 {
         return None;
     }
     let segments: Option<Vec<String>> = call
@@ -343,6 +395,164 @@ fn literal_path(argument: &Argument<'_>) -> Option<String> {
         }
         Expression::CallExpression(call) => joined_literal(call),
         _ => None,
+    }
+}
+
+#[derive(Default)]
+struct PathBindings {
+    callables: HashSet<String>,
+    namespaces: HashSet<String>,
+}
+
+impl PathBindings {
+    fn bind_required(&mut self, pattern: &BindingPattern<'_>) {
+        match pattern {
+            BindingPattern::BindingIdentifier(local) => {
+                self.namespaces.insert(local.name.to_string());
+            }
+            BindingPattern::ObjectPattern(object) => {
+                for property in &object.properties {
+                    let (Some(key), BindingPattern::BindingIdentifier(local)) =
+                        (property.key.static_name(), &property.value)
+                    else {
+                        continue;
+                    };
+                    if PATH_JOINS.contains(&&*key) {
+                        self.callables.insert(local.name.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn is_path_join(&self, call: &CallExpression<'_>) -> bool {
+        match call.callee.get_inner_expression() {
+            Expression::Identifier(identifier) => self.callables.contains(identifier.name.as_str()),
+            Expression::StaticMemberExpression(member) => {
+                PATH_JOINS.contains(&member.property.name.as_str())
+                    && matches!(
+                        member.object.get_inner_expression(),
+                        Expression::Identifier(object)
+                            if self.namespaces.contains(object.name.as_str())
+                    )
+            }
+            _ => false,
+        }
+    }
+}
+
+impl<'a> Visit<'a> for PathBindings {
+    fn visit_import_declaration(&mut self, declaration: &ImportDeclaration<'a>) {
+        if declaration.import_kind.is_type()
+            || !PATH_MODULES.contains(&declaration.source.value.as_str())
+        {
+            return;
+        }
+        for specifier in declaration.specifiers.iter().flatten() {
+            match specifier {
+                ImportDeclarationSpecifier::ImportSpecifier(named)
+                    if !named.import_kind.is_type()
+                        && PATH_JOINS.contains(&named.imported.name().as_str()) =>
+                {
+                    self.callables.insert(named.local.name.to_string());
+                }
+                ImportDeclarationSpecifier::ImportDefaultSpecifier(default) => {
+                    self.namespaces.insert(default.local.name.to_string());
+                }
+                ImportDeclarationSpecifier::ImportNamespaceSpecifier(namespace) => {
+                    self.namespaces.insert(namespace.local.name.to_string());
+                }
+                ImportDeclarationSpecifier::ImportSpecifier(_) => {}
+            }
+        }
+    }
+
+    fn visit_variable_declarator(&mut self, declarator: &VariableDeclarator<'a>) {
+        if let Some(Expression::CallExpression(call)) = declarator
+            .init
+            .as_ref()
+            .map(Expression::get_inner_expression)
+        {
+            if required_path(call) {
+                self.bind_required(&declarator.id);
+            }
+        }
+        walk::walk_variable_declarator(self, declarator);
+    }
+}
+
+fn required_path(call: &CallExpression<'_>) -> bool {
+    let Expression::Identifier(callee) = call.callee.get_inner_expression() else {
+        return false;
+    };
+    callee.name.as_str() == "require"
+        && call
+            .arguments
+            .first()
+            .and_then(Argument::as_expression)
+            .and_then(string_value)
+            .is_some_and(|module| PATH_MODULES.contains(&module.as_str()))
+}
+
+fn is_import_meta(expression: &Expression<'_>) -> bool {
+    matches!(
+        expression.get_inner_expression(),
+        Expression::MetaProperty(meta)
+            if meta.meta.name.as_str() == "import" && meta.property.name.as_str() == "meta"
+    )
+}
+
+fn is_module_location(expression: &Expression<'_>) -> bool {
+    match expression.get_inner_expression() {
+        Expression::Identifier(identifier) => identifier.name.as_str() == "__dirname",
+        Expression::StaticMemberExpression(member) => {
+            is_import_meta(&member.object)
+                && matches!(member.property.name.as_str(), "dirname" | "url")
+        }
+        _ => false,
+    }
+}
+
+fn module_url_literal(new: &NewExpression<'_>) -> Option<String> {
+    let location = new.arguments.get(1)?.as_expression()?;
+    if !is_module_location(location) {
+        return None;
+    }
+    url_literal(new)
+}
+
+#[derive(Default)]
+struct ModuleVisitor {
+    bindings: PathBindings,
+    anchored: Vec<String>,
+    unanchored: Vec<String>,
+}
+
+impl<'a> Visit<'a> for ModuleVisitor {
+    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        if self.bindings.is_path_join(call) {
+            if let Some(joined) = joined_segments(call) {
+                let anchored = call
+                    .arguments
+                    .first()
+                    .and_then(Argument::as_expression)
+                    .is_some_and(is_module_location);
+                if anchored {
+                    self.anchored.push(joined);
+                } else {
+                    self.unanchored.push(joined);
+                }
+            }
+        }
+        walk::walk_call_expression(self, call);
+    }
+
+    fn visit_new_expression(&mut self, new: &NewExpression<'a>) {
+        if let Some(literal) = module_url_literal(new) {
+            self.anchored.push(literal);
+        }
+        walk::walk_new_expression(self, new);
     }
 }
 
@@ -701,5 +911,111 @@ mod tests {
             literals.contains(&"fixtures/a.txt".to_string()),
             "{literals:?}"
         );
+    }
+
+    fn collect_module_literals(path: &str, source: &str) -> (Vec<String>, Vec<String>) {
+        let allocator = Allocator::default();
+        let parsed = Parser::new(&allocator, source, SourceType::ts()).parse();
+        let path = RootRelativePath::from_forward_slash(path);
+        let ctx = CollectorContext {
+            ast: AstContext::TypeScript {
+                program: &parsed.program,
+                is_tsx: false,
+            },
+            source,
+            path: &path,
+            file_id: FileId::new(InternId(0)),
+            imports: &[],
+        };
+        let output = TestInputsCollector::new().collect(
+            &ctx,
+            &mut Interner::new(),
+            &mut DiagnosticBag::new(),
+        );
+        (
+            output
+                .annotations
+                .get(&MODULE_ANCHORED_LITERALS)
+                .unwrap_or_default(),
+            output
+                .annotations
+                .get(&MODULE_UNANCHORED_LITERALS)
+                .unwrap_or_default(),
+        )
+    }
+
+    #[test]
+    fn test_inputs_collector_anchors_a_join_on_the_module_location() {
+        let (anchored, unanchored) = collect_module_literals(
+            "pkg/src/infra/migrations.ts",
+            "import path from \"node:path\";\nconst a = path.join(import.meta.dirname, \"..\", \"..\", \"db\", \"migrations\");\nconst b = path.resolve(__dirname, \"data\", \"x.json\");\n",
+        );
+        assert_eq!(anchored, ["../../db/migrations", "data/x.json"]);
+        assert!(unanchored.is_empty(), "{unanchored:?}");
+    }
+
+    #[test]
+    fn test_inputs_collector_anchors_a_url_on_import_meta_url() {
+        let (anchored, unanchored) = collect_module_literals(
+            "pkg/src/a.ts",
+            "const a = new URL(\"../data/x.json\", import.meta.url);\nconst b = new URL(\"../other\", base);\nconst c = new URL(\"https://example.invalid/a\");\n",
+        );
+        assert_eq!(anchored, ["../data/x.json"]);
+        assert!(unanchored.is_empty(), "{unanchored:?}");
+    }
+
+    #[test]
+    fn test_inputs_collector_leaves_a_join_on_an_unknown_base_unanchored() {
+        let (anchored, unanchored) = collect_module_literals(
+            "pkg/src/service/paths.ts",
+            "import { join as joinPath } from \"path\";\nconst root = joinPath(import.meta.dirname, \"..\");\nexport const recipes = joinPath(root, \"..\", \"presets\", \"recipes\");\n",
+        );
+        assert_eq!(anchored, [".."]);
+        assert_eq!(unanchored, ["../presets/recipes"]);
+    }
+
+    #[test]
+    fn test_inputs_collector_binds_a_required_path_module() {
+        let (anchored, unanchored) = collect_module_literals(
+            "pkg/src/a.js",
+            "const { join } = require(\"node:path\");\nconst path = require(\"path\");\njoin(__dirname, \"a\");\npath.join(base, \"b\", \"c\");\n",
+        );
+        assert_eq!(anchored, ["a"]);
+        assert_eq!(unanchored, ["b/c"]);
+    }
+
+    #[test]
+    fn test_inputs_collector_skips_a_join_that_is_not_bound_to_the_path_module() {
+        let (anchored, unanchored) = collect_module_literals(
+            "pkg/src/a.ts",
+            "import { join } from \"./helpers\";\nimport url from \"node:url\";\njoin(import.meta.dirname, \"a\");\nurl.join(base, \"b\");\nlocal.join(base, \"c\");\n",
+        );
+        assert!(anchored.is_empty(), "{anchored:?}");
+        assert!(unanchored.is_empty(), "{unanchored:?}");
+    }
+
+    #[test]
+    fn test_inputs_collector_skips_the_plain_string_literals_of_a_module() {
+        let (anchored, unanchored) = collect_module_literals(
+            "pkg/src/a.ts",
+            "import { join } from \"node:path\";\nconst kind = \"presets/recipes\";\nconst tpl = `data/x.json`;\njoin(base);\njoin(base, name);\n",
+        );
+        assert!(anchored.is_empty(), "{anchored:?}");
+        assert!(unanchored.is_empty(), "{unanchored:?}");
+    }
+
+    #[test]
+    fn test_inputs_collector_keeps_the_test_rules_for_a_test_file() {
+        let (literals, _) = collect(
+            "pkg/test/a.test.ts",
+            "const kind = \"presets/recipes\";\njoin(base, \"a\", \"b\");\n",
+        );
+        assert!(literals.contains(&"presets/recipes".to_string()));
+        assert!(literals.contains(&"a/b".to_string()));
+        let (anchored, unanchored) = collect_module_literals(
+            "pkg/test/a.test.ts",
+            "import { join } from \"node:path\";\njoin(import.meta.dirname, \"a\");\n",
+        );
+        assert!(anchored.is_empty() && unanchored.is_empty());
     }
 }
