@@ -729,11 +729,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         .filter_map(|path| interner.lookup(path))
         .map(soll_core::FileId::new)
         .collect();
-    let seed_ids: Vec<soll_core::FileId> = changed_ids
-        .iter()
-        .copied()
-        .chain(soll_graph::importer_seed_files(graph, &importer_changes))
-        .collect();
+    let seed_ids = soll_graph::seed_ids_with_importers(graph, &changed_ids, &importer_changes);
     let mut affected = AffectedSet::compute_with_deps_overlaid(
         &seed_ids,
         &changed_packages,

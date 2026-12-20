@@ -262,14 +262,11 @@ impl SollJni {
             .collect();
 
         let resolution = self.resolve_manifest_changes(changed_files);
-        let seed_ids: Vec<FileId> = changed_ids
-            .iter()
-            .copied()
-            .chain(soll_graph::importer_seed_files(
-                &self.result.graph,
-                &resolution.importer_changes,
-            ))
-            .collect();
+        let seed_ids = soll_graph::seed_ids_with_importers(
+            &self.result.graph,
+            &changed_ids,
+            &resolution.importer_changes,
+        );
         let mut affected = AffectedSet::compute_with_deps(
             &seed_ids,
             &resolution.changed_packages,

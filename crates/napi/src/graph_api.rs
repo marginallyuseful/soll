@@ -233,14 +233,11 @@ impl SollInner {
         // path @soll/jest, @soll/vitest, @soll/bun, and @soll/playwright
         // actually call, so it needs the same F-1 handling as the CLI.
         let resolution = self.resolve_manifest_changes(changed_files);
-        let seed_ids: Vec<soll_core::FileId> = changed_ids
-            .iter()
-            .copied()
-            .chain(soll_graph::importer_seed_files(
-                &self.result.graph,
-                &resolution.importer_changes,
-            ))
-            .collect();
+        let seed_ids = soll_graph::seed_ids_with_importers(
+            &self.result.graph,
+            &changed_ids,
+            &resolution.importer_changes,
+        );
 
         let mut affected = soll_graph::affected::AffectedSet::compute_with_deps(
             &seed_ids,

@@ -34,3 +34,17 @@ pub fn importer_seed_files(graph: &ImportGraph, changes: &[ImporterChange]) -> V
     }
     seeds
 }
+
+/// Returns the changed files followed by the files that importer changes
+/// select, which is the seed list of an affected-set computation.
+pub fn seed_ids_with_importers(
+    graph: &ImportGraph,
+    changed_ids: &[FileId],
+    changes: &[ImporterChange],
+) -> Vec<FileId> {
+    changed_ids
+        .iter()
+        .copied()
+        .chain(importer_seed_files(graph, changes))
+        .collect()
+}
