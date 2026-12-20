@@ -27,7 +27,7 @@ pub fn tainted_python_files(graph: &ImportGraph) -> Vec<FileId> {
         .filter(|node| {
             node.annotations.has(&NON_LITERAL_IMPORTS)
                 || node.annotations.get(&PYTHON_OVERSIZED).unwrap_or_default()
-                || is_test_code_with_an_unresolved_read(node)
+                || fixtures.is_test_code_with_an_unresolved_read(node)
                 || fixtures.has_an_unresolved_parameter_site(node)
                 || fixtures.uses_a_repository_bound_temporary_name(node)
         })
@@ -147,23 +147,11 @@ fn is_test_code(node: &FileNode) -> bool {
     node.annotations.has(&PYTEST_TEST) || node.annotations.has(&PYTHON_FIXTURES)
 }
 
-fn is_test_code_with_an_unresolved_read(node: &FileNode) -> bool {
-    is_test_code(node)
-        && node
-            .annotations
-            .get(&PYTHON_SITES)
-            .unwrap_or_default()
-            .iter()
-            .any(|site| {
-                site.kind == PythonSiteKind::ReaderUnresolved
-                    && !matches!(site.class, Some(PythonSiteClass::Bounded(_)))
-            })
-}
-
 const BUILTIN_TEMPORARY_NAMES: [&str; 4] =
     ["tmp_path", "tmp_path_factory", "tmpdir", "tmpdir_factory"];
 
 /// The fixture names whose every repository definition gives a temporary path.
+/// A read through a parameter with such a name, or with a built-in temporary name, does not taint a file.
 /// A parametrize over the name or a computed fixture name anywhere in the repository disables the name.
 /// A built-in temporary name that the repository binds is no longer temporary in any file.
 struct TemporaryFixtures {
@@ -223,6 +211,33 @@ impl TemporaryFixtures {
             .unwrap_or_default()
             .iter()
             .any(|name| self.bound_builtin_names.contains(name))
+    }
+
+    fn is_temporary_name(&self, name: &str) -> bool {
+        let is_unbound_builtin =
+            BUILTIN_TEMPORARY_NAMES.contains(&name) && !self.bound_builtin_names.contains(name);
+        self.names.contains(name) || is_unbound_builtin
+    }
+
+    fn is_test_code_with_an_unresolved_read(&self, node: &FileNode) -> bool {
+        is_test_code(node)
+            && node
+                .annotations
+                .get(&PYTHON_SITES)
+                .unwrap_or_default()
+                .iter()
+                .any(|site| {
+                    site.kind == PythonSiteKind::ReaderUnresolved
+                        && !self.has_a_known_reach(site.class.as_ref())
+                })
+    }
+
+    fn has_a_known_reach(&self, class: Option<&PythonSiteClass>) -> bool {
+        match class {
+            Some(PythonSiteClass::Bounded(_)) => true,
+            Some(PythonSiteClass::Param { parameter, .. }) => self.is_temporary_name(parameter),
+            _ => false,
+        }
     }
 
     fn has_an_unresolved_parameter_site(&self, node: &FileNode) -> bool {
