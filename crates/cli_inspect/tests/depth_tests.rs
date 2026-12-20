@@ -262,3 +262,103 @@ fn paths_for_a_missing_file_return_none() {
     )
     .is_none());
 }
+
+fn cycle_fixture() -> GraphBuildResult {
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "/p/src/a.ts",
+        "import { b } from './b';\nexport const a = b;",
+    );
+    fs.add_file(
+        "/p/src/b.ts",
+        "import { c } from './c';\nexport const b = c;",
+    );
+    fs.add_file(
+        "/p/src/c.ts",
+        "import { a } from './a';\nexport const c = a;",
+    );
+    fs.add_file(
+        "/p/src/d.ts",
+        "import { c } from './c';\nexport const d = c;",
+    );
+    build(
+        &fs,
+        &["/p/src/a.ts", "/p/src/b.ts", "/p/src/c.ts", "/p/src/d.ts"],
+    )
+}
+
+#[test]
+fn paths_depth_two_expand_a_file_that_the_forward_pass_reached() {
+    let result = cycle_fixture();
+
+    let out = inspect_paths(
+        "src/a.ts",
+        Path::new("/p"),
+        &result,
+        &StructuralFilter::All,
+        Some(2),
+    )
+    .expect("file is in graph");
+
+    assert_eq!(
+        out,
+        vec![
+            "import src/b.ts",
+            "import src/c.ts",
+            "importer src/b.ts",
+            "importer src/c.ts",
+            "importer src/d.ts"
+        ]
+    );
+}
+
+#[test]
+fn closure_without_depth_contains_an_importer_of_a_file_in_the_cycle() {
+    let result = cycle_fixture();
+
+    let sub =
+        traverse("src/a.ts", Path::new("/p"), &result, &StructuralFilter::All).expect("root found");
+
+    assert_eq!(
+        sorted_node_paths(&sub.nodes),
+        vec!["src/a.ts", "src/b.ts", "src/c.ts", "src/d.ts"]
+    );
+}
+
+#[test]
+fn depth_two_collects_each_edge_of_the_cycle_once() {
+    let result = cycle_fixture();
+
+    let sub = traverse_with_depth(
+        "src/a.ts",
+        Path::new("/p"),
+        &result,
+        &StructuralFilter::All,
+        Some(2),
+    )
+    .expect("root found");
+
+    assert_eq!(sub.edges.len(), 4);
+}
+
+#[test]
+fn closure_keeps_each_graph_edge_of_two_imports_of_one_module() {
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "/p/src/a.ts",
+        "import { x } from './b';\nimport { y } from './b';\nexport const a = x + y;",
+    );
+    fs.add_file("/p/src/b.ts", "export const x = 1;\nexport const y = 2;");
+    let result = build(&fs, &["/p/src/a.ts", "/p/src/b.ts"]);
+
+    let sub =
+        traverse("src/a.ts", Path::new("/p"), &result, &StructuralFilter::All).expect("root found");
+    let a_id = sub
+        .nodes
+        .iter()
+        .find(|(path, _)| path == "src/a.ts")
+        .map(|(_, id)| *id)
+        .expect("a.ts is a node");
+
+    assert_eq!(sub.edges.len(), result.graph.imports(a_id).count());
+}

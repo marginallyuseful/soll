@@ -318,3 +318,57 @@ fn max_with_svg_format_is_an_error_with_one_stderr_line() {
     assert_eq!(stdout(&out), "");
     assert_eq!(stderr_lines(&out).len(), 1);
 }
+
+fn cycle_repo() -> TempDir {
+    let dir = TempDir::new().expect("create temp dir");
+    let root = dir.path();
+    git(root, &["init", "--initial-branch=main"]);
+    git(root, &["config", "user.email", "test@test.com"]);
+    git(root, &["config", "user.name", "Test"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    let files = [
+        (
+            "src/a.ts",
+            "import { b } from './b';\nexport const a = b;\n",
+        ),
+        (
+            "src/b.ts",
+            "import { c } from './c';\nexport const b = c;\n",
+        ),
+        (
+            "src/c.ts",
+            "import { a } from './a';\nexport const c = a;\n",
+        ),
+        (
+            "src/d.ts",
+            "import { c } from './c';\nexport const d = c;\n",
+        ),
+    ];
+    for (path, content) in files {
+        let full = root.join(path);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        std::fs::write(full, content).unwrap();
+    }
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "init"]);
+    dir
+}
+
+#[test]
+fn depth_two_paths_list_the_importers_of_a_file_in_a_cycle() {
+    let repo = cycle_repo();
+    let out = inspect(
+        repo.path(),
+        &["src/a.ts", "--depth", "2", "--format", "paths"],
+    );
+
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        stdout(&out),
+        "import src/b.ts\nimport src/c.ts\nimporter src/b.ts\nimporter src/c.ts\nimporter src/d.ts\n"
+    );
+}
