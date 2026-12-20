@@ -186,3 +186,31 @@ fn a_same_size_edit_after_the_mtime_of_the_index_gives_the_edge_of_the_working_t
     assert_eq!(import_targets(root), vec![WORKSPACE_ENTRY, "src/c.ts"]);
     assert_eq!(affected_by(root, "src/c.ts"), vec![IMPORTER, "src/c.ts"]);
 }
+
+const RACY_RECORD: &str = ".git/soll/racy-verified.bin";
+
+fn record_modified(root: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(root.join(RACY_RECORD))
+        .ok()
+        .map(|meta| meta.modified().unwrap())
+}
+
+#[test]
+fn a_racy_checkout_writes_the_verified_record_once_and_keeps_it() {
+    let repository = committed_repository_with_a_warm_cache();
+    let root = repository.path();
+    let importer_mtime = std::fs::metadata(root.join(IMPORTER))
+        .unwrap()
+        .modified()
+        .unwrap();
+    set_modified(&root.join(".git/index"), importer_mtime);
+    let _ = std::fs::remove_file(root.join(RACY_RECORD));
+    std::thread::sleep(std::time::Duration::from_millis(50));
+
+    assert_eq!(affected_by(root, "src/b.ts"), vec![IMPORTER, "src/b.ts"]);
+    let written = record_modified(root);
+    assert!(written.is_some(), "the first run must write the record");
+
+    assert_eq!(affected_by(root, "src/b.ts"), vec![IMPORTER, "src/b.ts"]);
+    assert_eq!(record_modified(root), written);
+}
