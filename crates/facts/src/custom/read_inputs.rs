@@ -803,6 +803,40 @@ mod tests {
     }
 
     #[test]
+    fn read_inputs_collector_records_no_literal_for_a_module_specifier() {
+        for specifier in [
+            "import { a } from \"./x\";",
+            "import \"./x\";",
+            "import type { A } from \"./x\";",
+            "export { a } from \"./x\";",
+            "export * from \"./x\";",
+            "export * as ns from \"./x\";",
+            "const m = import(\"./x\");",
+            "const m = import(`./x`);",
+            "const m = require(\"./x\");",
+            "import x = require(\"./x\");",
+            "type T = import(\"./x\").T;",
+        ] {
+            let source = format!("{specifier}\nconst plain = \"./plain\";\n");
+            let (literals, _) = collect("pkg/test/a.test.ts", &source);
+            assert_eq!(literals, vec!["./plain".to_string()], "{specifier}");
+        }
+    }
+
+    #[test]
+    fn read_inputs_collector_keeps_a_literal_that_is_not_a_module_specifier() {
+        let (literals, _) = collect(
+            "pkg/test/a.test.ts",
+            "import { a } from \"./x\";\nvi.mock(\"./y\");\nrequire.resolve(\"./z\");\nrequire(name, \"./w\");\nimport(\"./v\", { with: { type: \"json\" } });\n",
+        );
+        for kept in ["./y", "./z", "./w", "json"] {
+            assert!(literals.contains(&kept.to_string()), "{kept}: {literals:?}");
+        }
+        assert!(!literals.contains(&"./x".to_string()), "{literals:?}");
+        assert!(!literals.contains(&"./v".to_string()), "{literals:?}");
+    }
+
+    #[test]
     fn read_inputs_collector_marks_a_spec_file_outside_a_test_directory() {
         let (_, scans) = collect(
             "pkg/src/a.spec.ts",

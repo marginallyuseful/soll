@@ -255,8 +255,13 @@ fn repository() -> TempDir {
 }
 
 fn selected(root: &Path, changed: &str) -> BTreeSet<String> {
+    selected_with(root, changed, &[])
+}
+
+fn selected_with(root: &Path, changed: &str, extra: &[&str]) -> BTreeSet<String> {
     let output = Command::new(env!("CARGO_BIN_EXE_soll"))
         .args(["affected", "--no-cache", "--changed", changed])
+        .args(extra)
         .current_dir(root)
         .output()
         .expect("soll runs");
@@ -810,4 +815,48 @@ fn test_inputs_module_plain_string_literal_adds_no_edge() {
     let repository = module_reads_repository();
     assert_selects(repository.path(), MOD_PRESETS, MOD_SERVICE_TEST);
     assert_does_not_select(repository.path(), MOD_PRESETS, MOD_LABELS_TEST);
+}
+
+const IMPORT_TEST: &str = "packages/barrel/src/imports.test.ts";
+const IMPORT_USED: &str = "packages/barrel/src/lib/a.ts";
+const IMPORT_UNRELATED: &str = "packages/barrel/src/lib/unrelated.ts";
+
+fn module_specifier_repository() -> TempDir {
+    let repository = repository();
+    let root = repository.path();
+    for (path, content) in [
+        (
+            "packages/barrel/package.json",
+            r#"{ "name": "@acme/barrel", "version": "1.0.0" }"#,
+        ),
+        (
+            IMPORT_TEST,
+            "import { expect, it } from \"vitest\";\nimport { a } from \"./lib\";\n\nit(\"has a\", () => {\n  expect(a).toBe(1);\n});\n",
+        ),
+        (
+            "packages/barrel/src/lib/index.ts",
+            "export { a } from \"./a\";\n",
+        ),
+        (IMPORT_USED, "export const a = 1;\n"),
+        (IMPORT_UNRELATED, "export const unrelated = 1;\n"),
+    ] {
+        add_file(root, path, content);
+    }
+    repository
+}
+
+#[test]
+fn test_inputs_import_specifier_adds_no_edge_to_an_unrelated_file_of_the_directory() {
+    let repository = module_specifier_repository();
+    let task = ["--task", "test"];
+    let files = selected_with(repository.path(), IMPORT_USED, &task);
+    assert!(
+        files.contains(IMPORT_TEST),
+        "{IMPORT_USED} does not select {IMPORT_TEST}; selected: {files:?}"
+    );
+    let files = selected_with(repository.path(), IMPORT_UNRELATED, &task);
+    assert!(
+        !files.contains(IMPORT_TEST),
+        "{IMPORT_UNRELATED} selects {IMPORT_TEST}; selected: {files:?}"
+    );
 }
