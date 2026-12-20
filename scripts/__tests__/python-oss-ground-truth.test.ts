@@ -543,6 +543,42 @@ describe("install steps", () => {
   });
 });
 
+describe("pytestArguments", () => {
+  function build(): string[] {
+    return driver.pytestArguments(
+      "/work/venv",
+      "/work/runs/t.junit.xml",
+      "/work/runs/t.cases.json",
+    );
+  }
+
+  test("the marker expression skips network tests", () => {
+    const args = build();
+    const at = args.indexOf("-m", args.indexOf("pytest"));
+    expect(args[at + 1]).toBe("not network");
+  });
+
+  test("the other arguments keep their order", () => {
+    const args = build();
+    args.splice(args.indexOf("-m", args.indexOf("pytest")), 2);
+    expect(args).toEqual([
+      "/work/venv/bin/python",
+      "-m",
+      "pytest",
+      "-q",
+      "-p",
+      "no:cacheprovider",
+      "-p",
+      "soll_ground_truth",
+      "--soll-ground-truth-out=/work/runs/t.cases.json",
+      "--continue-on-collection-errors",
+      "-o",
+      "junit_family=xunit1",
+      "--junitxml=/work/runs/t.junit.xml",
+    ]);
+  });
+});
+
 describe("with pytest", () => {
   let venv: string;
 
