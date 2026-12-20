@@ -33,9 +33,10 @@ use soll_discovery::types::{DiscoveryMode, SourceSnapshot};
 use soll_discovery::{DiscoveryOptions, ExplicitSources, GitSourceDiscovery, SourceDiscovery};
 use soll_facts::collection::{effective_fingerprint, FACTS_EXTRACTION_VERSION};
 use soll_facts::custom::registry::FactCollectorRegistry;
-use soll_git_index::{scan_working_tree, CacheValidator, WorkingTreeScan};
+use soll_git_index::{scan_working_tree_recorded, CacheValidator, GitIndex, WorkingTreeScan};
 
 use crate::compose::{compose_pipeline, PluginReducers};
+use crate::dirty_paths_vfs::DirtyPathsVfs;
 use crate::facts_pipeline::{
     BuildTiming, FactsPipelineBuilder, GraphBuildResult, ParseTimingProfile, PipelineInput,
     StampedResolutions,
@@ -483,6 +484,30 @@ impl CachedGraphBuilder {
         let file_set_ms = file_set_start.elapsed().as_millis() as u64;
         phases.file_set_us = since_us(file_set_start);
 
+        let working_tree_start = Instant::now();
+        let mut working_tree_scan: Option<WorkingTreeScan> = None;
+        let mut dirty_tracked_paths: FxHashSet<String> = FxHashSet::default();
+        if let (Some(index), Some(git_cache)) =
+            (snapshot.git_index.as_ref(), self.git_cache.as_ref())
+        {
+            let scan = scan_working_tree_recorded(index, &self.root, &git_cache.racy_record_dir());
+            dirty_tracked_paths = dirty_tracked_paths_of(index, &scan, git_cache);
+            working_tree_scan = Some(scan);
+        }
+        phases.working_tree_us = since_us(working_tree_start);
+        #[cfg(test)]
+        if let Some(hook) = self.after_early_scan.take() {
+            hook();
+        }
+        let dirty_paths_vfs;
+        let vfs: &dyn Vfs = if dirty_tracked_paths.is_empty() {
+            vfs
+        } else {
+            dirty_paths_vfs =
+                DirtyPathsVfs::new(vfs, self.root.clone(), dirty_tracked_paths.clone());
+            &dirty_paths_vfs
+        };
+
         // Resolve the best available manifest from the git-aware cache.
         let manifest_start = Instant::now();
         let registry_fp = self
@@ -508,7 +533,9 @@ impl CachedGraphBuilder {
             vfs,
             &snapshot,
             &file_set,
-            resolved_manifest.as_ref(),
+            resolved_manifest
+                .as_ref()
+                .filter(|_| dirty_tracked_paths.is_empty()),
         );
         let topology_ms = topology_start.elapsed().as_millis() as u64;
         phases.topology_us = since_us(topology_start);
@@ -516,13 +543,23 @@ impl CachedGraphBuilder {
         // Phase 3.5: Build CacheValidator from the git index + stored OID snapshot.
         let cache_validator_start = Instant::now();
         let mut cache_validator = build_cache_validator(&snapshot, self.git_cache.as_ref());
+        if let (Some(index), Some(validator), Some(scan)) = (
+            snapshot.git_index.as_ref(),
+            cache_validator.as_mut(),
+            working_tree_scan.as_ref(),
+        ) {
+            validator.apply_scan(index, scan);
+        }
         let cache_validator_ms = cache_validator_start.elapsed().as_millis() as u64;
         phases.cache_validator_us = since_us(cache_validator_start);
 
         // Build the extension index for single-lookup resolution.
         let ext_index_start = Instant::now();
-        let extension_index: FxHashMap<String, String> =
-            resolve_extension_index(&file_set, resolved_manifest.as_ref());
+        let extension_index: FxHashMap<String, String> = resolve_extension_index(
+            &file_set,
+            resolved_manifest.as_ref(),
+            !dirty_tracked_paths.is_empty(),
+        );
         let extension_index_ms = ext_index_start.elapsed().as_millis() as u64;
         phases.extension_index_us = since_us(ext_index_start);
 
@@ -553,22 +590,6 @@ impl CachedGraphBuilder {
         let has_oid_changes = cache_validator.as_ref().is_none_or(|v| v.has_oid_changes());
         phases.graph_cache_us = since_us(graph_cache_start);
 
-        let mut working_tree_scan: Option<WorkingTreeScan> = None;
-        if resolved_manifest.is_some() {
-            if let (Some(index), Some(validator)) =
-                (snapshot.git_index.as_ref(), cache_validator.as_mut())
-            {
-                let working_tree_start = Instant::now();
-                let scan = scan_working_tree(index, &self.root);
-                validator.apply_scan(index, &scan);
-                working_tree_scan = Some(scan);
-                phases.working_tree_us = since_us(working_tree_start);
-            }
-        }
-        #[cfg(test)]
-        if let Some(hook) = self.after_early_scan.take() {
-            hook();
-        }
         let graph_cache_candidate = !has_oid_changes
             && resolved_manifest
                 .as_ref()
@@ -583,8 +604,7 @@ impl CachedGraphBuilder {
             .then(|| cached_graph_result(resolved_manifest.as_mut(), graph_inv_key, &mut discard))
             .flatten();
         if let Some(result) = cached_result {
-            phases.graph_cache_us =
-                since_us(graph_cache_start).saturating_sub(phases.working_tree_us);
+            phases.graph_cache_us = since_us(graph_cache_start);
             let total_ms = total_start.elapsed().as_millis() as u64;
             let total_us = since_us(total_start);
             let listing_ms = snapshot.listing_ms;
@@ -623,7 +643,7 @@ impl CachedGraphBuilder {
             });
         }
 
-        phases.graph_cache_us = since_us(graph_cache_start).saturating_sub(phases.working_tree_us);
+        phases.graph_cache_us = since_us(graph_cache_start);
 
         // Build a map of git index file sizes so the parallel extraction phase
         // can skip oversized files without a stat syscall.
@@ -643,7 +663,11 @@ impl CachedGraphBuilder {
 
         // Load and invalidate the resolution cache.
         let resolution_cache_start = Instant::now();
-        let pre_resolved = resolve_resolution_cache(resolved_manifest.as_ref(), &file_set);
+        let pre_resolved = resolve_resolution_cache(
+            resolved_manifest.as_ref(),
+            &file_set,
+            !dirty_tracked_paths.is_empty(),
+        );
         phases.resolution_cache_us = since_us(resolution_cache_start);
 
         let pipeline_input = PipelineInput {
@@ -665,8 +689,12 @@ impl CachedGraphBuilder {
 
         // Extract manifest interner strings for seeding.
         let interner_seed_start = Instant::now();
+        let tracked_path_deleted = dirty_tracked_paths
+            .iter()
+            .any(|path| !file_set.contains(path));
         let manifest_interner = resolved_manifest
             .as_ref()
+            .filter(|_| !tracked_path_deleted)
             .and_then(|m| m.interner_strings.as_ref())
             .map(|strings| {
                 let mut map = rustc_hash::FxHashMap::default();
@@ -715,7 +743,11 @@ impl CachedGraphBuilder {
                 match snapshot.git_index.as_ref() {
                     Some(index) => {
                         let working_tree_start = Instant::now();
-                        let scan = scan_working_tree(index, &self.root);
+                        let scan = scan_working_tree_recorded(
+                            index,
+                            &self.root,
+                            &gc_ref.racy_record_dir(),
+                        );
                         phases.working_tree_us += since_us(working_tree_start);
                         let tree_clean_start = Instant::now();
                         let clean = gc_ref.working_tree_matches_commit(index, &scan);
@@ -1007,10 +1039,11 @@ fn resolve_topology(
 fn resolve_extension_index(
     file_set: &FxHashSet<String>,
     manifest: Option<&ResolvedManifest>,
+    dirty_tree: bool,
 ) -> FxHashMap<String, String> {
     // Manifest exact hit: use extension index directly.
     if let Some(m) = manifest {
-        if m.changed_since.is_none() {
+        if m.changed_since.is_none() && !dirty_tree {
             if let Some(ref entries) = m.extension_index {
                 return entries.iter().cloned().collect();
             }
@@ -1037,8 +1070,9 @@ fn resolve_extension_index(
 fn resolve_resolution_cache(
     manifest: Option<&ResolvedManifest>,
     file_set: &FxHashSet<String>,
+    dirty_tree: bool,
 ) -> Option<StampedResolutions> {
-    let entries = surviving_resolution_entries(manifest, file_set)?;
+    let entries = surviving_resolution_entries(manifest, file_set, dirty_tree)?;
     Some(StampedResolutions {
         stamp: manifest.and_then(|m| m.resolution_stamp),
         entries,
@@ -1048,12 +1082,24 @@ fn resolve_resolution_cache(
 fn surviving_resolution_entries(
     manifest: Option<&ResolvedManifest>,
     file_set: &FxHashSet<String>,
+    dirty_tree: bool,
 ) -> Option<Vec<ResolutionCacheEntry>> {
     let m = manifest?;
     let entries = m.resolutions.as_ref()?;
 
     if m.changed_since.is_none() {
-        // Exact hit: all entries are valid.
+        if dirty_tree {
+            return Some(
+                entries
+                    .iter()
+                    .filter(|entry| {
+                        let target = entry.resolution.resolved_path.as_str();
+                        target.is_empty() || file_set.contains(target)
+                    })
+                    .cloned()
+                    .collect(),
+            );
+        }
         return Some(entries.clone());
     }
 
@@ -1133,6 +1179,27 @@ fn file_candidate_directory(from_dir: &str, specifier: &str) -> String {
     }
     segments.pop();
     segments.join("/")
+}
+
+fn dirty_tracked_paths_of(
+    index: &GitIndex,
+    scan: &WorkingTreeScan,
+    git_cache: &GitCache,
+) -> FxHashSet<String> {
+    let mut dirty: FxHashSet<String> = scan
+        .mismatched_paths(index)
+        .map(|path| String::from_utf8_lossy(path.as_slice()).into_owned())
+        .collect();
+    match git_cache.index_paths_differing_from_head(index) {
+        Some(staged) => dirty.extend(staged),
+        None => dirty.extend(
+            index
+                .entries()
+                .iter()
+                .map(|entry| String::from_utf8_lossy(entry.path.as_slice()).into_owned()),
+        ),
+    }
+    dirty
 }
 
 fn cached_graph_result(

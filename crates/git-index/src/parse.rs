@@ -100,6 +100,17 @@ pub struct IndexEntry {
 pub struct GitIndex {
     entries: Vec<IndexEntry>,
     cache_tree_root: Option<[u8; 20]>,
+    file_mtime: Option<(u32, u32)>,
+    file_len: u64,
+    checksum: Option<[u8; 20]>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IndexIdentity {
+    pub mtime_sec: u32,
+    pub mtime_nsec: u32,
+    pub len: u64,
+    pub checksum: [u8; 20],
 }
 
 impl GitIndex {
@@ -144,6 +155,9 @@ impl GitIndex {
         Some(GitIndex {
             entries,
             cache_tree_root,
+            file_mtime: None,
+            file_len: data.len() as u64,
+            checksum: data.last_chunk::<20>().copied(),
         })
     }
 
@@ -193,7 +207,37 @@ impl GitIndex {
         GitIndex {
             entries,
             cache_tree_root: None,
+            file_mtime: None,
+            file_len: 0,
+            checksum: None,
         }
+    }
+
+    pub fn with_file_mtime(mut self, mtime: std::time::SystemTime) -> Self {
+        self.file_mtime = mtime
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map(|duration| (duration.as_secs() as u32, duration.subsec_nanos()));
+        self
+    }
+
+    pub fn file_mtime_sec(&self) -> Option<u32> {
+        self.file_mtime.map(|(sec, _)| sec)
+    }
+
+    pub fn identity(&self) -> Option<IndexIdentity> {
+        let (mtime_sec, mtime_nsec) = self.file_mtime?;
+        Some(IndexIdentity {
+            mtime_sec,
+            mtime_nsec,
+            len: self.file_len,
+            checksum: self.checksum?,
+        })
+    }
+
+    pub fn is_racy(&self, stat: &IndexStat) -> bool {
+        self.file_mtime_sec()
+            .is_some_and(|index_mtime_sec| stat.mtime_sec == index_mtime_sec)
     }
 }
 

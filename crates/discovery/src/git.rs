@@ -118,8 +118,9 @@ impl GitSourceDiscovery {
         if needs_refresh {
             // Handle missing index (e.g. freshly initialised repo with no commits).
             let index = match std::fs::read(&index_path) {
-                Ok(data) => GitIndex::parse(&data)
-                    .ok_or_else(|| DiscoveryError::Git("failed to parse .git/index".into()))?,
+                Ok(data) => {
+                    parse_index_with_mtime(&data, current_stat.as_ref().map(|stat| stat.mtime))?
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                     GitIndex::from_entries(Vec::new())
                 }
@@ -225,9 +226,9 @@ impl GitSourceDiscovery {
         let git_dir = resolve_git_dir(root)
             .ok_or_else(|| DiscoveryError::Git("not a git repository (no .git found)".into()))?;
         let index_path = git_dir.join("index");
+        let index_mtime = index_stat_from_path(&index_path).map(|stat| stat.mtime);
         let git_index = match std::fs::read(&index_path) {
-            Ok(data) => GitIndex::parse(&data)
-                .ok_or_else(|| DiscoveryError::Git("failed to parse .git/index".into()))?,
+            Ok(data) => parse_index_with_mtime(&data, index_mtime)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 GitIndex::from_entries(Vec::new())
             }
@@ -731,6 +732,18 @@ fn resolve_git_dir(root: &Path) -> Option<PathBuf> {
     } else {
         None
     }
+}
+
+fn parse_index_with_mtime(
+    data: &[u8],
+    mtime: Option<SystemTime>,
+) -> Result<GitIndex, DiscoveryError> {
+    let index = GitIndex::parse(data)
+        .ok_or_else(|| DiscoveryError::Git("failed to parse .git/index".into()))?;
+    Ok(match mtime {
+        Some(mtime) => index.with_file_mtime(mtime),
+        None => index,
+    })
 }
 
 /// Read the stat identity (mtime + size) of an index file path.
