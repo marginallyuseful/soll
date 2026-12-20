@@ -156,6 +156,7 @@ function check(root: string, work: string, targetDir: string): number {
   build("added_non_rust_file");
   fs.rmSync(inTree(probe));
 
+  build("before_new_directory");
   const newDirectory = "crates/core/source_hash_probe_dir";
   if (fs.existsSync(inTree(newDirectory))) throw new SetupError(`${newDirectory} exists already`);
   fs.mkdirSync(inTree(newDirectory));
