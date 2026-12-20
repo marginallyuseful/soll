@@ -418,6 +418,101 @@ fn diagnose_write_prefers_a_hand_written_rule_over_a_detected_rule_with_the_same
 }
 
 #[test]
+fn diagnose_write_drops_the_count_comment_of_a_directory_that_a_hand_written_rule_covers() {
+    let repository = repository_with(&[
+        (".gitignore", "src/gen/\n"),
+        (
+            "src/app.ts",
+            "import { A } from \"./gen/a_pb\";\nimport { B } from \"./gen/b_pb\";\nexport const app = [A, B];\n",
+        ),
+        ("schemas/a.proto", "syntax = \"proto3\";\n"),
+        (
+            "soll.toml",
+            "[plugins.generated-sources]\nrules = [\n  { output = \"src/gen/{path}_pb.ts\", sources = [\"schemas/{path}.proto\"] },\n]\n",
+        ),
+    ]);
+
+    let written = diagnose_write(repository.path());
+
+    assert_eq!(
+        rules(&written),
+        [(
+            "src/gen/{path}_pb.ts".to_string(),
+            strings(&["schemas/{path}.proto"])
+        )],
+        "{written}"
+    );
+    assert!(
+        !written
+            .lines()
+            .any(|line| line.starts_with('#') && line.contains("src/gen")),
+        "{written}"
+    );
+}
+
+#[test]
+fn diagnose_write_keeps_the_count_comment_of_a_directory_that_no_rule_covers() {
+    let repository = repository_with(&[
+        (".gitignore", "src/gen/\n"),
+        (
+            "src/app.ts",
+            "import { A } from \"./gen/a_pb\";\nimport { B } from \"./gen/b_pb\";\nexport const app = [A, B];\n",
+        ),
+        ("schemas/a.proto", "syntax = \"proto3\";\n"),
+        (
+            "soll.toml",
+            "[plugins.generated-sources]\nrules = [\n  { output = \"other/gen/{path}_pb.ts\", sources = [\"schemas/{path}.proto\"] },\n]\n",
+        ),
+    ]);
+
+    let written = diagnose_write(repository.path());
+
+    assert!(
+        written
+            .lines()
+            .any(|line| line.starts_with('#') && line.contains("src/gen")),
+        "{written}"
+    );
+}
+
+#[test]
+fn diagnose_write_reads_a_section_with_every_field_that_the_plugin_accepts() {
+    let repository = proto_repository(&[(
+        "soll.toml",
+        "[plugins.generated]\nfiles = [\"tools/*/dist/*.js\"]\n\n[plugins.generated-sources]\nrules = [\n  { output = \"gen/{path}_pb.ts\", sources = [\"proto/{path}.proto\", \"scripts/generate.mjs\"] },\n]\n",
+    )]);
+
+    let written = diagnose_write(repository.path());
+
+    assert!(
+        rules(&written).contains(&(
+            "gen/{path}_pb.ts".to_string(),
+            strings(&["proto/{path}.proto", "scripts/generate.mjs"])
+        )),
+        "{written}"
+    );
+    assert_eq!(generated_files(&written), strings(&["tools/*/dist/*.js"]));
+}
+
+#[test]
+fn diagnose_write_refuses_a_hand_written_rule_that_the_plugin_rejects() {
+    let repository = proto_repository(&[(
+        "soll.toml",
+        "[plugins.generated-sources]\nrules = [\n  { output = \"gen/{path}_pb.ts\", sources = [\"proto/{name}.proto\"] },\n]\n",
+    )]);
+
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(["diagnose", "--write"])
+        .current_dir(repository.path())
+        .output()
+        .expect("soll runs");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(stderr.contains("placeholder '{name}'"), "{stderr}");
+}
+
+#[test]
 fn diagnose_write_adds_a_detected_glob_to_a_hand_added_glob_without_a_duplicate() {
     let header = "// @soll-generated\n// @soll-source src/main.ts\n// @soll-hash 0000\n// @end-soll-generated\nconsole.log(1);\n";
     let repository = repository_with(&[
