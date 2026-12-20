@@ -91,7 +91,7 @@ impl FactCollectorRegistry {
     /// 4. [`VitestMockCollector`] — detects `vi.mock()` and related Vitest calls
     /// 5. [`VitestInSourceCollector`] — detects `import.meta.vitest` and `@vitest-environment`
     /// 6. [`BunConfigCollector`] — extracts Bun configuration from `bunfig.toml` files
-    /// 7. [`BunMockCollector`] — detects `mock.module()` calls in Bun test files
+    /// 7. [`BunMockCollector`] — gives no import action for `mock.module()` calls
     /// 8. [`ViteConfigCollector`] — marks `vite.config.*` files with a `'vite_config'` annotation
     /// 9. [`CssPipelineCollector`] — marks `postcss.config.*` and `tailwind.config.*` files with a `'css_pipeline_config'` annotation
     /// 10. [`PlaywrightConfigCollector`] — marks `playwright.config.*` files with `'playwright_config'` and setup/teardown files with `'playwright_setup'`

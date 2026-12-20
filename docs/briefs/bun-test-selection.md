@@ -19,8 +19,8 @@ Bun's config file (`bunfig.toml`) is flat TOML with a small `[test]` section con
 Same pattern as Jest and Vitest — independent, parallel modules with no shared framework:
 
 - `BunConfigCollector`: fact collector for `bunfig.toml`, produces `"bun_config"` annotation
-- `BunMockCollector`: fact collector for `mock.module()` calls, produces `"import_actions"` annotation
-- `BunConfigReducer`: graph reducer that wires test→config edges, resolves preloads, applies mock actions
+- `BunMockCollector`: fact collector that gives no import action for `mock.module()` calls
+- `BunConfigReducer`: graph reducer that wires test→config edges, resolves preloads
 
 Collectors and reducers are always registered. The collector's file filter restricts to `bunfig.toml`. The reducer is a no-op when no `"bun_config"` annotations exist. Zero cost for non-bun projects.
 
@@ -80,13 +80,13 @@ This makes preload ordering irrelevant — non-test dependencies always get thei
 
 ### 7. Mock handling
 
-Bun's `mock.module(specifier, factory)` (from `bun:test`) replaces a module at runtime, severing the real dependency. The `BunMockCollector` detects these calls and produces import actions that remove the corresponding edges.
+Bun's `mock.module(specifier, factory)` (from `bun:test`) replaces a module at runtime. A static import of that module still resolves in TypeScript, so the `BunMockCollector` gives no import action and the edge stays. A collector adds edges and never removes one.
 
 `mock.restore()` is ignored for static analysis — it's a runtime cleanup call (typically in `afterEach`/`afterAll`), not a declaration of intent. The mock is in effect during test execution.
 
 | Call | Static action |
 |------|--------------|
-| `mock.module(specifier, factory)` | Remove edge to specifier |
+| `mock.module(specifier, factory)` | None; the static edge stays |
 | `mock.restore()` | Ignored |
 
 ### 8. Graceful fallback
@@ -114,11 +114,11 @@ struct BunTestConfig {
 
 ### BunMockCollector (facts crate)
 
-- **File filter:** None (runs on all TS/JS files, early exit if no `mock` identifier)
-- **Detection:** `mock.module(specifier, factory)` where `mock` is either imported from `"bun:test"` or used as an auto-imported global (bun test injects test globals automatically)
-- **Output:** `"import_actions"` map per specifier
+- **File filter:** None (runs on all TS/JS files)
+- **Detection:** none; `mock.module(specifier, factory)` changes no edge
+- **Output:** empty; no import action and no annotation
 - **Languages:** TypeScript, JavaScript, TSX, JSX
-- **AST requirement:** FullAst
+- **AST requirement:** None
 
 ### BunConfigReducer (graph crate)
 
@@ -128,7 +128,6 @@ Four-step reduction:
 2. **Resolve preload scripts** — for each preload entry, resolve to file node or external package edge
 3. **Resolve env files** — scan for `.env`, `.env.test`, `.env.test.local` in the config directory. If present, create bunfig.toml → env file edges. Bun test sets `NODE_ENV=test` and auto-loads these files; a change to any of them could affect all tests.
 4. **Assign test files** — match files against hardcoded bun patterns, scoped by root and pathIgnorePatterns, create test → bunfig.toml edges
-5. **Apply mock actions** — read `"import_actions"`, remove mocked import edges
 
 ### JS adapter (packages/bun/)
 

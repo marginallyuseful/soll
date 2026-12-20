@@ -330,14 +330,7 @@ pub fn extract_file_fact(
                 }
                 let output = collector.collect(&ctx, interner, diagnostics);
                 for (specifier, action) in output.import_actions {
-                    merged_actions
-                        .entry(specifier)
-                        .and_modify(|existing: &mut ImportAction| {
-                            if matches!(action, ImportAction::Remove) {
-                                *existing = ImportAction::Remove;
-                            }
-                        })
-                        .or_insert(action);
+                    merged_actions.entry(specifier).or_insert(action);
                 }
                 annotations.merge(output.annotations);
             }
@@ -396,14 +389,7 @@ pub fn extract_file_fact(
                 }
                 let output = collector.collect(&ctx, interner, diagnostics);
                 for (specifier, action) in output.import_actions {
-                    merged_actions
-                        .entry(specifier)
-                        .and_modify(|existing: &mut ImportAction| {
-                            if matches!(action, ImportAction::Remove) {
-                                *existing = ImportAction::Remove;
-                            }
-                        })
-                        .or_insert(action);
+                    merged_actions.entry(specifier).or_insert(action);
                 }
                 annotations.merge(output.annotations);
             }
@@ -506,20 +492,12 @@ pub fn extract_file_fact(
             imports: &parsed.imports,
         };
 
-        // Merge import_actions from all collectors. Remove wins over Add
-        // when the same specifier appears in multiple collectors.
+        // Merge import_actions from all collectors.
         let mut merged_actions = HashMap::with_capacity(registry.collectors().len() * 2);
         for collector in registry.collectors() {
             let output = collector.collect(&ctx, interner, diagnostics);
             for (specifier, action) in output.import_actions {
-                merged_actions
-                    .entry(specifier)
-                    .and_modify(|existing: &mut ImportAction| {
-                        if matches!(action, ImportAction::Remove) {
-                            *existing = ImportAction::Remove;
-                        }
-                    })
-                    .or_insert(action);
+                merged_actions.entry(specifier).or_insert(action);
             }
             annotations.merge(output.annotations);
         }
@@ -567,11 +545,8 @@ fn apply_import_actions(
     interner: &Interner,
 ) {
     let mut added: Vec<(Span, ModuleSpecifier)> = Vec::new();
-    for (specifier, action) in actions {
-        match action {
-            ImportAction::Add { span } => added.push((span, specifier)),
-            ImportAction::Remove => imports.retain(|import| import.specifier != specifier),
-        }
+    for (specifier, ImportAction::Add { span }) in actions {
+        added.push((span, specifier));
     }
     added.sort_unstable_by(|(left_span, left), (right_span, right)| {
         (left_span.start, left_span.end)
