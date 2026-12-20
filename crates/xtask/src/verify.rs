@@ -565,6 +565,23 @@ mod tests {
     }
 
     #[test]
+    fn clippy_step_lints_all_targets_of_the_workspace() {
+        let steps = build_verify_steps(None, false, false, &none()).unwrap();
+        assert_eq!(
+            steps[1].args,
+            vec![
+                "cargo",
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings"
+            ]
+        );
+    }
+
+    #[test]
     fn verify_steps_order_is_fmt_clippy_nextest() {
         let steps = build_verify_steps(None, false, false, &none()).unwrap();
         assert!(steps[0].label.contains("fmt"), "first step should be fmt");
