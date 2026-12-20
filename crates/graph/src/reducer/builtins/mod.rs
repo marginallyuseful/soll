@@ -48,6 +48,8 @@ pub mod php;
 pub mod playwright_config;
 /// Python import resolution: one edge for each file that an import runs.
 pub mod python;
+/// Read input wiring: adds edges from a test or a source module to the files that it reads.
+pub mod read_inputs;
 /// Shared file-relative resolution utilities used by multiple reducers.
 pub mod resolve_utils;
 /// Rust module-path import resolution.

@@ -16,11 +16,16 @@
  *   6. Fail when the PR median of either series exceeds main by more than
  *      10 % and 30 ms, or exceeds 500 ms times the runner factor. The
  *      uncommitted-edit series uses the runner factor of the committed series.
+ *   7. Repeat steps 2 to 4 for a generated repository of 3,000 test files with
+ *      70 string literals each, with one uncommitted edit of a source file and
+ *      one staged new source file (the dirty run, which cannot reuse the cached
+ *      graph and runs the reducers). The limits are 10 % and 60 ms
+ *      over main, and the runner factor of step 6 comes from the pinned fixture.
  *
  * Usage:
  *   bun scripts/perf-gate.ts --main-bin <soll> --pr-bin <soll> [--work <dir>]
  *     [--fixture-dir <dir>] [--changed <file>] [--runs 7] [--reference-ms <n>]
- *     [--summary <file>]
+ *     [--summary <file>] [--literals-packages <n>]
  *
  * Exit codes: 0 pass, 1 gate failed, 2 setup or measurement error.
  */
@@ -37,6 +42,13 @@ import {
   renderSummary,
   type Thresholds,
 } from "./lib/perf-gate";
+import {
+  LITERALS_CHANGED,
+  LITERALS_RELATIVE_MS,
+  LITERALS_SHAPE,
+  LITERALS_STAGED,
+  writeLiteralsFixture,
+} from "./lib/perf-gate-literals";
 
 interface Options {
   work: string;
@@ -47,6 +59,7 @@ interface Options {
   runs: number;
   referenceMs: number;
   summary: string | null;
+  literalsPackages: number;
 }
 
 class SetupError extends Error {}
@@ -61,6 +74,7 @@ function parseArgs(argv: string[]): Options {
     runs: 7,
     referenceMs: fixture.referenceMs,
     summary: process.env.GITHUB_STEP_SUMMARY ?? null,
+    literalsPackages: LITERALS_SHAPE.packages,
   };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
@@ -91,12 +105,18 @@ function parseArgs(argv: string[]): Options {
       case "--summary":
         opts.summary = path.resolve(value);
         break;
+      case "--literals-packages":
+        opts.literalsPackages = Number(value);
+        break;
       default:
         throw new SetupError(`unknown flag ${flag}`);
     }
   }
   if (!opts.mainBin || !opts.prBin) throw new SetupError("--main-bin and --pr-bin are required");
   if (!Number.isInteger(opts.runs) || opts.runs < 1) throw new SetupError("--runs must be >= 1");
+  if (!Number.isInteger(opts.literalsPackages) || opts.literalsPackages < 0) {
+    throw new SetupError("--literals-packages must be >= 0");
+  }
   return opts;
 }
 
@@ -134,6 +154,7 @@ function copyCheckout(from: string, to: string): void {
 
 interface Affected {
   data?: { files?: unknown[] };
+  timing?: { overlayFallback?: string | null };
 }
 
 /** One `soll affected --changed <file>` run; returns wall time in ms and the output when asked. */
@@ -159,6 +180,15 @@ function dependentCount(stdout: string | null): number {
   }
 }
 
+function overlayFallback(stdout: string | null): string | null {
+  try {
+    const parsed = JSON.parse(stdout ?? "") as Affected;
+    return parsed.timing?.overlayFallback ?? null;
+  } catch {
+    return null;
+  }
+}
+
 function prepare(label: string, bin: string, cwd: string, changed: string): void {
   run(bin, ["diagnose", "--write"], cwd);
   const warm = timeAffected(bin, cwd, changed, true);
@@ -175,20 +205,25 @@ function appendBlankLine(dir: string, file: string): void {
   fs.appendFileSync(path.join(dir, file), "\n");
 }
 
+function stageNewFile(dir: string, file: string): void {
+  fs.writeFileSync(path.join(dir, file), "export const staged = 1;\n");
+  run("git", ["add", file], dir);
+}
+
 function restoreFile(dir: string, file: string): void {
   run("git", ["checkout", "--", file], dir);
 }
 
-function measure(opts: Options, mainDir: string, prDir: string) {
+function measure(opts: Options, mainDir: string, prDir: string, changed: string) {
   const mainRuns: number[] = [];
   const prRuns: number[] = [];
   for (let i = 0; i < opts.runs; i++) {
     const order = i % 2 === 0 ? ["main", "pr"] : ["pr", "main"];
     for (const which of order) {
       if (which === "main") {
-        mainRuns.push(timeAffected(opts.mainBin, mainDir, opts.changed, false).ms);
+        mainRuns.push(timeAffected(opts.mainBin, mainDir, changed, false).ms);
       } else {
-        prRuns.push(timeAffected(opts.prBin, prDir, opts.changed, false).ms);
+        prRuns.push(timeAffected(opts.prBin, prDir, changed, false).ms);
       }
     }
   }
@@ -201,11 +236,53 @@ function measureUncommittedEdit(opts: Options, mainDir: string, prDir: string) {
   try {
     timeAffected(opts.mainBin, mainDir, opts.changed, false);
     timeAffected(opts.prBin, prDir, opts.changed, false);
-    return measure(opts, mainDir, prDir);
+    return measure(opts, mainDir, prDir, opts.changed);
   } finally {
     restoreFile(mainDir, opts.changed);
     restoreFile(prDir, opts.changed);
   }
+}
+
+function runLiteralsCase(opts: Options, thresholds: Thresholds, factor: number) {
+  const source = path.join(opts.work, "literals-fixture");
+  writeLiteralsFixture(source, { ...LITERALS_SHAPE, packages: opts.literalsPackages });
+  const commit = run("git", ["rev-parse", "--short", "HEAD"], source).trim();
+  const mainDir = path.join(opts.work, "literals-main");
+  const prDir = path.join(opts.work, "literals-pr");
+  copyCheckout(source, mainDir);
+  copyCheckout(source, prDir);
+
+  prepare("literals main", opts.mainBin, mainDir, LITERALS_CHANGED);
+  prepare("literals pr", opts.prBin, prDir, LITERALS_CHANGED);
+  for (const [label, bin, dir] of [
+    ["main", opts.mainBin, mainDir],
+    ["pr", opts.prBin, prDir],
+  ] as const) {
+    appendBlankLine(dir, LITERALS_CHANGED);
+    stageNewFile(dir, LITERALS_STAGED);
+    if (overlayFallback(timeAffected(bin, dir, LITERALS_CHANGED, true).stdout) === null) {
+      throw new SetupError(
+        `literals ${label}: the dirty run reused the cached graph, so it does not run the reducers`,
+      );
+    }
+  }
+
+  const { mainRuns, prRuns } = measure(opts, mainDir, prDir, LITERALS_CHANGED);
+  const result = evaluate(
+    median(mainRuns),
+    median(prRuns),
+    { ...thresholds, relativeMs: LITERALS_RELATIVE_MS },
+    factor,
+  );
+  const markdown = renderSummary(result, {
+    mainRuns,
+    prRuns,
+    file: LITERALS_CHANGED,
+    commit: commit.slice(0, 12),
+    series: "dirty run, 3,000 test files with 70 literals each",
+    factorNote: `- runner factor: ${factor.toFixed(2)} (from the pinned fixture above; the tree has one uncommitted edit of the changed file and one staged new file)`,
+  });
+  return { result, markdown };
 }
 
 function main(): number {
@@ -224,7 +301,7 @@ function main(): number {
   prepare("main", opts.mainBin, mainDir, opts.changed);
   prepare("pr", opts.prBin, prDir, opts.changed);
 
-  const { mainRuns, prRuns } = measure(opts, mainDir, prDir);
+  const { mainRuns, prRuns } = measure(opts, mainDir, prDir, opts.changed);
 
   const thresholds: Thresholds = { ...DEFAULT_THRESHOLDS, referenceMs: opts.referenceMs };
   const result = evaluate(median(mainRuns), median(prRuns), thresholds);
@@ -248,10 +325,19 @@ function main(): number {
     commit: commit.slice(0, 12),
     series: "uncommitted edit",
   });
-  const report = `${markdown}\n${dirtyMarkdown}`;
+  const outputs = [markdown, dirtyMarkdown];
+  let pass = result.pass && dirtyResult.pass;
+
+  if (opts.literalsPackages > 0) {
+    const literals = runLiteralsCase(opts, thresholds, result.factor);
+    outputs.push(literals.markdown);
+    pass = pass && literals.result.pass;
+  }
+
+  const report = outputs.join("\n");
   console.log(report);
   if (opts.summary) fs.appendFileSync(opts.summary, report + "\n");
-  return result.pass && dirtyResult.pass ? 0 : 1;
+  return pass ? 0 : 1;
 }
 
 try {

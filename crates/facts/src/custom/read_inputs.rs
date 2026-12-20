@@ -1,0 +1,1234 @@
+//! `ReadInputsCollector` records the files that a test or a source module reads without an import.
+
+use std::collections::{HashMap, HashSet};
+
+use oxc_ast::ast::{
+    Argument, BindingPattern, CallExpression, ExportAllDeclaration, ExportNamedDeclaration,
+    Expression, ImportDeclaration, ImportDeclarationSpecifier, ImportExpression, NewExpression,
+    Program, TSExternalModuleReference, TSImportType, TemplateLiteral, VariableDeclarator,
+};
+use oxc_ast_visit::{walk, Visit};
+use oxc_span::{GetSpan, Span};
+use soll_core::{category::Language, AnnotationKey, DiagnosticBag, Interner, TypeTag};
+
+use crate::custom::traits::{
+    AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector, FileFilter,
+};
+
+/// Path literals of a test file, each a candidate input file or directory.
+pub const TEST_INPUT_LITERALS: AnnotationKey<Vec<String>> =
+    AnnotationKey::new("test_input_literals", TypeTag::VecString);
+
+/// Path literals that are the path argument of an fs or bundler call of a test
+/// file, in the form that [`TEST_INPUT_LITERALS`] holds them. A path without a
+/// `/` has the trailing `/` of its second entry. A test file that imports
+/// `child_process` has each of its literals in this list. Any other literal of
+/// [`TEST_INPUT_LITERALS`] that is not in this list did not come from such a
+/// call.
+pub const TEST_PATH_ARGUMENT_LITERALS: AnnotationKey<Vec<String>> =
+    AnnotationKey::new("test_path_argument_literals", TypeTag::VecString);
+
+/// Path literals of a source module that start at the module itself, as in
+/// `join(import.meta.dirname, "..", "db")` or `new URL("../db", import.meta.url)`.
+pub const MODULE_ANCHORED_LITERALS: AnnotationKey<Vec<String>> =
+    AnnotationKey::new("module_anchored_literals", TypeTag::VecString);
+
+/// Path literals of a source module from a `join` or `resolve` call whose base
+/// is not the location of the module.
+pub const MODULE_UNANCHORED_LITERALS: AnnotationKey<Vec<String>> =
+    AnnotationKey::new("module_unanchored_literals", TypeTag::VecString);
+
+/// Set on a test file that scans, reads or bundles a path that is not a literal.
+pub const TEST_SCANS_PACKAGE: AnnotationKey<bool> =
+    AnnotationKey::new("test_scans_package", TypeTag::Bool);
+
+const TEST_FILE_GLOBS: [&str; 5] = [
+    "**/*.test.*",
+    "**/*.spec.*",
+    "**/test/**/*",
+    "**/tests/**/*",
+    "**/__tests__/**/*",
+];
+
+const TEST_ENTRY_GLOBS: [&str; 2] = ["**/*.test.*", "**/*.spec.*"];
+
+const INPUT_CALLS: [&str; 18] = [
+    "readdir",
+    "readdirSync",
+    "opendir",
+    "opendirSync",
+    "glob",
+    "globSync",
+    "globby",
+    "globbySync",
+    "sync",
+    "fg",
+    "fastGlob",
+    "readFile",
+    "readFileSync",
+    "createReadStream",
+    "build",
+    "createServer",
+    "rollup",
+    "webpack",
+];
+
+const INPUT_MODULES: [&str; 13] = [
+    "node:fs",
+    "fs",
+    "node:fs/promises",
+    "fs/promises",
+    "fast-glob",
+    "tinyglobby",
+    "globby",
+    "glob",
+    "vite",
+    "rollup",
+    "esbuild",
+    "webpack",
+    "tsdown",
+];
+
+const CHILD_PROCESS_MODULES: [&str; 2] = ["node:child_process", "child_process"];
+
+const PATH_JOINS: [&str; 2] = ["join", "resolve"];
+
+const PATH_MODULES: [&str; 2] = ["node:path", "path"];
+
+const MODULE_TEXT_MARKERS: [&str; 3] = ["join", "resolve", "URL"];
+
+/// Records path literals and non-literal input calls of test files.
+///
+/// A string literal, a `new URL(literal, import.meta.url)` and a
+/// `join`/`resolve` of a base with literal segments give one entry of
+/// [`TEST_INPUT_LITERALS`]. The module specifier of an import declaration, of
+/// `export ... from`, of `export * from`, of a dynamic `import()`, of
+/// `require()`, of `import x = require()` and of a TypeScript `import()` type
+/// gives no entry, because a module specifier is no file read and the import
+/// graph already covers it. Any other literal keeps its entry, also the
+/// argument of `require.resolve` and of a mock call. A file system scan, read
+/// or bundler call whose first argument has no literal path sets
+/// [`TEST_SCANS_PACKAGE`] on a test entry file (`*.test.*` or `*.spec.*`),
+/// never on a helper. The call counts
+/// only when its callee is bound to an import or a `require` of a file system
+/// or bundler module, or is a member of such a binding. The literal path of
+/// such a call that has no `/` gets a second entry with a trailing `/`, so
+/// that it still names a directory. Each literal path of such a call also gives
+/// one entry of [`TEST_PATH_ARGUMENT_LITERALS`].
+///
+/// A test file that has a value import or a `require` of `node:child_process`
+/// or `child_process` spawns a process that reads the files of the package at
+/// run time, so each of its literals also gives one entry of
+/// [`TEST_PATH_ARGUMENT_LITERALS`], without the trailing `/` entry.
+///
+/// A source module outside the test globs gives only the path literals of
+/// `join` and `resolve` calls that are bound to `node:path` or `path`, and of
+/// `new URL(literal, import.meta.url)`. A literal whose base is
+/// `import.meta.dirname`, `__dirname` or `import.meta.url` gives an entry of
+/// [`MODULE_ANCHORED_LITERALS`]. A literal of a `join` or `resolve` call with
+/// another base gives an entry of [`MODULE_UNANCHORED_LITERALS`]. Plain string
+/// literals of a source module give no entry.
+#[derive(Debug)]
+pub struct ReadInputsCollector {
+    filter: FileFilter,
+    entries: FileFilter,
+}
+
+impl ReadInputsCollector {
+    /// Creates a new `ReadInputsCollector` for test files and test directories.
+    pub fn new() -> Self {
+        Self {
+            filter: FileFilter::Glob(TEST_FILE_GLOBS.iter().map(|g| g.to_string()).collect()),
+            entries: FileFilter::Glob(TEST_ENTRY_GLOBS.iter().map(|g| g.to_string()).collect()),
+        }
+    }
+}
+
+impl Default for ReadInputsCollector {
+    /// Returns a new `ReadInputsCollector`.
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FactCollector for ReadInputsCollector {
+    fn name(&self) -> &str {
+        "ReadInputs"
+    }
+
+    fn languages(&self) -> &[Language] {
+        &[
+            Language::TypeScript,
+            Language::TypeScriptReact,
+            Language::JavaScript,
+            Language::JavaScriptReact,
+        ]
+    }
+
+    fn ast_requirement(&self) -> AstRequirement {
+        AstRequirement::FullAst
+    }
+
+    fn collect(
+        &self,
+        ctx: &CollectorContext<'_>,
+        _interner: &mut Interner,
+        _diagnostics: &mut DiagnosticBag,
+    ) -> CollectorOutput {
+        let mut output = CollectorOutput::default();
+        let AstContext::TypeScript { program, .. } = &ctx.ast else {
+            return output;
+        };
+        if !self.filter.matches(ctx.path) {
+            collect_module(ctx.source, program, &mut output);
+            return output;
+        }
+        let mut bindings = ImportBindings::default();
+        bindings.visit_program(program);
+        let spawns_processes = bindings.spawns_processes;
+        let mut visitor = InputVisitor {
+            bindings,
+            ..InputVisitor::default()
+        };
+        visitor.visit_program(program);
+        let mut literals = visitor.literals;
+        literals.sort_unstable();
+        literals.dedup();
+        if !literals.is_empty() {
+            output.annotations.set(&TEST_INPUT_LITERALS, &literals);
+        }
+        let mut path_arguments = visitor.path_arguments;
+        if spawns_processes {
+            path_arguments.extend(literals.iter().cloned());
+        }
+        path_arguments.sort_unstable();
+        path_arguments.dedup();
+        if !path_arguments.is_empty() {
+            output
+                .annotations
+                .set(&TEST_PATH_ARGUMENT_LITERALS, &path_arguments);
+        }
+        if visitor.scans_package && self.entries.matches(ctx.path) {
+            output.annotations.set(&TEST_SCANS_PACKAGE, &true);
+        }
+        output
+    }
+}
+
+fn collect_module(source: &str, program: &Program<'_>, output: &mut CollectorOutput) {
+    if !MODULE_TEXT_MARKERS
+        .iter()
+        .any(|marker| source.contains(marker))
+    {
+        return;
+    }
+    let mut bindings = PathBindings::default();
+    bindings.visit_program(program);
+    let mut visitor = ModuleVisitor {
+        bindings,
+        ..ModuleVisitor::default()
+    };
+    visitor.visit_program(program);
+    for (key, mut literals) in [
+        (&MODULE_ANCHORED_LITERALS, visitor.anchored),
+        (&MODULE_UNANCHORED_LITERALS, visitor.unanchored),
+    ] {
+        literals.sort_unstable();
+        literals.dedup();
+        if !literals.is_empty() {
+            output.annotations.set(key, &literals);
+        }
+    }
+}
+
+enum Binding {
+    Module { callable: bool },
+    Export(String),
+}
+
+#[derive(Default)]
+struct ImportBindings {
+    by_local: HashMap<String, Binding>,
+    spawns_processes: bool,
+}
+
+#[derive(Default)]
+struct InputVisitor {
+    bindings: ImportBindings,
+    specifiers: HashSet<Span>,
+    literals: Vec<String>,
+    path_arguments: Vec<String>,
+    scans_package: bool,
+}
+
+impl InputVisitor {
+    fn push_path_argument(&mut self, path: String) {
+        let path = if path.contains('/') {
+            path
+        } else {
+            let directory = format!("{path}/");
+            self.literals.push(directory.clone());
+            directory
+        };
+        self.path_arguments.push(path);
+    }
+
+    fn skip_specifier(&mut self, expression: &Expression<'_>) {
+        let expression = expression.get_inner_expression();
+        if string_value(expression).is_some() {
+            self.specifiers.insert(expression.span());
+        }
+    }
+}
+
+fn required_source(call: &CallExpression<'_>) -> Option<String> {
+    let Expression::Identifier(callee) = call.callee.get_inner_expression() else {
+        return None;
+    };
+    if callee.name.as_str() != "require" {
+        return None;
+    }
+    string_value(call.arguments.first()?.as_expression()?)
+}
+
+fn required_module(call: &CallExpression<'_>) -> Option<String> {
+    required_source(call).filter(|module| INPUT_MODULES.contains(&module.as_str()))
+}
+
+impl ImportBindings {
+    fn bind_required(&mut self, pattern: &BindingPattern<'_>) {
+        match pattern {
+            BindingPattern::BindingIdentifier(local) => {
+                self.by_local
+                    .insert(local.name.to_string(), Binding::Module { callable: true });
+            }
+            BindingPattern::ObjectPattern(object) => {
+                for property in &object.properties {
+                    let (Some(key), BindingPattern::BindingIdentifier(local)) =
+                        (property.key.static_name(), &property.value)
+                    else {
+                        continue;
+                    };
+                    self.by_local
+                        .insert(local.name.to_string(), Binding::Export(key.to_string()));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn is_module_member(&self, object: &Expression<'_>) -> bool {
+        match object.get_inner_expression() {
+            Expression::Identifier(identifier) => {
+                self.by_local.contains_key(identifier.name.as_str())
+            }
+            Expression::StaticMemberExpression(member) => self.is_module_member(&member.object),
+            Expression::CallExpression(call) => required_module(call).is_some(),
+            _ => false,
+        }
+    }
+
+    fn is_input_call(&self, call: &CallExpression<'_>) -> bool {
+        match call.callee.get_inner_expression() {
+            Expression::Identifier(identifier) => {
+                match self.by_local.get(identifier.name.as_str()) {
+                    Some(Binding::Module { callable }) => *callable,
+                    Some(Binding::Export(name)) => INPUT_CALLS.contains(&name.as_str()),
+                    None => false,
+                }
+            }
+            Expression::StaticMemberExpression(member) => {
+                INPUT_CALLS.contains(&member.property.name.as_str())
+                    && self.is_module_member(&member.object)
+            }
+            _ => false,
+        }
+    }
+}
+
+impl<'a> Visit<'a> for ImportBindings {
+    fn visit_import_declaration(&mut self, declaration: &ImportDeclaration<'a>) {
+        if declaration.import_kind.is_type() {
+            return;
+        }
+        if CHILD_PROCESS_MODULES.contains(&declaration.source.value.as_str()) {
+            self.spawns_processes = true;
+        }
+        if !INPUT_MODULES.contains(&declaration.source.value.as_str()) {
+            return;
+        }
+        for specifier in declaration.specifiers.iter().flatten() {
+            let (local, binding) = match specifier {
+                ImportDeclarationSpecifier::ImportSpecifier(named)
+                    if !named.import_kind.is_type() =>
+                {
+                    (
+                        &named.local,
+                        Binding::Export(named.imported.name().to_string()),
+                    )
+                }
+                ImportDeclarationSpecifier::ImportDefaultSpecifier(default) => {
+                    (&default.local, Binding::Module { callable: true })
+                }
+                ImportDeclarationSpecifier::ImportNamespaceSpecifier(namespace) => {
+                    (&namespace.local, Binding::Module { callable: false })
+                }
+                ImportDeclarationSpecifier::ImportSpecifier(_) => continue,
+            };
+            self.by_local.insert(local.name.to_string(), binding);
+        }
+    }
+
+    fn visit_variable_declarator(&mut self, declarator: &VariableDeclarator<'a>) {
+        if let Some(Expression::CallExpression(call)) = declarator
+            .init
+            .as_ref()
+            .map(Expression::get_inner_expression)
+        {
+            if required_module(call).is_some() {
+                self.bind_required(&declarator.id);
+            }
+        }
+        walk::walk_variable_declarator(self, declarator);
+    }
+
+    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        self.spawns_processes |= required_source(call)
+            .is_some_and(|module| CHILD_PROCESS_MODULES.contains(&module.as_str()));
+        walk::walk_call_expression(self, call);
+    }
+}
+
+fn callee_name<'a>(call: &'a CallExpression<'_>) -> Option<&'a str> {
+    match call.callee.get_inner_expression() {
+        Expression::Identifier(identifier) => Some(identifier.name.as_str()),
+        Expression::StaticMemberExpression(member) => Some(member.property.name.as_str()),
+        _ => None,
+    }
+}
+
+fn plain_template(template: &TemplateLiteral<'_>) -> Option<String> {
+    if !template.expressions.is_empty() {
+        return None;
+    }
+    template
+        .quasis
+        .first()
+        .and_then(|quasi| quasi.value.cooked.as_ref())
+        .map(|cooked| cooked.to_string())
+}
+
+fn string_value(expression: &Expression<'_>) -> Option<String> {
+    match expression.get_inner_expression() {
+        Expression::StringLiteral(literal) => Some(literal.value.to_string()),
+        Expression::TemplateLiteral(template) => plain_template(template),
+        _ => None,
+    }
+}
+
+fn url_literal(new: &NewExpression<'_>) -> Option<String> {
+    let Expression::Identifier(callee) = new.callee.get_inner_expression() else {
+        return None;
+    };
+    if callee.name.as_str() != "URL" {
+        return None;
+    }
+    string_value(new.arguments.first()?.as_expression()?)
+}
+
+fn joined_literal(call: &CallExpression<'_>) -> Option<String> {
+    if !PATH_JOINS.contains(&callee_name(call)?) {
+        return None;
+    }
+    joined_segments(call)
+}
+
+fn joined_segments(call: &CallExpression<'_>) -> Option<String> {
+    if call.arguments.len() < 2 {
+        return None;
+    }
+    let segments: Option<Vec<String>> = call
+        .arguments
+        .iter()
+        .skip(1)
+        .map(|argument| string_value(argument.as_expression()?))
+        .collect();
+    Some(segments?.join("/"))
+}
+
+fn literal_path(argument: &Argument<'_>) -> Option<String> {
+    let expression = argument.as_expression()?.get_inner_expression();
+    if let Some(value) = string_value(expression) {
+        return Some(value);
+    }
+    match expression {
+        Expression::NewExpression(new) => url_literal(new),
+        Expression::CallExpression(call) if callee_name(call) == Some("fileURLToPath") => {
+            literal_path(call.arguments.first()?)
+        }
+        Expression::CallExpression(call) => joined_literal(call),
+        _ => None,
+    }
+}
+
+#[derive(Default)]
+struct PathBindings {
+    callables: HashSet<String>,
+    namespaces: HashSet<String>,
+}
+
+impl PathBindings {
+    fn bind_required(&mut self, pattern: &BindingPattern<'_>) {
+        match pattern {
+            BindingPattern::BindingIdentifier(local) => {
+                self.namespaces.insert(local.name.to_string());
+            }
+            BindingPattern::ObjectPattern(object) => {
+                for property in &object.properties {
+                    let (Some(key), BindingPattern::BindingIdentifier(local)) =
+                        (property.key.static_name(), &property.value)
+                    else {
+                        continue;
+                    };
+                    if PATH_JOINS.contains(&&*key) {
+                        self.callables.insert(local.name.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn is_path_join(&self, call: &CallExpression<'_>) -> bool {
+        match call.callee.get_inner_expression() {
+            Expression::Identifier(identifier) => self.callables.contains(identifier.name.as_str()),
+            Expression::StaticMemberExpression(member) => {
+                PATH_JOINS.contains(&member.property.name.as_str())
+                    && matches!(
+                        member.object.get_inner_expression(),
+                        Expression::Identifier(object)
+                            if self.namespaces.contains(object.name.as_str())
+                    )
+            }
+            _ => false,
+        }
+    }
+}
+
+impl<'a> Visit<'a> for PathBindings {
+    fn visit_import_declaration(&mut self, declaration: &ImportDeclaration<'a>) {
+        if declaration.import_kind.is_type()
+            || !PATH_MODULES.contains(&declaration.source.value.as_str())
+        {
+            return;
+        }
+        for specifier in declaration.specifiers.iter().flatten() {
+            match specifier {
+                ImportDeclarationSpecifier::ImportSpecifier(named)
+                    if !named.import_kind.is_type()
+                        && PATH_JOINS.contains(&named.imported.name().as_str()) =>
+                {
+                    self.callables.insert(named.local.name.to_string());
+                }
+                ImportDeclarationSpecifier::ImportDefaultSpecifier(default) => {
+                    self.namespaces.insert(default.local.name.to_string());
+                }
+                ImportDeclarationSpecifier::ImportNamespaceSpecifier(namespace) => {
+                    self.namespaces.insert(namespace.local.name.to_string());
+                }
+                ImportDeclarationSpecifier::ImportSpecifier(_) => {}
+            }
+        }
+    }
+
+    fn visit_variable_declarator(&mut self, declarator: &VariableDeclarator<'a>) {
+        if let Some(Expression::CallExpression(call)) = declarator
+            .init
+            .as_ref()
+            .map(Expression::get_inner_expression)
+        {
+            if required_path(call) {
+                self.bind_required(&declarator.id);
+            }
+        }
+        walk::walk_variable_declarator(self, declarator);
+    }
+}
+
+fn required_path(call: &CallExpression<'_>) -> bool {
+    let Expression::Identifier(callee) = call.callee.get_inner_expression() else {
+        return false;
+    };
+    callee.name.as_str() == "require"
+        && call
+            .arguments
+            .first()
+            .and_then(Argument::as_expression)
+            .and_then(string_value)
+            .is_some_and(|module| PATH_MODULES.contains(&module.as_str()))
+}
+
+fn is_import_meta(expression: &Expression<'_>) -> bool {
+    matches!(
+        expression.get_inner_expression(),
+        Expression::MetaProperty(meta)
+            if meta.meta.name.as_str() == "import" && meta.property.name.as_str() == "meta"
+    )
+}
+
+fn is_module_location(expression: &Expression<'_>) -> bool {
+    match expression.get_inner_expression() {
+        Expression::Identifier(identifier) => identifier.name.as_str() == "__dirname",
+        Expression::StaticMemberExpression(member) => {
+            is_import_meta(&member.object)
+                && matches!(member.property.name.as_str(), "dirname" | "url")
+        }
+        _ => false,
+    }
+}
+
+fn module_url_literal(new: &NewExpression<'_>) -> Option<String> {
+    let location = new.arguments.get(1)?.as_expression()?;
+    if !is_module_location(location) {
+        return None;
+    }
+    url_literal(new)
+}
+
+#[derive(Default)]
+struct ModuleVisitor {
+    bindings: PathBindings,
+    anchored: Vec<String>,
+    unanchored: Vec<String>,
+}
+
+impl<'a> Visit<'a> for ModuleVisitor {
+    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        if self.bindings.is_path_join(call) {
+            if let Some(joined) = joined_segments(call) {
+                let anchored = call
+                    .arguments
+                    .first()
+                    .and_then(Argument::as_expression)
+                    .is_some_and(is_module_location);
+                if anchored {
+                    self.anchored.push(joined);
+                } else {
+                    self.unanchored.push(joined);
+                }
+            }
+        }
+        walk::walk_call_expression(self, call);
+    }
+
+    fn visit_new_expression(&mut self, new: &NewExpression<'a>) {
+        if let Some(literal) = module_url_literal(new) {
+            self.anchored.push(literal);
+        }
+        walk::walk_new_expression(self, new);
+    }
+}
+
+impl<'a> Visit<'a> for InputVisitor {
+    fn visit_string_literal(&mut self, literal: &oxc_ast::ast::StringLiteral<'a>) {
+        if !self.specifiers.contains(&literal.span) {
+            self.literals.push(literal.value.to_string());
+        }
+    }
+
+    fn visit_template_literal(&mut self, template: &TemplateLiteral<'a>) {
+        if !self.specifiers.contains(&template.span) {
+            if let Some(value) = plain_template(template) {
+                self.literals.push(value);
+            }
+        }
+        walk::walk_template_literal(self, template);
+    }
+
+    fn visit_import_declaration(&mut self, declaration: &ImportDeclaration<'a>) {
+        self.specifiers.insert(declaration.source.span);
+        walk::walk_import_declaration(self, declaration);
+    }
+
+    fn visit_export_named_declaration(&mut self, declaration: &ExportNamedDeclaration<'a>) {
+        if let Some(source) = &declaration.source {
+            self.specifiers.insert(source.span);
+        }
+        walk::walk_export_named_declaration(self, declaration);
+    }
+
+    fn visit_export_all_declaration(&mut self, declaration: &ExportAllDeclaration<'a>) {
+        self.specifiers.insert(declaration.source.span);
+        walk::walk_export_all_declaration(self, declaration);
+    }
+
+    fn visit_import_expression(&mut self, import: &ImportExpression<'a>) {
+        self.skip_specifier(&import.source);
+        walk::walk_import_expression(self, import);
+    }
+
+    fn visit_ts_external_module_reference(&mut self, reference: &TSExternalModuleReference<'a>) {
+        self.specifiers.insert(reference.expression.span);
+        walk::walk_ts_external_module_reference(self, reference);
+    }
+
+    fn visit_ts_import_type(&mut self, import: &TSImportType<'a>) {
+        self.specifiers.insert(import.source.span);
+        walk::walk_ts_import_type(self, import);
+    }
+
+    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        if required_source(call).is_some() {
+            if let Some(argument) = call.arguments.first().and_then(Argument::as_expression) {
+                self.skip_specifier(argument);
+            }
+        }
+        if let Some(joined) = joined_literal(call) {
+            self.literals.push(joined);
+        }
+        if self.bindings.is_input_call(call) {
+            match call.arguments.first().and_then(literal_path) {
+                Some(path) => self.push_path_argument(path),
+                None => self.scans_package = true,
+            }
+        }
+        walk::walk_call_expression(self, call);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxc_allocator::Allocator;
+    use oxc_parser::Parser;
+    use oxc_span::SourceType;
+    use soll_core::{FileId, InternId, RootRelativePath};
+
+    fn collect_output(path: &str, source: &str) -> CollectorOutput {
+        let allocator = Allocator::default();
+        let parsed = Parser::new(&allocator, source, SourceType::ts()).parse();
+        let path = RootRelativePath::from_forward_slash(path);
+        let ctx = CollectorContext {
+            ast: AstContext::TypeScript {
+                program: &parsed.program,
+                is_tsx: false,
+            },
+            source,
+            path: &path,
+            file_id: FileId::new(InternId(0)),
+            imports: &[],
+        };
+        ReadInputsCollector::new().collect(&ctx, &mut Interner::new(), &mut DiagnosticBag::new())
+    }
+
+    fn collect(path: &str, source: &str) -> (Vec<String>, bool) {
+        let output = collect_output(path, source);
+        (
+            output
+                .annotations
+                .get(&TEST_INPUT_LITERALS)
+                .unwrap_or_default(),
+            output
+                .annotations
+                .get(&TEST_SCANS_PACKAGE)
+                .unwrap_or_default(),
+        )
+    }
+
+    #[test]
+    fn read_inputs_collector_records_joined_and_url_literals() {
+        let (literals, scans) = collect(
+            "pkg/test/a.test.ts",
+            "import { readFileSync } from \"node:fs\";\nconst a = join(process.cwd(), \"src\", \"x\");\nreadFileSync(new URL(\"../MARKS.md\", import.meta.url));\n",
+        );
+        assert!(literals.contains(&"src/x".to_string()), "{literals:?}");
+        assert!(
+            literals.contains(&"../MARKS.md".to_string()),
+            "{literals:?}"
+        );
+        assert!(!scans);
+    }
+
+    #[test]
+    fn read_inputs_collector_gives_the_bare_path_of_an_input_call_a_trailing_slash() {
+        let (literals, scans) = collect(
+            "packages/app/test/a.test.ts",
+            "import { readdirSync } from \"node:fs\";\nconst a = \"docs\";\nreaddirSync(join(process.cwd(), \"src\"));\nreaddirSync(\"lib/x\");\n",
+        );
+        assert!(literals.contains(&"src/".to_string()));
+        assert!(literals.contains(&"src".to_string()));
+        assert!(!literals.contains(&"docs/".to_string()));
+        assert!(!literals.contains(&"lib/x/".to_string()));
+        assert!(!scans);
+    }
+
+    fn path_arguments(path: &str, source: &str) -> Vec<String> {
+        collect_output(path, source)
+            .annotations
+            .get(&TEST_PATH_ARGUMENT_LITERALS)
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn read_inputs_collector_records_the_path_argument_of_an_input_call() {
+        let arguments = path_arguments(
+            "pkg/test/a.test.ts",
+            "import { readdirSync } from \"node:fs\";\nconst a = \"./\";\nreaddirSync(\"./fixtures\");\nreaddirSync(new URL(\"../\", import.meta.url));\nreaddirSync(\"data\");\n",
+        );
+        assert_eq!(arguments, vec!["../", "./fixtures", "data/"]);
+    }
+
+    #[test]
+    fn read_inputs_collector_gives_a_child_process_test_path_argument_literals() {
+        for import in [
+            "import { execFile } from \"node:child_process\";",
+            "import { spawn } from \"child_process\";",
+            "const { execFile } = require(\"node:child_process\");",
+            "const cp = require(\"child_process\");",
+            "import \"child_process\";",
+        ] {
+            let source = format!(
+                "{import}\nconst root = new URL(\"../..\", import.meta.url);\nconst a = \"docs\";\n"
+            );
+            let output = collect_output("pkg/test/a/b.test.ts", &source);
+            let arguments = output
+                .annotations
+                .get(&TEST_PATH_ARGUMENT_LITERALS)
+                .unwrap_or_default();
+            let literals = output
+                .annotations
+                .get(&TEST_INPUT_LITERALS)
+                .unwrap_or_default();
+            assert_eq!(arguments, literals, "{import}");
+            assert!(arguments.contains(&"../..".to_string()), "{import}");
+            assert!(arguments.contains(&"docs".to_string()), "{import}");
+            assert!(!arguments.contains(&"docs/".to_string()), "{import}");
+        }
+    }
+
+    #[test]
+    fn read_inputs_collector_gives_no_path_argument_to_a_test_without_a_child_process_import() {
+        for import in [
+            "import type { ExecFileOptions } from \"node:child_process\";",
+            "import { execFile } from \"./child_process\";",
+            "const cp = require(\"./child_process\");",
+        ] {
+            let source = format!("{import}\nconst root = new URL(\"../..\", import.meta.url);\n");
+            let arguments = path_arguments("pkg/test/a/b.test.ts", &source);
+            assert!(arguments.is_empty(), "{import}: {arguments:?}");
+        }
+    }
+
+    #[test]
+    fn read_inputs_collector_records_no_path_argument_for_a_plain_literal() {
+        let arguments = path_arguments(
+            "pkg/test/a.test.ts",
+            "import { readdirSync } from \"node:fs\";\nconst a = \"./\";\nreaddirSync(directory);\nconst b = new URL(\"../\", import.meta.url);\n",
+        );
+        assert!(arguments.is_empty(), "{arguments:?}");
+    }
+
+    #[test]
+    fn read_inputs_collector_marks_a_non_literal_scan() {
+        let (_, scans) = collect(
+            "pkg/test/a.test.ts",
+            "import { readdirSync } from \"node:fs\";\nreaddirSync(directory);\n",
+        );
+        assert!(scans);
+    }
+
+    #[test]
+    fn read_inputs_collector_skips_a_helper_in_a_nested_test_directory() {
+        let (_, scans) = collect(
+            "pkg/test/bundle/client.ts",
+            "import { readdirSync } from \"node:fs\";\nreaddirSync(DIST);\n",
+        );
+        assert!(!scans);
+    }
+
+    #[test]
+    fn read_inputs_collector_keeps_the_literals_of_a_helper() {
+        let (literals, scans) = collect(
+            "pkg/test/support/files.ts",
+            "import { readFileSync } from \"node:fs\";\nreadFileSync(\"fixtures/a.txt\");\n",
+        );
+        assert!(!scans);
+        assert!(
+            literals.contains(&"fixtures/a.txt".to_string()),
+            "{literals:?}"
+        );
+    }
+
+    #[test]
+    fn read_inputs_collector_records_no_literal_for_a_module_specifier() {
+        for specifier in [
+            "import { a } from \"./x\";",
+            "import \"./x\";",
+            "import type { A } from \"./x\";",
+            "export { a } from \"./x\";",
+            "export * from \"./x\";",
+            "export * as ns from \"./x\";",
+            "const m = import(\"./x\");",
+            "const m = import(`./x`);",
+            "const m = require(\"./x\");",
+            "import x = require(\"./x\");",
+            "type T = import(\"./x\").T;",
+        ] {
+            let source = format!("{specifier}\nconst plain = \"./plain\";\n");
+            let (literals, _) = collect("pkg/test/a.test.ts", &source);
+            assert_eq!(literals, vec!["./plain".to_string()], "{specifier}");
+        }
+    }
+
+    #[test]
+    fn read_inputs_collector_keeps_a_literal_that_is_not_a_module_specifier() {
+        let (literals, _) = collect(
+            "pkg/test/a.test.ts",
+            "import { a } from \"./x\";\nvi.mock(\"./y\");\nrequire.resolve(\"./z\");\nrequire(name, \"./w\");\nimport(\"./v\", { with: { type: \"json\" } });\n",
+        );
+        for kept in ["./y", "./z", "./w", "json"] {
+            assert!(literals.contains(&kept.to_string()), "{kept}: {literals:?}");
+        }
+        assert!(!literals.contains(&"./x".to_string()), "{literals:?}");
+        assert!(!literals.contains(&"./v".to_string()), "{literals:?}");
+    }
+
+    #[test]
+    fn read_inputs_collector_marks_a_spec_file_outside_a_test_directory() {
+        let (_, scans) = collect(
+            "pkg/src/a.spec.ts",
+            "import { readdirSync } from \"node:fs\";\nreaddirSync(directory);\n",
+        );
+        assert!(scans);
+    }
+
+    #[test]
+    fn read_inputs_collector_skips_a_source_file() {
+        let (literals, scans) = collect(
+            "pkg/src/a.ts",
+            "import { readdirSync } from \"node:fs\";\nreaddirSync(directory, \"x\");\n",
+        );
+        assert!(literals.is_empty());
+        assert!(!scans);
+    }
+
+    fn scans(source: &str) -> bool {
+        collect("pkg/test/a.test.ts", source).1
+    }
+
+    fn assert_all_scan(cases: &[(&str, &str)]) {
+        for (label, source) in cases {
+            assert!(scans(source), "{label}: {source}");
+        }
+    }
+
+    fn assert_none_scan(cases: &[(&str, &str)]) {
+        for (label, source) in cases {
+            assert!(!scans(source), "{label}: {source}");
+        }
+    }
+
+    #[test]
+    fn read_inputs_collector_skips_http_create_server() {
+        assert_none_scan(&[
+            (
+                "named import",
+                "import { createServer } from \"node:http\";\nconst server = createServer(handler);\n",
+            ),
+            (
+                "default import",
+                "import http from \"node:http\";\nconst server = http.createServer(handler);\n",
+            ),
+            (
+                "namespace import",
+                "import * as http from \"http\";\nconst server = http.createServer(handler);\n",
+            ),
+            (
+                "require",
+                "const { createServer } = require(\"node:http\");\ncreateServer(handler);\n",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn read_inputs_collector_skips_a_local_function_named_build() {
+        assert_none_scan(&[
+            (
+                "function declaration",
+                "function build(options) { return options; }\nbuild(options);\n",
+            ),
+            (
+                "arrow function",
+                "const build = (options) => options;\nbuild(options);\n",
+            ),
+            (
+                "method of an object",
+                "const builder = { build() {} };\nbuilder.build(options);\n",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn read_inputs_collector_skips_a_scan_name_from_another_module() {
+        assert_none_scan(&[
+            (
+                "relative module",
+                "import { readdirSync } from \"./helpers\";\nreaddirSync(directory);\n",
+            ),
+            (
+                "package that is no fs or bundler module",
+                "import { readFile } from \"lodash\";\nreadFile(file);\n",
+            ),
+            ("no binding", "readdirSync(directory);\nreadFile(file);\n"),
+        ]);
+    }
+
+    #[test]
+    fn read_inputs_collector_marks_vite_build() {
+        assert_all_scan(&[
+            (
+                "named import",
+                "import { build } from \"vite\";\nawait build({ write: false });\n",
+            ),
+            (
+                "aliased import",
+                "import { build as bundle } from \"vite\";\nawait bundle({ write: false });\n",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn read_inputs_collector_marks_node_fs_reads() {
+        assert_all_scan(&[
+            (
+                "node:fs named",
+                "import { readdirSync } from \"node:fs\";\nreaddirSync(directory);\n",
+            ),
+            (
+                "fs named",
+                "import { readdirSync } from \"fs\";\nreaddirSync(directory);\n",
+            ),
+            (
+                "default",
+                "import fs from \"node:fs\";\nfs.readdirSync(directory);\n",
+            ),
+            (
+                "namespace",
+                "import * as fs from \"fs\";\nfs.readFileSync(file);\n",
+            ),
+            (
+                "require destructured",
+                "const { readdirSync } = require(\"fs\");\nreaddirSync(directory);\n",
+            ),
+            (
+                "require namespace",
+                "const fs = require(\"node:fs\");\nfs.readdirSync(directory);\n",
+            ),
+            (
+                "require member",
+                "require(\"fs\").readdirSync(directory);\n",
+            ),
+            (
+                "aliased import",
+                "import { readFileSync as read } from \"fs\";\nread(file);\n",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn read_inputs_collector_marks_fs_promises() {
+        assert_all_scan(&[
+            (
+                "node:fs/promises named",
+                "import { readdir } from \"node:fs/promises\";\nawait readdir(directory);\n",
+            ),
+            (
+                "fs/promises default",
+                "import fsp from \"fs/promises\";\nawait fsp.readFile(file);\n",
+            ),
+            (
+                "fs/promises namespace",
+                "import * as fsp from \"fs/promises\";\nawait fsp.readdir(directory);\n",
+            ),
+            (
+                "promises member of node:fs",
+                "import fs from \"node:fs\";\nawait fs.promises.readdir(directory);\n",
+            ),
+            (
+                "promises import of node:fs",
+                "import { promises as fsp } from \"node:fs\";\nawait fsp.readFile(file);\n",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn read_inputs_collector_marks_glob_packages() {
+        assert_all_scan(&[
+            (
+                "fast-glob default",
+                "import fg from \"fast-glob\";\nawait fg(pattern);\n",
+            ),
+            (
+                "fast-glob sync",
+                "import fg from \"fast-glob\";\nfg.sync(pattern);\n",
+            ),
+            (
+                "tinyglobby",
+                "import { glob } from \"tinyglobby\";\nawait glob(pattern);\n",
+            ),
+            (
+                "globby",
+                "import { globby } from \"globby\";\nawait globby(pattern);\n",
+            ),
+            (
+                "glob",
+                "import { globSync } from \"glob\";\nglobSync(pattern);\n",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn read_inputs_collector_marks_bundlers() {
+        assert_all_scan(&[
+            (
+                "rollup",
+                "import { rollup } from \"rollup\";\nawait rollup({ input });\n",
+            ),
+            (
+                "esbuild named",
+                "import { build } from \"esbuild\";\nawait build({ entryPoints });\n",
+            ),
+            (
+                "esbuild namespace",
+                "import * as esbuild from \"esbuild\";\nawait esbuild.build({ entryPoints });\n",
+            ),
+            (
+                "webpack",
+                "import webpack from \"webpack\";\nwebpack(config, callback);\n",
+            ),
+            (
+                "tsdown named",
+                "import { build } from \"tsdown\";\nawait build({ entry });\n",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn read_inputs_collector_skips_an_imported_call_with_a_literal_path() {
+        let (literals, scans) = collect(
+            "pkg/test/a.test.ts",
+            "import { readFileSync } from \"node:fs\";\nreadFileSync(\"fixtures/a.txt\");\n",
+        );
+        assert!(!scans);
+        assert!(
+            literals.contains(&"fixtures/a.txt".to_string()),
+            "{literals:?}"
+        );
+    }
+
+    fn collect_module_literals(path: &str, source: &str) -> (Vec<String>, Vec<String>) {
+        let allocator = Allocator::default();
+        let parsed = Parser::new(&allocator, source, SourceType::ts()).parse();
+        let path = RootRelativePath::from_forward_slash(path);
+        let ctx = CollectorContext {
+            ast: AstContext::TypeScript {
+                program: &parsed.program,
+                is_tsx: false,
+            },
+            source,
+            path: &path,
+            file_id: FileId::new(InternId(0)),
+            imports: &[],
+        };
+        let output = ReadInputsCollector::new().collect(
+            &ctx,
+            &mut Interner::new(),
+            &mut DiagnosticBag::new(),
+        );
+        (
+            output
+                .annotations
+                .get(&MODULE_ANCHORED_LITERALS)
+                .unwrap_or_default(),
+            output
+                .annotations
+                .get(&MODULE_UNANCHORED_LITERALS)
+                .unwrap_or_default(),
+        )
+    }
+
+    #[test]
+    fn read_inputs_collector_anchors_a_join_on_the_module_location() {
+        let (anchored, unanchored) = collect_module_literals(
+            "pkg/src/infra/migrations.ts",
+            "import path from \"node:path\";\nconst a = path.join(import.meta.dirname, \"..\", \"..\", \"db\", \"migrations\");\nconst b = path.resolve(__dirname, \"data\", \"x.json\");\n",
+        );
+        assert_eq!(anchored, ["../../db/migrations", "data/x.json"]);
+        assert!(unanchored.is_empty(), "{unanchored:?}");
+    }
+
+    #[test]
+    fn read_inputs_collector_anchors_a_url_on_import_meta_url() {
+        let (anchored, unanchored) = collect_module_literals(
+            "pkg/src/a.ts",
+            "const a = new URL(\"../data/x.json\", import.meta.url);\nconst b = new URL(\"../other\", base);\nconst c = new URL(\"https://example.invalid/a\");\n",
+        );
+        assert_eq!(anchored, ["../data/x.json"]);
+        assert!(unanchored.is_empty(), "{unanchored:?}");
+    }
+
+    #[test]
+    fn read_inputs_collector_leaves_a_join_on_an_unknown_base_unanchored() {
+        let (anchored, unanchored) = collect_module_literals(
+            "pkg/src/service/paths.ts",
+            "import { join as joinPath } from \"path\";\nconst root = joinPath(import.meta.dirname, \"..\");\nexport const recipes = joinPath(root, \"..\", \"presets\", \"recipes\");\n",
+        );
+        assert_eq!(anchored, [".."]);
+        assert_eq!(unanchored, ["../presets/recipes"]);
+    }
+
+    #[test]
+    fn read_inputs_collector_binds_a_required_path_module() {
+        let (anchored, unanchored) = collect_module_literals(
+            "pkg/src/a.js",
+            "const { join } = require(\"node:path\");\nconst path = require(\"path\");\njoin(__dirname, \"a\");\npath.join(base, \"b\", \"c\");\n",
+        );
+        assert_eq!(anchored, ["a"]);
+        assert_eq!(unanchored, ["b/c"]);
+    }
+
+    #[test]
+    fn read_inputs_collector_skips_a_join_that_is_not_bound_to_the_path_module() {
+        let (anchored, unanchored) = collect_module_literals(
+            "pkg/src/a.ts",
+            "import { join } from \"./helpers\";\nimport url from \"node:url\";\njoin(import.meta.dirname, \"a\");\nurl.join(base, \"b\");\nlocal.join(base, \"c\");\n",
+        );
+        assert!(anchored.is_empty(), "{anchored:?}");
+        assert!(unanchored.is_empty(), "{unanchored:?}");
+    }
+
+    #[test]
+    fn read_inputs_collector_skips_the_plain_string_literals_of_a_module() {
+        let (anchored, unanchored) = collect_module_literals(
+            "pkg/src/a.ts",
+            "import { join } from \"node:path\";\nconst kind = \"presets/recipes\";\nconst tpl = `data/x.json`;\njoin(base);\njoin(base, name);\n",
+        );
+        assert!(anchored.is_empty(), "{anchored:?}");
+        assert!(unanchored.is_empty(), "{unanchored:?}");
+    }
+
+    #[test]
+    fn read_inputs_collector_keeps_the_test_rules_for_a_test_file() {
+        let (literals, _) = collect(
+            "pkg/test/a.test.ts",
+            "const kind = \"presets/recipes\";\njoin(base, \"a\", \"b\");\n",
+        );
+        assert!(literals.contains(&"presets/recipes".to_string()));
+        assert!(literals.contains(&"a/b".to_string()));
+        let (anchored, unanchored) = collect_module_literals(
+            "pkg/test/a.test.ts",
+            "import { join } from \"node:path\";\njoin(import.meta.dirname, \"a\");\n",
+        );
+        assert!(anchored.is_empty() && unanchored.is_empty());
+    }
+}

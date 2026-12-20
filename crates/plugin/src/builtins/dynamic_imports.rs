@@ -8,7 +8,9 @@ use std::collections::HashSet;
 
 use soll_facts::custom::dynamic_require::DynamicRequireCollector;
 use soll_facts::custom::react_lazy::ReactLazyCollector;
+use soll_facts::custom::read_inputs::ReadInputsCollector;
 use soll_facts::custom::traits::FactCollector;
+use soll_graph::reducer::builtins::read_inputs::ReadInputsReducer;
 use soll_graph::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 
 use crate::traits::{Plugin, PluginFeature, ReducerPhase};
@@ -45,6 +47,13 @@ impl Plugin for DynamicImportsPlugin {
                 description: "Detect React.lazy and similar lazy-loading patterns".to_string(),
                 default_enabled: true,
             },
+            PluginFeature {
+                name: "read-inputs".to_string(),
+                description:
+                    "Detect the files that a test or a source module reads without an import"
+                        .to_string(),
+                default_enabled: true,
+            },
         ]
     }
 
@@ -56,6 +65,9 @@ impl Plugin for DynamicImportsPlugin {
         if enabled.contains("lazy-detection") {
             collectors.push(Box::new(ReactLazyCollector::new()));
         }
+        if enabled.contains("read-inputs") {
+            collectors.push(Box::new(ReadInputsCollector::new()));
+        }
         collectors
     }
 
@@ -66,8 +78,12 @@ impl Plugin for DynamicImportsPlugin {
         vec![]
     }
 
-    fn graph_reducers(&self, _enabled: &HashSet<String>) -> Vec<Box<dyn GraphReducer>> {
-        vec![]
+    fn graph_reducers(&self, enabled: &HashSet<String>) -> Vec<Box<dyn GraphReducer>> {
+        if enabled.contains("read-inputs") {
+            vec![Box::new(ReadInputsReducer::new())]
+        } else {
+            vec![]
+        }
     }
 
     fn enrichment_reducers(&self, _enabled: &HashSet<String>) -> Vec<Box<dyn EnrichmentReducer>> {
@@ -87,7 +103,7 @@ mod tests {
     #[test]
     fn features_returns_expected_defaults() {
         let features = DynamicImportsPlugin.features();
-        assert_eq!(features.len(), 2);
+        assert_eq!(features.len(), 3);
 
         let require = features
             .iter()
@@ -104,14 +120,14 @@ mod tests {
 
     #[test]
     fn all_features_enabled_returns_expected_counts() {
-        let enabled: HashSet<String> = ["require-detection", "lazy-detection"]
+        let enabled: HashSet<String> = ["require-detection", "lazy-detection", "read-inputs"]
             .iter()
             .map(|s| s.to_string())
             .collect();
 
-        assert_eq!(DynamicImportsPlugin.fact_collectors(&enabled).len(), 2);
+        assert_eq!(DynamicImportsPlugin.fact_collectors(&enabled).len(), 3);
         assert_eq!(DynamicImportsPlugin.specifier_reducers(&enabled).len(), 0);
-        assert_eq!(DynamicImportsPlugin.graph_reducers(&enabled).len(), 0);
+        assert_eq!(DynamicImportsPlugin.graph_reducers(&enabled).len(), 1);
         assert_eq!(DynamicImportsPlugin.enrichment_reducers(&enabled).len(), 0);
     }
 

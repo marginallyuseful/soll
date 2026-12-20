@@ -1,0 +1,1199 @@
+//! `ReadInputsReducer` adds edges from a test or a source module to the files that it reads.
+
+use std::sync::OnceLock;
+
+use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
+use soll_core::FileId;
+use soll_facts::custom::read_inputs::{
+    MODULE_ANCHORED_LITERALS, MODULE_UNANCHORED_LITERALS, TEST_INPUT_LITERALS,
+    TEST_PATH_ARGUMENT_LITERALS, TEST_SCANS_PACKAGE,
+};
+
+use crate::reducer::traits::GraphReducer;
+use crate::reducer::types::ReducerContext;
+use crate::types::{EdgeKind, FileEdge, FileNode};
+
+/// Adds a [`EdgeKind::Resolved`] edge from a test to each file that a path
+/// literal of the test names, and to each file under a directory that a path
+/// literal names.
+///
+/// A literal resolves against the directory of the test, the package root of
+/// the test, the repository root and the workspace package names. A literal
+/// without a `/` resolves to an exact file only, never to a directory. A test that
+/// scans or reads a path that is not a literal depends on each file of its
+/// package, or on each file of its own directory tree when the package root is
+/// the repository root. A literal that names the package root itself gives no
+/// edge, unless it is the path argument of an fs or bundler call.
+///
+/// A source module that reads data files next to its own code gets the same
+/// edges from [`MODULE_ANCHORED_LITERALS`] and [`MODULE_UNANCHORED_LITERALS`].
+/// Both resolve against the directory of the module. A literal of the second
+/// key also resolves against the package root of the module, with its leading
+/// `../` segments removed. A literal that names a directory that holds the
+/// module gives no edge. A literal without a `/` resolves to an exact file only.
+///
+/// The reducer removes the literal annotations from each node after it reads
+/// them, so the graph cache and the output of `soll affected` never carry
+/// them. The fact blobs keep them for each build that runs the reducers.
+#[derive(Debug, Default)]
+pub struct ReadInputsReducer;
+
+impl ReadInputsReducer {
+    /// Creates a new `ReadInputsReducer`.
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+struct TestInputs<'a> {
+    test: FileId,
+    path: &'a str,
+    literals: Vec<&'a str>,
+    path_arguments: Vec<&'a str>,
+    scans_package: bool,
+}
+
+struct ModuleInputs<'a> {
+    module: FileId,
+    path: &'a str,
+    anchored: Vec<&'a str>,
+    unanchored: Vec<&'a str>,
+}
+
+fn without_leading_parents(literal: &str) -> &str {
+    let mut rest = literal;
+    while let Some((head, tail)) = rest.split_once('/') {
+        if !matches!(head, ".." | "." | "") {
+            break;
+        }
+        rest = tail;
+    }
+    if matches!(rest, ".." | ".") {
+        ""
+    } else {
+        rest
+    }
+}
+
+fn normalize_into(buffer: &mut String, base: &str, literal: &str) -> bool {
+    buffer.clear();
+    for part in base.split('/').filter(|part| !part.is_empty()) {
+        push_segment(buffer, part);
+    }
+    for part in literal.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if buffer.is_empty() {
+                    return false;
+                }
+                let keep = buffer.rfind('/').unwrap_or(0);
+                buffer.truncate(keep);
+            }
+            part => push_segment(buffer, part),
+        }
+    }
+    true
+}
+
+fn push_segment(buffer: &mut String, part: &str) {
+    if !buffer.is_empty() {
+        buffer.push('/');
+    }
+    buffer.push_str(part);
+}
+
+fn parent(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(parent, _)| parent)
+}
+
+fn contains(directory: &str, path: &str) -> bool {
+    directory.is_empty()
+        || path == directory
+        || path
+            .strip_prefix(directory)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+struct PathIndex<'a> {
+    exact: FxHashMap<&'a str, FileId>,
+    sorted: OnceLock<Vec<(&'a str, FileId)>>,
+    directories: FxHashSet<&'a str>,
+    segments: FxHashSet<&'a str>,
+    longest: usize,
+}
+
+impl<'a> PathIndex<'a> {
+    fn new(paths: impl Iterator<Item = (&'a str, FileId)>) -> Self {
+        let entries: Vec<(&str, FileId)> = paths.collect();
+        let (exact, (directories, segments, longest)) = rayon::join(
+            || entries.iter().copied().collect::<FxHashMap<&str, FileId>>(),
+            || names_of(&entries),
+        );
+        Self {
+            exact,
+            sorted: OnceLock::new(),
+            directories,
+            segments,
+            longest,
+        }
+    }
+
+    fn sorted(&self) -> &[(&'a str, FileId)] {
+        self.sorted.get_or_init(|| {
+            let mut sorted: Vec<(&str, FileId)> =
+                self.exact.iter().map(|(path, id)| (*path, *id)).collect();
+            sorted.sort_unstable_by_key(|(path, _)| *path);
+            sorted
+        })
+    }
+
+    fn may_name(&self, literal: &str) -> bool {
+        match literal
+            .rsplit('/')
+            .find(|segment| !segment.is_empty() && *segment != ".")
+        {
+            Some("..") | None => true,
+            Some(segment) => self.segments.contains(segment),
+        }
+    }
+
+    fn under(&self, directory: &str, targets: &mut Vec<FileId>) {
+        if directory.is_empty() {
+            targets.extend(self.sorted().iter().map(|(_, id)| *id));
+            return;
+        }
+        if !self.directories.contains(directory) {
+            return;
+        }
+        let prefix = format!("{directory}/");
+        let sorted = self.sorted();
+        let start = sorted.partition_point(|(path, _)| *path < prefix.as_str());
+        targets.extend(
+            sorted[start..]
+                .iter()
+                .take_while(|(path, _)| path.starts_with(&prefix))
+                .map(|(_, id)| *id),
+        );
+    }
+
+    fn module_targets(
+        &self,
+        candidate: &str,
+        module: &str,
+        exact_only: bool,
+        targets: &mut Vec<FileId>,
+    ) {
+        if candidate.is_empty() || candidate.len() > self.longest {
+            return;
+        }
+        if let Some(id) = self.exact.get(candidate) {
+            targets.push(*id);
+            return;
+        }
+        if exact_only || contains(candidate, module) {
+            return;
+        }
+        self.under(candidate, targets);
+    }
+
+    fn targets(
+        &self,
+        candidate: &str,
+        package: &str,
+        exact_only: bool,
+        path_argument: bool,
+        targets: &mut Vec<FileId>,
+    ) {
+        if candidate.is_empty() || candidate.len() > self.longest {
+            return;
+        }
+        if let Some(id) = self.exact.get(candidate) {
+            targets.push(*id);
+            return;
+        }
+        if exact_only {
+            return;
+        }
+        if contains(candidate, package) && !(path_argument && candidate == package) {
+            return;
+        }
+        self.under(candidate, targets);
+    }
+}
+
+type PathNames<'a> = (FxHashSet<&'a str>, FxHashSet<&'a str>, usize);
+
+fn names_of<'a>(entries: &[(&'a str, FileId)]) -> PathNames<'a> {
+    let mut directories = FxHashSet::default();
+    let mut segments = FxHashSet::default();
+    let mut longest = 0;
+    for &(path, _) in entries {
+        longest = longest.max(path.len());
+        let Some((mut directory, name)) = path.rsplit_once('/') else {
+            segments.insert(path);
+            continue;
+        };
+        segments.insert(name);
+        while directories.insert(directory) {
+            match directory.rsplit_once('/') {
+                Some((ancestor, segment)) => {
+                    segments.insert(segment);
+                    directory = ancestor;
+                }
+                None => {
+                    segments.insert(directory);
+                    break;
+                }
+            }
+        }
+    }
+    (directories, segments, longest)
+}
+
+struct PackageNames<'a> {
+    by_name: FxHashMap<&'a str, Vec<(usize, &'a str)>>,
+}
+
+impl<'a> PackageNames<'a> {
+    fn new(packages: &'a [(String, String)]) -> Self {
+        let mut by_name: FxHashMap<&str, Vec<(usize, &str)>> = FxHashMap::default();
+        for (index, (name, path)) in packages.iter().enumerate() {
+            by_name
+                .entry(name.as_str())
+                .or_default()
+                .push((index, path.as_str()));
+        }
+        Self { by_name }
+    }
+
+    fn matches<'l>(&self, literal: &'l str) -> Vec<(usize, &'a str, &'l str)> {
+        let mut matches = Vec::new();
+        if self.by_name.is_empty() {
+            return matches;
+        }
+        for (position, byte) in literal.bytes().enumerate() {
+            if byte != b'/' {
+                continue;
+            }
+            if let Some(entries) = self.by_name.get(&literal[..position]) {
+                matches.extend(
+                    entries
+                        .iter()
+                        .map(|(index, path)| (*index, *path, &literal[position + 1..])),
+                );
+            }
+        }
+        matches.sort_by_key(|(index, _, _)| *index);
+        matches
+    }
+}
+
+struct Resolver<'a> {
+    index: PathIndex<'a>,
+    packages: PackageNames<'a>,
+}
+
+#[derive(Default)]
+struct Scratch {
+    buffer: String,
+    raw: Vec<FileId>,
+    seen: FxHashSet<FileId>,
+    unique: Vec<FileId>,
+}
+
+impl Resolver<'_> {
+    fn resolve_literal(
+        &self,
+        literal: &str,
+        path_argument: bool,
+        directory: &str,
+        package: &str,
+        buffer: &mut String,
+        raw: &mut Vec<FileId>,
+    ) {
+        if literal.is_empty() || literal.starts_with('/') || literal.contains("://") {
+            return;
+        }
+        let exact_only = !literal.contains('/');
+        if self.index.may_name(literal) {
+            for base in [directory, package, ""] {
+                if normalize_into(buffer, base, literal) {
+                    self.index
+                        .targets(buffer, package, exact_only, path_argument, raw);
+                }
+            }
+        }
+        if exact_only {
+            return;
+        }
+        for (_, path, rest) in self.packages.matches(literal) {
+            if normalize_into(buffer, path, rest) {
+                self.index
+                    .targets(buffer, package, false, path_argument, raw);
+            }
+        }
+    }
+
+    fn module_candidate(
+        &self,
+        base: &str,
+        literal: &str,
+        exact_only: bool,
+        module: &str,
+        scratch: &mut Scratch,
+    ) {
+        if !literal.is_empty()
+            && self.index.may_name(literal)
+            && normalize_into(&mut scratch.buffer, base, literal)
+        {
+            self.index
+                .module_targets(&scratch.buffer, module, exact_only, &mut scratch.raw);
+        }
+    }
+
+    fn resolve_module_literal(
+        &self,
+        literal: &str,
+        anchored: bool,
+        module: &str,
+        package: &str,
+        scratch: &mut Scratch,
+    ) {
+        if literal.is_empty() || literal.starts_with('/') || literal.contains("://") {
+            return;
+        }
+        let exact_only = !literal.contains('/');
+        self.module_candidate(parent(module), literal, exact_only, module, scratch);
+        if !anchored {
+            let stripped = without_leading_parents(literal);
+            self.module_candidate(package, stripped, exact_only, module, scratch);
+        }
+    }
+
+    fn resolve_module(&self, module: &ModuleInputs<'_>, package: &str, scratch: &mut Scratch) {
+        scratch.raw.clear();
+        for (literals, anchored) in [(&module.anchored, true), (&module.unanchored, false)] {
+            for literal in literals {
+                self.resolve_module_literal(literal, anchored, module.path, package, scratch);
+            }
+        }
+        scratch.seen.clear();
+        scratch.unique.clear();
+        for target in &scratch.raw {
+            if *target != module.module && scratch.seen.insert(*target) {
+                scratch.unique.push(*target);
+            }
+        }
+    }
+
+    fn resolve(&self, test: &TestInputs<'_>, package: &str, scratch: &mut Scratch) {
+        let directory = parent(test.path);
+        scratch.raw.clear();
+        for literal in &test.literals {
+            self.resolve_literal(
+                literal,
+                test.path_arguments.contains(literal),
+                directory,
+                package,
+                &mut scratch.buffer,
+                &mut scratch.raw,
+            );
+        }
+        if test.scans_package {
+            let scope = if package.is_empty() {
+                directory
+            } else {
+                package
+            };
+            self.index.under(scope, &mut scratch.raw);
+        }
+        scratch.seen.clear();
+        scratch.unique.clear();
+        for target in &scratch.raw {
+            if *target != test.test && scratch.seen.insert(*target) {
+                scratch.unique.push(*target);
+            }
+        }
+    }
+}
+
+impl GraphReducer for ReadInputsReducer {
+    fn name(&self) -> &str {
+        "ReadInputs"
+    }
+
+    fn reduce(&self, ctx: &mut ReducerContext<'_>) {
+        let edges = build_edges(ctx);
+        drop_literals(ctx);
+        for edge in edges.into_iter().flatten() {
+            ctx.graph.add_edge(edge);
+        }
+    }
+}
+
+fn package_roots<'a>(
+    ctx: &ReducerContext<'_>,
+    paths: impl Iterator<Item = &'a str>,
+) -> FxHashMap<&'a str, String> {
+    let mut roots: FxHashMap<&str, String> = FxHashMap::default();
+    for path in paths {
+        let mut visited: Vec<&str> = Vec::new();
+        let mut current = parent(path);
+        let root = loop {
+            if let Some(root) = roots.get(current) {
+                break root.clone();
+            }
+            visited.push(current);
+            if has_package_json(ctx, current) {
+                break current.to_string();
+            }
+            if current.is_empty() {
+                break String::new();
+            }
+            current = parent(current);
+        };
+        for directory in visited {
+            roots.insert(directory, root.clone());
+        }
+    }
+    roots
+}
+
+fn has_package_json(ctx: &ReducerContext<'_>, directory: &str) -> bool {
+    ctx.vfs
+        .is_file(&ctx.root.join(directory).join("package.json"))
+}
+
+fn build_edges(ctx: &ReducerContext<'_>) -> Vec<Vec<FileEdge>> {
+    let nodes: Vec<&FileNode> = ctx.graph.nodes_by_path().collect();
+    let tests: Vec<TestInputs<'_>> = nodes
+        .par_iter()
+        .filter_map(|node| {
+            let literals = node
+                .annotations
+                .get_strs(&TEST_INPUT_LITERALS)
+                .unwrap_or_default();
+            let path_arguments = node
+                .annotations
+                .get_strs(&TEST_PATH_ARGUMENT_LITERALS)
+                .unwrap_or_default();
+            let scans_package = node
+                .annotations
+                .get(&TEST_SCANS_PACKAGE)
+                .unwrap_or_default();
+            (!literals.is_empty() || scans_package).then(|| TestInputs {
+                test: node.file_id,
+                path: node.path.as_str(),
+                literals,
+                path_arguments,
+                scans_package,
+            })
+        })
+        .collect();
+    let modules: Vec<ModuleInputs<'_>> = nodes
+        .par_iter()
+        .filter_map(|node| {
+            let anchored = node
+                .annotations
+                .get_strs(&MODULE_ANCHORED_LITERALS)
+                .unwrap_or_default();
+            let unanchored = node
+                .annotations
+                .get_strs(&MODULE_UNANCHORED_LITERALS)
+                .unwrap_or_default();
+            (!anchored.is_empty() || !unanchored.is_empty()).then(|| ModuleInputs {
+                module: node.file_id,
+                path: node.path.as_str(),
+                anchored,
+                unanchored,
+            })
+        })
+        .collect();
+    if tests.is_empty() && modules.is_empty() {
+        return Vec::new();
+    }
+    let packages: Vec<(String, String)> = ctx
+        .topology
+        .packages()
+        .iter()
+        .filter_map(|package| {
+            let relative = package.path.strip_prefix(ctx.root).ok()?;
+            Some((
+                package.name.clone(),
+                relative.to_string_lossy().replace('\\', "/"),
+            ))
+        })
+        .collect();
+    let resolver = Resolver {
+        index: PathIndex::new(nodes.iter().map(|node| (node.path.as_str(), node.file_id))),
+        packages: PackageNames::new(&packages),
+    };
+    let roots = package_roots(
+        ctx,
+        tests
+            .iter()
+            .map(|test| test.path)
+            .chain(modules.iter().map(|module| module.path)),
+    );
+    let mut edges: Vec<Vec<FileEdge>> = tests
+        .par_iter()
+        .map_init(Scratch::default, |scratch, test| {
+            let package = roots[parent(test.path)].as_str();
+            resolver.resolve(test, package, scratch);
+            resolved_edges(test.test, &scratch.unique)
+        })
+        .collect();
+    let module_edges: Vec<Vec<FileEdge>> = modules
+        .par_iter()
+        .map_init(Scratch::default, |scratch, module| {
+            let package = roots[parent(module.path)].as_str();
+            resolver.resolve_module(module, package, scratch);
+            resolved_edges(module.module, &scratch.unique)
+        })
+        .collect();
+    edges.extend(module_edges);
+    edges
+}
+
+fn resolved_edges(from: FileId, targets: &[FileId]) -> Vec<FileEdge> {
+    targets
+        .iter()
+        .map(|target| FileEdge {
+            from,
+            to: *target,
+            kind: EdgeKind::Resolved,
+            is_type_only: false,
+            symbol_flow: None,
+            raw_specifier: None,
+        })
+        .collect()
+}
+
+fn drop_literals(ctx: &mut ReducerContext<'_>) {
+    let carriers: Vec<FileId> = ctx
+        .graph
+        .nodes_by_path()
+        .filter(|node| {
+            node.annotations.has(&TEST_INPUT_LITERALS)
+                || node.annotations.has(&TEST_PATH_ARGUMENT_LITERALS)
+                || node.annotations.has(&MODULE_ANCHORED_LITERALS)
+                || node.annotations.has(&MODULE_UNANCHORED_LITERALS)
+        })
+        .map(|node| node.file_id)
+        .collect();
+    for id in carriers {
+        if let Some(node) = ctx.graph.node_mut(id) {
+            node.annotations.remove(&TEST_INPUT_LITERALS);
+            node.annotations.remove(&TEST_PATH_ARGUMENT_LITERALS);
+            node.annotations.remove(&MODULE_ANCHORED_LITERALS);
+            node.annotations.remove(&MODULE_UNANCHORED_LITERALS);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use soll_core::InternId;
+
+    use super::*;
+
+    const PATHS: [&str; 15] = [
+        "package.json",
+        "Makefile",
+        "docs/guide.md",
+        "packages/ui/package.json",
+        "packages/ui/src/a.ts",
+        "packages/ui/src/b.ts",
+        "packages/ui/test/x.test.ts",
+        "packages/ui/fixtures/data.json",
+        "packages/ui/fixtures/sub/deep.json",
+        "packages/app/package.json",
+        "packages/app/src/index.ts",
+        "packages/app/test/bundle/entry.test.ts",
+        "packages/app/test/bundle/styles.css",
+        "e2e/specs/pages.spec.ts",
+        "e2e/specs/data.json",
+    ];
+
+    const PACKAGES: [(&str, &str); 5] = [
+        ("@acme/ui", "packages/ui"),
+        ("@acme/app", "packages/app"),
+        ("ui", "packages/ui"),
+        ("@acme/ui", "packages/app"),
+        ("@acme/root", ""),
+    ];
+
+    const POOL: [&str; 22] = [
+        "",
+        ".",
+        "..",
+        "docs",
+        "guide.md",
+        "packages",
+        "ui",
+        "src",
+        "a.ts",
+        "fixtures",
+        "data.json",
+        "sub",
+        "deep.json",
+        "@acme",
+        "test",
+        "bundle",
+        "e2e",
+        "specs",
+        "nope",
+        "Makefile",
+        "package.json",
+        "app",
+    ];
+
+    const CONTEXTS: [(&str, &str); 4] = [
+        ("packages/ui/test/x.test.ts", "packages/ui"),
+        ("packages/app/test/bundle/entry.test.ts", "packages/app"),
+        ("e2e/specs/pages.spec.ts", ""),
+        ("packages/ui/fixtures/sub/probe.test.ts", "packages/ui"),
+    ];
+
+    fn file_id(index: usize) -> FileId {
+        FileId::new(InternId(index as u32 + 1))
+    }
+
+    fn reference_normalize(base: &str, literal: &str) -> Option<String> {
+        let mut parts: Vec<&str> = base.split('/').filter(|part| !part.is_empty()).collect();
+        for part in literal.split('/') {
+            match part {
+                "" | "." => {}
+                ".." => {
+                    parts.pop()?;
+                }
+                part => parts.push(part),
+            }
+        }
+        Some(parts.join("/"))
+    }
+
+    fn reference_under(by_path: &BTreeMap<String, FileId>, directory: &str) -> Vec<FileId> {
+        if directory.is_empty() {
+            return by_path.values().copied().collect();
+        }
+        let prefix = format!("{directory}/");
+        by_path
+            .range(prefix.clone()..)
+            .take_while(|(path, _)| path.starts_with(&prefix))
+            .map(|(_, id)| *id)
+            .collect()
+    }
+
+    fn reference_contains(directory: &str, path: &str) -> bool {
+        directory.is_empty() || path == directory || path.starts_with(&format!("{directory}/"))
+    }
+
+    fn reference_targets(
+        by_path: &BTreeMap<String, FileId>,
+        candidate: &str,
+        package: &str,
+        exact_only: bool,
+        path_argument: bool,
+    ) -> Vec<FileId> {
+        if let Some(id) = by_path.get(candidate) {
+            return vec![*id];
+        }
+        if exact_only {
+            return Vec::new();
+        }
+        if reference_contains(candidate, package) && !(path_argument && candidate == package) {
+            return Vec::new();
+        }
+        reference_under(by_path, candidate)
+    }
+
+    fn reference_resolve(
+        by_path: &BTreeMap<String, FileId>,
+        packages: &[(String, String)],
+        test: &TestInputs<'_>,
+        package: &str,
+    ) -> Vec<FileId> {
+        let directory = parent(test.path);
+        let mut targets: Vec<FileId> = Vec::new();
+        for literal in &test.literals {
+            if literal.is_empty() || literal.starts_with('/') || literal.contains("://") {
+                continue;
+            }
+            let mut candidates: Vec<String> = [directory, package, ""]
+                .iter()
+                .filter_map(|base| reference_normalize(base, literal))
+                .collect();
+            for (name, path) in packages {
+                if let Some(rest) = literal.strip_prefix(&format!("{name}/")) {
+                    candidates.extend(reference_normalize(path, rest));
+                }
+            }
+            let exact_only = !literal.contains('/');
+            let path_argument = test.path_arguments.contains(literal);
+            for candidate in candidates.iter().filter(|candidate| !candidate.is_empty()) {
+                targets.extend(reference_targets(
+                    by_path,
+                    candidate,
+                    package,
+                    exact_only,
+                    path_argument,
+                ));
+            }
+        }
+        if test.scans_package {
+            let scope = if package.is_empty() {
+                directory
+            } else {
+                package
+            };
+            targets.extend(reference_under(by_path, scope));
+        }
+        let mut seen = FxHashSet::default();
+        targets
+            .into_iter()
+            .filter(|target| *target != test.test && seen.insert(*target))
+            .collect()
+    }
+
+    fn literals() -> Vec<String> {
+        let mut literals: Vec<String> = POOL.iter().map(|segment| segment.to_string()).collect();
+        let mut previous = literals.clone();
+        for depth in 2..=4 {
+            let mut next = Vec::new();
+            for prefix in &previous {
+                for (position, segment) in POOL.iter().enumerate() {
+                    if depth == 4 && position % 11 != prefix.len() % 11 {
+                        continue;
+                    }
+                    next.push(format!("{prefix}/{segment}"));
+                }
+            }
+            literals.extend(next.iter().cloned());
+            previous = next;
+        }
+        literals.extend(
+            [
+                "/docs/guide.md",
+                "https://example.invalid/docs/guide.md",
+                "@acme/ui/fixtures/data.json",
+                "@acme/ui/",
+                "@acme/ui/./",
+                "@acme/ui",
+                "@acme/root/docs",
+                "@acme/app/../ui/src",
+                "ui/src/a.ts",
+                "ui/",
+                "ünï/cödé/data.json",
+                "packages/ui/test/../fixtures/data.json",
+                "../../docs/guide.md",
+                "../../../docs/guide.md",
+                "./packages/",
+                "packages/ui/src/a.ts/",
+            ]
+            .iter()
+            .map(|literal| literal.to_string()),
+        );
+        literals
+    }
+
+    #[test]
+    fn read_inputs_resolver_equals_the_per_literal_reference_for_every_literal() {
+        let by_path: BTreeMap<String, FileId> = PATHS
+            .iter()
+            .enumerate()
+            .map(|(index, path)| (path.to_string(), file_id(index)))
+            .collect();
+        let packages: Vec<(String, String)> = PACKAGES
+            .iter()
+            .map(|(name, path)| (name.to_string(), path.to_string()))
+            .collect();
+        let resolver = Resolver {
+            index: PathIndex::new(
+                PATHS
+                    .iter()
+                    .enumerate()
+                    .map(|(index, path)| (*path, file_id(index))),
+            ),
+            packages: PackageNames::new(&packages),
+        };
+        let literals = literals();
+        let mut scratch = Scratch::default();
+        let mut resolved = 0;
+        for (path, package) in CONTEXTS {
+            for literal in &literals {
+                for path_argument in [false, true] {
+                    let test = TestInputs {
+                        test: file_id(PATHS.len()),
+                        path,
+                        literals: vec![literal.as_str()],
+                        path_arguments: if path_argument {
+                            vec![literal.as_str()]
+                        } else {
+                            Vec::new()
+                        },
+                        scans_package: false,
+                    };
+                    resolver.resolve(&test, package, &mut scratch);
+                    let expected = reference_resolve(&by_path, &packages, &test, package);
+                    assert_eq!(
+                        scratch.unique, expected,
+                        "{path} {literal:?} {path_argument}"
+                    );
+                    resolved += usize::from(!expected.is_empty());
+                }
+            }
+            let scan = TestInputs {
+                test: file_id(PATHS.len()),
+                path,
+                literals: Vec::new(),
+                path_arguments: Vec::new(),
+                scans_package: true,
+            };
+            resolver.resolve(&scan, package, &mut scratch);
+            let expected = reference_resolve(&by_path, &packages, &scan, package);
+            assert_eq!(scratch.unique, expected, "{path} scans the package");
+            resolved += usize::from(!expected.is_empty());
+        }
+        assert!(resolved > 1000, "the control resolved {resolved} cases");
+    }
+
+    #[test]
+    fn read_inputs_resolver_equals_the_reference_for_many_literals_of_one_test() {
+        let by_path: BTreeMap<String, FileId> = PATHS
+            .iter()
+            .enumerate()
+            .map(|(index, path)| (path.to_string(), file_id(index)))
+            .collect();
+        let packages: Vec<(String, String)> = PACKAGES
+            .iter()
+            .map(|(name, path)| (name.to_string(), path.to_string()))
+            .collect();
+        let resolver = Resolver {
+            index: PathIndex::new(
+                PATHS
+                    .iter()
+                    .enumerate()
+                    .map(|(index, path)| (*path, file_id(index))),
+            ),
+            packages: PackageNames::new(&packages),
+        };
+        let literals = literals();
+        let mut scratch = Scratch::default();
+        for (path, package) in CONTEXTS {
+            for chunk in literals.chunks(37) {
+                let test = TestInputs {
+                    test: file_id(PATHS.len()),
+                    path,
+                    literals: chunk.iter().map(String::as_str).collect(),
+                    path_arguments: chunk.iter().map(String::as_str).step_by(2).collect(),
+                    scans_package: false,
+                };
+                resolver.resolve(&test, package, &mut scratch);
+                let expected = reference_resolve(&by_path, &packages, &test, package);
+                assert_eq!(scratch.unique, expected, "{path}");
+            }
+        }
+    }
+
+    #[test]
+    fn read_inputs_names_of_equal_the_directories_and_segments_of_each_path() {
+        let paths = [
+            "a/b/c.ts",
+            "a/b/d.ts",
+            "a//e.ts",
+            "/f.ts",
+            "g.ts",
+            "a/h/i/j.ts",
+        ];
+        let entries: Vec<(&str, FileId)> = paths
+            .iter()
+            .enumerate()
+            .map(|(index, path)| (*path, file_id(index)))
+            .collect();
+        let (directories, segments, longest) = names_of(&entries);
+        let mut expected_directories = FxHashSet::default();
+        let mut expected_segments = FxHashSet::default();
+        for path in paths {
+            let mut start = 0;
+            for segment in path.split('/') {
+                let end = start + segment.len();
+                expected_segments.insert(segment);
+                if end < path.len() {
+                    expected_directories.insert(&path[..end]);
+                }
+                start = end + 1;
+            }
+        }
+        assert_eq!(directories, expected_directories);
+        assert_eq!(segments, expected_segments);
+        assert_eq!(longest, "a/h/i/j.ts".len());
+    }
+
+    #[test]
+    fn read_inputs_normalize_resolves_parent_segments() {
+        let mut buffer = String::new();
+        assert!(normalize_into(
+            &mut buffer,
+            "packages/ui/test",
+            "../MARKS.md"
+        ));
+        assert_eq!(buffer, "packages/ui/MARKS.md");
+        assert!(!normalize_into(&mut buffer, "", "../x"));
+    }
+
+    #[test]
+    fn read_inputs_targets_of_a_bare_word_are_an_exact_file_only() {
+        let index =
+            PathIndex::new([("docs/guide.md", file_id(0)), ("Makefile", file_id(1))].into_iter());
+        let mut targets = Vec::new();
+        index.targets("docs", "", true, false, &mut targets);
+        assert!(targets.is_empty());
+        index.targets("docs", "", false, false, &mut targets);
+        assert_eq!(targets, vec![file_id(0)]);
+        targets.clear();
+        index.targets("Makefile", "", true, false, &mut targets);
+        assert_eq!(targets, vec![file_id(1)]);
+    }
+
+    #[test]
+    fn read_inputs_targets_skip_an_ancestor_of_the_package() {
+        let index = PathIndex::new([("packages/ui/a.ts", file_id(0))].into_iter());
+        let mut targets = Vec::new();
+        index.targets("packages", "packages/ui", false, false, &mut targets);
+        assert!(targets.is_empty());
+    }
+
+    #[test]
+    fn read_inputs_targets_skip_a_candidate_longer_than_any_path() {
+        let index = PathIndex::new([("a/b.ts", file_id(0))].into_iter());
+        let mut targets = Vec::new();
+        index.targets("a/b.ts/c.ts", "", false, false, &mut targets);
+        assert!(targets.is_empty());
+        index.targets("a/b.ts", "", false, false, &mut targets);
+        assert_eq!(targets, vec![file_id(0)]);
+    }
+
+    #[test]
+    fn read_inputs_may_name_rejects_a_literal_whose_last_segment_is_in_no_path() {
+        let index = PathIndex::new([("docs/guide.md", file_id(0))].into_iter());
+        assert!(index.may_name("guide.md"));
+        assert!(index.may_name("x/docs/"));
+        assert!(index.may_name("../.."));
+        assert!(!index.may_name("label-0123"));
+        assert!(!index.may_name("docs/other.md"));
+    }
+
+    const PACKAGE_FILES: [&str; 4] = [
+        "pkg/package.json",
+        "pkg/src/unrelated.ts",
+        "pkg/test/a.test.ts",
+        "pkg/fixtures/data.json",
+    ];
+
+    fn resolved_package_files(literals: &[&str], path_arguments: &[&str]) -> Vec<&'static str> {
+        let packages: Vec<(String, String)> = Vec::new();
+        let resolver = Resolver {
+            index: PathIndex::new(
+                PACKAGE_FILES
+                    .iter()
+                    .enumerate()
+                    .map(|(index, path)| (*path, file_id(index))),
+            ),
+            packages: PackageNames::new(&packages),
+        };
+        let test = TestInputs {
+            test: file_id(2),
+            path: PACKAGE_FILES[2],
+            literals: literals.to_vec(),
+            path_arguments: path_arguments.to_vec(),
+            scans_package: false,
+        };
+        let mut scratch = Scratch::default();
+        resolver.resolve(&test, "pkg", &mut scratch);
+        scratch
+            .unique
+            .iter()
+            .map(|target| {
+                PACKAGE_FILES
+                    .iter()
+                    .enumerate()
+                    .find(|(index, _)| file_id(*index) == *target)
+                    .map(|(_, path)| *path)
+                    .expect("a known file")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn read_inputs_targets_skip_the_package_itself_for_a_literal() {
+        let index = PathIndex::new([("pkg/src/a.ts", file_id(0))].into_iter());
+        let mut targets = Vec::new();
+        index.targets("pkg", "pkg", false, false, &mut targets);
+        assert!(targets.is_empty());
+    }
+
+    #[test]
+    fn read_inputs_targets_name_the_package_itself_for_a_path_argument() {
+        let index = PathIndex::new([("pkg/src/a.ts", file_id(0))].into_iter());
+        let mut targets = Vec::new();
+        index.targets("pkg", "pkg", false, true, &mut targets);
+        assert_eq!(targets, vec![file_id(0)]);
+    }
+
+    #[test]
+    fn read_inputs_targets_skip_an_ancestor_of_the_package_for_a_path_argument() {
+        let index = PathIndex::new([("pkg/sub/a.ts", file_id(0))].into_iter());
+        let mut targets = Vec::new();
+        index.targets("pkg", "pkg/sub", false, true, &mut targets);
+        assert!(targets.is_empty());
+    }
+
+    #[test]
+    fn read_inputs_path_argument_of_the_package_root_names_each_file_of_the_package() {
+        for literal in ["./", "../"] {
+            let resolved = resolved_package_files(&[literal], &[literal]);
+            assert!(resolved.contains(&"pkg/src/unrelated.ts"), "{resolved:?}");
+            assert!(resolved.contains(&"pkg/fixtures/data.json"), "{resolved:?}");
+        }
+    }
+
+    #[test]
+    fn read_inputs_path_argument_does_not_name_the_package_for_another_literal() {
+        let resolved = resolved_package_files(&["./"], &["../"]);
+        assert!(!resolved.contains(&"pkg/src/unrelated.ts"), "{resolved:?}");
+    }
+
+    #[test]
+    fn read_inputs_dot_slash_literal_does_not_name_an_unrelated_file_of_the_package() {
+        let resolved = resolved_package_files(&["./"], &[]);
+        assert!(!resolved.contains(&"pkg/src/unrelated.ts"), "{resolved:?}");
+        assert!(
+            !resolved.contains(&"pkg/fixtures/data.json"),
+            "{resolved:?}"
+        );
+    }
+
+    #[test]
+    fn read_inputs_parent_url_literal_does_not_name_an_unrelated_file_of_the_package() {
+        let resolved = resolved_package_files(&["../"], &[]);
+        assert!(!resolved.contains(&"pkg/src/unrelated.ts"), "{resolved:?}");
+        assert!(
+            !resolved.contains(&"pkg/fixtures/data.json"),
+            "{resolved:?}"
+        );
+    }
+
+    const MODULE_PATHS: [&str; 7] = [
+        "pkg/package.json",
+        "pkg/src/infra/migrations.ts",
+        "pkg/src/service/paths.ts",
+        "pkg/src/other.ts",
+        "pkg/db/migrations/0001_init.sql",
+        "pkg/db/migrations/0002_x.sql",
+        "pkg/presets/recipes/presets.json",
+    ];
+
+    fn module_targets(path: &str, anchored: &[&str], unanchored: &[&str]) -> Vec<&'static str> {
+        let resolver = Resolver {
+            index: PathIndex::new(
+                MODULE_PATHS
+                    .iter()
+                    .enumerate()
+                    .map(|(index, path)| (*path, file_id(index))),
+            ),
+            packages: PackageNames::new(&[]),
+        };
+        let module = ModuleInputs {
+            module: file_id(
+                MODULE_PATHS
+                    .iter()
+                    .position(|p| *p == path)
+                    .expect("a path"),
+            ),
+            path,
+            anchored: anchored.to_vec(),
+            unanchored: unanchored.to_vec(),
+        };
+        let mut scratch = Scratch::default();
+        resolver.resolve_module(&module, "pkg", &mut scratch);
+        let mut found: Vec<&'static str> = scratch
+            .unique
+            .iter()
+            .map(|id| MODULE_PATHS[id.0 .0 as usize - 1])
+            .collect();
+        found.sort_unstable();
+        found
+    }
+
+    #[test]
+    fn read_inputs_module_anchored_literal_names_the_files_under_a_directory() {
+        assert_eq!(
+            module_targets("pkg/src/infra/migrations.ts", &["../../db/migrations"], &[]),
+            [
+                "pkg/db/migrations/0001_init.sql",
+                "pkg/db/migrations/0002_x.sql"
+            ]
+        );
+    }
+
+    #[test]
+    fn read_inputs_module_unanchored_literal_resolves_against_the_package_root() {
+        assert_eq!(
+            module_targets("pkg/src/service/paths.ts", &[], &["../presets/recipes"]),
+            ["pkg/presets/recipes/presets.json"]
+        );
+    }
+
+    #[test]
+    fn read_inputs_module_anchored_literal_does_not_resolve_against_the_package_root() {
+        assert!(
+            module_targets("pkg/src/service/paths.ts", &["../presets/recipes"], &[]).is_empty()
+        );
+    }
+
+    #[test]
+    fn read_inputs_module_literal_of_a_directory_that_holds_the_module_gives_no_edge() {
+        for literal in ["..", "../..", "../../src", "../../src/", "../infra", "."] {
+            assert!(
+                module_targets("pkg/src/infra/migrations.ts", &[literal], &[literal]).is_empty(),
+                "{literal}"
+            );
+        }
+    }
+
+    #[test]
+    fn read_inputs_module_literal_without_a_slash_names_an_exact_file_only() {
+        assert!(module_targets("pkg/src/service/paths.ts", &["db"], &["db", "presets"]).is_empty());
+        assert_eq!(
+            module_targets("pkg/src/service/paths.ts", &["../other.ts"], &[]),
+            ["pkg/src/other.ts"]
+        );
+        assert_eq!(
+            module_targets("pkg/src/service/paths.ts", &[], &["package.json"]),
+            ["pkg/package.json"]
+        );
+    }
+
+    #[test]
+    fn read_inputs_module_literal_that_cannot_resolve_gives_no_edge() {
+        assert!(module_targets(
+            "pkg/src/service/paths.ts",
+            &["/abs/db", "https://example.invalid/db", ""],
+            &["../../../../../x", "nope/never"]
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn read_inputs_without_leading_parents_strips_only_the_leading_segments() {
+        assert_eq!(without_leading_parents("../../a/../b"), "a/../b");
+        assert_eq!(without_leading_parents("./../a"), "a");
+        assert_eq!(without_leading_parents("../.."), "");
+        assert_eq!(without_leading_parents("a/b"), "a/b");
+    }
+}
