@@ -89,8 +89,10 @@ impl Plugin for GhaPlugin {
     fn affected_projection(
         &self,
         ctx: &ProjectionContext<'_>,
-    ) -> Option<Box<dyn erased_serde::Serialize>> {
-        let affected = ctx.affected?;
+    ) -> Result<Option<Box<dyn erased_serde::Serialize>>, String> {
+        let Some(affected) = ctx.affected else {
+            return Ok(None);
+        };
         let mut jobs = Vec::new();
 
         for &file_id in affected.all_files() {
@@ -105,7 +107,7 @@ impl Plugin for GhaPlugin {
         }
 
         jobs.sort_by(|a, b| (&a.workflow, &a.job).cmp(&(&b.workflow, &b.job)));
-        Some(Box::new(GhaAffectedData { jobs }))
+        Ok(Some(Box::new(GhaAffectedData { jobs })))
     }
 
     fn inspect_projection(
@@ -243,7 +245,7 @@ mod tests {
         };
 
         let plugin = GhaPlugin;
-        let projection = plugin.affected_projection(&ctx);
+        let projection = plugin.affected_projection(&ctx).unwrap();
         assert!(projection.is_some());
 
         let json = serde_json::to_value(&*projection.unwrap()).unwrap();
@@ -270,7 +272,7 @@ mod tests {
         };
 
         let plugin = GhaPlugin;
-        assert!(plugin.affected_projection(&ctx).is_none());
+        assert!(plugin.affected_projection(&ctx).unwrap().is_none());
     }
 
     #[test]

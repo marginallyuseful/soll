@@ -7,6 +7,7 @@
 
 pub mod bun;
 pub mod css_pipeline;
+mod cycle_baseline;
 pub mod dynamic_imports;
 pub mod generated;
 pub mod generated_sources;
@@ -19,6 +20,7 @@ pub mod pytest;
 pub mod python;
 pub mod python_cycles;
 pub mod rust;
+pub mod ts_cycles;
 pub mod tsconfig_dep;
 pub mod vite_config;
 pub mod vitest;
@@ -50,5 +52,6 @@ pub fn default_plugins() -> Vec<Box<dyn Plugin>> {
         Box::new(generated::GeneratedPlugin::new()),
         Box::new(generated_sources::GeneratedSourcesPlugin::new()),
         Box::new(python_cycles::PythonCyclesPlugin),
+        Box::new(ts_cycles::TsCyclesPlugin::new()),
     ]
 }

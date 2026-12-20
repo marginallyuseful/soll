@@ -10,6 +10,7 @@ use soll_graph::cycles::detect_cycles;
 use soll_graph::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 use soll_graph::types::{EdgeKind, FileEdge, ImportGraph};
 
+use super::cycle_baseline::read_baseline;
 use crate::traits::{Plugin, ProjectionContext, ReducerPhase};
 
 const BASELINE_FILE: &str = "python-cycles.baseline.json";
@@ -68,10 +69,10 @@ impl Plugin for PythonCyclesPlugin {
     fn affected_projection(
         &self,
         ctx: &ProjectionContext<'_>,
-    ) -> Option<Box<dyn erased_serde::Serialize>> {
+    ) -> Result<Option<Box<dyn erased_serde::Serialize>>, String> {
+        let baseline = read_baseline(ctx.root, BASELINE_FILE)?;
         let cycles = python_import_cycles(ctx.graph);
-        let baseline = read_baseline(ctx.root);
-        Some(Box::new(CycleReport::compare(cycles, &baseline)))
+        Ok(Some(Box::new(CycleReport::compare(cycles, &baseline))))
     }
 }
 
@@ -101,13 +102,6 @@ impl CycleReport {
             removable: removable.into_iter().collect(),
         }
     }
-}
-
-fn read_baseline(root: &Path) -> Vec<Cycle> {
-    std::fs::read_to_string(root.join(BASELINE_FILE))
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
 }
 
 fn python_import_cycles(graph: &ImportGraph) -> Vec<Cycle> {

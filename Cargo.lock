@@ -2554,6 +2554,7 @@ name = "soll-plugin"
 version = "0.1.0"
 dependencies = [
  "erased-serde",
+ "globset",
  "rustc-hash",
  "serde",
  "serde_json",

@@ -785,7 +785,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
             root: &graph_input.root,
             changed_paths: &changed_root_relative,
         };
-        match plugin.affected_projection(&projection_ctx) {
+        match plugin.affected_projection(&projection_ctx)? {
             Some(data) => {
                 let json_value = serde_json::to_value(&*data).map_err(|e| e.to_string())?;
                 let envelope = serde_json::json!({
@@ -1109,21 +1109,24 @@ fn run_check(args: CheckArgs) -> Result<(), i32> {
         changed_paths: &[],
     };
 
-    let projection = plugin.affected_projection(&projection_ctx).ok_or_else(|| {
-        let response: CliResponse<serde_json::Value> = CliResponse::err(vec![CliError {
-            code: "NO_PROJECTION".to_string(),
-            message: format!(
-                "plugin '{}' does not support affected projections",
-                args.plugin
-            ),
-            file: None,
-            line: None,
-            column: None,
-            help: None,
-        }]);
-        response.print();
-        1i32
-    })?;
+    let projection = plugin
+        .affected_projection(&projection_ctx)
+        .map_err(invalid_config)?
+        .ok_or_else(|| {
+            let response: CliResponse<serde_json::Value> = CliResponse::err(vec![CliError {
+                code: "NO_PROJECTION".to_string(),
+                message: format!(
+                    "plugin '{}' does not support affected projections",
+                    args.plugin
+                ),
+                file: None,
+                line: None,
+                column: None,
+                help: None,
+            }]);
+            response.print();
+            1i32
+        })?;
 
     // Serialize the projection data to a JSON value for envelope construction.
     let json_value = serde_json::to_value(&*projection).map_err(|e| {

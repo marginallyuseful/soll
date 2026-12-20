@@ -17,6 +17,7 @@ soll-pytest-config = { path = "../pytest-config" }
 soll-resolver = { path = "../resolver" }
 rustc-hash = "2"
 erased-serde = "0.4"
+globset = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
