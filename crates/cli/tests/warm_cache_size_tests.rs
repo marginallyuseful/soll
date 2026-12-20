@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
@@ -98,7 +99,7 @@ fn write_repository(root: &Path, shape: &Shape) {
     write(
         root,
         "package.json",
-        "{ \"name\": \"@synth/root\", \"private\": true }\n",
+        "{ \"name\": \"@synth/root\", \"private\": true, \"workspaces\": [\"packages/*\"] }\n",
     );
     for package in 0..shape.packages {
         let base = format!("packages/p{package:02}");
@@ -168,6 +169,28 @@ impl Run {
 
     fn graph_cache_hit(&self) -> bool {
         self.envelope["timing"].get("factsCache").is_none()
+    }
+
+    fn digest(&self) -> u64 {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.selected().hash(&mut hasher);
+        hasher.finish()
+    }
+
+    fn reducer_ms(&self, name: &str) -> u64 {
+        self.envelope["timing"]["graphReducers"]["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|item| item["name"] == name)
+            .filter_map(|item| item["ms"].as_u64())
+            .sum()
+    }
+
+    fn graph_reducers_ms(&self) -> f64 {
+        self.envelope["timing"]["graphReducers"]["totalMs"]
+            .as_u64()
+            .unwrap_or_default() as f64
     }
 
     fn phase(&self, key: &str) -> u64 {
@@ -352,25 +375,33 @@ fn binaries() -> Vec<(String, PathBuf)> {
     }
 }
 
+fn median_of(runs: &[Run], value: impl Fn(&Run) -> f64) -> f64 {
+    median(runs.iter().map(value).collect())
+}
+
 fn report(label: &str, state: &str, runs: &[Run]) {
-    let phase = |key: &str| {
-        median(
-            runs.iter()
-                .map(|run| run.phase(key) as f64)
-                .collect::<Vec<_>>(),
-        ) as u64
-    };
+    let phase = |key: &str| median_of(runs, |run| run.phase(key) as f64) as u64;
     println!(
-        "BENCH {label} {state} selected={} bytes={} processWallMs={:.1} wallUs={} graphCacheUs={} manifestLoadUs={} outputUs={} factsUs={} reducersUs={}",
+        "BENCH {label} {state} selected={} bytes={} processWallMs={:.1} wallUs={} graphCacheUs={} manifestLoadUs={} outputUs={} factsUs={} reducersUs={} testInputsMs={} graphReducersMs={}",
         runs[0].selected().len(),
         runs[0].stdout.len(),
-        median(runs.iter().map(|run| run.wall_ms).collect()),
+        median_of(runs, |run| run.wall_ms),
         phase("wallUs"),
         phase("graphCacheUs"),
         phase("manifestLoadUs"),
         phase("outputUs"),
         phase("factsUs"),
         phase("reducersUs"),
+        median_of(runs, |run| run.reducer_ms("TestInputs") as f64) as u64,
+        median_of(runs, Run::graph_reducers_ms) as u64,
+    );
+}
+
+fn report_selection(label: &str, state: &str, run: &Run) {
+    println!(
+        "SELECT {label} {state} changed={DATA_FIXTURE} selected={} digest={:016x}",
+        run.selected().len(),
+        run.digest()
     );
 }
 
@@ -383,11 +414,11 @@ fn warm_affected_wall_time_of_the_synthetic_repository() {
         let root = copies.path().join(&label);
         copy_repository(origin.path(), &root);
         let args = ["affected", "--changed", BENCH_CHANGED];
-        let cache_run = run_binary(&binary, &root, &args);
-        assert!(
-            !cache_run.graph_cache_hit(),
-            "{label}: the cache run builds"
-        );
+        let data_args = ["affected", "--changed", DATA_FIXTURE];
+        let cold = run_binary(&binary, &root, &data_args);
+        assert!(!cold.graph_cache_hit(), "{label}: the cache run builds");
+        report_selection(&label, "cold", &cold);
+        report_selection(&label, "warm", &run_binary(&binary, &root, &data_args));
         let warm: Vec<Run> = (0..BENCH_RUNS)
             .map(|_| run_binary(&binary, &root, &args))
             .collect();
@@ -407,5 +438,6 @@ fn warm_affected_wall_time_of_the_synthetic_repository() {
             .map(|_| run_binary(&binary, &root, &args))
             .collect();
         report(&label, "dirty", &dirty);
+        report_selection(&label, "dirty", &run_binary(&binary, &root, &data_args));
     }
 }
