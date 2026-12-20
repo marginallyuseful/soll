@@ -23,9 +23,11 @@ pub enum ManifestKind {
     YarnLock,
     /// `bun.lock`.
     BunLock,
-    /// `package.json` — diffed by field: dependency sections select the
-    /// changed dependency names, every other field deopts unless it is on the
-    /// inert allowlist.
+    /// `package.json` — diffed by field. Dependency sections select the
+    /// changed dependency names, except a workspace, link, file or portal
+    /// spec, which deopts. Every field outside the inert list (`version`,
+    /// `description`, `keywords`, `license`, `author`, `contributors`,
+    /// `repository`, `homepage`, `bugs`, `funding`, `private`) deopts.
     PackageJson,
     /// `Cargo.lock` — recognised for deopt, not precisely diffed (yet).
     CargoLock,

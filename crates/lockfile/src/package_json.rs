@@ -12,6 +12,8 @@ const DEPENDENCY_FIELDS: [&str; 4] = [
 
 const LINK_SPEC_PREFIXES: [&str; 4] = ["workspace:", "link:", "file:", "portal:"];
 
+/// Fields whose change selects nothing. Every field outside this list and the
+/// dependency sections deopts.
 const INERT_FIELDS: [&str; 11] = [
     "version",
     "description",
