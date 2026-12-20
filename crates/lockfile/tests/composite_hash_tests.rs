@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, HashMap};
 use soll_lockfile::composite::compute_composite_hashes;
 use soll_lockfile::types::{LockfileFormat, PackageSnapshot, ParsedLockfile};
 
-fn make_lockfile(pkgs: Vec<(&str, &str, Option<&str>, Vec<(&str, &str)>)>) -> ParsedLockfile {
+type PackageSpec<'a> = (&'a str, &'a str, Option<&'a str>, Vec<(&'a str, &'a str)>);
+
+fn make_lockfile(pkgs: Vec<PackageSpec>) -> ParsedLockfile {
     let mut packages = HashMap::new();
     for (name, version, integrity, deps) in pkgs {
         let mut resolved_deps = BTreeMap::new();
