@@ -32,6 +32,16 @@ const SUFFIX_HELPER: (&str, &str) = (
     "import json\nimport os\n\nBASE = os.path.join(os.path.dirname(__file__), \"data\")\n\n\ndef load(name):\n    with open(os.path.join(BASE, name.removesuffix(\".json\") + \".json\")) as handle:\n        return json.load(handle)\n",
 );
 
+const F_STRING_HELPER: (&str, &str) = (
+    "tests/utils.py",
+    "import json\nimport os\n\nFIXTURES = os.path.join(os.path.dirname(__file__), \"data\")\n\n\ndef load(name):\n    with open(f\"{FIXTURES}/{name}\") as handle:\n        return json.load(handle)\n",
+);
+
+const CONCATENATION_HELPER: (&str, &str) = (
+    "tests/utils.py",
+    "import json\n\n\ndef load(name):\n    with open(\"tests/data/\" + name) as handle:\n        return json.load(handle)\n",
+);
+
 const CASE: (&str, &str) = ("tests/data/case.json", "{\"value\": 1}\n");
 
 fn git(repository: &Path, args: &[&str]) {
@@ -114,6 +124,24 @@ fn change_of_a_data_file_selects_the_reader_of_an_os_path_join_helper() {
 #[test]
 fn change_of_a_data_file_selects_the_reader_of_a_helper_that_adds_a_suffix() {
     let repository = repository(&files_with(SUFFIX_HELPER));
+
+    let envelope = affected_pytest(repository.path(), CASE.0);
+
+    assert_eq!(test_files(&envelope), [TEST_OF_THE_CASE]);
+}
+
+#[test]
+fn change_of_a_data_file_selects_the_reader_of_an_f_string_helper() {
+    let repository = repository(&files_with(F_STRING_HELPER));
+
+    let envelope = affected_pytest(repository.path(), CASE.0);
+
+    assert_eq!(test_files(&envelope), [TEST_OF_THE_CASE]);
+}
+
+#[test]
+fn change_of_a_data_file_selects_the_reader_of_a_concatenation_helper() {
+    let repository = repository(&files_with(CONCATENATION_HELPER));
 
     let envelope = affected_pytest(repository.path(), CASE.0);
 
