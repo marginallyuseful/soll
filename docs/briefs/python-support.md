@@ -10,14 +10,14 @@ Python is harder to analyse than the current languages. An import runs code in e
 
 - Build a file-level import graph for Python projects.
 - Select the pytest test files that a change affects, with no false negatives.
-- Report each site that soll cannot analyse, with the error code, file, line, column and message. A class 4 report also has help text. An unknown `addopts` option goes into `warnings`, not into `errors`.
+- Report each site that soll cannot analyse, with the error code, file, line, column and message. In the output of `soll affected`, a class 4 report also has help text, and an unknown `addopts` option goes into `warnings`, not into `errors`. `soll check` and `soll inspect` put each diagnostic into `errors` with the code `DIAGNOSTIC` and no help.
 - Report Python import cycles as a soll check.
 - Give a list of code constraints that let soll select fewer tests, with measured numbers.
 
 ## Background
 
 - A new language touches the core `Language` enum, the parser, the facts dispatch, the cache enum, a resolver, a graph reducer and a plugin. PHP and Kotlin use this path.
-- The safety work reports each unresolved import as `UnresolvedImport` in `errors`, with file, line and column. `--strict` fails on it. Python reports use the same channel. A report of an unresolved Python import also has help text.
+- The safety work reports each unresolved import as `UnresolvedImport` in `errors`, with file, line and column. `--strict` fails on it. Python reports use the same channel. In the output of `soll affected`, a report of an unresolved Python import also has help text.
 - `crates/graph/src/cycles.rs` has `detect_cycles` and `cycles_to_diagnostics`. The Python cycle check calls `detect_cycles`. No step calls `cycles_to_diagnostics`.
 - `tree-sitter` 0.25 is already a parser dependency. `tree-sitter-python` is compatible with it.
 
@@ -119,7 +119,7 @@ pytest runs the examples of a doctest. An example can load a module, read a file
 
 #### TYPE_CHECKING imports
 
-Imports in `if TYPE_CHECKING` blocks give no edge, because pytest does not run them. These edges never stay, also when `addopts` makes source files test items. `--mypy` gives `runAll` with `checkerPlugin` (see "Reasons for `runAll`"). Other checker flags check each file alone, so they need no import edge.
+Imports in `if TYPE_CHECKING` blocks give no edge, because pytest does not run them. These edges never stay, also when `addopts` makes source files test items. `--mypy` and `-p pytest_mypy` give `runAll` with `checkerPlugin` (see "Reasons for `runAll`"). Other checker flags check each file alone, so they need no import edge.
 
 #### Import roots
 
@@ -145,6 +145,8 @@ Discovery gives the error `WorkspaceDiscoveryFailed` in these cases:
 - a `pyproject.toml` or a `hatch.toml` does not parse, or a workspace member pattern does not parse.
 
 A project file that soll cannot read gives the error `IoError`, not `WorkspaceDiscoveryFailed`.
+
+The pytest config reader also gives `WorkspaceDiscoveryFailed`, with the message prefix `pytest configuration:`. Examples are an unknown `addopts` option, an `addopts` option file (`@file`) and a `--pyargs` entry that soll cannot find. In the output of `soll affected`, an unknown `addopts` option goes into `warnings`.
 
 The message of the first two cases asks the user to give the source directories as extra roots. soll reads no `[plugins.python]` table. `PythonRoots::discover` accepts extra roots, but no caller gives any.
 
@@ -247,7 +249,7 @@ A candidate must resolve to at least one file or compiled module. The resolver m
 - `test*.txt` files are doctest items by default, also without `--doctest-modules`.
 - With `--doctest-modules`, each module is a test file. `conftest.py` is also a doctest source. `__main__.py` is not a doctest source. A `setup.py` whose text has `setuptools` or `distutils` is not one either.
 - A run does not walk a directory that `norecursedirs` matches surely. A pattern without `/` matches surely when it matches the directory name. A relative pattern with `/` matches surely when it matches the end of the path. This means the last whole components of the path relative to the repository root. The `*` can cross `/`. An absolute pattern never counts. A run does not walk a virtualenv directory either: a directory with `pyvenv.cfg` or `conda-meta/history`, unless `--collect-in-virtualenv` is set. A file below such a directory is not collected.
-- A file that is itself an initial path is collected, also when its directory is not walked. A `.py` file that is an initial path is a test file whatever `python_files` says. A `.txt` or `.rst` file that is an initial path is a doctest file.
+- A `norecursedirs` match does not stop the walk of an initial path that is a directory. It stops only the directories below it, as in pytest. A file that is itself an initial path is collected, also when its directory is not walked. A `.py` file that is an initial path is a test file whatever `python_files` says. A `.txt` or `.rst` file that is an initial path is a doctest file.
 - soll takes the union of pytest 8 and pytest 9. pytest 8 reads only `pytest.ini`, `.pytest.ini`, `[tool.pytest.ini_options]`, `tox.ini` and `setup.cfg`. pytest 9 also reads `pytest.toml`, `.pytest.toml` and `[tool.pytest]`. A file is a test file when either version collects it.
 - soll reads `-o` and `--override-ini` in `addopts` as a second settings set. A file is a test file when the settings with the override or the settings without it collect it.
 
@@ -255,7 +257,7 @@ A candidate must resolve to at least one file or compiled module. The resolver m
 
 - An edge to each `conftest.py` from its directory up to the repository root.
 - An edge to each `conftest.py` that a session of the config loads (`session_conftests`). Its session hooks can act on any test. The CI run collects like the full run up to pytest's deselect step, so it loads each of these files at the same time as the full run (see Projection).
-- An edge to each `pytest_plugins` module and each `-p` module.
+- An edge to each `pytest_plugins` module and each `-p` module. `pytest_plugins = []` gives no edge, because pytest loads no module. A list with only computed entries gives no edge. Each computed entry gives a site by its class (D1).
 - An edge to each module of a `pytest11` entry point of a project in the repository (`plugin_modules`). pytest loads these plugins automatically, also from an editable install, in each run of the environment. So each test file of each run gets an edge to these modules, also a test file of another project. One classifier (`crates/pytest-config/src/entry_points.rs`) serves the reader and the change detector. The reader resolves these tables: `[project.entry-points]`, `[tool.poetry.plugins]` and `[tool.flit.entrypoints]` in `pyproject.toml`, and `[options.entry_points]` in `setup.cfg`. A table with only other groups, such as `console_scripts`, declares no plugin.
 - The classifier flags these forms and does not read them. Each flagged file gives a diagnostic and the reason `unreadEntryPoints` to each entry, not only to the entries of its project (rule B, see "Reasons for `runAll`"). Reason: soll does not model environments, and an installed plugin acts in each run of its environment. The forms are:
   - `entry_points` in `[options]` of `setup.cfg`, inline or as `file:`;
@@ -279,7 +281,7 @@ A fixture can come from the test module, a `conftest.py` in the chain, a plugin,
 `soll affected pytest` gives one entry for each pytest run. A run uses at most one config. Its rootdir is the directory of that config. These runs exist:
 
 - one run for each config that governs its directory;
-- a default run at the repository root. It exists only when the repository root has no config. It uses the default settings. It exists also when nested configs exist, and in a repository without a config file.
+- a default run at the repository root. It exists only when the repository root has no config. It uses the default settings. It exists also when nested configs exist, and in a repository without a config file. A repository with no config and no test file has no entry for the default run.
 
 A root `tox.ini` without `[pytest]` and a root `setup.cfg` without `[tool:pytest]` are not configs. So the default run exists. A root `pyproject.toml` is a config also without a pytest table. It governs the root, so the root has no default run. The entry of that run has `config: "pyproject.toml"` and the default settings. A root `pyproject.toml` that does not parse and has no `[tool.pytest` text is not a config. So the default run exists.
 
@@ -303,7 +305,7 @@ Each entry has these fields:
 | `config`    | The config file, relative to the repository root. For the default run, `null`.                                                                                                                                                                                                                                                     |
 | `cwd`       | The working directory of the run. It is the same as `rootdir`.                                                                                                                                                                                                                                                                     |
 | `runAll`    | `true` when all tests of the run must run.                                                                                                                                                                                                                                                                                         |
-| `testFiles` | The selected test files, relative to `rootdir`, sorted by path. A file outside `rootdir` starts with `..`.                                                                                                                                                                                                                         |
+| `testFiles` | The selected test files, relative to `rootdir`. soll sorts them by the path from the repository root before it makes the paths relative. A file outside `rootdir` starts with `..`.                                                                                                                                                |
 | `args`      | The pytest arguments of the run, relative to `cwd`. They have no path argument (see below).                                                                                                                                                                                                                                        |
 | `reasons`   | The reasons for `runAll`. Each reason has a `kind` and a `path`: `unparsedConfig`, `deletedFile`, `manifestChanged`, `unreadEntryPoints`, `entryPointsChanged`, `afterDeselectHook`, `testFilesOutsideRootdir` or `doctestFileUnread`. The reason `checkerPlugin` has a `kind` and an `option` (see "Reasons for `runAll`" below). |
 
@@ -357,7 +359,7 @@ When `testFiles` is empty and `runAll` is `false`, CI does not run pytest for th
 - `afterDeselectHook`: a Python file defines a module-level function named `pytest_collection`, `pytest_collection_finish`, `pytest_collection_modifyitems`, `pytest_deselected`, `pytest_report_collectionfinish` or `pytest_runtestloop`. These hooks see the item list, the deselected items or the counts after the deselect step, so they can act on a different list than in the full run. soll does not read the hook options, so each `pytest_collection_modifyitems` counts. Each `pytest_collection` counts as a wrapper, because a wrapper reads `session.items` after the call. A hook method of a plugin object is not detected (see the limit above). soll does not check that pytest loads the file. A `conftest.py` gives `runAll` to each entry whose rootdir is at, above or below its directory, and to each entry whose run loads it as a session `conftest.py`. Another file, for example a plugin module, gives `runAll` to each entry. The reason has the path of the file.
 - `testFilesOutsideRootdir`: the run collects a test file outside its rootdir without exactly one initial path that holds it (see above). The reason has a `path`.
 - `doctestFileUnread`: a `--doctest-glob` pattern of the config matches a tracked file with a suffix other than `.txt`, `.rst` and `.md` (see "Config discovery"). A `.py` file that the pattern matches also counts. soll does not read the imports of that file. Each entry that collects the file gets `runAll` with this reason, for each change. The reason has the path of the file.
-- `checkerPlugin`: the `addopts` of the governing config of the entry have `--mypy`, one of the other known `--mypy-*` options, or `-p pytest_mypy` (also `-ppytest_mypy` and `-p=pytest_mypy`). The known options are in `SOURCE_CHECKER_FLAGS` and `SOURCE_CHECKER_VALUE_OPTIONS` in `crates/pytest-config/src/addopts.rs`. pytest 9.2.0 rejects `-p=pytest_mypy`. soll accepts it, as a superset. The reason has an `option` field: `--mypy` or `-p pytest_mypy`. Only the entry of that config gets `runAll`. pytest-mypy adds a mypy item for each collected `.py` file and a status item that fails on any mypy error in any checked file. So no selection below the full run is correct. A plugin without a cross-file item stays under decision B: an installed plugin gives no `runAll`. Limit: soll reads only the `addopts` of the config. It does not read a command-line `--mypy`, `PYTEST_ADDOPTS` or `-o addopts`.
+- `checkerPlugin`: the `addopts` of the governing config of the entry have `--mypy`, one of the other known `--mypy-*` options, or `-p pytest_mypy` (also `-ppytest_mypy` and `-p=pytest_mypy`). The known options are in `SOURCE_CHECKER_FLAGS` and `SOURCE_CHECKER_VALUE_OPTIONS` in `crates/pytest-config/src/addopts.rs`. pytest 9.2.0 rejects `-p=pytest_mypy`. soll accepts it, as a superset. The `option` field of the reason is `--mypy` for each `--mypy*` option and `-p pytest_mypy` for the `-p` forms. Only the entry of that config gets `runAll`. pytest-mypy adds a mypy item for each collected `.py` file and a status item that fails on any mypy error in any checked file. So no selection below the full run is correct. A plugin without a cross-file item stays under decision B: an installed plugin gives no `runAll`. Limit: soll reads only the `addopts` of the config. It does not read a command-line `--mypy`, `PYTEST_ADDOPTS` or `-o addopts`.
 
 Replaced rules:
 
@@ -383,7 +385,7 @@ Each site belongs to one of four classes. The class sets the taint rule. A taint
 | 3. In-memory execution             | `exec`, `eval` or `compile` of an in-memory string. Writes to `sys.modules`.                                                                               | Reported in `errors`. No taint.                                                                                                                                                                                              |
 | 4. All other sites                 | See the list below.                                                                                                                                        | The site taints its file.                                                                                                                                                                                                    |
 
-Class 4 sites. The list gives the main forms. The full list is the enum `PythonSiteKind` in `crates/parser/src/python.rs`, the function `has_unknown_reach` in `crates/facts/src/python.rs` and the function `tainted_python_files` in `crates/cli/src/python_taint.rs`. Together they decide which sites taint.
+Class 4 sites. The list gives the main forms. The parser files `calls.rs`, `commands.rs`, `resources.rs` and `extract.rs` in `crates/parser/src/python/` create the sites. The enum `PythonSiteKind` in `crates/parser/src/python.rs` names their kinds. The function `has_unknown_reach` in `crates/facts/src/python.rs` and the function `tainted_python_files` in `crates/cli/src/python_taint.rs` decide which sites taint.
 
 - an unbounded computed import (environment, config, user input);
 - `spec_from_file_location`, `runpy` or `exec` with a computed path;
@@ -392,9 +394,9 @@ Class 4 sites. The list gives the main forms. The full list is the enum `PythonS
   - an assignment, an augmented assignment or `del`, also on an item;
   - the methods `insert`, `append`, `extend`, `remove`, `pop` and `clear`.
 
-  Limit: these forms give no site and no taint. They are `sort`, `reverse`, an alias (`mp = sys.meta_path`) and `setattr(sys, "meta_path", ...)`.
+  Limit: other forms give no site and no taint. Examples are `sort`, `reverse`, an alias (`mp = sys.meta_path`), `setattr(sys, "meta_path", ...)`, `monkeypatch.setattr(sys, "meta_path", ...)` and `mock.patch.object(sys, "meta_path", ...)`.
 
-- a computed module name of `runpy.run_module` or `python -m` that no bounded rule covers. A module name that is a parameter gets class 2, not class 4;
+- a computed module name of `runpy.run_module` or `python -m` that no bounded rule covers. A module name that comes from one parameter gets class 2, not class 4. This also holds in a shell string and inside a longer word, for example `f"python -m {pkg}.cli"` with `shell=True`;
 - an `entry_points` or `iter_entry_points` call;
 - a `pkgutil` module scan;
 - an unresolved read in a file named `test_*.py`, `*_test.py` or `conftest.py`, in a doctest text file, or in a file that a pytest run collects (see D2);
@@ -513,11 +515,11 @@ A subprocess call of a repository script with a literal or `__file__` path becom
 - `hatch run`
 - `conda run`
 
-A wrapper option and a `NAME=value` word after the wrapper are skipped too. After an option without `=`, soll tries the next word as the option value and as the program. Example: in `conda run -n env python`, soll finds `python`.
+A wrapper option and a `NAME=value` word after the wrapper are skipped too. A wrapper word with `/` before the interpreter that evaluates to a repository path gives a subprocess record. Example: `conda run -p ./envs/x python`. After an option without `=`, soll tries the next word as the option value and as the program. Example: in `conda run -n env python`, soll finds `python`.
 
 Another program after a wrapper is a data argument of the wrapper. soll does not scan its `-c` script. Example: `["env", "bash", "-c", "python tools/gen.py"]` gives no edge and no report. A shell directly in the call, `["bash", "-c", ...]`, is scanned. A computed program after a wrapper is a reader site (D2).
 
-After another literal program, soll also finds an interpreter at any later word, for example `["timeout", "60", "python", "-m", "a.b"]`. The words after the interpreter are its arguments. The data arguments end before the interpreter.
+After another program, literal or computed, soll also finds an interpreter at any later word, for example `["timeout", "60", "python", "-m", "a.b"]`. The words after the interpreter are its arguments. The data arguments end before the interpreter.
 
 **Program words.**
 
@@ -528,7 +530,7 @@ After another literal program, soll also finds an interpreter at any later word,
 - A computed program word gives a site. It has the Param class only in two cases. The parameter is the whole word, also inside `str`, `os.fspath` or `Path`. Or the word has a literal directory prefix before the parameter. Then the site has the Param class with that prefix, also with text after the parameter. This applies to an argv list. Example: `f"bin/{name}.sh"` and `f"bin/x{name}"` as list items. A parameter without a prefix inside a longer word gives an Unbounded site. Example: `f"{name}.sh"`. In an argv list, a parameter after a repository path prefix keeps the Param class. In a command string (`shell=True`), the shell word rule below applies. So `subprocess.run(f"bin/{name}.sh", shell=True)` gives an Unbounded site.
 - A join of a parameter and a relative literal (`str(p / "a")`, `os.path.join(p, "a")`, `f"{p}/a"`) gives an unbounded site. Limit (issue #189, see "Known limits"): the Param class would need a record at each caller, and three forms give no record there. The forms are a default argument, a caller in a module that is not a test module and an f-string argument with a repository path. The parser has no call graph.
 
-**Data arguments** (an owner decision of 2026-12-19). For a literal program that is no shell and no interpreter, each data argument is a reader argument. The data arguments are the words after the program and before the first interpreter word.
+**Data arguments** (an owner decision of 2026-12-19). For a literal program that is no shell and no interpreter, each data argument is a reader argument. The data arguments are the words after the program and before the first interpreter word. A data word with an interpreter name ends the data arguments. Example: `["tox", "-e", "py"]`.
 
 - A literal with `/` or `.` is a read record. A literal with neither gives no record (limit L14). soll takes the value of `--option=value` and `-x=value` as the argument. soll skips an option without a value, the word `-` and the module after `-m`. A literal with `$`, a backquote or `~` gives no record (limit L6).
 - A computed value that evaluates to a path anchored at the working directory gives a read record, the same as a literal. This applies to an argv expression and to a shell word, for example `f"tool {DATA}/x.txt"` with `shell=True`. A proven relative value is anchored at the `cwd=` directory. It gives no record when that directory is computed or outside the repository.
@@ -558,7 +560,7 @@ A dict view must be the iterable of a loop. A nested function that binds the sam
 **Loops over literals.** A loop over a literal list, tuple or set gives each element as a value. Each element gives its own record. An element that does not evaluate keeps its site. A target that the body rebinds keeps the site of the loop. Each loop nest has a budget of 1 000 passes, and each file has a budget of 5 000 passes. Above a budget, the loop target is Unknown and gives the site.
 
 - A shell word is a list of pieces. A piece is text or an expression. Each consumer of a word evaluates the whole word. The consumers are the script path, the program, a `cd` target, a file argument and a redirection target.
-- A word that evaluates gives a path record. A word that does not evaluate gives a site. The site has the class of the expression (class 2 for a function parameter) only in two cases: the word is a single expression, or the word is a text and an expression with a bounded last part. The last part is bounded when the text after the last space or after the last one of `;|&<>()` is empty or ends in `/`. So `--out={p}` gives class 4. A parameter inside a longer word gives class 4.
+- A word that evaluates gives a path record. A word that does not evaluate gives a site. The site has the class of the expression (class 2 for a function parameter) only in two cases: the word is a single expression, or the word is a text and an expression with a bounded last part. The last part is bounded when the text after the last space or after the last one of `;|&<>()` is empty or ends in `/`. So `--out={p}` gives class 4. A parameter inside a longer word gives class 4, except the module word after `python -m`: a module word that comes from one parameter gets class 2.
 - soll evaluates the words of a shell script in each directory that a subset of its `cd` commands gives. A script with more than 4 `cd` commands gives a class 4 site. soll then uses the starting directory and the directory after all `cd` commands.
 - A `-c` script of a shell (`sh`, `bash`, `zsh`, `dash` or `ksh`) is scanned from its pieces. The scan follows nested `-c` scripts up to depth 8. A `-c` script at the limit gives a class 4 site. A `python -c` script gives a class 4 site.
 - soll decodes the full Python escapes of a string before the shell reads it. A `\N{name}` escape gives a class 4 site, because soll does not decode names.
@@ -591,7 +593,7 @@ Replaced rules of section 4:
 **Rule:** an import cycle between Python files is a defect for soll.
 
 - The command is `soll check python-cycles`. The baseline is `python-cycles.baseline.json` at the repository root: a JSON list of cycles, each a list of paths. A missing baseline, or one that soll cannot read or parse, counts as an empty list.
-- The output has `cycles`, `stale` and `removable`. `cycles` has one entry for each strongly connected group of Python files, with its member paths. The output has no import site.
+- The output has `cycles`, `stale` and `removable`. `cycles` has one entry for each strongly connected group of two or more Python files, with its member paths. The Python graph drops a link from a file to itself, so a self link gives no cycle. The output has no import site.
 - `stale` has each cycle that is not inside one baseline cycle, with `newFiles`, the members that no baseline cycle names. `removable` has each baseline cycle that is not a current cycle.
 - With `--strict`, the command exits with 1 when `stale` is not empty. The command is `soll check python-cycles --strict`. The soll repository has no baseline file and no job for this command.
 - Edges in the check: each edge that has a raw specifier. These are the edges of:
