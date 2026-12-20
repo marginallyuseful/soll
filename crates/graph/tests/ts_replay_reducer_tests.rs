@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use rustc_hash::FxHashSet;
+use soll_core::error::{Diagnostic, ErrorCode};
 use soll_core::workspace::WorkspaceTopology;
 use soll_core::{DiagnosticBag, FileId, Interner, MemoryFs};
 use soll_facts::types::FactsMap;
@@ -28,6 +29,16 @@ fn resolve(
     from: &str,
     specifier: &str,
 ) -> (SpecifierResolution, Interner) {
+    let (result, interner, _) = resolve_with_diagnostics(fs, file_set, from, specifier);
+    (result, interner)
+}
+
+fn resolve_with_diagnostics(
+    fs: &MemoryFs,
+    file_set: Option<&FxHashSet<String>>,
+    from: &str,
+    specifier: &str,
+) -> (SpecifierResolution, Interner, Vec<Diagnostic>) {
     let mut graph = ImportGraph::new();
     let facts = FactsMap::default();
     let mut interner = Interner::new();
@@ -51,7 +62,7 @@ fn resolve(
         };
         TsReplayReducer::new().resolve_specifier(specifier, Path::new(from), &mut ctx)
     };
-    (result, interner)
+    (result, interner, diagnostics.into_diagnostics())
 }
 
 fn set(paths: &[&str]) -> FxHashSet<String> {
@@ -147,4 +158,37 @@ fn resolves_a_file_that_the_file_set_has_but_the_working_tree_lacks() {
 fn ignores_a_file_that_the_working_tree_has_but_the_file_set_lacks() {
     let result = resolve_on_disk(&["src/a.ts", "src/b.ts"], &["src/a.ts"]);
     assert_eq!(result, SpecifierResolution::Skip);
+}
+
+fn codes(diagnostics: &[Diagnostic]) -> Vec<ErrorCode> {
+    diagnostics.iter().map(|d| d.code).collect()
+}
+
+fn malformed_package_json_fs() -> MemoryFs {
+    let mut fs = memory_fs();
+    fs.add_file("/project/src/package.json", "{\"name\":");
+    fs
+}
+
+#[test]
+fn a_malformed_package_json_is_reported_for_a_relative_import_that_falls_through() {
+    let fs = malformed_package_json_fs();
+    let (result, _, diagnostics) = resolve_with_diagnostics(&fs, None, "src/a.ts", "./b");
+    assert_eq!(result, SpecifierResolution::Skip);
+    assert_eq!(codes(&diagnostics), vec![ErrorCode::MalformedPackageJson]);
+}
+
+#[test]
+fn a_malformed_package_json_is_reported_for_a_bare_import() {
+    let fs = malformed_package_json_fs();
+    let (result, _, diagnostics) = resolve_with_diagnostics(&fs, None, "src/a.ts", "dep");
+    assert_eq!(result, SpecifierResolution::Unresolved);
+    assert_eq!(codes(&diagnostics), vec![ErrorCode::MalformedPackageJson]);
+}
+
+#[test]
+fn a_clean_resolution_pushes_no_diagnostic() {
+    let fs = memory_fs();
+    let (_, _, diagnostics) = resolve_with_diagnostics(&fs, None, "src/a.ts", "./b");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }

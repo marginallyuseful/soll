@@ -24,7 +24,35 @@ pub enum ReplayOutcome {
     /// TypeScript resolves the specifier to no file.
     NotFound,
     /// The replay failed with the given reason.
-    Error(String),
+    Error {
+        kind: ReplayErrorKind,
+        reason: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplayErrorKind {
+    Manifest,
+    Config,
+    Io,
+    Unresolvable,
+}
+
+pub fn error_kind(error: &ResolveError) -> ReplayErrorKind {
+    match error {
+        ResolveError::Json(_)
+        | ResolveError::InvalidModuleSpecifier(..)
+        | ResolveError::InvalidPackageTarget(..)
+        | ResolveError::InvalidPackageConfig(_)
+        | ResolveError::InvalidPackageConfigDefault(_)
+        | ResolveError::InvalidPackageConfigDirectory(_) => ReplayErrorKind::Manifest,
+        ResolveError::TsconfigNotFound(_)
+        | ResolveError::TsconfigSelfReference(_)
+        | ResolveError::TsconfigCircularExtend(_)
+        | ResolveError::TsconfigLoadFailed { .. } => ReplayErrorKind::Config,
+        ResolveError::IOError(_) => ReplayErrorKind::Io,
+        _ => ReplayErrorKind::Unresolvable,
+    }
 }
 
 fn is_nothing_found(error: &ResolveError) -> bool {
@@ -364,7 +392,12 @@ impl TsReplay {
         let resolution = match self.resolver.resolve_dts(&from, specifier) {
             Ok(resolution) => resolution,
             Err(error) if is_nothing_found(&error) => return ReplayOutcome::NotFound,
-            Err(error) => return ReplayOutcome::Error(error.to_string()),
+            Err(error) => {
+                return ReplayOutcome::Error {
+                    kind: error_kind(&error),
+                    reason: error.to_string(),
+                }
+            }
         };
         let path = resolution.path().to_path_buf();
         let in_repo = path.strip_prefix(&self.root).is_ok_and(|rest| {
@@ -667,6 +700,94 @@ mod tests {
         let replay = replay(&dir, Vec::new());
 
         let outcome = replay.resolve(Path::new("src/a.ts"), "dep");
-        assert!(matches!(outcome, ReplayOutcome::Error(_)), "{outcome:?}");
+        assert!(
+            matches!(
+                outcome,
+                ReplayOutcome::Error {
+                    kind: ReplayErrorKind::Manifest,
+                    ..
+                }
+            ),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn resolve_ignores_a_malformed_tsconfig() {
+        let dir = workspace();
+        write(dir.path(), "tsconfig.json", "{\"compilerOptions\":");
+        write(dir.path(), "src/a.ts", "import './b';\n");
+        write(dir.path(), "src/b.ts", "export const b = 1;\n");
+        let replay = replay(&dir, Vec::new());
+
+        assert_eq!(
+            replay.resolve(Path::new("src/a.ts"), "./b"),
+            ReplayOutcome::File(replay.root().join("src/b.ts"))
+        );
+        assert_eq!(
+            replay.resolve(Path::new("src/a.ts"), "dep"),
+            ReplayOutcome::NotFound
+        );
+    }
+
+    fn json_error() -> ResolveError {
+        ResolveError::from_serde_json_error(
+            PathBuf::from("package.json"),
+            &serde_json::from_str::<serde_json::Value>("{").unwrap_err(),
+        )
+    }
+
+    #[test]
+    fn error_kind_maps_a_package_json_error_to_manifest() {
+        let path = PathBuf::from("package.json");
+        let errors = [
+            json_error(),
+            ResolveError::InvalidModuleSpecifier("x".into(), path.clone()),
+            ResolveError::InvalidPackageTarget("x".into(), "y".into(), path.clone()),
+            ResolveError::InvalidPackageConfig(path.clone()),
+            ResolveError::InvalidPackageConfigDefault(path.clone()),
+            ResolveError::InvalidPackageConfigDirectory(path),
+        ];
+        for error in errors {
+            assert_eq!(error_kind(&error), ReplayErrorKind::Manifest, "{error:?}");
+        }
+    }
+
+    #[test]
+    fn error_kind_maps_a_tsconfig_error_to_config() {
+        let path = PathBuf::from("tsconfig.json");
+        let errors = [
+            ResolveError::TsconfigNotFound(path.clone()),
+            ResolveError::TsconfigSelfReference(path.clone()),
+            ResolveError::TsconfigLoadFailed {
+                path,
+                source: Box::new(json_error()),
+            },
+        ];
+        for error in errors {
+            assert_eq!(error_kind(&error), ReplayErrorKind::Config, "{error:?}");
+        }
+    }
+
+    #[test]
+    fn error_kind_maps_an_io_error_to_io() {
+        let error = ResolveError::from(io::Error::from(io::ErrorKind::PermissionDenied));
+        assert_eq!(error_kind(&error), ReplayErrorKind::Io);
+    }
+
+    #[test]
+    fn error_kind_maps_the_other_errors_to_unresolvable() {
+        let errors = [
+            ResolveError::Recursion,
+            ResolveError::PathNotSupported(PathBuf::from("x")),
+            ResolveError::Unimplemented("x"),
+        ];
+        for error in errors {
+            assert_eq!(
+                error_kind(&error),
+                ReplayErrorKind::Unresolvable,
+                "{error:?}"
+            );
+        }
     }
 }

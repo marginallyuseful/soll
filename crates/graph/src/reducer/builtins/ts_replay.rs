@@ -5,7 +5,7 @@ use soll_core::error::{Diagnostic, ErrorCode};
 use soll_core::path::RootRelativePath;
 use soll_core::FileId;
 use soll_core::Vfs;
-use soll_resolver::ts_replay::{ReplayOutcome, RepoSnapshot, TsReplay};
+use soll_resolver::ts_replay::{ReplayErrorKind, ReplayOutcome, RepoSnapshot, TsReplay};
 
 use crate::reducer::builtins::resolve_utils::{bare_package_name, is_relative_specifier};
 use crate::reducer::traits::SpecifierReducer;
@@ -40,6 +40,33 @@ fn walk_vfs(vfs: &dyn Vfs, root: &Path, dir: &Path, out: &mut Vec<String>) {
             out.push(relative.to_string_lossy().replace('\\', "/"));
         }
     }
+}
+
+fn error_code(kind: ReplayErrorKind) -> ErrorCode {
+    match kind {
+        ReplayErrorKind::Manifest => ErrorCode::MalformedPackageJson,
+        ReplayErrorKind::Config => ErrorCode::MalformedTsconfig,
+        ReplayErrorKind::Io => ErrorCode::IoError,
+        ReplayErrorKind::Unresolvable => ErrorCode::UnresolvedImport,
+    }
+}
+
+fn replay_diagnostic(
+    kind: ReplayErrorKind,
+    reason: &str,
+    specifier: &str,
+    from_file: &Path,
+    root: &Path,
+) -> Diagnostic {
+    let from = RootRelativePath::from_absolute(from_file, root).map_or_else(
+        || from_file.display().to_string(),
+        |p| p.as_str().to_owned(),
+    );
+    Diagnostic::new(
+        error_code(kind),
+        format!("TypeScript resolution of '{specifier}' from '{from}' failed: {reason}"),
+    )
+    .with_file(from)
 }
 
 fn build_snapshot(root: &Path, ctx: &ReducerContext<'_>) -> Arc<RepoSnapshot> {
@@ -95,7 +122,6 @@ impl SpecifierReducer for TsReplayReducer {
             ReplayOutcome::NodeModules | ReplayOutcome::NotFound if relative => {
                 SpecifierResolution::Skip
             }
-            ReplayOutcome::Error(_) if relative => SpecifierResolution::Skip,
             ReplayOutcome::File(path) => {
                 match RootRelativePath::from_absolute(&path, replay.root()) {
                     Some(rel) => SpecifierResolution::Resolved {
@@ -104,21 +130,15 @@ impl SpecifierReducer for TsReplayReducer {
                     None => SpecifierResolution::Unresolved,
                 }
             }
-            ReplayOutcome::Error(reason) => {
-                let from = RootRelativePath::from_absolute(from_file, ctx.root).map_or_else(
-                    || from_file.display().to_string(),
-                    |p| p.as_str().to_owned(),
-                );
-                ctx.diagnostics.push(
-                    Diagnostic::new(
-                        ErrorCode::MalformedPackageJson,
-                        format!(
-                            "TypeScript resolution of '{specifier}' from '{from}' failed: {reason}"
-                        ),
-                    )
-                    .with_file(from),
-                );
-                SpecifierResolution::Unresolved
+            ReplayOutcome::Error { kind, reason } => {
+                ctx.diagnostics.push(replay_diagnostic(
+                    kind, &reason, specifier, from_file, ctx.root,
+                ));
+                if relative {
+                    SpecifierResolution::Skip
+                } else {
+                    SpecifierResolution::Unresolved
+                }
             }
             ReplayOutcome::NodeModules => SpecifierResolution::External {
                 package_name: bare_package_name(specifier).to_string(),
@@ -137,5 +157,27 @@ impl SpecifierReducer for TsReplayReducer {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_error_kind_has_its_own_error_code() {
+        assert_eq!(
+            error_code(ReplayErrorKind::Manifest),
+            ErrorCode::MalformedPackageJson
+        );
+        assert_eq!(
+            error_code(ReplayErrorKind::Config),
+            ErrorCode::MalformedTsconfig
+        );
+        assert_eq!(error_code(ReplayErrorKind::Io), ErrorCode::IoError);
+        assert_eq!(
+            error_code(ReplayErrorKind::Unresolvable),
+            ErrorCode::UnresolvedImport
+        );
     }
 }
