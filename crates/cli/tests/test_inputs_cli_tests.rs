@@ -594,3 +594,127 @@ fn test_inputs_literal_that_cannot_resolve_selects_no_test() {
         }
     }
 }
+
+const MOD_MIGRATION: &str = "packages/store/db/migrations/0002_x.sql";
+const MOD_STORE_TEST: &str = "packages/store/test/migrations.test.ts";
+const MOD_CONSUMER_TEST: &str = "packages/consumer/test/consumer.test.ts";
+const MOD_PRESETS: &str = "packages/assets/presets/recipes/presets.json";
+const MOD_SERVICE_TEST: &str = "packages/assets/test/service.test.ts";
+const MOD_LABELS_TEST: &str = "packages/assets/test/labels.test.ts";
+const MOD_OTHER_SOURCE: &str = "packages/assets/src/other.ts";
+
+const MOD_MIGRATIONS_SOURCE: &str = r#"import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+function readMigrations(directory: string): string[] {
+  return readdirSync(directory).map((file) => readFileSync(path.join(directory, file), "utf8"));
+}
+
+export const MIGRATIONS = readMigrations(path.join(import.meta.dirname, "..", "..", "db", "migrations"));
+"#;
+
+const MOD_PATHS_SOURCE: &str = r#"import { join } from "node:path";
+
+const root = join(import.meta.dirname, "..");
+
+export const recipes = join(root, "..", "presets", "recipes");
+"#;
+
+const MOD_READER_SOURCE: &str = r#"import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { recipes } from "./paths";
+
+export const presets = (): string => readFileSync(join(recipes, "presets.json"), "utf8");
+"#;
+
+fn module_reads_repository() -> TempDir {
+    let repository = repository();
+    let root = repository.path();
+    for (path, content) in [
+        (
+            "packages/store/package.json",
+            r#"{ "name": "@acme/store", "version": "1.0.0", "main": "src/index.ts" }"#,
+        ),
+        (
+            "packages/store/src/index.ts",
+            "export { MIGRATIONS } from \"./infra/migrations\";\n",
+        ),
+        ("packages/store/src/infra/migrations.ts", MOD_MIGRATIONS_SOURCE),
+        (
+            "packages/store/db/migrations/0001_init.sql",
+            "create table a (id int);\n",
+        ),
+        (MOD_MIGRATION, "alter table a add column b int;\n"),
+        (
+            MOD_STORE_TEST,
+            "import { expect, it } from \"vitest\";\nimport { MIGRATIONS } from \"../src/infra/migrations\";\n\nit(\"has migrations\", () => {\n  expect(MIGRATIONS.length).toBeGreaterThan(0);\n});\n",
+        ),
+        (
+            "packages/consumer/package.json",
+            r#"{ "name": "@acme/consumer", "version": "1.0.0", "dependencies": { "@acme/store": "1.0.0" } }"#,
+        ),
+        (
+            MOD_CONSUMER_TEST,
+            "import { expect, it } from \"vitest\";\nimport { MIGRATIONS } from \"@acme/store\";\n\nit(\"sees migrations\", () => {\n  expect(MIGRATIONS.length).toBeGreaterThan(0);\n});\n",
+        ),
+        (
+            "packages/assets/package.json",
+            r#"{ "name": "@acme/assets", "version": "1.0.0" }"#,
+        ),
+        ("packages/assets/src/service/paths.ts", MOD_PATHS_SOURCE),
+        ("packages/assets/src/service/reader.ts", MOD_READER_SOURCE),
+        (MOD_OTHER_SOURCE, "export const other = 1;\n"),
+        (
+            "packages/assets/src/labels.ts",
+            "export const KIND = \"presets/recipes\";\n",
+        ),
+        (MOD_PRESETS, "{ \"recipes\": [] }\n"),
+        (
+            "packages/assets/presets/samples/presets.json",
+            "{ \"samples\": [] }\n",
+        ),
+        (
+            MOD_SERVICE_TEST,
+            "import { expect, it } from \"vitest\";\nimport { presets } from \"../src/service/reader\";\n\nit(\"reads presets\", () => {\n  expect(presets()).toBeDefined();\n});\n",
+        ),
+        (
+            MOD_LABELS_TEST,
+            "import { expect, it } from \"vitest\";\nimport { KIND } from \"../src/labels\";\n\nit(\"has a kind\", () => {\n  expect(KIND).toBeDefined();\n});\n",
+        ),
+    ] {
+        add_file(root, path, content);
+    }
+    repository
+}
+
+#[test]
+fn test_inputs_module_dirname_join_selects_the_importing_test_for_a_changed_data_file() {
+    let repository = module_reads_repository();
+    assert_selects(repository.path(), MOD_MIGRATION, MOD_STORE_TEST);
+}
+
+#[test]
+fn test_inputs_module_dirname_join_selects_the_test_of_a_dependent_package() {
+    let repository = module_reads_repository();
+    assert_selects(repository.path(), MOD_MIGRATION, MOD_CONSUMER_TEST);
+}
+
+#[test]
+fn test_inputs_module_join_on_an_unknown_base_selects_the_test_through_the_package_root() {
+    let repository = module_reads_repository();
+    assert_selects(repository.path(), MOD_PRESETS, MOD_SERVICE_TEST);
+}
+
+#[test]
+fn test_inputs_module_directory_join_selects_no_test_for_an_unimported_source_file() {
+    let repository = module_reads_repository();
+    assert_selects(repository.path(), MOD_PRESETS, MOD_SERVICE_TEST);
+    assert_does_not_select(repository.path(), MOD_OTHER_SOURCE, MOD_SERVICE_TEST);
+}
+
+#[test]
+fn test_inputs_module_plain_string_literal_adds_no_edge() {
+    let repository = module_reads_repository();
+    assert_selects(repository.path(), MOD_PRESETS, MOD_SERVICE_TEST);
+    assert_does_not_select(repository.path(), MOD_PRESETS, MOD_LABELS_TEST);
+}
