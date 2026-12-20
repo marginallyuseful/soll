@@ -2315,6 +2315,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "postcard",
+ "rayon",
  "rustc-hash",
  "serde",
  "serde_json",
