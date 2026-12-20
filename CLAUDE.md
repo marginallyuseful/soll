@@ -84,6 +84,7 @@ Marked **[enforced]** = wired into a tool that fails the build. **[guidance]** =
 - **[enforced]** Formatting via oxfmt / rustfmt on save (see TDD and formatting section).
 - **[enforced]** Hook parity between `.claude/hooks.json` and `.pi/extensions/hooks.ts` (CI: `check-agent-parity`).
 - **[enforced]** Plan schema conformance (CI: `check-plans`; see `docs/plans/tasks.schema.json`).
+- **[enforced]** In the Python parser (`crates/parser/src/python`), a walk that decides a site passes its depth on and returns the fail-closed value at a depth cut. Two tests check this: `crates/parser/tests/python_fail_closed_scan_tests.rs` and `crates/parser/tests/python_recursion_tests.rs`. **[guidance]** The write walks follow an assignment, a with target, a parameter default, an augmented assignment, a walrus target and a tuple unpack. They do not follow a loop target, a helper return, a class attribute or a lambda (limit L9 of issue 194). A class or function name, a constant and a whole temporary path are harmless. Write a test in `crates/parser/tests/python_round_*_tests.rs` first for each review finding of this class.
 - **[guidance]** Docblocks on all public structs, methods, types, and functions — explain **why** and **how**. Reviewers (and the `soll-code-quality-reviewer` agent) check this.
 - **[guidance]** Every crate and package must have a README.md.
 - **[guidance]** Rust: avoid `.clone()` more broadly than the lints catch — prefer borrowing, references, and lifetimes.
