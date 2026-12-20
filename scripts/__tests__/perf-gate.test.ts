@@ -19,6 +19,7 @@ import {
   renderSummary,
   runnerFactor,
 } from "../lib/perf-gate";
+import { LITERALS_RELATIVE_MS, LITERALS_SHAPE, literalsFiles } from "../lib/perf-gate-literals";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..");
 const SCRIPT = path.join(REPO_ROOT, "scripts/perf-gate.ts");
@@ -107,6 +108,24 @@ describe("evaluate", () => {
     expect(r.pass).toBe(false);
   });
 
+  test("a given factor replaces the factor measured from main", () => {
+    const r = evaluate(200, 200, t, 1.5);
+    expect(r.factor).toBe(1.5);
+    expect(r.budgetMs).toBe(750);
+  });
+
+  test("a PR that is 182 ms slower than main on a 158 ms run fails", () => {
+    const r = evaluate(158, 340, { ...t, referenceMs: 158 });
+    expect(r.relativeFail).toBe(true);
+    expect(r.pass).toBe(false);
+  });
+
+  test("the dirty many-literals limit passes a PR 28 ms slower and fails a PR 129 ms slower", () => {
+    const limits = { ...t, relativeMs: LITERALS_RELATIVE_MS };
+    expect(evaluate(154, 182, limits).pass).toBe(true);
+    expect(evaluate(154, 283, limits).relativeFail).toBe(true);
+  });
+
   test("a faster PR never fails", () => {
     const r = evaluate(200, 120, t);
     expect(r.deltaMs).toBe(-80);
@@ -146,13 +165,13 @@ function makeFixture(): { dir: string; bin: string } {
   return { dir, bin };
 }
 
-function stubSoll(file: string, sleepSeconds: string): void {
+function stubSoll(file: string, sleepSeconds: string, dirtySleepSeconds = sleepSeconds): void {
   fs.writeFileSync(
     file,
     [
       "#!/bin/sh",
       'if [ "$1" = diagnose ]; then : > soll.toml; exit 0; fi',
-      `sleep ${sleepSeconds}`,
+      `if [ -n "$(git status --porcelain --untracked-files=no)" ]; then sleep ${dirtySleepSeconds}; else sleep ${sleepSeconds}; fi`,
       'echo \'{"data":{"files":["a.ts","b.ts"]}}\'',
       "",
     ].join("\n"),
@@ -160,11 +179,17 @@ function stubSoll(file: string, sleepSeconds: string): void {
   );
 }
 
-function runGate(dir: string, mainSleep: string, prSleep: string, extra: string[] = []) {
+function runGate(
+  dir: string,
+  mainSleep: string,
+  prSleep: string,
+  extra: string[] = [],
+  prDirtySleep = prSleep,
+) {
   const mainBin = path.join(dir, "bin", "soll-main");
   const prBin = path.join(dir, "bin", "soll-pr");
   stubSoll(mainBin, mainSleep);
-  stubSoll(prBin, prSleep);
+  stubSoll(prBin, prSleep, prDirtySleep);
   const summary = path.join(dir, "summary.md");
   const r = spawnSync(
     "bun",
@@ -186,6 +211,8 @@ function runGate(dir: string, mainSleep: string, prSleep: string, extra: string[
       "100",
       "--summary",
       summary,
+      "--literals-packages",
+      "0",
       ...extra,
     ],
     { encoding: "utf8" },
@@ -233,9 +260,43 @@ describe("perf-gate CLI", () => {
         "3",
         "--reference-ms",
         "100",
+        "--literals-packages",
+        "0",
       ],
       { encoding: "utf8" },
     );
     expect(r.status).toBe(2);
   }, 30000);
+
+  test("fails when the PR is slower only on the dirty run of the many-literals repository", () => {
+    const { dir } = makeFixture();
+    const r = runGate(dir, "0.2", "0.2", ["--literals-packages", "2"], "0.6");
+    expect(r.status).toBe(1);
+    expect(r.summary).toContain("3,000 test files with 70 literals each");
+    expect(r.summary).toContain("FAIL");
+  }, 60000);
+
+  test("passes both cases when the PR matches main on the dirty run", () => {
+    const { dir } = makeFixture();
+    const r = runGate(dir, "0.2", "0.2", ["--literals-packages", "2"]);
+    expect(r.status).toBe(0);
+    expect(r.summary.match(/PASS/g)?.length).toBe(2);
+  }, 60000);
+});
+
+describe("many-literals fixture", () => {
+  test("has 3,000 test files with 70 string literals each", () => {
+    let tests = 0;
+    let sources = 0;
+    for (const [file, content] of literalsFiles(LITERALS_SHAPE)) {
+      if (file.includes("/test/")) {
+        tests++;
+        expect(content.match(/expect\(value\(/g)?.length).toBe(70);
+      } else if (file.includes("/src/")) {
+        sources++;
+      }
+    }
+    expect(tests).toBe(3000);
+    expect(sources).toBe(10000);
+  });
 });
