@@ -29,6 +29,10 @@ export interface GraphOptions {
   enable?: string[];
 }
 
+export interface AffectedOptions {
+  task?: "test" | "typecheck";
+}
+
 /** A file node in the affected set. */
 export interface AffectedFile {
   /** Git-root-relative file path. */
@@ -152,7 +156,7 @@ interface NativeBindings {
 export interface SollInstance {
   readonly graph: GraphResult;
   rebuild(changedFiles: string[]): GraphResult;
-  getAffectedFiles(changedFiles: string[]): AffectedResult;
+  getAffectedFiles(changedFiles: string[], options?: AffectedOptions): AffectedResult;
   getFiles(): string[];
   /**
    * Returns all file paths identified as test entry points.

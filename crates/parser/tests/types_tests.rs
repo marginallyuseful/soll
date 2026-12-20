@@ -9,6 +9,7 @@ fn parser_types_import_record_construction() {
     let imported = SymbolId::new(interner.intern("PLogger"));
 
     let record = ImportRecord {
+        all_specifiers_type: false,
         specifier,
         names: vec![ImportedName { local, imported }],
         default: None,
@@ -32,6 +33,7 @@ fn parser_types_import_record_with_default() {
     let default_name = SymbolId::new(interner.intern("myDefault"));
 
     let record = ImportRecord {
+        all_specifiers_type: false,
         specifier,
         names: vec![],
         default: Some(default_name),
@@ -53,6 +55,7 @@ fn parser_types_import_record_namespace() {
     let ns = SymbolId::new(interner.intern("core"));
 
     let record = ImportRecord {
+        all_specifiers_type: false,
         specifier,
         names: vec![],
         default: None,
@@ -88,6 +91,7 @@ fn parser_types_export_record_construction() {
     let exported = SymbolId::new(interner.intern("bar"));
 
     let record = ExportRecord {
+        all_specifiers_type: false,
         kind: ExportKind::Named,
         names: vec![ExportedName { local, exported }],
         is_type_only: false,
@@ -105,6 +109,7 @@ fn import_record_supports_is_dynamic_field() {
     let spec = ModuleSpecifier::new(interner.intern("./lazy"));
 
     let rec = ImportRecord {
+        all_specifiers_type: false,
         specifier: spec,
         names: vec![],
         default: None,
@@ -140,6 +145,7 @@ fn parser_types_import_record_equality() {
     let specifier = ModuleSpecifier::new(interner.intern("./a"));
 
     let r1 = ImportRecord {
+        all_specifiers_type: false,
         specifier,
         names: vec![],
         default: None,
@@ -150,6 +156,7 @@ fn parser_types_import_record_equality() {
         span: Span { start: 0, end: 10 },
     };
     let r2 = ImportRecord {
+        all_specifiers_type: false,
         specifier,
         names: vec![],
         default: None,

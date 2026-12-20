@@ -11,6 +11,7 @@ use soll_core::interner::{Interner, InternerExt};
 use soll_core::path::RootRelativePath;
 use soll_graph::affected::AffectedSet;
 use soll_graph::types::{FileNode, ImportGraph};
+use soll_graph::SelectionTask;
 
 fn add_file(graph: &mut ImportGraph, interner: &mut Interner, path: &str) -> FileId {
     let id = FileId::new(interner.intern_path(&PathBuf::from(path)));
@@ -30,7 +31,7 @@ fn union_extend_adds_extra_files_to_an_existing_affected_set() {
     let id_a = add_file(&mut graph, &mut interner, "src/a.ts");
     let id_b = add_file(&mut graph, &mut interner, "src/b.ts");
 
-    let mut affected = AffectedSet::compute(&[id_a], &graph);
+    let mut affected = AffectedSet::compute(&[id_a], &graph, SelectionTask::default());
     assert!(!affected.is_affected(id_b));
 
     affected.union_extend([id_b]);
@@ -47,7 +48,7 @@ fn apply_deopts_workspace_scope_covers_all_files() {
     let id_a = add_file(&mut graph, &mut interner, "packages/foo/index.ts");
     let id_b = add_file(&mut graph, &mut interner, "packages/bar/index.ts");
 
-    let mut affected = AffectedSet::compute(&[], &graph);
+    let mut affected = AffectedSet::compute(&[], &graph, SelectionTask::default());
     let deopts = vec![soll_lockfile::manifest::Deopt {
         reason: "no base pre-image available".to_string(),
         path: "pnpm-lock.yaml".to_string(),
@@ -69,7 +70,7 @@ fn apply_deopts_package_scope_only_covers_that_package() {
     let id_foo = add_file(&mut graph, &mut interner, "packages/foo/index.ts");
     let id_bar = add_file(&mut graph, &mut interner, "packages/bar/index.ts");
 
-    let mut affected = AffectedSet::compute(&[], &graph);
+    let mut affected = AffectedSet::compute(&[], &graph, SelectionTask::default());
     let deopts = vec![soll_lockfile::manifest::Deopt {
         reason: "precise diffing not supported for this manifest kind".to_string(),
         path: "packages/foo/package.json".to_string(),
@@ -103,7 +104,7 @@ fn apply_deopts_package_scope_propagates_to_external_importers() {
         raw_specifier: None,
     });
 
-    let mut affected = AffectedSet::compute(&[], &graph);
+    let mut affected = AffectedSet::compute(&[], &graph, SelectionTask::default());
     let deopts = vec![soll_lockfile::manifest::Deopt {
         reason: "package.json change affects runtime behavior".to_string(),
         path: "packages/foo/package.json".to_string(),
@@ -144,7 +145,7 @@ fn apply_deopts_bazel_package_excludes_nested_packages() {
     let id_other = add_file(&mut graph, &mut interner, "pkg/bar/e.ts");
     let id_sibling_prefix = add_file(&mut graph, &mut interner, "pkg/foobar/f.ts");
 
-    let mut affected = AffectedSet::compute(&[], &graph);
+    let mut affected = AffectedSet::compute(&[], &graph, SelectionTask::default());
     affected.apply_deopts_with_packages(&graph, &[bazel_package_deopt("pkg/foo")], &|dir| {
         dir == "pkg/foo/nested"
     });
@@ -166,7 +167,7 @@ fn apply_deopts_root_bazel_package_covers_files_outside_nested_packages() {
     let id_dir = add_file(&mut graph, &mut interner, "scripts/b.ts");
     let id_nested = add_file(&mut graph, &mut interner, "pkg/c.ts");
 
-    let mut affected = AffectedSet::compute(&[], &graph);
+    let mut affected = AffectedSet::compute(&[], &graph, SelectionTask::default());
     affected.apply_deopts_with_packages(&graph, &[bazel_package_deopt("")], &|dir| dir == "pkg");
 
     assert!(affected.is_affected(id_root));
@@ -192,7 +193,7 @@ fn apply_deopts_bazel_package_propagates_to_importers_outside_the_package() {
         raw_specifier: None,
     });
 
-    let mut affected = AffectedSet::compute(&[], &graph);
+    let mut affected = AffectedSet::compute(&[], &graph, SelectionTask::default());
     affected.apply_deopts_with_packages(&graph, &[bazel_package_deopt("pkg/foo")], &|_| false);
 
     assert!(affected.is_affected(id_consumer));

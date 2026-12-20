@@ -125,6 +125,16 @@ Truncate long chains with `--explain-depth`:
 soll affected --base main --explain --explain-depth 2
 ```
 
+## Task
+
+`--task` sets what the selection is for. The default is `typecheck`, which follows every import edge.
+
+```bash
+soll affected --base main --task test
+```
+
+With `--task test`, an edge leaves the closure when it is explicitly type-only: `import type`, `export type`, or a statement whose specifiers are all `type` specifiers. A runtime test never loads a module that it reaches only through such edges. An import that is only used as a type but has no `type` keyword stays a runtime edge, unless the tsconfig proves that the compiler drops it.
+
 ## Provisions and collectors
 
 ### Provisions

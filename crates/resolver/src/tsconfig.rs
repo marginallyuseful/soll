@@ -176,6 +176,7 @@ struct DefinedPaths {
 struct TsconfigChain {
     base_url: Option<PathBuf>,
     paths: Option<DefinedPaths>,
+    import_elision: ImportElision,
 }
 
 /// Inner recursive implementation with depth tracking to prevent
@@ -239,8 +240,8 @@ fn parse_tsconfig_chain(
         });
 
     // Follow extends chain if present and within depth limit.
-    let extends = raw.get("extends").and_then(|v| v.as_str());
-    let mut parent = if let Some(extends_path) = extends {
+    let extends = raw.get("extends");
+    let mut parent = if let Some(extends_path) = extends.and_then(|v| v.as_str()) {
         if depth < MAX_EXTENDS_DEPTH {
             let resolved_extends = normalize_path(&tsconfig_dir.join(extends_path));
             parse_tsconfig_chain(&resolved_extends, vfs, depth + 1).ok()
@@ -258,9 +259,16 @@ fn parse_tsconfig_chain(
         })
         .or_else(|| parent.as_mut().and_then(|p| p.paths.take()));
 
+    let inherited_elision = match (extends, &parent) {
+        (None, _) => ImportElision::default(),
+        (Some(_), Some(chain)) => chain.import_elision.clone(),
+        (Some(_), None) => ImportElision::unreadable(),
+    };
+
     Ok(TsconfigChain {
         base_url: local_base_url.or_else(|| parent.and_then(|p| p.base_url)),
         paths,
+        import_elision: ImportElision::of_config(&raw).over(inherited_elision),
     })
 }
 
@@ -355,4 +363,92 @@ impl TsconfigStore {
         }
         None
     }
+}
+
+#[derive(Default, Clone)]
+struct ImportElision {
+    verbatim_module_syntax: Option<bool>,
+    preserve_value_imports: Option<bool>,
+    preserve_unused_imports: Option<bool>,
+    unreadable: bool,
+}
+
+impl ImportElision {
+    fn over(self, parent: ImportElision) -> ImportElision {
+        ImportElision {
+            verbatim_module_syntax: self
+                .verbatim_module_syntax
+                .or(parent.verbatim_module_syntax),
+            preserve_value_imports: self
+                .preserve_value_imports
+                .or(parent.preserve_value_imports),
+            preserve_unused_imports: self
+                .preserve_unused_imports
+                .or(parent.preserve_unused_imports),
+            unreadable: self.unreadable || parent.unreadable,
+        }
+    }
+
+    fn unreadable() -> ImportElision {
+        ImportElision {
+            unreadable: true,
+            ..ImportElision::default()
+        }
+    }
+
+    fn of_config(raw: &serde_json::Value) -> ImportElision {
+        let options = raw.get("compilerOptions");
+        let references_only = options.is_none()
+            && raw
+                .get("references")
+                .and_then(|v| v.as_array())
+                .is_some_and(|references| !references.is_empty());
+        let flag = |name: &str| options.and_then(|o| o.get(name)).and_then(|v| v.as_bool());
+        ImportElision {
+            verbatim_module_syntax: flag("verbatimModuleSyntax"),
+            preserve_value_imports: flag("preserveValueImports"),
+            preserve_unused_imports: options
+                .and_then(|o| o.get("importsNotUsedAsValues"))
+                .and_then(|v| v.as_str())
+                .map(|v| v.eq_ignore_ascii_case("preserve") || v.eq_ignore_ascii_case("error")),
+            unreadable: references_only,
+        }
+    }
+
+    fn keeps_inline_type_imports(&self) -> bool {
+        self.unreadable
+            || self.verbatim_module_syntax == Some(true)
+            || self.preserve_value_imports == Some(true)
+            || self.preserve_unused_imports == Some(true)
+    }
+}
+
+/// Returns whether the compiler keeps `import { type A } from "./x"` as a
+/// side-effect import for `from_file`.
+///
+/// The check reads the nearest `tsconfig.json` above `from_file` through
+/// `parse_tsconfig_chain`, so it shares the `extends` walk and the depth limit
+/// of the path aliases. It returns `true` for `verbatimModuleSyntax`,
+/// `preserveValueImports` and `importsNotUsedAsValues` set to `preserve` or
+/// `error`. It also returns `true` when the settings cannot be read: a config
+/// that does not parse, an `extends` that names a package, an array or a file
+/// that is missing, and a solution-style config that has `references` and no
+/// `compilerOptions`. Keeping the edge keeps the selection sound. It returns
+/// `false` when no `tsconfig.json` exists.
+pub fn keeps_inline_type_imports(from_file: &Path, vfs: &dyn Vfs) -> bool {
+    let mut dir = from_file.parent().map(Path::to_path_buf);
+    while let Some(current) = dir {
+        let candidate = current.join("tsconfig.json");
+        if vfs.is_file(&candidate) {
+            return match parse_tsconfig_chain(&candidate, vfs, 0) {
+                Ok(chain) => chain.import_elision.keeps_inline_type_imports(),
+                Err(_) => true,
+            };
+        }
+        dir = match current.parent() {
+            Some(parent) if parent != current => Some(parent.to_path_buf()),
+            _ => None,
+        };
+    }
+    false
 }

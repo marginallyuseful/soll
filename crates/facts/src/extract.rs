@@ -579,6 +579,7 @@ fn apply_import_actions(
             .then_with(|| left.resolve(interner).cmp(right.resolve(interner)))
     });
     imports.extend(added.into_iter().map(|(span, specifier)| ImportRecord {
+        all_specifiers_type: false,
         specifier,
         names: vec![],
         default: None,
@@ -660,6 +661,7 @@ fn recover_unscanned_imports(
             recovered.push(source.value.to_string());
             first_span.get_or_insert(span);
             parsed.imports.push(ImportRecord {
+                all_specifiers_type: false,
                 specifier,
                 names: vec![],
                 default: None,

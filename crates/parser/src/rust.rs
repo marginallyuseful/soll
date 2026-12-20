@@ -329,6 +329,7 @@ impl LanguageParser for RustParser {
 
                         let specifier = ModuleSpecifier::new(interner.intern(name));
                         imports.push(ImportRecord {
+                            all_specifiers_type: false,
                             specifier,
                             names: vec![],
                             default: None,
@@ -343,6 +344,7 @@ impl LanguageParser for RustParser {
                         if visibility_text.is_some() {
                             let sym = SymbolId::new(interner.intern(name));
                             exports.push(ExportRecord {
+                                all_specifiers_type: false,
                                 kind: ExportKind::Named,
                                 names: vec![ExportedName {
                                     local: sym,
@@ -375,6 +377,7 @@ impl LanguageParser for RustParser {
                         });
 
                         imports.push(ImportRecord {
+                            all_specifiers_type: false,
                             specifier,
                             names: vec![],
                             default: None,
@@ -674,6 +677,7 @@ fn export_from_import(imp: &ImportRecord, interner: &Interner, span: Span) -> Ex
         }
     };
     ExportRecord {
+        all_specifiers_type: false,
         kind,
         names: vec![],
         is_type_only: false,
@@ -775,6 +779,7 @@ fn extract_use_tree(
             let specifier = ModuleSpecifier::new(interner.intern(specifier_str));
             let star = SymbolId::new(interner.intern("*"));
             out.push(ImportRecord {
+                all_specifiers_type: false,
                 specifier,
                 names: vec![],
                 default: None,
@@ -796,6 +801,7 @@ fn extract_use_tree(
             record_use_kind(rust_kinds, specifier_str, kind);
             let specifier = ModuleSpecifier::new(interner.intern(specifier_str));
             out.push(ImportRecord {
+                all_specifiers_type: false,
                 specifier,
                 names: vec![],
                 default: None,
@@ -818,6 +824,7 @@ fn extract_use_tree(
             record_use_kind(rust_kinds, specifier_str, kind);
             let specifier = ModuleSpecifier::new(interner.intern(specifier_str));
             out.push(ImportRecord {
+                all_specifiers_type: false,
                 specifier,
                 names: vec![],
                 default: None,
@@ -840,6 +847,7 @@ fn extract_use_tree(
             record_use_kind(rust_kinds, specifier_str, kind);
             let specifier = ModuleSpecifier::new(interner.intern(specifier_str));
             out.push(ImportRecord {
+                all_specifiers_type: false,
                 specifier,
                 names: vec![],
                 default: None,
@@ -883,6 +891,7 @@ fn extract_use_tree(
             let local = SymbolId::new(interner.intern(alias_text));
             let imported = SymbolId::new(interner.intern(imported_name));
             out.push(ImportRecord {
+                all_specifiers_type: false,
                 specifier,
                 names: vec![ImportedName { local, imported }],
                 default: None,

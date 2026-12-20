@@ -12,6 +12,7 @@ use soll_graph::compose::{compose_pipeline, PluginReducers};
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
 use soll_graph::reducer::builtins::kotlin::KotlinReducer;
 use soll_graph::reducer::cache::ReducerCache;
+use soll_graph::SelectionTask;
 
 /// Builds a [`PluginReducers`] containing only the Kotlin specifier reducer.
 fn kotlin_plugin_reducers() -> PluginReducers {
@@ -143,7 +144,8 @@ mod kotlin_integration {
             .map(|n| n.file_id)
             .expect("StringHelper.kt must be in the graph");
 
-        let affected = AffectedSet::compute(&[string_helper_id], &result.graph);
+        let affected =
+            AffectedSet::compute(&[string_helper_id], &result.graph, SelectionTask::default());
 
         assert!(affected.is_affected(string_helper_id));
 
@@ -177,7 +179,8 @@ mod kotlin_integration {
             .map(|n| n.file_id)
             .expect("Standalone.kt must be in the graph");
 
-        let affected = AffectedSet::compute(&[standalone_id], &result.graph);
+        let affected =
+            AffectedSet::compute(&[standalone_id], &result.graph, SelectionTask::default());
         assert_eq!(
             affected.all_files().len(),
             1,

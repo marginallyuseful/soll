@@ -12,10 +12,70 @@
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet, VecDeque};
 
+use soll_core::symbol_flow::SymbolFlow;
 use soll_core::{FileId, SymbolId};
 
 use crate::reducer::builtins::barrel_classifier::BARREL;
-use crate::types::{FileEdge, ImportGraph};
+use crate::types::{EdgeKind, FileEdge, ImportGraph};
+
+/// The task that a selection is for. The task decides which edges the
+/// affected-set computation follows.
+///
+/// `Typecheck` follows every edge. A type check reads the type-only imports,
+/// so it is the default and gives the selection of the callers that pass no
+/// task.
+///
+/// `Test` skips an edge that is explicitly type-only. A test runner erases
+/// such an import, so the test never loads the imported module through it.
+/// An edge is explicitly type-only when the source has the `type` keyword on
+/// the whole statement (`import type`, `export type`, `export type * from`)
+/// or on every specifier (`import { type A, type B } from "./x"`). A tsconfig
+/// that keeps the inline form (`verbatimModuleSyntax`, `preserveValueImports`,
+/// `importsNotUsedAsValues`, or a config that soll cannot read) makes the
+/// compiler keep the import as a side effect. Its edge is `EdgeKind::SideEffect`
+/// and `Test` treats it as reading every export. An import that is only used
+/// as a type but has no `type` keyword stays a runtime edge for both tasks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SelectionTask {
+    Test,
+    #[default]
+    Typecheck,
+}
+
+impl std::str::FromStr for SelectionTask {
+    type Err = String;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        match name {
+            "test" => Ok(SelectionTask::Test),
+            "typecheck" => Ok(SelectionTask::Typecheck),
+            other => Err(format!(
+                "unknown task `{other}`, expected `test` or `typecheck`"
+            )),
+        }
+    }
+}
+
+impl SelectionTask {
+    /// Returns whether the affected-set computation follows `edge` for this
+    /// task.
+    ///
+    /// `Typecheck` follows every edge. `Test` follows an edge only when the
+    /// compiler does not erase it, that is when `is_type_only` is not set.
+    pub fn follows(self, edge: &FileEdge) -> bool {
+        match self {
+            SelectionTask::Typecheck => true,
+            SelectionTask::Test => !edge.is_type_only,
+        }
+    }
+
+    fn symbol_flow(self, edge: &FileEdge) -> Option<&SymbolFlow> {
+        match (self, edge.kind) {
+            (SelectionTask::Test, EdgeKind::SideEffect) => None,
+            _ => edge.symbol_flow.as_ref(),
+        }
+    }
+}
 
 /// Which exports of an affected file changed.
 ///
@@ -93,6 +153,7 @@ impl AffectedSet {
         changed_files: &[FileId],
         changed_packages: &HashSet<String>,
         graph: &ImportGraph,
+        task: SelectionTask,
     ) -> Self {
         // Resolve changed packages to source files.
         let mut seed_files: Vec<FileId> = changed_files.to_vec();
@@ -102,7 +163,7 @@ impl AffectedSet {
             }
         }
         // Reuse the standard BFS from the combined seed set.
-        Self::compute(&seed_files, graph)
+        Self::compute(&seed_files, graph, task)
     }
 
     /// Computes the affected set from a set of changed file ids.
@@ -114,8 +175,10 @@ impl AffectedSet {
     /// processed again each time its value grows. An importer joins the set
     /// only when its edge reads a changed name or carries no name.
     ///
+    /// The `task` decides which edges the worklist follows, see [`SelectionTask`].
+    ///
     /// Symbol-level filtering through barrels assumes that a re-exported module has no top-level side effects.
-    pub fn compute(changed: &[FileId], graph: &ImportGraph) -> Self {
+    pub fn compute(changed: &[FileId], graph: &ImportGraph, task: SelectionTask) -> Self {
         let mut reached: HashMap<FileId, Changed> = HashMap::new();
         let mut queue: VecDeque<FileId> = VecDeque::new();
         let mut queued: HashSet<FileId> = HashSet::new();
@@ -133,13 +196,13 @@ impl AffectedSet {
                 continue;
             };
             let current_is_barrel = Self::is_barrel(graph, current);
-            for edge in graph.imported_by(current) {
+            for edge in graph.imported_by(current).filter(|e| task.follows(e)) {
                 let importer = edge.from;
                 let importer_is_barrel = Self::is_barrel(graph, importer);
                 let Some(contribution) = Self::contribution(
                     &current_changed,
                     current_is_barrel,
-                    edge,
+                    task.symbol_flow(edge),
                     importer_is_barrel,
                 ) else {
                     continue;
@@ -178,10 +241,9 @@ impl AffectedSet {
     fn contribution(
         current: &Changed,
         current_is_barrel: bool,
-        edge: &FileEdge,
+        flow: Option<&SymbolFlow>,
         importer_is_barrel: bool,
     ) -> Option<Changed> {
-        let flow = edge.symbol_flow.as_ref();
         let names: &[SymbolId] = flow.map_or(&[], |f| f.names.as_slice());
         let reads_every_export = flow.is_none_or(|f| f.is_wildcard || f.names.is_empty());
         let exposed = || {
@@ -289,7 +351,7 @@ impl AffectedSet {
                         .collect()
                 }
             };
-            let closure = Self::compute(&seeds, graph);
+            let closure = Self::compute(&seeds, graph, SelectionTask::default());
             self.union_extend(closure.all_files().iter().copied());
         }
     }

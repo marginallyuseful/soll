@@ -34,6 +34,7 @@ fn pipeline_creates_dynamic_edge_for_is_dynamic_import() {
         parsed: ParsedFile {
             file_id: a_id,
             imports: vec![ImportRecord {
+                all_specifiers_type: false,
                 specifier: b_spec,
                 names: vec![],
                 default: None,
@@ -138,6 +139,7 @@ fn pipeline_creates_resolved_edge_for_static_import() {
         parsed: ParsedFile {
             file_id: a_id,
             imports: vec![ImportRecord {
+                all_specifiers_type: false,
                 specifier: b_spec,
                 names: vec![],
                 default: None,

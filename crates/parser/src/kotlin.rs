@@ -193,6 +193,7 @@ fn extract_import(
     let specifier = ModuleSpecifier::new(interner.intern(&specifier_str));
 
     Some(ImportRecord {
+        all_specifiers_type: false,
         specifier,
         names: vec![],
         default: None,
