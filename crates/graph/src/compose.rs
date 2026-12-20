@@ -14,6 +14,7 @@ use crate::reducer::builtins::exact_match::ExactMatchReducer;
 use crate::reducer::builtins::extension_probe::ExtensionProbeReducer;
 use crate::reducer::builtins::external_fallback::ExternalFallbackReducer;
 use crate::reducer::builtins::file_relative::FileRelativeReducer;
+use crate::reducer::builtins::importer_split::ForImporters;
 use crate::reducer::builtins::package_imports::PackageImportsReducer;
 use crate::reducer::builtins::package_manager::PackageManagerReducer;
 use crate::reducer::builtins::package_node::PackageNodeReducer;
@@ -36,10 +37,11 @@ use crate::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 /// to the pipeline. The pipeline ordering is:
 /// 1. Early specifier reducers (language-specific: Kotlin, PHP, Rust, GHA)
 /// 2. Core: ExactMatchReducer
-/// 3. Late specifier reducers (framework aliases: VitestAlias), then
-///    TsReplayReducer (always)
+/// 3. Late specifier reducers for script files (framework aliases:
+///    VitestAlias), then TsReplayReducer (always)
 /// 4. Core: FileRelativeReducer + ExtensionProbeReducer (if file_relative)
-/// 5. Core: PackageManagerReducer (if package_manager)
+/// 5. Core: PackageManagerReducer (if package_manager), then the late
+///    specifier reducers for other files
 /// 6. Core: PackageImportsReducer (if package_imports)
 /// 7. Core: WorkspaceReducer (if workspaces) — Skip-on-miss
 /// 8. Core: TsconfigDepReducer and PackageNodeReducer (always)
@@ -52,7 +54,8 @@ use crate::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 pub struct PluginReducers {
     /// Specifier reducers that run before core reducers (language-specific).
     pub early_specifier_reducers: Vec<Box<dyn SpecifierReducer>>,
-    /// Specifier reducers that run after ExactMatch and before the TypeScript replay.
+    /// Specifier reducers that run after ExactMatch and before the TypeScript replay
+    /// for script files, and after the package manager reducer for other files.
     pub late_specifier_reducers: Vec<Box<dyn SpecifierReducer>>,
     /// Graph reducers from plugins (e.g. Jest/Vitest/Bun config wiring).
     pub graph_reducers: Vec<Box<dyn GraphReducer>>,
@@ -79,14 +82,16 @@ impl PluginReducers {
 /// Pipeline ordering:
 /// 1. Plugin early specifier reducers (language-specific: Kotlin, PHP, Rust, GHA)
 /// 2. Core: ExactMatchReducer (always)
-/// 3. Plugin late specifier reducers (framework aliases: VitestAlias), then
-///    Core: TsReplayReducer (always). An alias of the test runner wins over
-///    the TypeScript resolution, as it does at run time. TsReplayReducer is
-///    the only other resolver for bare and relative specifiers of script
-///    files in every configuration. Later reducers see only the specifiers of
-///    other files.
+/// 3. Plugin late specifier reducers for script files (framework aliases:
+///    VitestAlias), then Core: TsReplayReducer (always). An alias of the test
+///    runner wins over the TypeScript resolution, as it does at run time.
+///    TsReplayReducer is the only other resolver for bare and relative
+///    specifiers of script files in every configuration. Later reducers see
+///    only the specifiers of other files.
 /// 4. Core: FileRelativeReducer + ExtensionProbeReducer (if file_relative)
-/// 5. Core: PackageManagerReducer (if package_manager)
+/// 5. Core: PackageManagerReducer (if package_manager), then the plugin late
+///    specifier reducers for other files. The order for other files is the
+///    order that applied before the TypeScript replay became always on.
 /// 6. Core: PackageImportsReducer (if package_imports)
 /// 7. Core: WorkspaceReducer (if workspaces) — Skip-on-miss; defers external
 ///    classification to the tail [`ExternalFallbackReducer`]
@@ -109,8 +114,13 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
     // 2. Core: ExactMatchReducer (always present).
     p = p.add_specifier_reducer(ExactMatchReducer);
 
-    for reducer in reducers.late_specifier_reducers {
-        p = p.add_specifier_reducer_boxed(reducer);
+    let (late_for_scripts, late_for_others): (Vec<_>, Vec<_>) = reducers
+        .late_specifier_reducers
+        .into_iter()
+        .map(ForImporters::split)
+        .unzip();
+    for reducer in late_for_scripts {
+        p = p.add_specifier_reducer(reducer);
     }
     p = p.add_specifier_reducer(TsReplayReducer::new());
 
@@ -121,6 +131,9 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
     }
     if config.resolve.package_manager {
         p = p.add_specifier_reducer(PackageManagerReducer::new());
+    }
+    for reducer in late_for_others {
+        p = p.add_specifier_reducer(reducer);
     }
 
     // 6. Core: PackageImportsReducer (if package_imports).
