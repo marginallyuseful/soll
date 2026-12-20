@@ -152,6 +152,23 @@ soll affected --base main --explain
 
 Each affected file gets a `reason` and `via` chain showing the import path that caused inclusion.
 
+### Run the affected tests with Bazel
+
+```bash
+bazel test $(soll affected --base main --format bazel-labels)
+```
+
+The `--format` flag has two values: `json` (default) and `bazel-labels`.
+
+With `bazel-labels`, stdout has one label per line, sorted, without duplicates, and nothing else. Each label is `//<dir>:all`, where `<dir>` is the nearest ancestor directory of an affected test file that has a `BUILD` or `BUILD.bazel` file. The root package is `//:all`.
+
+- A test file is a path that matches the test patterns of the Jest reducer: `.test.`, `.spec.`, `_test.`, `_spec.`, `.test_`, `.spec_` or `__tests__`.
+- A test file in no Bazel package gets no label. One line on stderr gives the count of these files.
+- A change that widens the selection to the whole workspace, for example a change to `MODULE.bazel`, prints `//...` only.
+- When no test file is affected, stdout is empty and the exit code is 0.
+- The format does not combine with `--explain` or a plugin name.
+- With `--strict`, soft errors go to stderr and the exit code is 1.
+
 ## Review your config
 
 See the active configuration after merging `soll.toml` with any CLI overrides:
