@@ -261,7 +261,7 @@ mod tests {
     fn test_inputs_collector_records_joined_and_url_literals() {
         let (literals, scans) = collect(
             "pkg/test/a.test.ts",
-            "const a = join(process.cwd(), \"src\", \"x\");\nreadFileSync(new URL(\"../MARKS.md\", import.meta.url));\n",
+            "import { readFileSync } from \"node:fs\";\nconst a = join(process.cwd(), \"src\", \"x\");\nreadFileSync(new URL(\"../MARKS.md\", import.meta.url));\n",
         );
         assert!(literals.contains(&"src/x".to_string()), "{literals:?}");
         assert!(
@@ -273,20 +273,239 @@ mod tests {
 
     #[test]
     fn test_inputs_collector_marks_a_non_literal_scan() {
-        let (_, scans) = collect("pkg/test/a.test.ts", "readdirSync(directory);\n");
+        let (_, scans) = collect(
+            "pkg/test/a.test.ts",
+            "import { readdirSync } from \"node:fs\";\nreaddirSync(directory);\n",
+        );
         assert!(scans);
     }
 
     #[test]
     fn test_inputs_collector_reads_a_helper_in_a_nested_test_directory() {
-        let (_, scans) = collect("pkg/test/bundle/client.ts", "readdirSync(DIST);\n");
+        let (_, scans) = collect(
+            "pkg/test/bundle/client.ts",
+            "import { readdirSync } from \"node:fs\";\nreaddirSync(DIST);\n",
+        );
         assert!(scans);
     }
 
     #[test]
     fn test_inputs_collector_skips_a_source_file() {
-        let (literals, scans) = collect("pkg/src/a.ts", "readdirSync(directory, \"x\");\n");
+        let (literals, scans) = collect(
+            "pkg/src/a.ts",
+            "import { readdirSync } from \"node:fs\";\nreaddirSync(directory, \"x\");\n",
+        );
         assert!(literals.is_empty());
         assert!(!scans);
+    }
+
+    fn scans(source: &str) -> bool {
+        collect("pkg/test/a.test.ts", source).1
+    }
+
+    fn assert_all_scan(cases: &[(&str, &str)]) {
+        for (label, source) in cases {
+            assert!(scans(source), "{label}: {source}");
+        }
+    }
+
+    fn assert_none_scan(cases: &[(&str, &str)]) {
+        for (label, source) in cases {
+            assert!(!scans(source), "{label}: {source}");
+        }
+    }
+
+    #[test]
+    fn test_inputs_collector_skips_http_create_server() {
+        assert_none_scan(&[
+            (
+                "named import",
+                "import { createServer } from \"node:http\";\nconst server = createServer(handler);\n",
+            ),
+            (
+                "default import",
+                "import http from \"node:http\";\nconst server = http.createServer(handler);\n",
+            ),
+            (
+                "namespace import",
+                "import * as http from \"http\";\nconst server = http.createServer(handler);\n",
+            ),
+            (
+                "require",
+                "const { createServer } = require(\"node:http\");\ncreateServer(handler);\n",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn test_inputs_collector_skips_a_local_function_named_build() {
+        assert_none_scan(&[
+            (
+                "function declaration",
+                "function build(options) { return options; }\nbuild(options);\n",
+            ),
+            (
+                "arrow function",
+                "const build = (options) => options;\nbuild(options);\n",
+            ),
+            (
+                "method of an object",
+                "const builder = { build() {} };\nbuilder.build(options);\n",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn test_inputs_collector_skips_a_scan_name_from_another_module() {
+        assert_none_scan(&[
+            (
+                "relative module",
+                "import { readdirSync } from \"./helpers\";\nreaddirSync(directory);\n",
+            ),
+            (
+                "package that is no fs or bundler module",
+                "import { readFile } from \"lodash\";\nreadFile(file);\n",
+            ),
+            ("no binding", "readdirSync(directory);\nreadFile(file);\n"),
+        ]);
+    }
+
+    #[test]
+    fn test_inputs_collector_marks_vite_build() {
+        assert_all_scan(&[
+            (
+                "named import",
+                "import { build } from \"vite\";\nawait build({ write: false });\n",
+            ),
+            (
+                "aliased import",
+                "import { build as bundle } from \"vite\";\nawait bundle({ write: false });\n",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn test_inputs_collector_marks_node_fs_reads() {
+        assert_all_scan(&[
+            (
+                "node:fs named",
+                "import { readdirSync } from \"node:fs\";\nreaddirSync(directory);\n",
+            ),
+            (
+                "fs named",
+                "import { readdirSync } from \"fs\";\nreaddirSync(directory);\n",
+            ),
+            (
+                "default",
+                "import fs from \"node:fs\";\nfs.readdirSync(directory);\n",
+            ),
+            (
+                "namespace",
+                "import * as fs from \"fs\";\nfs.readFileSync(file);\n",
+            ),
+            (
+                "require destructured",
+                "const { readdirSync } = require(\"fs\");\nreaddirSync(directory);\n",
+            ),
+            (
+                "require namespace",
+                "const fs = require(\"node:fs\");\nfs.readdirSync(directory);\n",
+            ),
+            (
+                "require member",
+                "require(\"fs\").readdirSync(directory);\n",
+            ),
+            (
+                "aliased import",
+                "import { readFileSync as read } from \"fs\";\nread(file);\n",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn test_inputs_collector_marks_fs_promises() {
+        assert_all_scan(&[
+            (
+                "node:fs/promises named",
+                "import { readdir } from \"node:fs/promises\";\nawait readdir(directory);\n",
+            ),
+            (
+                "fs/promises default",
+                "import fsp from \"fs/promises\";\nawait fsp.readFile(file);\n",
+            ),
+            (
+                "fs/promises namespace",
+                "import * as fsp from \"fs/promises\";\nawait fsp.readdir(directory);\n",
+            ),
+            (
+                "promises member of node:fs",
+                "import fs from \"node:fs\";\nawait fs.promises.readdir(directory);\n",
+            ),
+            (
+                "promises import of node:fs",
+                "import { promises as fsp } from \"node:fs\";\nawait fsp.readFile(file);\n",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn test_inputs_collector_marks_glob_packages() {
+        assert_all_scan(&[
+            (
+                "fast-glob default",
+                "import fg from \"fast-glob\";\nawait fg(pattern);\n",
+            ),
+            (
+                "fast-glob sync",
+                "import fg from \"fast-glob\";\nfg.sync(pattern);\n",
+            ),
+            (
+                "tinyglobby",
+                "import { glob } from \"tinyglobby\";\nawait glob(pattern);\n",
+            ),
+            (
+                "globby",
+                "import { globby } from \"globby\";\nawait globby(pattern);\n",
+            ),
+            (
+                "glob",
+                "import { globSync } from \"glob\";\nglobSync(pattern);\n",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn test_inputs_collector_marks_bundlers() {
+        assert_all_scan(&[
+            (
+                "rollup",
+                "import { rollup } from \"rollup\";\nawait rollup({ input });\n",
+            ),
+            (
+                "esbuild named",
+                "import { build } from \"esbuild\";\nawait build({ entryPoints });\n",
+            ),
+            (
+                "esbuild namespace",
+                "import * as esbuild from \"esbuild\";\nawait esbuild.build({ entryPoints });\n",
+            ),
+            (
+                "webpack",
+                "import webpack from \"webpack\";\nwebpack(config, callback);\n",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn test_inputs_collector_skips_an_imported_call_with_a_literal_path() {
+        let (literals, scans) = collect(
+            "pkg/test/a.test.ts",
+            "import { readFileSync } from \"node:fs\";\nreadFileSync(\"fixtures/a.txt\");\n",
+        );
+        assert!(!scans);
+        assert!(
+            literals.contains(&"fixtures/a.txt".to_string()),
+            "{literals:?}"
+        );
     }
 }
