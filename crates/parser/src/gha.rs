@@ -301,9 +301,9 @@ fn parse_workflow(
     // Store all four annotations on the ParsedFile.
     let mut annotations = Annotations::new();
     annotations.set(&GHA_ALL_JOBS, &all_jobs);
-    annotations.set(&GHA_JOB_HASHES, &job_hashes);
-    annotations.set(&GHA_NEEDS_GRAPH, &needs_graph);
-    annotations.set(&GHA_JOB_USES, &job_uses);
+    annotations.set_map(&GHA_JOB_HASHES, &job_hashes);
+    annotations.set_map(&GHA_NEEDS_GRAPH, &needs_graph);
+    annotations.set_map(&GHA_JOB_USES, &job_uses);
 
     ParsedFile {
         file_id,

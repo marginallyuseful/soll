@@ -11,6 +11,7 @@
 //! semantics, and the affected-set BFS can read it without depending on the
 //! classifier crate.
 
+use std::collections::{BTreeMap, HashMap};
 use std::marker::PhantomData;
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -223,14 +224,35 @@ impl Annotations {
     /// If the key already exists, its value is overwritten in place.
     pub fn set<T: Serialize>(&mut self, key: &AnnotationKey<T>, value: &T) {
         let payload = postcard::to_allocvec(value).expect("postcard serialization must not fail");
+        self.set_payload(key.name, key.tag, &payload);
+    }
+
+    /// Serializes a `HashMap` annotation with its entries in key order.
+    ///
+    /// The bytes are equal for equal maps and decode with [`get`](Self::get)
+    /// as a `HashMap`, because postcard writes a `BTreeMap` and a `HashMap`
+    /// in the same format. Use this instead of [`set`](Self::set) for map
+    /// values that reach the fact cache or a cache key.
+    pub fn set_map<K, V>(&mut self, key: &AnnotationKey<HashMap<K, V>>, value: &HashMap<K, V>)
+    where
+        K: Serialize + Ord,
+        V: Serialize,
+    {
+        let ordered: BTreeMap<&K, &V> = value.iter().collect();
+        let payload =
+            postcard::to_allocvec(&ordered).expect("postcard serialization must not fail");
+        self.set_payload(key.name, key.tag, &payload);
+    }
+
+    fn set_payload(&mut self, name: &'static str, tag: TypeTag, payload: &[u8]) {
         let mut bytes = Vec::with_capacity(1 + payload.len());
-        bytes.push(key.tag as u8);
-        bytes.extend_from_slice(&payload);
-        if let Some(entry) = self.entries.iter_mut().find(|e| e.key == key.name) {
+        bytes.push(tag as u8);
+        bytes.extend_from_slice(payload);
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.key == name) {
             entry.value = bytes;
         } else {
             self.entries.push(Annotation {
-                key: key.name.to_owned(),
+                key: name.to_owned(),
                 value: bytes,
             });
         }
