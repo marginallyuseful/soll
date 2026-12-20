@@ -161,7 +161,7 @@ impl<'t> Analysis<'t> {
         let callee_values = self.temporary_callee(function, chain, 0);
         let (targets, mut values): (Vec<Node<'t>>, Vec<Node<'t>>) = Args::of(call, self.source)
             .values()
-            .partition(|argument| self.is_temporary_target(*argument, chain));
+            .partition(|argument| self.is_temporary_target(*argument, chain, 0));
         if callee_values.is_none() && targets.is_empty() {
             return None;
         }
@@ -169,8 +169,8 @@ impl<'t> Analysis<'t> {
         Some(values)
     }
 
-    fn is_temporary_target(&self, node: Node<'t>, chain: &[ScopeRef<'t>]) -> bool {
-        self.is_temporary(node, chain, 0) || self.temporary_callee(node, chain, 0).is_some()
+    fn is_temporary_target(&self, node: Node<'t>, chain: &[ScopeRef<'t>], depth: usize) -> bool {
+        self.is_temporary(node, chain, depth) || self.temporary_callee(node, chain, depth).is_some()
     }
 
     fn temporary_callee(
@@ -186,7 +186,7 @@ impl<'t> Analysis<'t> {
         match callee.kind() {
             "attribute" => callee
                 .child_by_field_name("object")
-                .is_some_and(|receiver| self.is_temporary(receiver, chain, 0))
+                .is_some_and(|receiver| self.is_temporary(receiver, chain, depth + 1))
                 .then(Vec::new),
             "call" => {
                 let inner = self.temporary_callee(
@@ -197,7 +197,9 @@ impl<'t> Analysis<'t> {
                 let (targets, values): (Vec<Node<'t>>, Vec<Node<'t>>) =
                     Args::of(callee, self.source)
                         .values()
-                        .partition(|argument| self.is_temporary_target(*argument, chain));
+                        .partition(|argument| {
+                            self.is_temporary_target(*argument, chain, depth + 1)
+                        });
                 match (inner, targets.is_empty()) {
                     (None, true) => None,
                     (inner, _) => Some(
