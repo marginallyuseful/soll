@@ -294,29 +294,15 @@ export function listTestFiles(repo: string): string[] {
   return out.sort();
 }
 
-const GIT_LOCATION_VARIABLES = [
-  "GIT_DIR",
-  "GIT_WORK_TREE",
-  "GIT_INDEX_FILE",
-  "GIT_OBJECT_DIRECTORY",
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-  "GIT_COMMON_DIR",
-  "GIT_NAMESPACE",
-  "GIT_PREFIX",
-];
-
 const GIT_CONFIG_LOCATION_VARIABLES = ["HOME", "XDG_CONFIG_HOME"];
 
 /**
- * Build the environment of a git child process: drop the variables that select a repository, an index or a configuration.
- * Git then reads no global or system configuration, so a host hook, ignore file or template cannot change a result.
+ * Build the environment of a git child process: drop each GIT_* variable and the variables that locate a configuration.
+ * Git then reads no global or system configuration, and no host template, hash or repository setting, so the host cannot change a result.
  */
 export function gitEnv(env: Record<string, string | undefined>): Record<string, string | undefined> {
   const kept = Object.entries(env).filter(
-    ([key]) =>
-      !GIT_LOCATION_VARIABLES.includes(key) &&
-      !GIT_CONFIG_LOCATION_VARIABLES.includes(key) &&
-      !key.startsWith("GIT_CONFIG_"),
+    ([key]) => !GIT_CONFIG_LOCATION_VARIABLES.includes(key) && !key.startsWith("GIT_"),
   );
   return { ...Object.fromEntries(kept), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 }

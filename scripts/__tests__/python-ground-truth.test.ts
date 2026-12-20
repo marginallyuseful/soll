@@ -1064,8 +1064,15 @@ describe("gitEnv", () => {
     expect(driver.gitEnv(host)).toEqual({ ...configlessGit, PATH: "/bin" });
   });
 
-  test("keeps a GIT_* variable that selects no repository and reads no configuration", () => {
-    expect(driver.gitEnv({ GIT_TERMINAL_PROMPT: "0" })).toEqual({ ...configlessGit, GIT_TERMINAL_PROMPT: "0" });
+  test("drops each other GIT_* variable that can change a result", () => {
+    const host = {
+      GIT_TEMPLATE_DIR: "/tpl",
+      GIT_DEFAULT_HASH: "sha256",
+      GIT_AUTHOR_NAME: "host",
+      GIT_TERMINAL_PROMPT: "0",
+      PATH: "/bin",
+    };
+    expect(driver.gitEnv(host)).toEqual({ ...configlessGit, PATH: "/bin" });
   });
 
   test("drops each variable that injects or locates git configuration", () => {

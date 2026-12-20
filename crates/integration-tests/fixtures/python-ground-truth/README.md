@@ -166,7 +166,7 @@ The driver adds `--continue-on-collection-errors`. Without it, one collection er
 - The driver runs `uv run --no-config`, so a user or project `uv.toml` cannot change the run.
 - The driver copies only the files of `repo/` that git tracks and that the working tree has. A scratch file or a `.venv` does not go into a run. A deleted tracked file stays deleted. Run `git add` for a new fixture file before `--write`.
 - Each git command of the driver and of the soll check runs without the host `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_COMMON_DIR`, `GIT_NAMESPACE` and `GIT_PREFIX`. The check cannot write to the index of the host.
-- The same commands run without `HOME`, `XDG_CONFIG_HOME` and each `GIT_CONFIG_*` variable. They set `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1`. A host `core.excludesFile`, `core.hooksPath` or `init.templateDir` cannot change the file list or a commit.
+- The same commands run without `HOME`, `XDG_CONFIG_HOME` and each `GIT_*` variable. They set `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1`. A host `core.excludesFile`, `core.hooksPath` or `init.templateDir` cannot change the file list or a commit.
 - The driver removes its temp directories on each exit path. It keeps the log directory only when it reports a failure.
 
 ## Regenerate and check
