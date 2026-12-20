@@ -1,3 +1,4 @@
+use napi::ValueType;
 use soll_core::vfs::MemoryFs;
 use soll_graph::SelectionTask;
 use soll_napi::graph_api::{BuildGraphInput, SollInner};
@@ -87,4 +88,39 @@ fn napi_affected_files_with_the_default_task_drop_a_test_behind_a_barrel() {
     let inner = build_barrel();
     let got = paths(inner.get_affected_files(&["src/b.ts".to_string()], SelectionTask::default()));
     assert!(!got.contains(&"src/a.test.ts".to_string()), "got: {got:?}");
+}
+
+#[test]
+fn napi_affected_files_without_a_second_argument_selects_files() {
+    let inner = build();
+    let result = inner
+        .call_get_affected_files(&["src/b.ts".to_string()], ValueType::Undefined)
+        .expect("no second argument must not throw");
+    let got = paths(result);
+    assert!(got.contains(&"src/b.ts".to_string()), "got: {got:?}");
+    assert!(got.contains(&"src/a.test.ts".to_string()), "got: {got:?}");
+}
+
+#[test]
+fn napi_affected_files_with_a_second_argument_throws_and_names_get_affected_test_files() {
+    let inner = build_barrel();
+    for argument in [
+        ValueType::Object,
+        ValueType::Null,
+        ValueType::String,
+        ValueType::Number,
+        ValueType::Boolean,
+        ValueType::Function,
+    ] {
+        let outcome = inner.call_get_affected_files(&["src/b.ts".to_string()], argument);
+        let error = match outcome {
+            Ok(result) => panic!("{argument:?} did not throw, returned: {:?}", paths(result)),
+            Err(error) => error,
+        };
+        assert!(
+            error.reason.contains("getAffectedTestFiles"),
+            "{argument:?}: {}",
+            error.reason
+        );
+    }
 }

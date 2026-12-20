@@ -278,6 +278,17 @@ impl SollInner {
         }
     }
 
+    /// Runs `getAffectedFiles` for the napi wrapper.
+    ///
+    /// `_second_argument` is the JS type of the second argument of the call.
+    pub fn call_get_affected_files(
+        &self,
+        changed_files: &[String],
+        _second_argument: napi::ValueType,
+    ) -> napi::Result<JsAffectedResult> {
+        Ok(self.get_affected_files(changed_files, SelectionTask::default()))
+    }
+
     /// Resolves changed external packages and conservative-deopt records by
     /// auto-detecting dependency-manifest changes among `changed_files` (F-1).
     ///
@@ -1015,9 +1026,13 @@ impl Soll {
     ///
     /// Takes no task. Selection follows every edge, as `SelectionTask::default()` does.
     #[napi]
-    pub fn get_affected_files(&self, changed_files: Vec<String>) -> JsAffectedResult {
+    pub fn get_affected_files(
+        &self,
+        changed_files: Vec<String>,
+        options: napi::JsUnknown,
+    ) -> napi::Result<JsAffectedResult> {
         self.inner
-            .get_affected_files(&changed_files, SelectionTask::default())
+            .call_get_affected_files(&changed_files, options.get_type()?)
     }
 
     /// Returns all file paths in the graph.
