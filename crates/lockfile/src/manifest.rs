@@ -900,7 +900,7 @@ mod tests {
 
     #[test]
     fn deopt_is_bazel_follows_its_path() {
-        let changed = vec![PathBuf::from("pkg/BUILD"), PathBuf::from("package.json")];
+        let changed = vec![PathBuf::from("pkg/BUILD"), PathBuf::from("Cargo.lock")];
         let read = |_: &Path| Some("{}".to_string());
         let deopts = resolve_manifest_changes(&changed, &read, &read).deopts;
         assert_eq!(deopts.len(), 2);
