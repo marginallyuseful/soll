@@ -83,6 +83,7 @@ Marked **[enforced]** = wired into a tool that fails the build. **[guidance]** =
 - **[enforced]** Test code follows the same lints as production code: CI runs `cargo clippy --workspace --all-targets -- -D warnings`. Allow a lint only on the smallest item that needs it.
 - **[enforced]** TDD via `tdd-guard` (see TDD and formatting section).
 - **[enforced]** Formatting via oxfmt / rustfmt on save (see TDD and formatting section).
+- **[enforced]** A fact collector adds import edges. It never removes or redirects a static import edge, because a lost edge drops a test from the selection. `ImportAction` has only `Add`, and the exhaustive match in `crates/facts/tests/import_action_tests.rs` stops compiling when a variant is added.
 - **[enforced]** Hook parity between `.claude/hooks.json` and `.pi/extensions/hooks.ts` (CI: `check-agent-parity`).
 - **[enforced]** `crates/cli/build.rs` and `crates/napi/build.rs` compute `SOLL_SOURCE_HASH` with the same code and emit `rerun-if-changed` for the `crates/` directory, not for a list of files or directories, so that the first file of a new directory also re-runs them. After a change to either file, run `bun scripts/check-source-hash-rebuild.ts`. The check-crates job runs it when either file changes.
 - **[enforced]** Plan schema conformance (CI: `check-plans`; see `docs/plans/tasks.schema.json`).
