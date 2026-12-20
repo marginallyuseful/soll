@@ -31,7 +31,16 @@ impl NonLiteralSpecifier {
         let argument = source
             .get(argument.start as usize..argument.end as usize)
             .unwrap_or_default();
-        let mut call = format!("{callee}({argument})");
+        Self::with_call(format!("{callee}({argument})"), span, location)
+    }
+
+    /// Builds the entry of a site that a parser located. `call` is the site text on one line.
+    pub fn located(text: &str, span: Span, location: LineColumn) -> Self {
+        let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        Self::with_call(one_line, span, location)
+    }
+
+    fn with_call(mut call: String, span: Span, location: LineColumn) -> Self {
         if call.chars().count() > CALL_TEXT_LIMIT {
             call = call.chars().take(CALL_TEXT_LIMIT).collect();
             call.push_str("...");

@@ -28,16 +28,57 @@ use crate::custom::non_literal::report_non_literal_specifiers;
 use crate::custom::registry::FactCollectorRegistry;
 use crate::custom::traits::{AstContext, CollectorContext, ImportAction};
 use crate::incomplete_parse::{report_incomplete_parse, IncompleteParse, INCOMPLETE_PARSE};
+use crate::python::{
+    doctest_imports, fact_annotations, has_python_references, is_doctest_text, PYTHON_OVERSIZED,
+};
 use crate::types::{ContentHash, FileFact};
+
+/// Gives a text file with doctest examples a Python fact, so the Python reducer adds its edges.
+/// The examples get the path refs, sites and reports of the code of a Python file.
+/// A file above the Python parse limit, or with no import, path ref or site in its examples, gets no fact.
+fn extract_doctest_text(
+    path: &Path,
+    rel_path: RootRelativePath,
+    file_id: FileId,
+    interner: &mut Interner,
+    vfs: &dyn Vfs,
+    diagnostics: &mut DiagnosticBag,
+    registry: &FactCollectorRegistry,
+) -> Option<FileFact> {
+    let limit = source_parse_limit(Language::Python, &rel_path, registry) as u64;
+    if vfs.file_size(path).ok()? > limit {
+        return None;
+    }
+    let content = vfs.read_to_string(path).ok()?;
+    let imports = doctest_imports(&content, &rel_path, file_id, interner);
+    let annotations = fact_annotations(&Annotations::new(), &content, rel_path.as_str());
+    if imports.is_empty() && !has_python_references(&annotations) {
+        return None;
+    }
+    report_non_literal_specifiers(&annotations, rel_path.as_str(), diagnostics);
+    Some(FileFact {
+        file_id,
+        path: rel_path,
+        category: FileCategory::Source(Language::Python),
+        content_hash: ContentHash::from_bytes(content.as_bytes()),
+        parsed: soll_parser::types::ParsedFile {
+            file_id,
+            imports,
+            exports: Vec::new(),
+            annotations: Annotations::new(),
+        },
+        annotations,
+    })
+}
 
 /// Size in bytes above which a file is included without parsing.
 ///
 /// Files above this limit are leaf nodes with a content hash but no imports or
-/// exports. JavaScript and TypeScript sources use [`MAX_TYPESCRIPT_PARSE_SIZE`]
+/// exports. JavaScript, TypeScript and Python sources use [`MAX_TYPESCRIPT_PARSE_SIZE`]
 /// unless a collector claims them as bundled output.
 pub(crate) const MAX_PARSE_SIZE: usize = 100 * 1024;
 
-/// Size in bytes above which a JavaScript or TypeScript source is not parsed.
+/// Size in bytes above which a JavaScript, TypeScript or Python source is not parsed.
 pub const MAX_TYPESCRIPT_PARSE_SIZE: usize = 2 * 1024 * 1024;
 
 fn source_parse_limit(
@@ -45,7 +86,8 @@ fn source_parse_limit(
     rel_path: &RootRelativePath,
     registry: &FactCollectorRegistry,
 ) -> usize {
-    if language.is_typescript_family() && !registry.needs_oversized_file_collect(rel_path) {
+    let has_large_limit = language.is_typescript_family() || language.is_python();
+    if has_large_limit && !registry.needs_oversized_file_collect(rel_path) {
         MAX_TYPESCRIPT_PARSE_SIZE
     } else {
         MAX_PARSE_SIZE
@@ -85,7 +127,7 @@ pub(crate) fn report_oversized_file(
 /// [`ErrorCode::IoError`] diagnostic is also pushed).
 ///
 /// Files above their parse limit ([`MAX_PARSE_SIZE`], or
-/// [`MAX_TYPESCRIPT_PARSE_SIZE`] for JavaScript and TypeScript sources) are
+/// [`MAX_TYPESCRIPT_PARSE_SIZE`] for JavaScript, TypeScript and Python sources) are
 /// included as leaf nodes: they get a content hash for change detection but
 /// have empty `imports` and `exports`.
 /// An [`ErrorCode::OversizedFile`] diagnostic is pushed and `Some(FileFact)`
@@ -160,12 +202,25 @@ pub fn extract_file_fact(
         );
     }
 
+    if !matches!(category, FileCategory::Source(_)) && is_doctest_text(rel_path.as_str()) {
+        return extract_doctest_text(
+            path,
+            rel_path,
+            file_id,
+            interner,
+            vfs,
+            diagnostics,
+            registry,
+        );
+    }
+
     let language = match category {
         FileCategory::Source(lang)
             if lang.is_typescript_family()
                 || lang.is_kotlin()
                 || lang.is_php()
                 || lang.is_rust()
+                || lang.is_python()
                 || lang.is_gha() =>
         {
             lang
@@ -217,6 +272,9 @@ pub fn extract_file_fact(
                         // (they have no parsed imports to modify).
                     }
                 }
+            }
+            if language.is_python() {
+                annotations.set(&PYTHON_OVERSIZED, &true);
             }
 
             return Some(FileFact {
@@ -284,6 +342,30 @@ pub fn extract_file_fact(
             content_hash,
             parsed,
             annotations: Annotations::new(),
+        });
+    }
+
+    if matches!(language, Language::Python) {
+        let mut parsed = soll_parser::traits::LanguageParser::parse(
+            &soll_parser::PythonParser,
+            &content,
+            &rel_path,
+            file_id,
+            interner,
+            diagnostics,
+        );
+        parsed
+            .imports
+            .extend(doctest_imports(&content, &rel_path, file_id, interner));
+        let annotations = fact_annotations(&parsed.annotations, &content, rel_path.as_str());
+        report_non_literal_specifiers(&annotations, rel_path.as_str(), diagnostics);
+        return Some(FileFact {
+            file_id,
+            path: rel_path,
+            category,
+            content_hash,
+            parsed,
+            annotations,
         });
     }
 
