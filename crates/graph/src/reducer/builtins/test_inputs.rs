@@ -350,7 +350,7 @@ fn has_package_json(ctx: &ReducerContext<'_>, directory: &str) -> bool {
 }
 
 fn build_edges(ctx: &ReducerContext<'_>) -> Vec<Vec<FileEdge>> {
-    let nodes: Vec<&FileNode> = ctx.graph.nodes().collect();
+    let nodes: Vec<&FileNode> = ctx.graph.nodes_by_path().collect();
     let tests: Vec<TestInputs<'_>> = nodes
         .par_iter()
         .filter_map(|node| {
@@ -414,7 +414,7 @@ fn build_edges(ctx: &ReducerContext<'_>) -> Vec<Vec<FileEdge>> {
 fn drop_literals(ctx: &mut ReducerContext<'_>) {
     let carriers: Vec<FileId> = ctx
         .graph
-        .nodes()
+        .nodes_by_path()
         .filter(|node| node.annotations.has(&TEST_INPUT_LITERALS))
         .map(|node| node.file_id)
         .collect();
