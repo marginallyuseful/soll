@@ -97,7 +97,7 @@ impl GraphReducer for CssPipelineReducer {
         // Step 1: Collect CSS pipeline config node IDs.
         let config_ids: Vec<FileId> = ctx
             .graph
-            .nodes()
+            .nodes_by_path()
             .filter(|n| {
                 n.annotations.get(&CSS_PIPELINE_CONFIG_KEY).as_deref()
                     == Some(CSS_PIPELINE_CONFIG_VALUE)
@@ -108,7 +108,7 @@ impl GraphReducer for CssPipelineReducer {
         // Step 2: Collect chunk node IDs.
         let chunk_ids: Vec<FileId> = ctx
             .graph
-            .nodes()
+            .nodes_by_path()
             .filter(|n| n.annotations.get(&CHUNK_KIND_KEY).as_deref() == Some(CHUNK_KIND_VALUE))
             .map(|n| n.file_id)
             .collect();
