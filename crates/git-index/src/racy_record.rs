@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::fs::Metadata;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -69,16 +68,28 @@ pub fn filesystem_clock(dir: &Path) -> Option<Tick> {
 }
 
 #[derive(Debug, Clone)]
+struct StoredEntry {
+    path_start: usize,
+    path_len: usize,
+    stamp: FileStamp,
+    oid: [u8; 20],
+}
+
+#[derive(Debug, Clone)]
 pub struct RacyRecord {
     identity: IndexIdentity,
-    entries: HashMap<BString, (FileStamp, [u8; 20])>,
+    paths: Vec<u8>,
+    entries: Vec<StoredEntry>,
+    sorted: bool,
 }
 
 impl RacyRecord {
     pub fn for_index(index: &GitIndex) -> Option<Self> {
         Some(RacyRecord {
             identity: index.identity()?,
-            entries: HashMap::new(),
+            paths: Vec::new(),
+            entries: Vec::new(),
+            sorted: true,
         })
     }
 
@@ -94,13 +105,29 @@ impl RacyRecord {
     }
 
     pub fn insert(&mut self, path: BString, stamp: FileStamp, oid: [u8; 20]) {
-        self.entries.insert(path, (stamp, oid));
+        self.entries.push(StoredEntry {
+            path_start: self.paths.len(),
+            path_len: path.len(),
+            stamp,
+            oid,
+        });
+        self.paths.extend_from_slice(&path);
+        self.sorted = false;
     }
 
     pub fn is_verified(&self, path: &BString, stamp: &FileStamp, oid: &[u8; 20]) -> bool {
-        self.entries
-            .get(path)
-            .is_some_and(|(recorded, recorded_oid)| recorded == stamp && recorded_oid == oid)
+        let found = if self.sorted {
+            self.entries
+                .binary_search_by(|entry| self.path_of(entry).cmp(path.as_slice()))
+                .ok()
+                .map(|position| &self.entries[position])
+        } else {
+            self.entries
+                .iter()
+                .rev()
+                .find(|entry| self.path_of(entry) == path.as_slice())
+        };
+        found.is_some_and(|entry| entry.stamp == *stamp && entry.oid == *oid)
     }
 
     pub fn len(&self) -> usize {
@@ -116,38 +143,46 @@ impl RacyRecord {
             return;
         }
         let tmp = dir.join(format!("{RECORD_FILE}.tmp.{}", std::process::id()));
-        if std::fs::write(&tmp, encode(self)).is_ok()
+        if std::fs::write(&tmp, self.encode()).is_ok()
             && std::fs::rename(&tmp, dir.join(RECORD_FILE)).is_err()
         {
             let _ = std::fs::remove_file(&tmp);
         }
     }
-}
 
-fn encode(record: &RacyRecord) -> Vec<u8> {
-    let mut out = Vec::with_capacity(MAGIC.len() + IDENTITY_LEN + 4 + record.entries.len() * 100);
-    out.extend_from_slice(MAGIC);
-    out.extend_from_slice(&record.identity.mtime_sec.to_le_bytes());
-    out.extend_from_slice(&record.identity.mtime_nsec.to_le_bytes());
-    out.extend_from_slice(&record.identity.len.to_le_bytes());
-    out.extend_from_slice(&record.identity.checksum);
-    out.extend_from_slice(&(record.entries.len() as u32).to_le_bytes());
-    for (path, (stamp, oid)) in &record.entries {
-        out.extend_from_slice(&(path.len() as u32).to_le_bytes());
-        out.extend_from_slice(path);
-        for value in [
-            stamp.mtime.sec,
-            stamp.mtime.nsec,
-            stamp.ctime.sec,
-            stamp.ctime.nsec,
-            stamp.size as i64,
-            stamp.ino as i64,
-        ] {
-            out.extend_from_slice(&value.to_le_bytes());
-        }
-        out.extend_from_slice(oid);
+    fn path_of(&self, entry: &StoredEntry) -> &[u8] {
+        &self.paths[entry.path_start..entry.path_start + entry.path_len]
     }
-    out
+
+    fn encode(&self) -> Vec<u8> {
+        let mut order: Vec<&StoredEntry> = self.entries.iter().collect();
+        order.sort_by(|a, b| self.path_of(a).cmp(self.path_of(b)));
+        let mut out = Vec::with_capacity(
+            MAGIC.len() + IDENTITY_LEN + 4 + self.paths.len() + order.len() * 76,
+        );
+        out.extend_from_slice(MAGIC);
+        out.extend_from_slice(&self.identity.mtime_sec.to_le_bytes());
+        out.extend_from_slice(&self.identity.mtime_nsec.to_le_bytes());
+        out.extend_from_slice(&self.identity.len.to_le_bytes());
+        out.extend_from_slice(&self.identity.checksum);
+        out.extend_from_slice(&(order.len() as u32).to_le_bytes());
+        for entry in order {
+            out.extend_from_slice(&(entry.path_len as u32).to_le_bytes());
+            out.extend_from_slice(self.path_of(entry));
+            for value in [
+                entry.stamp.mtime.sec,
+                entry.stamp.mtime.nsec,
+                entry.stamp.ctime.sec,
+                entry.stamp.ctime.nsec,
+                entry.stamp.size as i64,
+                entry.stamp.ino as i64,
+            ] {
+                out.extend_from_slice(&value.to_le_bytes());
+            }
+            out.extend_from_slice(&entry.oid);
+        }
+        out
+    }
 }
 
 struct Reader<'a>(&'a [u8]);
@@ -180,10 +215,12 @@ fn decode(bytes: &[u8]) -> Option<RacyRecord> {
         checksum: reader.take(20)?.try_into().ok()?,
     };
     let count = reader.u32()? as usize;
-    let mut entries = HashMap::with_capacity(count.min(1 << 20));
+    let mut paths = Vec::with_capacity(bytes.len());
+    let mut entries = Vec::with_capacity(count.min(1 << 20));
     for _ in 0..count {
         let path_len = reader.u32()? as usize;
-        let path = BString::from(reader.take(path_len)?);
+        let path_start = paths.len();
+        paths.extend_from_slice(reader.take(path_len)?);
         let stamp = FileStamp {
             mtime: Tick {
                 sec: reader.i64()?,
@@ -197,7 +234,17 @@ fn decode(bytes: &[u8]) -> Option<RacyRecord> {
             ino: reader.i64()? as u64,
         };
         let oid: [u8; 20] = reader.take(20)?.try_into().ok()?;
-        entries.insert(path, (stamp, oid));
+        entries.push(StoredEntry {
+            path_start,
+            path_len,
+            stamp,
+            oid,
+        });
     }
-    Some(RacyRecord { identity, entries })
+    Some(RacyRecord {
+        identity,
+        paths,
+        entries,
+        sorted: true,
+    })
 }
