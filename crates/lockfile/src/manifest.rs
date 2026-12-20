@@ -9,6 +9,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::diff::diff_lockfiles;
+use crate::package_json::diff_package_json;
 
 /// The kind of dependency manifest a changed path represents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -21,7 +22,8 @@ pub enum ManifestKind {
     YarnLock,
     /// `bun.lock`.
     BunLock,
-    /// `package.json` — dependency-field edits are not diffed precisely.
+    /// `package.json` — diffed by field: dependency sections select the
+    /// changed dependency names, resolution fields deopt, other fields are inert.
     PackageJson,
     /// `Cargo.lock` — recognised for deopt, not precisely diffed (yet).
     CargoLock,
@@ -37,9 +39,8 @@ impl ManifestKind {
     /// `Cargo.lock`), `false` for `PackageJson`.
     ///
     /// Lockfiles are generated, composite-hashable snapshots of the resolved
-    /// dependency tree; `package.json` is a hand-edited manifest whose
-    /// dependency-field edits this module does not diff precisely (see
-    /// [`ManifestKind::is_precise_diff_supported`]).
+    /// dependency tree; `package.json` is a hand-edited manifest that is
+    /// diffed by field instead of by composite hash.
     pub fn is_lockfile(self) -> bool {
         matches!(
             self,
@@ -62,8 +63,9 @@ impl ManifestKind {
     /// Returns `true` iff `soll_lockfile::parser::parser_for_path` has an
     /// adapter for this kind, i.e. precise composite-hash diffing is possible.
     ///
-    /// This is true for exactly the four JS lockfile formats; `package.json`
-    /// and `Cargo.lock` always fall back to the conservative deopt path.
+    /// This is true for exactly the four JS lockfile formats. `package.json`
+    /// has its own field diff, and `Cargo.lock` always falls back to the
+    /// conservative deopt path.
     pub fn is_precise_diff_supported(self) -> bool {
         matches!(
             self,
@@ -281,6 +283,44 @@ fn hash_lockfile(path: &Path, content: &str) -> Option<LockfileHashes> {
     })
 }
 
+fn manifest_deopt(path: &Path, reason: String) -> Deopt {
+    Deopt {
+        reason,
+        path: path.display().to_string(),
+        scope: deopt_scope_for(path),
+        precise: false,
+    }
+}
+
+fn resolve_package_json(
+    path: &Path,
+    read_base: &dyn Fn(&Path) -> Option<String>,
+    read_current: &dyn Fn(&Path) -> Option<String>,
+    resolution: &mut ManifestResolution,
+) {
+    let (Some(base), Some(current)) = (read_base(path), read_current(path)) else {
+        resolution.deopts.push(manifest_deopt(
+            path,
+            "precise diffing not supported for this manifest kind".to_string(),
+        ));
+        return;
+    };
+    let Some(change) = diff_package_json(&base, &current) else {
+        resolution.deopts.push(manifest_deopt(
+            path,
+            "failed to parse package.json".to_string(),
+        ));
+        return;
+    };
+    resolution.changed_packages.extend(change.dependencies);
+    for field in change.resolution_fields {
+        resolution.deopts.push(manifest_deopt(
+            path,
+            format!("package.json field {field} changed"),
+        ));
+    }
+}
+
 /// Resolves manifest handling for every changed path: for each path that
 /// classifies as a precisely-diffable lockfile, reads its base and current
 /// content via the injected closures and diffs their composite hashes into
@@ -319,6 +359,10 @@ pub fn resolve_manifest_changes(
                     scope: DeoptScope::Workspace,
                     precise: false,
                 });
+                continue;
+            }
+            ManifestKind::PackageJson => {
+                resolve_package_json(path, read_base, read_current, &mut resolution);
                 continue;
             }
             _ => {}
