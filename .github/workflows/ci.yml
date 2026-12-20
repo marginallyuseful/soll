@@ -75,8 +75,8 @@ jobs:
     needs: scope
     if: |
       !cancelled() && (
-        contains(needs.scope.outputs.affected-files || '', '"\.claude/hooks.json"') ||
-        contains(needs.scope.outputs.affected-files || '', '"\.pi/extensions/hooks.ts"') ||
+        contains(needs.scope.outputs.affected-files || '', '".claude/hooks.json"') ||
+        contains(needs.scope.outputs.affected-files || '', '".pi/extensions/hooks.ts"') ||
         contains(needs.scope.outputs.affected-files || '', '"scripts/check-hooks-parity.ts"') ||
         contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), 'check-agent-parity') ||
         contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), '*')
