@@ -612,7 +612,7 @@ impl<'t> Analysis<'t> {
         depth: usize,
     ) -> bool {
         if depth > MAX_DEPTH {
-            return false;
+            return true;
         }
         let node = unwrap_parentheses(node);
         match node.kind() {
