@@ -80,6 +80,7 @@ Marked **[enforced]** = wired into a tool that fails the build. **[guidance]** =
 
 - **[enforced]** No `TODO`/`FIXME`/`HACK`/`XXX` comments. Blocked at the agent's tool layer (Claude hook + pi extension) and by `clippy::todo` / `clippy::unimplemented` denials in CI.
 - **[enforced]** No clones on `Copy` types and no provably-redundant `.clone()` calls. `clippy::clone_on_copy` and `clippy::redundant_clone` denied workspace-wide.
+- **[enforced]** Lockfile YAML goes through `soll_lockfile::yaml::read_documents` (or `read_single_document`), never `serde_yaml::from_str`: a pnpm 12 lockfile has two documents. CI: `crates/lockfile/tests/yaml_reader_scan_tests.rs`.
 - **[enforced]** TDD via `tdd-guard` (see TDD and formatting section).
 - **[enforced]** Formatting via oxfmt / rustfmt on save (see TDD and formatting section).
 - **[enforced]** Hook parity between `.claude/hooks.json` and `.pi/extensions/hooks.ts` (CI: `check-agent-parity`).
