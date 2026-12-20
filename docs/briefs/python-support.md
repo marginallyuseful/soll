@@ -414,6 +414,7 @@ Known gaps of this decision:
 
 - Class 2: a caller that passes a computed value (issue #181, see "Known limits").
 - Class 3: an import inside the executed string.
+- Class 2 literal: a test file with the literal `"data"` is also selected for a change of another file that matches the literal, for example `--changed tests/data/e.bin`. This is over-selection. It follows the class 2 literal rule.
 
 The ground-truth corpus has mutations for these gaps. The mutation check measures them.
 
@@ -422,7 +423,7 @@ The ground-truth corpus has mutations for these gaps. The mutation check measure
 - The reader calls are these main forms:
   - `open` and `io.open`;
   - `os.open`;
-  - `read_text` and `read_bytes` on a path;
+  - `read_text` and `read_bytes` on any receiver;
   - `open`, `glob`, `rglob`, `iterdir` and `walk` on a path;
   - `glob.glob`, `glob.iglob`, `os.listdir`, `os.scandir` and `os.walk`;
   - `shutil.copy`, `shutil.copy2`, `shutil.copyfile`, `shutil.copytree` and `shutil.unpack_archive`;
@@ -430,7 +431,7 @@ The ground-truth corpus has mutations for these gaps. The mutation check measure
   - `numpy.load` and `pandas.read_csv`;
   - `importlib.resources.as_file`.
 
-  The full list is `reader_call`, `directory_scan_call` and `OPENER_FUNCTIONS` in `crates/parser/src/python/calls.rs`. The methods `open`, `glob`, `rglob`, `iterdir` and `walk` give a record or a site only when soll can show that the receiver is a path (limit L17). `read_text` and `read_bytes` need no path-like receiver: they give a record or a site by the rules below.
+  The full list is `reader_call`, `directory_scan_call` and `OPENER_FUNCTIONS` in `crates/parser/src/python/calls.rs`. The methods `open`, `glob`, `rglob`, `iterdir` and `walk` give a record or a site only when soll can show that the receiver is a path (limit L17). `read_text` and `read_bytes` need no path-like receiver: they give a record or a site by the rules below. A temporary receiver or an absolute path outside the repository gives no record and no site.
 
 - soll turns an evaluable path into a file or directory edge. Evaluable means a string literal (soll decodes the Python escapes), or a path built from a literal or from `__file__` with `os.path.join`, `os.path.dirname`, `Path`, `PurePath`, `PosixPath`, `PurePosixPath`, `/`, `.parent`, `.resolve()` or `.joinpath()`. A name assigned once to one of these is evaluable. So is a tuple target of such a value, and the return value of a helper function of the same file (two calls deep).
 - A concatenation of string literals in a part of a path join evaluates as a literal. An f-string with no replacement field also evaluates as a literal. An f-string with a replacement field does not evaluate, also when the field holds a literal, for example `f"{'a'}.txt"`.
@@ -448,7 +449,7 @@ The ground-truth corpus has mutations for these gaps. The mutation check measure
 - A path value has an absolute flag. `os.path.abspath`, `os.path.realpath`, `resolve()`, `absolute()`, `Path.cwd()` and `os.getcwd()` set the flag. `Path.cwd()` and `os.getcwd()` give the working directory anchor. `os.path.normpath` keeps the value as it is.
 - The path evaluator stops at a nesting depth of 24 (`MAX_DEPTH` in `paths.rs` and `writes.rs`). The name and value evaluators stop at a depth of 64 (`values.rs` and `derivation.rs`). Above the limit, a path is Unknown, a derivation is Opaque and a name has no value. So the expression keeps its site. In `writes.rs`, a write target at the cut counts as temporary, so soll checks the written text. A text at the cut counts as path text and gives a site. The path-like check, the `files()` check and the string-shape check answer yes at the cut.
 - soll re-anchors a value only when the value is proven relative. This applies to a join base, the `cwd=` keyword and a shell `cd`. A proven relative value has the working directory anchor and no absolute flag.
-- A path below `tmp_path`, `tmp_path_factory`, `tmpdir`, `tmpdir_factory` or a `tempfile` function is not a repository read. It gives no record and no site. This holds also when the path passes through a tuple target, a helper return value or a `with` target. A copy from a repository file into such a path keeps the record of the source. `symlink_to` and `hardlink_to` give a read record of their argument.
+- A path below `tmp_path`, `tmp_path_factory`, `tmpdir`, `tmpdir_factory` or a `tempfile` function is not a repository read. It gives no record and no site. This holds also when the path passes through a tuple target, a helper return value or a `with` target. A copy from a repository file into such a path keeps the record of the source. `symlink_to` and `hardlink_to` give a read record of their argument. An absolute path outside the repository also gives no record and no site (`PathEval::External` in `crates/parser/src/python/calls.rs`).
 - The built-in temporary names apply only to a parameter of a fixture in any file, or of a test function in a file named `test_*.py` or `*_test.py`. The name of the test function starts with `test`. The test function is at module level or in a class named `Test*`. soll does not read `python_files`, `python_functions` or `python_classes` here. A test function in another collected file gives the Param class for such a parameter. A helper parameter named `tmp_path` gives the Param class of the helper. A parameter with a default in a collected test or a fixture has the value of its default, because pytest does not fill it.
 - A free name `tmp_path`, `tmpdir`, `tmp_path_factory` or `tmpdir_factory` with no binding in the file is Unknown. Example: `tmp_path` from `from helpers import *`. So a path below it gives a site.
 - A function or method on a temporary value keeps the value temporary only when it is on a fixed list:
