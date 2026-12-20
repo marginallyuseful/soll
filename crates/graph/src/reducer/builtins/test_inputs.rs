@@ -17,7 +17,8 @@ use crate::types::{EdgeKind, FileEdge};
 /// A literal resolves against the directory of the test, the package root of
 /// the test, the repository root and the workspace package names. A test that
 /// scans or reads a path that is not a literal depends on each file of its
-/// package.
+/// package, or on each file of its own directory tree when the package root is
+/// the repository root.
 #[derive(Debug, Default)]
 pub struct TestInputsReducer;
 
@@ -156,7 +157,12 @@ impl GraphReducer for TestInputsReducer {
                 }
             }
             if test.scans_package {
-                targets.extend(files.under(&package));
+                let scope = if package.is_empty() {
+                    directory
+                } else {
+                    package.as_str()
+                };
+                targets.extend(files.under(scope));
             }
             let mut seen = FxHashSet::default();
             edges.extend(
