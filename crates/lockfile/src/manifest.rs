@@ -302,6 +302,12 @@ fn resolve_package_json(
         return;
     };
     resolution.changed_packages.extend(change.dependencies);
+    for name in change.workspace_links {
+        resolution.deopts.push(manifest_deopt(
+            path,
+            format!("package.json dependency {name} is a workspace link"),
+        ));
+    }
     for field in change.changed_fields {
         resolution.deopts.push(manifest_deopt(
             path,

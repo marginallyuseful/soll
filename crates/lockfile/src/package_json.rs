@@ -10,6 +10,8 @@ const DEPENDENCY_FIELDS: [&str; 4] = [
     "optionalDependencies",
 ];
 
+const LINK_SPEC_PREFIXES: [&str; 4] = ["workspace:", "link:", "file:", "portal:"];
+
 const INERT_FIELDS: [&str; 11] = [
     "version",
     "description",
@@ -27,6 +29,7 @@ const INERT_FIELDS: [&str; 11] = [
 #[derive(Debug, Default)]
 pub(crate) struct PackageJsonChange {
     pub(crate) dependencies: BTreeSet<String>,
+    pub(crate) workspace_links: BTreeSet<String>,
     pub(crate) changed_fields: Vec<String>,
 }
 
@@ -39,6 +42,7 @@ pub(crate) fn diff_package_json(base: &str, current: &str) -> Option<PackageJson
             dependency_section(&base, field)?,
             dependency_section(&current, field)?,
             &mut change.dependencies,
+            &mut change.workspace_links,
         );
     }
     let fields: BTreeSet<&String> = sorted_entries(&base)
@@ -78,20 +82,37 @@ fn collect_changed_dependencies(
     base: Option<&Map<String, Value>>,
     current: Option<&Map<String, Value>>,
     changed: &mut BTreeSet<String>,
+    links: &mut BTreeSet<String>,
 ) {
     let empty = Map::new();
     let base = base.unwrap_or(&empty);
     let current = current.unwrap_or(&empty);
+    let mut record = |name: &String| {
+        let is_link = [base.get(name), current.get(name)]
+            .into_iter()
+            .flatten()
+            .any(is_link_spec);
+        if is_link {
+            links.insert(name.clone());
+        } else {
+            changed.insert(name.clone());
+        }
+    };
     for (name, version) in sorted_entries(base) {
         if current.get(name) != Some(version) {
-            changed.insert(name.clone());
+            record(name);
         }
     }
     for (name, _) in sorted_entries(current) {
         if !base.contains_key(name) {
-            changed.insert(name.clone());
+            record(name);
         }
     }
+}
+
+fn is_link_spec(spec: &Value) -> bool {
+    spec.as_str()
+        .is_some_and(|spec| LINK_SPEC_PREFIXES.iter().any(|prefix| spec.starts_with(prefix)))
 }
 
 fn same_in_order(base: Option<&Value>, current: Option<&Value>) -> bool {
