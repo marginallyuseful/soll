@@ -1,3 +1,6 @@
+mod common;
+
+use common::collect_for_test;
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
@@ -34,8 +37,7 @@ fn added_specifiers(source: &str) -> Vec<String> {
     let actions: Vec<_> = collectors
         .iter()
         .flat_map(|collector| {
-            collector
-                .collect(&ctx, &mut interner, &mut diagnostics)
+            collect_for_test(collector.as_ref(), &ctx, &mut interner, &mut diagnostics)
                 .import_actions
         })
         .collect();
