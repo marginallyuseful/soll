@@ -318,20 +318,6 @@ pub trait FactCollector: std::fmt::Debug + Send + Sync {
         &[]
     }
 
-    /// Whether this collector also reads a file that another file's annotation references.
-    ///
-    /// [`extract_referenced_file_fact`] runs a collector that returns `true`
-    /// on a referenced file even when the path is outside its [`file_filter`].
-    /// The default is `false`: the collector runs only on files that match its
-    /// [`file_filter`], as in [`extract_file_fact`].
-    ///
-    /// [`extract_referenced_file_fact`]: crate::extract::extract_referenced_file_fact
-    /// [`extract_file_fact`]: crate::extract::extract_file_fact
-    /// [`file_filter`]: FactCollector::file_filter
-    fn accepts_referenced_file(&self) -> bool {
-        false
-    }
-
     /// Extract facts from a single file's parsed AST.
     ///
     /// Receives read-only context containing the oxc `Program` AST, source

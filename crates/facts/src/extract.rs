@@ -198,20 +198,19 @@ fn oversized_doctest_text(
 }
 
 #[derive(Clone, Copy)]
-enum CollectorPass {
+enum CollectorPass<'a> {
     Source,
-    Preset,
+    Forced(&'a str),
     DataFile,
     Oversized,
 }
 
-impl CollectorPass {
+impl CollectorPass<'_> {
     fn selects(self, collector: &dyn FactCollector, path: &RootRelativePath) -> bool {
         match self {
             CollectorPass::Source => collector.file_filter().is_none_or(|f| f.matches(path)),
-            CollectorPass::Preset => {
-                collector.accepts_referenced_file()
-                    || collector.file_filter().is_none_or(|f| f.matches(path))
+            CollectorPass::Forced(name) => {
+                collector.name() == name || collector.file_filter().is_none_or(|f| f.matches(path))
             }
             CollectorPass::DataFile => collector
                 .data_file_filter()
@@ -221,9 +220,7 @@ impl CollectorPass {
                 .is_some_and(|f| f.matches(path)),
         }
     }
-}
 
-impl CollectorPass {
     fn needs_deep_parse(
         self,
         registry: &FactCollectorRegistry,
@@ -231,18 +228,20 @@ impl CollectorPass {
         language: Language,
     ) -> bool {
         registry.needs_deep_parse(path, language)
-            || (matches!(self, CollectorPass::Preset)
-                && registry.collectors().iter().any(|c| {
-                    c.accepts_referenced_file()
+            || match self {
+                CollectorPass::Forced(name) => registry.collectors().iter().any(|c| {
+                    c.name() == name
                         && c.languages().contains(&language)
                         && c.ast_requirement() == AstRequirement::FullAst
-                }))
+                }),
+                _ => false,
+            }
     }
 }
 
 fn collect_matching(
     collector: &dyn FactCollector,
-    pass: CollectorPass,
+    pass: CollectorPass<'_>,
     ctx: &CollectorContext<'_>,
     interner: &mut Interner,
     diagnostics: &mut DiagnosticBag,
@@ -360,16 +359,13 @@ pub fn extract_file_fact(
     )
 }
 
-/// Extracts a [`FileFact`] from a file that another file's annotation references.
+/// Extracts a [`FileFact`] like [`extract_file_fact`], and runs the collector `forced_collector` on any path.
 ///
-/// Behaves like [`extract_file_fact`], and also runs every collector whose
-/// [`accepts_referenced_file`] is `true`, even when the path is outside its
-/// `file_filter`. A jest preset has any file name, so the jest collector must
-/// read it although its name is not `jest.config.*`. A collector without that
-/// opt-in still runs only on the files that match its `file_filter`.
-///
-/// [`accepts_referenced_file`]: crate::custom::traits::FactCollector::accepts_referenced_file
-pub fn extract_referenced_file_fact(
+/// The collector named `forced_collector` runs even when the path is outside its
+/// `file_filter`. A collector with another name runs only on the files that match its
+/// `file_filter`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn extract_file_fact_forcing_collector(
     path: &Path,
     root: &Path,
     file_id: FileId,
@@ -377,6 +373,7 @@ pub fn extract_referenced_file_fact(
     vfs: &dyn Vfs,
     diagnostics: &mut DiagnosticBag,
     registry: &FactCollectorRegistry,
+    forced_collector: &str,
 ) -> Option<FileFact> {
     extract_file_fact_in_pass(
         path,
@@ -386,7 +383,7 @@ pub fn extract_referenced_file_fact(
         vfs,
         diagnostics,
         registry,
-        CollectorPass::Preset,
+        CollectorPass::Forced(forced_collector),
     )
 }
 
@@ -399,7 +396,7 @@ fn extract_file_fact_in_pass(
     vfs: &dyn Vfs,
     diagnostics: &mut DiagnosticBag,
     registry: &FactCollectorRegistry,
-    source_pass: CollectorPass,
+    source_pass: CollectorPass<'_>,
 ) -> Option<FileFact> {
     // Step 1: compute the root-relative path. GHA path classification depends on
     // the root-relative form (e.g. `.github/workflows/ci.yml`), so we derive it
