@@ -190,3 +190,54 @@ fn jni_test_task_selects_no_unrelated_file_for_a_changed_module_bazel() {
 
     assert_eq!(paths, vec!["MODULE.bazel"]);
 }
+
+fn bazel_changes_json_of(
+    root: &Path,
+    changed: &str,
+    task: soll_graph::SelectionTask,
+) -> serde_json::Value {
+    let root_str = root.to_string_lossy().to_string();
+    let files: Vec<String> = ["pkg/BUILD.bazel", "pkg/a.ts", "other/c.ts", "MODULE.bazel"]
+        .iter()
+        .map(|f| root.join(f).to_string_lossy().to_string())
+        .collect();
+    let (scope, _result) = SollJni::build(&root_str, &files, &OsFs).expect("the graph builds");
+    let result = scope.get_affected_files(&[changed.to_string()], task);
+    serde_json::to_value(&result).unwrap()["bazelChanges"].clone()
+}
+
+#[test]
+fn jni_bazel_changes_lists_a_changed_build_file_for_each_task() {
+    let dir = init_bazel_repo();
+    let root = dir.path();
+    fs::write(root.join("pkg/BUILD.bazel"), "# changed\n").unwrap();
+
+    for task in [
+        soll_graph::SelectionTask::Test,
+        soll_graph::SelectionTask::Typecheck,
+    ] {
+        assert_eq!(
+            bazel_changes_json_of(root, "pkg/BUILD.bazel", task),
+            serde_json::json!([{ "path": "pkg/BUILD.bazel", "kind": "build", "package": "pkg" }]),
+            "task {task:?}"
+        );
+    }
+}
+
+#[test]
+fn jni_bazel_changes_is_an_empty_list_without_a_bazel_file() {
+    let dir = init_bazel_repo();
+    let root = dir.path();
+    fs::write(root.join("pkg/a.ts"), "export const a = 2;\n").unwrap();
+
+    for task in [
+        soll_graph::SelectionTask::Test,
+        soll_graph::SelectionTask::Typecheck,
+    ] {
+        assert_eq!(
+            bazel_changes_json_of(root, "pkg/a.ts", task),
+            serde_json::json!([]),
+            "task {task:?}"
+        );
+    }
+}
