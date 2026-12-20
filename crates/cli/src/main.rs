@@ -44,8 +44,8 @@ use soll_cli::diagnose::{
 };
 use soll_cli::explain::{explain_affected, resolve_path};
 use soll_cli::graph_builder::{
-    build_graph, build_graph_with_mode, build_graph_with_overlay, DiagnoseInputs, GraphBuildOptions,
-    GraphTiming,
+    build_graph, build_graph_with_mode, build_graph_with_overlay, DiagnoseInputs,
+    GraphBuildOptions, GraphTiming,
 };
 use soll_cli::output::{
     AnalysisData, CliError, CliResponse, ConfigData, FactsCacheTiming, FileTimingEntry,

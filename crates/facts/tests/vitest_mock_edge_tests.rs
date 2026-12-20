@@ -5,7 +5,7 @@ use oxc_allocator::Allocator;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
 use soll_core::{DiagnosticBag, FileId, InternId, Interner, RootRelativePath};
-use soll_facts::custom::traits::{AstContext, CollectorContext, FactCollector};
+use soll_facts::custom::traits::{AstContext, CollectorContext};
 use soll_facts::custom::vitest_mock::VitestMockCollector;
 
 fn actions(source: &str) -> Vec<String> {
@@ -29,7 +29,12 @@ fn actions(source: &str) -> Vec<String> {
     };
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();
-    let output = collect_for_test(&VitestMockCollector::new(), &ctx, &mut interner, &mut diagnostics);
+    let output = collect_for_test(
+        &VitestMockCollector::new(),
+        &ctx,
+        &mut interner,
+        &mut diagnostics,
+    );
     let mut added: Vec<String> = output
         .import_actions
         .keys()
