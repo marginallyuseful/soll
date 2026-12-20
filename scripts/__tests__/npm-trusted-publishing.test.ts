@@ -78,9 +78,15 @@ describe("npm trusted publishing", () => {
     });
   }
 
-  test("the trigger of check-npm-publish has no backslash in a contains pattern", () => {
+  test("no job trigger has a backslash in a contains pattern", () => {
+    const withBackslash = Object.entries(ci.jobs)
+      .filter(([, job]) => job.if?.includes("\\"))
+      .map(([name]) => name);
+    expect(withBackslash).toEqual([]);
+  });
+
+  test("check-npm-publish has a trigger", () => {
     expect(ci.jobs["check-npm-publish"]?.if).toBeDefined();
-    expect(ci.jobs["check-npm-publish"]?.if).not.toContain("\\");
   });
 
   test("ci.yml does not mention NPM_TOKEN", () => {
