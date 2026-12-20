@@ -296,7 +296,7 @@ describe("checkBrief", () => {
         "pub fn pick<'a>(s: &'a str) -> &'a str { s } pub const T: &str = \"it's https://x\"; pub struct AfterLifetime; // Gone",
         "/* a /* b */ GoneNested */ pub struct AfterNested;",
         'pub const ESC: &str = "a \\" // b"; pub struct AfterEsc;',
-        "pub const EMOJI: (char, char) = ('😀', '\"'); pub const T2: &str = \"a // x\"; pub struct AfterEmoji;",
+        "pub const EMOJI: (char, char) = ('😀','\"'); pub const T2: &str = \"a // x\"; pub struct AfterEmoji;",
       ].join("\n"),
     });
     const text =
