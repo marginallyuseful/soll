@@ -63,6 +63,25 @@ impl GeneratedSourceRule {
         })
     }
 
+    /// The output pattern of the rule as written, without a leading `./`.
+    pub fn output(&self) -> &str {
+        self.output.as_str()
+    }
+
+    /// The source patterns of the rule as written, without a leading `./`.
+    pub fn sources(&self) -> impl Iterator<Item = &str> {
+        self.sources.iter().map(PathPattern::as_str)
+    }
+
+    /// Returns true when a file of `files` matches the pattern of a source of the rule.
+    pub fn matches_any_source(&self, files: &[String]) -> bool {
+        files.iter().any(|file| {
+            self.sources
+                .iter()
+                .any(|source| source.captures(file).is_some())
+        })
+    }
+
     pub fn sources_for(&self, path: &str) -> Option<Vec<String>> {
         let captures = self.output.captures(path)?;
         Some(
@@ -277,5 +296,17 @@ rules = [{{ output = "{OUTPUT}", sources = ["{SCHEMA}"] }}]"#
                 GeneratedSourceRule::new(OUTPUT, &[SCHEMA]).expect("a valid rule")
             ])))
         );
+    }
+
+    #[test]
+    fn a_rule_matches_a_source_when_a_file_fits_one_source_pattern() {
+        let rule = GeneratedSourceRule::new(OUTPUT, &[SCHEMA, GENERATOR]).expect("a valid rule");
+        let files =
+            |names: &[&str]| -> Vec<String> { names.iter().map(|n| n.to_string()).collect() };
+
+        assert!(rule.matches_any_source(&files(&["proto/a/b.proto"])));
+        assert!(rule.matches_any_source(&files(&[GENERATOR])));
+        assert!(!rule.matches_any_source(&files(&["other/a.proto", "proto/a.txt"])));
+        assert!(!rule.matches_any_source(&[]));
     }
 }

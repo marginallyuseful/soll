@@ -117,6 +117,7 @@ Notes:
 - Each discovered file is a graph node, also a file that soll does not parse (`.proto`, `.yaml`). No more configuration is necessary for the sources.
 - The virtual output path is in `data.files` of `soll affected` when a source changes. Use the `generated-output` annotation to remove it from a list of files to run.
 - The rules are part of the config hash. A change of the rules invalidates the caches.
+- `soll diagnose --write` writes the rules for the imports that it can pair with tracked files. See the getting started guide.
 - `[plugins.generated]` is a different plugin: it checks the freshness of tracked generated files that have a `@soll-generated` header.
 - Limit: an import that only resolves through tsconfig `paths` to an untracked output is not covered.
 

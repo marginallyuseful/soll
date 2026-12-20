@@ -27,6 +27,7 @@ use rustc_hash::FxHashSet;
 
 use soll_core::config::SollConfig;
 use soll_core::vfs::Vfs;
+use soll_core::WorkspaceTopology;
 use soll_discovery::types::{DiscoveryMode, SourceSnapshot};
 use soll_discovery::{DiscoveryOptions, ExplicitSources, GitSourceDiscovery, SourceDiscovery};
 use soll_facts::custom::registry::FactCollectorRegistry;
@@ -302,20 +303,32 @@ pub fn build_graph_with_overlay(
     })
 }
 
+/// Output of [`build_graph_for_diagnose`].
+pub struct DiagnoseBuild {
+    /// The fully built graph with its diagnostics.
+    pub result: GraphBuildResult,
+    /// Which reducer resolved how many specifiers.
+    pub attribution: PipelineAttribution,
+    /// Root-relative paths of the discovered files.
+    pub files: Vec<String>,
+    /// Workspace package topology of the run.
+    pub topology: WorkspaceTopology,
+}
+
 /// Builds the import graph with pipeline attribution for the `diagnose` command.
 ///
 /// Runs full discovery in [`DiscoveryMode::Auto`], then builds the graph
 /// via [`FactsPipelineBuilder::build_with_attribution`] so the caller
 /// can inspect which reducers resolved which specifiers.
 ///
-/// Returns `(GraphBuildResult, PipelineAttribution)` — the graph is
-/// fully built and the attribution records are available for analysis.
+/// Returns the graph, the attribution records, the discovered files and the
+/// workspace topology for analysis.
 pub fn build_graph_for_diagnose(
     root: &Path,
     vfs: &dyn Vfs,
     plugin_registry: &PluginRegistry,
     config: SollConfig,
-) -> Result<(GraphBuildResult, PipelineAttribution), String> {
+) -> Result<DiagnoseBuild, String> {
     let snapshot = discover_sources(root, None, None, DiscoveryMode::Auto)?;
 
     let file_set: FxHashSet<String> = snapshot.all_files_relative.iter().cloned().collect();
@@ -367,7 +380,12 @@ pub fn build_graph_for_diagnose(
     let (result, _timing, attribution) =
         builder.build_with_attribution(&pipeline_input, &mut ReducerCache::new());
 
-    Ok((result, attribution))
+    Ok(DiagnoseBuild {
+        result,
+        attribution,
+        files: snapshot.all_files_relative,
+        topology,
+    })
 }
 
 /// Discovers source files using either explicit overrides or git.

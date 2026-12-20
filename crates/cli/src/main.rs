@@ -41,6 +41,7 @@ use clap::{Args, Parser, Subcommand};
 use soll_cli::affected::{AffectedData, AffectedFileEntry, DeoptInfo};
 use soll_cli::diagnose::{generate_toml_recommendation, DiagnoseResult};
 use soll_cli::explain::{explain_affected, resolve_path};
+use soll_cli::generated_setup::{merge_into_existing, setup_notes, GeneratedSetup};
 use soll_cli::graph_builder::{
     build_graph, build_graph_with_mode, build_graph_with_overlay, GraphBuildOptions, GraphTiming,
 };
@@ -1431,17 +1432,35 @@ fn run_diagnose(args: DiagnoseArgs) -> Result<(), i32> {
     // Build using the graph_builder helper to get discovery + topology,
     // but use build_with_attribution via the facts pipeline directly.
     use soll_cli::graph_builder::build_graph_for_diagnose;
-    let (result, attribution) = build_graph_for_diagnose(&cwd, &OsFs, &plugin_registry, config)
-        .map_err(|e| {
-            eprintln!("error: {e}");
-            1i32
-        })?;
+    let build = build_graph_for_diagnose(&cwd, &OsFs, &plugin_registry, config).map_err(|e| {
+        eprintln!("error: {e}");
+        1i32
+    })?;
 
-    let diagnose_result = DiagnoseResult::from_attribution(&attribution, &result.graph);
-    let toml = generate_toml_recommendation(&diagnose_result);
+    let diagnose_result = DiagnoseResult::from_attribution(&build.attribution, &build.result.graph);
+    let setup = GeneratedSetup::detect(&build, &cwd, &OsFs);
+    let config_path = cwd.join("soll.toml");
+    let recommendation = generate_toml_recommendation(&diagnose_result);
+    let existing = if config_path.is_file() {
+        std::fs::read_to_string(&config_path).map_err(|e| {
+            eprintln!("error: failed to read {}: {e}", config_path.display());
+            1i32
+        })?
+    } else {
+        String::new()
+    };
+    let toml = merge_into_existing(&existing, &recommendation, &setup).map_err(|e| {
+        eprintln!("error: {e}");
+        1i32
+    })?;
+    for note in setup_notes(&toml, &setup, &build.files).map_err(|e| {
+        eprintln!("error: {e}");
+        1i32
+    })? {
+        eprintln!("note: {note}");
+    }
 
     if args.write {
-        let config_path = cwd.join("soll.toml");
         std::fs::write(&config_path, &toml).map_err(|e| {
             eprintln!("error: failed to write {}: {e}", config_path.display());
             1i32
