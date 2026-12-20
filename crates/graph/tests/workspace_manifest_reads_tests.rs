@@ -88,6 +88,10 @@ fn topology() -> WorkspaceTopology {
     )
 }
 
+fn path_str(path: &Path) -> &str {
+    path.to_str().expect("a UTF-8 path")
+}
+
 fn resolve_each(
     reducer: &WorkspaceReducer,
     reducer_cache: &mut ReducerCache,
@@ -115,7 +119,7 @@ fn resolve_each(
     let resolutions: Vec<SpecifierResolution> = specifiers
         .iter()
         .map(|specifier| {
-            reducer.resolve_specifier(specifier, Path::new("/project/apps/web/main.ts"), &mut ctx)
+            reducer.resolve_specifier(specifier, Path::new("/project/apps/web/main.vue"), &mut ctx)
         })
         .collect();
     resolutions
@@ -221,25 +225,33 @@ fn imports_of_the_main_file_from_a_pipeline_build(
     let manifest = format!(
         r#"{{ "name": "@acme/kit", "exports": {{ "./*": "./{exports_directory}/*.ts" }} }}"#
     );
-    let main_file = "/project/apps/web/main.ts";
-    let kit_files = [
-        "/project/packages/kit/src/a.ts",
-        "/project/packages/kit/lib/a.ts",
-    ];
+    let dir = tempfile::TempDir::new().expect("create the root directory");
+    let root = dir.path().canonicalize().expect("canonical root");
+    let kit_dir = root.join("packages/kit");
+    std::fs::create_dir_all(&kit_dir).expect("create the package directory");
+    let main_file = root.join("apps/web/main.ts");
+    let kit_files = [kit_dir.join("src/a.ts"), kit_dir.join("lib/a.ts")];
     let mut fs = MemoryFs::new();
-    fs.add_file(KIT_MANIFEST, &manifest);
-    fs.add_file(main_file, r#"import { a } from "@acme/kit/a";"#);
-    for kit_file in kit_files {
-        fs.add_file(kit_file, "export const a = 1;");
+    fs.add_file(path_str(&kit_dir.join("package.json")), &manifest);
+    fs.add_file(path_str(&main_file), r#"import { a } from "@acme/kit/a";"#);
+    for kit_file in &kit_files {
+        fs.add_file(path_str(kit_file), "export const a = 1;");
     }
-    let files: Vec<PathBuf> = std::iter::once(main_file)
-        .chain(kit_files)
-        .map(PathBuf::from)
+    let files: Vec<PathBuf> = std::iter::once(main_file.clone())
+        .chain(kit_files.iter().cloned())
         .collect();
-    let topology = topology();
+    let topology = WorkspaceTopology::new(
+        root.clone(),
+        vec![WorkspacePackage {
+            name: "@acme/kit".to_string(),
+            path: kit_dir,
+            main_entry: None,
+            source_entry: None,
+        }],
+    );
     let input = PipelineInput {
         files: &files,
-        root: Path::new(ROOT),
+        root: &root,
         topology: &topology,
         vfs: &fs,
         file_set: None,

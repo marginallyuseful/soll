@@ -201,20 +201,18 @@ The preload entry is the only required change. All soll behavior is controlled v
 
 ### soll.toml provisions for Bun projects
 
-| Key                       | Recommended             | What it does                              |
-| ------------------------- | ----------------------- | ----------------------------------------- |
-| `resolve.file-relative`   | yes                     | Resolve `./foo` style relative imports    |
-| `resolve.tsconfig-paths`  | if using path aliases   | Map `tsconfig.json` `paths` to file paths |
-| `resolve.workspaces`      | if using Bun workspaces | Cross-package resolution                  |
-| `resolve.package-manager` | rarely                  | Walk `node_modules` for bare specifiers   |
-| `analysis.barrels`        | yes                     | Precise scoping through barrel files      |
+| Key                       | Recommended             | What it does                            |
+| ------------------------- | ----------------------- | --------------------------------------- |
+| `resolve.file-relative`   | yes                     | Resolve `./foo` style relative imports  |
+| `resolve.workspaces`      | if using Bun workspaces | Cross-package resolution                |
+| `resolve.package-manager` | rarely                  | Walk `node_modules` for bare specifiers |
+| `analysis.barrels`        | yes                     | Precise scoping through barrel files    |
 
 Run `soll diagnose --write` to auto-detect which provisions apply to your project.
 
 ```toml title="soll.toml (example)"
 [resolve]
 file-relative = true
-tsconfig-paths = true
 workspaces = true
 
 [analysis]

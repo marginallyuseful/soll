@@ -207,7 +207,7 @@ barrels = false
     fn load_or_default_missing_file_returns_default() {
         let fs = MemoryFs::new();
         let root = Path::new("/project");
-        let cfg = SollConfig::load_or_default(root, &fs);
+        let (cfg, _warnings) = SollConfig::load_or_default(root, &fs);
         assert_eq!(cfg, SollConfig::default());
     }
 
@@ -216,7 +216,7 @@ barrels = false
         let mut fs = MemoryFs::new();
         fs.add_file("/project/soll.toml", "[resolve]\nworkspaces = false\n");
         let root = Path::new("/project");
-        let cfg = SollConfig::load_or_default(root, &fs);
+        let (cfg, _warnings) = SollConfig::load_or_default(root, &fs);
         assert!(!cfg.resolve.workspaces);
         assert!(cfg.resolve.file_relative);
     }
@@ -226,7 +226,7 @@ barrels = false
         let mut fs = MemoryFs::new();
         fs.add_file("/project/soll.toml", "");
         let root = Path::new("/project");
-        let cfg = SollConfig::load_or_default(root, &fs);
+        let (cfg, _warnings) = SollConfig::load_or_default(root, &fs);
         assert_eq!(cfg, SollConfig::default());
     }
 
@@ -237,7 +237,7 @@ barrels = false
         // Use an unknown key inside [resolve] which still has deny_unknown_fields.
         fs.add_file("/project/soll.toml", "[resolve]\nbogus-key = true\n");
         let root = Path::new("/project");
-        let _cfg = SollConfig::load_or_default(root, &fs);
+        let _loaded = SollConfig::load_or_default(root, &fs);
     }
 }
 
@@ -359,5 +359,68 @@ alias-resolution = false
             );
             assert_eq!(names.len(), 4, "expected four feature entries: {names:?}");
         }
+    }
+}
+
+mod config_warnings {
+    use std::path::Path;
+
+    use soll_core::config::{ConfigWarning, SollConfig, TSCONFIG_PATHS_NO_EFFECT_WARNING};
+    use soll_core::MemoryFs;
+
+    fn load(soll_toml: Option<&str>) -> Vec<ConfigWarning> {
+        let mut fs = MemoryFs::new();
+        if let Some(content) = soll_toml {
+            fs.add_file("/project/soll.toml", content);
+        }
+        SollConfig::load_or_default(Path::new("/project"), &fs).1
+    }
+
+    #[test]
+    fn load_returns_the_warning_for_a_soll_toml_that_sets_tsconfig_paths() {
+        for value in ["true", "false"] {
+            let warnings = load(Some(&format!("[resolve]\ntsconfig-paths = {value}\n")));
+
+            assert_eq!(
+                warnings,
+                vec![ConfigWarning::TsconfigPathsHasNoEffect],
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn load_returns_no_warning_without_the_key() {
+        assert_eq!(load(Some("[resolve]\nworkspaces = true\n")), vec![]);
+        assert_eq!(load(Some("")), vec![]);
+        assert_eq!(load(None), vec![]);
+    }
+
+    #[test]
+    fn each_load_returns_the_warning_again() {
+        let soll_toml = Some("[resolve]\ntsconfig-paths = true\n");
+
+        assert_eq!(load(soll_toml).len(), 1);
+        assert_eq!(load(soll_toml).len(), 1);
+    }
+
+    #[test]
+    fn enable_provision_returns_the_warning_for_tsconfig_paths_only() {
+        let mut config = SollConfig::core_only();
+
+        assert_eq!(
+            config.enable_provision("tsconfig-paths"),
+            Ok(vec![ConfigWarning::TsconfigPathsHasNoEffect])
+        );
+        assert_eq!(config.enable_provision("file-relative"), Ok(vec![]));
+        assert!(config.enable_provision("nonexistent").is_err());
+    }
+
+    #[test]
+    fn the_warning_text_is_the_published_message() {
+        assert_eq!(
+            ConfigWarning::TsconfigPathsHasNoEffect.to_string(),
+            TSCONFIG_PATHS_NO_EFFECT_WARNING
+        );
     }
 }

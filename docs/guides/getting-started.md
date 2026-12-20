@@ -38,7 +38,6 @@ The generated `soll.toml` lives in your project root. Commit it so your team sha
 | Provision | What it enables |
 |---|---|
 | `file-relative` | Resolve `./foo` style relative imports |
-| `tsconfig-paths` | Resolve path aliases from `tsconfig.json` |
 | `workspaces` | Cross-package resolution in monorepos |
 | `package-manager` | Resolve bare specifiers via `node_modules` |
 | `barrels` | Track barrel file (index.ts) re-exports for precise scoping |
@@ -74,6 +73,7 @@ files = [".github/actions/*/dist/*.js"]
 ```
 
 See [workspace config](../context/workspace-config.md) for the rule syntax.
+Soll resolves the imports of script files as TypeScript does in every configuration, including path aliases from `tsconfig.json`. The key `resolve.tsconfig-paths` has no effect and gives a warning.
 
 ## Explore your import graph
 
@@ -193,7 +193,7 @@ soll inspect src/problem-file.ts
 Check the `errors` array for diagnostics. Common fixes:
 
 - **Missing provision** — re-run `soll diagnose --write` to pick up new resolution strategies
-- **Path alias not found** — ensure your `tsconfig.json` `paths` entries are correct and `tsconfig-paths` is enabled
+- **Path alias not found** — ensure your `tsconfig.json` `paths` entries are correct; soll resolves them in every configuration
 - **Workspace package not resolved** — enable the `workspaces` provision
 
 ### Start fresh

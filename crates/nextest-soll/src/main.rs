@@ -117,7 +117,10 @@ fn compute_filter(args: &Args) -> Result<FilterResult, String> {
     let cwd = std::env::current_dir().map_err(|e| format!("cannot determine cwd: {e}"))?;
 
     // Auto-enable rust_test_filters — users don't need to configure soll.toml.
-    let mut config = SollConfig::load_or_default(&cwd, &OsFs);
+    let (mut config, warnings) = SollConfig::load_or_default(&cwd, &OsFs);
+    for warning in warnings {
+        eprintln!("{warning}");
+    }
     config.analysis.rust_test_filters = true;
 
     // Determine discovery mode: skip untracked files when --base or --changed is provided.

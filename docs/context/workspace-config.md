@@ -58,7 +58,6 @@ Install all: `mise install`.
 ```toml
 [resolve]
 file-relative = true
-tsconfig-paths = false
 workspaces = false
 package-manager = false
 
@@ -73,7 +72,7 @@ source-versioned = false  # Soll dogfoods on itself; every commit changes source
 files = [".github/actions/*/dist/*.js"]
 ```
 
-- Minimal resolution (file-relative only — soll's own imports are simple)
+- Minimal resolution (file-relative only — soll's own imports are simple). The TypeScript replay resolves script files in every configuration, so `resolve.tsconfig-paths` is not set; the key has no effect and gives a warning.
 - Source-versioned caching disabled (frequent source changes would invalidate cache)
 - Generated files (action dist bundles) excluded from analysis
 

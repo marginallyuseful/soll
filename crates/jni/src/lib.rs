@@ -155,7 +155,10 @@ impl SollJni {
         let (result, _timing) = builder.build(&input, &mut reducer_cache);
 
         let graph_result = to_graph_result(&result);
-        let config = SollConfig::load_or_default(&root_path, vfs);
+        let (config, warnings) = SollConfig::load_or_default(&root_path, vfs);
+        for warning in warnings {
+            eprintln!("{warning}");
+        }
 
         let inner = Self {
             result,

@@ -141,9 +141,13 @@ impl SollInner {
         let root = PathBuf::from(&input.root);
 
         // Use provided config, or fall back to loading from soll.toml / default.
-        let config = input
-            .config
-            .unwrap_or_else(|| SollConfig::load_or_default(&root, vfs));
+        let config = input.config.unwrap_or_else(|| {
+            let (config, warnings) = SollConfig::load_or_default(&root, vfs);
+            for warning in warnings {
+                eprintln!("{warning}");
+            }
+            config
+        });
 
         let git_cache = GitCache::open(&root).map(Arc::new);
 
@@ -960,9 +964,12 @@ impl Soll {
         // Apply enable list before graph build.
         if let Some(provisions) = &options.enable {
             for name in provisions {
-                config
+                let warnings = config
                     .enable_provision(name)
                     .map_err(napi::Error::from_reason)?;
+                for warning in warnings {
+                    eprintln!("{warning}");
+                }
             }
         }
 

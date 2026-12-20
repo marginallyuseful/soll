@@ -207,7 +207,7 @@ fn workspace_warm_cache_cli_an_added_exports_target_resolves_after_a_warm_run() 
 
 #[test]
 fn workspace_warm_cache_cli_an_added_package_entry_resolves_after_a_warm_run() {
-    assert_an_added_file_resolves_after_a_warm_run("@acme/kit", &[], "packages/kit/src/index.ts");
+    assert_an_added_file_resolves_after_a_warm_run("@acme/kit", &[], "packages/kit/index.ts");
 }
 
 #[test]
@@ -229,8 +229,8 @@ fn workspace_warm_cache_cli_a_moved_subpath_file_resolves_to_its_new_path_after_
 fn workspace_warm_cache_cli_a_moved_package_entry_resolves_to_its_new_path_after_a_warm_run() {
     assert_a_moved_file_resolves_to_its_new_path_after_a_warm_run(
         "@acme/kit",
-        "packages/kit/src/index.ts",
-        "packages/kit/lib/index.ts",
+        "packages/kit/index.ts",
+        "packages/kit/index.tsx",
     );
 }
 

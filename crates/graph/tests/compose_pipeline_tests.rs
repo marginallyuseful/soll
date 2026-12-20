@@ -6,8 +6,12 @@ mod compose_pipeline {
     use soll_core::config::SollConfig;
     use soll_core::{MemoryFs, WorkspaceTopology};
     use soll_graph::compose::{compose_pipeline, PluginReducers};
-    use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
+    use soll_graph::facts_pipeline::{
+        BuildTiming, FactsPipelineBuilder, GraphBuildResult, PipelineInput,
+    };
     use soll_graph::reducer::cache::ReducerCache;
+    use soll_graph::reducer::traits::SpecifierReducer;
+    use soll_graph::reducer::types::{ReducerContext, SpecifierResolution};
 
     #[test]
     fn default_config_includes_extension_probe() {
@@ -105,6 +109,210 @@ mod compose_pipeline {
         assert!(
             !debug.contains("BarrelClassifier"),
             "all disabled should have no BarrelClassifier"
+        );
+    }
+
+    fn specifier_names(cfg: &SollConfig) -> Vec<String> {
+        compose_pipeline(cfg, PluginReducers::empty())
+            .specifier_reducer_names()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn all_resolve_provisions_off() -> SollConfig {
+        let mut cfg = SollConfig::default();
+        cfg.resolve.file_relative = false;
+        cfg.resolve.workspaces = false;
+        cfg.resolve.package_manager = false;
+        cfg.resolve.package_imports = false;
+        cfg.resolve.tsconfig_paths = false;
+        cfg
+    }
+
+    #[test]
+    fn default_config_runs_ts_replay_right_after_exact_match() {
+        let names = specifier_names(&SollConfig::default());
+        let exact = names.iter().position(|n| n == "ExactMatch").unwrap();
+        assert_eq!(
+            names.get(exact + 1).map(String::as_str),
+            Some("TsReplay"),
+            "{names:?}"
+        );
+    }
+
+    #[test]
+    fn ts_replay_runs_when_each_resolve_provision_is_off() {
+        let names = specifier_names(&all_resolve_provisions_off());
+        assert!(names.iter().any(|n| n == "TsReplay"), "{names:?}");
+    }
+
+    #[test]
+    fn ts_replay_runs_in_the_core_only_config() {
+        let names = specifier_names(&SollConfig::core_only());
+        assert!(names.iter().any(|n| n == "TsReplay"), "{names:?}");
+    }
+
+    #[test]
+    fn graph_reducers_that_follow_the_replay_run_in_each_config() {
+        for cfg in [
+            SollConfig::default(),
+            all_resolve_provisions_off(),
+            SollConfig::core_only(),
+        ] {
+            let debug = format!("{:?}", compose_pipeline(&cfg, PluginReducers::empty()));
+            assert!(debug.contains("PackageNode"), "{debug}");
+            assert!(debug.contains("TsconfigDep"), "{debug}");
+        }
+    }
+
+    #[derive(Debug)]
+    struct LateAliasStub;
+
+    impl SpecifierReducer for LateAliasStub {
+        fn name(&self) -> &str {
+            "LateAliasStub"
+        }
+
+        fn resolve_specifier(
+            &self,
+            specifier: &str,
+            _from_file: &Path,
+            _ctx: &mut ReducerContext<'_>,
+        ) -> SpecifierResolution {
+            if specifier == "acme.util" {
+                SpecifierResolution::External {
+                    package_name: "alias-target".to_string(),
+                }
+            } else {
+                SpecifierResolution::Skip
+            }
+        }
+    }
+
+    const LOCKFILE: &str = "lockfileVersion: '9.0'\n\npackages:\n\n  acme.util@1.0.0:\n    resolution: {integrity: sha512-acme==}\n\nsnapshots:\n\n  acme.util@1.0.0: {}\n";
+
+    fn build_with_late_alias(sources: &[(&str, &str)]) -> (GraphBuildResult, BuildTiming) {
+        let mut fs = MemoryFs::new();
+        fs.add_file("/p/pnpm-lock.yaml", LOCKFILE);
+        let mut files: Vec<std::path::PathBuf> = Vec::new();
+        for (path, content) in sources {
+            fs.add_file(&format!("/p/{path}"), content);
+            files.push(format!("/p/{path}").into());
+        }
+        let mut cfg = SollConfig::default();
+        cfg.resolve.package_manager = true;
+        let reducers = PluginReducers {
+            early_specifier_reducers: vec![],
+            late_specifier_reducers: vec![Box::new(LateAliasStub)],
+            graph_reducers: vec![],
+            enrichment_reducers: vec![],
+        };
+        let topology = WorkspaceTopology::empty();
+        let input = PipelineInput {
+            files: &files,
+            root: Path::new("/p"),
+            topology: &topology,
+            vfs: &fs,
+            file_set: None,
+            extension_index: None,
+            cache_validator: None,
+            index_sizes: None,
+            blob_cache: None,
+            resolved_manifest: None,
+            source_hash: None,
+        };
+        FactsPipelineBuilder::new()
+            .with_pipeline(compose_pipeline(&cfg, reducers))
+            .build(&input, &mut ReducerCache::new())
+    }
+
+    fn importers_of_externals_with_late_alias(
+        sources: &[(&str, &str)],
+    ) -> Vec<(&'static str, Vec<String>)> {
+        let (result, _timing) = build_with_late_alias(sources);
+        ["acme.util", "alias-target"]
+            .into_iter()
+            .map(|package| {
+                let ids = result.graph.files_importing_external(package);
+                let mut paths: Vec<String> = result
+                    .graph
+                    .nodes_by_path()
+                    .filter(|n| ids.contains(&n.file_id))
+                    .map(|n| n.path.as_str().to_owned())
+                    .collect();
+                paths.sort();
+                (package, paths)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_split_late_reducer_has_one_timing_row() {
+        let (_result, timing) = build_with_late_alias(&[
+            (
+                "src/app.ts",
+                "import _ from \"acme.util\";\nexport const a = _;\n",
+            ),
+            ("src/Job.kt", "package acme\nimport acme.util\n"),
+        ]);
+
+        let rows = timing
+            .pipeline
+            .specifier_reducers
+            .iter()
+            .filter(|(name, _)| name == "LateAliasStub")
+            .count();
+        assert_eq!(rows, 1);
+    }
+
+    #[test]
+    fn late_reducer_does_not_beat_package_manager_for_a_non_script_importer() {
+        let importers = importers_of_externals_with_late_alias(&[(
+            "src/Job.kt",
+            "package acme\nimport acme.util\n",
+        )]);
+
+        assert_eq!(
+            importers,
+            vec![
+                ("acme.util", vec!["src/Job.kt".to_string()]),
+                ("alias-target", vec![]),
+            ]
+        );
+    }
+
+    #[test]
+    fn late_reducer_beats_the_ts_replay_for_a_script_importer() {
+        let importers = importers_of_externals_with_late_alias(&[(
+            "src/app.ts",
+            "import _ from \"acme.util\";\nexport const a = _;\n",
+        )]);
+
+        assert_eq!(
+            importers,
+            vec![
+                ("acme.util", vec![]),
+                ("alias-target", vec!["src/app.ts".to_string()]),
+            ]
+        );
+    }
+
+    #[test]
+    fn script_and_non_script_importers_of_one_directory_resolve_apart() {
+        let importers = importers_of_externals_with_late_alias(&[
+            (
+                "src/app.ts",
+                "import _ from \"acme.util\";\nexport const a = _;\n",
+            ),
+            ("src/Job.kt", "package acme\nimport acme.util\n"),
+        ]);
+
+        assert_eq!(
+            importers,
+            vec![
+                ("acme.util", vec!["src/Job.kt".to_string()]),
+                ("alias-target", vec!["src/app.ts".to_string()]),
+            ]
         );
     }
 

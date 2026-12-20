@@ -56,7 +56,7 @@ use soll_cli::python_taint::{add_files_that_reach_taint, DirectoryDependents};
 use soll_cli_inspect::output::{
     DisplayFilter, InspectData, InspectOptions, OutputFormat, StructuralFilter,
 };
-use soll_core::config::{SollConfig, KNOWN_COLLECTORS};
+use soll_core::config::{ConfigWarning, SollConfig, KNOWN_COLLECTORS};
 use soll_core::error::Diagnostic;
 use soll_core::vfs::{OsFs, Vfs};
 use soll_facts::custom::dynamic_require::DynamicRequireCollector;
@@ -281,7 +281,8 @@ struct AffectedArgs {
 
     /// Enable a provision by name (repeatable). Provisions extend core resolution.
     ///
-    /// Valid names: file-relative, tsconfig-paths, workspaces, package-manager, barrels.
+    /// Valid names: file-relative, workspaces, package-manager, barrels. The name
+    /// tsconfig-paths is accepted, has no effect and gives a warning.
     /// Enables the named provision on top of the loaded soll.toml config.
     #[arg(long = "provision")]
     provisions: Vec<String>,
@@ -296,7 +297,7 @@ struct AffectedArgs {
     /// Disable all provisions and collectors (pure core pipeline).
     ///
     /// Overrides soll.toml and any --provision / --collector flags.
-    /// The resulting pipeline uses only ExactMatchReducer with no collectors.
+    /// The resulting pipeline uses ExactMatchReducer and the TypeScript replay with no collectors.
     #[arg(long)]
     core_only: bool,
 
@@ -520,7 +521,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         soll_discovery::types::DiscoveryMode::Auto
     };
     let base_config = SollConfig::load_or_default(&cwd, &OsFs);
-    let mut config = merge_config(
+    let (mut config, mut warnings) = merge_config(
         base_config,
         &args.provisions,
         &args.collector,
@@ -529,8 +530,9 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
 
     // Apply --enable flags (additional provisions on top of --provision).
     for name in &args.enable {
-        config.enable_provision(name)?;
+        warnings.extend(config.enable_provision(name)?);
     }
+    print_config_warnings(warnings);
 
     // Capture manifest-deopt config before config is moved into build_graph.
     let manifest_deopt_enabled = config.affected.manifest_deopt;
@@ -986,7 +988,8 @@ fn run_check(args: CheckArgs) -> Result<(), i32> {
     })?;
 
     // Load config from soll.toml (or default if missing).
-    let config = SollConfig::load_or_default(&cwd, &OsFs);
+    let (config, warnings) = SollConfig::load_or_default(&cwd, &OsFs);
+    print_config_warnings(warnings);
 
     // Build the plugin registry with defaults and config-driven overrides.
     // Load generated plugin config from the raw TOML (if present) so the
@@ -1257,7 +1260,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
 
     // Load config from soll.toml (or default if missing), then merge CLI flags.
     let base_config = SollConfig::load_or_default(&cwd, &OsFs);
-    let config = merge_config(
+    let (config, warnings) = merge_config(
         base_config,
         &args.provisions,
         &args.collector,
@@ -1275,6 +1278,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
         response.print();
         1i32
     })?;
+    print_config_warnings(warnings);
 
     // Build the plugin registry with defaults and config-driven overrides.
     let generated_config_inspect = load_generated_config(&cwd).ok();
@@ -1590,7 +1594,7 @@ fn run_config_display(cwd: &Path, args: &ConfigArgs) -> Result<(), i32> {
         }
     };
 
-    let config = merge_config(
+    let (config, warnings) = merge_config(
         base_config,
         &args.provisions,
         &args.collector,
@@ -1608,6 +1612,7 @@ fn run_config_display(cwd: &Path, args: &ConfigArgs) -> Result<(), i32> {
         response.print();
         1i32
     })?;
+    print_config_warnings(warnings);
 
     let data = ConfigData {
         config_file,
@@ -1722,7 +1727,7 @@ fn run_config_generated_status(
     args: &ConfigArgs,
 ) -> Result<(), i32> {
     let base_config = SollConfig::load_or_default(cwd, &OsFs);
-    let config = merge_config(
+    let (config, warnings) = merge_config(
         base_config,
         &args.provisions,
         &args.collector,
@@ -1740,6 +1745,7 @@ fn run_config_generated_status(
         response.print();
         1i32
     })?;
+    print_config_warnings(warnings);
 
     let mut plugin_registry = PluginRegistry::new()
         .with_defaults()
@@ -1869,7 +1875,7 @@ fn run_config_generated_write(
     args: &ConfigArgs,
 ) -> Result<(), i32> {
     let base_config = SollConfig::load_or_default(cwd, &OsFs);
-    let config = merge_config(
+    let (config, warnings) = merge_config(
         base_config,
         &args.provisions,
         &args.collector,
@@ -1887,6 +1893,7 @@ fn run_config_generated_write(
         response.print();
         1i32
     })?;
+    print_config_warnings(warnings);
 
     let mut plugin_registry = PluginRegistry::new()
         .with_defaults()
@@ -2323,13 +2330,14 @@ fn reducer_group(items: &[(String, u64)]) -> ReducerGroupTiming {
 ///
 /// Applies `--provision` flags (enabling named provisions), `--collector` flags
 /// (validating names), and `--core-only` (overriding to [`SollConfig::core_only`]).
-/// Returns `Err(String)` for unknown provision or collector names.
+/// Returns `Err(String)` for unknown provision or collector names. Returns the
+/// warnings of the load and of the provisions with the config.
 fn merge_config(
-    mut config: SollConfig,
+    (mut config, mut warnings): (SollConfig, Vec<ConfigWarning>),
     provisions: &[String],
     collectors: &[String],
     core_only: bool,
-) -> Result<SollConfig, String> {
+) -> Result<(SollConfig, Vec<ConfigWarning>), String> {
     // Validate collector names early (before core_only override).
     for name in collectors {
         if !KNOWN_COLLECTORS.contains(&name.as_str()) {
@@ -2342,15 +2350,26 @@ fn merge_config(
     }
 
     if core_only {
-        return Ok(SollConfig::core_only());
+        return Ok((SollConfig::core_only(), warnings));
     }
 
     // Apply --provision flags.
     for name in provisions {
-        config.enable_provision(name)?;
+        warnings.extend(config.enable_provision(name)?);
     }
 
-    Ok(config)
+    Ok((config, warnings))
+}
+
+/// Prints each distinct warning once on stderr.
+fn print_config_warnings(warnings: Vec<ConfigWarning>) {
+    let mut printed: Vec<ConfigWarning> = Vec::new();
+    for warning in warnings {
+        if !printed.contains(&warning) {
+            eprintln!("{warning}");
+            printed.push(warning);
+        }
+    }
 }
 
 /// Builds a [`FactCollectorRegistry`] from the value of the `--collectors` CLI flag.

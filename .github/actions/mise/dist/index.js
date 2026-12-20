@@ -1,6 +1,6 @@
 // @soll-generated
 // @soll-source .github/actions/mise/src/index.ts
-// @soll-hash a68b9837b6a02886
+// @soll-hash e03a4528e501f330
 // @end-soll-generated
 import { createRequire } from "node:module";
 var __create = Object.create;

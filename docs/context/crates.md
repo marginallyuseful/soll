@@ -76,7 +76,7 @@ Batch-parallel via rayon. Also uses oxc for some extraction paths.
 
 Import specifier → file path. Deps: core, discovery, facts, parser, lockfile.
 
-**TypeScript resolution chain:** extension probing (`.ts`/`.tsx`/`.d.ts`/`.js`/`.jsx`/`index.*`) → `package.json` exports (conditional, subpath, wildcards) → `main` fallback → tsconfig `paths`/`baseUrl`/project refs → workspace protocols (`workspace:*`/`^`/`~`). With `tsconfig-paths` on, `TsReplay` (`oxc_resolver`, bundler resolution) replaces the first four steps for script files.
+**TypeScript resolution chain:** extension probing (`.ts`/`.tsx`/`.d.ts`/`.js`/`.jsx`/`index.*`) → `package.json` exports (conditional, subpath, wildcards) → `main` fallback → tsconfig `paths`/`baseUrl`/project refs → workspace protocols (`workspace:*`/`^`/`~`). `TsReplay` (`oxc_resolver`, bundler resolution) replaces the first four steps for script files in every configuration. `resolve.tsconfig-paths` has no effect.
 
 **Rust resolution:** `mod` declarations (edition 2015/2018+) → `use` paths (`crate::`/`super::`/`self::`) → external crates via Cargo.toml → workspace topology → `#[path]` overrides.
 

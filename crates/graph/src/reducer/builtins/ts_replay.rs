@@ -7,7 +7,9 @@ use soll_core::FileId;
 use soll_core::Vfs;
 use soll_resolver::ts_replay::{ReplayErrorKind, ReplayOutcome, RepoSnapshot, TsReplay};
 
-use crate::reducer::builtins::resolve_utils::{bare_package_name, is_relative_specifier};
+use crate::reducer::builtins::resolve_utils::{
+    bare_package_name, is_relative_specifier, is_script_file,
+};
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 
@@ -97,16 +99,7 @@ impl SpecifierReducer for TsReplayReducer {
         from_file: &Path,
         ctx: &mut ReducerContext<'_>,
     ) -> SpecifierResolution {
-        let is_script = from_file
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| {
-                matches!(
-                    e,
-                    "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs"
-                )
-            });
-        if !is_script || specifier.starts_with('#') {
+        if !is_script_file(from_file) || specifier.starts_with('#') {
             return SpecifierResolution::Skip;
         }
         let Some(replay) = self.replay.get_or_init(|| {

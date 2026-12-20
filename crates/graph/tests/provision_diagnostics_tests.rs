@@ -11,16 +11,11 @@ mod provision_diagnostics {
     use soll_graph::reducer::cache::ReducerCache;
 
     #[test]
-    fn extensionless_with_extension_probing_disabled_emits_diagnostic() {
+    fn unresolved_relative_import_with_file_relative_disabled_emits_diagnostic() {
         let mut fs = MemoryFs::new();
         let root = Path::new("/project");
-        // Extensionless import: ./util (without .ts)
-        fs.add_file("/project/src/app.ts", "import { helper } from './util';");
-        fs.add_file("/project/src/util.ts", "export function helper() {}");
-        let files = vec![
-            PathBuf::from("/project/src/app.ts"),
-            PathBuf::from("/project/src/util.ts"),
-        ];
+        fs.add_file("/project/src/app.ts", "import { helper } from './missing';");
+        let files = vec![PathBuf::from("/project/src/app.ts")];
         let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
 
         // Disable file_relative (which gates ExtensionProbeReducer)

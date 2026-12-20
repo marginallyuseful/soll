@@ -146,7 +146,7 @@ To verify that your config file is being parsed:
 soll inspect vitest.config.ts
 ```
 
-Check the `imports` array. You should see edges to your setup files. If they are missing, the likely cause is that the file path in `setupFiles` uses a path alias that needs the `tsconfig-paths` provision enabled.
+Check the `imports` array. You should see edges to your setup files. If they are missing, the likely cause is that the file path in `setupFiles` names no file, or that the nearest `tsconfig.json` does not map its path alias.
 
 If `vitest.config.ts` itself changes, soll will mark all tests that transitively depend on it as affected.
 
@@ -214,7 +214,7 @@ soll inspect vitest.config.ts
 
 Check whether your setup file appears in the `imports` array. If it does not:
 
-- The path may use an alias that requires the `tsconfig-paths` provision
+- The path may use an alias that TypeScript does not resolve from the nearest `tsconfig.json`
 - The `setupFiles` value may use a glob pattern that soll has not resolved yet
 
 Inspect the setup file directly to confirm it is in the graph:
@@ -227,14 +227,9 @@ If `importedBy` is empty, soll cannot see the connection from the config to the 
 
 ### Config aliases not resolved
 
-If imports using `tsconfig.json` path aliases appear in `errors` when you run `soll inspect`, enable the `tsconfig-paths` provision:
+If imports using `tsconfig.json` path aliases appear in `errors` when you run `soll inspect`, check the `paths` and `baseUrl` of the nearest `tsconfig.json` of the importing file. Soll resolves aliases as TypeScript does in every configuration. The key `resolve.tsconfig-paths` has no effect.
 
-```toml title="soll.toml"
-[resolve]
-tsconfig-paths = true
-```
-
-Then re-inspect:
+After the fix, re-inspect:
 
 ```bash
 soll inspect src/components/Button.tsx
@@ -260,7 +255,6 @@ These `soll.toml` keys are most relevant to Vitest projects:
 ```toml title="soll.toml"
 [resolve]
 file-relative   = true   # Resolve ./foo relative imports (required for most projects)
-tsconfig-paths  = true   # Resolve path aliases from tsconfig.json
 workspaces      = true   # Cross-package resolution in monorepos
 package-manager = true   # Resolve bare specifiers via node_modules
 
@@ -270,7 +264,6 @@ barrels = true           # Track barrel file re-exports for precise scoping
 
 | Key               | When to enable                                                                 |
 | ----------------- | ------------------------------------------------------------------------------ |
-| `tsconfig-paths`  | Your project uses `paths` aliases in `tsconfig.json` (e.g. `@/components`)     |
 | `workspaces`      | You have a `vitest.workspace.ts` with multiple packages                        |
 | `package-manager` | Test helpers or fixtures are imported from `node_modules`                      |
 | `barrels`         | You have `index.ts` re-export files and many tests are showing up unexpectedly |

@@ -840,3 +840,61 @@ fn a_same_size_edit_with_the_restored_mtime_gives_the_fresh_affected_set() {
     assert_eq!(overlay, fresh);
     assert!(overlay.contains("src/lib/c.ts"));
 }
+
+const ALIAS_TSCONFIG: &str =
+    r#"{ "compilerOptions": { "baseUrl": ".", "paths": { "@app/*": ["src/app/*"] } } }"#;
+
+const ALIAS_FIXTURE: &[(&str, &str)] = &[
+    ("tsconfig.json", ALIAS_TSCONFIG),
+    (
+        "src/features/aliased.ts",
+        "import { t } from '@app/lazy-target';\nexport const x = t;\n",
+    ),
+];
+
+#[test]
+fn an_edit_of_a_file_behind_a_path_alias_takes_the_overlay_and_matches_the_fresh_build() {
+    let repository = committed_repository_with_files_and_a_warm_cache(ALIAS_FIXTURE);
+    let root = repository.path();
+    write_file(
+        root,
+        "src/app/lazy-target.ts",
+        &format!("{}\n", read_file(root, "src/app/lazy-target.ts")),
+    );
+    let changed = vec!["src/app/lazy-target.ts".to_string()];
+
+    let (overlay, rebuild_us, fresh) = overlay_and_fresh(root, &changed, "typecheck");
+
+    assert_eq!(rebuild_us, 0);
+    assert!(
+        overlay.contains("src/features/aliased.ts"),
+        "the alias import is an edge in the cached graph: {overlay:?}"
+    );
+    assert_eq!(overlay, fresh);
+}
+
+#[test]
+fn a_dirty_tsconfig_that_retargets_an_alias_keeps_the_full_rebuild() {
+    let repository = committed_repository_with_files_and_a_warm_cache(ALIAS_FIXTURE);
+    let root = repository.path();
+    write_file(
+        root,
+        "tsconfig.json",
+        r#"{ "compilerOptions": { "baseUrl": ".", "paths": { "@app/*": ["src/elsewhere/*"] } } }"#,
+    );
+    let changed = vec!["src/app/lazy-target.ts".to_string()];
+
+    let (overlay, rebuild_us, fresh) = overlay_and_fresh(root, &changed, "typecheck");
+
+    assert!(rebuild_us > 0);
+    assert!(
+        !fresh.contains("src/features/aliased.ts"),
+        "the retargeted alias no longer reaches lazy-target: {fresh:?}"
+    );
+    assert_eq!(overlay, fresh);
+    let envelope = affected_envelope(root, &changed_args(&changed, "typecheck"));
+    assert_eq!(
+        fallback_of(&envelope).as_deref(),
+        Some("dirty-outside-changed")
+    );
+}

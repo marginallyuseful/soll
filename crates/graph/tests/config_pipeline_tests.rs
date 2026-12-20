@@ -99,7 +99,7 @@ mod config_pipeline_wiring {
     }
 
     #[test]
-    fn file_relative_false_skips_import_resolution() {
+    fn file_relative_false_does_not_stop_the_replay_from_resolving_a_script_import() {
         let mut fs = MemoryFs::new();
         let root = Path::new("/project");
         fs.add_file("/project/src/index.ts", "import { helper } from './util';");
@@ -131,28 +131,27 @@ mod config_pipeline_wiring {
             .with_config(cfg)
             .build(&input, &mut ReducerCache::new());
 
-        // With all specifier reducers disabled, the import should go to Unresolved.
-        // Check that no Resolved edge exists from index.ts to util.ts.
         let index_id = result
             .interner
             .lookup("src/index.ts")
-            .map(soll_core::FileId::new);
+            .map(soll_core::FileId::new)
+            .expect("index.ts is in the graph");
         let util_id = result
             .interner
             .lookup("src/util.ts")
-            .map(soll_core::FileId::new);
+            .map(soll_core::FileId::new)
+            .expect("util.ts is in the graph");
 
-        if let (Some(iid), Some(uid)) = (index_id, util_id) {
-            let resolved_to_util: Vec<_> = result
-                .graph
-                .imports(iid)
-                .filter(|e| e.to == uid && e.kind == EdgeKind::Resolved)
-                .collect();
-            assert!(
-                resolved_to_util.is_empty(),
-                "file_relative=false should not resolve ./util to src/util.ts"
-            );
-        }
+        let resolved_to_util: Vec<_> = result
+            .graph
+            .imports(index_id)
+            .filter(|e| e.to == util_id && e.kind == EdgeKind::Resolved)
+            .collect();
+        assert_eq!(
+            resolved_to_util.len(),
+            1,
+            "the TypeScript replay resolves ./util to src/util.ts when file_relative is false"
+        );
     }
 }
 

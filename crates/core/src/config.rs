@@ -8,6 +8,7 @@
 //! `deny_unknown_fields` because `PluginConfig` uses `#[serde(flatten)]`
 //! with arbitrary plugin-name keys.
 
+use std::fmt;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,36 @@ use crate::vfs::Vfs;
 /// Returns `true` — used as a serde default for boolean fields that default to enabled.
 fn default_true() -> bool {
     true
+}
+
+/// Message that names `resolve.tsconfig-paths` as a key without effect.
+pub const TSCONFIG_PATHS_NO_EFFECT_WARNING: &str = "warning: resolve.tsconfig-paths has no effect. soll resolves the imports of script files as TypeScript does in every configuration. Remove the key from soll.toml and the --provision tsconfig-paths flag.";
+
+/// A problem in a configuration that does not stop the run.
+///
+/// The functions of this crate return warnings as values. The caller decides
+/// where to show them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigWarning {
+    /// The configuration sets `resolve.tsconfig-paths`, which has no effect.
+    TsconfigPathsHasNoEffect,
+}
+
+impl fmt::Display for ConfigWarning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TsconfigPathsHasNoEffect => f.write_str(TSCONFIG_PATHS_NO_EFFECT_WARNING),
+        }
+    }
+}
+
+/// Returns `true` when the TOML text sets `resolve.tsconfig-paths`, to any value.
+fn sets_tsconfig_paths(toml_text: &str) -> bool {
+    toml_text
+        .parse::<toml::Table>()
+        .ok()
+        .and_then(|table| table.get("resolve")?.get("tsconfig-paths").map(|_| ()))
+        .is_some()
 }
 
 /// Top-level configuration for the soll pipeline.
@@ -78,8 +109,8 @@ pub const KNOWN_COLLECTORS: &[&str] = &["jest-mock", "dynamic-require", "react-l
 impl SollConfig {
     /// Returns a config with all provisions and collectors disabled (pure core).
     ///
-    /// The resulting pipeline uses only the `ExactMatchReducer` and no
-    /// fact collectors, giving the fastest possible graph build.
+    /// The resulting pipeline uses the `ExactMatchReducer`, the TypeScript
+    /// replay and no fact collectors.
     pub fn core_only() -> Self {
         Self {
             resolve: ResolveConfig {
@@ -130,10 +161,15 @@ impl SollConfig {
     ///
     /// Provision names use kebab-case (e.g. `"file-relative"`, `"tsconfig-paths"`).
     /// Returns `Err(String)` listing valid provision names when the name is unknown.
-    pub fn enable_provision(&mut self, name: &str) -> Result<(), String> {
+    /// Returns the warnings that the provision causes: `"tsconfig-paths"` has no effect.
+    pub fn enable_provision(&mut self, name: &str) -> Result<Vec<ConfigWarning>, String> {
+        let mut warnings = Vec::new();
         match name {
             "file-relative" => self.resolve.file_relative = true,
-            "tsconfig-paths" => self.resolve.tsconfig_paths = true,
+            "tsconfig-paths" => {
+                warnings.push(ConfigWarning::TsconfigPathsHasNoEffect);
+                self.resolve.tsconfig_paths = true;
+            }
             "workspaces" => self.resolve.workspaces = true,
             "package-manager" => self.resolve.package_manager = true,
             "package-imports" => self.resolve.package_imports = true,
@@ -149,7 +185,7 @@ impl SollConfig {
                 ))
             }
         }
-        Ok(())
+        Ok(warnings)
     }
 
     /// Computes an xxHash3-64 digest of the canonical TOML serialization.
@@ -180,16 +216,27 @@ impl SollConfig {
     /// not exist, returns `SollConfig::default()`. If the file exists but
     /// contains invalid TOML or unknown keys, this function **panics** — a broken
     /// config file is a hard error that should not be silently ignored.
-    pub fn load_or_default(root: &Path, vfs: &dyn Vfs) -> Self {
+    ///
+    /// Returns the warnings of the load together with the config. The function
+    /// prints nothing.
+    pub fn load_or_default(root: &Path, vfs: &dyn Vfs) -> (Self, Vec<ConfigWarning>) {
         let config_path = root.join("soll.toml");
         match vfs.read_to_string(&config_path) {
-            Ok(contents) => Self::from_toml(&contents).unwrap_or_else(|e| {
-                panic!(
-                    "failed to parse soll.toml at {}: {e}",
-                    config_path.display()
-                )
-            }),
-            Err(_) => Self::default(),
+            Ok(contents) => {
+                let config = Self::from_toml(&contents).unwrap_or_else(|e| {
+                    panic!(
+                        "failed to parse soll.toml at {}: {e}",
+                        config_path.display()
+                    )
+                });
+                let warnings = if sets_tsconfig_paths(&contents) {
+                    vec![ConfigWarning::TsconfigPathsHasNoEffect]
+                } else {
+                    Vec::new()
+                };
+                (config, warnings)
+            }
+            Err(_) => (Self::default(), Vec::new()),
         }
     }
 }
@@ -208,9 +255,11 @@ pub struct ResolveConfig {
     #[serde(default = "default_true")]
     pub file_relative: bool,
 
-    /// When `true`, enables tsconfig path alias resolution.
+    /// Deprecated and without effect.
     ///
-    /// Maps to a future `TsconfigPathsReducer` in the pipeline.
+    /// The TypeScript replay resolves the imports of script files in every
+    /// configuration. A `soll.toml` or a `--provision` flag that sets this
+    /// field gives a warning on stderr.
     /// Default: `false`.
     #[serde(default)]
     pub tsconfig_paths: bool,
@@ -370,6 +419,20 @@ impl Default for CacheConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sets_tsconfig_paths_detects_the_key_with_either_value() {
+        assert!(sets_tsconfig_paths("[resolve]\ntsconfig-paths = true\n"));
+        assert!(sets_tsconfig_paths("[resolve]\ntsconfig-paths = false\n"));
+    }
+
+    #[test]
+    fn sets_tsconfig_paths_ignores_other_keys_and_invalid_text() {
+        assert!(!sets_tsconfig_paths("[resolve]\nworkspaces = true\n"));
+        assert!(!sets_tsconfig_paths("[analysis]\ntsconfig-paths = true\n"));
+        assert!(!sets_tsconfig_paths("not toml ["));
+        assert!(!sets_tsconfig_paths(""));
+    }
 
     #[test]
     fn config_with_plugins_section_deserializes() {

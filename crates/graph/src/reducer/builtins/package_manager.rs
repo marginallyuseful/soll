@@ -18,6 +18,7 @@ use std::path::Path;
 use soll_resolver::dependency_index::{DependencyIndex, LockfileDependencyIndex};
 use soll_resolver::lockfile::{load_dependency_index, lockfile_content_hash};
 
+use crate::reducer::builtins::resolve_utils::is_script_file;
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 
@@ -50,8 +51,9 @@ pub struct CachedLockfileEntry {
 /// [`SpecifierResolution::Skip`] to let downstream reducers (e.g. `WorkspaceReducer`)
 /// handle it.
 ///
-/// Relative specifiers (`./`, `../`, `.`) and Node.js built-in specifiers
-/// (`node:*`) are skipped unconditionally.
+/// Imports of script files, relative specifiers (`./`, `../`, `.`) and
+/// Node.js built-in specifiers (`node:*`) are skipped unconditionally. The
+/// TypeScript replay resolves the imports of script files.
 ///
 /// The dependency index is persisted across incremental rebuilds via the
 /// [`ReducerCache`](crate::reducer::cache::ReducerCache). A content-hash
@@ -87,9 +89,13 @@ impl SpecifierReducer for PackageManagerReducer {
     fn resolve_specifier(
         &self,
         specifier: &str,
-        _from_file: &Path,
+        from_file: &Path,
         ctx: &mut ReducerContext<'_>,
     ) -> SpecifierResolution {
+        if is_script_file(from_file) {
+            return SpecifierResolution::Skip;
+        }
+
         // Skip relative specifiers — handled by ExtensionProbeReducer.
         if specifier.starts_with("./") || specifier.starts_with("../") || specifier == "." {
             return SpecifierResolution::Skip;

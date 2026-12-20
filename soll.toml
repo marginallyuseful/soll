@@ -2,7 +2,6 @@
 
 [resolve]
 file-relative = true
-tsconfig-paths = false
 workspaces = false
 package-manager = false
 

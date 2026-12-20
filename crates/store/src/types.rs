@@ -32,7 +32,9 @@ use serde::{Deserialize, Serialize};
 ///   The graph gets the Python edges and tag 31. Caches of v10 are discarded.
 /// - v12: a Param prefix of a subprocess program word adds a directory dependency.
 ///   Graphs of v11 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 12;
+/// - v13: the TypeScript replay resolves the imports of script files in every
+///   configuration. Resolutions and graphs of v12 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 13;
 
 /// A single key-value annotation entry in the cached format.
 ///

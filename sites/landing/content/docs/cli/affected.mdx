@@ -142,10 +142,10 @@ With `--task test`, an edge leaves the closure when it is explicitly type-only: 
 Enable resolution strategies beyond core import/export matching:
 
 ```bash
-soll affected --base main --provision tsconfig-paths --provision workspaces
+soll affected --base main --provision workspaces --provision package-manager
 ```
 
-Available provisions: `file-relative`, `tsconfig-paths`, `workspaces`, `package-manager`, `barrels`.
+Available provisions: `file-relative`, `workspaces`, `package-manager`, `barrels`. The name `tsconfig-paths` is accepted, has no effect and gives a warning: soll resolves the imports of script files as TypeScript does in every configuration.
 
 These are typically set in `soll.toml` via `soll diagnose --write` rather than passed on every invocation.
 
@@ -161,7 +161,7 @@ Available collectors: `test-case`, `jest-mock`, `dynamic-require`, `react-lazy`,
 
 ### Core-only mode
 
-Strip all provisions and collectors for a minimal baseline:
+Strip all provisions and collectors for a minimal baseline. The TypeScript replay still resolves the imports of script files:
 
 ```bash
 soll affected --base main --core-only

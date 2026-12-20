@@ -329,8 +329,8 @@ fn merge_rules(
 ///
 /// The function replaces the values of the keys that `recommendation` writes and adds the keys
 /// that the file lacks. It keeps every other section, key and comment of `existing`. Detected
-/// globs and rules that the file lacks are appended to the generated-file sections. An empty
-/// `existing` gives the text of a new file.
+/// globs and rules that the file lacks are appended to the generated-file sections. It removes
+/// `resolve.tsconfig-paths`, which has no effect. An empty `existing` gives the text of a new file.
 /// Returns an error text when `existing` or a generated-file section does not parse.
 pub fn merge_into_existing(
     existing: &str,
@@ -361,9 +361,19 @@ pub fn merge_into_existing(
         .parse()
         .map_err(|error| format!("recommendation: {error}"))?;
     replace_scalars(document.as_table_mut(), fresh.as_table());
+    remove_keys_without_effect(&mut document);
     merge_globs(&mut document, setup, has_files)?;
     merge_rules(&mut document, setup, has_rules)?;
     Ok(document.to_string())
+}
+
+fn remove_keys_without_effect(document: &mut DocumentMut) {
+    if let Some(resolve) = document
+        .get_mut("resolve")
+        .and_then(Item::as_table_like_mut)
+    {
+        resolve.remove("tsconfig-paths");
+    }
 }
 
 fn rules_of(document: &DocumentMut) -> Vec<GeneratedSourceRule> {

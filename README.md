@@ -17,9 +17,19 @@ Soll builds a file-level import graph and computes the minimal affected set for 
 ## How it works
 
 1. Parses source files with tree-sitter (TS/TSX, Rust, Kotlin, PHP grammars) to extract imports and exports
-2. Resolves modules using language-specific resolution (TS bundler semantics, Cargo module paths, etc.)
+2. Resolves modules using language-specific resolution (Cargo module paths, etc.). For script files (ts, tsx, js, jsx, mts, cts, mjs, cjs) soll replays TypeScript module resolution in every configuration: the nearest `tsconfig.json` (`paths`, `baseUrl`, `customConditions`), the `exports` field of each `package.json` and the workspace packages decide the target of an import
 3. Builds a DAG of file dependencies with content hashes
 4. Given a diff, walks the graph to compute the transitive affected set
+
+## Behavior change: the TypeScript replay is always on
+
+Earlier versions resolved the imports of script files through the TypeScript replay only when `resolve.tsconfig-paths` was `true`, and the default was `false`. The replay now resolves each import of a script file in every configuration, including `--core-only`.
+
+- A `soll.toml` with `tsconfig-paths = false` (or without the key) now gets the replay. Path aliases, `customConditions` and `exports` of workspace packages resolve as TypeScript resolves them.
+- `resolve.tsconfig-paths` and `--provision tsconfig-paths` are still accepted. They have no effect and print one warning on stderr per run.
+- `workspaces` and `package-manager` now apply to files that are not script files.
+- Graphs and resolutions that older versions cached are not read (cache schema version 13).
+- `soll diagnose` no longer writes the `tsconfig-paths` key.
 
 ## Getting started
 

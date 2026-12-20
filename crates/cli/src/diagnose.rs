@@ -239,7 +239,6 @@ fn plugins_detected_from_nodes(graph: &ImportGraph) -> HashSet<String> {
 fn reducer_to_provision(reducer_name: &str) -> Option<&'static str> {
     match reducer_name {
         "FileRelative" | "ExtensionProbe" => Some("file-relative"),
-        "TsReplay" => Some("tsconfig-paths"),
         "Workspace" => Some("workspaces"),
         "PackageManager" => Some("package-manager"),
         _ => None,
@@ -294,7 +293,6 @@ pub fn generate_toml_recommendation(result: &DiagnoseResult) -> String {
 
     // Determine which provisions are needed.
     let mut file_relative_needed = false;
-    let mut tsconfig_paths_needed = false;
     let mut workspaces_needed = false;
     let mut package_manager_needed = false;
 
@@ -308,7 +306,6 @@ pub fn generate_toml_recommendation(result: &DiagnoseResult) -> String {
         if let Some(provision) = reducer_to_provision(reducer_name) {
             match provision {
                 "file-relative" => file_relative_needed = true,
-                "tsconfig-paths" => tsconfig_paths_needed = true,
                 "workspaces" => workspaces_needed = true,
                 "package-manager" => package_manager_needed = true,
                 _ => {}
@@ -328,12 +325,6 @@ pub fn generate_toml_recommendation(result: &DiagnoseResult) -> String {
         "file-relative",
         file_relative_needed,
         evidence.get("file-relative"),
-    );
-    emit_provision(
-        &mut lines,
-        "tsconfig-paths",
-        tsconfig_paths_needed,
-        evidence.get("tsconfig-paths"),
     );
     emit_provision(
         &mut lines,
