@@ -603,3 +603,70 @@ fn a_sequential_loop_with_stash_and_pop_takes_the_overlay_every_time() {
 
     assert_all_overlay("stash loop", &reasons);
 }
+
+fn rewrite_unchanged(root: &Path, path: &str) {
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    write_file(root, path, &read_file(root, path));
+}
+
+#[test]
+fn a_clean_file_rewritten_with_the_same_content_does_not_block_the_overlay() {
+    let repository = committed_repository_with_a_warm_cache();
+    let root = repository.path();
+    rewrite_unchanged(root, "src/lib/c.ts");
+    write_file(
+        root,
+        "src/app/lazy-target.ts",
+        &format!("{}\n", read_file(root, "src/app/lazy-target.ts")),
+    );
+
+    let envelope = affected_envelope(root, &["--changed", "src/app/lazy-target.ts"]);
+
+    assert!(envelope["timing"]["overlayFallback"].is_null());
+    assert_eq!(rebuild_phase_us(&envelope), 0);
+}
+
+#[test]
+fn a_rewrite_with_the_same_content_that_checkout_keeps_does_not_block_the_next_script() {
+    let repository = committed_repository_with_a_warm_cache();
+    let root = repository.path();
+    rewrite_unchanged(root, "src/lib/c.ts");
+    git(root, &["checkout", "--", "."]);
+    write_file(
+        root,
+        "src/app/lazy-target.ts",
+        &format!("{}\n", read_file(root, "src/app/lazy-target.ts")),
+    );
+    let changed = vec!["src/app/lazy-target.ts".to_string()];
+
+    let (overlay, rebuild_us, fresh) = overlay_and_fresh(root, &changed, "typecheck");
+
+    assert_eq!(rebuild_us, 0);
+    assert_eq!(overlay, fresh);
+}
+
+#[test]
+fn a_same_size_edit_with_the_restored_mtime_gives_the_fresh_affected_set() {
+    let repository = committed_repository_with_a_warm_cache();
+    let root = repository.path();
+    let before = read_file(root, "src/lib/c.ts");
+    let edited = before.replace("= 3", "= 4");
+    assert_eq!(before.len(), edited.len());
+    let mtime = std::fs::metadata(root.join("src/lib/c.ts"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    write_file(root, "src/lib/c.ts", &edited);
+    std::fs::File::options()
+        .write(true)
+        .open(root.join("src/lib/c.ts"))
+        .unwrap()
+        .set_modified(mtime)
+        .unwrap();
+    let changed = vec!["src/lib/c.ts".to_string()];
+
+    let (overlay, _, fresh) = overlay_and_fresh(root, &changed, "typecheck");
+
+    assert_eq!(overlay, fresh);
+    assert!(overlay.contains("src/lib/c.ts"));
+}
