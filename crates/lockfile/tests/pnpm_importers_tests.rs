@@ -317,3 +317,86 @@ fn lockfile_change_without_an_importer_or_package_change_keeps_the_workspace_deo
         "lockfile changed but no package-level diff detected"
     );
 }
+
+#[test]
+fn importer_change_next_to_an_overrides_change_keeps_the_workspace_deopt() {
+    let with_overrides = |text: String, pinned: &str| {
+        text.replace(
+            "\npackages:\n\n  left-pad@",
+            &format!("\noverrides:\n  left-pad: {pinned}\n\npackages:\n\n  left-pad@"),
+        )
+    };
+    let base = with_overrides(
+        lockfile(&[importer("packages/a", &[]), shared_left_pad()], "1.3.0"),
+        "1.3.0",
+    );
+    let current = with_overrides(
+        lockfile(
+            &[
+                importer("packages/a", &left_pad("^1.3.0", "1.3.0")),
+                shared_left_pad(),
+            ],
+            "1.3.0",
+        ),
+        "1.2.0",
+    );
+    let resolution = resolve(&base, &current);
+    assert_eq!(resolution.deopts.len(), 1, "{:?}", resolution.deopts);
+    assert_eq!(resolution.deopts[0].scope, DeoptScope::Workspace);
+    assert_eq!(
+        resolution.deopts[0].reason,
+        "lockfile changed but no package-level diff detected"
+    );
+    assert_eq!(
+        importer_names(&resolution),
+        [("packages/a", vec!["left-pad"])]
+    );
+}
+
+fn projects_lockfile(projects: &[(&str, &[(&str, &str)])]) -> String {
+    let mut text = String::from("---\nlockfileVersion: '13.0'\n\nprojects:\n");
+    for (dir, dependencies) in projects {
+        text.push_str(&format!("  {dir}:\n"));
+        if !dependencies.is_empty() {
+            text.push_str("    dependencies:\n");
+        }
+        for (name, specifier) in *dependencies {
+            text.push_str(&format!("      {name}: {specifier}\n"));
+        }
+    }
+    text.push_str("\npackages:\n  left-pad@1.3.0:\n    integrity: sha512-leftpad1.3.0==\n");
+    text
+}
+
+#[test]
+fn projects_section_adding_a_dependency_is_scoped_to_that_project() {
+    let base = projects_lockfile(&[
+        ("packages/a", &[]),
+        ("packages/b", &[("left-pad", "^1.3.0")]),
+    ]);
+    let current = projects_lockfile(&[
+        ("packages/a", &[("left-pad", "^1.3.0")]),
+        ("packages/b", &[("left-pad", "^1.3.0")]),
+    ]);
+    let resolution = resolve(&base, &current);
+    assert_eq!(
+        importer_names(&resolution),
+        [("packages/a", vec!["left-pad"])]
+    );
+    assert!(resolution.deopts.is_empty(), "{:?}", resolution.deopts);
+}
+
+#[test]
+fn projects_section_workspace_link_change_deopts_to_its_directory_and_names_the_link() {
+    let base = projects_lockfile(&[("packages/a", &[]), ("packages/b", &[])]);
+    let current = projects_lockfile(&[
+        ("packages/a", &[("demo-b", "workspace:*")]),
+        ("packages/b", &[]),
+    ]);
+    let resolution = resolve(&base, &current);
+    assert_eq!(resolution.deopts.len(), 1, "{:?}", resolution.deopts);
+    let deopt = &resolution.deopts[0];
+    assert_eq!(deopt.scope, DeoptScope::Package("packages/a".to_string()));
+    assert!(deopt.reason.contains("demo-b"), "{}", deopt.reason);
+    assert!(resolution.importer_changes.is_empty());
+}
