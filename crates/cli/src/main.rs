@@ -645,7 +645,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     // Manifest auto-detection (F-1) is gated solely by `[affected] manifest-deopt`
     // in soll.toml — there is no CLI flag.
     let deopts_start = Instant::now();
-    let (changed_packages, deopts) = resolve_changed_packages(
+    let (changed_packages, importer_changes, deopts) = resolve_changed_packages(
         &changed_file_paths,
         args.base.as_deref(),
         manifest_deopt_enabled,
@@ -729,8 +729,13 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         .filter_map(|path| interner.lookup(path))
         .map(soll_core::FileId::new)
         .collect();
+    let seed_ids: Vec<soll_core::FileId> = changed_ids
+        .iter()
+        .copied()
+        .chain(soll_graph::importer_seed_files(graph, &importer_changes))
+        .collect();
     let mut affected = AffectedSet::compute_with_deps_overlaid(
-        &changed_ids,
+        &seed_ids,
         &changed_packages,
         &dirty_ids,
         graph,
@@ -848,7 +853,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     // Build the files list — always annotated, with optional explain reason.
     let files: Vec<AffectedFileEntry> = if args.explain {
         let explained = explain_affected(
-            &changed_ids,
+            &seed_ids,
             &changed_packages,
             graph,
             interner,
@@ -2571,8 +2576,13 @@ fn resolve_changed_packages(
     manifest_deopt_enabled: bool,
     root: &Path,
     cwd: &Path,
-) -> (HashSet<String>, Vec<soll_lockfile::manifest::Deopt>) {
+) -> (
+    HashSet<String>,
+    Vec<soll_lockfile::manifest::ImporterChange>,
+    Vec<soll_lockfile::manifest::Deopt>,
+) {
     let mut changed_packages = HashSet::new();
+    let mut importer_changes = Vec::new();
     let mut deopts: Vec<soll_lockfile::manifest::Deopt> = Vec::new();
 
     if manifest_deopt_enabled && !changed.is_empty() {
@@ -2599,7 +2609,7 @@ fn resolve_changed_packages(
             .collect();
 
         if normalized.is_empty() {
-            return (changed_packages, deopts);
+            return (changed_packages, importer_changes, deopts);
         }
 
         let read_base = |p: &Path| base_text(base, root, &p.to_string_lossy());
@@ -2613,10 +2623,11 @@ fn resolve_changed_packages(
             &read_current,
         );
         changed_packages.extend(resolution.changed_packages);
+        importer_changes.extend(resolution.importer_changes);
         deopts.extend(resolution.deopts);
     }
 
-    (changed_packages, deopts)
+    (changed_packages, importer_changes, deopts)
 }
 
 /// Reads the text of a root-relative file before the change, like the manifest rule of F-1.
