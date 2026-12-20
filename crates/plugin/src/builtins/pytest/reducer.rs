@@ -111,7 +111,7 @@ impl GraphReducer for PytestReducer {
                 let node_ids = node_ids_outside_rootdirs(&projects, &rootdirs, path);
                 if !node_ids.is_empty() {
                     node.annotations
-                        .set(&PYTEST_NODE_ID_OUTSIDE_ROOTDIR, &node_ids);
+                        .set_map(&PYTEST_NODE_ID_OUTSIDE_ROOTDIR, &node_ids);
                 }
             }
             for target in &loaded {
@@ -178,6 +178,7 @@ fn has_python_files(ctx: &ReducerContext<'_>, tracked: &[String]) -> bool {
 }
 
 fn tracked_paths(ctx: &ReducerContext<'_>) -> Vec<String> {
+    #[allow(clippy::disallowed_methods)]
     let mut tracked: Vec<String> = match ctx.file_set {
         Some(files) => files.iter().cloned().collect(),
         None => ctx

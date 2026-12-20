@@ -18,6 +18,7 @@ use soll_plugin::builtins::pytest::PYTEST_TEST;
 /// Returns each Python file and doctest text file with a site of unknown reach, each Python file
 /// above the parse limit, and each collected or fixture-defining file with an unresolved reader call.
 /// Such a file can import or read any file, so a change anywhere can change its behaviour.
+#[allow(clippy::disallowed_methods)]
 pub fn tainted_python_files(graph: &ImportGraph) -> Vec<FileId> {
     let fixtures = TemporaryFixtures::of(graph);
     graph
@@ -55,6 +56,7 @@ impl DirectoryDependents {
     /// Collects the directory dependencies of each graph node once.
     pub fn of(graph: &ImportGraph) -> Self {
         let mut readers_by_directory: HashMap<String, Vec<FileId>> = HashMap::new();
+        #[allow(clippy::disallowed_methods)]
         for node in graph.nodes() {
             for directory in node
                 .annotations
@@ -174,6 +176,7 @@ impl TemporaryFixtures {
         let mut definitions: HashMap<String, Vec<PythonFixtureValue>> = HashMap::new();
         let mut parametrized = HashSet::new();
         let mut computed_names = false;
+        #[allow(clippy::disallowed_methods)]
         for node in graph.nodes() {
             for (name, values) in node.annotations.get(&PYTHON_FIXTURES).unwrap_or_default() {
                 let values = values.iter().map(|value| PythonFixtureValue::decode(value));

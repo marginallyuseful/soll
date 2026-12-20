@@ -72,6 +72,7 @@ impl DiagnoseResult {
 
 fn plugins_detected_from_nodes(graph: &ImportGraph) -> HashSet<String> {
     let mut detected = HashSet::new();
+    #[allow(clippy::disallowed_methods)]
     for node in graph.nodes() {
         if node.path.as_str().ends_with(PYTHON_SUFFIX) {
             detected.insert(PYTHON_PLUGIN.to_owned());

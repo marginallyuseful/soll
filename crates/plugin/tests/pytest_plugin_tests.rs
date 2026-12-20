@@ -98,6 +98,7 @@ fn targets_of(result: &GraphBuildResult, importer: &str) -> Vec<String> {
     targets
 }
 
+#[allow(clippy::disallowed_methods)]
 fn test_mark(result: &GraphBuildResult, path: &str) -> Option<Vec<String>> {
     result
         .graph
@@ -106,6 +107,7 @@ fn test_mark(result: &GraphBuildResult, path: &str) -> Option<Vec<String>> {
         .and_then(|node| node.annotations.get(&PYTEST_TEST))
 }
 
+#[allow(clippy::disallowed_methods)]
 fn config_mark(result: &GraphBuildResult, path: &str) -> Option<bool> {
     result
         .graph
@@ -134,6 +136,7 @@ fn affected_tests(result: &GraphBuildResult, changed: &str) -> Vec<String> {
         &result.graph,
         SelectionTask::Typecheck,
     );
+    #[allow(clippy::disallowed_methods)]
     let mut tests: Vec<String> = result
         .graph
         .nodes()
@@ -502,6 +505,7 @@ fn file_below_an_unparsed_config_has_no_test_mark() {
 }
 
 #[test]
+#[allow(clippy::disallowed_methods)]
 fn repository_without_python_files_has_no_test_mark() {
     let result = build(&[("docs/test_notes.txt", "Notes.\n"), ("src/app.ts", EMPTY)]);
 

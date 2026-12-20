@@ -130,7 +130,7 @@ fn python_runtime_import_graph(graph: &ImportGraph) -> ImportGraph {
     let mut runtime_graph = ImportGraph::new();
     let python_nodes = || {
         graph
-            .nodes()
+            .nodes_by_path()
             .filter(|node| is_python_file(node.path.as_str()))
     };
     for node in python_nodes() {

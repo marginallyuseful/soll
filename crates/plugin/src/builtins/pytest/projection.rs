@@ -171,7 +171,7 @@ pub(super) fn affected_tests(
     let mut unread_entry_points: Vec<&str> = Vec::new();
     let mut changed_entry_points: Vec<&str> = Vec::new();
     let mut after_deselect_hooks: Vec<&FileNode> = Vec::new();
-    for node in ctx.graph.nodes() {
+    for node in ctx.graph.nodes_by_path() {
         add_governing_config(&mut selections, node);
         add_test_file(&mut selections, node, affected);
         if node.annotations.has(&PYTEST_UNREAD_ENTRY_POINTS) {
