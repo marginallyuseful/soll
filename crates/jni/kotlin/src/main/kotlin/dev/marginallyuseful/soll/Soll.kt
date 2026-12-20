@@ -63,8 +63,9 @@ object Soll {
      *
      * @param changedFilesJson JSON array of changed file paths (root-relative).
      * @param testFilesJson JSON array of test file paths to intersect with.
-     * @return JSON string with `{ affectedTests: ["path1", "path2"] }`.
-     *   The selection uses the `test` task.
+     * @return JSON string with `{ affectedTests: ["path1", "path2"], bazelChanges: [...] }`.
+     *   The selection uses the `test` task. A changed Bazel file selects no test, and
+     *   `bazelChanges` lists it as `{ path, kind, package }`.
      */
     @JvmStatic
     external fun getAffectedTests(changedFilesJson: String, testFilesJson: String): String

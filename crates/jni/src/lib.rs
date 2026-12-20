@@ -118,6 +118,10 @@ pub struct JniAffectedResult {
 pub struct JniAffectedTestsResult {
     /// Test file paths that are in the affected set.
     pub affected_tests: Vec<String>,
+    /// The Bazel files among the changed files, sorted by path. Empty when
+    /// no Bazel file changed. A changed Bazel file selects no test under the
+    /// `test` task, so a consumer that runs tests with Bazel reads this list.
+    pub bazel_changes: Vec<JniBazelChange>,
 }
 
 /// Instance-based graph state for JNI consumers.
@@ -255,7 +259,10 @@ impl SollJni {
             .cloned()
             .collect();
 
-        JniAffectedTestsResult { affected_tests }
+        JniAffectedTestsResult {
+            affected_tests,
+            bazel_changes: self.bazel_changes(changed_files),
+        }
     }
 
     /// Returns the affected tests when `task_name` names the test task.
