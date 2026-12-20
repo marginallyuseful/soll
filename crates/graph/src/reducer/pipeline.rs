@@ -563,14 +563,17 @@ impl Pipeline {
                 })
                 .collect();
 
-        let specifier_reducers: Vec<(String, u64)> = self
-            .specifier_reducers
-            .iter()
-            .map(|r| {
-                let ns = spec_timing_ns.get(r.name()).copied().unwrap_or(0);
-                (r.name().to_owned(), (ns / 1_000_000) as u64)
-            })
-            .collect();
+        let mut specifier_reducers: Vec<(String, u64)> = Vec::new();
+        for reducer in &self.specifier_reducers {
+            if specifier_reducers
+                .iter()
+                .any(|(name, _)| name == reducer.name())
+            {
+                continue;
+            }
+            let ns = spec_timing_ns.get(reducer.name()).copied().unwrap_or(0);
+            specifier_reducers.push((reducer.name().to_owned(), (ns / 1_000_000) as u64));
+        }
 
         let mut graph_reducers: Vec<(String, u64)> = Vec::with_capacity(self.graph_reducers.len());
         for reducer in &self.graph_reducers {
