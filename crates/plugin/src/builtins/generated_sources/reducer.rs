@@ -71,7 +71,7 @@ fn join_package_path(package_directory: &str, target: &str) -> String {
 /// The list follows the order of the reducer: entry fields, then the `exports` map with the
 /// `types` condition first, then the plain subpath. A package whose directory fails
 /// `keep_directory` gives an empty list.
-pub fn workspace_output_bases(
+pub(crate) fn workspace_output_bases(
     specifier: &str,
     topology: &WorkspaceTopology,
     root: &Path,

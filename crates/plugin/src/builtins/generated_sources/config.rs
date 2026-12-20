@@ -98,24 +98,6 @@ impl GeneratedSourceRule {
     }
 }
 
-/// Parses the `[plugins.generated-sources]` table into the rules that the plugin applies.
-///
-/// Returns the error text of the first key that the plugin rejects or the first rule that
-/// [`GeneratedSourceRule::new`] rejects.
-pub fn parse_rules(section: &toml::Value) -> Result<Vec<GeneratedSourceRule>, String> {
-    let raw: RawConfig = section
-        .clone()
-        .try_into()
-        .map_err(|error| error.to_string())?;
-    raw.rules
-        .iter()
-        .map(|rule| {
-            let sources: Vec<&str> = rule.sources.iter().map(String::as_str).collect();
-            GeneratedSourceRule::new(&rule.output, &sources)
-        })
-        .collect()
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GeneratedSourcesConfig {
     rules: Vec<GeneratedSourceRule>,
@@ -127,7 +109,19 @@ impl GeneratedSourcesConfig {
     }
 
     pub fn from_toml(value: &toml::Value) -> Result<Self, String> {
-        parse_rules(value).map(Self::new)
+        let raw: RawConfig = value
+            .clone()
+            .try_into()
+            .map_err(|error| format!("{error}"))?;
+        let rules = raw
+            .rules
+            .iter()
+            .map(|rule| {
+                let sources: Vec<&str> = rule.sources.iter().map(String::as_str).collect();
+                GeneratedSourceRule::new(&rule.output, &sources)
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        Ok(Self { rules })
     }
 
     pub fn from_plugin_config(config: &PluginConfig) -> Result<Option<Self>, String> {
@@ -302,5 +296,17 @@ rules = [{{ output = "{OUTPUT}", sources = ["{SCHEMA}"] }}]"#
                 GeneratedSourceRule::new(OUTPUT, &[SCHEMA]).expect("a valid rule")
             ])))
         );
+    }
+
+    #[test]
+    fn a_rule_matches_a_source_when_a_file_fits_one_source_pattern() {
+        let rule = GeneratedSourceRule::new(OUTPUT, &[SCHEMA, GENERATOR]).expect("a valid rule");
+        let files =
+            |names: &[&str]| -> Vec<String> { names.iter().map(|n| n.to_string()).collect() };
+
+        assert!(rule.matches_any_source(&files(&["proto/a/b.proto"])));
+        assert!(rule.matches_any_source(&files(&[GENERATOR])));
+        assert!(!rule.matches_any_source(&files(&["other/a.proto", "proto/a.txt"])));
+        assert!(!rule.matches_any_source(&[]));
     }
 }

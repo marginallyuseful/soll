@@ -37,16 +37,6 @@ pub struct GeneratedConfig {
 }
 
 impl GeneratedConfig {
-    /// Parses the `[plugins.generated]` table.
-    ///
-    /// Returns the error text of the first key that has the wrong type.
-    pub fn from_toml(section: &toml::Value) -> Result<Self, String> {
-        section
-            .clone()
-            .try_into()
-            .map_err(|error| error.to_string())
-    }
-
     /// Produces a stable 64-bit hash of the config for cache invalidation.
     ///
     /// The hash is derived from a canonical TOML serialisation of `self`, so

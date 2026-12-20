@@ -1,6 +1,7 @@
 pub mod config;
 pub mod pattern;
 pub mod reducer;
+pub mod suggest;
 
 use std::collections::HashSet;
 use std::sync::Arc;

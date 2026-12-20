@@ -13,6 +13,7 @@ pub mod config;
 pub mod header;
 pub mod input_hash;
 pub mod reducer;
+pub mod suggest;
 
 use std::collections::HashSet;
 
