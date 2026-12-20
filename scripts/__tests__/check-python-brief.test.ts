@@ -292,12 +292,17 @@ describe("checkBrief", () => {
       "crates/core/src/lib.rs": [
         'pub const URL: &str = "https://example.invalid/a"; pub struct AfterUrl;',
         "pub const QUOTE: char = '\"'; pub struct AfterChar;",
-        'pub const RAW: &str = r#"// not a comment "#; pub struct AfterRaw;',
-        "pub struct AfterLifetime<'a>(&'a str); // Gone",
+        'pub const RAW: &str = r#"a " b // c"#; pub struct AfterRaw;',
+        "pub fn pick<'a>(s: &'a str) -> &'a str { s } pub const T: &str = \"it's https://x\"; pub struct AfterLifetime; // Gone",
+        "/* a /* b */ GoneNested */ pub struct AfterNested;",
+        'pub const ESC: &str = "a \\" // b"; pub struct AfterEsc;',
+        "pub const EMOJI: (char, char) = ('😀', '\"'); pub const T2: &str = \"a // x\"; pub struct AfterEmoji;",
       ].join("\n"),
     });
-    const text = "Types `AfterUrl`, `AfterChar`, `AfterRaw`, `AfterLifetime` and `GoneName`.";
+    const text =
+      "Types `AfterUrl`, `AfterChar`, `AfterRaw`, `AfterLifetime`, `AfterNested`, `AfterEsc`, `AfterEmoji`, `GoneNested` and `GoneName`.";
     expect(checkBrief(text, root).misses).toEqual([
+      { line: 1, kind: "code-name", name: "GoneNested" },
       { line: 1, kind: "code-name", name: "GoneName" },
     ]);
   });
