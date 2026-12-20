@@ -82,8 +82,9 @@ pub struct PluginSnapshot {
 ///
 /// Edges are keyed by `(from, to)` and nodes by `path`. Entries of `new`
 /// replace entries of `existing` with the same key. Without an existing
-/// snapshot the result is a copy of `new`. The result lists nodes by path
-/// and edges by `(from, to)`, so equal content gives equal serialized bytes.
+/// snapshot the result is a copy of `new`. The result lists nodes by path,
+/// edges by `(from, to)` and the annotations of each node by key. Equal
+/// content gives equal serialized bytes.
 pub fn merge_snapshots(existing: Option<PluginSnapshot>, new: &PluginSnapshot) -> PluginSnapshot {
     let mut merged = match existing {
         Some(old) => {
@@ -109,6 +110,9 @@ pub fn merge_snapshots(existing: Option<PluginSnapshot>, new: &PluginSnapshot) -
         None => new.clone(),
     };
     merged.nodes.sort_by(|a, b| a.path.cmp(&b.path));
+    for node in &mut merged.nodes {
+        node.annotations.sort_by(|a, b| a.key.cmp(&b.key));
+    }
     merged
         .edges
         .sort_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
