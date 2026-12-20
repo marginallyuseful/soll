@@ -90,7 +90,7 @@ fn extract_soll_edges(
 ) -> BTreeMap<String, BTreeSet<String>> {
     let mut edges: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
 
-    for node in output.result.graph.nodes() {
+    for node in output.result.graph.nodes_by_path() {
         let from_path = node.file_id.resolve(&output.result.interner);
         let Some(from_rel) = strip_root(from_path, root) else {
             continue;
