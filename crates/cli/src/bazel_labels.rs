@@ -104,19 +104,38 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_is_not_a_test_file_gives_no_label_and_no_count() {
+    fn a_file_that_is_not_a_test_file_gives_the_label_of_its_package() {
         let result = bazel_labels(["pkg/a/lib.ts"], &packages(&["pkg/a"]));
-        assert_eq!(result, BazelLabels::default());
+        assert_eq!(labels_of(&result), vec!["//pkg/a:all"]);
+        assert_eq!(result.unpackaged, 0);
     }
 
     #[test]
-    fn a_test_file_outside_every_package_is_counted() {
+    fn files_of_every_language_give_the_label_of_their_package() {
         let result = bazel_labels(
-            ["tests/a.test.ts", "tests/b_test.js", "pkg/c.spec.ts"],
+            [
+                "pkg/a/tests/foo.rs",
+                "pkg/b/FooTest.kt",
+                "pkg/c/FooTest.php",
+                "pkg/d/tests/test_x.py",
+            ],
+            &packages(&["pkg/a", "pkg/b", "pkg/c", "pkg/d"]),
+        );
+        assert_eq!(
+            labels_of(&result),
+            vec!["//pkg/a:all", "//pkg/b:all", "//pkg/c:all", "//pkg/d:all"]
+        );
+        assert_eq!(result.unpackaged, 0);
+    }
+
+    #[test]
+    fn a_file_outside_every_package_is_counted() {
+        let result = bazel_labels(
+            ["tests/a.test.ts", "lib/b.ts", "tools/c.rs", "pkg/c.spec.ts"],
             &packages(&["pkg"]),
         );
         assert_eq!(labels_of(&result), vec!["//pkg:all"]);
-        assert_eq!(result.unpackaged, 2);
+        assert_eq!(result.unpackaged, 3);
     }
 
     #[test]
