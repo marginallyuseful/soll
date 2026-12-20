@@ -446,21 +446,17 @@ process.on("exit", () => {
 });
 
 /**
- * Run the full suite in a tree in its own process group. The tree comes first on PYTHONPATH, so it wins over the editable install.
- * At the timeout the whole group is killed, so child servers do not keep their ports.
+ * The command line of one pytest run. The marker expression skips tests that the repository marks as network.
+ * Such a test can connect to an address that does not answer.
  */
-export async function runPytest(env: Env, tree: string, tag: string): Promise<RawRun> {
-  const runs = join(env.root, "runs");
-  const junitPath = join(runs, tag + ".junit.xml");
-  const casesPath = join(runs, tag + ".cases.json");
-  mkdirSync(runs, { recursive: true });
-  rmSync(junitPath, { force: true });
-  rmSync(casesPath, { force: true });
-  const cmd = [
-    join(env.venv, "bin/python"),
+export function pytestArguments(venv: string, junitPath: string, casesPath: string): string[] {
+  return [
+    join(venv, "bin/python"),
     "-m",
     "pytest",
     "-q",
+    "-m",
+    "not network",
     "-p",
     "no:cacheprovider",
     "-p",
@@ -471,7 +467,20 @@ export async function runPytest(env: Env, tree: string, tag: string): Promise<Ra
     "junit_family=xunit1",
     "--junitxml=" + junitPath,
   ];
-  const proc = Bun.spawn(cmd, {
+}
+
+/**
+ * Run the full suite in a tree in its own process group. The tree comes first on PYTHONPATH, so it wins over the editable install.
+ * At the timeout the whole group is killed, so child servers do not keep their ports.
+ */
+export async function runPytest(env: Env, tree: string, tag: string): Promise<RawRun> {
+  const runs = join(env.root, "runs");
+  const junitPath = join(runs, tag + ".junit.xml");
+  const casesPath = join(runs, tag + ".cases.json");
+  mkdirSync(runs, { recursive: true });
+  rmSync(junitPath, { force: true });
+  rmSync(casesPath, { force: true });
+  const proc = Bun.spawn(pytestArguments(env.venv, junitPath, casesPath), {
     cwd: tree,
     env: pytestEnv(env, tree, ensurePlugin(env.root)),
     stdout: "pipe",
