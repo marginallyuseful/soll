@@ -305,9 +305,20 @@ const GIT_LOCATION_VARIABLES = [
   "GIT_PREFIX",
 ];
 
-/** Drop the git variables of the host that select a repository or an index, so that a git hook cannot point git at another repository or index. */
+const GIT_CONFIG_LOCATION_VARIABLES = ["HOME", "XDG_CONFIG_HOME"];
+
+/**
+ * Build the environment of a git child process: drop the variables that select a repository, an index or a configuration.
+ * Git then reads no global or system configuration, so a host hook, ignore file or template cannot change a result.
+ */
 export function gitEnv(env: Record<string, string | undefined>): Record<string, string | undefined> {
-  return Object.fromEntries(Object.entries(env).filter(([key]) => !GIT_LOCATION_VARIABLES.includes(key)));
+  const kept = Object.entries(env).filter(
+    ([key]) =>
+      !GIT_LOCATION_VARIABLES.includes(key) &&
+      !GIT_CONFIG_LOCATION_VARIABLES.includes(key) &&
+      !key.startsWith("GIT_CONFIG_"),
+  );
+  return { ...Object.fromEntries(kept), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 }
 
 /**

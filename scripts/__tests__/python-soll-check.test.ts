@@ -407,6 +407,33 @@ describe("prepareRepository", () => {
       else process.env.GIT_INDEX_FILE = saved;
     }
   });
+
+  test("ignores the git configuration of the host", () => {
+    const host = mkdtempSync(join(tmpdir(), "soll-check-config-"));
+    const excludes = join(host, "excludes");
+    const hooks = join(host, "hooks");
+    writeFileSync(excludes, "lib/\n");
+    mkdirSync(hooks);
+    writeFileSync(join(hooks, "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    const saved = { ...process.env };
+    Object.assign(process.env, {
+      GIT_CONFIG_COUNT: "2",
+      GIT_CONFIG_KEY_0: "core.excludesFile",
+      GIT_CONFIG_VALUE_0: excludes,
+      GIT_CONFIG_KEY_1: "core.hooksPath",
+      GIT_CONFIG_VALUE_1: hooks,
+    });
+    try {
+      const source = sourceWith({ "lib/a.py": "x = 1\n", [OVERSIZED_MODULE]: "" });
+      const repo = destination();
+      check.prepareRepository(source, repo, mutation({ file: "lib/a.py", find: "x = 1", replace: "x = 2" }), main);
+      const tracked = Bun.spawnSync(["git", "ls-tree", "-r", "--name-only", "HEAD~1"], { cwd: repo });
+      expect(tracked.stdout.toString()).toContain("lib/a.py");
+    } finally {
+      for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
+      Object.assign(process.env, saved);
+    }
+  });
 });
 
 describe("mutationsOfCorpus", () => {

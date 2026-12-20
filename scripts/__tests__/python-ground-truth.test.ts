@@ -1042,9 +1042,11 @@ describe("pytestCommand: pins and plugins", () => {
   });
 });
 
+const configlessGit = { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+
 describe("gitEnv", () => {
   test("drops GIT_DIR and GIT_WORK_TREE and keeps the rest", () => {
-    expect(driver.gitEnv({ GIT_DIR: "/a", GIT_WORK_TREE: "/b", HOME: "/h" })).toEqual({ HOME: "/h" });
+    expect(driver.gitEnv({ GIT_DIR: "/a", GIT_WORK_TREE: "/b", PATH: "/bin" })).toEqual({ ...configlessGit, PATH: "/bin" });
   });
 
   test("drops each variable that selects a repository or an index", () => {
@@ -1057,13 +1059,28 @@ describe("gitEnv", () => {
       GIT_COMMON_DIR: "/f",
       GIT_NAMESPACE: "ns",
       GIT_PREFIX: "sub/",
-      HOME: "/h",
+      PATH: "/bin",
     };
-    expect(driver.gitEnv(host)).toEqual({ HOME: "/h" });
+    expect(driver.gitEnv(host)).toEqual({ ...configlessGit, PATH: "/bin" });
   });
 
-  test("keeps a GIT_* variable that selects no repository", () => {
-    expect(driver.gitEnv({ GIT_TERMINAL_PROMPT: "0" })).toEqual({ GIT_TERMINAL_PROMPT: "0" });
+  test("keeps a GIT_* variable that selects no repository and reads no configuration", () => {
+    expect(driver.gitEnv({ GIT_TERMINAL_PROMPT: "0" })).toEqual({ ...configlessGit, GIT_TERMINAL_PROMPT: "0" });
+  });
+
+  test("drops each variable that injects or locates git configuration", () => {
+    const host = {
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "core.excludesFile",
+      GIT_CONFIG_VALUE_0: "/x",
+      GIT_CONFIG_PARAMETERS: "'core.hooksPath=/h'",
+      GIT_CONFIG_SYSTEM: "/s",
+      GIT_CONFIG_GLOBAL: "/g",
+      HOME: "/h",
+      XDG_CONFIG_HOME: "/xdg",
+      PATH: "/bin",
+    };
+    expect(driver.gitEnv(host)).toEqual({ ...configlessGit, PATH: "/bin" });
   });
 });
 
