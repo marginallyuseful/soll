@@ -891,14 +891,13 @@ impl<'t> Extractor<'_, 't> {
     fn is_interpreter(&self, token: &Token<'t>, chain: &[ScopeRef<'t>]) -> bool {
         match token {
             Token::Literal(word) => is_python_name(word),
-            Token::Expression(node) => self
-                .analysis
-                .dotted_names(*node)
-                .is_some_and(|names| is_exactly(&names, &["sys", "executable"])),
-            Token::Word(pieces) => match self.word_path(pieces, chain) {
-                PathEval::Repo(path) => is_python_name(&path.relative_path()),
-                _ => false,
-            },
+            Token::Expression(node) => {
+                self.analysis
+                    .dotted_names(*node)
+                    .is_some_and(|names| is_exactly(&names, &["sys", "executable"]))
+                    || is_python_path(self.analysis.eval_path(*node, chain, 0))
+            }
+            Token::Word(pieces) => is_python_path(self.word_path(pieces, chain)),
             Token::Separator(_) => false,
         }
     }
@@ -1041,8 +1040,12 @@ impl<'t> Extractor<'_, 't> {
         match program_interpreter {
             Some(interpreter) => {
                 self.record_program_words(call, &segment[..interpreter], cwd);
-                if let Token::Word(pieces) = &segment[interpreter] {
-                    self.word_script(call, pieces, cwd, chain);
+                match &segment[interpreter] {
+                    Token::Word(pieces) => self.word_script(call, pieces, cwd, chain),
+                    Token::Expression(program) => {
+                        self.repository_interpreter(call, *program, cwd, chain)
+                    }
+                    _ => {}
                 }
                 let arguments = &segment[interpreter + 1..];
                 self.interpreter_arguments(call, arguments, opaque, shell, cwd, chain);
@@ -1055,6 +1058,18 @@ impl<'t> Extractor<'_, 't> {
                     self.interpreter_arguments(call, arguments, opaque, shell, cwd, chain);
                 }
             }
+        }
+    }
+
+    fn repository_interpreter(
+        &mut self,
+        call: Node<'t>,
+        program: Node<'t>,
+        cwd: &Directory<'t>,
+        chain: &[ScopeRef<'t>],
+    ) {
+        if let evaluated @ PathEval::Repo(_) = self.analysis.eval_path(program, chain, 0) {
+            self.record_command_path(call, evaluated, Some(program), cwd, chain);
         }
     }
 
@@ -1247,16 +1262,23 @@ impl<'t> Extractor<'_, 't> {
                         let class = self.param_class(*node, chain);
                         self.push_site(call, PythonSiteKind::ReaderUnresolved, Some(class));
                     }
-                    PathEval::Repo(path) => {
-                        if let Some(path) = cwd_data_path(path, cwd) {
-                            if !self.has_path_ref(call, &path) {
-                                self.push_path_ref(call, PythonPathKind::FileRead, &path);
-                            }
-                        }
-                    }
+                    PathEval::Repo(path) => self.cwd_data_record(call, path, cwd),
                     PathEval::External => {}
                 },
-                Token::Word(_) | Token::Separator(_) => {}
+                Token::Word(pieces) => match self.word_path(&argument_value(pieces), chain) {
+                    PathEval::Unknown => self.word_site(call, pieces, chain),
+                    PathEval::Repo(path) => self.cwd_data_record(call, path, cwd),
+                    PathEval::External => {}
+                },
+                Token::Separator(_) => {}
+            }
+        }
+    }
+
+    fn cwd_data_record(&mut self, call: Node<'t>, path: PathValue, cwd: &Directory<'t>) {
+        if let Some(path) = cwd_data_path(path, cwd) {
+            if !self.has_path_ref(call, &path) {
+                self.push_path_ref(call, PythonPathKind::FileRead, &path);
             }
         }
     }
@@ -2115,6 +2137,10 @@ fn is_command_flag(option: &str) -> bool {
 
 fn basename(program: &str) -> &str {
     program.rsplit('/').next().unwrap_or(program)
+}
+
+fn is_python_path(evaluated: PathEval) -> bool {
+    matches!(evaluated, PathEval::Repo(path) if is_python_name(&path.relative_path()))
 }
 
 fn is_python_name(word: &str) -> bool {

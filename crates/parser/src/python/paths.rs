@@ -218,7 +218,6 @@ impl<'t> Analysis<'t> {
                 "__file__" => PathEval::Repo(
                     PathValue::new(PythonPathAnchor::FileDir).joined(&self.file_name),
                 ),
-                _ if TEMPORARY_NAMES.contains(&name) => PathEval::External,
                 _ => PathEval::Unknown,
             };
         };
