@@ -36,3 +36,42 @@ pub fn inspect_paths(
             .collect(),
     )
 }
+
+/// Lines of the paths format after the `--max` cap, with the cut counts.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CappedPaths {
+    /// The lines that stay, in the original order.
+    pub lines: Vec<String>,
+    /// Number of `import` lines that the cap removed.
+    pub omitted_imports: usize,
+    /// Number of `importer` lines that the cap removed.
+    pub omitted_importers: usize,
+}
+
+/// Keeps at most `max` `import` lines and at most `max` `importer` lines.
+///
+/// `lines` come from [`inspect_paths`]. The cap keeps the first lines of
+/// each direction, so the result stays sorted.
+pub fn cap_paths(lines: Vec<String>, max: usize) -> CappedPaths {
+    let mut capped = CappedPaths {
+        lines: Vec::new(),
+        omitted_imports: 0,
+        omitted_importers: 0,
+    };
+    let mut imports = 0;
+    let mut importers = 0;
+    for line in lines {
+        let (kept, omitted) = if line.starts_with("import ") {
+            (&mut imports, &mut capped.omitted_imports)
+        } else {
+            (&mut importers, &mut capped.omitted_importers)
+        };
+        if *kept < max {
+            *kept += 1;
+            capped.lines.push(line);
+        } else {
+            *omitted += 1;
+        }
+    }
+    capped
+}

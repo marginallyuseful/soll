@@ -28,6 +28,8 @@ use outside the CLI.
   direction (`soll inspect --depth N`). `None` follows the full closure.
 - `OutputFormat::Paths` selects the one-line-per-file output
   (`soll inspect --format paths`). `paths::inspect_paths` builds the lines.
+- `paths::cap_paths` keeps at most N `import` lines and N `importer` lines
+  (`soll inspect --format paths --max N`) and counts the lines that it cuts.
 
 ## Development
 

@@ -84,6 +84,27 @@ importer src/pages/Settings.tsx
 
 The output has no JSON envelope. Errors and notes go to stderr. When the file is not in the graph, the command prints one line to stderr and exits with code 1. The `--exclude` and `--include` filters apply to the traversal.
 
+### Cap the lines
+
+Use `--max <N>` with `--format paths` to print at most N lines for each direction. The cap applies after the sort, so the command keeps the first N paths of each group:
+
+```bash
+soll inspect src/components/Button.tsx --depth 1 --format paths --max 1
+```
+
+```text
+import src/utils/classnames.ts
+importer src/pages/Home.tsx
+```
+
+When the cap cuts lines, the command prints one line to stderr:
+
+```text
+soll: 0 more import(s) and 1 more importer(s) not printed (--max 1)
+```
+
+Without `--max`, the command prints all lines. `--max` with another format prints one line to stderr and exits with code 1.
+
 ## SVG output
 
 Visualize the dependency neighborhood as a graph:
@@ -134,13 +155,14 @@ These are typically set in `soll.toml` rather than passed per-invocation.
 
 ## Other flags
 
-| Flag                  | Description                                          |
-| --------------------- | ---------------------------------------------------- |
-| `--depth <N>`         | Follow at most N edges in each direction             |
-| `--format <FORMAT>`   | `json` (default), `svg` or `paths`                   |
-| `--strict`            | Exit 1 if the `errors` array is non-empty            |
-| `--no-cache`          | Disable the on-disk facts cache; re-parse everything |
-| `--include-untracked` | Include untracked files in discovery                 |
+| Flag                  | Description                                                |
+| --------------------- | ---------------------------------------------------------- |
+| `--depth <N>`         | Follow at most N edges in each direction                   |
+| `--format <FORMAT>`   | `json` (default), `svg` or `paths`                         |
+| `--max <N>`           | With `--format paths`, print at most N lines per direction |
+| `--strict`            | Exit 1 if the `errors` array is non-empty                  |
+| `--no-cache`          | Disable the on-disk facts cache; re-parse everything       |
+| `--include-untracked` | Include untracked files in discovery                       |
 
 ## Troubleshooting with inspect
 

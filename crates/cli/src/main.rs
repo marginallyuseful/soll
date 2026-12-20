@@ -409,6 +409,13 @@ struct InspectArgs {
     #[arg(long)]
     depth: Option<usize>,
 
+    /// Print at most N lines per direction with `--format paths`.
+    ///
+    /// The cap applies after the sort. When lines are cut, one line on
+    /// stderr gives the counts. Without this flag all lines are printed.
+    #[arg(long)]
+    max: Option<usize>,
+
     /// File path for SVG output. Defaults to stdout.
     #[arg(long)]
     output: Option<PathBuf>,
@@ -1165,6 +1172,11 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
 
     let paths_mode = args.format == "paths";
 
+    if args.max.is_some() && !paths_mode {
+        eprintln!("error: --max needs --format paths");
+        return Err(1);
+    }
+
     // Validate mutual exclusivity of --hide/--show and --exclude/--include.
     if !args.hide.is_empty() && !args.show.is_empty() {
         let response: CliResponse<InspectData> = CliResponse::err(vec![CliError {
@@ -1425,12 +1437,21 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
             eprintln!("error: file '{file_str}' not found in the import graph");
             return Err(1);
         };
+        let capped = soll_cli_inspect::paths::cap_paths(lines, args.max.unwrap_or(usize::MAX));
         let mut out = String::new();
-        for line in &lines {
+        for line in &capped.lines {
             out.push_str(line);
             out.push('\n');
         }
         let _ = std::io::Write::write_all(&mut std::io::stdout().lock(), out.as_bytes());
+        if let Some(max) = args.max {
+            if capped.omitted_imports + capped.omitted_importers > 0 {
+                eprintln!(
+                    "soll: {} more import(s) and {} more importer(s) not printed (--max {max})",
+                    capped.omitted_imports, capped.omitted_importers
+                );
+            }
+        }
         let diagnostics = graph_input.result.diagnostics.diagnostics();
         if !diagnostics.is_empty() {
             eprintln!(
