@@ -85,7 +85,7 @@ impl FactCollectorRegistry {
     /// Registers the built-in collectors and returns `self` for chaining.
     ///
     /// Adds the following collectors in order:
-    /// 1. [`JestMockCollector`] — detects `jest.mock()` calls
+    /// 1. [`JestMockCollector`] — detects `jest.requireActual()` calls
     /// 2. [`JestConfigCollector`] — extracts Jest configuration from `jest.config.*` files
     /// 3. [`VitestConfigCollector`] — extracts Vitest configuration from `vitest.config.*` and `vitest.workspace.*` files
     /// 4. [`VitestMockCollector`] — detects `vi.mock()` and related Vitest calls
