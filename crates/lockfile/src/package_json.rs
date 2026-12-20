@@ -41,10 +41,14 @@ pub(crate) fn diff_package_json(base: &str, current: &str) -> Option<PackageJson
             &mut change.dependencies,
         );
     }
-    let fields: BTreeSet<&String> = base.keys().chain(current.keys()).collect();
+    let fields: BTreeSet<&String> = sorted_entries(&base)
+        .into_iter()
+        .chain(sorted_entries(&current))
+        .map(|(name, _)| name)
+        .collect();
     for field in fields {
-        let tracked = !DEPENDENCY_FIELDS.contains(&field.as_str())
-            && !INERT_FIELDS.contains(&field.as_str());
+        let tracked =
+            !DEPENDENCY_FIELDS.contains(&field.as_str()) && !INERT_FIELDS.contains(&field.as_str());
         if tracked && !same_in_order(base.get(field), current.get(field)) {
             change.changed_fields.push(field.clone());
         }
