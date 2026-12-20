@@ -55,7 +55,6 @@ pub mod ts_replay;
 /// the affected-set BFS.
 pub mod tsconfig_dep;
 /// Tsconfig paths alias resolution for bare specifiers.
-pub mod tsconfig_paths;
 /// Vite configuration graph reduction — wires chunk→vite.config edges into
 /// the import graph so config changes propagate to all affected chunks.
 pub mod vite_config;
