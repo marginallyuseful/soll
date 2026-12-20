@@ -157,6 +157,7 @@ function check(root: string, work: string, targetDir: string): number {
   fs.rmSync(inTree(probe));
 
   const artifact = "crates/napi/source_hash_probe.node";
+  build("before_napi_artifact");
   const outputBefore = fs.statSync(newestBuildOutput(targetDir, "soll-cli")).mtimeMs;
   fs.writeFileSync(inTree(artifact), "probe\n");
   build("added_napi_artifact");
