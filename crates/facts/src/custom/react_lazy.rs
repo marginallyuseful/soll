@@ -10,7 +10,9 @@ use oxc_ast_visit::{walk, Visit};
 use oxc_span::GetSpan;
 use soll_core::{category::Language, DiagnosticBag, Interner, ModuleSpecifier, Span};
 
-use crate::custom::non_literal::{literal_specifier, NonLiteralSpecifier, NON_LITERAL_IMPORTS};
+use crate::custom::non_literal::{
+    literal_specifier, template_package_prefix, NonLiteralSpecifier, NON_LITERAL_IMPORTS,
+};
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector, ImportAction,
 };
@@ -21,7 +23,8 @@ use crate::custom::traits::{
 /// template literal without substitutions, is recorded as an `ImportRecord`
 /// with `is_dynamic = true` via `ImportAction::Add`. Any other specifier is
 /// recorded under [`NON_LITERAL_IMPORTS`], which gives an unresolved-import
-/// diagnostic.
+/// diagnostic. A template literal with a package prefix, such as
+/// `` import(`pkg/sub/${name}.js`) ``, also records an import of the package.
 #[derive(Debug)]
 pub struct ReactLazyCollector;
 
@@ -114,12 +117,18 @@ impl<'a> Visit<'a> for ImportVisitor<'_, '_> {
             Some(specifier) => self
                 .literal
                 .push((ModuleSpecifier::new(self.interner.intern(specifier)), span)),
-            None => self.non_literal.push(NonLiteralSpecifier::at(
-                self.source,
-                span,
-                "import",
-                expression.source.span(),
-            )),
+            None => {
+                if let Some(package) = template_package_prefix(&expression.source) {
+                    self.literal
+                        .push((ModuleSpecifier::new(self.interner.intern(package)), span));
+                }
+                self.non_literal.push(NonLiteralSpecifier::at(
+                    self.source,
+                    span,
+                    "import",
+                    expression.source.span(),
+                ));
+            }
         }
         walk::walk_import_expression(self, expression);
     }

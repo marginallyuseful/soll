@@ -100,6 +100,73 @@ pub fn literal_specifier<'a>(expression: &'a Expression<'_>) -> Option<&'a str> 
     }
 }
 
+/// Returns the package name that opens a template literal with substitutions.
+///
+/// The first static part of the template must hold a bare package name (scoped
+/// or not) that ends at a `/`: `` `pkg/sub/${name}.js` `` gives `pkg` and
+/// `` `@scope/pkg/${x}` `` gives `@scope/pkg`. A prefix without a closing `/`
+/// after the name (`` `pkg${suffix}` ``), a relative path, a URL and a
+/// template that starts with a substitution give `None`, because the name is
+/// not known then.
+pub fn template_package_prefix<'a>(expression: &'a Expression<'_>) -> Option<&'a str> {
+    let Expression::TemplateLiteral(template) = expression.get_inner_expression() else {
+        return None;
+    };
+    if template.is_no_substitution_template() {
+        return None;
+    }
+    let prefix = template.quasis.first()?.value.cooked.as_ref()?.as_str();
+    package_name_before_slash(prefix)
+}
+
+fn package_name_before_slash(prefix: &str) -> Option<&str> {
+    let (scope_len, rest) = match prefix.strip_prefix('@') {
+        Some(after_at) => {
+            let slash = after_at.find('/')?;
+            if !is_package_segment(&after_at[..slash]) {
+                return None;
+            }
+            (slash + 2, &after_at[slash + 1..])
+        }
+        None => (0, prefix),
+    };
+    let name_len = rest.find('/')?;
+    is_package_segment(&rest[..name_len]).then(|| &prefix[..scope_len + name_len])
+}
+
+fn is_package_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && !segment.starts_with(['.', '_'])
+        && segment
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | '~'))
+}
+
+/// Returns the specifier that a `require.resolve` or `import.meta.resolve` call records.
+///
+/// A string literal gives its text. A template literal with a package prefix
+/// gives the package name, as [`template_package_prefix`] defines it.
+pub fn resolve_call_specifier<'a>(expression: &'a Expression<'_>) -> Option<&'a str> {
+    literal_specifier(expression).or_else(|| template_package_prefix(expression))
+}
+
+/// Tells whether `callee` is `require.resolve` or `import.meta.resolve`.
+pub fn is_resolve_callee(callee: &Expression<'_>) -> bool {
+    let Expression::StaticMemberExpression(member) = callee.get_inner_expression() else {
+        return false;
+    };
+    if member.property.name.as_str() != "resolve" {
+        return false;
+    }
+    match member.object.get_inner_expression() {
+        Expression::Identifier(id) => id.name.as_str() == "require",
+        Expression::MetaProperty(meta) => {
+            meta.meta.name.as_str() == "import" && meta.property.name.as_str() == "meta"
+        }
+        _ => false,
+    }
+}
+
 pub fn report_non_literal_specifiers(
     annotations: &Annotations,
     file: &str,
