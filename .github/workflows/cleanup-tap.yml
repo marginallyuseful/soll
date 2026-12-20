@@ -13,7 +13,7 @@ on:
       keep:
         description: "Number of most-recent releases to retain"
         type: string
-        default: "2"
+        default: "50"
 
 permissions:
   contents: read
@@ -39,6 +39,6 @@ jobs:
       - uses: ./.github/actions/cleanup-stable-tap
         with:
           tap-repo: marginallyuseful/homebrew-tap
-          keep: ${{ inputs.keep || '2' }}
+          keep: ${{ inputs.keep || '50' }}
           dry-run: ${{ inputs.dry-run || false }}
           token: ${{ steps.app-token.outputs.token }}
