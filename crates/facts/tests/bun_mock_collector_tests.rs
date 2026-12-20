@@ -1,17 +1,15 @@
-//! Tests for `BunMockCollector` — detects `mock.module()` calls from Bun's test runner.
+//! Tests for `BunMockCollector`.
 //!
-//! Covers trait metadata, mock detection with and without explicit imports,
-//! nested scopes, `mock.restore()` semantics, and edge cases.
+//! A `mock.module()` call gives no import action: a collector never removes a
+//! static import edge.
 
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
 use soll_core::category::Language;
-use soll_core::{DiagnosticBag, FileId, InternId, Interner, ModuleSpecifier, RootRelativePath};
+use soll_core::{DiagnosticBag, FileId, InternId, Interner, RootRelativePath};
 use soll_facts::custom::bun_mock::BunMockCollector;
-use soll_facts::custom::traits::{
-    AstContext, AstRequirement, CollectorContext, FactCollector, ImportAction,
-};
+use soll_facts::custom::traits::{AstContext, AstRequirement, CollectorContext, FactCollector};
 use soll_parser::types::ImportRecord;
 
 /// Helper: parse TypeScript source into an oxc `Program`.
@@ -72,10 +70,10 @@ fn languages_includes_all_js_ts_variants() {
 }
 
 #[test]
-fn ast_requirement_is_full_ast() {
+fn ast_requirement_is_none() {
     assert_eq!(
         BunMockCollector::new().ast_requirement(),
-        AstRequirement::FullAst
+        AstRequirement::None
     );
 }
 
@@ -87,7 +85,7 @@ fn file_filter_is_none() {
 // ── mock.module() with explicit import from "bun:test" ──────────────────────
 
 #[test]
-fn detects_mock_module_with_explicit_import() {
+fn mock_module_with_explicit_import_gives_no_action() {
     let source = r#"
 import { mock } from "bun:test";
 mock.module("./db", () => ({ query: () => [] }));
@@ -100,19 +98,13 @@ mock.module("./db", () => ({ query: () => [] }));
     let mut diag = DiagnosticBag::new();
 
     let output = BunMockCollector::new().collect(&ctx, &mut interner, &mut diag);
-    assert_eq!(output.import_actions.len(), 1);
-
-    let spec = ModuleSpecifier::new(interner.intern("./db"));
-    assert!(matches!(
-        output.import_actions.get(&spec),
-        Some(ImportAction::Remove)
-    ));
+    assert!(output.import_actions.is_empty());
 }
 
 // ── mock.module() as global (no import) ─────────────────────────────────────
 
 #[test]
-fn detects_mock_module_as_global() {
+fn mock_module_as_global_gives_no_action() {
     let source = r#"mock.module("./utils", () => ({}));"#;
     let alloc = Allocator::default();
     let program = parse_source(&alloc, source, false);
@@ -122,19 +114,13 @@ fn detects_mock_module_as_global() {
     let mut diag = DiagnosticBag::new();
 
     let output = BunMockCollector::new().collect(&ctx, &mut interner, &mut diag);
-    assert_eq!(output.import_actions.len(), 1);
-
-    let spec = ModuleSpecifier::new(interner.intern("./utils"));
-    assert!(matches!(
-        output.import_actions.get(&spec),
-        Some(ImportAction::Remove)
-    ));
+    assert!(output.import_actions.is_empty());
 }
 
 // ── mock.module() inside describe block ─────────────────────────────────────
 
 #[test]
-fn detects_mock_module_inside_describe() {
+fn mock_module_inside_describe_gives_no_action() {
     let source = r#"
 describe("db tests", () => {
     mock.module("./db", () => ({ connect: () => null }));
@@ -152,19 +138,11 @@ describe("db tests", () => {
     let mut diag = DiagnosticBag::new();
 
     let output = BunMockCollector::new().collect(&ctx, &mut interner, &mut diag);
-    assert_eq!(output.import_actions.len(), 1);
-
-    let spec = ModuleSpecifier::new(interner.intern("./db"));
-    assert!(matches!(
-        output.import_actions.get(&spec),
-        Some(ImportAction::Remove)
-    ));
+    assert!(output.import_actions.is_empty());
 }
 
-// ── mock.restore() does NOT cancel mock actions ─────────────────────────────
-
 #[test]
-fn mock_restore_does_not_cancel_mock_actions() {
+fn mock_module_then_mock_restore_gives_no_action() {
     let source = r#"
 mock.module("./db", () => ({}));
 mock.restore();
@@ -177,13 +155,7 @@ mock.restore();
     let mut diag = DiagnosticBag::new();
 
     let output = BunMockCollector::new().collect(&ctx, &mut interner, &mut diag);
-    assert_eq!(output.import_actions.len(), 1);
-
-    let spec = ModuleSpecifier::new(interner.intern("./db"));
-    assert!(matches!(
-        output.import_actions.get(&spec),
-        Some(ImportAction::Remove)
-    ));
+    assert!(output.import_actions.is_empty());
 }
 
 // ── No actions when no mock calls ───────────────────────────────────────────
@@ -230,7 +202,7 @@ mock.restore();
 // ── Multiple mock.module() calls ────────────────────────────────────────────
 
 #[test]
-fn detects_multiple_mock_module_calls() {
+fn several_mock_module_calls_give_no_action() {
     let source = r#"
 mock.module("./db", () => ({}));
 mock.module("../auth", () => ({}));
@@ -244,23 +216,7 @@ mock.module("@scope/lib", () => ({}));
     let mut diag = DiagnosticBag::new();
 
     let output = BunMockCollector::new().collect(&ctx, &mut interner, &mut diag);
-    assert_eq!(output.import_actions.len(), 3);
-
-    let spec1 = ModuleSpecifier::new(interner.intern("./db"));
-    let spec2 = ModuleSpecifier::new(interner.intern("../auth"));
-    let spec3 = ModuleSpecifier::new(interner.intern("@scope/lib"));
-    assert!(matches!(
-        output.import_actions.get(&spec1),
-        Some(ImportAction::Remove)
-    ));
-    assert!(matches!(
-        output.import_actions.get(&spec2),
-        Some(ImportAction::Remove)
-    ));
-    assert!(matches!(
-        output.import_actions.get(&spec3),
-        Some(ImportAction::Remove)
-    ));
+    assert!(output.import_actions.is_empty());
 }
 
 // ── Non-string specifier is skipped ─────────────────────────────────────────

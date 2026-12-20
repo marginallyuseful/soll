@@ -2,7 +2,7 @@
 //!
 //! Exercises the full pipeline (fact extraction -> base graph -> reducer pipeline ->
 //! affected set computation) to verify that `bunfig.toml` preload scripts, direct
-//! imports, and `mock.module()` severing work correctly through the config star
+//! imports, and `mock.module()` edge retention work correctly through the config star
 //! topology.
 //!
 //! Each scenario uses an in-memory VFS with fixture files, builds the graph via
@@ -178,23 +178,22 @@ fn source_change_only_affects_importing_test() {
     );
 }
 
-// --- Scenario 3: mock.module severs edge ------------------------------------
+// --- Scenario 3: mock.module keeps the static edge --------------------------
 
-/// Verifies that `mock.module("./db", ...)` severs the dependency edge from
-/// the test file to `./db`, so changes to `db.ts` do NOT mark the mocking
-/// test as affected.
+/// Verifies that `mock.module("./db", ...)` keeps the dependency edge from
+/// the test file to `./db`, so changes to `db.ts` mark the mocking test as
+/// affected.
 ///
 /// The graph topology is:
 ///   bunfig.toml (config)
 ///   a.test.ts -> bunfig.toml (via bun test pattern matching)
-///   a.test.ts -> db.ts (direct import, but SEVERED by mock.module)
+///   a.test.ts -> db.ts (direct import, kept although mock.module names it)
 ///   b.test.ts -> bunfig.toml (via bun test pattern matching)
-///   b.test.ts -> db.ts (direct import, NOT mocked)
+///   b.test.ts -> db.ts (direct import, not mocked)
 ///
-/// Changing `db.ts` should affect `b.test.ts` (real import) but NOT
-/// `a.test.ts` (mocked import).
+/// Changing `db.ts` should affect both `a.test.ts` and `b.test.ts`.
 #[test]
-fn mock_module_severs_edge() {
+fn mock_module_keeps_the_static_edge() {
     let root = Path::new("/project");
     let mut fs = MemoryFs::new();
 
@@ -224,8 +223,8 @@ fn mock_module_severs_edge() {
     let affected = AffectedSet::compute(&changed, &graph, SelectionTask::default());
 
     assert!(
-        !is_affected(&affected, &interner, "src/a.test.ts"),
-        "a.test.ts should NOT be affected (it mocks ./db via mock.module)"
+        is_affected(&affected, &interner, "src/a.test.ts"),
+        "a.test.ts should be affected (it imports db.ts and mocks it via mock.module)"
     );
     assert!(
         is_affected(&affected, &interner, "src/b.test.ts"),
