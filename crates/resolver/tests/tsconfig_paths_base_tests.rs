@@ -186,3 +186,61 @@ fn tsconfig_parse_paths_in_extended_without_base_url_report_extended_dir() {
 
     assert_eq!(parsed.base_url, Path::new("/repo/configs"));
 }
+
+#[test]
+fn tsconfig_paths_from_grandparent_use_base_url_from_parent() {
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "/repo/configs/grand.json",
+        r#"{ "compilerOptions": { "paths": { "@lib/*": ["./lib/*"] } } }"#,
+    );
+    fs.add_file(
+        "/repo/shared/parent.json",
+        r#"{ "extends": "../configs/grand.json", "compilerOptions": { "baseUrl": "./root" } }"#,
+    );
+    fs.add_file(
+        "/repo/apps/web/tsconfig.json",
+        r#"{ "extends": "../../shared/parent.json" }"#,
+    );
+    fs.add_file("/repo/configs/lib/util.ts", "export const x = 1;");
+    fs.add_file("/repo/shared/lib/util.ts", "export const x = 2;");
+    fs.add_file("/repo/shared/root/lib/util.ts", "export const x = 3;");
+    fs.add_file("/repo/apps/web/lib/util.ts", "export const x = 4;");
+    fs.add_file("/repo/apps/web/src/app.ts", "");
+
+    let resolved = resolve_source(&fs, "@lib/util", "/repo/apps/web/src/app.ts");
+
+    assert_eq!(
+        resolved,
+        Some(PathBuf::from("/repo/shared/root/lib/util.ts"))
+    );
+}
+
+#[test]
+fn tsconfig_paths_from_parent_use_base_url_from_grandparent() {
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "/repo/configs/grand.json",
+        r#"{ "compilerOptions": { "baseUrl": "./root" } }"#,
+    );
+    fs.add_file(
+        "/repo/shared/parent.json",
+        r#"{ "extends": "../configs/grand.json", "compilerOptions": { "paths": { "@lib/*": ["./lib/*"] } } }"#,
+    );
+    fs.add_file(
+        "/repo/apps/web/tsconfig.json",
+        r#"{ "extends": "../../shared/parent.json" }"#,
+    );
+    fs.add_file("/repo/configs/root/lib/util.ts", "export const x = 1;");
+    fs.add_file("/repo/configs/lib/util.ts", "export const x = 2;");
+    fs.add_file("/repo/shared/lib/util.ts", "export const x = 3;");
+    fs.add_file("/repo/apps/web/lib/util.ts", "export const x = 4;");
+    fs.add_file("/repo/apps/web/src/app.ts", "");
+
+    let resolved = resolve_source(&fs, "@lib/util", "/repo/apps/web/src/app.ts");
+
+    assert_eq!(
+        resolved,
+        Some(PathBuf::from("/repo/configs/root/lib/util.ts"))
+    );
+}
