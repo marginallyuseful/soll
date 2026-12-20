@@ -408,3 +408,125 @@ fn test_inputs_root_package_scan_selects_the_test_for_a_file_of_its_directory_tr
     let repository = repository();
     assert_selects(repository.path(), "e2e/specs/data/home.json", ROOT_TEST);
 }
+
+const LIT_DOCS_TEST: &str = "packages/lit/test/docs.test.ts";
+const LIT_SRC_TEST: &str = "packages/lit/test/src.test.ts";
+const LIT_DATA_TEST: &str = "packages/lit/test/data.test.ts";
+const LIT_DIRECTORY_TEST: &str = "packages/lit/test/directory.test.ts";
+const LIT_MAKE_TEST: &str = "packages/lit/test/make.test.ts";
+const LIT_SEED_TESTS: [&str; 2] = [
+    "packages/lit/test/seed/first.test.ts",
+    "packages/lit/test/seed/second.test.ts",
+];
+const LIT_THIRD_TEST: &str = "packages/lit/test/seed/third.test.ts";
+
+fn literal_test_source(literal: &str) -> String {
+    format!(
+        "import {{ expect, it }} from \"vitest\";\n\nit(\"uses a literal\", () => {{\n  expect({literal:?}).toBeDefined();\n}});\n"
+    )
+}
+
+const LIT_SEED_HELPER_SOURCE: &str = "export const ROOT = \"test\";\n";
+
+const LIT_SEED_TEST_SOURCE: &str = "import { expect, it } from \"vitest\";\nimport { ROOT } from \"../support/seed\";\n\nit(\"has a root\", () => {\n  expect(ROOT).toBeDefined();\n});\n";
+
+fn literal_repository() -> TempDir {
+    let repository = repository();
+    let root = repository.path();
+    add_file(
+        root,
+        "packages/lit/package.json",
+        r#"{ "name": "@acme/lit", "version": "1.0.0" }"#,
+    );
+    add_file(root, "packages/lit/src/used.ts", "export const used = 1;\n");
+    add_file(
+        root,
+        "packages/lit/src/unrelated.ts",
+        "export const unrelated = 1;\n",
+    );
+    add_file(
+        root,
+        "packages/lit/fixtures/data.json",
+        "{ \"lit\": true }\n",
+    );
+    add_file(
+        root,
+        "packages/lit/fixtures/extra.json",
+        "{ \"extra\": 1 }\n",
+    );
+    add_file(root, "packages/lit/test/Makefile", "all:\n");
+    add_file(root, "docs/guide.md", "# Guide\n");
+    for (path, literal) in [
+        (LIT_DOCS_TEST, "docs"),
+        (LIT_SRC_TEST, "src"),
+        (LIT_DATA_TEST, "fixtures/data.json"),
+        (LIT_DIRECTORY_TEST, "./fixtures"),
+        (LIT_MAKE_TEST, "Makefile"),
+    ] {
+        add_file(root, path, &literal_test_source(literal));
+    }
+    add_file(
+        root,
+        "packages/lit/test/support/seed.ts",
+        LIT_SEED_HELPER_SOURCE,
+    );
+    for path in LIT_SEED_TESTS {
+        add_file(root, path, LIT_SEED_TEST_SOURCE);
+    }
+    add_file(root, LIT_THIRD_TEST, "export {};\n");
+    repository
+}
+
+#[test]
+fn test_inputs_bare_word_docs_selects_no_test_for_a_file_under_docs() {
+    let repository = literal_repository();
+    assert_does_not_select(repository.path(), "docs/guide.md", LIT_DOCS_TEST);
+}
+
+#[test]
+fn test_inputs_bare_word_src_selects_no_test_for_an_unrelated_file_under_src() {
+    let repository = literal_repository();
+    assert_does_not_select(
+        repository.path(),
+        "packages/lit/src/unrelated.ts",
+        LIT_SRC_TEST,
+    );
+}
+
+#[test]
+fn test_inputs_bare_word_test_in_a_helper_selects_no_importer_for_a_third_test() {
+    let repository = literal_repository();
+    for test in LIT_SEED_TESTS {
+        assert_does_not_select(repository.path(), LIT_THIRD_TEST, test);
+    }
+}
+
+#[test]
+fn test_inputs_slash_literal_selects_the_test_for_its_file() {
+    let repository = literal_repository();
+    assert_selects(
+        repository.path(),
+        "packages/lit/fixtures/data.json",
+        LIT_DATA_TEST,
+    );
+}
+
+#[test]
+fn test_inputs_dot_slash_directory_literal_selects_the_test_for_a_file_under_it() {
+    let repository = literal_repository();
+    assert_selects(
+        repository.path(),
+        "packages/lit/fixtures/extra.json",
+        LIT_DIRECTORY_TEST,
+    );
+}
+
+#[test]
+fn test_inputs_bare_word_naming_a_file_selects_the_test_for_that_file() {
+    let repository = literal_repository();
+    assert_selects(
+        repository.path(),
+        "packages/lit/test/Makefile",
+        LIT_MAKE_TEST,
+    );
+}
