@@ -1171,14 +1171,14 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
         1i32
     })?;
 
-    let paths_mode = args.format == "paths";
+    let reporter = InspectReporter::for_format(&args.format);
 
-    if args.max.is_some() && !paths_mode {
+    if args.max.is_some() && !reporter.paths_mode {
         eprintln!("error: --max needs --format paths");
         return Err(1);
     }
 
-    if paths_mode {
+    if reporter.paths_mode {
         let ignored = [
             ("--output", args.output.is_some()),
             ("--hide", !args.hide.is_empty()),
@@ -1200,7 +1200,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
             column: None,
             help: None,
         }]);
-        print_inspect_failure(paths_mode, &response);
+        reporter.report_failure(&response);
         return Err(1);
     }
     if !args.exclude.is_empty() && !args.include.is_empty() {
@@ -1212,7 +1212,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
             column: None,
             help: None,
         }]);
-        print_inspect_failure(paths_mode, &response);
+        reporter.report_failure(&response);
         return Err(1);
     }
 
@@ -1230,7 +1230,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
                 column: None,
                 help: None,
             }]);
-            print_inspect_failure(paths_mode, &response);
+            reporter.report_failure(&response);
             return Err(1);
         }
     };
@@ -1260,7 +1260,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
                     column: None,
                     help: None,
                 }]);
-                print_inspect_failure(paths_mode, &response);
+                reporter.report_failure(&response);
                 1i32
             })?;
         StructuralFilter::Exclude(predicates)
@@ -1279,7 +1279,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
                     column: None,
                     help: None,
                 }]);
-                print_inspect_failure(paths_mode, &response);
+                reporter.report_failure(&response);
                 1i32
             })?;
         StructuralFilter::Include(predicates)
@@ -1315,7 +1315,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
             column: None,
             help: None,
         }]);
-        print_inspect_failure(paths_mode, &response);
+        reporter.report_failure(&response);
         1i32
     })?;
     print_config_warnings(warnings);
@@ -1370,7 +1370,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
             column: None,
             help: None,
         }]);
-        print_inspect_failure(paths_mode, &response);
+        reporter.report_failure(&response);
         1i32
     })?;
 
@@ -1380,7 +1380,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     // Check if the "file" argument is actually a plugin name. If a registered
     // plugin matches, run its inspect projection instead of file-level inspect.
     if let Some(plugin) = plugin_registry.get(&file_str) {
-        if paths_mode {
+        if reporter.paths_mode {
             eprintln!("error: '{file_str}' is a plugin name; --format paths needs a file");
             return Err(1);
         }
@@ -1429,7 +1429,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
                     column: None,
                     help: None,
                 }]);
-                print_inspect_failure(paths_mode, &response);
+                reporter.report_failure(&response);
                 return Err(1);
             }
         }
@@ -1439,48 +1439,16 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
         return Ok(());
     }
 
-    if paths_mode {
-        let Some(mut lists) = soll_cli_inspect::paths::inspect_paths(
+    if reporter.paths_mode {
+        return run_inspect_paths(
             &file_str,
             &cwd,
             &graph_input.result,
-            &options.structural_filter,
-            options.max_depth,
-        ) else {
-            eprintln!("error: file '{file_str}' not found in the import graph");
-            return Err(1);
-        };
-        let omitted = lists.cap(args.max.unwrap_or(usize::MAX));
-        let mut out = String::new();
-        for path in &lists.imports {
-            out.push_str(&format!("import {path}\n"));
-        }
-        for path in &lists.importers {
-            out.push_str(&format!("importer {path}\n"));
-        }
-        let _ = std::io::Write::write_all(&mut std::io::stdout().lock(), out.as_bytes());
-        if let Some(max) = args.max {
-            if omitted.imports + omitted.importers > 0 {
-                eprintln!(
-                    "soll: {} more import(s) and {} more importer(s) not printed (--max {max})",
-                    omitted.imports, omitted.importers
-                );
-            }
-        }
-        let diagnostics = graph_input.result.diagnostics.diagnostics();
-        if !diagnostics.is_empty() {
-            eprintln!(
-                "note: {} diagnostics; run without --format paths to read them",
-                diagnostics.len()
-            );
-        }
-        if let Some(handle) = flush_handle_inspect {
-            let _ = handle.join();
-        }
-        if args.strict && !diagnostics.is_empty() {
-            return Err(1);
-        }
-        return Ok(());
+            &options,
+            args.max,
+            args.strict,
+            flush_handle_inspect,
+        );
     }
 
     // Delegate to the new soll_cli_inspect::inspect() API.
@@ -1558,16 +1526,88 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     Ok(())
 }
 
-/// Reports an inspect failure: the JSON envelope on stdout, or one line per
-/// error on stderr in `paths` mode, where stdout carries only records.
-fn print_inspect_failure(paths_mode: bool, response: &CliResponse<InspectData>) {
-    if !paths_mode {
-        response.print();
-        return;
+/// Reports inspect failures in the shape of the chosen output format.
+///
+/// The JSON envelope goes to stdout. In `paths` mode, stdout carries only
+/// records, so each error goes to stderr as one line.
+#[derive(Clone, Copy)]
+struct InspectReporter {
+    paths_mode: bool,
+}
+
+impl InspectReporter {
+    fn for_format(format: &str) -> Self {
+        Self {
+            paths_mode: format == "paths",
+        }
     }
-    for e in &response.errors {
-        eprintln!("error: {}", e.message);
+
+    fn report_failure(&self, response: &CliResponse<InspectData>) {
+        if !self.paths_mode {
+            response.print();
+            return;
+        }
+        for e in &response.errors {
+            eprintln!("error: {}", e.message);
+        }
     }
+}
+
+/// Prints the `--format paths` output of the `inspect` sub-command.
+///
+/// Writes one record per file to stdout. Writes the `--max` cut counts and
+/// the diagnostics note to stderr. Returns `Err(1)` when the file is not in
+/// the graph, or when `strict` is set and the build has diagnostics.
+fn run_inspect_paths(
+    file: &str,
+    cwd: &Path,
+    graph: &soll_graph::GraphBuildResult,
+    options: &InspectOptions,
+    max: Option<usize>,
+    strict: bool,
+    flush_handle: Option<std::thread::JoinHandle<()>>,
+) -> Result<(), i32> {
+    let Some(mut lists) = soll_cli_inspect::paths::inspect_paths(
+        file,
+        cwd,
+        graph,
+        &options.structural_filter,
+        options.max_depth,
+    ) else {
+        eprintln!("error: file '{file}' not found in the import graph");
+        return Err(1);
+    };
+    let omitted = lists.cap(max.unwrap_or(usize::MAX));
+    let mut out = String::new();
+    for path in &lists.imports {
+        out.push_str(&format!("import {path}\n"));
+    }
+    for path in &lists.importers {
+        out.push_str(&format!("importer {path}\n"));
+    }
+    let _ = std::io::Write::write_all(&mut std::io::stdout().lock(), out.as_bytes());
+    if let Some(max) = max {
+        if omitted.imports + omitted.importers > 0 {
+            eprintln!(
+                "soll: {} more import(s) and {} more importer(s) not printed (--max {max})",
+                omitted.imports, omitted.importers
+            );
+        }
+    }
+    let diagnostics = graph.diagnostics.diagnostics();
+    if !diagnostics.is_empty() {
+        eprintln!(
+            "note: {} diagnostics; run without --format paths to read them",
+            diagnostics.len()
+        );
+    }
+    if let Some(handle) = flush_handle {
+        let _ = handle.join();
+    }
+    if strict && !diagnostics.is_empty() {
+        return Err(1);
+    }
+    Ok(())
 }
 
 /// Runs the `diagnose` sub-command.
