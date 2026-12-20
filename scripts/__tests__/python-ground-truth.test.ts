@@ -554,6 +554,16 @@ describe("childEnv", () => {
     expect(Object.keys(env).sort()).toEqual(["PATH", "PYTHONDONTWRITEBYTECODE", "PYTHONPATH"]);
   });
 
+  test("removes the host MYPY* settings", () => {
+    const env = driver.childEnv({
+      PATH: "/bin",
+      MYPYPATH: "/shadow",
+      MYPY_CACHE_DIR: "/cache",
+      MYPY_FORCE_COLOR: "1",
+    });
+    expect(Object.keys(env).sort()).toEqual(["PATH", "PYTHONDONTWRITEBYTECODE", "PYTHONPATH"]);
+  });
+
   test("keeps the other variables and clears PYTHONPATH", () => {
     const env = driver.childEnv(host);
     expect(env.PATH).toBe("/bin");
@@ -710,6 +720,22 @@ describe("prepareRun", () => {
     expect(readFileSync(join(source, driver.OVERSIZED_MODULE), "utf8")).toBe(head);
   });
 
+  test("applies the mutation to the grown module, not to the head", () => {
+    const source = tempDir();
+    writeTree(source, { [driver.OVERSIZED_MODULE]: '"""big."""\n' });
+    const root = join(tempDir(), "repo");
+    const m = {
+      id: "padding",
+      file: driver.OVERSIZED_MODULE,
+      kind: "break-return",
+      find: 'PADDING = "',
+      replace: 'PADDING = "z',
+      pattern: 1,
+    } as Mutation;
+    driver.prepareRun(source, root, m);
+    expect(readFileSync(join(root, driver.OVERSIZED_MODULE), "utf8")).toContain('PADDING = "za');
+  });
+
   test("fails when the oversized module is missing", () => {
     const source = tempDir();
     writeTree(source, { "tests/test_a.py": "" });
@@ -739,11 +765,13 @@ describe("loadMutations", () => {
     expect(list).toHaveLength(1);
   });
 
-  test("rejects a delete-file entry with find, replace or content", () => {
-    expect(() =>
-      load([{ id: "del", file: "src/a.py", kind: "delete-file", content: "x", pattern: 3 }]),
-    ).toThrow(/delete-file takes no content/);
-  });
+  for (const field of ["find", "replace", "content"]) {
+    test(`rejects a delete-file entry with ${field}`, () => {
+      expect(() =>
+        load([{ id: "del", file: "src/a.py", kind: "delete-file", [field]: "x", pattern: 3 }]),
+      ).toThrow(/delete-file takes no content, find or replace/);
+    });
+  }
 
   test("rejects an add-file entry without content", () => {
     expect(() => load([{ id: "add", file: "src/new.py", kind: "add-file", pattern: 3 }])).toThrow(
@@ -1017,6 +1045,25 @@ describe("pytestCommand: pins and plugins", () => {
 describe("gitEnv", () => {
   test("drops GIT_DIR and GIT_WORK_TREE and keeps the rest", () => {
     expect(driver.gitEnv({ GIT_DIR: "/a", GIT_WORK_TREE: "/b", HOME: "/h" })).toEqual({ HOME: "/h" });
+  });
+
+  test("drops each variable that selects a repository or an index", () => {
+    const host = {
+      GIT_DIR: "/a",
+      GIT_WORK_TREE: "/b",
+      GIT_INDEX_FILE: "/c",
+      GIT_OBJECT_DIRECTORY: "/d",
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: "/e",
+      GIT_COMMON_DIR: "/f",
+      GIT_NAMESPACE: "ns",
+      GIT_PREFIX: "sub/",
+      HOME: "/h",
+    };
+    expect(driver.gitEnv(host)).toEqual({ HOME: "/h" });
+  });
+
+  test("keeps a GIT_* variable that selects no repository", () => {
+    expect(driver.gitEnv({ GIT_TERMINAL_PROMPT: "0" })).toEqual({ GIT_TERMINAL_PROMPT: "0" });
   });
 });
 

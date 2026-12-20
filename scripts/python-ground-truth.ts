@@ -294,11 +294,20 @@ export function listTestFiles(repo: string): string[] {
   return out.sort();
 }
 
-/** Drop the git location variables of the host, so that a git hook cannot point `git ls-files` at another repository. */
+const GIT_LOCATION_VARIABLES = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_COMMON_DIR",
+  "GIT_NAMESPACE",
+  "GIT_PREFIX",
+];
+
+/** Drop the git variables of the host that select a repository or an index, so that a git hook cannot point git at another repository or index. */
 export function gitEnv(env: Record<string, string | undefined>): Record<string, string | undefined> {
-  return Object.fromEntries(
-    Object.entries(env).filter(([key]) => key !== "GIT_DIR" && key !== "GIT_WORK_TREE"),
-  );
+  return Object.fromEntries(Object.entries(env).filter(([key]) => !GIT_LOCATION_VARIABLES.includes(key)));
 }
 
 /**
@@ -624,12 +633,12 @@ export function prefixResult(result: MutationResult, rootdir: string): MutationR
   return out;
 }
 
-/** Drop the host pytest, Python, virtualenv, uv and fixture `GT_*` settings so that the host cannot change a result. */
+/** Drop the host pytest, Python, mypy, virtualenv, uv and fixture `GT_*` settings so that the host cannot change a result. */
 export function childEnv(
   env: Record<string, string | undefined>,
 ): Record<string, string | undefined> {
   const kept = Object.entries(env).filter(
-    ([key]) => !/^(PYTEST_|PYTHON|UV_|GT_)/.test(key) && key !== "VIRTUAL_ENV",
+    ([key]) => !/^(PYTEST_|PYTHON|MYPY|UV_|GT_)/.test(key) && key !== "VIRTUAL_ENV",
   );
   return { ...Object.fromEntries(kept), PYTHONDONTWRITEBYTECODE: "1", PYTHONPATH: "" };
 }
@@ -701,7 +710,7 @@ export const OVERSIZED_MODULE = "src/oversized/big.py";
 const OVERSIZED_MIN_BYTES = 2 * 1024 * 1024 + 4096;
 
 /** Append a string constant to the oversized module in the copy, so that the module is larger than 2 MiB. */
-function growOversizedModule(root: string): void {
+export function growOversizedModule(root: string): void {
   const path = join(root, OVERSIZED_MODULE);
   if (!existsSync(path)) throw new Error(`oversized module not found: ${OVERSIZED_MODULE}`);
   appendFileSync(path, `\n\nPADDING = "${"a".repeat(OVERSIZED_MIN_BYTES)}"\n`);
