@@ -7,6 +7,7 @@
 
 pub mod bun;
 pub mod css_pipeline;
+mod cycle_baseline;
 pub mod dynamic_imports;
 pub mod generated;
 pub mod generated_sources;

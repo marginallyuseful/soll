@@ -86,4 +86,4 @@ A current cycle is allowed when all of its files are in one baseline cycle. A cy
   to keep the baseline small.
 </Callout>
 
-If the baseline file is missing or does not parse, the baseline is empty.
+If the baseline file is missing, the baseline is empty. If the file exists and does not parse, or soll cannot read it, the command prints the error `INVALID_CONFIG` and exits 1. The message names the file.

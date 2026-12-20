@@ -93,6 +93,18 @@ pub trait Plugin: Send + Sync + std::fmt::Debug {
         None
     }
 
+    /// Like [`Plugin::affected_projection`], with a message for a failure of the projection.
+    ///
+    /// `soll check` and `soll affected <plugin>` call this method. The default
+    /// wraps `affected_projection`. A plugin overrides it when its projection
+    /// can fail, for example on a baseline file that does not parse.
+    fn try_affected_projection(
+        &self,
+        ctx: &ProjectionContext<'_>,
+    ) -> Result<Option<Box<dyn erased_serde::Serialize>>, String> {
+        Ok(self.affected_projection(ctx))
+    }
+
     /// Plugin-specific projection for `soll inspect <plugin>`.
     fn inspect_projection(
         &self,
