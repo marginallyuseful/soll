@@ -54,17 +54,17 @@ const RESOLUTION_FIELDS: [&str; 16] = [
 ];
 
 const INERT_FIELDS: [&str; 11] = [
-    "scripts",
-    "description",
     "version",
+    "description",
     "keywords",
-    "private",
     "license",
-    "repository",
     "author",
-    "engines",
-    "files",
-    "publishConfig",
+    "contributors",
+    "repository",
+    "homepage",
+    "bugs",
+    "funding",
+    "private",
 ];
 
 const DEPENDENCY_FIELDS: [&str; 4] = [
@@ -74,13 +74,43 @@ const DEPENDENCY_FIELDS: [&str; 4] = [
     "optionalDependencies",
 ];
 
+fn assert_field_deopt(field: &str, base: &str, current: &str) {
+    let resolution = resolve("packages/a/package.json", Some(base), Some(current));
+    let deopt = only_deopt(&resolution);
+    assert_eq!(deopt.reason, format!("package.json field {field} changed"));
+    assert_eq!(deopt.path, "packages/a/package.json");
+    assert_eq!(deopt.scope, DeoptScope::Package("packages/a".to_string()));
+    assert!(resolution.changed_packages.is_empty());
+    let root = resolve("package.json", Some(base), Some(current));
+    assert_eq!(only_deopt(&root).scope, DeoptScope::Workspace, "{field}");
+}
+
 #[test]
-fn package_json_scripts_change_selects_nothing_and_records_no_deopt() {
+fn package_json_scripts_change_deopts_the_package_and_names_the_field() {
     let base = r#"{"name":"demo","scripts":{"test":"vitest"}}"#;
     let current = r#"{"name":"demo","scripts":{"test":"vitest run","lint":"eslint ."}}"#;
-    let resolution = resolve("package.json", Some(base), Some(current));
-    assert!(resolution.changed_packages.is_empty());
-    assert!(resolution.deopts.is_empty(), "{:?}", resolution.deopts);
+    assert_field_deopt("scripts", base, current);
+}
+
+#[test]
+fn package_json_jest_config_change_deopts_and_names_the_field() {
+    let base = r#"{"name":"demo","jest":{"testEnvironment":"node"}}"#;
+    let current = r#"{"name":"demo","jest":{"testEnvironment":"jsdom"}}"#;
+    assert_field_deopt("jest", base, current);
+}
+
+#[test]
+fn package_json_engines_change_deopts_and_names_the_field() {
+    let base = r#"{"name":"demo","engines":{"node":">=18"}}"#;
+    let current = r#"{"name":"demo","engines":{"node":">=20"}}"#;
+    assert_field_deopt("engines", base, current);
+}
+
+#[test]
+fn package_json_dependencies_meta_change_deopts_and_names_the_field() {
+    let base = r#"{"name":"demo","dependenciesMeta":{"sharp":{"built":false}}}"#;
+    let current = r#"{"name":"demo","dependenciesMeta":{"sharp":{"built":true}}}"#;
+    assert_field_deopt("dependenciesMeta", base, current);
 }
 
 #[test]
@@ -108,12 +138,10 @@ fn package_json_inert_fields_select_nothing_and_record_no_deopt() {
 }
 
 #[test]
-fn package_json_unknown_field_change_selects_nothing_and_records_no_deopt() {
+fn package_json_unknown_field_change_deopts_and_names_the_field() {
     let base = with_field("x-custom-tool", "{\"level\":1}");
     let current = with_field("x-custom-tool", "{\"level\":2}");
-    let resolution = resolve("package.json", Some(&base), Some(&current));
-    assert!(resolution.changed_packages.is_empty());
-    assert!(resolution.deopts.is_empty(), "{:?}", resolution.deopts);
+    assert_field_deopt("x-custom-tool", &base, &current);
 }
 
 #[test]
@@ -377,9 +405,8 @@ fn package_json_deopts_always_name_a_field_or_a_parse_failure() {
     for (base, current) in &cases {
         let resolution = resolve("packages/a/package.json", Some(base), Some(current));
         for deopt in &resolution.deopts {
-            let names_a_field = RESOLUTION_FIELDS
-                .iter()
-                .any(|field| deopt.reason == format!("package.json field {field} changed"));
+            let names_a_field = deopt.reason.starts_with("package.json field ")
+                && deopt.reason.ends_with(" changed");
             assert!(
                 names_a_field || deopt.reason == FAILED_TO_PARSE,
                 "{base} -> {current}: {}",

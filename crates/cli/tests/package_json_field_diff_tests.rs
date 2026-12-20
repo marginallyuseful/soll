@@ -109,7 +109,7 @@ fn deopts(envelope: &serde_json::Value) -> &Vec<serde_json::Value> {
 }
 
 #[test]
-fn package_json_cli_root_scripts_change_selects_no_test_and_no_deopt() {
+fn package_json_cli_root_scripts_change_deopts_the_workspace_and_names_the_field() {
     let dir = repo();
     let changed = ROOT_JSON.replace(
         r#""test":"vitest""#,
@@ -118,13 +118,13 @@ fn package_json_cli_root_scripts_change_selects_no_test_and_no_deopt() {
     commit_edit(dir.path(), "package.json", &changed);
 
     let envelope = affected(dir.path());
+    let records = deopts(&envelope);
 
-    assert_eq!(
-        selected_tests(&envelope),
-        Vec::<String>::new(),
-        "{envelope:#}"
-    );
-    assert!(deopts(&envelope).is_empty(), "{envelope:#}");
+    assert_eq!(records.len(), 1, "{envelope:#}");
+    assert_eq!(records[0]["scope"], "workspace");
+    assert_eq!(records[0]["path"], "package.json");
+    assert_eq!(records[0]["reason"], "package.json field scripts changed");
+    assert_eq!(selected_tests(&envelope).len(), 4, "{envelope:#}");
 }
 
 #[test]
