@@ -120,6 +120,16 @@ impl FactCollector for JestConfigCollector {
         Some(&self.file_filter)
     }
 
+    /// Returns `true` because a jest `preset` option can name a file with any name.
+    ///
+    /// `discover_preset_configs` extracts such a file through
+    /// [`extract_referenced_file_fact`], and this collector reads its config object.
+    ///
+    /// [`extract_referenced_file_fact`]: crate::extract::extract_referenced_file_fact
+    fn accepts_referenced_file(&self) -> bool {
+        true
+    }
+
     /// Opts this collector into JSON data file processing for `jest.config.json`.
     ///
     /// When a file matches this filter, the pipeline reads and parses it as a

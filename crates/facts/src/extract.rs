@@ -27,7 +27,7 @@ use std::collections::{HashMap, HashSet};
 use crate::custom::non_literal::report_non_literal_specifiers;
 use crate::custom::registry::FactCollectorRegistry;
 use crate::custom::traits::{
-    AstContext, CollectorContext, CollectorOutput, FactCollector, ImportAction,
+    AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector, ImportAction,
 };
 use crate::incomplete_parse::{report_incomplete_parse, IncompleteParse, INCOMPLETE_PARSE};
 use crate::python::{
@@ -200,6 +200,7 @@ fn oversized_doctest_text(
 #[derive(Clone, Copy)]
 enum CollectorPass {
     Source,
+    Preset,
     DataFile,
     Oversized,
 }
@@ -208,6 +209,10 @@ impl CollectorPass {
     fn selects(self, collector: &dyn FactCollector, path: &RootRelativePath) -> bool {
         match self {
             CollectorPass::Source => collector.file_filter().is_none_or(|f| f.matches(path)),
+            CollectorPass::Preset => {
+                collector.accepts_referenced_file()
+                    || collector.file_filter().is_none_or(|f| f.matches(path))
+            }
             CollectorPass::DataFile => collector
                 .data_file_filter()
                 .is_some_and(|f| f.matches(path)),
@@ -215,6 +220,23 @@ impl CollectorPass {
                 .oversized_file_filter()
                 .is_some_and(|f| f.matches(path)),
         }
+    }
+}
+
+impl CollectorPass {
+    fn needs_deep_parse(
+        self,
+        registry: &FactCollectorRegistry,
+        path: &RootRelativePath,
+        language: Language,
+    ) -> bool {
+        registry.needs_deep_parse(path, language)
+            || (matches!(self, CollectorPass::Preset)
+                && registry.collectors().iter().any(|c| {
+                    c.accepts_referenced_file()
+                        && c.languages().contains(&language)
+                        && c.ast_requirement() == AstRequirement::FullAst
+                }))
     }
 }
 
@@ -326,6 +348,59 @@ pub fn extract_file_fact(
     vfs: &dyn Vfs,
     diagnostics: &mut DiagnosticBag,
     registry: &FactCollectorRegistry,
+) -> Option<FileFact> {
+    extract_file_fact_in_pass(
+        path,
+        root,
+        file_id,
+        interner,
+        vfs,
+        diagnostics,
+        registry,
+        CollectorPass::Source,
+    )
+}
+
+/// Extracts a [`FileFact`] from a file that another file's annotation references.
+///
+/// Behaves like [`extract_file_fact`], and also runs every collector whose
+/// [`accepts_referenced_file`] is `true`, even when the path is outside its
+/// `file_filter`. A jest preset has any file name, so the jest collector must
+/// read it although its name is not `jest.config.*`. A collector without that
+/// opt-in still runs only on the files that match its `file_filter`.
+///
+/// [`accepts_referenced_file`]: crate::custom::traits::FactCollector::accepts_referenced_file
+pub fn extract_referenced_file_fact(
+    path: &Path,
+    root: &Path,
+    file_id: FileId,
+    interner: &mut Interner,
+    vfs: &dyn Vfs,
+    diagnostics: &mut DiagnosticBag,
+    registry: &FactCollectorRegistry,
+) -> Option<FileFact> {
+    extract_file_fact_in_pass(
+        path,
+        root,
+        file_id,
+        interner,
+        vfs,
+        diagnostics,
+        registry,
+        CollectorPass::Preset,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn extract_file_fact_in_pass(
+    path: &Path,
+    root: &Path,
+    file_id: FileId,
+    interner: &mut Interner,
+    vfs: &dyn Vfs,
+    diagnostics: &mut DiagnosticBag,
+    registry: &FactCollectorRegistry,
+    source_pass: CollectorPass,
 ) -> Option<FileFact> {
     // Step 1: compute the root-relative path. GHA path classification depends on
     // the root-relative form (e.g. `.github/workflows/ci.yml`), so we derive it
@@ -556,7 +631,7 @@ pub fn extract_file_fact(
         // Run PHP-aware collectors if any are registered for this file.
         // The collector context uses a placeholder TypeScript AST since PHP
         // collectors read ctx.source directly rather than the OXC AST.
-        if registry.needs_deep_parse(&rel_path, language) {
+        if source_pass.needs_deep_parse(registry, &rel_path, language) {
             let allocator = oxc_allocator::Allocator::default();
             let empty_program = oxc_parser::Parser::new(&allocator, "", oxc_span::SourceType::ts())
                 .parse()
@@ -578,13 +653,9 @@ pub fn extract_file_fact(
                 if !collector.languages().contains(&language) {
                     continue;
                 }
-                let Some(output) = collect_matching(
-                    collector.as_ref(),
-                    CollectorPass::Source,
-                    &ctx,
-                    interner,
-                    diagnostics,
-                ) else {
+                let Some(output) =
+                    collect_matching(collector.as_ref(), source_pass, &ctx, interner, diagnostics)
+                else {
                     continue;
                 };
                 for (specifier, action) in output.import_actions {
@@ -623,7 +694,7 @@ pub fn extract_file_fact(
 
         // Run Rust-aware collectors if any registered collector needs AST for
         // this specific file. Re-parse with tree-sitter-rust to obtain the tree.
-        if registry.needs_deep_parse(&rel_path, language) {
+        if source_pass.needs_deep_parse(registry, &rel_path, language) {
             let mut ts_parser = tree_sitter::Parser::new();
             ts_parser
                 .set_language(&tree_sitter_rust::LANGUAGE.into())
@@ -645,13 +716,9 @@ pub fn extract_file_fact(
                 if !collector.languages().contains(&language) {
                     continue;
                 }
-                let Some(output) = collect_matching(
-                    collector.as_ref(),
-                    CollectorPass::Source,
-                    &ctx,
-                    interner,
-                    diagnostics,
-                ) else {
+                let Some(output) =
+                    collect_matching(collector.as_ref(), source_pass, &ctx, interner, diagnostics)
+                else {
                     continue;
                 };
                 for (specifier, action) in output.import_actions {
@@ -743,7 +810,7 @@ pub fn extract_file_fact(
     //
     // needs_deep_parse() checks each collector's language scope, AST requirement,
     // and optional file filter to decide per-file whether deep parsing is needed.
-    if registry.needs_deep_parse(&rel_path, language) {
+    if source_pass.needs_deep_parse(registry, &rel_path, language) {
         let allocator = oxc_allocator::Allocator::default();
         let parser_ret = Parser::new(&allocator, &content, source_type(is_tsx, is_dts)).parse();
 
@@ -761,13 +828,9 @@ pub fn extract_file_fact(
         // Merge import_actions from all collectors.
         let mut merged_actions = HashMap::with_capacity(registry.collectors().len() * 2);
         for collector in registry.collectors() {
-            let Some(output) = collect_matching(
-                collector.as_ref(),
-                CollectorPass::Source,
-                &ctx,
-                interner,
-                diagnostics,
-            ) else {
+            let Some(output) =
+                collect_matching(collector.as_ref(), source_pass, &ctx, interner, diagnostics)
+            else {
                 continue;
             };
             for (specifier, action) in output.import_actions {
