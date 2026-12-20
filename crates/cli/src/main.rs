@@ -46,16 +46,19 @@ use soll_cli::output::{
     AnalysisData, CliError, CliResponse, ConfigData, FactsCacheTiming, FileTimingEntry,
     ParseProfile, PhaseTiming, ReducerGroupTiming, ReducerTiming, ResolveData, Timing,
 };
+use soll_cli::python_taint::{add_files_that_reach_taint, DirectoryDependents};
 use soll_cli_inspect::output::{
     DisplayFilter, InspectData, InspectOptions, OutputFormat, StructuralFilter,
 };
 use soll_core::config::{SollConfig, KNOWN_COLLECTORS};
+use soll_core::error::Diagnostic;
 use soll_core::vfs::{OsFs, Vfs};
 use soll_facts::custom::dynamic_require::DynamicRequireCollector;
 use soll_facts::custom::jest_mock::JestMockCollector;
 use soll_facts::custom::react_lazy::ReactLazyCollector;
 use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_graph::affected::{AffectedSet, SelectionTask};
+use soll_plugin::builtins::pytest::{is_selection_neutral, mark_changed_entry_point_manifests};
 use soll_plugin::registry::PluginRegistry;
 use soll_store::git_cache::GitCache;
 
@@ -179,7 +182,7 @@ struct ConfigArgs {
 /// Arguments for the `affected` sub-command.
 #[derive(Args, Debug)]
 struct AffectedArgs {
-    /// Plugin projection name (e.g., "gha").
+    /// Plugin projection name (e.g., "gha" or "pytest").
     ///
     /// When provided, runs the plugin's affected projection instead of
     /// the standard file-level affected output.
@@ -545,9 +548,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
 
     let flush_handle = graph_input.flush_handle;
     let snapshot = graph_input.snapshot;
-    let build_result = graph_input.result;
-    let graph = &build_result.graph;
-    let interner = &build_result.interner;
+    let mut build_result = graph_input.result;
     let timing = graph_input.timing;
     let changed_files_start = Instant::now();
 
@@ -557,6 +558,17 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     } else {
         snapshot.changed_files.unwrap_or_default()
     };
+    if args.plugin.is_some() {
+        mark_entry_point_manifests(
+            &mut build_result,
+            &changed_file_paths,
+            args.base.as_deref(),
+            &graph_input.root,
+            &cwd,
+        );
+    }
+    let graph = &build_result.graph;
+    let interner = &build_result.interner;
 
     // Resolve changed packages / deopts from the authoritative changed-file
     // set (either explicit --changed paths or git-discovered files from --base).
@@ -572,45 +584,58 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     );
     let deopts_us = deopts_start.elapsed().as_micros() as u64;
 
-    // Collect soft errors from the graph build diagnostics.
-    let mut errors: Vec<CliError> = build_result
-        .diagnostics
-        .diagnostics()
-        .iter()
-        .map(|d| CliError {
-            code: "DIAGNOSTIC".to_string(),
-            message: d.message.clone(),
-            file: d.file.clone(),
-            line: d.location.map(|l| l.line),
-            column: d.location.map(|l| l.column),
-            help: None,
-        })
+    let (warning_diagnostics, error_diagnostics): (Vec<&Diagnostic>, Vec<&Diagnostic>) =
+        build_result
+            .diagnostics
+            .diagnostics()
+            .iter()
+            .partition(|d| is_selection_neutral(d));
+    let warnings: Vec<CliError> = warning_diagnostics
+        .into_iter()
+        .map(cli_error_of_diagnostic)
+        .collect();
+    let mut errors: Vec<CliError> = error_diagnostics
+        .into_iter()
+        .map(cli_error_of_diagnostic)
         .collect();
 
     // Resolve changed file paths to FileIds via the interner.
     // FileIds are interned with root-relative paths, so we must convert
     // each changed file to a root-relative path before looking it up.
     let mut changed_ids: Vec<soll_core::FileId> = Vec::new();
+    let mut changed_root_relative: Vec<String> = Vec::new();
+    let directory_dependents = DirectoryDependents::of(graph);
+    let mut changed_in_read_directories: Vec<String> = Vec::new();
     for path in &changed_file_paths {
         let abs = if path.is_absolute() {
             path.clone()
         } else {
             cwd.join(path)
         };
-        match soll_core::path::RootRelativePath::from_absolute(&abs, &graph_input.root) {
-            Some(rel) => match interner.lookup(rel.as_str()) {
-                Some(id) => changed_ids.push(soll_core::FileId::new(id)),
-                None => {
-                    errors.push(CliError {
-                        code: "CHANGED_FILE_NOT_IN_GRAPH".to_string(),
-                        message: format!("changed file not in graph: {}", path.display()),
-                        file: Some(path.display().to_string()),
-                        line: None,
-                        column: None,
-                        help: None,
-                    });
+        let root_relative =
+            soll_core::path::RootRelativePath::from_absolute(&abs, &graph_input.root);
+        changed_root_relative.extend(root_relative.iter().map(|rel| rel.as_str().to_string()));
+        match root_relative {
+            Some(rel) => {
+                let read_by_directory = directory_dependents.covers(rel.as_str()) && abs.is_file();
+                if read_by_directory {
+                    changed_in_read_directories.push(rel.as_str().to_string());
                 }
-            },
+                match interner.lookup(rel.as_str()) {
+                    Some(id) => changed_ids.push(soll_core::FileId::new(id)),
+                    None if read_by_directory => {}
+                    None => {
+                        errors.push(CliError {
+                            code: "CHANGED_FILE_NOT_IN_GRAPH".to_string(),
+                            message: format!("changed file not in graph: {}", path.display()),
+                            file: Some(path.display().to_string()),
+                            line: None,
+                            column: None,
+                            help: None,
+                        });
+                    }
+                }
+            }
             None => {
                 errors.push(CliError {
                     code: "CHANGED_FILE_NOT_IN_GRAPH".to_string(),
@@ -631,6 +656,10 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         .saturating_sub(deopts_us as u128) as u64;
     let mut affected =
         AffectedSet::compute_with_deps(&changed_ids, &changed_packages, graph, args.task.into());
+    if !changed_file_paths.is_empty() {
+        add_files_that_reach_taint(&mut affected, graph);
+        directory_dependents.add_readers(&mut affected, graph, &changed_in_read_directories);
+    }
 
     // Conservative-deopt safety net (F-1): a manifest change that could not
     // be diffed precisely must never leave the affected set empty. Union in
@@ -673,6 +702,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
             interner,
             inspected_file: None,
             root: &graph_input.root,
+            changed_paths: &changed_root_relative,
         };
         match plugin.affected_projection(&projection_ctx) {
             Some(data) => {
@@ -681,6 +711,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
                     "ok": true,
                     "data": json_value,
                     "errors": errors.iter().map(|e| serde_json::to_value(e).unwrap()).collect::<Vec<_>>(),
+                    "warnings": warnings.iter().map(|w| serde_json::to_value(w).unwrap()).collect::<Vec<_>>(),
                     "timing": serde_json::to_value(phase_timing(timing_to_output(&timing, affected_ms))).unwrap(),
                 });
                 print_envelope(envelope);
@@ -695,7 +726,11 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         if let Some(handle) = flush_handle {
             let _ = handle.join();
         }
-        return Ok(0);
+        return Ok(if args.strict && !errors.is_empty() {
+            1
+        } else {
+            0
+        });
     }
 
     let output_start = Instant::now();
@@ -802,7 +837,8 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         data,
         errors,
         phase_timing(timing_to_output(&timing, affected_ms)),
-    );
+    )
+    .with_warnings(warnings);
     response.print_timed(output_start);
 
     // Wait for the background cache flush to finish before the process exits.
@@ -812,6 +848,28 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
 
     let exit_code = if args.strict && has_errors { 1 } else { 0 };
     process::exit(exit_code)
+}
+
+fn cli_error_of_diagnostic(diagnostic: &Diagnostic) -> CliError {
+    CliError {
+        code: screaming_snake_case(&format!("{:?}", diagnostic.code)),
+        message: diagnostic.message.clone(),
+        file: diagnostic.file.clone(),
+        line: diagnostic.location.map(|l| l.line),
+        column: diagnostic.location.map(|l| l.column),
+        help: diagnostic.help.clone(),
+    }
+}
+
+fn screaming_snake_case(camel_case: &str) -> String {
+    let mut words = String::new();
+    for (index, character) in camel_case.chars().enumerate() {
+        if character.is_uppercase() && index > 0 {
+            words.push('_');
+        }
+        words.push(character.to_ascii_uppercase());
+    }
+    words
 }
 
 /// Runs the `check` sub-command.
@@ -927,6 +985,7 @@ fn run_check(args: CheckArgs) -> Result<(), i32> {
         interner,
         inspected_file: None,
         root: &graph_input.root,
+        changed_paths: &[],
     };
 
     let projection = plugin.affected_projection(&projection_ctx).ok_or_else(|| {
@@ -1186,6 +1245,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
             interner: &graph_input.result.interner,
             inspected_file: None,
             root: &graph_input.root,
+            changed_paths: &[],
         };
         let build_errors: Vec<serde_json::Value> = graph_input
             .result
@@ -2251,34 +2311,7 @@ fn resolve_changed_packages(
             return (changed_packages, deopts);
         }
 
-        let base_ref = base.unwrap_or("HEAD");
-        let base_explicit = base.is_some();
-        let read_base = |p: &Path| {
-            // The input `p` is now root-relative (from the normalized vec).
-            // Pass it directly to git_show_base, which expects root-relative paths.
-            let p_str = p.to_string_lossy();
-            let candidate = git_show_base(base_ref, &p_str);
-
-            // When the caller didn't pin an explicit --base, "HEAD" is only a
-            // useful pre-image for the interactive case (uncommitted working-
-            // tree edit). CI/replay callers check out the changed commit as
-            // HEAD with a clean working tree, so HEAD and disk are identical
-            // and this degenerates to a no-op diff. Detect that and fall back
-            // to HEAD's parent, which is the actual pre-image for a fully
-            // committed change — otherwise a real bump silently looks like no
-            // change at all (F-1 again, one level up).
-            if !base_explicit {
-                if let Some(ref current) = candidate {
-                    let disk_path = root.join(p);
-                    if std::fs::read_to_string(&disk_path).ok().as_ref() == Some(current) {
-                        if let Some(parent) = git_show_base(&format!("{base_ref}~1"), &p_str) {
-                            return Some(parent);
-                        }
-                    }
-                }
-            }
-            candidate
-        };
+        let read_base = |p: &Path| base_text(base, root, &p.to_string_lossy());
         let read_current = |p: &Path| {
             // The input `p` is root-relative; join with root to read from disk.
             std::fs::read_to_string(root.join(p)).ok()
@@ -2293,6 +2326,60 @@ fn resolve_changed_packages(
     }
 
     (changed_packages, deopts)
+}
+
+/// Reads the text of a root-relative file before the change, like the manifest rule of F-1.
+/// Without `--base`, it reads HEAD. When HEAD has the text on disk, the change is committed,
+/// so it reads the parent of HEAD.
+fn base_text(base: Option<&str>, root: &Path, rel_path: &str) -> Option<String> {
+    let base_ref = base.unwrap_or("HEAD");
+    let base_explicit = base.is_some();
+    let candidate = git_show_base(base_ref, rel_path);
+    if !base_explicit {
+        if let Some(ref current) = candidate {
+            let disk_path = root.join(rel_path);
+            if std::fs::read_to_string(&disk_path).ok().as_ref() == Some(current) {
+                if let Some(parent) = git_show_base(&format!("{base_ref}~1"), rel_path) {
+                    return Some(parent);
+                }
+            }
+        }
+    }
+    candidate
+}
+
+/// Marks each changed manifest that can declare `pytest11` entry points in its old or new text.
+/// It reads the old text like the manifest rule, so a removed `pytest11` group also counts.
+fn mark_entry_point_manifests(
+    build_result: &mut soll_graph::GraphBuildResult,
+    changed: &[PathBuf],
+    base: Option<&str>,
+    root: &Path,
+    cwd: &Path,
+) {
+    let changed_paths: Vec<String> = changed
+        .iter()
+        .filter_map(|path| {
+            let absolute = if path.is_absolute() {
+                path.clone()
+            } else {
+                cwd.join(path)
+            };
+            soll_core::path::RootRelativePath::from_absolute(&absolute, root)
+                .map(|relative| relative.as_str().to_string())
+        })
+        .collect();
+    mark_changed_entry_point_manifests(
+        &mut build_result.graph,
+        &build_result.interner,
+        &changed_paths,
+        &|path| base_text(base, root, path),
+        &|path| {
+            std::fs::read(root.join(path))
+                .ok()
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        },
+    );
 }
 
 /// Reads the old (base-ref) version of a file from git.
