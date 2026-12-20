@@ -16,9 +16,14 @@ mock.module("-/crates/napi/src/index.ts", () => ({
     getAffectedFiles = mockGetAffectedFiles;
     getFiles = (): string[] => [];
   },
+  getGitRoot: () => "/repo",
+  getChangedFiles: (): string[] => [],
 }));
 
-const { getAffectedTests } = await import("-/packages/jest/src/index.ts");
+const realIndexSpecifier = "-/packages/jest/src/index.ts?task-selection";
+const { getAffectedTests } = (await import(
+  realIndexSpecifier
+)) as typeof import("-/packages/jest/src/index.ts");
 
 beforeEach(() => {
   mockGetAffectedFiles.mockClear();
