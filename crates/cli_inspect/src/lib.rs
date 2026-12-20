@@ -1,8 +1,9 @@
 //! Inspect pipeline for the `soll inspect` sub-command.
 //!
-//! Computes the full transitive closure of both dependencies and dependents
-//! for a given file, surfaces all node annotations, and supports both JSON
-//! and SVG output with display and structural filtering.
+//! Computes the transitive closure of both dependencies and dependents
+//! for a given file, optionally limited to a depth. Surfaces all node
+//! annotations, and supports JSON, SVG and paths output with display and
+//! structural filtering.
 //!
 //! The main entry point is [`inspect()`], which wires together BFS traversal,
 //! annotation extraction, and output type construction into a single call.
@@ -17,6 +18,7 @@ use crate::output::{InspectData, InspectEdge, InspectNode, InspectOptions};
 pub mod annotate;
 pub mod filter;
 pub mod output;
+pub mod paths;
 pub mod svg;
 pub mod traverse;
 
@@ -49,6 +51,7 @@ pub struct InspectError {
 /// Runs the full inspect pipeline for a single file.
 ///
 /// Performs BFS traversal in both directions (dependencies and dependents),
+/// limited to `options.max_depth` edges when it is set,
 /// extracts annotations for each discovered node, and assembles the result
 /// into an [`InspectData`] payload. Structural filters are applied during
 /// traversal (affecting graph shape), while display filters are applied
@@ -62,7 +65,13 @@ pub fn inspect(
     result: &GraphBuildResult,
     options: &InspectOptions,
 ) -> (Option<InspectData>, Vec<InspectError>) {
-    let traversal = match traverse::traverse(file_path, root, result, &options.structural_filter) {
+    let traversal = match traverse::traverse_with_depth(
+        file_path,
+        root,
+        result,
+        &options.structural_filter,
+        options.max_depth,
+    ) {
         Some(t) => t,
         None => {
             return (

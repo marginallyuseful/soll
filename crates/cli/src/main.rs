@@ -394,9 +394,28 @@ struct InspectArgs {
     #[arg(long)]
     include_untracked: bool,
 
-    /// Output format: json (default) or svg.
+    /// Output format: json (default), svg or paths.
+    ///
+    /// `paths` prints one line per file: `import <path>` for a file that the
+    /// inspected file depends on, `importer <path>` for a file that depends
+    /// on it. Messages go to stderr. `--output`, `--hide` and `--show` are
+    /// errors with this format.
     #[arg(long, default_value = "json")]
     format: String,
+
+    /// Follow at most N edges from the file in each direction.
+    ///
+    /// Without this flag the traversal follows the full transitive closure.
+    /// `--depth 1` returns the direct imports and importers.
+    #[arg(long)]
+    depth: Option<usize>,
+
+    /// Print at most N lines per direction with `--format paths`.
+    ///
+    /// The cap applies after the sort. When lines are cut, one line on
+    /// stderr gives the counts. Without this flag all lines are printed.
+    #[arg(long)]
+    max: Option<usize>,
 
     /// File path for SVG output. Defaults to stdout.
     #[arg(long)]
@@ -1152,6 +1171,25 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
         1i32
     })?;
 
+    let reporter = InspectReporter::for_format(&args.format);
+
+    if args.max.is_some() && !reporter.paths_mode {
+        eprintln!("error: --max needs --format paths");
+        return Err(1);
+    }
+
+    if reporter.paths_mode {
+        let ignored = [
+            ("--output", args.output.is_some()),
+            ("--hide", !args.hide.is_empty()),
+            ("--show", !args.show.is_empty()),
+        ];
+        if let Some((flag, _)) = ignored.iter().find(|(_, given)| *given) {
+            eprintln!("error: {flag} does not apply to --format paths");
+            return Err(1);
+        }
+    }
+
     // Validate mutual exclusivity of --hide/--show and --exclude/--include.
     if !args.hide.is_empty() && !args.show.is_empty() {
         let response: CliResponse<InspectData> = CliResponse::err(vec![CliError {
@@ -1162,7 +1200,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
             column: None,
             help: None,
         }]);
-        response.print();
+        reporter.report_failure(&response);
         return Err(1);
     }
     if !args.exclude.is_empty() && !args.include.is_empty() {
@@ -1174,7 +1212,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
             column: None,
             help: None,
         }]);
-        response.print();
+        reporter.report_failure(&response);
         return Err(1);
     }
 
@@ -1182,16 +1220,17 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     let format = match args.format.as_str() {
         "json" => OutputFormat::Json,
         "svg" => OutputFormat::Svg,
+        "paths" => OutputFormat::Paths,
         other => {
             let response: CliResponse<InspectData> = CliResponse::err(vec![CliError {
                 code: "INVALID_ARGS".to_string(),
-                message: format!("unknown format '{other}': expected 'json' or 'svg'"),
+                message: format!("unknown format '{other}': expected 'json', 'svg' or 'paths'"),
                 file: None,
                 line: None,
                 column: None,
                 help: None,
             }]);
-            response.print();
+            reporter.report_failure(&response);
             return Err(1);
         }
     };
@@ -1221,7 +1260,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
                     column: None,
                     help: None,
                 }]);
-                response.print();
+                reporter.report_failure(&response);
                 1i32
             })?;
         StructuralFilter::Exclude(predicates)
@@ -1240,7 +1279,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
                     column: None,
                     help: None,
                 }]);
-                response.print();
+                reporter.report_failure(&response);
                 1i32
             })?;
         StructuralFilter::Include(predicates)
@@ -1253,6 +1292,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
         output_path: args.output,
         display_filter,
         structural_filter,
+        max_depth: args.depth,
     };
 
     // Build a fact collector registry override from the --collectors flag.
@@ -1275,7 +1315,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
             column: None,
             help: None,
         }]);
-        response.print();
+        reporter.report_failure(&response);
         1i32
     })?;
     print_config_warnings(warnings);
@@ -1330,7 +1370,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
             column: None,
             help: None,
         }]);
-        response.print();
+        reporter.report_failure(&response);
         1i32
     })?;
 
@@ -1340,6 +1380,10 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     // Check if the "file" argument is actually a plugin name. If a registered
     // plugin matches, run its inspect projection instead of file-level inspect.
     if let Some(plugin) = plugin_registry.get(&file_str) {
+        if reporter.paths_mode {
+            eprintln!("error: '{file_str}' is a plugin name; --format paths needs a file");
+            return Err(1);
+        }
         let facts = FactsMap::new();
         let projection_ctx = soll_plugin::traits::ProjectionContext {
             graph: &graph_input.result.graph,
@@ -1385,7 +1429,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
                     column: None,
                     help: None,
                 }]);
-                response.print();
+                reporter.report_failure(&response);
                 return Err(1);
             }
         }
@@ -1393,6 +1437,18 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
             let _ = handle.join();
         }
         return Ok(());
+    }
+
+    if reporter.paths_mode {
+        return run_inspect_paths(
+            &file_str,
+            &cwd,
+            &graph_input.result,
+            &options,
+            args.max,
+            args.strict,
+            flush_handle_inspect,
+        );
     }
 
     // Delegate to the new soll_cli_inspect::inspect() API.
@@ -1448,6 +1504,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
                 return Err(1);
             }
         }
+        OutputFormat::Paths => {}
         OutputFormat::Json => {
             if ok {
                 CliResponse::ok(data, errors, timing).print();
@@ -1464,6 +1521,90 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     }
 
     if args.strict && has_errors {
+        return Err(1);
+    }
+    Ok(())
+}
+
+/// Reports inspect failures in the shape of the chosen output format.
+///
+/// The JSON envelope goes to stdout. In `paths` mode, stdout carries only
+/// records, so each error goes to stderr as one line.
+#[derive(Clone, Copy)]
+struct InspectReporter {
+    paths_mode: bool,
+}
+
+impl InspectReporter {
+    fn for_format(format: &str) -> Self {
+        Self {
+            paths_mode: format == "paths",
+        }
+    }
+
+    fn report_failure(&self, response: &CliResponse<InspectData>) {
+        if !self.paths_mode {
+            response.print();
+            return;
+        }
+        for e in &response.errors {
+            eprintln!("error: {}", e.message);
+        }
+    }
+}
+
+/// Prints the `--format paths` output of the `inspect` sub-command.
+///
+/// Writes one record per file to stdout. Writes the `--max` cut counts and
+/// the diagnostics note to stderr. Returns `Err(1)` when the file is not in
+/// the graph, or when `strict` is set and the build has diagnostics.
+fn run_inspect_paths(
+    file: &str,
+    cwd: &Path,
+    graph: &soll_graph::GraphBuildResult,
+    options: &InspectOptions,
+    max: Option<usize>,
+    strict: bool,
+    flush_handle: Option<std::thread::JoinHandle<()>>,
+) -> Result<(), i32> {
+    let Some(mut lists) = soll_cli_inspect::paths::inspect_paths(
+        file,
+        cwd,
+        graph,
+        &options.structural_filter,
+        options.max_depth,
+    ) else {
+        eprintln!("error: file '{file}' not found in the import graph");
+        return Err(1);
+    };
+    let omitted = lists.cap(max.unwrap_or(usize::MAX));
+    let mut out = String::new();
+    for path in &lists.imports {
+        out.push_str(&format!("import {path}\n"));
+    }
+    for path in &lists.importers {
+        out.push_str(&format!("importer {path}\n"));
+    }
+    let _ = std::io::Write::write_all(&mut std::io::stdout().lock(), out.as_bytes());
+    if let Some(max) = max {
+        if omitted.imports + omitted.importers > 0 {
+            eprintln!(
+                "soll: {} more import(s) and {} more importer(s) not printed (--max {max})",
+                omitted.imports, omitted.importers
+            );
+        }
+    }
+    let diagnostics = graph.diagnostics.diagnostics();
+    if !diagnostics.is_empty() {
+        eprintln!(
+            "note: {} diagnostics; run without --format paths to read them",
+            diagnostics.len()
+        );
+    }
+    if let Some(handle) = flush_handle {
+        let _ = handle.join();
+    }
+    if strict && !diagnostics.is_empty() {
         return Err(1);
     }
     Ok(())

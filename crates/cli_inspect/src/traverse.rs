@@ -46,6 +46,12 @@ pub struct TraversalResult {
     pub nodes: Vec<(String, FileId)>,
     /// Edges with full metadata for downstream conversion.
     pub edges: Vec<CollectedEdge>,
+    /// Git-root-relative paths of the files that the root reaches through
+    /// forward edges, without the root and without duplicates.
+    pub imports: Vec<String>,
+    /// Git-root-relative paths of the files that reach the root through
+    /// reverse edges, without the root and without duplicates.
+    pub importers: Vec<String>,
 }
 
 /// Computes the transitive closure from `file_path` in both directions.
@@ -59,6 +65,21 @@ pub fn traverse(
     result: &GraphBuildResult,
     structural_filter: &StructuralFilter,
 ) -> Option<TraversalResult> {
+    traverse_with_depth(file_path, root, result, structural_filter, None)
+}
+
+/// Computes the closure from `file_path`, limited to `max_depth` edges in each direction.
+///
+/// `None` follows every edge, as [`traverse`] does. `Some(n)` expands a file
+/// only when its distance from the root is below `n`, so `Some(1)` returns the
+/// direct imports and importers and `Some(0)` returns only the root.
+pub fn traverse_with_depth(
+    file_path: &str,
+    root: &Path,
+    result: &GraphBuildResult,
+    structural_filter: &StructuralFilter,
+    max_depth: Option<usize>,
+) -> Option<TraversalResult> {
     let abs_path = normalize_path(&root.join(file_path));
 
     // Find the root node.
@@ -68,32 +89,22 @@ pub fn traverse(
     })?;
 
     let root_id = root_node.file_id;
-    let mut visited: HashSet<FileId> = HashSet::new();
     let mut collected_edges: Vec<CollectedEdge> = Vec::new();
 
+    let mut walk = Walk {
+        result,
+        root,
+        structural_filter,
+        max_depth,
+        collected_edges: &mut collected_edges,
+        seen_edges: HashSet::new(),
+    };
+    let imports = bfs_direction(root_id, &mut walk, Direction::Forward);
+    let importers = bfs_direction(root_id, &mut walk, Direction::Reverse);
+
+    let mut visited: HashSet<FileId> = HashSet::new();
     visited.insert(root_id);
-
-    // Forward BFS: follow imports to find dependencies.
-    bfs_direction(
-        root_id,
-        result,
-        root,
-        structural_filter,
-        &mut visited,
-        &mut collected_edges,
-        Direction::Forward,
-    );
-
-    // Reverse BFS: follow imported_by to find dependents.
-    bfs_direction(
-        root_id,
-        result,
-        root,
-        structural_filter,
-        &mut visited,
-        &mut collected_edges,
-        Direction::Reverse,
-    );
+    visited.extend(imports.iter().chain(&importers).copied());
 
     // Build node list from visited set.
     let nodes: Vec<(String, FileId)> = visited
@@ -107,6 +118,8 @@ pub fn traverse(
     Some(TraversalResult {
         nodes,
         edges: collected_edges,
+        imports: reached_paths(&imports, result),
+        importers: reached_paths(&importers, result),
     })
 }
 
@@ -116,27 +129,44 @@ enum Direction {
     Reverse,
 }
 
-/// Runs BFS in one direction, collecting newly discovered nodes and edges.
-fn bfs_direction(
-    start: FileId,
-    result: &GraphBuildResult,
-    root: &Path,
-    structural_filter: &StructuralFilter,
-    visited: &mut HashSet<FileId>,
-    collected_edges: &mut Vec<CollectedEdge>,
-    direction: Direction,
-) {
-    let mut queue: VecDeque<FileId> = VecDeque::new();
-    queue.push_back(start);
+type EdgeKey = (FileId, FileId, String, Option<String>, Vec<String>);
 
-    while let Some(current) = queue.pop_front() {
+/// Shared state of the two BFS passes.
+///
+/// Each pass expands its own set of files. The passes share only the edge
+/// list, which holds each edge once.
+struct Walk<'a> {
+    result: &'a GraphBuildResult,
+    root: &'a Path,
+    structural_filter: &'a StructuralFilter,
+    max_depth: Option<usize>,
+    collected_edges: &'a mut Vec<CollectedEdge>,
+    seen_edges: HashSet<EdgeKey>,
+}
+
+/// Runs BFS in one direction, collecting newly discovered nodes and edges.
+///
+/// Returns the files that the direction reached, in discovery order, without
+/// `start`. A file that both directions reach appears in both results.
+fn bfs_direction(start: FileId, walk: &mut Walk<'_>, direction: Direction) -> Vec<FileId> {
+    let result = walk.result;
+    let mut reached: Vec<FileId> = Vec::new();
+    let mut expanded: HashSet<FileId> = HashSet::new();
+    expanded.insert(start);
+    let mut queue: VecDeque<(FileId, usize)> = VecDeque::new();
+    queue.push_back((start, 0));
+
+    while let Some((current, depth)) = queue.pop_front() {
+        if walk.max_depth.is_some_and(|max| depth >= max) {
+            continue;
+        }
         let edges: Vec<&FileEdge> = match direction {
             Direction::Forward => result.graph.imports(current).collect(),
             Direction::Reverse => result.graph.imported_by(current).collect(),
         };
 
         for edge in edges {
-            if !should_follow_edge(edge, structural_filter) {
+            if !should_follow_edge(edge, walk.structural_filter) {
                 continue;
             }
 
@@ -148,10 +178,12 @@ fn bfs_direction(
             };
 
             // Collect edge metadata.
-            let from_path = resolve_path(from_id, result, root);
-            let to_path = resolve_path(to_id, result, root);
             let kind_str = edge_kind_str(edge.kind, edge.is_type_only).to_string();
-            let symbols = edge
+            let raw_specifier = edge
+                .raw_specifier
+                .map(|ms| ms.resolve(&result.interner).to_string());
+
+            let symbols: Vec<String> = edge
                 .symbol_flow
                 .as_ref()
                 .map(|f| {
@@ -161,26 +193,44 @@ fn bfs_direction(
                         .collect()
                 })
                 .unwrap_or_default();
-            let raw_specifier = edge
-                .raw_specifier
-                .map(|ms| ms.resolve(&result.interner).to_string());
 
-            collected_edges.push((
+            if walk.seen_edges.insert((
                 from_id,
-                from_path,
-                to_path,
-                kind_str,
-                edge.is_type_only,
-                symbols,
-                raw_specifier,
-            ));
+                to_id,
+                kind_str.clone(),
+                raw_specifier.clone(),
+                symbols.clone(),
+            )) {
+                let from_path = resolve_path(from_id, result, walk.root);
+                let to_path = resolve_path(to_id, result, walk.root);
 
-            // Enqueue neighbor if not yet visited.
-            if visited.insert(neighbor) {
-                queue.push_back(neighbor);
+                walk.collected_edges.push((
+                    from_id,
+                    from_path,
+                    to_path,
+                    kind_str,
+                    edge.is_type_only,
+                    symbols,
+                    raw_specifier,
+                ));
+            }
+
+            if expanded.insert(neighbor) {
+                reached.push(neighbor);
+                queue.push_back((neighbor, depth + 1));
             }
         }
     }
+
+    reached
+}
+
+/// Maps reached file ids to git-root-relative paths of graph nodes.
+fn reached_paths(reached: &[FileId], result: &GraphBuildResult) -> Vec<String> {
+    reached
+        .iter()
+        .filter_map(|&fid| Some(result.graph.node(fid)?.path.as_str().to_owned()))
+        .collect()
 }
 
 /// Tests whether an edge should be followed given the structural filter.
