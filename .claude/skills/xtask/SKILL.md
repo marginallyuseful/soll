@@ -46,7 +46,7 @@ Emits a single JSON envelope on stdout with per-step results. Designed for agent
   "duration_ms": 91659,
   "steps": [
     {
-      "label": "cargo clippy -- -D warnings",
+      "label": "cargo clippy --workspace --all-targets -- -D warnings",
       "args":  ["cargo", "clippy", "--", "-D", "warnings"],
       "ok": false,
       "exit_code": 101,                  // null if killed by signal
@@ -87,7 +87,7 @@ cargo xtask verify --json | jq -r '.steps[] | select(.ok == false) | .stderr'
 **Pipeline stages (sequential):**
 
 1. `cargo fmt --check`
-2. `cargo clippy -- -D warnings`
+2. `cargo clippy --workspace --all-targets -- -D warnings`
 3. `cargo nextest run --no-tests=pass` (with optional scoping)
 
 **Parallel bun stages** (run concurrently with cargo stages):
