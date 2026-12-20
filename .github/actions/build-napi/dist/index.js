@@ -1,6 +1,6 @@
 // @soll-generated
 // @soll-source .github/actions/build-napi/src/index.ts
-// @soll-hash f2df4e436851692e
+// @soll-hash a86737c16b8ac834
 // @end-soll-generated
 import { createRequire } from "node:module";
 var __create = Object.create;

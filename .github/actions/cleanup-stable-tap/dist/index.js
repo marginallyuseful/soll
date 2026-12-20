@@ -1,6 +1,6 @@
 // @soll-generated
 // @soll-source .github/actions/cleanup-stable-tap/src/index.ts
-// @soll-hash 534914807f989a2c
+// @soll-hash ffb2f705be73b73b
 // @end-soll-generated
 import { createRequire } from "node:module";
 var __create = Object.create;

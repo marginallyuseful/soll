@@ -1,6 +1,6 @@
 // @soll-generated
 // @soll-source .github/actions/publish-homebrew/src/index.ts
-// @soll-hash 7e34b3f58c4b1582
+// @soll-hash 329fb92480eeee5d
 // @end-soll-generated
 import { createRequire } from "node:module";
 var __create = Object.create;

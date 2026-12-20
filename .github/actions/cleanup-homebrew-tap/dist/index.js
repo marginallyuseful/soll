@@ -1,6 +1,6 @@
 // @soll-generated
 // @soll-source .github/actions/cleanup-homebrew-tap/src/index.ts
-// @soll-hash 7b8eed24c0b09e15
+// @soll-hash bf0e191f2d625da8
 // @end-soll-generated
 import { createRequire } from "node:module";
 var __create = Object.create;

@@ -1,6 +1,6 @@
 // @soll-generated
 // @soll-source .github/actions/build-cli/src/index.ts
-// @soll-hash 656efb756f2bb34c
+// @soll-hash 783d32440e2c040e
 // @end-soll-generated
 import { createRequire } from "node:module";
 var __create = Object.create;

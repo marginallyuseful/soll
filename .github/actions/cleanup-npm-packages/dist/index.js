@@ -1,6 +1,6 @@
 // @soll-generated
 // @soll-source .github/actions/cleanup-npm-packages/src/index.ts
-// @soll-hash b57306fc99d537eb
+// @soll-hash a3bacc5a545c0015
 // @end-soll-generated
 import { createRequire } from "node:module";
 var __create = Object.create;
