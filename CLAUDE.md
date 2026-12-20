@@ -86,7 +86,7 @@ Marked **[enforced]** = wired into a tool that fails the build. **[guidance]** =
 - **[enforced]** Plan schema conformance (CI: `check-plans`; see `docs/plans/tasks.schema.json`).
 - **[guidance]** Docblocks on all public structs, methods, types, and functions — explain **why** and **how**. Reviewers (and the `soll-code-quality-reviewer` agent) check this.
 - **[guidance]** Every crate and package must have a README.md.
-- **[enforced]** `crates/cli/build.rs` and `crates/napi/build.rs` compute `SOLL_SOURCE_HASH` with the same code and emit `rerun-if-changed` for the `crates/` directory, not for each file. After a change to either file, run `bun scripts/check-source-hash-rebuild.ts`. The check-crates job runs it when either file changes.
+- **[enforced]** `crates/cli/build.rs` and `crates/napi/build.rs` compute `SOLL_SOURCE_HASH` with the same code and emit `rerun-if-changed` for the smallest set of directories that holds the hashed `.rs` files, not for each file and not for all of `crates/`. After a change to either file, run `bun scripts/check-source-hash-rebuild.ts`. The check-crates job runs it when either file changes.
 - **[guidance]** Rust: avoid `.clone()` more broadly than the lints catch — prefer borrowing, references, and lifetimes.
 - **[guidance]** Avoid bare `unwrap()`/`expect()` outside test code unless an invariant comment justifies it.
 - **[guidance]** Use `bun scripts/{glob,grep,ls,head,tail}.ts` over raw `find`/`grep`/`ls`/`head`/`tail` in code-gen scripts.
