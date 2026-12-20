@@ -113,8 +113,11 @@ fn collect_changed_dependencies(
 }
 
 fn is_link_spec(spec: &Value) -> bool {
-    spec.as_str()
-        .is_some_and(|spec| LINK_SPEC_PREFIXES.iter().any(|prefix| spec.starts_with(prefix)))
+    spec.as_str().is_some_and(|spec| {
+        LINK_SPEC_PREFIXES
+            .iter()
+            .any(|prefix| spec.starts_with(prefix))
+    })
 }
 
 fn same_in_order(base: Option<&Value>, current: Option<&Value>) -> bool {
