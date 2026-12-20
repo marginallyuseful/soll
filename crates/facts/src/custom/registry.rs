@@ -212,6 +212,31 @@ impl FactCollectorRegistry {
             .any(|c| c.oversized_file_filter().is_some_and(|f| f.matches(path)))
     }
 
+    /// Returns `true` when a registered collector names `path` in one of its
+    /// glob filters.
+    ///
+    /// The check covers [`file_filter`], [`data_file_filter`] and
+    /// [`oversized_file_filter`]. A collector without a filter does not claim
+    /// a path, even though it runs on every file of its languages. A caller
+    /// uses the answer to find the files that a collector reads for a reason
+    /// other than their imports, such as a config file.
+    ///
+    /// [`file_filter`]: crate::custom::traits::FactCollector::file_filter
+    /// [`data_file_filter`]: crate::custom::traits::FactCollector::data_file_filter
+    /// [`oversized_file_filter`]: crate::custom::traits::FactCollector::oversized_file_filter
+    pub fn claims_path(&self, path: &RootRelativePath) -> bool {
+        self.collectors.iter().any(|c| {
+            [
+                c.file_filter(),
+                c.data_file_filter(),
+                c.oversized_file_filter(),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|filter| filter.matches(path))
+        })
+    }
+
     /// Computes an 8-byte fingerprint of the active collector set.
     ///
     /// The fingerprint is an xxHash3-64 digest of sorted collector names

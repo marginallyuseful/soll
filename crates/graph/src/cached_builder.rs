@@ -36,7 +36,9 @@ use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_git_index::{scan_working_tree_recorded, CacheValidator, GitIndex, WorkingTreeScan};
 
 use crate::compose::{compose_pipeline, PluginReducers};
-use crate::dirty_overlay::{overlay_edit_blocker, OverlayFallback, OverlayPolicy};
+use crate::dirty_overlay::{
+    is_config_annotation, overlay_edit_blocker, OverlayFallback, OverlayPolicy,
+};
 use crate::dirty_paths_vfs::DirtyPathsVfs;
 use crate::facts_pipeline::{
     BuildTiming, FactsPipelineBuilder, GraphBuildResult, ParseTimingProfile, PipelineInput,
@@ -459,12 +461,12 @@ impl CachedGraphBuilder {
     ///
     /// With [`OverlayPolicy::Seeds`], the build returns the cached graph of
     /// HEAD when every dirty path is in the seeds, is a modified tracked
-    /// source file, and is no config input. It lists the dirty paths in
-    /// [`CachedBuildResult::overlay_dirty`]. The edges of a dirty file are then
-    /// the edges of HEAD, so the caller must follow no symbol pruning through
-    /// them. Any other dirty set keeps the full rebuild.
-    /// [`OverlayPolicy::Blocked`] keeps the full rebuild and reports its reason
-    /// in [`CachedBuildResult::overlay_fallback`].
+    /// source file, is no config file, and the graph has no config annotation
+    /// for it. It lists the dirty paths in [`CachedBuildResult::overlay_dirty`].
+    /// The edges of a dirty file are then the edges of HEAD, so the caller must
+    /// follow no symbol pruning through them. Any other dirty set keeps the
+    /// full rebuild. [`OverlayPolicy::Blocked`] keeps the full rebuild and
+    /// reports its reason in [`CachedBuildResult::overlay_fallback`].
     pub fn with_overlay(mut self, policy: OverlayPolicy) -> Self {
         self.dirty_overlay = policy;
         self
@@ -604,13 +606,22 @@ impl CachedGraphBuilder {
             && working_tree_scan
                 .as_ref()
                 .is_some_and(WorkingTreeScan::all_match);
-        let overlay_decision = match &self.dirty_overlay {
+        let default_collectors;
+        let collectors = match self.registry.as_ref() {
+            Some(registry) => registry,
+            None => {
+                default_collectors = FactCollectorRegistry::new().with_defaults();
+                &default_collectors
+            }
+        };
+        let mut overlay_decision = match &self.dirty_overlay {
             _ if dirty_tracked_paths.is_empty() => None,
             OverlayPolicy::Disabled => None,
             OverlayPolicy::Blocked(reason) => Some(Err(*reason)),
             OverlayPolicy::Seeds(seeds) => Some(overlay_dirty_paths(
                 &self.root,
                 &file_set,
+                collectors,
                 &dirty_tracked_paths,
                 seeds,
                 resolved_manifest.as_ref(),
@@ -620,9 +631,17 @@ impl CachedGraphBuilder {
         let overlay_candidate = matches!(overlay_decision, Some(Ok(_)));
 
         let mut discard = Discard::default();
-        let cached_result = (working_tree_matches_index || overlay_candidate)
-            .then(|| cached_graph_result(resolved_manifest.as_mut(), graph_inv_key, &mut discard))
+        let mut cached_graph = (working_tree_matches_index || overlay_candidate)
+            .then(|| cached_graph_file(resolved_manifest.as_ref(), graph_inv_key))
             .flatten();
+        if let (Some(Ok(paths)), Some(graph)) = (&overlay_decision, &cached_graph) {
+            if !working_tree_matches_index && has_config_node(graph, paths) {
+                overlay_decision = Some(Err(OverlayFallback::ConfigInput));
+                cached_graph = None;
+            }
+        }
+        let cached_result = cached_graph
+            .and_then(|graph| cached_graph_result(resolved_manifest.as_mut(), graph, &mut discard));
         let (overlay_dirty, overlay_fallback) = match overlay_decision {
             Some(Ok(paths)) if cached_result.is_some() => (paths, None),
             Some(Ok(_)) => (Vec::new(), Some(OverlayFallback::GraphKey)),
@@ -1254,6 +1273,7 @@ fn dirty_tracked_paths_of(
 fn overlay_dirty_paths(
     root: &Path,
     file_set: &FxHashSet<String>,
+    collectors: &FactCollectorRegistry,
     dirty: &FxHashSet<String>,
     seeds: &FxHashSet<String>,
     manifest: Option<&ResolvedManifest>,
@@ -1272,23 +1292,41 @@ fn overlay_dirty_paths(
     paths.sort();
     match paths
         .iter()
-        .find_map(|path| overlay_edit_blocker(root, file_set, path))
+        .find_map(|path| overlay_edit_blocker(root, file_set, collectors, path))
     {
         Some(reason) => Err(reason),
         None => Ok(paths),
     }
 }
 
+fn cached_graph_file(
+    manifest: Option<&ResolvedManifest>,
+    invalidation_key: [u8; 8],
+) -> Option<GraphCacheFile> {
+    let manifest = manifest.filter(|manifest| manifest.changed_since.is_none())?;
+    let graph_cache: GraphCacheFile = postcard::from_bytes(manifest.graph_bytes.as_ref()?).ok()?;
+    (graph_cache.invalidation_key == invalidation_key).then_some(graph_cache)
+}
+
+fn has_config_node(graph_cache: &GraphCacheFile, paths: &[String]) -> bool {
+    let dirty: FxHashSet<&str> = paths.iter().map(String::as_str).collect();
+    graph_cache
+        .nodes
+        .iter()
+        .filter(|node| dirty.contains(node.path.as_str()))
+        .any(|node| {
+            node.annotations
+                .iter()
+                .any(|annotation| is_config_annotation(&annotation.key))
+        })
+}
+
 fn cached_graph_result(
     manifest: Option<&mut ResolvedManifest>,
-    invalidation_key: [u8; 8],
+    graph_cache: GraphCacheFile,
     discard: &mut Discard,
 ) -> Option<GraphBuildResult> {
     let manifest = manifest.filter(|manifest| manifest.changed_since.is_none())?;
-    let graph_cache: GraphCacheFile = postcard::from_bytes(manifest.graph_bytes.as_ref()?).ok()?;
-    if graph_cache.invalidation_key != invalidation_key {
-        return None;
-    }
     let diagnostics = diagnostics_from_cached(&graph_cache.diagnostics)?;
     let (graph, interner) = graph_from_cached(&graph_cache);
     let content_hashes = std::mem::take(&mut manifest.entries);

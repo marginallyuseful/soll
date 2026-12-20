@@ -1,6 +1,10 @@
 use soll_core::plugin_config::{PluginConfig, PluginEntry};
+use soll_graph::dirty_overlay::{is_config_annotation, CONFIG_ANNOTATION_KEYS};
+use soll_plugin::builtins::generated::collector::GENERATED_HEADER;
 use soll_plugin::builtins::generated::config::GeneratedConfig;
+use soll_plugin::builtins::generated::reducer::GENERATED;
 use soll_plugin::builtins::generated::GeneratedPlugin;
+use soll_plugin::builtins::generated_sources::reducer::GENERATED_OUTPUT;
 use soll_plugin::registry::PluginRegistry;
 
 fn generated_with_files() -> GeneratedPlugin {
@@ -80,4 +84,12 @@ fn a_generated_sources_section_without_rules_reads_no_other_file() {
         .expect("a valid config");
 
     assert!(!registry.reads_other_files());
+}
+
+#[test]
+fn the_config_annotation_keys_name_the_annotations_of_the_generated_plugins() {
+    for name in [GENERATED.name, GENERATED_HEADER.name, GENERATED_OUTPUT.name] {
+        assert!(is_config_annotation(name), "{name}");
+        assert!(CONFIG_ANNOTATION_KEYS.contains(&name), "{name}");
+    }
 }
