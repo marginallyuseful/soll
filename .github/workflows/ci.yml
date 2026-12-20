@@ -172,6 +172,10 @@ jobs:
           contains(needs.scope.outputs.changed-files || '', '"scripts/check-source-hash-rebuild.ts"')
         run: bun scripts/check-source-hash-rebuild.ts
 
+      - name: Run soll-core doctests
+        if: contains(needs.scope.outputs.affected-files || '', '"crates/core/')
+        run: cargo test --doc -p soll-core
+
   # ─── Perf gate ────────────────────────────────────────────────────
   # Times `soll affected` on a pinned public monorepo with the PR binary and
   # the base binary on the same runner. See scripts/perf-gate.ts.
