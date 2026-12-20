@@ -378,6 +378,20 @@ impl Annotations {
         postcard::from_bytes(payload).ok()
     }
 
+    /// Reads a stored `Vec<String>` annotation as slices of the stored bytes.
+    ///
+    /// Returns the same strings as [`get`](Self::get) for a `Vec<String>` key,
+    /// without one allocation per string. Returns `None` for an absent key, a
+    /// tag mismatch or a payload that does not decode.
+    pub fn get_strs(&self, key: &AnnotationKey<Vec<String>>) -> Option<Vec<&str>> {
+        let entry = self.entries.iter().find(|e| e.key == key.name)?;
+        let (&tag_byte, payload) = entry.value.split_first()?;
+        if TypeTag::from_u8(tag_byte) != Some(key.tag) {
+            return None;
+        }
+        postcard::from_bytes(payload).ok()
+    }
+
     /// Returns `true` if a typed annotation with `key.name` exists.
     ///
     /// This is a key-existence check only — it does not validate the tag or
