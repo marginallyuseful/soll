@@ -429,10 +429,32 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_collector_reads_a_helper_in_a_nested_test_directory() {
+    fn test_inputs_collector_skips_a_helper_in_a_nested_test_directory() {
         let (_, scans) = collect(
             "pkg/test/bundle/client.ts",
             "import { readdirSync } from \"node:fs\";\nreaddirSync(DIST);\n",
+        );
+        assert!(!scans);
+    }
+
+    #[test]
+    fn test_inputs_collector_keeps_the_literals_of_a_helper() {
+        let (literals, scans) = collect(
+            "pkg/test/support/files.ts",
+            "import { readFileSync } from \"node:fs\";\nreadFileSync(\"fixtures/a.txt\");\n",
+        );
+        assert!(!scans);
+        assert!(
+            literals.contains(&"fixtures/a.txt".to_string()),
+            "{literals:?}"
+        );
+    }
+
+    #[test]
+    fn test_inputs_collector_marks_a_spec_file_outside_a_test_directory() {
+        let (_, scans) = collect(
+            "pkg/src/a.spec.ts",
+            "import { readdirSync } from \"node:fs\";\nreaddirSync(directory);\n",
         );
         assert!(scans);
     }
@@ -640,6 +662,10 @@ mod tests {
             (
                 "webpack",
                 "import webpack from \"webpack\";\nwebpack(config, callback);\n",
+            ),
+            (
+                "tsdown named",
+                "import { build } from \"tsdown\";\nawait build({ entry });\n",
             ),
         ]);
     }
