@@ -10,7 +10,7 @@ Python is harder to analyse than the current languages. An import runs code in e
 
 - Build a file-level import graph for Python projects.
 - Select the pytest test files that a change affects, with no false negatives.
-- Report each site that soll cannot analyse, with the error code, file, line, column and message. In the output of `soll affected`, a class 4 report also has help text, and an unknown `addopts` option goes into `warnings`, not into `errors`. `soll check` and `soll inspect` put each diagnostic into `errors` with the code `DIAGNOSTIC` and no help.
+- Report each site that soll cannot analyse, with the error code, file, line, column and message. In the output of `soll affected` and `soll affected pytest`, a class 4 report also has help text. In the output of `soll affected pytest`, an unknown long `addopts` option goes into `warnings`, not into `errors`. Plain `soll affected` does not print it. An unknown short option, for example `-n` of pytest-xdist, gives no warning. `soll check` and `soll inspect` put each diagnostic into `errors` with the code `DIAGNOSTIC` and no help.
 - Report Python import cycles as a soll check.
 - Give a list of code constraints that let soll select fewer tests, with measured numbers.
 
@@ -146,7 +146,7 @@ Discovery gives the error `WorkspaceDiscoveryFailed` in these cases:
 
 A project file that soll cannot read gives the error `IoError`, not `WorkspaceDiscoveryFailed`.
 
-The pytest config reader also gives `WorkspaceDiscoveryFailed`, with the message prefix `pytest configuration:`. Examples are an unknown `addopts` option, an `addopts` option file (`@file`) and a `--pyargs` entry that soll cannot find. In the output of `soll affected`, an unknown `addopts` option goes into `warnings`.
+The pytest config reader also gives `WorkspaceDiscoveryFailed`, with the message prefix `pytest configuration:`. Examples are an unknown long `addopts` option, an `addopts` option file (`@file`) and a `--pyargs` entry that soll cannot find. In the output of `soll affected pytest`, an unknown long `addopts` option goes into `warnings`.
 
 The message of the first two cases asks the user to give the source directories as extra roots. soll reads no `[plugins.python]` table. `PythonRoots::discover` accepts extra roots, but no caller gives any.
 
@@ -311,7 +311,7 @@ Each entry has these fields:
 
 The output also has a top-level `runAll`. It is `true` when an entry has `runAll`.
 
-The output also has a `warnings` array next to `errors`. An unknown `addopts` option goes into `warnings`, not into `errors`, because it does not change the selection. So `--strict` does not fail on it. The other diagnostics stay in `errors`.
+The output also has a `warnings` array next to `errors`. An unknown long `addopts` option goes into `warnings`, not into `errors`, because it does not change the selection. An unknown short option gives no diagnostic. So `--strict` does not fail on it. The other diagnostics stay in `errors`.
 
 `args` has these arguments, in this order:
 
