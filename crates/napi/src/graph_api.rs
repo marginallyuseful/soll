@@ -206,6 +206,13 @@ impl SollInner {
         (inner, js_result)
     }
 
+    /// Returns the files that a change affects, selected for running tests.
+    ///
+    /// Selects with [`SelectionTask::Test`]. The caller does not choose the task.
+    pub fn get_affected_test_files(&self, changed_files: &[String]) -> JsAffectedResult {
+        self.get_affected_files(changed_files, SelectionTask::Test)
+    }
+
     /// Returns all files transitively affected by the given changed files.
     ///
     /// Changed file paths may be absolute or root-relative. Absolute paths
@@ -995,16 +1002,22 @@ impl Soll {
         self.inner.get_graph_result()
     }
 
-    /// Returns all files transitively affected by the given changed files.
+    /// Returns the files that a change affects, selected for running tests.
+    ///
+    /// Takes no task. Selection uses `SelectionTask::Test`, so a barrel keeps
+    /// the tests that load it.
     #[napi]
-    pub fn get_affected_files(
-        &self,
-        changed_files: Vec<String>,
-        options: Option<crate::conversions::JsAffectedOptions>,
-    ) -> napi::Result<JsAffectedResult> {
-        let task = crate::conversions::selection_task(options.as_ref())
-            .map_err(napi::Error::from_reason)?;
-        Ok(self.inner.get_affected_files(&changed_files, task))
+    pub fn get_affected_test_files(&self, changed_files: Vec<String>) -> JsAffectedResult {
+        self.inner.get_affected_test_files(&changed_files)
+    }
+
+    /// Returns all files transitively affected by the given changed files.
+    ///
+    /// Takes no task. Selection follows every edge, as `SelectionTask::default()` does.
+    #[napi]
+    pub fn get_affected_files(&self, changed_files: Vec<String>) -> JsAffectedResult {
+        self.inner
+            .get_affected_files(&changed_files, SelectionTask::default())
     }
 
     /// Returns all file paths in the graph.

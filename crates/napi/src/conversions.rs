@@ -156,21 +156,6 @@ pub struct JsGraphResult {
     pub diagnostics: Vec<JsDiagnostic>,
 }
 
-#[cfg_attr(not(test), napi_derive::napi(object))]
-#[derive(Debug, Clone)]
-pub struct JsAffectedOptions {
-    pub task: Option<String>,
-}
-
-pub fn selection_task(
-    options: Option<&JsAffectedOptions>,
-) -> Result<soll_graph::SelectionTask, String> {
-    match options.and_then(|o| o.task.as_deref()) {
-        Some(name) => name.parse(),
-        None => Ok(soll_graph::SelectionTask::default()),
-    }
-}
-
 /// Result of an affected-set computation, returned to JavaScript.
 #[cfg_attr(not(test), napi_derive::napi(object))]
 #[derive(Debug, Clone)]

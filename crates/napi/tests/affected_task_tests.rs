@@ -1,6 +1,5 @@
 use soll_core::vfs::MemoryFs;
 use soll_graph::SelectionTask;
-use soll_napi::conversions::{selection_task, JsAffectedOptions};
 use soll_napi::graph_api::{BuildGraphInput, SollInner};
 
 fn build() -> SollInner {
@@ -74,36 +73,6 @@ fn napi_affected_task_test_drops_a_type_only_edge() {
     let got = paths(inner.get_affected_files(&["src/b.ts".to_string()], SelectionTask::Test));
     assert!(!got.contains(&"src/a.test.ts".to_string()), "got: {got:?}");
     assert!(got.contains(&"src/b.ts".to_string()), "got: {got:?}");
-}
-
-#[test]
-fn napi_affected_options_default_to_every_edge() {
-    assert_eq!(selection_task(None), Ok(SelectionTask::Typecheck));
-    let empty = JsAffectedOptions { task: None };
-    assert_eq!(selection_task(Some(&empty)), Ok(SelectionTask::Typecheck));
-}
-
-#[test]
-fn napi_affected_options_name_the_task() {
-    let test = JsAffectedOptions {
-        task: Some("test".to_string()),
-    };
-    assert_eq!(selection_task(Some(&test)), Ok(SelectionTask::Test));
-    let typecheck = JsAffectedOptions {
-        task: Some("typecheck".to_string()),
-    };
-    assert_eq!(
-        selection_task(Some(&typecheck)),
-        Ok(SelectionTask::Typecheck)
-    );
-}
-
-#[test]
-fn napi_affected_options_reject_an_unknown_task() {
-    let unknown = JsAffectedOptions {
-        task: Some("build".to_string()),
-    };
-    assert!(selection_task(Some(&unknown)).is_err());
 }
 
 #[test]
