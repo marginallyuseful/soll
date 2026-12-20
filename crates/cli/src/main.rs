@@ -596,10 +596,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     // FileIds are interned with root-relative paths, so we must convert
     // each changed file to a root-relative path before looking it up.
     let mut changed_ids: Vec<soll_core::FileId> = Vec::new();
-    let mut selection_ids: Vec<soll_core::FileId> = Vec::new();
     for path in &changed_file_paths {
-        let selects =
-            !(task == SelectionTask::Test && soll_lockfile::manifest::is_bazel_file(path));
         let abs = if path.is_absolute() {
             path.clone()
         } else {
@@ -607,12 +604,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         };
         match soll_core::path::RootRelativePath::from_absolute(&abs, &graph_input.root) {
             Some(rel) => match interner.lookup(rel.as_str()) {
-                Some(id) => {
-                    changed_ids.push(soll_core::FileId::new(id));
-                    if selects {
-                        selection_ids.push(soll_core::FileId::new(id));
-                    }
-                }
+                Some(id) => changed_ids.push(soll_core::FileId::new(id)),
                 None => {
                     errors.push(CliError {
                         code: "CHANGED_FILE_NOT_IN_GRAPH".to_string(),
@@ -642,8 +634,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     let changed_files_us = (affected_start - changed_files_start)
         .as_micros()
         .saturating_sub(deopts_us as u128) as u64;
-    let mut affected =
-        AffectedSet::compute_with_deps(&selection_ids, &changed_packages, graph, task);
+    let mut affected = AffectedSet::compute_with_deps(&changed_ids, &changed_packages, graph, task);
 
     // Conservative-deopt safety net (F-1): a manifest change that could not
     // be diffed precisely must never leave the affected set empty. Union in
@@ -716,7 +707,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     // Build the files list — always annotated, with optional explain reason.
     let files: Vec<AffectedFileEntry> = if args.explain {
         let explained = explain_affected(
-            &selection_ids,
+            &changed_ids,
             &changed_packages,
             graph,
             interner,
@@ -2244,7 +2235,8 @@ fn root_relative_paths(changed: &[PathBuf], root: &Path, cwd: &Path) -> Vec<Path
 /// Bazel files deopt to a Bazel package or to the workspace for
 /// `SelectionTask::Typecheck`. For `SelectionTask::Test` they produce no
 /// deopt, because a test run never reads them; `data.bazelChanges` lists
-/// them instead.
+/// them. They stay seeds of the selection, so a file with a graph edge to a
+/// Bazel file is still selected.
 ///
 /// Config (`[affected] manifest-deopt` in `soll.toml`) is the sole
 /// enable/disable mechanism for this behavior — there is no CLI flag.

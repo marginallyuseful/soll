@@ -119,7 +119,7 @@ Disable this via `soll.toml` if needed: `[affected] manifest-deopt = false`.
 A change to a Bazel file affects the files of its Bazel package, or the whole workspace. The change is a `BUILD` or `BUILD.bazel` file, a `MODULE.bazel`, `MODULE.bazel.lock`, `WORKSPACE`, `WORKSPACE.bazel`, `.bazelrc` or `.bazelversion` file, or a `*.bzl` file.
 
 - With `--task typecheck` (the default), each Bazel file gives a deopt and selects files of its scope.
-- With `--task test`, a Bazel file selects no file and gives no deopt. A test run never reads it.
+- With `--task test`, a Bazel file gives no deopt. It selects only the files with a graph edge to it, for example a test that imports it.
 
 For both tasks, `data.bazelChanges` lists each changed Bazel file. The list is sorted by `path`, has each file once and is empty when no Bazel file changed.
 
