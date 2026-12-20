@@ -621,7 +621,10 @@ impl<'t> Extractor<'_, 't> {
             && args
                 .values()
                 .any(|argument| self.analysis.has_repository_path(argument, chain));
-        if writes_a_repository_path || self.analysis.writes_a_path_text(call, chain) {
+        if writes_a_repository_path
+            || self.analysis.writes_a_path_text(call, chain)
+            || self.analysis.sends_a_path_text_to_a_process(call, chain)
+        {
             self.push_site(
                 call,
                 PythonSiteKind::ReaderUnresolved,
