@@ -10,7 +10,7 @@ export interface LiteralsShape {
   literalsPerTest: number;
 }
 
-/** Shape of the repository that guards the dirty run of the test-inputs reducer: 3,000 test files with 70 literals. */
+/** Shape of the repository that guards the dirty run of the read-inputs reducer: 3,000 test files with 70 literals. */
 export const LITERALS_SHAPE: LiteralsShape = {
   packages: 50,
   testsPerPackage: 60,

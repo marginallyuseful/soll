@@ -1,11 +1,11 @@
-//! `TestInputsReducer` adds edges from a test to the files that it reads.
+//! `ReadInputsReducer` adds edges from a test or a source module to the files that it reads.
 
 use std::sync::OnceLock;
 
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use soll_core::FileId;
-use soll_facts::custom::test_inputs::{
+use soll_facts::custom::read_inputs::{
     MODULE_ANCHORED_LITERALS, MODULE_UNANCHORED_LITERALS, TEST_INPUT_LITERALS,
     TEST_PATH_ARGUMENT_LITERALS, TEST_SCANS_PACKAGE,
 };
@@ -37,10 +37,10 @@ use crate::types::{EdgeKind, FileEdge, FileNode};
 /// them, so the graph cache and the output of `soll affected` never carry
 /// them. The fact blobs keep them for each build that runs the reducers.
 #[derive(Debug, Default)]
-pub struct TestInputsReducer;
+pub struct ReadInputsReducer;
 
-impl TestInputsReducer {
-    /// Creates a new `TestInputsReducer`.
+impl ReadInputsReducer {
+    /// Creates a new `ReadInputsReducer`.
     pub fn new() -> Self {
         Self
     }
@@ -419,9 +419,9 @@ impl Resolver<'_> {
     }
 }
 
-impl GraphReducer for TestInputsReducer {
+impl GraphReducer for ReadInputsReducer {
     fn name(&self) -> &str {
-        "TestInputs"
+        "ReadInputs"
     }
 
     fn reduce(&self, ctx: &mut ReducerContext<'_>) {
@@ -802,7 +802,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_resolver_equals_the_per_literal_reference_for_every_literal() {
+    fn read_inputs_resolver_equals_the_per_literal_reference_for_every_literal() {
         let by_path: BTreeMap<String, FileId> = PATHS
             .iter()
             .enumerate()
@@ -863,7 +863,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_resolver_equals_the_reference_for_many_literals_of_one_test() {
+    fn read_inputs_resolver_equals_the_reference_for_many_literals_of_one_test() {
         let by_path: BTreeMap<String, FileId> = PATHS
             .iter()
             .enumerate()
@@ -901,7 +901,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_names_of_equal_the_directories_and_segments_of_each_path() {
+    fn read_inputs_names_of_equal_the_directories_and_segments_of_each_path() {
         let paths = [
             "a/b/c.ts",
             "a/b/d.ts",
@@ -935,7 +935,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_normalize_resolves_parent_segments() {
+    fn read_inputs_normalize_resolves_parent_segments() {
         let mut buffer = String::new();
         assert!(normalize_into(
             &mut buffer,
@@ -947,7 +947,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_targets_of_a_bare_word_are_an_exact_file_only() {
+    fn read_inputs_targets_of_a_bare_word_are_an_exact_file_only() {
         let index =
             PathIndex::new([("docs/guide.md", file_id(0)), ("Makefile", file_id(1))].into_iter());
         let mut targets = Vec::new();
@@ -961,7 +961,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_targets_skip_an_ancestor_of_the_package() {
+    fn read_inputs_targets_skip_an_ancestor_of_the_package() {
         let index = PathIndex::new([("packages/ui/a.ts", file_id(0))].into_iter());
         let mut targets = Vec::new();
         index.targets("packages", "packages/ui", false, false, &mut targets);
@@ -969,7 +969,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_targets_skip_a_candidate_longer_than_any_path() {
+    fn read_inputs_targets_skip_a_candidate_longer_than_any_path() {
         let index = PathIndex::new([("a/b.ts", file_id(0))].into_iter());
         let mut targets = Vec::new();
         index.targets("a/b.ts/c.ts", "", false, false, &mut targets);
@@ -979,7 +979,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_may_name_rejects_a_literal_whose_last_segment_is_in_no_path() {
+    fn read_inputs_may_name_rejects_a_literal_whose_last_segment_is_in_no_path() {
         let index = PathIndex::new([("docs/guide.md", file_id(0))].into_iter());
         assert!(index.may_name("guide.md"));
         assert!(index.may_name("x/docs/"));
@@ -1030,7 +1030,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_targets_skip_the_package_itself_for_a_literal() {
+    fn read_inputs_targets_skip_the_package_itself_for_a_literal() {
         let index = PathIndex::new([("pkg/src/a.ts", file_id(0))].into_iter());
         let mut targets = Vec::new();
         index.targets("pkg", "pkg", false, false, &mut targets);
@@ -1038,7 +1038,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_targets_name_the_package_itself_for_a_path_argument() {
+    fn read_inputs_targets_name_the_package_itself_for_a_path_argument() {
         let index = PathIndex::new([("pkg/src/a.ts", file_id(0))].into_iter());
         let mut targets = Vec::new();
         index.targets("pkg", "pkg", false, true, &mut targets);
@@ -1046,7 +1046,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_targets_skip_an_ancestor_of_the_package_for_a_path_argument() {
+    fn read_inputs_targets_skip_an_ancestor_of_the_package_for_a_path_argument() {
         let index = PathIndex::new([("pkg/sub/a.ts", file_id(0))].into_iter());
         let mut targets = Vec::new();
         index.targets("pkg", "pkg/sub", false, true, &mut targets);
@@ -1054,7 +1054,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_path_argument_of_the_package_root_names_each_file_of_the_package() {
+    fn read_inputs_path_argument_of_the_package_root_names_each_file_of_the_package() {
         for literal in ["./", "../"] {
             let resolved = resolved_package_files(&[literal], &[literal]);
             assert!(resolved.contains(&"pkg/src/unrelated.ts"), "{resolved:?}");
@@ -1063,13 +1063,13 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_path_argument_does_not_name_the_package_for_another_literal() {
+    fn read_inputs_path_argument_does_not_name_the_package_for_another_literal() {
         let resolved = resolved_package_files(&["./"], &["../"]);
         assert!(!resolved.contains(&"pkg/src/unrelated.ts"), "{resolved:?}");
     }
 
     #[test]
-    fn test_inputs_dot_slash_literal_does_not_name_an_unrelated_file_of_the_package() {
+    fn read_inputs_dot_slash_literal_does_not_name_an_unrelated_file_of_the_package() {
         let resolved = resolved_package_files(&["./"], &[]);
         assert!(!resolved.contains(&"pkg/src/unrelated.ts"), "{resolved:?}");
         assert!(
@@ -1079,7 +1079,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_parent_url_literal_does_not_name_an_unrelated_file_of_the_package() {
+    fn read_inputs_parent_url_literal_does_not_name_an_unrelated_file_of_the_package() {
         let resolved = resolved_package_files(&["../"], &[]);
         assert!(!resolved.contains(&"pkg/src/unrelated.ts"), "{resolved:?}");
         assert!(
@@ -1131,7 +1131,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_module_anchored_literal_names_the_files_under_a_directory() {
+    fn read_inputs_module_anchored_literal_names_the_files_under_a_directory() {
         assert_eq!(
             module_targets("pkg/src/infra/migrations.ts", &["../../db/migrations"], &[]),
             [
@@ -1142,7 +1142,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_module_unanchored_literal_resolves_against_the_package_root() {
+    fn read_inputs_module_unanchored_literal_resolves_against_the_package_root() {
         assert_eq!(
             module_targets("pkg/src/service/paths.ts", &[], &["../presets/recipes"]),
             ["pkg/presets/recipes/presets.json"]
@@ -1150,14 +1150,14 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_module_anchored_literal_does_not_resolve_against_the_package_root() {
+    fn read_inputs_module_anchored_literal_does_not_resolve_against_the_package_root() {
         assert!(
             module_targets("pkg/src/service/paths.ts", &["../presets/recipes"], &[]).is_empty()
         );
     }
 
     #[test]
-    fn test_inputs_module_literal_of_a_directory_that_holds_the_module_gives_no_edge() {
+    fn read_inputs_module_literal_of_a_directory_that_holds_the_module_gives_no_edge() {
         for literal in ["..", "../..", "../../src", "../../src/", "../infra", "."] {
             assert!(
                 module_targets("pkg/src/infra/migrations.ts", &[literal], &[literal]).is_empty(),
@@ -1167,7 +1167,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_module_literal_without_a_slash_names_an_exact_file_only() {
+    fn read_inputs_module_literal_without_a_slash_names_an_exact_file_only() {
         assert!(module_targets("pkg/src/service/paths.ts", &["db"], &["db", "presets"]).is_empty());
         assert_eq!(
             module_targets("pkg/src/service/paths.ts", &["../other.ts"], &[]),
@@ -1180,7 +1180,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_module_literal_that_cannot_resolve_gives_no_edge() {
+    fn read_inputs_module_literal_that_cannot_resolve_gives_no_edge() {
         assert!(module_targets(
             "pkg/src/service/paths.ts",
             &["/abs/db", "https://example.invalid/db", ""],
@@ -1190,7 +1190,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_without_leading_parents_strips_only_the_leading_segments() {
+    fn read_inputs_without_leading_parents_strips_only_the_leading_segments() {
         assert_eq!(without_leading_parents("../../a/../b"), "a/../b");
         assert_eq!(without_leading_parents("./../a"), "a");
         assert_eq!(without_leading_parents("../.."), "");

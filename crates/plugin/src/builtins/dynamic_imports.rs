@@ -8,9 +8,9 @@ use std::collections::HashSet;
 
 use soll_facts::custom::dynamic_require::DynamicRequireCollector;
 use soll_facts::custom::react_lazy::ReactLazyCollector;
-use soll_facts::custom::test_inputs::TestInputsCollector;
+use soll_facts::custom::read_inputs::ReadInputsCollector;
 use soll_facts::custom::traits::FactCollector;
-use soll_graph::reducer::builtins::test_inputs::TestInputsReducer;
+use soll_graph::reducer::builtins::read_inputs::ReadInputsReducer;
 use soll_graph::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 
 use crate::traits::{Plugin, PluginFeature, ReducerPhase};
@@ -48,8 +48,10 @@ impl Plugin for DynamicImportsPlugin {
                 default_enabled: true,
             },
             PluginFeature {
-                name: "test-inputs".to_string(),
-                description: "Detect files that a test reads without an import".to_string(),
+                name: "read-inputs".to_string(),
+                description:
+                    "Detect the files that a test or a source module reads without an import"
+                        .to_string(),
                 default_enabled: true,
             },
         ]
@@ -63,8 +65,8 @@ impl Plugin for DynamicImportsPlugin {
         if enabled.contains("lazy-detection") {
             collectors.push(Box::new(ReactLazyCollector::new()));
         }
-        if enabled.contains("test-inputs") {
-            collectors.push(Box::new(TestInputsCollector::new()));
+        if enabled.contains("read-inputs") {
+            collectors.push(Box::new(ReadInputsCollector::new()));
         }
         collectors
     }
@@ -77,8 +79,8 @@ impl Plugin for DynamicImportsPlugin {
     }
 
     fn graph_reducers(&self, enabled: &HashSet<String>) -> Vec<Box<dyn GraphReducer>> {
-        if enabled.contains("test-inputs") {
-            vec![Box::new(TestInputsReducer::new())]
+        if enabled.contains("read-inputs") {
+            vec![Box::new(ReadInputsReducer::new())]
         } else {
             vec![]
         }
@@ -118,7 +120,7 @@ mod tests {
 
     #[test]
     fn all_features_enabled_returns_expected_counts() {
-        let enabled: HashSet<String> = ["require-detection", "lazy-detection", "test-inputs"]
+        let enabled: HashSet<String> = ["require-detection", "lazy-detection", "read-inputs"]
             .iter()
             .map(|s| s.to_string())
             .collect();

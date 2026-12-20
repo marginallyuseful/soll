@@ -382,7 +382,7 @@ fn median_of(runs: &[Run], value: impl Fn(&Run) -> f64) -> f64 {
 fn report(label: &str, state: &str, runs: &[Run]) {
     let phase = |key: &str| median_of(runs, |run| run.phase(key) as f64) as u64;
     println!(
-        "BENCH {label} {state} selected={} bytes={} processWallMs={:.1} wallUs={} graphCacheUs={} manifestLoadUs={} outputUs={} factsUs={} reducersUs={} testInputsMs={} graphReducersMs={}",
+        "BENCH {label} {state} selected={} bytes={} processWallMs={:.1} wallUs={} graphCacheUs={} manifestLoadUs={} outputUs={} factsUs={} reducersUs={} readInputsMs={} graphReducersMs={}",
         runs[0].selected().len(),
         runs[0].stdout.len(),
         median_of(runs, |run| run.wall_ms),
@@ -392,7 +392,7 @@ fn report(label: &str, state: &str, runs: &[Run]) {
         phase("outputUs"),
         phase("factsUs"),
         phase("reducersUs"),
-        median_of(runs, |run| run.reducer_ms("TestInputs") as f64) as u64,
+        median_of(runs, |run| run.reducer_ms("ReadInputs") as f64) as u64,
         median_of(runs, Run::graph_reducers_ms) as u64,
     );
 }

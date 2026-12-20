@@ -17,11 +17,11 @@ use crate::custom::{
     php_exports::PhpExportCollector,
     playwright_config::PlaywrightConfigCollector,
     react_lazy::ReactLazyCollector,
+    read_inputs::ReadInputsCollector,
     rust_cfg::RustCfgCollector,
     rust_macro_use::RustMacroUseCollector,
     rust_test::RustTestDetector,
     rust_visibility::RustVisibilityCollector,
-    test_inputs::TestInputsCollector,
     traits::{AstRequirement, FactCollector},
     tsconfig_dep::TsconfigDepCollector,
     vite_config::ViteConfigCollector,
@@ -103,7 +103,7 @@ impl FactCollectorRegistry {
     /// 15. [`RustTestDetector`] — detects `#[cfg(test)] mod` blocks and `#[test]` functions
     /// 16. [`RustMacroUseCollector`] — detects `#[macro_use]` on mod and extern crate items
     /// 17. [`RustVisibilityCollector`] — extracts visibility modifiers from nested module bodies
-    /// 18. [`TestInputsCollector`]: records the files that a test reads without an import
+    /// 18. [`ReadInputsCollector`]: records the files that a test or a source module reads without an import
     ///
     /// This is the recommended setup for the CLI and full-featured adapters.
     pub fn with_defaults(self) -> Self {
@@ -124,7 +124,7 @@ impl FactCollectorRegistry {
             .add(RustTestDetector::new())
             .add(RustMacroUseCollector::new())
             .add(RustVisibilityCollector::new())
-            .add(TestInputsCollector::new())
+            .add(ReadInputsCollector::new())
     }
 
     /// Returns a slice of all registered collectors.

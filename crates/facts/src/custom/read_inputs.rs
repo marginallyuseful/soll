@@ -1,4 +1,4 @@
-//! `TestInputsCollector` records the files that a test or a source module reads without an import.
+//! `ReadInputsCollector` records the files that a test or a source module reads without an import.
 
 use std::collections::{HashMap, HashSet};
 
@@ -113,13 +113,13 @@ const MODULE_TEXT_MARKERS: [&str; 3] = ["join", "resolve", "URL"];
 /// another base gives an entry of [`MODULE_UNANCHORED_LITERALS`]. Plain string
 /// literals of a source module give no entry.
 #[derive(Debug)]
-pub struct TestInputsCollector {
+pub struct ReadInputsCollector {
     filter: FileFilter,
     entries: FileFilter,
 }
 
-impl TestInputsCollector {
-    /// Creates a new `TestInputsCollector` for test files and test directories.
+impl ReadInputsCollector {
+    /// Creates a new `ReadInputsCollector` for test files and test directories.
     pub fn new() -> Self {
         Self {
             filter: FileFilter::Glob(TEST_FILE_GLOBS.iter().map(|g| g.to_string()).collect()),
@@ -128,16 +128,16 @@ impl TestInputsCollector {
     }
 }
 
-impl Default for TestInputsCollector {
-    /// Returns a new `TestInputsCollector`.
+impl Default for ReadInputsCollector {
+    /// Returns a new `ReadInputsCollector`.
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl FactCollector for TestInputsCollector {
+impl FactCollector for ReadInputsCollector {
     fn name(&self) -> &str {
-        "TestInputs"
+        "ReadInputs"
     }
 
     fn languages(&self) -> &[Language] {
@@ -635,7 +635,7 @@ mod tests {
             file_id: FileId::new(InternId(0)),
             imports: &[],
         };
-        TestInputsCollector::new().collect(&ctx, &mut Interner::new(), &mut DiagnosticBag::new())
+        ReadInputsCollector::new().collect(&ctx, &mut Interner::new(), &mut DiagnosticBag::new())
     }
 
     fn collect(path: &str, source: &str) -> (Vec<String>, bool) {
@@ -653,7 +653,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_collector_records_joined_and_url_literals() {
+    fn read_inputs_collector_records_joined_and_url_literals() {
         let (literals, scans) = collect(
             "pkg/test/a.test.ts",
             "import { readFileSync } from \"node:fs\";\nconst a = join(process.cwd(), \"src\", \"x\");\nreadFileSync(new URL(\"../MARKS.md\", import.meta.url));\n",
@@ -667,7 +667,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_collector_gives_the_bare_path_of_an_input_call_a_trailing_slash() {
+    fn read_inputs_collector_gives_the_bare_path_of_an_input_call_a_trailing_slash() {
         let (literals, scans) = collect(
             "packages/app/test/a.test.ts",
             "import { readdirSync } from \"node:fs\";\nconst a = \"docs\";\nreaddirSync(join(process.cwd(), \"src\"));\nreaddirSync(\"lib/x\");\n",
@@ -687,7 +687,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_collector_records_the_path_argument_of_an_input_call() {
+    fn read_inputs_collector_records_the_path_argument_of_an_input_call() {
         let arguments = path_arguments(
             "pkg/test/a.test.ts",
             "import { readdirSync } from \"node:fs\";\nconst a = \"./\";\nreaddirSync(\"./fixtures\");\nreaddirSync(new URL(\"../\", import.meta.url));\nreaddirSync(\"data\");\n",
@@ -696,7 +696,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_collector_records_no_path_argument_for_a_plain_literal() {
+    fn read_inputs_collector_records_no_path_argument_for_a_plain_literal() {
         let arguments = path_arguments(
             "pkg/test/a.test.ts",
             "import { readdirSync } from \"node:fs\";\nconst a = \"./\";\nreaddirSync(directory);\nconst b = new URL(\"../\", import.meta.url);\n",
@@ -705,7 +705,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_collector_marks_a_non_literal_scan() {
+    fn read_inputs_collector_marks_a_non_literal_scan() {
         let (_, scans) = collect(
             "pkg/test/a.test.ts",
             "import { readdirSync } from \"node:fs\";\nreaddirSync(directory);\n",
@@ -714,7 +714,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_collector_skips_a_helper_in_a_nested_test_directory() {
+    fn read_inputs_collector_skips_a_helper_in_a_nested_test_directory() {
         let (_, scans) = collect(
             "pkg/test/bundle/client.ts",
             "import { readdirSync } from \"node:fs\";\nreaddirSync(DIST);\n",
@@ -723,7 +723,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_collector_keeps_the_literals_of_a_helper() {
+    fn read_inputs_collector_keeps_the_literals_of_a_helper() {
         let (literals, scans) = collect(
             "pkg/test/support/files.ts",
             "import { readFileSync } from \"node:fs\";\nreadFileSync(\"fixtures/a.txt\");\n",
@@ -736,7 +736,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_collector_marks_a_spec_file_outside_a_test_directory() {
+    fn read_inputs_collector_marks_a_spec_file_outside_a_test_directory() {
         let (_, scans) = collect(
             "pkg/src/a.spec.ts",
             "import { readdirSync } from \"node:fs\";\nreaddirSync(directory);\n",
@@ -745,7 +745,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_collector_skips_a_source_file() {
+    fn read_inputs_collector_skips_a_source_file() {
         let (literals, scans) = collect(
             "pkg/src/a.ts",
             "import { readdirSync } from \"node:fs\";\nreaddirSync(directory, \"x\");\n",
@@ -771,7 +771,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_collector_skips_http_create_server() {
+    fn read_inputs_collector_skips_http_create_server() {
         assert_none_scan(&[
             (
                 "named import",
@@ -793,7 +793,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_collector_skips_a_local_function_named_build() {
+    fn read_inputs_collector_skips_a_local_function_named_build() {
         assert_none_scan(&[
             (
                 "function declaration",
@@ -811,7 +811,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_collector_skips_a_scan_name_from_another_module() {
+    fn read_inputs_collector_skips_a_scan_name_from_another_module() {
         assert_none_scan(&[
             (
                 "relative module",
@@ -826,7 +826,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_collector_marks_vite_build() {
+    fn read_inputs_collector_marks_vite_build() {
         assert_all_scan(&[
             (
                 "named import",
@@ -840,7 +840,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_collector_marks_node_fs_reads() {
+    fn read_inputs_collector_marks_node_fs_reads() {
         assert_all_scan(&[
             (
                 "node:fs named",
@@ -878,7 +878,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_collector_marks_fs_promises() {
+    fn read_inputs_collector_marks_fs_promises() {
         assert_all_scan(&[
             (
                 "node:fs/promises named",
@@ -904,7 +904,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_collector_marks_glob_packages() {
+    fn read_inputs_collector_marks_glob_packages() {
         assert_all_scan(&[
             (
                 "fast-glob default",
@@ -930,7 +930,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_collector_marks_bundlers() {
+    fn read_inputs_collector_marks_bundlers() {
         assert_all_scan(&[
             (
                 "rollup",
@@ -956,7 +956,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_collector_skips_an_imported_call_with_a_literal_path() {
+    fn read_inputs_collector_skips_an_imported_call_with_a_literal_path() {
         let (literals, scans) = collect(
             "pkg/test/a.test.ts",
             "import { readFileSync } from \"node:fs\";\nreadFileSync(\"fixtures/a.txt\");\n",
@@ -982,7 +982,7 @@ mod tests {
             file_id: FileId::new(InternId(0)),
             imports: &[],
         };
-        let output = TestInputsCollector::new().collect(
+        let output = ReadInputsCollector::new().collect(
             &ctx,
             &mut Interner::new(),
             &mut DiagnosticBag::new(),
@@ -1000,7 +1000,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_collector_anchors_a_join_on_the_module_location() {
+    fn read_inputs_collector_anchors_a_join_on_the_module_location() {
         let (anchored, unanchored) = collect_module_literals(
             "pkg/src/infra/migrations.ts",
             "import path from \"node:path\";\nconst a = path.join(import.meta.dirname, \"..\", \"..\", \"db\", \"migrations\");\nconst b = path.resolve(__dirname, \"data\", \"x.json\");\n",
@@ -1010,7 +1010,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_collector_anchors_a_url_on_import_meta_url() {
+    fn read_inputs_collector_anchors_a_url_on_import_meta_url() {
         let (anchored, unanchored) = collect_module_literals(
             "pkg/src/a.ts",
             "const a = new URL(\"../data/x.json\", import.meta.url);\nconst b = new URL(\"../other\", base);\nconst c = new URL(\"https://example.invalid/a\");\n",
@@ -1020,7 +1020,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_collector_leaves_a_join_on_an_unknown_base_unanchored() {
+    fn read_inputs_collector_leaves_a_join_on_an_unknown_base_unanchored() {
         let (anchored, unanchored) = collect_module_literals(
             "pkg/src/service/paths.ts",
             "import { join as joinPath } from \"path\";\nconst root = joinPath(import.meta.dirname, \"..\");\nexport const recipes = joinPath(root, \"..\", \"presets\", \"recipes\");\n",
@@ -1030,7 +1030,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_collector_binds_a_required_path_module() {
+    fn read_inputs_collector_binds_a_required_path_module() {
         let (anchored, unanchored) = collect_module_literals(
             "pkg/src/a.js",
             "const { join } = require(\"node:path\");\nconst path = require(\"path\");\njoin(__dirname, \"a\");\npath.join(base, \"b\", \"c\");\n",
@@ -1040,7 +1040,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_collector_skips_a_join_that_is_not_bound_to_the_path_module() {
+    fn read_inputs_collector_skips_a_join_that_is_not_bound_to_the_path_module() {
         let (anchored, unanchored) = collect_module_literals(
             "pkg/src/a.ts",
             "import { join } from \"./helpers\";\nimport url from \"node:url\";\njoin(import.meta.dirname, \"a\");\nurl.join(base, \"b\");\nlocal.join(base, \"c\");\n",
@@ -1050,7 +1050,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_collector_skips_the_plain_string_literals_of_a_module() {
+    fn read_inputs_collector_skips_the_plain_string_literals_of_a_module() {
         let (anchored, unanchored) = collect_module_literals(
             "pkg/src/a.ts",
             "import { join } from \"node:path\";\nconst kind = \"presets/recipes\";\nconst tpl = `data/x.json`;\njoin(base);\njoin(base, name);\n",
@@ -1060,7 +1060,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inputs_collector_keeps_the_test_rules_for_a_test_file() {
+    fn read_inputs_collector_keeps_the_test_rules_for_a_test_file() {
         let (literals, _) = collect(
             "pkg/test/a.test.ts",
             "const kind = \"presets/recipes\";\njoin(base, \"a\", \"b\");\n",

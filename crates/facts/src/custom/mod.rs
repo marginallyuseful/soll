@@ -22,8 +22,8 @@ pub mod jest_mock;
 /// `VitestMockCollector` — detects `vi.mock('./path')` and related Vitest call patterns.
 pub mod vitest_mock;
 
-/// `TestInputsCollector` records the files that a test reads without an import.
-pub mod test_inputs;
+/// `ReadInputsCollector` records the files that a test or a source module reads without an import.
+pub mod read_inputs;
 
 /// `VitestInSourceCollector` — detects `import.meta.vitest` usage and `@vitest-environment`
 /// directives in TypeScript and JavaScript files.
