@@ -84,6 +84,7 @@ Marked **[enforced]** = wired into a tool that fails the build. **[guidance]** =
 - **[enforced]** Lockfile YAML goes through `soll_lockfile::yaml::read_documents` (or `read_single_document`), never `serde_yaml::from_str`: a pnpm 12 lockfile has two documents. CI: `crates/lockfile/tests/yaml_reader_scan_tests.rs`.
 - **[enforced]** `package.json` changes go through the field diff in `crates/lockfile/src/package_json.rs`; only the listed resolution fields deopt, each with a reason that names the field. CI: `crates/lockfile/tests/package_json_diff_tests.rs`.
 - **[enforced]** Lockfile importer changes select the importer's files that use the changed names; a workspace deopt is only for changes soll cannot attribute. CI: `crates/lockfile/tests/pnpm_importers_tests.rs`, `crates/cli/tests/pnpm_importers_cli_tests.rs`.
+- **[enforced]** A fact collector that records the specifier of `import()`, `require.resolve` or `import.meta.resolve` reads it through `non_literal::resolve_call_specifier` (a template literal with a static package prefix gives the package name) inside an `oxc_ast_visit::Visit` walk, never through a hand-written statement walk. CI: `crates/facts/tests/meta_resolve_package_edge_tests.rs`, `crates/cli/tests/meta_resolve_package_edge_cli_tests.rs`.
 - **[enforced]** TDD via `tdd-guard` (see TDD and formatting section).
 - **[enforced]** Formatting via oxfmt / rustfmt on save (see TDD and formatting section).
 - **[enforced]** Hook parity between `.claude/hooks.json` and `.pi/extensions/hooks.ts` (CI: `check-agent-parity`).
