@@ -10,7 +10,7 @@ const DEPENDENCY_FIELDS: [&str; 4] = [
     "optionalDependencies",
 ];
 
-const RESOLUTION_FIELDS: [&str; 15] = [
+const RESOLUTION_FIELDS: [&str; 16] = [
     "name",
     "exports",
     "main",
@@ -26,6 +26,7 @@ const RESOLUTION_FIELDS: [&str; 15] = [
     "pnpm",
     "overrides",
     "resolutions",
+    "sideEffects",
 ];
 
 #[derive(Debug, Default)]

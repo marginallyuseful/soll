@@ -112,7 +112,7 @@ impl LockfileParser for PnpmLockfileParser {
 ///
 /// A lone document is the project document. Otherwise the project document is
 /// the first document that is not an environment document.
-fn split_documents(mut documents: Vec<Value>) -> (Vec<Value>, Value) {
+pub(crate) fn split_documents(mut documents: Vec<Value>) -> (Vec<Value>, Value) {
     let empty = || Value::Mapping(serde_yaml::Mapping::new());
     if documents.len() <= 1 {
         return (Vec::new(), documents.pop().unwrap_or_else(empty));

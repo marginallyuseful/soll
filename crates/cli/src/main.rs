@@ -565,7 +565,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     let deopts_start = Instant::now();
     let task: SelectionTask = args.task.into();
     let root_relative_changed = root_relative_paths(&changed_file_paths, &graph_input.root, &cwd);
-    let (changed_packages, deopts) = resolve_changed_packages(
+    let (changed_packages, importer_changes, deopts) = resolve_changed_packages(
         &root_relative_changed,
         args.base.as_deref(),
         manifest_deopt_enabled,
@@ -634,7 +634,12 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     let changed_files_us = (affected_start - changed_files_start)
         .as_micros()
         .saturating_sub(deopts_us as u128) as u64;
-    let mut affected = AffectedSet::compute_with_deps(&changed_ids, &changed_packages, graph, task);
+    let seed_ids: Vec<soll_core::FileId> = changed_ids
+        .iter()
+        .copied()
+        .chain(soll_graph::importer_seed_files(graph, &importer_changes))
+        .collect();
+    let mut affected = AffectedSet::compute_with_deps(&seed_ids, &changed_packages, graph, task);
 
     // Conservative-deopt safety net (F-1): a manifest change that could not
     // be diffed precisely must never leave the affected set empty. Union in
@@ -707,7 +712,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     // Build the files list — always annotated, with optional explain reason.
     let files: Vec<AffectedFileEntry> = if args.explain {
         let explained = explain_affected(
-            &changed_ids,
+            &seed_ids,
             &changed_packages,
             graph,
             interner,
@@ -2248,8 +2253,13 @@ fn resolve_changed_packages(
     manifest_deopt_enabled: bool,
     task: SelectionTask,
     root: &Path,
-) -> (HashSet<String>, Vec<soll_lockfile::manifest::Deopt>) {
+) -> (
+    HashSet<String>,
+    Vec<soll_lockfile::manifest::ImporterChange>,
+    Vec<soll_lockfile::manifest::Deopt>,
+) {
     let mut changed_packages = HashSet::new();
+    let mut importer_changes = Vec::new();
     let mut deopts: Vec<soll_lockfile::manifest::Deopt> = Vec::new();
 
     if manifest_deopt_enabled && !changed.is_empty() {
@@ -2288,13 +2298,14 @@ fn resolve_changed_packages(
         let resolution =
             soll_lockfile::manifest::resolve_manifest_changes(changed, &read_base, &read_current);
         changed_packages.extend(resolution.changed_packages);
+        importer_changes.extend(resolution.importer_changes);
         deopts.extend(resolution.deopts);
         if task == SelectionTask::Test {
             deopts.retain(|deopt| !deopt.is_bazel());
         }
     }
 
-    (changed_packages, deopts)
+    (changed_packages, importer_changes, deopts)
 }
 
 /// Reads the old (base-ref) version of a file from git.

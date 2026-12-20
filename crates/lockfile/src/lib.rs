@@ -15,6 +15,7 @@
 pub mod composite;
 pub mod diff;
 pub mod error;
+mod importers;
 pub mod manifest;
 mod package_json;
 pub mod parser;
