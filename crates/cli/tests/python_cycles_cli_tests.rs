@@ -212,3 +212,18 @@ fn unreadable_baseline_counts_as_empty() {
     assert_eq!(run.exit_code, Some(1), "{}", run.envelope);
     assert_eq!(run.data("stale")[0]["cycle"], json!(["a.py", "b.py"]));
 }
+
+#[test]
+fn shrunk_cycle_passes_and_its_baseline_entry_is_removable() {
+    let repository = repository_with_baseline(
+        &[("a.py", "import b\n"), B_IMPORTS_A, ("c.py", "VALUE = 1\n")],
+        &json!([["a.py", "b.py", "c.py"]]).to_string(),
+    );
+
+    let run = strict_cycle_check(repository.path());
+
+    assert_eq!(run.exit_code, Some(0), "{}", run.envelope);
+    assert_eq!(run.data("cycles"), &json!([["a.py", "b.py"]]));
+    assert_eq!(run.data("stale"), &json!([]));
+    assert_eq!(run.data("removable"), &json!([["a.py", "b.py", "c.py"]]));
+}
