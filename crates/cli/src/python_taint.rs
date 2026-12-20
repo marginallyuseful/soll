@@ -257,3 +257,59 @@ fn is_temporary(
     visiting.pop();
     temporary
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soll_core::{Annotations, Interner, RootRelativePath};
+    use soll_parser::python::{PythonBound, PythonSite};
+
+    const BOUNDED_READER: &str = "tests/test_bounded.py";
+    const UNBOUNDED_READER: &str = "tests/test_unbounded.py";
+
+    fn collected_test_with_reader(
+        interner: &mut Interner,
+        path: &str,
+        class: PythonSiteClass,
+    ) -> FileNode {
+        let mut annotations = Annotations::new();
+        annotations.set(&PYTEST_TEST, &vec![".".to_string()]);
+        annotations.set(
+            &PYTHON_SITES,
+            &vec![PythonSite {
+                kind: PythonSiteKind::ReaderUnresolved,
+                class: Some(class),
+                start: 0,
+                end: 1,
+                line: 1,
+                column: 1,
+            }],
+        );
+        FileNode {
+            file_id: FileId::new(interner.intern(path)),
+            path: RootRelativePath::new(path),
+            annotations,
+        }
+    }
+
+    #[test]
+    fn bounded_reader_in_a_collected_test_file_does_not_taint() {
+        let mut interner = Interner::new();
+        let mut graph = ImportGraph::new();
+        let bounded = PythonSiteClass::Bounded(PythonBound::Prefix("data/".to_string()));
+        for (path, class) in [
+            (BOUNDED_READER, bounded),
+            (UNBOUNDED_READER, PythonSiteClass::Unbounded),
+        ] {
+            graph.add_node(collected_test_with_reader(&mut interner, path, class));
+        }
+
+        let tainted: Vec<&str> = tainted_python_files(&graph)
+            .into_iter()
+            .filter_map(|file| graph.node(file))
+            .map(|node| node.path.as_str())
+            .collect();
+
+        assert_eq!(tainted, [UNBOUNDED_READER]);
+    }
+}
