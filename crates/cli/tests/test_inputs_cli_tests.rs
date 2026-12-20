@@ -860,3 +860,114 @@ fn test_inputs_import_specifier_adds_no_edge_to_an_unrelated_file_of_the_directo
         "{IMPORT_UNRELATED} selects {IMPORT_TEST}; selected: {files:?}"
     );
 }
+
+const ASSET_IMPORT_JSON_TEST: &str = "packages/asset/test/import-json/import-json.test.ts";
+const ASSET_IMPORT_JSON: &str = "packages/asset/test/import-json/data.json";
+const ASSET_REQUIRE_JSON_TEST: &str = "packages/asset/test/require-json/require-json.test.ts";
+const ASSET_REQUIRE_JSON: &str = "packages/asset/test/require-json/data.json";
+const ASSET_CSS_TEST: &str = "packages/asset/test/css/css.test.ts";
+const ASSET_CSS: &str = "packages/asset/test/css/styles.css";
+const ASSET_RAW_TEST: &str = "packages/asset/test/raw/raw.test.ts";
+const ASSET_RAW: &str = "packages/asset/test/raw/a.md";
+const ASSET_UNRELATED_FILES: [&str; 4] = [
+    "packages/asset/test/import-json/other.json",
+    "packages/asset/test/require-json/other.json",
+    "packages/asset/test/css/other.css",
+    "packages/asset/test/raw/b.md",
+];
+
+fn asset_specifier_repository() -> TempDir {
+    let repository = repository();
+    let root = repository.path();
+    for (path, content) in [
+        (
+            "packages/asset/package.json",
+            r#"{ "name": "@acme/asset", "version": "1.0.0" }"#,
+        ),
+        (
+            ASSET_IMPORT_JSON_TEST,
+            "import { expect, it } from \"vitest\";\nimport data from \"./data.json\";\n\nit(\"has data\", () => {\n  expect(data).toBeDefined();\n});\n",
+        ),
+        (ASSET_IMPORT_JSON, "{ \"a\": 1 }\n"),
+        (
+            ASSET_REQUIRE_JSON_TEST,
+            "import { expect, it } from \"vitest\";\n\nconst data = require(\"./data.json\");\n\nit(\"has data\", () => {\n  expect(data).toBeDefined();\n});\n",
+        ),
+        (ASSET_REQUIRE_JSON, "{ \"a\": 1 }\n"),
+        (
+            ASSET_CSS_TEST,
+            "import { expect, it } from \"vitest\";\nimport \"./styles.css\";\n\nit(\"loads styles\", () => {\n  expect(true).toBe(true);\n});\n",
+        ),
+        (ASSET_CSS, ".a { color: red; }\n"),
+        (
+            ASSET_RAW_TEST,
+            "import { expect, it } from \"vitest\";\nimport text from \"./a.md?raw\";\n\nit(\"has text\", () => {\n  expect(text).toBeDefined();\n});\n",
+        ),
+        (ASSET_RAW, "# a\n"),
+        (ASSET_UNRELATED_FILES[0], "{ \"b\": 2 }\n"),
+        (ASSET_UNRELATED_FILES[1], "{ \"b\": 2 }\n"),
+        (ASSET_UNRELATED_FILES[2], ".b { color: blue; }\n"),
+        (ASSET_UNRELATED_FILES[3], "# b\n"),
+    ] {
+        add_file(root, path, content);
+    }
+    repository
+}
+
+fn assert_selects_for_task(root: &Path, changed: &str, test: &str, unrelated: &str) {
+    let task = ["--task", "test"];
+    let files = selected_with(root, changed, &task);
+    assert!(
+        files.contains(test),
+        "{changed} does not select {test}; selected: {files:?}"
+    );
+    let files = selected_with(root, unrelated, &task);
+    assert!(
+        !files.contains(test),
+        "{unrelated} selects {test}; selected: {files:?}"
+    );
+}
+
+#[test]
+fn test_inputs_json_import_selects_the_importing_test_for_a_changed_data_file() {
+    let repository = asset_specifier_repository();
+    assert_selects_for_task(
+        repository.path(),
+        ASSET_IMPORT_JSON,
+        ASSET_IMPORT_JSON_TEST,
+        ASSET_UNRELATED_FILES[0],
+    );
+}
+
+#[test]
+fn test_inputs_json_require_selects_the_requiring_test_for_a_changed_data_file() {
+    let repository = asset_specifier_repository();
+    assert_selects_for_task(
+        repository.path(),
+        ASSET_REQUIRE_JSON,
+        ASSET_REQUIRE_JSON_TEST,
+        ASSET_UNRELATED_FILES[1],
+    );
+}
+
+#[test]
+fn test_inputs_css_import_selects_the_importing_test_for_a_changed_stylesheet() {
+    let repository = asset_specifier_repository();
+    assert_selects_for_task(
+        repository.path(),
+        ASSET_CSS,
+        ASSET_CSS_TEST,
+        ASSET_UNRELATED_FILES[2],
+    );
+}
+
+#[test]
+fn test_inputs_raw_query_import_selects_the_importing_test_for_a_changed_markdown_file() {
+    let repository = asset_specifier_repository();
+    assert_selects_for_task(
+        repository.path(),
+        ASSET_RAW,
+        ASSET_RAW_TEST,
+        ASSET_UNRELATED_FILES[3],
+    );
+}
