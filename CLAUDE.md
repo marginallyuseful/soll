@@ -78,6 +78,7 @@ If you commit outside an agent session, run `cargo fmt` and `bun run format` you
 
 Marked **[enforced]** = wired into a tool that fails the build. **[guidance]** = preference, not enforced; reviewers may flag.
 
+- **[enforced]** Write JSON with `soll_core::json` (`to_string`, `to_string_pretty`) and iterate a `serde_json::Map` with `soll_core::json::sorted_entries`, so that each JSON output has sorted keys. `clippy.toml` (`disallowed-methods`) and `crates/core/tests/json_map_loop_scan_tests.rs` reject the raw `serde_json` calls and map loops.
 - **[enforced]** No `TODO`/`FIXME`/`HACK`/`XXX` comments. Blocked at the agent's tool layer (Claude hook + pi extension) and by `clippy::todo` / `clippy::unimplemented` denials in CI.
 - **[enforced]** No clones on `Copy` types and no provably-redundant `.clone()` calls. `clippy::clone_on_copy` and `clippy::redundant_clone` denied workspace-wide.
 - **[enforced]** Test code follows the same lints as production code: CI runs `cargo clippy --workspace --all-targets -- -D warnings`. Allow a lint only on the smallest item that needs it.
