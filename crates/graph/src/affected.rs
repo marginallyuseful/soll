@@ -202,14 +202,17 @@ impl AffectedSet {
     ///
     /// Runs a worklist on the reverse (imported_by) index until no file's
     /// [`Changed`] value grows. A changed file, a non-barrel and a barrel that
-    /// reached a wildcard edge change all of their exports. A barrel that only
-    /// reached named edges changes the names on those edges, and a file is
-    /// processed again each time its value grows. An importer joins the set
-    /// only when its edge reads a changed name or carries no name.
+    /// reached a wildcard edge change all of their exports. For
+    /// [`SelectionTask::Typecheck`], a barrel that only reached named edges
+    /// changes the names on those edges, and a file is processed again each
+    /// time its value grows. An importer joins the set only when its edge reads
+    /// a changed name or carries no name. For [`SelectionTask::Test`], every
+    /// reached barrel passes [`Changed::All`] to its importers.
     ///
     /// The `task` decides which edges the worklist follows, see [`SelectionTask`].
     ///
-    /// Symbol-level filtering through barrels assumes that a re-exported module has no top-level side effects.
+    /// For [`SelectionTask::Typecheck`], symbol-level filtering through barrels
+    /// assumes that a re-exported module has no top-level side effects.
     pub fn compute(changed: &[FileId], graph: &ImportGraph, task: SelectionTask) -> Self {
         Self::compute_inner(changed, &HashSet::new(), graph, task)
     }
