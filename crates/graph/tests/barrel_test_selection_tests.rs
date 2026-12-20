@@ -195,3 +195,13 @@ fn barrel_test_selection_typecheck_task_prunes_a_barrel_after_a_package_deopt() 
     assert!(got.contains("src/index.ts"), "selected: {got:?}");
     assert!(!got.contains("src/c.test.ts"), "selected: {got:?}");
 }
+
+#[test]
+fn compute_for_tests_selects_a_test_through_a_barrel_for_a_module_it_does_not_import() {
+    let r = single_barrel();
+    let affected = AffectedSet::compute_for_tests(&[id_of(&r, "src/b.ts")], &r.graph);
+    assert!(
+        affected.is_affected(id_of(&r, "src/a.test.ts")),
+        "src/a.test.ts must be selected"
+    );
+}
