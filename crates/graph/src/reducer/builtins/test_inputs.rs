@@ -6,7 +6,8 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use soll_core::FileId;
 use soll_facts::custom::test_inputs::{
-    MODULE_ANCHORED_LITERALS, MODULE_UNANCHORED_LITERALS, TEST_INPUT_LITERALS, TEST_SCANS_PACKAGE,
+    MODULE_ANCHORED_LITERALS, MODULE_UNANCHORED_LITERALS, TEST_INPUT_LITERALS,
+    TEST_PATH_ARGUMENT_LITERALS, TEST_SCANS_PACKAGE,
 };
 
 use crate::reducer::traits::GraphReducer;
@@ -22,7 +23,8 @@ use crate::types::{EdgeKind, FileEdge, FileNode};
 /// without a `/` resolves to an exact file only, never to a directory. A test that
 /// scans or reads a path that is not a literal depends on each file of its
 /// package, or on each file of its own directory tree when the package root is
-/// the repository root.
+/// the repository root. A literal that names the package root itself gives no
+/// edge, unless it is the path argument of an fs or bundler call.
 ///
 /// A source module that reads data files next to its own code gets the same
 /// edges from [`MODULE_ANCHORED_LITERALS`] and [`MODULE_UNANCHORED_LITERALS`].
@@ -48,6 +50,7 @@ struct TestInputs<'a> {
     test: FileId,
     path: &'a str,
     literals: Vec<&'a str>,
+    path_arguments: Vec<&'a str>,
     scans_package: bool,
 }
 
@@ -195,7 +198,14 @@ impl<'a> PathIndex<'a> {
         self.under(candidate, targets);
     }
 
-    fn targets(&self, candidate: &str, package: &str, exact_only: bool, targets: &mut Vec<FileId>) {
+    fn targets(
+        &self,
+        candidate: &str,
+        package: &str,
+        exact_only: bool,
+        path_argument: bool,
+        targets: &mut Vec<FileId>,
+    ) {
         if candidate.is_empty() || candidate.len() > self.longest {
             return;
         }
@@ -206,7 +216,7 @@ impl<'a> PathIndex<'a> {
         if exact_only {
             return;
         }
-        if contains(candidate, package) && candidate != package {
+        if contains(candidate, package) && !(path_argument && candidate == package) {
             return;
         }
         self.under(candidate, targets);
@@ -297,6 +307,7 @@ impl Resolver<'_> {
     fn resolve_literal(
         &self,
         literal: &str,
+        path_argument: bool,
         directory: &str,
         package: &str,
         buffer: &mut String,
@@ -309,7 +320,8 @@ impl Resolver<'_> {
         if self.index.may_name(literal) {
             for base in [directory, package, ""] {
                 if normalize_into(buffer, base, literal) {
-                    self.index.targets(buffer, package, exact_only, raw);
+                    self.index
+                        .targets(buffer, package, exact_only, path_argument, raw);
                 }
             }
         }
@@ -318,7 +330,8 @@ impl Resolver<'_> {
         }
         for (_, path, rest) in self.packages.matches(literal) {
             if normalize_into(buffer, path, rest) {
-                self.index.targets(buffer, package, false, raw);
+                self.index
+                    .targets(buffer, package, false, path_argument, raw);
             }
         }
     }
@@ -381,6 +394,7 @@ impl Resolver<'_> {
         for literal in &test.literals {
             self.resolve_literal(
                 literal,
+                test.path_arguments.contains(literal),
                 directory,
                 package,
                 &mut scratch.buffer,
@@ -461,6 +475,10 @@ fn build_edges(ctx: &ReducerContext<'_>) -> Vec<Vec<FileEdge>> {
                 .annotations
                 .get_strs(&TEST_INPUT_LITERALS)
                 .unwrap_or_default();
+            let path_arguments = node
+                .annotations
+                .get_strs(&TEST_PATH_ARGUMENT_LITERALS)
+                .unwrap_or_default();
             let scans_package = node
                 .annotations
                 .get(&TEST_SCANS_PACKAGE)
@@ -469,6 +487,7 @@ fn build_edges(ctx: &ReducerContext<'_>) -> Vec<Vec<FileEdge>> {
                 test: node.file_id,
                 path: node.path.as_str(),
                 literals,
+                path_arguments,
                 scans_package,
             })
         })
@@ -558,6 +577,7 @@ fn drop_literals(ctx: &mut ReducerContext<'_>) {
         .nodes_by_path()
         .filter(|node| {
             node.annotations.has(&TEST_INPUT_LITERALS)
+                || node.annotations.has(&TEST_PATH_ARGUMENT_LITERALS)
                 || node.annotations.has(&MODULE_ANCHORED_LITERALS)
                 || node.annotations.has(&MODULE_UNANCHORED_LITERALS)
         })
@@ -566,6 +586,7 @@ fn drop_literals(ctx: &mut ReducerContext<'_>) {
     for id in carriers {
         if let Some(node) = ctx.graph.node_mut(id) {
             node.annotations.remove(&TEST_INPUT_LITERALS);
+            node.annotations.remove(&TEST_PATH_ARGUMENT_LITERALS);
             node.annotations.remove(&MODULE_ANCHORED_LITERALS);
             node.annotations.remove(&MODULE_UNANCHORED_LITERALS);
         }
@@ -677,6 +698,7 @@ mod tests {
         candidate: &str,
         package: &str,
         exact_only: bool,
+        path_argument: bool,
     ) -> Vec<FileId> {
         if let Some(id) = by_path.get(candidate) {
             return vec![*id];
@@ -684,7 +706,7 @@ mod tests {
         if exact_only {
             return Vec::new();
         }
-        if reference_contains(candidate, package) && candidate != package {
+        if reference_contains(candidate, package) && !(path_argument && candidate == package) {
             return Vec::new();
         }
         reference_under(by_path, candidate)
@@ -712,8 +734,15 @@ mod tests {
                 }
             }
             let exact_only = !literal.contains('/');
+            let path_argument = test.path_arguments.contains(literal);
             for candidate in candidates.iter().filter(|candidate| !candidate.is_empty()) {
-                targets.extend(reference_targets(by_path, candidate, package, exact_only));
+                targets.extend(reference_targets(
+                    by_path,
+                    candidate,
+                    package,
+                    exact_only,
+                    path_argument,
+                ));
             }
         }
         if test.scans_package {
@@ -797,21 +826,32 @@ mod tests {
         let mut resolved = 0;
         for (path, package) in CONTEXTS {
             for literal in &literals {
-                let test = TestInputs {
-                    test: file_id(PATHS.len()),
-                    path,
-                    literals: vec![literal.as_str()],
-                    scans_package: false,
-                };
-                resolver.resolve(&test, package, &mut scratch);
-                let expected = reference_resolve(&by_path, &packages, &test, package);
-                assert_eq!(scratch.unique, expected, "{path} {literal:?}");
-                resolved += usize::from(!expected.is_empty());
+                for path_argument in [false, true] {
+                    let test = TestInputs {
+                        test: file_id(PATHS.len()),
+                        path,
+                        literals: vec![literal.as_str()],
+                        path_arguments: if path_argument {
+                            vec![literal.as_str()]
+                        } else {
+                            Vec::new()
+                        },
+                        scans_package: false,
+                    };
+                    resolver.resolve(&test, package, &mut scratch);
+                    let expected = reference_resolve(&by_path, &packages, &test, package);
+                    assert_eq!(
+                        scratch.unique, expected,
+                        "{path} {literal:?} {path_argument}"
+                    );
+                    resolved += usize::from(!expected.is_empty());
+                }
             }
             let scan = TestInputs {
                 test: file_id(PATHS.len()),
                 path,
                 literals: Vec::new(),
+                path_arguments: Vec::new(),
                 scans_package: true,
             };
             resolver.resolve(&scan, package, &mut scratch);
@@ -850,6 +890,7 @@ mod tests {
                     test: file_id(PATHS.len()),
                     path,
                     literals: chunk.iter().map(String::as_str).collect(),
+                    path_arguments: chunk.iter().map(String::as_str).step_by(2).collect(),
                     scans_package: false,
                 };
                 resolver.resolve(&test, package, &mut scratch);
@@ -910,12 +951,12 @@ mod tests {
         let index =
             PathIndex::new([("docs/guide.md", file_id(0)), ("Makefile", file_id(1))].into_iter());
         let mut targets = Vec::new();
-        index.targets("docs", "", true, &mut targets);
+        index.targets("docs", "", true, false, &mut targets);
         assert!(targets.is_empty());
-        index.targets("docs", "", false, &mut targets);
+        index.targets("docs", "", false, false, &mut targets);
         assert_eq!(targets, vec![file_id(0)]);
         targets.clear();
-        index.targets("Makefile", "", true, &mut targets);
+        index.targets("Makefile", "", true, false, &mut targets);
         assert_eq!(targets, vec![file_id(1)]);
     }
 
@@ -923,7 +964,7 @@ mod tests {
     fn test_inputs_targets_skip_an_ancestor_of_the_package() {
         let index = PathIndex::new([("packages/ui/a.ts", file_id(0))].into_iter());
         let mut targets = Vec::new();
-        index.targets("packages", "packages/ui", false, &mut targets);
+        index.targets("packages", "packages/ui", false, false, &mut targets);
         assert!(targets.is_empty());
     }
 
@@ -931,9 +972,9 @@ mod tests {
     fn test_inputs_targets_skip_a_candidate_longer_than_any_path() {
         let index = PathIndex::new([("a/b.ts", file_id(0))].into_iter());
         let mut targets = Vec::new();
-        index.targets("a/b.ts/c.ts", "", false, &mut targets);
+        index.targets("a/b.ts/c.ts", "", false, false, &mut targets);
         assert!(targets.is_empty());
-        index.targets("a/b.ts", "", false, &mut targets);
+        index.targets("a/b.ts", "", false, false, &mut targets);
         assert_eq!(targets, vec![file_id(0)]);
     }
 
@@ -954,7 +995,7 @@ mod tests {
         "pkg/fixtures/data.json",
     ];
 
-    fn resolved_package_files(literals: &[&str]) -> Vec<&'static str> {
+    fn resolved_package_files(literals: &[&str], path_arguments: &[&str]) -> Vec<&'static str> {
         let packages: Vec<(String, String)> = Vec::new();
         let resolver = Resolver {
             index: PathIndex::new(
@@ -969,6 +1010,7 @@ mod tests {
             test: file_id(2),
             path: PACKAGE_FILES[2],
             literals: literals.to_vec(),
+            path_arguments: path_arguments.to_vec(),
             scans_package: false,
         };
         let mut scratch = Scratch::default();
@@ -991,13 +1033,44 @@ mod tests {
     fn test_inputs_targets_skip_the_package_itself_for_a_literal() {
         let index = PathIndex::new([("pkg/src/a.ts", file_id(0))].into_iter());
         let mut targets = Vec::new();
-        index.targets("pkg", "pkg", false, &mut targets);
+        index.targets("pkg", "pkg", false, false, &mut targets);
         assert!(targets.is_empty());
     }
 
     #[test]
+    fn test_inputs_targets_name_the_package_itself_for_a_path_argument() {
+        let index = PathIndex::new([("pkg/src/a.ts", file_id(0))].into_iter());
+        let mut targets = Vec::new();
+        index.targets("pkg", "pkg", false, true, &mut targets);
+        assert_eq!(targets, vec![file_id(0)]);
+    }
+
+    #[test]
+    fn test_inputs_targets_skip_an_ancestor_of_the_package_for_a_path_argument() {
+        let index = PathIndex::new([("pkg/sub/a.ts", file_id(0))].into_iter());
+        let mut targets = Vec::new();
+        index.targets("pkg", "pkg/sub", false, true, &mut targets);
+        assert!(targets.is_empty());
+    }
+
+    #[test]
+    fn test_inputs_path_argument_of_the_package_root_names_each_file_of_the_package() {
+        for literal in ["./", "../"] {
+            let resolved = resolved_package_files(&[literal], &[literal]);
+            assert!(resolved.contains(&"pkg/src/unrelated.ts"), "{resolved:?}");
+            assert!(resolved.contains(&"pkg/fixtures/data.json"), "{resolved:?}");
+        }
+    }
+
+    #[test]
+    fn test_inputs_path_argument_does_not_name_the_package_for_another_literal() {
+        let resolved = resolved_package_files(&["./"], &["../"]);
+        assert!(!resolved.contains(&"pkg/src/unrelated.ts"), "{resolved:?}");
+    }
+
+    #[test]
     fn test_inputs_dot_slash_literal_does_not_name_an_unrelated_file_of_the_package() {
-        let resolved = resolved_package_files(&["./"]);
+        let resolved = resolved_package_files(&["./"], &[]);
         assert!(!resolved.contains(&"pkg/src/unrelated.ts"), "{resolved:?}");
         assert!(
             !resolved.contains(&"pkg/fixtures/data.json"),
@@ -1007,7 +1080,7 @@ mod tests {
 
     #[test]
     fn test_inputs_parent_url_literal_does_not_name_an_unrelated_file_of_the_package() {
-        let resolved = resolved_package_files(&["../"]);
+        let resolved = resolved_package_files(&["../"], &[]);
         assert!(!resolved.contains(&"pkg/src/unrelated.ts"), "{resolved:?}");
         assert!(
             !resolved.contains(&"pkg/fixtures/data.json"),

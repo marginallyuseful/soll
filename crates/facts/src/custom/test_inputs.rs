@@ -17,6 +17,14 @@ use crate::custom::traits::{
 pub const TEST_INPUT_LITERALS: AnnotationKey<Vec<String>> =
     AnnotationKey::new("test_input_literals", TypeTag::VecString);
 
+/// Path literals that are the path argument of an fs or bundler call of a test
+/// file, in the form that [`TEST_INPUT_LITERALS`] holds them. A path without a
+/// `/` has the trailing `/` of its second entry. A literal of
+/// [`TEST_INPUT_LITERALS`] that is not in this list did not come from such a
+/// call.
+pub const TEST_PATH_ARGUMENT_LITERALS: AnnotationKey<Vec<String>> =
+    AnnotationKey::new("test_path_argument_literals", TypeTag::VecString);
+
 /// Path literals of a source module that start at the module itself, as in
 /// `join(import.meta.dirname, "..", "db")` or `new URL("../db", import.meta.url)`.
 pub const MODULE_ANCHORED_LITERALS: AnnotationKey<Vec<String>> =
@@ -94,7 +102,8 @@ const MODULE_TEXT_MARKERS: [&str; 3] = ["join", "resolve", "URL"];
 /// only when its callee is bound to an import or a `require` of a file system
 /// or bundler module, or is a member of such a binding. The literal path of
 /// such a call that has no `/` gets a second entry with a trailing `/`, so
-/// that it still names a directory.
+/// that it still names a directory. Each literal path of such a call also gives
+/// one entry of [`TEST_PATH_ARGUMENT_LITERALS`].
 ///
 /// A source module outside the test globs gives only the path literals of
 /// `join` and `resolve` calls that are bound to `node:path` or `path`, and of
@@ -171,6 +180,14 @@ impl FactCollector for TestInputsCollector {
         if !literals.is_empty() {
             output.annotations.set(&TEST_INPUT_LITERALS, &literals);
         }
+        let mut path_arguments = visitor.path_arguments;
+        path_arguments.sort_unstable();
+        path_arguments.dedup();
+        if !path_arguments.is_empty() {
+            output
+                .annotations
+                .set(&TEST_PATH_ARGUMENT_LITERALS, &path_arguments);
+        }
         if visitor.scans_package && self.entries.matches(ctx.path) {
             output.annotations.set(&TEST_SCANS_PACKAGE, &true);
         }
@@ -218,7 +235,21 @@ struct ImportBindings {
 struct InputVisitor {
     bindings: ImportBindings,
     literals: Vec<String>,
+    path_arguments: Vec<String>,
     scans_package: bool,
+}
+
+impl InputVisitor {
+    fn push_path_argument(&mut self, path: String) {
+        let path = if path.contains('/') {
+            path
+        } else {
+            let directory = format!("{path}/");
+            self.literals.push(directory.clone());
+            directory
+        };
+        self.path_arguments.push(path);
+    }
 }
 
 fn required_module(call: &CallExpression<'_>) -> Option<String> {
@@ -574,8 +605,7 @@ impl<'a> Visit<'a> for InputVisitor {
         }
         if self.bindings.is_input_call(call) {
             match call.arguments.first().and_then(literal_path) {
-                Some(path) if !path.contains('/') => self.literals.push(format!("{path}/")),
-                Some(_) => {}
+                Some(path) => self.push_path_argument(path),
                 None => self.scans_package = true,
             }
         }
@@ -591,7 +621,7 @@ mod tests {
     use oxc_span::SourceType;
     use soll_core::{FileId, InternId, RootRelativePath};
 
-    fn collect(path: &str, source: &str) -> (Vec<String>, bool) {
+    fn collect_output(path: &str, source: &str) -> CollectorOutput {
         let allocator = Allocator::default();
         let parsed = Parser::new(&allocator, source, SourceType::ts()).parse();
         let path = RootRelativePath::from_forward_slash(path);
@@ -605,11 +635,11 @@ mod tests {
             file_id: FileId::new(InternId(0)),
             imports: &[],
         };
-        let output = TestInputsCollector::new().collect(
-            &ctx,
-            &mut Interner::new(),
-            &mut DiagnosticBag::new(),
-        );
+        TestInputsCollector::new().collect(&ctx, &mut Interner::new(), &mut DiagnosticBag::new())
+    }
+
+    fn collect(path: &str, source: &str) -> (Vec<String>, bool) {
+        let output = collect_output(path, source);
         (
             output
                 .annotations
@@ -647,6 +677,31 @@ mod tests {
         assert!(!literals.contains(&"docs/".to_string()));
         assert!(!literals.contains(&"lib/x/".to_string()));
         assert!(!scans);
+    }
+
+    fn path_arguments(path: &str, source: &str) -> Vec<String> {
+        collect_output(path, source)
+            .annotations
+            .get(&TEST_PATH_ARGUMENT_LITERALS)
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn test_inputs_collector_records_the_path_argument_of_an_input_call() {
+        let arguments = path_arguments(
+            "pkg/test/a.test.ts",
+            "import { readdirSync } from \"node:fs\";\nconst a = \"./\";\nreaddirSync(\"./fixtures\");\nreaddirSync(new URL(\"../\", import.meta.url));\nreaddirSync(\"data\");\n",
+        );
+        assert_eq!(arguments, vec!["../", "./fixtures", "data/"]);
+    }
+
+    #[test]
+    fn test_inputs_collector_records_no_path_argument_for_a_plain_literal() {
+        let arguments = path_arguments(
+            "pkg/test/a.test.ts",
+            "import { readdirSync } from \"node:fs\";\nconst a = \"./\";\nreaddirSync(directory);\nconst b = new URL(\"../\", import.meta.url);\n",
+        );
+        assert!(arguments.is_empty(), "{arguments:?}");
     }
 
     #[test]
