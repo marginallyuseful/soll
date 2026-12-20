@@ -92,7 +92,7 @@ const READ_DOCTEST_SUFFIXES: [&str; 3] = [".txt", ".rst", ".md"];
 fn unread_doctest_files(
     configs: &BTreeMap<String, Vec<ConfigFile>>,
     tracked: &[String],
-) -> Vec<Diagnostic> {
+) -> Vec<(Diagnostic, String)> {
     let mut reports = Vec::new();
     for config in configs.values().flatten() {
         let globs: BTreeSet<&str> = variants_of(config)
@@ -106,12 +106,15 @@ fn unread_doctest_files(
                 .any(|suffix| path.ends_with(suffix))
                 && globs.iter().any(|glob| path_may_match(glob, path))
         });
-        reports.extend(unread.map(|path| Diagnostic {
-            file: config.path.clone(),
-            reason: format!(
-                "--doctest-glob: soll reads doctest examples only in .txt, .rst and .md files, \
-                 so it cannot see the imports of {path}"
-            ),
+        reports.extend(unread.map(|path| {
+            let report = Diagnostic {
+                file: config.path.clone(),
+                reason: format!(
+                    "--doctest-glob: soll reads doctest examples only in .txt, .rst and .md files, \
+                     so it cannot see the imports of {path}"
+                ),
+            };
+            (report, path.clone())
         }));
     }
     reports
@@ -157,6 +160,7 @@ pub struct PytestProjects {
     plugin_modules: Vec<PluginModule>,
     unread_entry_points: Vec<UnreadEntryPoints>,
     doctest_skipped: HashSet<String>,
+    unread_doctest_files: BTreeSet<String>,
     defaults: Settings,
     diagnostics: Vec<Diagnostic>,
     testpath_roots: HashMap<(String, Variant), Vec<String>>,
@@ -363,7 +367,12 @@ impl PytestProjects {
             }
         }
 
-        diagnostics.extend(unread_doctest_files(&configs, tracked));
+        let unread_doctest_reports = unread_doctest_files(&configs, tracked);
+        let unread_doctest_files = unread_doctest_reports
+            .iter()
+            .map(|(_, path)| path.clone())
+            .collect();
+        diagnostics.extend(unread_doctest_reports.into_iter().map(|(report, _)| report));
 
         let mut projects = PytestProjects {
             configs,
@@ -372,6 +381,7 @@ impl PytestProjects {
             plugin_modules,
             unread_entry_points,
             doctest_skipped,
+            unread_doctest_files,
             defaults: Settings::default(),
             diagnostics,
             testpath_roots: HashMap::new(),
@@ -759,6 +769,12 @@ impl PytestProjects {
     /// pytest loads such a plugin in every run of the environment, so each entry runs all its tests.
     pub fn unread_entry_points(&self) -> &[UnreadEntryPoints] {
         &self.unread_entry_points
+    }
+
+    /// Tells if a `--doctest-glob` collects `path` with a suffix whose doctest examples soll does not read.
+    /// soll cannot see the imports of such a file, so each entry that collects it runs all its tests.
+    pub fn is_unread_doctest_file(&self, path: &str) -> bool {
+        self.unread_doctest_files.contains(path)
     }
 
     /// Returns the directories pytest can put on `sys.path` for a test at `path`.

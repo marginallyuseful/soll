@@ -73,6 +73,11 @@ pub const PYTEST_AFTER_DESELECT_HOOK: AnnotationKey<bool> =
 pub const PYTEST_UNREAD_ENTRY_POINTS: AnnotationKey<bool> =
     AnnotationKey::new("python.pytest_unread_entry_points", TypeTag::Bool);
 
+/// Annotation key on a test file that a `--doctest-glob` collects with a suffix that soll does not read.
+/// soll cannot see the imports of the file, so the projection runs all tests of each entry that collects it.
+pub const PYTEST_UNREAD_DOCTEST_FILE: AnnotationKey<bool> =
+    AnnotationKey::new("python.pytest_unread_doctest_file", TypeTag::Bool);
+
 /// Annotation key on a changed `pyproject.toml`, `setup.cfg` or `setup.py` that can declare `pytest11`
 /// entry points in its old or new state. Such a file has the reach of an installed plugin,
 /// so the projection runs all tests of each entry.

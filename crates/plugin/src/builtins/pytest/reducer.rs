@@ -20,7 +20,7 @@ use soll_resolver::python_index::{PythonModuleIndex, PythonRoots};
 use super::{
     ancestors, parent, sys_path_of, PYTEST_AFTER_DESELECT_HOOK, PYTEST_CHECKER_PLUGIN,
     PYTEST_CONFIG_PARSED, PYTEST_ENTRY_POINT_REFERENCE, PYTEST_NODE_ID_OUTSIDE_ROOTDIR,
-    PYTEST_SESSION_CONFTEST, PYTEST_TEST, PYTEST_UNREAD_ENTRY_POINTS,
+    PYTEST_SESSION_CONFTEST, PYTEST_TEST, PYTEST_UNREAD_DOCTEST_FILE, PYTEST_UNREAD_ENTRY_POINTS,
 };
 
 const PYTHON_SUFFIX: &str = ".py";
@@ -105,6 +105,9 @@ impl GraphReducer for PytestReducer {
             let from = node_of(ctx, path);
             if let (true, Some(node)) = (is_test, ctx.graph.node_mut(from)) {
                 node.annotations.set(&PYTEST_TEST, &rootdirs);
+                if projects.is_unread_doctest_file(path) {
+                    node.annotations.set(&PYTEST_UNREAD_DOCTEST_FILE, &true);
+                }
                 let node_ids = node_ids_outside_rootdirs(&projects, &rootdirs, path);
                 if !node_ids.is_empty() {
                     node.annotations

@@ -11,7 +11,8 @@
 //! can share a node id. `args` deselects a node id only when no file with that node id is selected.
 //! After pytest's deselect step, each difference to the full run sets `runAll`: a hook that sees
 //! the item list, a test file outside the rootdir without a known node id, a `pytest11` entry
-//! point of the environment, and a config whose `addopts` enable pytest-mypy.
+//! point of the environment, a config whose `addopts` enable pytest-mypy, and a doctest file
+//! with a suffix whose examples soll does not read.
 //! A changed file that can declare `pytest11` entry points has the reach of an installed plugin.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -26,7 +27,7 @@ use super::manifest::REQUIREMENTS_DIRECTORY;
 use super::{
     ancestors, parent, PYTEST_AFTER_DESELECT_HOOK, PYTEST_CHANGED_ENTRY_POINTS,
     PYTEST_CHECKER_PLUGIN, PYTEST_CONFIG_PARSED, PYTEST_NODE_ID_OUTSIDE_ROOTDIR,
-    PYTEST_SESSION_CONFTEST, PYTEST_TEST, PYTEST_UNREAD_ENTRY_POINTS,
+    PYTEST_SESSION_CONFTEST, PYTEST_TEST, PYTEST_UNREAD_DOCTEST_FILE, PYTEST_UNREAD_ENTRY_POINTS,
 };
 use crate::traits::ProjectionContext;
 
@@ -70,6 +71,7 @@ enum RunAllReason {
     AfterDeselectHook { path: String },
     TestFilesOutsideRootdir { path: String },
     CheckerPlugin { option: String },
+    DoctestFileUnread { path: String },
 }
 
 #[derive(Default)]
@@ -264,9 +266,15 @@ fn add_test_file(selections: &mut Selections, node: &FileNode, affected: &Affect
         .get(&PYTEST_NODE_ID_OUTSIDE_ROOTDIR)
         .unwrap_or_default();
     let path = node.path.as_str();
+    let unread_doctest_file = node.annotations.has(&PYTEST_UNREAD_DOCTEST_FILE);
     for rootdir in rootdirs {
         let node_id = node_id(path, &rootdir, &node_ids_outside);
         let selection = selections.entry(rootdir).or_default();
+        if unread_doctest_file {
+            selection.reasons.push(RunAllReason::DoctestFileUnread {
+                path: path.to_string(),
+            });
+        }
         selection.node_ids.insert(path.to_string(), node_id);
         if affected.is_affected(node.file_id) {
             selection.affected_tests.insert(path.to_string());
