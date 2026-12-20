@@ -59,6 +59,36 @@ pub struct AffectedData {
     /// diffed precisely (F-1). Empty when no changed path was a manifest,
     /// or every manifest change was diffed precisely.
     pub deopts: Vec<DeoptInfo>,
+    /// Changed Bazel files, sorted by path and unique. Present for every
+    /// task. With `--task test` a Bazel file selects no test and has no
+    /// deopt; this list is where the file shows up.
+    pub bazel_changes: Vec<BazelChangeInfo>,
+}
+
+/// A JSON-serializable changed Bazel file.
+///
+/// Mirrors [`soll_lockfile::manifest::BazelChange`] with the kind as a plain
+/// string: `"build"`, `"workspace"` or `"macro"`.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BazelChangeInfo {
+    /// The repo-relative path of the changed file.
+    pub path: String,
+    /// `"build"`, `"workspace"` or `"macro"`.
+    pub kind: &'static str,
+    /// The Bazel package directory relative to the repository root, without
+    /// a leading `//` and without a trailing `/`. Empty for the root.
+    pub package: String,
+}
+
+impl From<&soll_lockfile::manifest::BazelChange> for BazelChangeInfo {
+    fn from(change: &soll_lockfile::manifest::BazelChange) -> Self {
+        BazelChangeInfo {
+            path: change.path.clone(),
+            kind: change.kind.as_str(),
+            package: change.package.clone(),
+        }
+    }
 }
 
 /// A JSON-serializable conservative-deopt record.
