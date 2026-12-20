@@ -46,8 +46,14 @@ When a changed path classifies as a dependency manifest (`pnpm-lock.yaml`,
   pre-image (`--base`, defaulting to `HEAD`): the changed packages feed into
   `AffectedSet::compute_with_deps`, so files importing a bumped dependency
   are correctly included.
-- **Everything else** (a bare `package.json` dependency edit, an
-  unparseable/unsupported lockfile, or no base pre-image available) is
+- **`package.json`** is diffed by field: a registry dependency edit feeds
+  the changed name into `compute_with_deps`. A `workspace:`, `link:`,
+  `file:` or `portal:` dependency edit, and a change of any field outside
+  the inert list (`version`, `description`, `keywords`, `license`,
+  `author`, `contributors`, `repository`, `homepage`, `bugs`, `funding`,
+  `private`), deopts the manifest's package as below.
+- **Everything else** (an unparseable/unsupported lockfile, or no base
+  pre-image available) is
   conservatively **deopted**: the manifest's package (or the whole
   workspace, for a root manifest) is unioned into the affected set and a
   deopt record is surfaced in the JSON envelope's `data.deopts`. A
