@@ -87,6 +87,36 @@ fn doctest_globs(settings: &Settings) -> impl Iterator<Item = &str> {
     configured.chain(default)
 }
 
+const READ_DOCTEST_SUFFIXES: [&str; 3] = [".txt", ".rst", ".md"];
+
+fn unread_doctest_files(
+    configs: &BTreeMap<String, Vec<ConfigFile>>,
+    tracked: &[String],
+) -> Vec<Diagnostic> {
+    let mut reports = Vec::new();
+    for config in configs.values().flatten() {
+        let globs: BTreeSet<&str> = variants_of(config)
+            .iter()
+            .flat_map(|(_, settings)| settings.addopts.doctest_globs.iter())
+            .map(String::as_str)
+            .collect();
+        let unread = tracked.iter().filter(|path| {
+            !READ_DOCTEST_SUFFIXES
+                .iter()
+                .any(|suffix| path.ends_with(suffix))
+                && globs.iter().any(|glob| path_may_match(glob, path))
+        });
+        reports.extend(unread.map(|path| Diagnostic {
+            file: config.path.clone(),
+            reason: format!(
+                "--doctest-glob: soll reads doctest examples only in .txt, .rst and .md files, \
+                 so it cannot see the imports of {path}"
+            ),
+        }));
+    }
+    reports
+}
+
 fn variants_of(config: &ConfigFile) -> Vec<(Variant, &Settings)> {
     let mut variants = vec![(Variant::Base, &config.settings)];
     if let Some(overridden) = config.settings.override_variant.as_deref() {
@@ -332,6 +362,8 @@ impl PytestProjects {
                 doctest_skipped.insert(path.clone());
             }
         }
+
+        diagnostics.extend(unread_doctest_files(&configs, tracked));
 
         let mut projects = PytestProjects {
             configs,

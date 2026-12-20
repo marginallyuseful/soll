@@ -519,3 +519,35 @@ fn testpaths_may_point_outside_the_config_directory() {
     assert!(p.is_test_file("shared/tests/check_x.py"));
     assert!(!p.is_test_file("shared/check_y.py"));
 }
+
+#[test]
+fn doctest_glob_file_with_an_unread_suffix_is_reported() {
+    let p = ini_with_files(
+        "addopts = --doctest-glob=*.doctest\n",
+        &["docs/usage.doctest", "docs/usage.rst"],
+    );
+
+    let reports: Vec<(&str, &str)> = p
+        .diagnostics()
+        .iter()
+        .map(|d| (d.file.as_str(), d.reason.as_str()))
+        .collect();
+    assert_eq!(
+        reports,
+        [(
+            "pytest.ini",
+            "--doctest-glob: soll reads doctest examples only in .txt, .rst and .md files, \
+             so it cannot see the imports of docs/usage.doctest"
+        )]
+    );
+}
+
+#[test]
+fn doctest_glob_file_with_a_read_suffix_is_not_reported() {
+    let p = ini_with_files(
+        "addopts = --doctest-glob=*.rst --doctest-glob=*.md\n",
+        &["docs/usage.rst", "docs/notes.md", "docs/test_a.txt"],
+    );
+
+    assert!(p.diagnostics().is_empty());
+}
