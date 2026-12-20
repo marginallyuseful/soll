@@ -19,6 +19,8 @@ pub struct AliasMap {
     pub entries: Vec<AliasEntry>,
 }
 
+impl soll_core::annotations::OrderedPayload for AliasMap {}
+
 /// A single alias entry mapping a find pattern to a replacement string.
 ///
 /// The `find` field can be a plain string (for exact/prefix matching) or a

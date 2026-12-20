@@ -51,7 +51,7 @@ fn insert_rust_fact(
 
     let mut parsed_annotations = Annotations::new();
     if !kind_map.is_empty() {
-        parsed_annotations.set(&soll_parser::rust::RUST_KIND, &kind_map);
+        parsed_annotations.set_map(&soll_parser::rust::RUST_KIND, &kind_map);
     }
 
     let fact = FileFact {
@@ -765,9 +765,9 @@ mod rust_glob_specifier {
                 .collect()
         };
         let mut annotations = Annotations::new();
-        annotations.set(&soll_parser::rust::RUST_KIND, &to_map(kinds));
+        annotations.set_map(&soll_parser::rust::RUST_KIND, &to_map(kinds));
         if !path_overrides.is_empty() {
-            annotations.set(
+            annotations.set_map(
                 &soll_parser::rust::RUST_PATH_OVERRIDE,
                 &to_map(path_overrides),
             );

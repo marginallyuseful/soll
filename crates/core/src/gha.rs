@@ -81,3 +81,5 @@ pub struct GhaJobInfo {
     /// Empty when the job has no dependencies.
     pub needs: Vec<String>,
 }
+
+impl crate::annotations::OrderedPayload for GhaJobInfo {}

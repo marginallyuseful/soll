@@ -10,6 +10,8 @@ mod annotations {
         count: u32,
     }
 
+    impl soll_core::annotations::OrderedPayload for TestPayload {}
+
     /// Local test key for a `TestPayload` value.
     ///
     /// Re-uses [`TypeTag::GhaJobInfo`] as a stand-in since there is no

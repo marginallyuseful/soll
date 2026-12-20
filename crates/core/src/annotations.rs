@@ -132,6 +132,32 @@ impl TypeTag {
     }
 }
 
+/// Marks a payload type whose serialized bytes do not depend on hash order.
+///
+/// [`Annotations::set`] accepts only payloads that implement this trait.
+/// `HashMap`, `HashSet`, `FxHashMap` and `FxHashSet` do not implement it, so a
+/// hash collection stored with `set` fails to compile. Store a `HashMap` with
+/// [`Annotations::set_map`], which writes the entries in key order.
+///
+/// Implement the trait for a struct or enum only when no field, at any depth,
+/// is a hash collection. A downstream crate cannot implement it for a standard
+/// hash collection, because the trait and the type are both foreign there:
+///
+/// ```compile_fail,E0117
+/// use std::collections::HashMap;
+/// use soll_core::annotations::OrderedPayload;
+///
+/// impl OrderedPayload for HashMap<String, String> {}
+/// ```
+pub trait OrderedPayload {}
+
+impl OrderedPayload for bool {}
+impl OrderedPayload for u8 {}
+impl OrderedPayload for u32 {}
+impl OrderedPayload for String {}
+impl OrderedPayload for [u8; 8] {}
+impl<T: OrderedPayload> OrderedPayload for Vec<T> {}
+
 /// A statically-typed annotation key that pairs a string name with a [`TypeTag`].
 ///
 /// The phantom type parameter `T` ties the key to a specific Rust type at
@@ -297,7 +323,7 @@ impl Annotations {
     /// let mut annotations = Annotations::new();
     /// annotations.set(&KEY, &vec![HashMap::new()]);
     /// ```
-    pub fn set<T: Serialize>(&mut self, key: &AnnotationKey<T>, value: &T) {
+    pub fn set<T: Serialize + OrderedPayload>(&mut self, key: &AnnotationKey<T>, value: &T) {
         let payload = postcard::to_allocvec(value).expect("postcard serialization must not fail");
         self.set_payload(key.name, key.tag, &payload);
     }
@@ -311,7 +337,7 @@ impl Annotations {
     pub fn set_map<K, V>(&mut self, key: &AnnotationKey<HashMap<K, V>>, value: &HashMap<K, V>)
     where
         K: Serialize + Ord,
-        V: Serialize,
+        V: Serialize + OrderedPayload,
     {
         let ordered: BTreeMap<&K, &V> = value.iter().collect();
         let payload =

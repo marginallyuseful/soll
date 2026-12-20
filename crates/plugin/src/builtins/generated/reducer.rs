@@ -71,6 +71,8 @@ pub struct GeneratedAnnotation {
     pub command: Option<String>,
 }
 
+impl soll_core::annotations::OrderedPayload for GeneratedAnnotation {}
+
 /// Enrichment reducer that computes whether each generated dist file is stale.
 ///
 /// For each graph node matching the configured file patterns, the reducer:

@@ -62,6 +62,8 @@ pub struct GeneratedHeaderAnnotation {
     pub command: Option<String>,
 }
 
+impl soll_core::annotations::OrderedPayload for GeneratedHeaderAnnotation {}
+
 /// Maximum number of bytes read from a dist file for header extraction.
 ///
 /// Only the first 4 KB is needed because headers are always at the top of the

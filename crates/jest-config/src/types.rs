@@ -54,6 +54,8 @@ pub struct JestConfig {
     pub skipped: Vec<SkippedConfigKey>,
 }
 
+impl soll_core::annotations::OrderedPayload for JestConfig {}
+
 /// A single static file or package reference found in a Jest config option.
 ///
 /// A `ConfigFileRef` pairs a config option kind (e.g. `Transform`) with the
