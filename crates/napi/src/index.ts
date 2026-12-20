@@ -152,7 +152,14 @@ interface NativeBindings {
 export interface SollInstance {
   readonly graph: GraphResult;
   rebuild(changedFiles: string[]): GraphResult;
-  getAffectedFiles(changedFiles: string[]): AffectedResult;
+  /**
+   * Returns all files transitively affected by the changed files.
+   *
+   * Takes `changedFiles` only. A second argument, for example
+   * `{ task: "test" }`, throws an Error that names `getAffectedTestFiles`.
+   * The type of the second parameter is `never`, so passing it is a type error.
+   */
+  getAffectedFiles(changedFiles: string[], removedOptions?: never): AffectedResult;
   /**
    * Returns the files that a change affects, selected for running tests.
    *

@@ -280,12 +280,21 @@ impl SollInner {
 
     /// Runs `getAffectedFiles` for the napi wrapper.
     ///
-    /// `_second_argument` is the JS type of the second argument of the call.
+    /// `second_argument` is the JS type of the second argument of the call.
+    /// The method takes `changedFiles` only. Any second argument that is not
+    /// `undefined` is an error that names `getAffectedTestFiles`.
     pub fn call_get_affected_files(
         &self,
         changed_files: &[String],
-        _second_argument: napi::ValueType,
+        second_argument: napi::ValueType,
     ) -> napi::Result<JsAffectedResult> {
+        if second_argument != napi::ValueType::Undefined {
+            return Err(napi::Error::from_reason(
+                "getAffectedFiles takes changedFiles only and no options. \
+                 Use getAffectedTestFiles(changedFiles) to select tests."
+                    .to_string(),
+            ));
+        }
         Ok(self.get_affected_files(changed_files, SelectionTask::default()))
     }
 
@@ -1024,7 +1033,9 @@ impl Soll {
 
     /// Returns all files transitively affected by the given changed files.
     ///
-    /// Takes no task. Selection follows every edge, as `SelectionTask::default()` does.
+    /// Takes `changedFiles` only. Selection follows every edge, as
+    /// `SelectionTask::default()` does. A second argument that is not
+    /// `undefined` throws an error that names `getAffectedTestFiles`.
     #[napi]
     pub fn get_affected_files(
         &self,
