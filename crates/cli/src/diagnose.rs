@@ -14,12 +14,19 @@
 //! The Python and pytest plugins add graph edges, not specifier wins, so the
 //! graph nodes show them: a `.py` file, and a file that a pytest run collects.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
 
+use soll_core::config::SollConfig;
+use soll_core::plugin_config::{PluginConfig, PluginEntry};
+use soll_core::vfs::Vfs;
 use soll_graph::reducer::builtins::barrel_classifier::BARREL;
 use soll_graph::reducer::pipeline::PipelineAttribution;
-use soll_graph::types::ImportGraph;
+use soll_graph::types::{EdgeKind, ImportGraph};
 use soll_plugin::builtins::pytest::PYTEST_TEST;
+use soll_plugin::registry::PluginRegistry;
+
+use crate::graph_builder::build_graph_for_diagnose;
 
 const PYTHON_SUFFIX: &str = ".py";
 const PYTHON_PLUGIN: &str = "python";
@@ -41,6 +48,12 @@ pub struct DiagnoseResult {
     /// or fact collectors (without specifier reducers) are not detected by
     /// attribution alone.
     pub detected_plugins: HashSet<String>,
+    /// Graph elements each plugin adds beyond its specifier wins, keyed by plugin name.
+    ///
+    /// Measured by building the graph without the plugin and counting the edges,
+    /// node annotations and external packages that only the full build has.
+    /// A plugin with a count above zero is recommended as enabled.
+    pub plugin_contributions: BTreeMap<String, usize>,
 }
 
 impl DiagnoseResult {
@@ -66,8 +79,103 @@ impl DiagnoseResult {
             reducer_wins,
             has_barrel_annotations,
             detected_plugins,
+            plugin_contributions: BTreeMap::new(),
         }
     }
+
+    /// Returns the plugins that own a reducer with a specifier win.
+    ///
+    /// These plugins are enabled by the win and need no measurement.
+    pub fn plugins_with_specifier_wins(&self) -> HashSet<String> {
+        self.reducer_wins
+            .iter()
+            .filter(|(_, count)| **count > 0)
+            .filter_map(|(name, _)| reducer_to_plugin(name))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Returns the result with the measured plugin contributions set.
+    pub fn with_plugin_contributions(mut self, contributions: BTreeMap<String, usize>) -> Self {
+        self.plugin_contributions = contributions;
+        self
+    }
+}
+
+/// Counts the graph elements that `with_plugin` has and `without_plugin` lacks.
+///
+/// Elements are file edges (by importer path, target path and kind), node
+/// annotation keys (by path) and external packages. An annotation whose
+/// payload is all zero bytes (an empty list, `None`, `false`) is not counted.
+pub fn graph_contribution(with_plugin: &ImportGraph, without_plugin: &ImportGraph) -> usize {
+    let edges_without = edge_keys(without_plugin);
+    let annotations_without = annotation_keys(without_plugin);
+    let new_edges = edge_keys(with_plugin).difference(&edges_without).count();
+    let new_annotations = annotation_keys(with_plugin)
+        .difference(&annotations_without)
+        .count();
+    let new_externals = with_plugin
+        .external_node_count()
+        .saturating_sub(without_plugin.external_node_count());
+    new_edges + new_annotations + new_externals
+}
+
+fn edge_keys(graph: &ImportGraph) -> HashSet<(String, String, EdgeKind)> {
+    graph
+        .edge_arena()
+        .iter()
+        .filter_map(|edge| {
+            let from = graph.node(edge.from)?.path.as_str().to_owned();
+            let to = graph.node(edge.to)?.path.as_str().to_owned();
+            Some((from, to, edge.kind))
+        })
+        .collect()
+}
+
+fn annotation_keys(graph: &ImportGraph) -> HashSet<(String, String)> {
+    graph
+        .nodes()
+        .flat_map(|node| {
+            let path = node.path.as_str();
+            node.annotations
+                .raw_entries()
+                .iter()
+                .filter(|annotation| annotation.value.iter().skip(1).any(|byte| *byte != 0))
+                .map(move |annotation| (path.to_owned(), annotation.key.clone()))
+        })
+        .collect()
+}
+
+/// Measures what each built-in plugin adds to the graph of `root`.
+///
+/// For every plugin in [`ALL_BUILTIN_PLUGINS`] that is not in `skip`, builds the
+/// graph with that plugin disabled and compares it with `full_graph`.
+/// Returns the count of graph elements per plugin name.
+pub fn measure_plugin_contributions(
+    root: &Path,
+    vfs: &dyn Vfs,
+    full_graph: &ImportGraph,
+    skip: &HashSet<String>,
+) -> Result<BTreeMap<String, usize>, String> {
+    let mut contributions = BTreeMap::new();
+    for &plugin_name in ALL_BUILTIN_PLUGINS {
+        if skip.contains(plugin_name) {
+            continue;
+        }
+        let disabled = PluginConfig {
+            plugins: BTreeMap::from([(plugin_name.to_owned(), PluginEntry::Enabled(false))]),
+        };
+        let registry = PluginRegistry::new()
+            .with_defaults()
+            .with_config(&disabled)?;
+        let (without_plugin, _) =
+            build_graph_for_diagnose(root, vfs, &registry, SollConfig::all_provisions())?;
+        contributions.insert(
+            plugin_name.to_owned(),
+            graph_contribution(full_graph, &without_plugin.graph),
+        );
+    }
+    Ok(contributions)
 }
 
 fn plugins_detected_from_nodes(graph: &ImportGraph) -> HashSet<String> {
@@ -118,9 +226,9 @@ fn reducer_to_plugin(reducer_name: &str) -> Option<&'static str> {
 
 /// All built-in plugin names, in standard registration order.
 ///
-/// Used by [`generate_toml_recommendation`] to emit a `[plugins]` section
-/// that covers all built-in plugins, marking detected ones as `true` and
-/// undetected ones as `false`.
+/// Used by [`generate_toml_recommendation`] and [`measure_plugin_contributions`]
+/// to cover all built-in plugins. A plugin is `true` when it resolved a
+/// specifier or adds graph elements, and `false` when it adds nothing.
 const ALL_BUILTIN_PLUGINS: &[&str] = &[
     "kotlin",
     "php",
@@ -213,28 +321,26 @@ pub fn generate_toml_recommendation(result: &DiagnoseResult) -> String {
 
     lines.push(String::new());
 
-    // [plugins] section — recommend which plugins to enable/disable
-    // based on which plugin-contributed reducers resolved specifiers.
-    // Only emitted when at least one plugin was detected, to keep the
-    // output minimal for projects that don't use any plugin features.
-    if !result.detected_plugins.is_empty() {
+    if !result.detected_plugins.is_empty() || !result.plugin_contributions.is_empty() {
         lines.push("[plugins]".to_string());
         for &plugin_name in ALL_BUILTIN_PLUGINS {
-            let detected = result.detected_plugins.contains(plugin_name);
-            if detected {
-                // Collect evidence: which reducers from this plugin contributed.
-                let evidence: Vec<String> = sorted_wins(&result.reducer_wins)
-                    .into_iter()
-                    .filter(|(name, count)| {
-                        **count > 0 && reducer_to_plugin(name) == Some(plugin_name)
-                    })
-                    .map(|(name, count)| format!("# {name} resolved {count} specifier(s)"))
-                    .collect();
-                for comment in &evidence {
-                    lines.push(comment.clone());
-                }
+            let wins = sorted_wins(&result.reducer_wins)
+                .into_iter()
+                .filter(|(name, count)| **count > 0 && reducer_to_plugin(name) == Some(plugin_name))
+                .map(|(name, count)| format!("# {name} resolved {count} specifier(s)"));
+            lines.extend(wins);
+            let contribution = result
+                .plugin_contributions
+                .get(plugin_name)
+                .copied()
+                .unwrap_or(0);
+            if contribution > 0 {
+                lines.push(format!(
+                    "# {plugin_name} adds {contribution} edge(s), annotation(s) or package(s)"
+                ));
             }
-            lines.push(format!("{plugin_name} = {detected}"));
+            let enabled = result.detected_plugins.contains(plugin_name) || contribution > 0;
+            lines.push(format!("{plugin_name} = {enabled}"));
         }
         lines.push(String::new());
     }

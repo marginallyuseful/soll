@@ -39,7 +39,9 @@ use std::time::Instant;
 use clap::{Args, Parser, Subcommand};
 
 use soll_cli::affected::{AffectedData, AffectedFileEntry, DeoptInfo};
-use soll_cli::diagnose::{generate_toml_recommendation, DiagnoseResult};
+use soll_cli::diagnose::{
+    generate_toml_recommendation, measure_plugin_contributions, DiagnoseResult,
+};
 use soll_cli::explain::{explain_affected, resolve_path};
 use soll_cli::graph_builder::{
     build_graph, build_graph_with_mode, build_graph_with_overlay, GraphBuildOptions, GraphTiming,
@@ -1438,6 +1440,17 @@ fn run_diagnose(args: DiagnoseArgs) -> Result<(), i32> {
         })?;
 
     let diagnose_result = DiagnoseResult::from_attribution(&attribution, &result.graph);
+    let contributions = measure_plugin_contributions(
+        &cwd,
+        &OsFs,
+        &result.graph,
+        &diagnose_result.plugins_with_specifier_wins(),
+    )
+    .map_err(|e| {
+        eprintln!("error: {e}");
+        1i32
+    })?;
+    let diagnose_result = diagnose_result.with_plugin_contributions(contributions);
     let toml = generate_toml_recommendation(&diagnose_result);
 
     if args.write {
