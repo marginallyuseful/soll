@@ -906,3 +906,80 @@ fn test_literal_that_names_a_file_keeps_its_edge_next_to_a_directory_dependency(
         ["tests/data"]
     );
 }
+
+const TEST_THAT_PASSES_A_FILE_NAME: (&str, &str) = (
+    "tests/test_case.py",
+    "from tests.utils import load\n\n\ndef test_case():\n    assert load(\"case.json\")\n",
+);
+
+#[test]
+fn helper_that_reads_a_path_prefix_with_a_parameter_depends_on_the_prefix_directory() {
+    let result = build(&[
+        ("tests/__init__.py", EMPTY),
+        (
+            "tests/utils.py",
+            "import json\nfrom pathlib import Path\n\nDATA = Path(__file__).parent / \"data\"\n\n\ndef load(name):\n    return json.loads((DATA / name).read_text())\n",
+        ),
+        ("tests/data/case.json", "{}"),
+        TEST_THAT_PASSES_A_FILE_NAME,
+    ]);
+
+    assert_eq!(
+        directory_dependencies_of(&result, "tests/utils.py"),
+        ["tests/data"]
+    );
+}
+
+#[test]
+fn helper_that_opens_an_os_path_join_with_a_parameter_depends_on_the_prefix_directory() {
+    let result = build(&[
+        ("tests/__init__.py", EMPTY),
+        (
+            "tests/utils.py",
+            "import os\n\nHERE = os.path.dirname(os.path.abspath(__file__))\n\n\ndef load(name):\n    with open(os.path.join(HERE, \"fixtures\", name)) as handle:\n        return handle.read()\n",
+        ),
+        ("tests/fixtures/case.json", "{}"),
+        TEST_THAT_PASSES_A_FILE_NAME,
+    ]);
+
+    assert_eq!(
+        directory_dependencies_of(&result, "tests/utils.py"),
+        ["tests/fixtures"]
+    );
+}
+
+#[test]
+fn helper_with_a_parameter_prefix_outside_the_repository_gets_no_directory_dependency() {
+    let result = build(&[
+        ("tests/__init__.py", EMPTY),
+        (
+            "tests/utils.py",
+            "import json\nfrom pathlib import Path\n\nDATA = Path(__file__).parent / \"data\"\n\n\ndef load(name):\n    return json.loads((DATA / name).read_text())\n",
+        ),
+        TEST_THAT_PASSES_A_FILE_NAME,
+    ]);
+
+    assert!(directory_dependencies_of(&result, "tests/utils.py").is_empty());
+}
+
+#[test]
+fn helper_that_joins_a_suffix_to_a_parameter_keeps_its_edges_and_depends_on_the_base_directory() {
+    let result = build(&[
+        ("tests/__init__.py", EMPTY),
+        (
+            "tests/utils.py",
+            "import json\nimport os\n\nBASE = os.path.join(os.path.dirname(__file__), \"data\")\n\n\ndef load(name):\n    with open(os.path.join(BASE, name + \".json\")) as handle:\n        return json.load(handle)\n",
+        ),
+        ("tests/data/case.json", "{}"),
+        TEST_THAT_PASSES_A_FILE_NAME,
+    ]);
+
+    assert_eq!(
+        targets_of(&result, "tests/utils.py"),
+        ["tests/data/case.json"]
+    );
+    assert_eq!(
+        directory_dependencies_of(&result, "tests/utils.py"),
+        ["tests/data"]
+    );
+}

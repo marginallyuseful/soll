@@ -16,7 +16,7 @@ use soll_core::{FileId, Interner, ModuleSpecifier, RootRelativePath, Span, Vfs};
 use soll_facts::python::PYTHON_OVERSIZED;
 use soll_facts::types::FileFact;
 use soll_parser::python::{
-    PythonBound, PythonModuleMark, PythonPathAnchor, PythonPathKind, PythonPathRef,
+    PythonBound, PythonModuleMark, PythonPathAnchor, PythonPathBase, PythonPathKind, PythonPathRef,
     PythonSiteClass, PythonSiteKind, PYTHON_MAIN_MODULES, PYTHON_PATH_REFS, PYTHON_SCRIPT,
     PYTHON_SITES, PYTHON_STRING_TARGETS, PYTHON_TEST_LITERALS,
 };
@@ -298,7 +298,12 @@ impl<'a> Repository<'a> {
                 .iter()
                 .filter(|reference| reference.kind == PythonPathKind::SysPathInsert)
             {
-                let paths = self.referenced_paths(importer.path.as_str(), reference, &self.roots);
+                let paths = self.referenced_paths(
+                    importer.path.as_str(),
+                    &reference.anchor,
+                    &reference.path,
+                    &self.roots,
+                );
                 directories.extend(
                     paths
                         .into_iter()
@@ -376,8 +381,17 @@ impl<'a> Repository<'a> {
 
         let sites = fact.annotations.get(&PYTHON_SITES).unwrap_or_default();
         for site in &sites {
-            if let Some(PythonSiteClass::Bounded(bound)) = &site.class {
-                self.add_bounded_modules(&mut reach, &importer, bound);
+            match &site.class {
+                Some(PythonSiteClass::Bounded(bound)) => {
+                    self.add_bounded_modules(&mut reach, &importer, bound);
+                }
+                Some(PythonSiteClass::Param {
+                    prefix: Some(prefix),
+                    ..
+                }) if site.kind == PythonSiteKind::ReaderUnresolved => {
+                    self.add_parameter_prefix_directories(&mut reach, path, prefix, &roots);
+                }
+                _ => {}
             }
         }
 
@@ -386,7 +400,9 @@ impl<'a> Repository<'a> {
             .iter()
             .filter(|reference| reference.kind != PythonPathKind::SysPathInsert)
         {
-            for referenced in self.referenced_paths(path, reference, &roots) {
+            for referenced in
+                self.referenced_paths(path, &reference.anchor, &reference.path, &roots)
+            {
                 self.link_files_at(&mut reach, &referenced);
             }
         }
@@ -413,6 +429,20 @@ impl<'a> Repository<'a> {
         for directory in ancestors(parent(importer.path)) {
             if let Some(referenced) = join(directory, literal) {
                 self.link_files_at(reach, &referenced);
+            }
+        }
+    }
+
+    fn add_parameter_prefix_directories(
+        &self,
+        reach: &mut Reach,
+        importer: &str,
+        prefix: &PythonPathBase,
+        roots: &[String],
+    ) {
+        for directory in self.referenced_paths(importer, &prefix.anchor, &prefix.path, roots) {
+            if !self.has_file(&directory) && !self.files_below(&directory).is_empty() {
+                reach.directories.insert(directory);
             }
         }
     }
@@ -525,10 +555,11 @@ impl<'a> Repository<'a> {
     fn referenced_paths(
         &self,
         importer: &str,
-        reference: &PythonPathRef,
+        anchor: &PythonPathAnchor,
+        relative: &str,
         roots: &[String],
     ) -> Vec<String> {
-        let bases: Vec<String> = match &reference.anchor {
+        let bases: Vec<String> = match anchor {
             PythonPathAnchor::FileDir => vec![parent(importer).to_string()],
             PythonPathAnchor::Cwd => ancestors(parent(importer)).map(str::to_string).collect(),
             PythonPathAnchor::ModuleFile(module) | PythonPathAnchor::ImportedNameFile(module) => {
@@ -537,7 +568,7 @@ impl<'a> Repository<'a> {
         };
         bases
             .iter()
-            .filter_map(|base| join(base, &reference.path))
+            .filter_map(|base| join(base, relative))
             .collect()
     }
 
