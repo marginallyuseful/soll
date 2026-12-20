@@ -4,6 +4,11 @@
 //! for `soll affected --format bazel-labels`.
 
 use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
+
+use soll_graph::affected::AffectedSet;
+use soll_graph::types::ImportGraph;
+use soll_lockfile::manifest::{is_bazel_package_dir, Deopt, DeoptScope};
 
 /// The label that selects every target of the workspace.
 pub const WORKSPACE_LABEL: &str = "//...";
@@ -40,6 +45,34 @@ pub fn bazel_labels<'a>(
         }
     }
     result
+}
+
+/// Maps the files of `affected` to Bazel labels.
+///
+/// A deopt with workspace scope gives the single label [`WORKSPACE_LABEL`].
+/// Otherwise each file maps to its package under `root`, as in
+/// [`bazel_labels`].
+pub fn affected_bazel_labels(
+    affected: &AffectedSet,
+    deopts: &[Deopt],
+    graph: &ImportGraph,
+    root: &Path,
+) -> BazelLabels {
+    if deopts
+        .iter()
+        .any(|deopt| matches!(deopt.scope, DeoptScope::Workspace))
+    {
+        return BazelLabels {
+            labels: BTreeSet::from([WORKSPACE_LABEL.to_string()]),
+            unpackaged: 0,
+        };
+    }
+    let paths = affected
+        .all_files()
+        .iter()
+        .filter_map(|&file_id| graph.node(file_id))
+        .map(|node| node.path.as_str());
+    bazel_labels(paths, &|dir| is_bazel_package_dir(root, dir))
 }
 
 fn parent_dir(path: &str) -> &str {

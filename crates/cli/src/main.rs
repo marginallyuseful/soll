@@ -791,15 +791,32 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     }
 
     if args.format == AffectedFormat::BazelLabels {
-        return Ok(print_bazel_labels(
-            &args,
+        let result = soll_cli::bazel_labels::affected_bazel_labels(
             &affected,
             &deopts,
-            &errors,
             graph,
             &graph_input.root,
-            flush_handle,
-        ));
+        );
+        for label in &result.labels {
+            println!("{label}");
+        }
+        if result.unpackaged > 0 {
+            eprintln!(
+                "soll: {} affected file(s) have no Bazel package",
+                result.unpackaged
+            );
+        }
+        if let Some(handle) = flush_handle {
+            let _ = handle.join();
+        }
+        for error in &errors {
+            eprintln!("soll: {}", error.message);
+        }
+        return Ok(if args.strict && !errors.is_empty() {
+            1
+        } else {
+            0
+        });
     }
 
     let output_start = Instant::now();
@@ -948,54 +965,6 @@ fn screaming_snake_case(camel_case: &str) -> String {
         words.push(character.to_ascii_uppercase());
     }
     words
-}
-
-fn print_bazel_labels(
-    args: &AffectedArgs,
-    affected: &AffectedSet,
-    deopts: &[soll_lockfile::manifest::Deopt],
-    errors: &[CliError],
-    graph: &soll_graph::types::ImportGraph,
-    root: &std::path::Path,
-    flush_handle: Option<std::thread::JoinHandle<()>>,
-) -> i32 {
-    let widened_to_workspace = deopts
-        .iter()
-        .any(|deopt| matches!(deopt.scope, soll_lockfile::manifest::DeoptScope::Workspace));
-    if widened_to_workspace {
-        println!("{}", soll_cli::bazel_labels::WORKSPACE_LABEL);
-    } else {
-        let paths: Vec<&str> = affected
-            .all_files()
-            .iter()
-            .filter_map(|&file_id| graph.node(file_id))
-            .map(|node| node.path.as_str())
-            .collect();
-        let result = soll_cli::bazel_labels::bazel_labels(paths, &|dir| {
-            soll_lockfile::manifest::is_bazel_package_dir(root, dir)
-        });
-        for label in &result.labels {
-            println!("{label}");
-        }
-        if result.unpackaged > 0 {
-            eprintln!(
-                "soll: {} affected file(s) have no Bazel package",
-                result.unpackaged
-            );
-        }
-    }
-
-    if let Some(handle) = flush_handle {
-        let _ = handle.join();
-    }
-
-    for error in errors {
-        eprintln!("soll: {}", error.message);
-    }
-    if args.strict && !errors.is_empty() {
-        return 1;
-    }
-    0
 }
 
 /// Runs the `check` sub-command.
