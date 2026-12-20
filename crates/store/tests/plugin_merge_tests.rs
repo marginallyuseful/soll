@@ -121,3 +121,29 @@ fn merge_replaces_an_old_node_with_the_new_node_of_the_same_path() {
         .expect("node");
     assert_eq!(replaced.annotations.len(), 1);
 }
+
+fn annotated_node(order: &[usize]) -> PluginNode {
+    PluginNode {
+        path: "tests/e2e/spec-000.ts".to_owned(),
+        annotations: order
+            .iter()
+            .map(|i| soll_store::types::CachedAnnotation {
+                key: format!("key-{i:02}"),
+                value: vec![*i as u8],
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn merge_gives_the_same_bytes_for_two_annotation_orders_of_one_node() {
+    let mut first = snapshot(&[]);
+    first.nodes.push(annotated_node(&forward()));
+    let mut second = snapshot(&[]);
+    second.nodes.push(annotated_node(&backward()));
+
+    let first = merge_snapshots(None, &first);
+    let second = merge_snapshots(Some(snapshot(&[])), &second);
+
+    assert_same_bytes(&first, &second);
+}
