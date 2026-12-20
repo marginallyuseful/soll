@@ -75,8 +75,8 @@ pub struct InspectData {
 
 /// Controls the serialization format of inspect output.
 ///
-/// Defaults to `Json`. The `Svg` variant will produce a rendered graph
-/// visualization once the SVG renderer is implemented.
+/// Defaults to `Json`. The `Svg` variant renders a graph visualization. The
+/// `Paths` variant prints one `import <path>` or `importer <path>` line per file.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub enum OutputFormat {
     /// Emit the inspect result as a JSON envelope (the default).
@@ -84,6 +84,8 @@ pub enum OutputFormat {
     Json,
     /// Emit the inspect result as an SVG graph visualization.
     Svg,
+    /// Emit one `import <path>` or `importer <path>` line per file.
+    Paths,
 }
 
 /// Options that control the inspect pipeline's output behavior.
@@ -102,6 +104,9 @@ pub struct InspectOptions {
     /// Controls which nodes are structurally included or excluded
     /// before traversal, altering the sub-graph shape.
     pub structural_filter: StructuralFilter,
+    /// Maximum number of edges to follow from the file in each direction.
+    /// `None` follows the full transitive closure.
+    pub max_depth: Option<usize>,
 }
 
 /// Controls node visibility in the inspect output.

@@ -394,9 +394,20 @@ struct InspectArgs {
     #[arg(long)]
     include_untracked: bool,
 
-    /// Output format: json (default) or svg.
+    /// Output format: json (default), svg or paths.
+    ///
+    /// `paths` prints one line per file: `import <path>` for a file that the
+    /// inspected file depends on, `importer <path>` for a file that depends
+    /// on it. Messages go to stderr.
     #[arg(long, default_value = "json")]
     format: String,
+
+    /// Follow at most N edges from the file in each direction.
+    ///
+    /// Without this flag the traversal follows the full transitive closure.
+    /// `--depth 1` returns the direct imports and importers.
+    #[arg(long)]
+    depth: Option<usize>,
 
     /// File path for SVG output. Defaults to stdout.
     #[arg(long)]
@@ -1152,6 +1163,8 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
         1i32
     })?;
 
+    let paths_mode = args.format == "paths";
+
     // Validate mutual exclusivity of --hide/--show and --exclude/--include.
     if !args.hide.is_empty() && !args.show.is_empty() {
         let response: CliResponse<InspectData> = CliResponse::err(vec![CliError {
@@ -1162,7 +1175,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
             column: None,
             help: None,
         }]);
-        response.print();
+        print_inspect_failure(paths_mode, &response);
         return Err(1);
     }
     if !args.exclude.is_empty() && !args.include.is_empty() {
@@ -1174,7 +1187,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
             column: None,
             help: None,
         }]);
-        response.print();
+        print_inspect_failure(paths_mode, &response);
         return Err(1);
     }
 
@@ -1182,16 +1195,17 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     let format = match args.format.as_str() {
         "json" => OutputFormat::Json,
         "svg" => OutputFormat::Svg,
+        "paths" => OutputFormat::Paths,
         other => {
             let response: CliResponse<InspectData> = CliResponse::err(vec![CliError {
                 code: "INVALID_ARGS".to_string(),
-                message: format!("unknown format '{other}': expected 'json' or 'svg'"),
+                message: format!("unknown format '{other}': expected 'json', 'svg' or 'paths'"),
                 file: None,
                 line: None,
                 column: None,
                 help: None,
             }]);
-            response.print();
+            print_inspect_failure(paths_mode, &response);
             return Err(1);
         }
     };
@@ -1221,7 +1235,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
                     column: None,
                     help: None,
                 }]);
-                response.print();
+                print_inspect_failure(paths_mode, &response);
                 1i32
             })?;
         StructuralFilter::Exclude(predicates)
@@ -1240,7 +1254,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
                     column: None,
                     help: None,
                 }]);
-                response.print();
+                print_inspect_failure(paths_mode, &response);
                 1i32
             })?;
         StructuralFilter::Include(predicates)
@@ -1253,6 +1267,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
         output_path: args.output,
         display_filter,
         structural_filter,
+        max_depth: args.depth,
     };
 
     // Build a fact collector registry override from the --collectors flag.
@@ -1275,7 +1290,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
             column: None,
             help: None,
         }]);
-        response.print();
+        print_inspect_failure(paths_mode, &response);
         1i32
     })?;
     print_config_warnings(warnings);
@@ -1330,7 +1345,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
             column: None,
             help: None,
         }]);
-        response.print();
+        print_inspect_failure(paths_mode, &response);
         1i32
     })?;
 
@@ -1340,6 +1355,10 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     // Check if the "file" argument is actually a plugin name. If a registered
     // plugin matches, run its inspect projection instead of file-level inspect.
     if let Some(plugin) = plugin_registry.get(&file_str) {
+        if paths_mode {
+            eprintln!("error: '{file_str}' is a plugin name; --format paths needs a file");
+            return Err(1);
+        }
         let facts = FactsMap::new();
         let projection_ctx = soll_plugin::traits::ProjectionContext {
             graph: &graph_input.result.graph,
@@ -1385,12 +1404,45 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
                     column: None,
                     help: None,
                 }]);
-                response.print();
+                print_inspect_failure(paths_mode, &response);
                 return Err(1);
             }
         }
         if let Some(handle) = flush_handle_inspect {
             let _ = handle.join();
+        }
+        return Ok(());
+    }
+
+    if paths_mode {
+        let Some(lines) = soll_cli_inspect::paths::inspect_paths(
+            &file_str,
+            &cwd,
+            &graph_input.result,
+            &options.structural_filter,
+            options.max_depth,
+        ) else {
+            eprintln!("error: file '{file_str}' not found in the import graph");
+            return Err(1);
+        };
+        let mut out = String::new();
+        for line in &lines {
+            out.push_str(line);
+            out.push('\n');
+        }
+        let _ = std::io::Write::write_all(&mut std::io::stdout().lock(), out.as_bytes());
+        let diagnostics = graph_input.result.diagnostics.diagnostics();
+        if !diagnostics.is_empty() {
+            eprintln!(
+                "note: {} diagnostics; run without --format paths to read them",
+                diagnostics.len()
+            );
+        }
+        if let Some(handle) = flush_handle_inspect {
+            let _ = handle.join();
+        }
+        if args.strict && !diagnostics.is_empty() {
+            return Err(1);
         }
         return Ok(());
     }
@@ -1448,6 +1500,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
                 return Err(1);
             }
         }
+        OutputFormat::Paths => {}
         OutputFormat::Json => {
             if ok {
                 CliResponse::ok(data, errors, timing).print();
@@ -1467,6 +1520,18 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
         return Err(1);
     }
     Ok(())
+}
+
+/// Reports an inspect failure: the JSON envelope on stdout, or one line per
+/// error on stderr in `paths` mode, where stdout carries only records.
+fn print_inspect_failure(paths_mode: bool, response: &CliResponse<InspectData>) {
+    if !paths_mode {
+        response.print();
+        return;
+    }
+    for e in &response.errors {
+        eprintln!("error: {}", e.message);
+    }
 }
 
 /// Runs the `diagnose` sub-command.
