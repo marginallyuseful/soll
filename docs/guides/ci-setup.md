@@ -51,6 +51,16 @@ Go to https://github.com/marginallyuseful/soll/settings/secrets/actions
 | `SOLL_CI_APP_KEY` | The GitHub App's private key (full `.pem` contents) |
 | npm token | Not needed. Publishing to npmjs.com uses trusted publishing (OIDC), so the repository needs no npm secret. |
 
+## 4a. Set the npm Trusted Publisher
+
+The publish jobs of `ci.yml` use npm trusted publishing (OIDC). Set it once for each published package on npmjs.com (package, Settings, Trusted Publisher):
+- Provider: GitHub Actions.
+- Organization or user: `marginallyuseful`. Repository: `soll`. Workflow filename: `ci.yml`. Environment: none.
+- Allowed actions: `npm publish` (a configuration made after 2026-09-03 allows only `npm stage publish` by default).
+- A new configuration must complete its first successful publish within 2 days.
+
+The packages are the native and CLI packages that `.github/actions/publish-npm` generates and each non-private package of `packages/`. The publish jobs run on GitHub-hosted runners: npm trusted publishing does not support self-hosted runners such as Blacksmith.
+
 ## 5. Reserve the `@soll` npm scope
 
 ```bash
