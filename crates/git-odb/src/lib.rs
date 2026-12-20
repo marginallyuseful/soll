@@ -36,5 +36,6 @@ mod util;
 
 pub use odb::GitOdb;
 pub use rev::RevError;
+pub use tree::TreeEntry;
 pub use types::{GitObject, ObjectKind};
 pub use util::{bytes_to_hex, hex_to_bytes};

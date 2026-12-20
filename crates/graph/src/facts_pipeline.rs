@@ -25,6 +25,7 @@ use soll_store::types::ResolvedManifest;
 
 use crate::base_build::BaseGraphBuilder;
 use crate::compose::{compose_pipeline, PluginReducers};
+use crate::reducer::pipeline::Pipeline;
 use crate::resolution_stamp::{resolution_stamp, StampInputs};
 use crate::types::ImportGraph;
 
@@ -146,13 +147,7 @@ pub struct FactsPipelineBuilder {
     /// (read-only shard lock) instead of the slow insert path. This
     /// eliminates ~520ms of per-string interning overhead on warm starts.
     base_interner: Option<Interner>,
-    /// Plugin-contributed reducers to include in the pipeline.
-    ///
-    /// When `None`, [`compose_pipeline`] uses [`PluginReducers::empty()`] (no
-    /// plugin reducers). Callers that have a `PluginRegistry` should call
-    /// `registry.build_reducers()` and pass the result via
-    /// [`with_plugin_reducers`](Self::with_plugin_reducers).
-    plugin_reducers: Option<PluginReducers>,
+    pipeline: Option<Pipeline>,
 }
 
 /// Inputs to a single [`FactsPipelineBuilder::build`] invocation.
@@ -217,7 +212,7 @@ impl FactsPipelineBuilder {
             config: SollConfig::default(),
             pre_resolved: None,
             base_interner: None,
-            plugin_reducers: None,
+            pipeline: None,
         }
     }
 
@@ -267,14 +262,15 @@ impl FactsPipelineBuilder {
         self
     }
 
-    /// Sets the plugin-contributed reducers to include in the pipeline.
-    ///
-    /// When a `PluginRegistry` is available, call `registry.build_reducers()`
-    /// and pass the result here. When not set, the pipeline runs with only
-    /// core reducers (no plugin specifier/graph/enrichment reducers).
-    pub fn with_plugin_reducers(mut self, reducers: PluginReducers) -> Self {
-        self.plugin_reducers = Some(reducers);
+    pub fn with_pipeline(mut self, pipeline: Pipeline) -> Self {
+        self.pipeline = Some(pipeline);
         self
+    }
+
+    fn take_pipeline(&mut self) -> Pipeline {
+        self.pipeline
+            .take()
+            .unwrap_or_else(|| compose_pipeline(&self.config, PluginReducers::empty()))
     }
 
     /// Converts pre-resolved cache entries into the in-memory map the pipeline
@@ -289,23 +285,23 @@ impl FactsPipelineBuilder {
     ) -> FxHashMap<String, (SpecifierResolution, String)> {
         entries
             .iter()
-            .map(|entry| {
+            .filter_map(|entry| {
                 let resolution = if entry.resolution.is_external {
                     SpecifierResolution::External {
                         package_name: entry.resolution.external_package.clone(),
                     }
                 } else if entry.resolution.resolved_path.is_empty() {
-                    SpecifierResolution::Unresolved
+                    return None;
                 } else {
                     let id = interner.intern(&entry.resolution.resolved_path);
                     SpecifierResolution::Resolved {
                         file_id: FileId::new(id),
                     }
                 };
-                (
+                Some((
                     entry.key.clone(),
                     (resolution, entry.resolution.reducer_name.clone()),
-                )
+                ))
             })
             .collect()
     }
@@ -399,11 +395,7 @@ impl FactsPipelineBuilder {
         // Convert pre-resolved cache entries to in-memory map before entering
         // the resolve loop. This must happen after interner is populated by
         // fact collection so that new strings don't collide.
-        let plugin_reducers = self
-            .plugin_reducers
-            .take()
-            .unwrap_or_else(PluginReducers::empty);
-        let pipeline = compose_pipeline(&self.config, plugin_reducers);
+        let pipeline = self.take_pipeline();
         let (pre_resolved_map, resolution_stamp) =
             self.stamped_pre_resolved(input, &facts, &pipeline);
         let pre_resolved_us = pre_resolved_start.elapsed().as_micros() as u64;
@@ -530,11 +522,7 @@ impl FactsPipelineBuilder {
             BaseGraphBuilder::build(&facts, input.files, input.root, &mut self.interner);
         let base_graph_ms = base_graph_start.elapsed().as_millis() as u64;
 
-        let plugin_reducers = self
-            .plugin_reducers
-            .take()
-            .unwrap_or_else(PluginReducers::empty);
-        let pipeline = compose_pipeline(&self.config, plugin_reducers);
+        let pipeline = self.take_pipeline();
         let (pre_resolved_map, resolution_stamp) =
             self.stamped_pre_resolved(input, &facts, &pipeline);
 

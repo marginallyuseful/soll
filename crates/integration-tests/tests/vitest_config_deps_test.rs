@@ -3,7 +3,7 @@
 //! Exercises the full pipeline (fact extraction -> base graph -> reducer pipeline ->
 //! affected set computation) to verify that Vitest config files, their file refs
 //! (setupFiles, globalSetup, environment), test file matching, workspace resolution,
-//! in-source testing, vi.mock edge severing, per-file environment directives, and
+//! in-source testing, vi.mock edges, per-file environment directives, and
 //! alias resolution all work correctly through the config star topology.
 //!
 //! Each scenario uses an in-memory VFS with fixture files, builds the graph via
@@ -12,8 +12,10 @@
 
 use std::path::{Path, PathBuf};
 
+use soll_core::config::SollConfig;
 use soll_core::{FileId, MemoryFs, WorkspaceTopology};
 use soll_graph::affected::AffectedSet;
+use soll_graph::compose::compose_pipeline;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::types::ImportGraph;
@@ -50,7 +52,7 @@ fn build_graph(
     };
     let (result, _timing) = FactsPipelineBuilder::new()
         .with_registry(registry)
-        .with_plugin_reducers(plugin_reducers)
+        .with_pipeline(compose_pipeline(&SollConfig::default(), plugin_reducers))
         .build(&input, &mut ReducerCache::new());
     (result.graph, result.interner)
 }
@@ -85,7 +87,7 @@ fn build_graph_with_file_set(
     };
     let (result, _timing) = FactsPipelineBuilder::new()
         .with_registry(registry)
-        .with_plugin_reducers(plugin_reducers)
+        .with_pipeline(compose_pipeline(&SollConfig::default(), plugin_reducers))
         .build(&input, &mut ReducerCache::new());
     (result.graph, result.interner)
 }
@@ -474,16 +476,16 @@ if (import.meta.vitest) {
     );
 }
 
-// ─── Scenario 7: vi.mock severs edge ──────────────────────────────────────
+// ─── Scenario 7: vi.mock keeps edge ───────────────────────────────────────
 
-/// Verifies that `vi.mock('./dep')` removes the dependency edge from the test
+/// Verifies that `vi.mock('./dep')` keeps the dependency edge from the test
 /// file to the mocked module.
 ///
-/// When a test file calls `vi.mock('./dep')`, the VitestMockCollector emits
-/// an `ImportAction::Remove` for that specifier, severing the static import
-/// edge. As a result, changing `dep.ts` should NOT affect the test file.
+/// An automock reads the real module, and a factory replaces only the exports
+/// that it lists. A change of `dep.ts` can change the test result, so the test
+/// file must be affected.
 #[test]
-fn vi_mock_severs_edge() {
+fn vi_mock_keeps_edge() {
     let root = Path::new("/project");
     let mut fs = MemoryFs::new();
 
@@ -527,8 +529,8 @@ test('uses mocked dep', () => {
     let affected = AffectedSet::compute(&changed, &graph);
 
     assert!(
-        !is_affected(&affected, &interner, "src/app.test.ts"),
-        "app.test.ts should NOT be affected (vi.mock severs the dep.ts edge)"
+        is_affected(&affected, &interner, "src/app.test.ts"),
+        "app.test.ts should be affected (vi.mock keeps the dep.ts edge)"
     );
 }
 

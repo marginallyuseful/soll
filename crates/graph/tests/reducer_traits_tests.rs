@@ -93,10 +93,7 @@ fn extension_probe_is_file_local() {
 }
 
 #[test]
-fn workspace_is_topology_dependent() {
+fn workspace_cache_is_dropped_when_a_file_changes() {
     use soll_graph::reducer::builtins::workspace::WorkspaceReducer;
-    assert_eq!(
-        WorkspaceReducer::new().cache_scope(),
-        CacheScope::TopologyDependent
-    );
+    assert_eq!(WorkspaceReducer::new().cache_scope(), CacheScope::Global);
 }

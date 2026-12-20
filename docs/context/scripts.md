@@ -20,6 +20,7 @@ All navigation scripts cap output by default (limit 50) and print a summary foot
 |--------|-------|---------|
 | `bench-core-vs-full.ts` | `deno run --allow-all scripts/bench-core-vs-full.ts [repo...]` | Compare core-only vs full pipeline wall-clock time |
 | `bench-git-cache.sh` | `./scripts/bench-git-cache.sh <repo-path> [binary-path]` | Benchmark git-aware cache across scenarios |
+| `bench-warm-commit.ts` | `bun scripts/bench-warm-commit.ts --binary <label>=<path> [--binary ...]` | Generate a synthetic monorepo and measure the first run after a one-file commit, for one or more soll binaries |
 
 ## Conventions
 

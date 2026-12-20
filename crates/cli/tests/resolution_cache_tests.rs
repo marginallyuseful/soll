@@ -107,6 +107,7 @@ fn alias_edit_replaces_cached_resolution() {
         "packages/lib/src/helper.ts",
         "export const helper = 1;\n",
     );
+    write_file(root, "packages/lib/helper.ts", "export const helper = 0;\n");
     write_file(
         root,
         TEST_FILE,
@@ -118,7 +119,7 @@ fn alias_edit_replaces_cached_resolution() {
     let warm = run_soll(root, &["inspect", TEST_FILE]);
     assert_eq!(
         edge_targets(&warm, TEST_FILE, "@demo/lib/helper"),
-        vec!["packages/lib"],
+        vec!["packages/lib/helper.ts"],
         "envelope: {warm}"
     );
 

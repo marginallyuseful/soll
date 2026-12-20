@@ -152,6 +152,8 @@ To bypass the cache and re-parse everything:
 soll affected --base main --no-cache
 ```
 
+With `--no-cache`, `soll affected` and `soll inspect` read each file from the working tree. They read and write no cache: no facts cache, no manifest, no OID snapshot and no git pack reader. Each run with the flag is a cold run, so do not pass it in a CI job that must use the cache.
+
 ## Next steps
 
 - **CI integration** — see the [CI/CD setup guide](ci-setup.md)

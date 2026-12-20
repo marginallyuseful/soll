@@ -25,6 +25,7 @@ use std::sync::OnceLock;
 use soll_core::path::{normalize_path, RootRelativePath};
 use soll_core::{AnnotationKey, FileId, TypeTag, WorkspaceTopology};
 use soll_discovery::cargo::build_cargo_crate_map;
+use soll_parser::rust::GLOB_SPECIFIER_SUFFIX;
 use soll_resolver::cargo_targets::cargo_targets;
 use soll_resolver::rust::{DepScope, RustImportKind, RustResolver};
 
@@ -224,9 +225,19 @@ impl Default for RustReducer {
     }
 }
 
+fn is_rust_source(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e == "rs")
+}
+
 impl SpecifierReducer for RustReducer {
     fn name(&self) -> &str {
         "Rust"
+    }
+
+    fn resolves_per_importing_file(&self, from_file: &Path) -> bool {
+        is_rust_source(from_file)
     }
 
     /// Resolve a Rust module specifier to a workspace file or external crate.
@@ -242,7 +253,8 @@ impl SpecifierReducer for RustReducer {
     /// 5. Look up the `"rust.kind"` annotation for this specifier.
     /// 6. Parse the kind string into [`RustImportKind`] — return `Unresolved` if
     ///    the kind is absent or unrecognised.
-    /// 7. Look up the optional `"rust.path_override"` annotation.
+    /// 7. Strip the `::*` suffix of a glob use to get the module path, and look
+    ///    up the optional `"rust.path_override"` annotation for that path.
     /// 8. Build [`RustResolver`] with the owning crate's info and workspace deps.
     /// 9. Call `resolve_with_kind` and map the result.
     fn resolve_specifier(
@@ -252,11 +264,7 @@ impl SpecifierReducer for RustReducer {
         ctx: &mut ReducerContext<'_>,
     ) -> SpecifierResolution {
         // 1. Only handle imports originating from Rust source files.
-        let is_rust = from_file
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e == "rs");
-        if !is_rust {
+        if !is_rust_source(from_file) {
             return SpecifierResolution::Skip;
         }
 
@@ -332,9 +340,13 @@ impl SpecifierReducer for RustReducer {
             .get(&RUST_PATH_OVERRIDE)
             .or_else(|| fact.annotations.get(&RUST_PATH_OVERRIDE));
 
+        let module_path = specifier
+            .strip_suffix(GLOB_SPECIFIER_SUFFIX)
+            .unwrap_or(specifier);
+
         let path_override = path_override_map
             .as_ref()
-            .and_then(|m| m.get(specifier))
+            .and_then(|m| m.get(module_path))
             .map(String::as_str);
 
         // 8. Build workspace_crates map for cross-crate resolution.
@@ -377,7 +389,7 @@ impl SpecifierReducer for RustReducer {
         .with_target_roots(crate_info.target_roots.clone());
 
         match resolver.resolve_with_kind(
-            specifier,
+            module_path,
             &from_abs,
             kind,
             path_override,

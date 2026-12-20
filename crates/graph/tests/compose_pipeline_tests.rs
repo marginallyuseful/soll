@@ -203,3 +203,73 @@ mod compose_pipeline {
         );
     }
 }
+
+mod input_snapshots {
+    use soll_core::config::SollConfig;
+    use soll_graph::compose::{compose_pipeline, PluginReducers};
+    use soll_graph::reducer::traits::GraphReducer;
+    use soll_graph::reducer::types::ReducerContext;
+    use soll_store::plugin_store::{BROWSER_TEST_SNAPSHOT, BUNDLER_SNAPSHOT};
+
+    #[derive(Debug)]
+    struct DeclaringReducer;
+
+    impl GraphReducer for DeclaringReducer {
+        fn name(&self) -> &str {
+            "Declaring"
+        }
+
+        fn input_snapshots(&self) -> &'static [&'static str] {
+            &["custom"]
+        }
+
+        fn reduce(&self, _ctx: &mut ReducerContext<'_>) {}
+    }
+
+    fn plugin_reducers_with_declaring() -> PluginReducers {
+        let mut reducers = PluginReducers::empty();
+        reducers.graph_reducers.push(Box::new(DeclaringReducer));
+        reducers
+    }
+
+    #[test]
+    fn default_config_declares_no_snapshot() {
+        let pipeline = compose_pipeline(&SollConfig::default(), PluginReducers::empty());
+        assert!(pipeline.input_snapshots().is_empty());
+    }
+
+    #[test]
+    fn bundler_and_browser_test_declare_their_snapshots() {
+        let mut config = SollConfig::default();
+        config.analysis.bundler = true;
+        config.analysis.browser_test = true;
+        let pipeline = compose_pipeline(&config, PluginReducers::empty());
+        assert_eq!(
+            pipeline.input_snapshots(),
+            vec![BUNDLER_SNAPSHOT, BROWSER_TEST_SNAPSHOT]
+        );
+    }
+
+    #[test]
+    fn a_disabled_reducer_declares_nothing() {
+        let mut config = SollConfig::default();
+        config.analysis.bundler = true;
+        config.analysis.browser_test = false;
+        let pipeline = compose_pipeline(&config, PluginReducers::empty());
+        assert_eq!(pipeline.input_snapshots(), vec![BUNDLER_SNAPSHOT]);
+    }
+
+    #[test]
+    fn a_plugin_graph_reducer_declares_its_snapshot() {
+        let pipeline = compose_pipeline(&SollConfig::default(), plugin_reducers_with_declaring());
+        assert_eq!(pipeline.input_snapshots(), vec!["custom"]);
+    }
+
+    #[test]
+    fn a_snapshot_declared_twice_is_listed_once() {
+        let mut reducers = plugin_reducers_with_declaring();
+        reducers.graph_reducers.push(Box::new(DeclaringReducer));
+        let pipeline = compose_pipeline(&SollConfig::default(), reducers);
+        assert_eq!(pipeline.input_snapshots(), vec!["custom"]);
+    }
+}

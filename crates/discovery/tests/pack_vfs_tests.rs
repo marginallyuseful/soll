@@ -272,3 +272,16 @@ fn path_outside_root_falls_back() {
     let result = vfs.read_to_string(Path::new("/tmp/definitely-not-here.ts"));
     assert!(result.is_err());
 }
+
+#[test]
+fn paths_below_a_tracked_file_and_a_tracked_directory_are_not_files() {
+    let dir = setup_repo();
+    std::fs::remove_file(dir.path().join("hello.ts")).unwrap();
+    std::fs::remove_dir_all(dir.path().join("src")).unwrap();
+    let vfs = GitPackVfs::from_head(dir.path()).unwrap();
+
+    assert!(!vfs.is_file(&dir.path().join("hello.ts/inner.ts")));
+    assert!(!vfs.is_file(&dir.path().join("src")));
+    assert!(vfs.is_dir(&dir.path().join("src")));
+    assert!(vfs.is_file(&dir.path().join("src/lib.ts")));
+}
