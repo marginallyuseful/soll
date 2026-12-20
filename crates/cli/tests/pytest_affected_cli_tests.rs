@@ -1507,6 +1507,26 @@ fn hook_after_the_deselect_step_in_a_loaded_conftest_runs_all_tests_of_its_entry
 }
 
 #[test]
+fn hook_after_the_deselect_step_in_a_session_conftest_outside_the_rootdir_runs_all_tests_of_its_entry(
+) {
+    let conftest = format!("import os\n\n\n{}", AFTER_DESELECT_HOOKS[0]);
+    let repository = repository_with(&[
+        ("pkg/pytest.ini", "[pytest]\ntestpaths = ../shared/tests\n"),
+        ("shared/tests/conftest.py", &conftest),
+        ("shared/tests/test_n.py", ITEM_COUNT_TEST),
+        ("shared/tests/test_other.py", PASSING_TEST),
+    ]);
+
+    let run = affected_by(repository.path(), "shared/tests/test_n.py");
+
+    assert_eq!(run.project("pkg")["runAll"], true, "{}", run.data());
+    assert_eq!(
+        run.project("pkg")["reasons"],
+        json!([{"kind": "afterDeselectHook", "path": "shared/tests/conftest.py"}])
+    );
+}
+
+#[test]
 fn hook_after_the_deselect_step_in_a_plugin_module_runs_all_tests_of_each_entry() {
     let repository = repository_with(&[
         ("pytest.ini", "[pytest]\npythonpath = .\naddopts = -p myplug\n"),
