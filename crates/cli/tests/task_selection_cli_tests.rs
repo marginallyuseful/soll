@@ -105,3 +105,78 @@ fn task_selection_cli_explain_follows_the_task() {
     let files = affected(repo.path(), "src/b.ts", &["--explain"]);
     assert!(files.contains("src/a.test.ts"), "selected: {files:?}");
 }
+
+fn workspace_repo_with_unresolved_imports() -> TempDir {
+    let dir = TempDir::new().expect("create temp dir");
+    let root = dir.path();
+    git(root, &["init", "--initial-branch=main"]);
+    git(root, &["config", "user.email", "test@test.com"]);
+    git(root, &["config", "user.name", "Test"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    for (path, content) in [
+        (
+            "soll.toml",
+            "[resolve]\nfile-relative = true\ntsconfig-paths = true\nworkspaces = true\n",
+        ),
+        (
+            "package.json",
+            r#"{ "name": "demo-root", "private": true, "workspaces": ["packages/*"] }"#,
+        ),
+        (
+            "packages/lib/package.json",
+            r#"{ "name": "@demo/lib", "exports": { "./helper": "./src/helper.ts" } }"#,
+        ),
+        ("packages/lib/src/helper.ts", "export const helper = 1;\n"),
+        ("packages/lib/src/other.ts", "export type Other = number;\n"),
+        ("packages/app/package.json", r#"{ "name": "@demo/app" }"#),
+        (
+            "packages/app/src/type.ts",
+            "import type { Other } from \"@demo/lib/other\";\nexport const x: Other = 1;\n",
+        ),
+        (
+            "packages/app/src/inline.ts",
+            "import { type Other } from \"@demo/lib/other\";\nexport const y: Other = 1;\n",
+        ),
+        (
+            "packages/app/src/value.ts",
+            "import { other } from \"@demo/lib/other\";\nexport const z = other;\n",
+        ),
+    ] {
+        let file = root.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, content).unwrap();
+    }
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "init"]);
+    dir
+}
+
+#[test]
+fn task_selection_cli_test_task_drops_an_unresolved_type_only_workspace_import() {
+    let repo = workspace_repo_with_unresolved_imports();
+    let changed = "packages/lib/src/other.ts";
+    let files = affected(repo.path(), changed, &["--task", "test"]);
+    assert!(
+        files.contains("packages/app/src/value.ts"),
+        "selected: {files:?}"
+    );
+    assert!(
+        !files.contains("packages/app/src/type.ts"),
+        "selected: {files:?}"
+    );
+    assert!(
+        !files.contains("packages/app/src/inline.ts"),
+        "selected: {files:?}"
+    );
+}
+
+#[test]
+fn task_selection_cli_default_keeps_an_unresolved_type_only_workspace_import() {
+    let repo = workspace_repo_with_unresolved_imports();
+    let changed = "packages/lib/src/other.ts";
+    let files = affected(repo.path(), changed, &[]);
+    for importer in ["type", "inline", "value"] {
+        let path = format!("packages/app/src/{importer}.ts");
+        assert!(files.contains(&path), "selected: {files:?}");
+    }
+}
