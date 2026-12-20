@@ -1,7 +1,9 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::io::Read;
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
+use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use soll_core::path::RootRelativePath;
 use soll_core::Vfs;
@@ -59,13 +61,139 @@ impl GeneratedSetup {
     /// Detects the setup from the diagnose build of the repository at `root`.
     pub fn detect(build: &DiagnoseBuild, root: &Path, vfs: &dyn Vfs) -> Self {
         let ignore_rules = IgnoreRules::load(root, &build.files);
-        let outputs = unresolved_outputs(build, root, vfs, &ignore_rules);
-        let (rules, uncovered) = plan_rules(&outputs, &build.files, root, vfs);
+        let manifests = ManifestCache::new(vfs);
+        let outputs = unresolved_outputs(build, root, &manifests, &ignore_rules);
+        let (rules, uncovered) = plan_rules(&outputs, &build.files, root, &manifests);
         Self {
             rules,
             uncovered,
             generated_files: header_file_globs(&build.files, root),
         }
+    }
+
+    /// Merges the generated-file sections of an existing `soll.toml` into the detected values.
+    ///
+    /// Existing rules come first in their order. A detected rule with the output of an existing
+    /// rule is dropped, so the existing rule wins. The globs of both sources are sorted and
+    /// deduplicated. Returns an error text when a section of the file does not parse.
+    pub fn merge_existing(&mut self, existing_toml: &str) -> Result<(), String> {
+        let parsed: toml::Value =
+            toml::from_str(existing_toml).map_err(|error| format!("soll.toml: {error}"))?;
+        let generated: ExistingGenerated = existing_section(&parsed, "generated")?;
+        let sources: ExistingSources = existing_section(&parsed, "generated-sources")?;
+
+        let mut rules: Vec<SourceRule> = sources
+            .rules
+            .into_iter()
+            .map(|rule| SourceRule {
+                output: rule.output,
+                sources: rule.sources,
+                imports: 0,
+            })
+            .collect();
+        for detected in std::mem::take(&mut self.rules) {
+            match rules.iter_mut().find(|rule| rule.output == detected.output) {
+                Some(existing) if existing.sources == detected.sources => {
+                    existing.imports = detected.imports;
+                }
+                Some(_) => {}
+                None => rules.push(detected),
+            }
+        }
+        self.rules = rules;
+
+        self.generated_files.extend(generated.files);
+        self.generated_files.sort_unstable();
+        self.generated_files.dedup();
+        Ok(())
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct ExistingGenerated {
+    #[serde(default)]
+    files: Vec<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct ExistingSources {
+    #[serde(default)]
+    rules: Vec<ExistingRule>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExistingRule {
+    output: String,
+    sources: Vec<String>,
+}
+
+fn existing_section<T: DeserializeOwned + Default>(
+    parsed: &toml::Value,
+    name: &str,
+) -> Result<T, String> {
+    match parsed.get("plugins").and_then(|plugins| plugins.get(name)) {
+        Some(value @ toml::Value::Table(_)) => value
+            .clone()
+            .try_into()
+            .map_err(|error| format!("soll.toml [plugins.{name}]: {error}")),
+        _ => Ok(T::default()),
+    }
+}
+
+struct ManifestCache<'a> {
+    inner: &'a dyn Vfs,
+    manifests: Mutex<HashMap<PathBuf, Result<String, io::ErrorKind>>>,
+}
+
+impl<'a> ManifestCache<'a> {
+    fn new(inner: &'a dyn Vfs) -> Self {
+        Self {
+            inner,
+            manifests: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+impl Vfs for ManifestCache<'_> {
+    fn read_to_string(&self, path: &Path) -> io::Result<String> {
+        if path.file_name().is_none_or(|name| name != "package.json") {
+            return self.inner.read_to_string(path);
+        }
+        let mut manifests = self
+            .manifests
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        manifests
+            .entry(path.to_path_buf())
+            .or_insert_with(|| {
+                self.inner
+                    .read_to_string(path)
+                    .map_err(|error| error.kind())
+            })
+            .clone()
+            .map_err(io::Error::from)
+    }
+
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        self.inner.read(path)
+    }
+
+    fn is_file(&self, path: &Path) -> bool {
+        self.inner.is_file(path)
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        self.inner.is_dir(path)
+    }
+
+    fn read_dir(&self, dir: &Path) -> io::Result<Vec<PathBuf>> {
+        self.inner.read_dir(dir)
+    }
+
+    fn file_size(&self, path: &Path) -> io::Result<u64> {
+        self.inner.file_size(path)
     }
 }
 
@@ -85,29 +213,47 @@ fn unresolved_outputs(
     ignore_rules: &IgnoreRules,
 ) -> Vec<UnresolvedOutput> {
     let interner = &build.result.interner;
-    build
+    let mut workspace_bases: HashMap<&str, Option<String>> = HashMap::new();
+    let mut outputs = Vec::new();
+    for edge in build
         .result
         .graph
         .edge_arena()
         .iter()
         .filter(|edge| edge.kind == EdgeKind::Unresolved)
-        .filter_map(|edge| {
-            let specifier = strip_vite_query(interner.resolve(edge.to.0));
-            let from_file = Path::new(interner.resolve(edge.from.0));
-            let base = if is_relative_specifier(specifier) {
-                resolve_relative_base(specifier, from_file)
-            } else {
-                workspace_output_bases(specifier, &build.topology, root, vfs, |_| true)
-                    .into_iter()
-                    .next()
-            }?;
-            let ignored_directory = ignore_rules.ignored_prefix(&base)?;
-            Some(UnresolvedOutput {
-                output: base,
-                ignored_directory,
-            })
-        })
-        .collect()
+    {
+        let specifier = strip_vite_query(interner.resolve(edge.to.0));
+        let from_file = Path::new(interner.resolve(edge.from.0));
+        let base = if is_relative_specifier(specifier) {
+            resolve_relative_base(specifier, from_file)
+        } else {
+            workspace_bases
+                .entry(specifier)
+                .or_insert_with(|| {
+                    workspace_output_bases(specifier, &build.topology, root, vfs, |_| true)
+                        .into_iter()
+                        .next()
+                })
+                .clone()
+        };
+        let Some(base) = base else {
+            continue;
+        };
+        let Some(ignored_directory) = ignore_rules.ignored_prefix(&base) else {
+            continue;
+        };
+        if ignored_directory
+            .split('/')
+            .any(|component| component == "node_modules")
+        {
+            continue;
+        }
+        outputs.push(UnresolvedOutput {
+            output: base,
+            ignored_directory,
+        });
+    }
+    outputs
 }
 
 fn split_output(relative: &str) -> (String, String) {
@@ -169,7 +315,7 @@ struct PackageScripts {
 
 fn generator_scripts(
     ignored_directory: &str,
-    files: &[String],
+    files: &HashSet<&str>,
     root: &Path,
     vfs: &dyn Vfs,
 ) -> Vec<String> {
@@ -177,7 +323,7 @@ fn generator_scripts(
     let package_directory = loop {
         directory = directory.rsplit_once('/').map_or("", |(parent, _)| parent);
         let manifest = join(directory, "package.json");
-        if files.contains(&manifest) {
+        if files.contains(manifest.as_str()) {
             break directory;
         }
         if directory.is_empty() {
@@ -208,7 +354,7 @@ fn generator_scripts(
             if is_script
                 && !token.contains("..")
                 && !path.starts_with(&ignored_prefix)
-                && files.contains(&path)
+                && files.contains(path.as_str())
                 && !scripts.contains(&path)
             {
                 scripts.push(path);
@@ -266,13 +412,14 @@ pub fn plan_rules(
     } else {
         stem_index(files)
     };
+    let file_set: HashSet<&str> = files.iter().map(String::as_str).collect();
     let mut rules = Vec::new();
     let mut uncovered: BTreeMap<String, usize> = whole_ignored;
     for ((directory, suffix), (paths, imports)) in groups {
         let output = format!("{directory}/{{path}}{suffix}");
         let rule = common_input_pattern(&paths, &index, &directory).and_then(|input| {
             let mut sources = vec![input];
-            sources.extend(generator_scripts(&directory, files, root, vfs));
+            sources.extend(generator_scripts(&directory, &file_set, root, vfs));
             let source_refs: Vec<&str> = sources.iter().map(String::as_str).collect();
             GeneratedSourceRule::new(&output, &source_refs)
                 .ok()
@@ -439,9 +586,14 @@ pub fn append_generated_setup(toml: &str, setup: &GeneratedSetup) -> String {
         text.push_str("rules = [\n");
         for rule in &setup.rules {
             let sources: Vec<String> = rule.sources.iter().map(|s| quoted(s)).collect();
+            if rule.imports > 0 {
+                text.push_str(&format!(
+                    "  # {} resolved by this rule\n",
+                    imports_text(rule.imports)
+                ));
+            }
             text.push_str(&format!(
-                "  # {} resolved by this rule\n  {{ output = {}, sources = [{}] }},\n",
-                imports_text(rule.imports),
+                "  {{ output = {}, sources = [{}] }},\n",
                 quoted(&rule.output),
                 sources.join(", ")
             ));

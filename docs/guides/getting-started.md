@@ -61,6 +61,8 @@ rules = [
 - A rule needs one input pattern, such as `proto/{path}.proto`, that matches every output of the group.
 - The tracked scripts that a `generate` script of the package runs are sources without a placeholder.
 - A group without a consistent input pattern gets one comment line with its import count and no rule.
+- Diagnose ignores an import into a `node_modules` directory.
+- A second `--write` keeps the rules and globs of the existing `soll.toml`. A rule that you wrote wins over a detected rule with the same output. Diagnose stops with an error when a generated-file section does not parse.
 
 Tracked files with a `@soll-generated` header in a `dist`, `build`, `generated` or `out` directory give the `files` globs of `[plugins.generated]`:
 

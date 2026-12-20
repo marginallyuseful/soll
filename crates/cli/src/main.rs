@@ -1438,11 +1438,21 @@ fn run_diagnose(args: DiagnoseArgs) -> Result<(), i32> {
     })?;
 
     let diagnose_result = DiagnoseResult::from_attribution(&build.attribution, &build.result.graph);
-    let setup = GeneratedSetup::detect(&build, &cwd, &OsFs);
+    let mut setup = GeneratedSetup::detect(&build, &cwd, &OsFs);
+    let config_path = cwd.join("soll.toml");
+    if config_path.is_file() {
+        let existing = std::fs::read_to_string(&config_path).map_err(|e| {
+            eprintln!("error: failed to read {}: {e}", config_path.display());
+            1i32
+        })?;
+        setup.merge_existing(&existing).map_err(|e| {
+            eprintln!("error: {e}");
+            1i32
+        })?;
+    }
     let toml = append_generated_setup(&generate_toml_recommendation(&diagnose_result), &setup);
 
     if args.write {
-        let config_path = cwd.join("soll.toml");
         std::fs::write(&config_path, &toml).map_err(|e| {
             eprintln!("error: failed to write {}: {e}", config_path.display());
             1i32
