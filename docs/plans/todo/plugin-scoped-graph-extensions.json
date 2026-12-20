@@ -1,12 +1,49 @@
 {
   "$schema": "../tasks.schema.json",
+  "phases": [
+    {
+      "id": 1,
+      "name": "Foundation — plugin store types",
+      "task_ids": [
+        "PLG-001"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Reducers — bundler and browser-test GraphReducers",
+      "task_ids": [
+        "PLG-002",
+        "PLG-003"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Wiring — provisions, pipeline, NAPI",
+      "task_ids": [
+        "PLG-004",
+        "PLG-005"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "Integration — rewrite TS packages",
+      "task_ids": [
+        "PLG-006",
+        "PLG-007"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "Cleanup — remove replaced code",
+      "task_ids": [
+        "PLG-008"
+      ]
+    }
+  ],
   "tasks": [
     {
-      "id": "PLG-001",
-      "title": "Add PluginSnapshot types and read/write to soll-store",
-      "status": "pending",
-      "depends_on": [],
-      "objective": "Define the PluginSnapshot, PluginNode, and PluginEdge types in soll-store with postcard serialization. Provide read_snapshot/write_snapshot functions that operate on a plugin store directory (.git/soll/plugins/<name>/data).",
+      "assignee": null,
+      "completed_at": null,
       "context_files": [
         "crates/store/src/lib.rs",
         "crates/store/src/types.rs",
@@ -14,33 +51,33 @@
         "crates/core/src/annotations.rs",
         "docs/briefs/plugin-scoped-graph-extensions.md"
       ],
-      "interface_contract": "In crates/store/src/plugin_store.rs: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct PluginSnapshot { pub schema_version: u32, pub nodes: Vec<PluginNode>, pub edges: Vec<PluginEdge> }. pub struct PluginNode { pub path: String, pub annotations: Vec<CachedAnnotation> } — reuses CachedAnnotation from crates/store/src/types.rs. pub struct PluginEdge { pub from: String, pub to: String }. pub const PLUGIN_STORE_SCHEMA_VERSION: u32 = 1. pub fn write_snapshot(root: &Path, plugin_name: &str, snapshot: &PluginSnapshot) -> io::Result<()> — writes to <root>/.git/soll/plugins/<plugin_name>/data, creating directories. pub fn read_snapshot(root: &Path, plugin_name: &str) -> io::Result<Option<PluginSnapshot>> — returns None if file doesn't exist, Err on corrupt data. Wire module in lib.rs: pub mod plugin_store.",
-      "test_file": "crates/store/tests/plugin_store_tests.rs",
-      "test_filter": "test(plugin_store)",
-      "verify_command": "cargo xtask verify --filter plugin_store",
       "deliverables": [
         "crates/store/src/plugin_store.rs",
         "crates/store/src/lib.rs",
         "crates/store/tests/plugin_store_tests.rs"
       ],
+      "depends_on": [],
+      "id": "PLG-001",
+      "interface_contract": "In crates/store/src/plugin_store.rs: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct PluginSnapshot { pub schema_version: u32, pub nodes: Vec<PluginNode>, pub edges: Vec<PluginEdge> }. pub struct PluginNode { pub path: String, pub annotations: Vec<CachedAnnotation> } — reuses CachedAnnotation from crates/store/src/types.rs. pub struct PluginEdge { pub from: String, pub to: String }. pub const PLUGIN_STORE_SCHEMA_VERSION: u32 = 1. pub fn write_snapshot(root: &Path, plugin_name: &str, snapshot: &PluginSnapshot) -> io::Result<()> — writes to <root>/.git/soll/plugins/<plugin_name>/data, creating directories. pub fn read_snapshot(root: &Path, plugin_name: &str) -> io::Result<Option<PluginSnapshot>> — returns None if file doesn't exist, Err on corrupt data. Wire module in lib.rs: pub mod plugin_store.",
+      "notes": "Use the same git-common-dir resolution as GitCache for the .git/soll/ path. Reuse CachedAnnotation from types.rs for annotation storage.",
+      "objective": "Define the PluginSnapshot, PluginNode, and PluginEdge types in soll-store with postcard serialization. Provide read_snapshot/write_snapshot functions that operate on a plugin store directory (.git/soll/plugins/<name>/data).",
       "smart": {
-        "specific": "Create PluginSnapshot/PluginNode/PluginEdge types, write_snapshot and read_snapshot functions in crates/store/src/plugin_store.rs. Wire in lib.rs.",
-        "measurable": "cargo xtask verify --filter plugin_store exits 0. Tests: round-trip empty snapshot, round-trip with nodes and edges, read returns None for missing file, write creates directories.",
         "actionable": "Yes — context_files show the serialization pattern (chunk_overlay.rs) and the CachedAnnotation type (types.rs).",
+        "measurable": "cargo xtask verify --filter plugin_store exits 0. Tests: round-trip empty snapshot, round-trip with nodes and edges, read returns None for missing file, write creates directories.",
         "relevant": "PLG-002 and PLG-003 depend on these types for their GraphReducers. PLG-005 depends on write_snapshot for commit().",
+        "specific": "Create PluginSnapshot/PluginNode/PluginEdge types, write_snapshot and read_snapshot functions in crates/store/src/plugin_store.rs. Wire in lib.rs.",
         "timebound": "Yes — single module with 4 tests."
       },
-      "notes": "Use the same git-common-dir resolution as GitCache for the .git/soll/ path. Reuse CachedAnnotation from types.rs for annotation storage.",
-      "assignee": null,
       "started_at": null,
-      "completed_at": null
+      "status": "pending",
+      "test_file": "crates/store/tests/plugin_store_tests.rs",
+      "test_filter": "test(plugin_store)",
+      "title": "Add PluginSnapshot types and read/write to soll-store",
+      "verify_command": "cargo xtask verify --filter plugin_store"
     },
     {
-      "id": "PLG-002",
-      "title": "Implement BundlerReducer as a GraphReducer",
-      "status": "pending",
-      "depends_on": ["PLG-001"],
-      "objective": "Create a BundlerReducer that reads the bundler plugin snapshot from the plugin store and adds chunk FileNodes (annotated type:chunk) and chunk→source FileEdges to the graph. This replaces chunk_merge.rs.",
+      "assignee": null,
+      "completed_at": null,
       "context_files": [
         "crates/graph/src/reducer/traits.rs",
         "crates/graph/src/reducer/types.rs",
@@ -52,33 +89,35 @@
         "crates/core/src/annotations.rs",
         "docs/briefs/plugin-scoped-graph-extensions.md"
       ],
-      "interface_contract": "In crates/graph/src/reducer/builtins/bundler.rs: #[derive(Debug)] pub struct BundlerReducer { root: PathBuf }. impl BundlerReducer { pub fn new(root: &Path) -> Self }. impl GraphReducer for BundlerReducer { fn name(&self) -> &str { \"Bundler\" } fn reduce(&self, ctx: &mut ReducerContext<'_>) — reads plugin snapshot from store, for each PluginNode creates a FileNode with path and annotations (including CHUNK_KIND_KEY annotation), for each PluginEdge creates a FileEdge(from→to, Resolved, not type-only). No-op when snapshot doesn't exist. }. Keep existing CHUNK_KIND_KEY and CHUNK_CONTENT_HASH_KEY constants (moved here from chunk_merge.rs). Wire module: add pub mod bundler to crates/graph/src/reducer/builtins/mod.rs.",
-      "test_file": "crates/graph/tests/bundler_reducer_tests.rs",
-      "test_filter": "test(bundler_reducer)",
-      "verify_command": "cargo xtask verify --filter bundler_reducer",
       "deliverables": [
         "crates/graph/src/reducer/builtins/bundler.rs",
         "crates/graph/src/reducer/builtins/mod.rs",
         "crates/graph/tests/bundler_reducer_tests.rs"
       ],
+      "depends_on": [
+        "PLG-001"
+      ],
+      "id": "PLG-002",
+      "interface_contract": "In crates/graph/src/reducer/builtins/bundler.rs: #[derive(Debug)] pub struct BundlerReducer { root: PathBuf }. impl BundlerReducer { pub fn new(root: &Path) -> Self }. impl GraphReducer for BundlerReducer { fn name(&self) -> &str { \"Bundler\" } fn reduce(&self, ctx: &mut ReducerContext<'_>) — reads plugin snapshot from store, for each PluginNode creates a FileNode with path and annotations (including CHUNK_KIND_KEY annotation), for each PluginEdge creates a FileEdge(from→to, Resolved, not type-only). No-op when snapshot doesn't exist. }. Keep existing CHUNK_KIND_KEY and CHUNK_CONTENT_HASH_KEY constants (moved here from chunk_merge.rs). Wire module: add pub mod bundler to crates/graph/src/reducer/builtins/mod.rs.",
+      "notes": "The reducer needs access to the workspace root to locate the plugin store. Pass it via constructor (same pattern as how other reducers access root via ReducerContext). The ReducerContext already has ctx.root.",
+      "objective": "Create a BundlerReducer that reads the bundler plugin snapshot from the plugin store and adds chunk FileNodes (annotated type:chunk) and chunk→source FileEdges to the graph. This replaces chunk_merge.rs.",
       "smart": {
-        "specific": "Create BundlerReducer in crates/graph/src/reducer/builtins/bundler.rs implementing GraphReducer. Move CHUNK_KIND_KEY/CHUNK_CONTENT_HASH_KEY here.",
-        "measurable": "cargo xtask verify --filter bundler_reducer exits 0. Tests: reduce with empty store is no-op, reduce adds chunk nodes with annotations, reduce adds chunk→source edges, reduce skips edges for sources not in graph, reduce replaces previous chunk nodes on re-reduce.",
         "actionable": "Yes — jest_config.rs shows the GraphReducer pattern, chunk_merge.rs shows the chunk node/edge logic to reuse.",
+        "measurable": "cargo xtask verify --filter bundler_reducer exits 0. Tests: reduce with empty store is no-op, reduce adds chunk nodes with annotations, reduce adds chunk→source edges, reduce skips edges for sources not in graph, reduce replaces previous chunk nodes on re-reduce.",
         "relevant": "PLG-004 wires this into compose_pipeline. PLG-005 calls it from NAPI.",
+        "specific": "Create BundlerReducer in crates/graph/src/reducer/builtins/bundler.rs implementing GraphReducer. Move CHUNK_KIND_KEY/CHUNK_CONTENT_HASH_KEY here.",
         "timebound": "Yes — single reducer file plus test file."
       },
-      "notes": "The reducer needs access to the workspace root to locate the plugin store. Pass it via constructor (same pattern as how other reducers access root via ReducerContext). The ReducerContext already has ctx.root.",
-      "assignee": null,
       "started_at": null,
-      "completed_at": null
+      "status": "pending",
+      "test_file": "crates/graph/tests/bundler_reducer_tests.rs",
+      "test_filter": "test(bundler_reducer)",
+      "title": "Implement BundlerReducer as a GraphReducer",
+      "verify_command": "cargo xtask verify --filter bundler_reducer"
     },
     {
-      "id": "PLG-003",
-      "title": "Implement BrowserTestReducer as a GraphReducer",
-      "status": "pending",
-      "depends_on": ["PLG-001"],
-      "objective": "Create a BrowserTestReducer that reads the browser-test plugin snapshot and adds test→chunk FileEdges to the graph. Validates edges: skips any edge whose target chunk node doesn't exist in the graph (stale data). This replaces test_chunk_edges.rs loading logic.",
+      "assignee": null,
+      "completed_at": null,
       "context_files": [
         "crates/graph/src/reducer/traits.rs",
         "crates/graph/src/reducer/types.rs",
@@ -87,33 +126,35 @@
         "crates/store/src/plugin_store.rs",
         "docs/briefs/plugin-scoped-graph-extensions.md"
       ],
-      "interface_contract": "In crates/graph/src/reducer/builtins/browser_test.rs: #[derive(Debug)] pub struct BrowserTestReducer { root: PathBuf }. impl BrowserTestReducer { pub fn new(root: &Path) -> Self }. impl GraphReducer for BrowserTestReducer { fn name(&self) -> &str { \"BrowserTest\" } fn reduce(&self, ctx: &mut ReducerContext<'_>) — reads plugin snapshot from store with plugin name \"browser-test\". For each PluginEdge: looks up edge.to in the interner — if the chunk node exists (placed by BundlerReducer which runs first), adds a FileEdge(from→to). If the chunk node doesn't exist, skips the edge (stale). Auto-creates the 'from' node (test file) if it's not in the graph yet. No-op when snapshot doesn't exist. }. Wire module: add pub mod browser_test to builtins/mod.rs.",
-      "test_file": "crates/graph/tests/browser_test_reducer_tests.rs",
-      "test_filter": "test(browser_test_reducer)",
-      "verify_command": "cargo xtask verify --filter browser_test_reducer",
       "deliverables": [
         "crates/graph/src/reducer/builtins/browser_test.rs",
         "crates/graph/src/reducer/builtins/mod.rs",
         "crates/graph/tests/browser_test_reducer_tests.rs"
       ],
+      "depends_on": [
+        "PLG-001"
+      ],
+      "id": "PLG-003",
+      "interface_contract": "In crates/graph/src/reducer/builtins/browser_test.rs: #[derive(Debug)] pub struct BrowserTestReducer { root: PathBuf }. impl BrowserTestReducer { pub fn new(root: &Path) -> Self }. impl GraphReducer for BrowserTestReducer { fn name(&self) -> &str { \"BrowserTest\" } fn reduce(&self, ctx: &mut ReducerContext<'_>) — reads plugin snapshot from store with plugin name \"browser-test\". For each PluginEdge: looks up edge.to in the interner — if the chunk node exists (placed by BundlerReducer which runs first), adds a FileEdge(from→to). If the chunk node doesn't exist, skips the edge (stale). Auto-creates the 'from' node (test file) if it's not in the graph yet. No-op when snapshot doesn't exist. }. Wire module: add pub mod browser_test to builtins/mod.rs.",
+      "notes": "BrowserTestReducer must run AFTER BundlerReducer so chunk nodes exist when validating edges. Pipeline ordering in compose.rs handles this.",
+      "objective": "Create a BrowserTestReducer that reads the browser-test plugin snapshot and adds test→chunk FileEdges to the graph. Validates edges: skips any edge whose target chunk node doesn't exist in the graph (stale data). This replaces test_chunk_edges.rs loading logic.",
       "smart": {
-        "specific": "Create BrowserTestReducer in crates/graph/src/reducer/builtins/browser_test.rs implementing GraphReducer.",
-        "measurable": "cargo xtask verify --filter browser_test_reducer exits 0. Tests: reduce with empty store is no-op, reduce adds test→chunk edges when chunk exists, reduce skips edges when chunk node is missing (stale), affected set traverses test→chunk→source chain.",
         "actionable": "Yes — bundler.rs shows the pattern, plugin_store.rs provides read_snapshot.",
+        "measurable": "cargo xtask verify --filter browser_test_reducer exits 0. Tests: reduce with empty store is no-op, reduce adds test→chunk edges when chunk exists, reduce skips edges when chunk node is missing (stale), affected set traverses test→chunk→source chain.",
         "relevant": "PLG-004 wires this into compose_pipeline. PLG-005 exposes it via NAPI.",
+        "specific": "Create BrowserTestReducer in crates/graph/src/reducer/builtins/browser_test.rs implementing GraphReducer.",
         "timebound": "Yes — single reducer file plus test file."
       },
-      "notes": "BrowserTestReducer must run AFTER BundlerReducer so chunk nodes exist when validating edges. Pipeline ordering in compose.rs handles this.",
-      "assignee": null,
       "started_at": null,
-      "completed_at": null
+      "status": "pending",
+      "test_file": "crates/graph/tests/browser_test_reducer_tests.rs",
+      "test_filter": "test(browser_test_reducer)",
+      "title": "Implement BrowserTestReducer as a GraphReducer",
+      "verify_command": "cargo xtask verify --filter browser_test_reducer"
     },
     {
-      "id": "PLG-004",
-      "title": "Add bundler and browser-test provisions and wire reducers into pipeline",
-      "status": "pending",
-      "depends_on": ["PLG-002", "PLG-003"],
-      "objective": "Add 'bundler' and 'browser-test' to KNOWN_PROVISIONS, add fields to AnalysisConfig, wire BundlerReducer and BrowserTestReducer into compose_pipeline gated by their provisions. Add enable_provision cases. Update SollConfig::all_provisions. Add --enable CLI flag to soll affected.",
+      "assignee": null,
+      "completed_at": null,
       "context_files": [
         "crates/core/src/config.rs",
         "crates/graph/src/compose.rs",
@@ -122,33 +163,36 @@
         "crates/cli/src/main.rs",
         "docs/briefs/plugin-scoped-graph-extensions.md"
       ],
-      "interface_contract": "In config.rs: add pub bundler: bool (#[serde(default)]) and pub browser_test: bool (#[serde(default, rename = \"browser-test\")]) to AnalysisConfig. Add \"bundler\" and \"browser-test\" to KNOWN_PROVISIONS. Add cases to enable_provision(). Set both false in core_only(), true in all_provisions(). In compose.rs: after plugin graph reducers (step 9), add: if config.analysis.bundler { p = p.add_graph_reducer(BundlerReducer::new(/* root from context */)); } if config.analysis.browser_test { p = p.add_graph_reducer(BrowserTestReducer::new(/* root */)); }. Note: compose_pipeline doesn't have root — pass it via PluginReducers or add a root parameter. In CLI main.rs: add --enable <provisions> flag to AffectedArgs that calls config.enable_provision() for each value. Remove --include-chunks flag and its filtering logic.",
-      "test_file": "crates/core/tests/config_tests.rs",
-      "test_filter": "test(enable_provision)",
-      "verify_command": "cargo xtask verify --filter enable_provision",
       "deliverables": [
         "crates/core/src/config.rs",
         "crates/graph/src/compose.rs",
         "crates/cli/src/main.rs"
       ],
+      "depends_on": [
+        "PLG-002",
+        "PLG-003"
+      ],
+      "id": "PLG-004",
+      "interface_contract": "In config.rs: add pub bundler: bool (#[serde(default)]) and pub browser_test: bool (#[serde(default, rename = \"browser-test\")]) to AnalysisConfig. Add \"bundler\" and \"browser-test\" to KNOWN_PROVISIONS. Add cases to enable_provision(). Set both false in core_only(), true in all_provisions(). In compose.rs: after plugin graph reducers (step 9), add: if config.analysis.bundler { p = p.add_graph_reducer(BundlerReducer::new(/* root from context */)); } if config.analysis.browser_test { p = p.add_graph_reducer(BrowserTestReducer::new(/* root */)); }. Note: compose_pipeline doesn't have root — pass it via PluginReducers or add a root parameter. In CLI main.rs: add --enable <provisions> flag to AffectedArgs that calls config.enable_provision() for each value. Remove --include-chunks flag and its filtering logic.",
+      "notes": "compose_pipeline currently doesn't receive root. Options: (a) add root to PluginReducers, (b) add root param to compose_pipeline, (c) pass root via the reducer constructors when building PluginReducers in the plugin registry. Option (c) is cleanest — the registry already has access to root when building reducers. But BundlerReducer/BrowserTestReducer aren't plugins yet — they're provisions. Consider adding them as plugins in crates/plugin/src/builtins/ instead of wiring directly in compose.rs. This would follow the established pattern (BunPlugin, JestPlugin, etc.) and give them config/feature support for free.",
+      "objective": "Add 'bundler' and 'browser-test' to KNOWN_PROVISIONS, add fields to AnalysisConfig, wire BundlerReducer and BrowserTestReducer into compose_pipeline gated by their provisions. Add enable_provision cases. Update SollConfig::all_provisions. Add --enable CLI flag to soll affected.",
       "smart": {
-        "specific": "Add bundler/browser_test fields to AnalysisConfig, wire into compose_pipeline, add --enable CLI flag, remove --include-chunks.",
-        "measurable": "cargo xtask verify --filter enable_provision exits 0. enable_provision('bundler') and enable_provision('browser-test') succeed. Existing enable_provision tests still pass.",
         "actionable": "Yes — config.rs pattern is clear, compose.rs shows how provisions gate reducers.",
+        "measurable": "cargo xtask verify --filter enable_provision exits 0. enable_provision('bundler') and enable_provision('browser-test') succeed. Existing enable_provision tests still pass.",
         "relevant": "PLG-005 depends on provisions being available for the NAPI enable constructor option.",
+        "specific": "Add bundler/browser_test fields to AnalysisConfig, wire into compose_pipeline, add --enable CLI flag, remove --include-chunks.",
         "timebound": "Yes — three files, mechanical wiring."
       },
-      "notes": "compose_pipeline currently doesn't receive root. Options: (a) add root to PluginReducers, (b) add root param to compose_pipeline, (c) pass root via the reducer constructors when building PluginReducers in the plugin registry. Option (c) is cleanest — the registry already has access to root when building reducers. But BundlerReducer/BrowserTestReducer aren't plugins yet — they're provisions. Consider adding them as plugins in crates/plugin/src/builtins/ instead of wiring directly in compose.rs. This would follow the established pattern (BunPlugin, JestPlugin, etc.) and give them config/feature support for free.",
-      "assignee": null,
       "started_at": null,
-      "completed_at": null
+      "status": "pending",
+      "test_file": "crates/core/tests/config_tests.rs",
+      "test_filter": "test(enable_provision)",
+      "title": "Add bundler and browser-test provisions and wire reducers into pipeline",
+      "verify_command": "cargo xtask verify --filter enable_provision"
     },
     {
-      "id": "PLG-005",
-      "title": "Add enable constructor option, plugin-scoped addNode/addEdge, and commit to NAPI",
-      "status": "pending",
-      "depends_on": ["PLG-004"],
-      "objective": "Extend the Soll NAPI class: (1) accept enable: string[] in constructor options, mapping to provisions before graph build; (2) extend addNode with optional plugin+annotations, extend addEdge with optional plugin scope; (3) add commit(pluginName) that serializes plugin-scoped mutations to the plugin store. Track plugin mutations in a HashMap<String, PluginSnapshot> side table.",
+      "assignee": null,
+      "completed_at": null,
       "context_files": [
         "crates/napi/src/graph_api.rs",
         "crates/napi/src/index.ts",
@@ -157,34 +201,36 @@
         "crates/core/src/config.rs",
         "docs/briefs/plugin-scoped-graph-extensions.md"
       ],
-      "interface_contract": "In graph_api.rs — JsGraphOptions (or via conversions.rs): add pub enable: Option<Vec<String>> field. In Soll::new(): for each name in enable, call config.enable_provision(name). In Soll struct: add field plugin_mutations: HashMap<String, PluginSnapshot>. Extend existing add_edge NAPI method signature to accept optional JsAddEdgeOptions { plugin: Option<String> }. Add new add_node NAPI method: pub fn add_node(&mut self, path: String, options: JsAddNodeOptions) -> napi::Result<()> where JsAddNodeOptions { plugin: String, annotations: Option<HashMap<String, serde_json::Value>> }. Creates FileNode in graph, records in plugin_mutations[plugin]. Add commit NAPI method: pub fn commit(&self, plugin_name: String) -> napi::Result<()> — for 'browser-test', read-modify-write (merge with existing snapshot); for others, full replacement. Writes via write_snapshot(). Update index.ts: add enable to GraphOptions, add addNode/commit to SollInstance interface, update addEdge signature.",
-      "test_file": "crates/napi/tests/plugin_api_tests.rs",
-      "test_filter": "test(plugin_api)",
-      "verify_command": "cargo xtask verify --filter plugin_api",
       "deliverables": [
         "crates/napi/src/graph_api.rs",
         "crates/napi/src/index.ts",
         "crates/napi/src/conversions.rs",
         "crates/napi/tests/plugin_api_tests.rs"
       ],
+      "depends_on": [
+        "PLG-004"
+      ],
+      "id": "PLG-005",
+      "interface_contract": "In graph_api.rs — JsGraphOptions (or via conversions.rs): add pub enable: Option<Vec<String>> field. In Soll::new(): for each name in enable, call config.enable_provision(name). In Soll struct: add field plugin_mutations: HashMap<String, PluginSnapshot>. Extend existing add_edge NAPI method signature to accept optional JsAddEdgeOptions { plugin: Option<String> }. Add new add_node NAPI method: pub fn add_node(&mut self, path: String, options: JsAddNodeOptions) -> napi::Result<()> where JsAddNodeOptions { plugin: String, annotations: Option<HashMap<String, serde_json::Value>> }. Creates FileNode in graph, records in plugin_mutations[plugin]. Add commit NAPI method: pub fn commit(&self, plugin_name: String) -> napi::Result<()> — for 'browser-test', read-modify-write (merge with existing snapshot); for others, full replacement. Writes via write_snapshot(). Update index.ts: add enable to GraphOptions, add addNode/commit to SollInstance interface, update addEdge signature.",
+      "notes": "The commit merge logic for browser-test: read existing snapshot, build HashMap<(from, to), PluginEdge> from existing edges, overlay with new edges from plugin_mutations, write back. Tests that didn't run keep their old edges.",
+      "objective": "Extend the Soll NAPI class: (1) accept enable: string[] in constructor options, mapping to provisions before graph build; (2) extend addNode with optional plugin+annotations, extend addEdge with optional plugin scope; (3) add commit(pluginName) that serializes plugin-scoped mutations to the plugin store. Track plugin mutations in a HashMap<String, PluginSnapshot> side table.",
       "smart": {
-        "specific": "Add enable constructor option, addNode with plugin scope, addEdge with optional plugin scope, commit(pluginName) to NAPI Soll class. Track mutations in HashMap<String, PluginSnapshot>.",
-        "measurable": "cargo xtask verify --filter plugin_api exits 0. Tests: enable sets provisions, addNode creates node with annotations, addEdge with plugin tracks mutation, commit writes snapshot, commit browser-test merges with existing data.",
         "actionable": "Yes — graph_api.rs shows the existing NAPI class, plugin_store.rs provides write_snapshot.",
+        "measurable": "cargo xtask verify --filter plugin_api exits 0. Tests: enable sets provisions, addNode creates node with annotations, addEdge with plugin tracks mutation, commit writes snapshot, commit browser-test merges with existing data.",
         "relevant": "PLG-006 and PLG-007 consume this API from the Vite and Playwright packages.",
+        "specific": "Add enable constructor option, addNode with plugin scope, addEdge with optional plugin scope, commit(pluginName) to NAPI Soll class. Track mutations in HashMap<String, PluginSnapshot>.",
         "timebound": "Yes — single NAPI file plus tests."
       },
-      "notes": "The commit merge logic for browser-test: read existing snapshot, build HashMap<(from, to), PluginEdge> from existing edges, overlay with new edges from plugin_mutations, write back. Tests that didn't run keep their old edges.",
-      "assignee": null,
       "started_at": null,
-      "completed_at": null
+      "status": "pending",
+      "test_file": "crates/napi/tests/plugin_api_tests.rs",
+      "test_filter": "test(plugin_api)",
+      "title": "Add enable constructor option, plugin-scoped addNode/addEdge, and commit to NAPI",
+      "verify_command": "cargo xtask verify --filter plugin_api"
     },
     {
-      "id": "PLG-006",
-      "title": "Rewrite @soll/vite to use plugin-scoped API",
-      "status": "pending",
-      "depends_on": ["PLG-005"],
-      "objective": "Rewrite the Vite plugin to use new Soll({ enable: ['bundler'] }), soll.addNode(), soll.addEdge(), soll.commit('bundler') instead of writeChunkOverlay(). Remove dependency on standalone NAPI functions.",
+      "assignee": null,
+      "completed_at": null,
       "context_files": [
         "packages/vite/src/index.ts",
         "packages/vite/src/__tests__/index.test.ts",
@@ -192,32 +238,34 @@
         "crates/napi/src/index.ts",
         "docs/briefs/plugin-scoped-graph-extensions.md"
       ],
-      "interface_contract": "In packages/vite/src/index.ts: configResolved() creates this.soll = new Soll({ root: gitRoot, enable: ['bundler'] }). writeBundle() iterates chunks, calls this.soll.addNode(chunkPath, { plugin: 'bundler', annotations: { type: 'chunk' } }) and this.soll.addEdge(chunkPath, sourcePath, { plugin: 'bundler' }) for each source. After all chunks processed, calls this.soll.commit('bundler'). Remove import of writeChunkOverlay. Update tests to mock the new API shape.",
-      "test_file": "packages/vite/src/__tests__/index.test.ts",
-      "test_filter": "vite plugin",
-      "verify_command": "cd packages/vite && bun test",
       "deliverables": [
         "packages/vite/src/index.ts",
         "packages/vite/src/__tests__/index.test.ts"
       ],
+      "depends_on": [
+        "PLG-005"
+      ],
+      "id": "PLG-006",
+      "interface_contract": "In packages/vite/src/index.ts: configResolved() creates this.soll = new Soll({ root: gitRoot, enable: ['bundler'] }). writeBundle() iterates chunks, calls this.soll.addNode(chunkPath, { plugin: 'bundler', annotations: { type: 'chunk' } }) and this.soll.addEdge(chunkPath, sourcePath, { plugin: 'bundler' }) for each source. After all chunks processed, calls this.soll.commit('bundler'). Remove import of writeChunkOverlay. Update tests to mock the new API shape.",
+      "notes": null,
+      "objective": "Rewrite the Vite plugin to use new Soll({ enable: ['bundler'] }), soll.addNode(), soll.addEdge(), soll.commit('bundler') instead of writeChunkOverlay(). Remove dependency on standalone NAPI functions.",
       "smart": {
-        "specific": "Rewrite Vite plugin to use Soll instance with addNode/addEdge/commit instead of writeChunkOverlay.",
-        "measurable": "cd packages/vite && bun test exits 0. All existing test assertions still hold (chunk paths, source files, content hashes).",
         "actionable": "Yes — current index.ts and new NAPI types in index.ts provide all needed info.",
+        "measurable": "cd packages/vite && bun test exits 0. All existing test assertions still hold (chunk paths, source files, content hashes).",
         "relevant": "This is the bundler-side integration that produces chunk data for PLG-007.",
+        "specific": "Rewrite Vite plugin to use Soll instance with addNode/addEdge/commit instead of writeChunkOverlay.",
         "timebound": "Yes — one source file plus test file."
       },
-      "notes": null,
-      "assignee": null,
       "started_at": null,
-      "completed_at": null
+      "status": "pending",
+      "test_file": "packages/vite/src/__tests__/index.test.ts",
+      "test_filter": "vite plugin",
+      "title": "Rewrite @soll/vite to use plugin-scoped API",
+      "verify_command": "cd packages/vite && bun test"
     },
     {
-      "id": "PLG-007",
-      "title": "Rewrite @soll/playwright to use plugin-scoped API",
-      "status": "pending",
-      "depends_on": ["PLG-005"],
-      "objective": "Rewrite the Playwright fixture to use new Soll({ enable: ['bundler', 'browser-test'] }), check getAffectedFiles() directly for test selection, and use soll.addEdge() + soll.commit('browser-test') for recording. Remove computeSelection, loadEdges, appendEdge, and all overlay/edge store logic.",
+      "assignee": null,
+      "completed_at": null,
       "context_files": [
         "packages/playwright/src/fixture.ts",
         "packages/playwright/src/index.ts",
@@ -227,34 +275,36 @@
         "crates/napi/src/index.ts",
         "docs/briefs/plugin-scoped-graph-extensions.md"
       ],
-      "interface_contract": "In fixture.ts: sollPageFixture creates const soll = new Soll({ root: gitRoot, enable: ['bundler', 'browser-test'] }). Selection: const affected = soll.getAffectedFiles(changedFiles); const isAffected = affected.affectedFiles.some(f => f.path === testFile). Recording: after test, resolve URLs to chunk paths, call soll.addEdge(testFile, chunkPath, { plugin: 'browser-test' }) for each, then soll.commit('browser-test'). Export computeSelection as a thin wrapper for testing: takes { scope, testFile, changedFiles, config } and returns SelectionReason. The alwaysRun config pattern stays. Remove imports of loadEdges/appendEdge/loadTestChunkEdges. Update tests to mock Soll with the simpler affected-set-based selection.",
-      "test_file": "packages/playwright/src/__tests__/fixture.test.ts",
-      "test_filter": "fixture",
-      "verify_command": "cd packages/playwright && bun test",
       "deliverables": [
         "packages/playwright/src/fixture.ts",
         "packages/playwright/src/index.ts",
         "packages/playwright/src/types.ts",
         "packages/playwright/src/__tests__/fixture.test.ts"
       ],
+      "depends_on": [
+        "PLG-005"
+      ],
+      "id": "PLG-007",
+      "interface_contract": "In fixture.ts: sollPageFixture creates const soll = new Soll({ root: gitRoot, enable: ['bundler', 'browser-test'] }). Selection: const affected = soll.getAffectedFiles(changedFiles); const isAffected = affected.affectedFiles.some(f => f.path === testFile). Recording: after test, resolve URLs to chunk paths, call soll.addEdge(testFile, chunkPath, { plugin: 'browser-test' }) for each, then soll.commit('browser-test'). Export computeSelection as a thin wrapper for testing: takes { scope, testFile, changedFiles, config } and returns SelectionReason. The alwaysRun config pattern stays. Remove imports of loadEdges/appendEdge/loadTestChunkEdges. Update tests to mock Soll with the simpler affected-set-based selection.",
+      "notes": null,
+      "objective": "Rewrite the Playwright fixture to use new Soll({ enable: ['bundler', 'browser-test'] }), check getAffectedFiles() directly for test selection, and use soll.addEdge() + soll.commit('browser-test') for recording. Remove computeSelection, loadEdges, appendEdge, and all overlay/edge store logic.",
       "smart": {
-        "specific": "Rewrite Playwright fixture to use Soll({ enable: ['bundler', 'browser-test'] }) with affected-set-based selection and addEdge/commit for recording.",
-        "measurable": "cd packages/playwright && bun test exits 0. Selection tests verify: test in affected set → selected, test not in affected set → skipped, alwaysRun pattern → selected, no changed files → skipped.",
         "actionable": "Yes — current fixture.ts and new NAPI types provide all needed info.",
+        "measurable": "cd packages/playwright && bun test exits 0. Selection tests verify: test in affected set → selected, test not in affected set → skipped, alwaysRun pattern → selected, no changed files → skipped.",
         "relevant": "This is the test-runner-side integration that consumes chunk data and records test edges.",
+        "specific": "Rewrite Playwright fixture to use Soll({ enable: ['bundler', 'browser-test'] }) with affected-set-based selection and addEdge/commit for recording.",
         "timebound": "Yes — fixture.ts rewrite plus test updates."
       },
-      "notes": null,
-      "assignee": null,
       "started_at": null,
-      "completed_at": null
+      "status": "pending",
+      "test_file": "packages/playwright/src/__tests__/fixture.test.ts",
+      "test_filter": "fixture",
+      "title": "Rewrite @soll/playwright to use plugin-scoped API",
+      "verify_command": "cd packages/playwright && bun test"
     },
     {
-      "id": "PLG-008",
-      "title": "Remove replaced ad-hoc code and clean up",
-      "status": "pending",
-      "depends_on": ["PLG-006", "PLG-007"],
-      "objective": "Remove chunk_overlay.rs, test_chunk_edges.rs, chunk_merge.rs, and all standalone NAPI functions (writeChunkOverlay, appendTestChunkEdge, loadTestChunkEdges, compactTestChunkEdges) that are replaced by the plugin-scoped API. Remove --include-chunks flag. Remove associated tests. Update NAPI index.ts to remove old exports. Clean up unused imports.",
+      "assignee": null,
+      "completed_at": null,
       "context_files": [
         "crates/store/src/chunk_overlay.rs",
         "crates/store/src/test_chunk_edges.rs",
@@ -271,10 +321,6 @@
         "crates/store/tests/chunk_overlay_tests.rs",
         "crates/store/tests/test_chunk_edges_tests.rs"
       ],
-      "interface_contract": "Delete: crates/store/src/chunk_overlay.rs, crates/store/src/test_chunk_edges.rs, crates/graph/src/chunk_merge.rs, crates/store/tests/chunk_overlay_tests.rs, crates/store/tests/test_chunk_edges_tests.rs, crates/graph/tests/chunk_affected_tests.rs, crates/graph/tests/chunk_merge_tests.rs, crates/napi/tests/chunk_api_tests.rs. Remove pub mod chunk_overlay and pub mod test_chunk_edges from store/lib.rs. Remove pub mod chunk_merge from graph/lib.rs. Remove standalone NAPI functions (write_chunk_overlay, append_test_chunk_edge, load_test_chunk_edges, compact_test_chunk_edges) and their JS types (JsChunkEntry, JsTestChunkEdge) from graph_api.rs. Remove ChunkEntry, TestChunkEdge interfaces and standalone function exports from index.ts. Remove NativeBindings entries for removed functions. Remove ContentHash8 from TypeTag if no longer used. Remove --include-chunks from CLI. Remove chunk node filtering logic from main.rs.",
-      "test_file": "",
-      "test_filter": "",
-      "verify_command": "cargo xtask verify",
       "deliverables": [
         "crates/store/src/lib.rs",
         "crates/graph/src/lib.rs",
@@ -282,44 +328,27 @@
         "crates/napi/src/index.ts",
         "crates/cli/src/main.rs"
       ],
+      "depends_on": [
+        "PLG-006",
+        "PLG-007"
+      ],
+      "id": "PLG-008",
+      "interface_contract": "Delete: crates/store/src/chunk_overlay.rs, crates/store/src/test_chunk_edges.rs, crates/graph/src/chunk_merge.rs, crates/store/tests/chunk_overlay_tests.rs, crates/store/tests/test_chunk_edges_tests.rs, crates/graph/tests/chunk_affected_tests.rs, crates/graph/tests/chunk_merge_tests.rs, crates/napi/tests/chunk_api_tests.rs. Remove pub mod chunk_overlay and pub mod test_chunk_edges from store/lib.rs. Remove pub mod chunk_merge from graph/lib.rs. Remove standalone NAPI functions (write_chunk_overlay, append_test_chunk_edge, load_test_chunk_edges, compact_test_chunk_edges) and their JS types (JsChunkEntry, JsTestChunkEdge) from graph_api.rs. Remove ChunkEntry, TestChunkEdge interfaces and standalone function exports from index.ts. Remove NativeBindings entries for removed functions. Remove ContentHash8 from TypeTag if no longer used. Remove --include-chunks from CLI. Remove chunk node filtering logic from main.rs.",
+      "notes": "Run cargo xtask verify (not just --filter) to catch any broken imports across the workspace. The ContentHash8 TypeTag variant may still be needed if BundlerReducer uses it for chunk content hash annotations — check before removing.",
+      "objective": "Remove chunk_overlay.rs, test_chunk_edges.rs, chunk_merge.rs, and all standalone NAPI functions (writeChunkOverlay, appendTestChunkEdge, loadTestChunkEdges, compactTestChunkEdges) that are replaced by the plugin-scoped API. Remove --include-chunks flag. Remove associated tests. Update NAPI index.ts to remove old exports. Clean up unused imports.",
       "smart": {
-        "specific": "Delete 8 files, remove module declarations, remove standalone NAPI functions, remove --include-chunks, remove old TS types/exports.",
-        "measurable": "cargo xtask verify exits 0 (full pipeline: fmt, clippy, nextest, TS format, build, typecheck, test).",
         "actionable": "Yes — all files to delete/modify are listed.",
+        "measurable": "cargo xtask verify exits 0 (full pipeline: fmt, clippy, nextest, TS format, build, typecheck, test).",
         "relevant": "Final cleanup that makes the PR consistent with the new design.",
+        "specific": "Delete 8 files, remove module declarations, remove standalone NAPI functions, remove --include-chunks, remove old TS types/exports.",
         "timebound": "Yes — deletion and import cleanup, compiler-guided."
       },
-      "notes": "Run cargo xtask verify (not just --filter) to catch any broken imports across the workspace. The ContentHash8 TypeTag variant may still be needed if BundlerReducer uses it for chunk content hash annotations — check before removing.",
-      "assignee": null,
       "started_at": null,
-      "completed_at": null
-    }
-  ],
-  "phases": [
-    {
-      "id": 1,
-      "name": "Foundation — plugin store types",
-      "task_ids": ["PLG-001"]
-    },
-    {
-      "id": 2,
-      "name": "Reducers — bundler and browser-test GraphReducers",
-      "task_ids": ["PLG-002", "PLG-003"]
-    },
-    {
-      "id": 3,
-      "name": "Wiring — provisions, pipeline, NAPI",
-      "task_ids": ["PLG-004", "PLG-005"]
-    },
-    {
-      "id": 4,
-      "name": "Integration — rewrite TS packages",
-      "task_ids": ["PLG-006", "PLG-007"]
-    },
-    {
-      "id": 5,
-      "name": "Cleanup — remove replaced code",
-      "task_ids": ["PLG-008"]
+      "status": "pending",
+      "test_file": "",
+      "test_filter": "",
+      "title": "Remove replaced ad-hoc code and clean up",
+      "verify_command": "cargo xtask verify"
     }
   ]
 }

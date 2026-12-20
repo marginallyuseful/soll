@@ -1,252 +1,5 @@
 {
   "$schema": "../tasks.schema.json",
-  "tasks": [
-    {
-      "id": "JDISC-001",
-      "title": "Add test_file_count to JsGraphResult",
-      "status": "done",
-      "depends_on": [],
-      "objective": "Expose the number of test files discovered in the graph so JS consumers can compute skipped counts without needing an explicit include list.",
-      "context_files": [
-        "crates/napi/src/conversions.rs",
-        "crates/napi/src/graph_api.rs",
-        "crates/napi/index.d.ts",
-        "crates/napi/tests/graph_api_tests.rs"
-      ],
-      "interface_contract": "pub struct JsGraphResult { pub file_count: u32, pub edge_count: u32, pub test_file_count: u32, pub diagnostics: Vec<JsDiagnostic> }; GraphResult.testFileCount: number",
-      "test_file": "crates/napi/tests/graph_api_tests.rs",
-      "test_filter": "napi_build_graph",
-      "verify_command": "cargo xtask verify --filter napi_build_graph",
-      "deliverables": [
-        "crates/napi/src/conversions.rs",
-        "crates/napi/src/graph_api.rs",
-        "crates/napi/index.d.ts",
-        "crates/napi/tests/graph_api_tests.rs"
-      ],
-      "smart": {
-        "specific": "Add pub test_file_count: u32 to JsGraphResult, compute it in build_graph_inner, add testFileCount to TypeScript GraphResult interface",
-        "measurable": "cargo xtask verify --filter napi_build_graph exits 0",
-        "actionable": "All context files listed; straightforward struct extension",
-        "relevant": "JDISC-003 needs testFileCount to compute skipped without include list",
-        "timebound": "Single agent session"
-      },
-      "started_at": "2026-04-01T20:26:37.306423Z",
-      "completed_at": "2026-04-01T20:29:07.609717Z"
-    },
-    {
-      "id": "JDISC-002",
-      "title": "Add testFileCount to NativeGraphResult",
-      "status": "done",
-      "depends_on": [
-        "JDISC-001"
-      ],
-      "objective": "Mirror the new testFileCount field in the TypeScript NativeGraphResult interface so the jest package can consume it.",
-      "context_files": [
-        "packages/jest/src/native.ts",
-        "crates/napi/index.d.ts"
-      ],
-      "interface_contract": "NativeGraphResult { fileCount: number; edgeCount: number; testFileCount: number; diagnostics: NativeDiagnostic[] }",
-      "test_file": "packages/jest/src/__tests__/index.test.ts",
-      "test_filter": "index.test",
-      "verify_command": "cd packages/jest && pnpm test -- --testPathPattern index.test",
-      "deliverables": [
-        "packages/jest/src/native.ts"
-      ],
-      "smart": {
-        "specific": "Add testFileCount: number to NativeGraphResult interface in native.ts",
-        "measurable": "cd packages/jest && pnpm test -- --testPathPattern index.test exits 0",
-        "actionable": "Single interface field addition mirroring index.d.ts",
-        "relevant": "JDISC-003 reads testFileCount from the buildGraph return value",
-        "timebound": "Single agent session"
-      },
-      "started_at": "2026-04-01T20:29:14.987050Z",
-      "completed_at": "2026-04-01T20:29:43.880682Z"
-    },
-    {
-      "id": "JDISC-003",
-      "title": "Make include optional in FileScoprConfig",
-      "status": "done",
-      "depends_on": [
-        "JDISC-002"
-      ],
-      "objective": "Allow callers to omit include so the native addon auto-discovers files via git, using testFileCount from the graph result for skipped computation.",
-      "context_files": [
-        "packages/jest/src/index.ts",
-        "packages/jest/src/native.ts",
-        "packages/jest/src/__tests__/index.test.ts"
-      ],
-      "interface_contract": "FileScoprConfig { root: string; include?: string[]; changedFiles: string[]; testPattern?: string; granularity?: 'file' | 'symbol' }",
-      "test_file": "packages/jest/src/__tests__/index.test.ts",
-      "test_filter": "index.test",
-      "verify_command": "cd packages/jest && pnpm test -- --testPathPattern index.test",
-      "deliverables": [
-        "packages/jest/src/index.ts",
-        "packages/jest/src/__tests__/index.test.ts"
-      ],
-      "smart": {
-        "specific": "Change include to optional, capture buildGraph return, compute totalTestFileCount from graphResult.testFileCount when include is omitted",
-        "measurable": "cd packages/jest && pnpm test -- --testPathPattern index.test exits 0",
-        "actionable": "Context files fully describe the change; test updates add auto-discovery path coverage",
-        "relevant": "JDISC-004 and JDISC-005 will call getAffectedTests without include",
-        "timebound": "Single agent session"
-      },
-      "started_at": "2026-04-01T20:29:47.810498Z",
-      "completed_at": "2026-04-01T20:31:18.566816Z"
-    },
-    {
-      "id": "JDISC-004",
-      "title": "Remove discovery import from sequencer.ts",
-      "status": "done",
-      "depends_on": [
-        "JDISC-003"
-      ],
-      "objective": "Remove tsconfig-based discovery from the sequencer and rely on the native addon's git-based auto-discovery.",
-      "context_files": [
-        "packages/jest/src/sequencer.ts",
-        "packages/jest/src/__tests__/sequencer.test.ts",
-        "packages/jest/src/index.ts"
-      ],
-      "interface_contract": "getAffectedTests({ root: rootDir, changedFiles }) — no include parameter",
-      "test_file": "packages/jest/src/__tests__/sequencer.test.ts",
-      "test_filter": "sequencer.test",
-      "verify_command": "cd packages/jest && pnpm test -- --testPathPattern sequencer.test",
-      "deliverables": [
-        "packages/jest/src/sequencer.ts",
-        "packages/jest/src/__tests__/sequencer.test.ts"
-      ],
-      "smart": {
-        "specific": "Remove discoverSourceFiles import and call, pass only root and changedFiles to getAffectedTests",
-        "measurable": "cd packages/jest && pnpm test -- --testPathPattern sequencer.test exits 0",
-        "actionable": "Straightforward removal; test mocks updated to match new call shape",
-        "relevant": "Part of the migration from tsconfig discovery to git discovery",
-        "timebound": "Single agent session"
-      },
-      "started_at": "2026-04-01T20:31:23.177027Z",
-      "completed_at": "2026-04-01T20:32:20.648425Z"
-    },
-    {
-      "id": "JDISC-005",
-      "title": "Remove discovery import from watch-plugin.ts",
-      "status": "done",
-      "depends_on": [
-        "JDISC-003"
-      ],
-      "objective": "Remove tsconfig-based discovery from the watch plugin and rely on the native addon's git-based auto-discovery.",
-      "context_files": [
-        "packages/jest/src/watch-plugin.ts",
-        "packages/jest/src/__tests__/watch-plugin.test.ts",
-        "packages/jest/src/index.ts"
-      ],
-      "interface_contract": "getAffectedTests({ root: this.rootDir, changedFiles }) — no include parameter",
-      "test_file": "packages/jest/src/__tests__/watch-plugin.test.ts",
-      "test_filter": "watch-plugin.test",
-      "verify_command": "cd packages/jest && pnpm test -- --testPathPattern watch-plugin.test",
-      "deliverables": [
-        "packages/jest/src/watch-plugin.ts",
-        "packages/jest/src/__tests__/watch-plugin.test.ts"
-      ],
-      "smart": {
-        "specific": "Remove discoverSourceFiles import and call, pass only root and changedFiles to getAffectedTests",
-        "measurable": "cd packages/jest && pnpm test -- --testPathPattern watch-plugin.test exits 0",
-        "actionable": "Straightforward removal; test mocks updated to match new call shape",
-        "relevant": "Part of the migration from tsconfig discovery to git discovery",
-        "timebound": "Single agent session"
-      },
-      "started_at": "2026-04-01T20:32:24.779572Z",
-      "completed_at": "2026-04-01T20:33:19.354955Z"
-    },
-    {
-      "id": "JDISC-006",
-      "title": "Delete discovery.ts and discovery.test.ts",
-      "status": "done",
-      "depends_on": [
-        "JDISC-004",
-        "JDISC-005"
-      ],
-      "objective": "Remove the now-unused tsconfig-based discovery module and its tests.",
-      "context_files": [
-        "packages/jest/src/discovery.ts",
-        "packages/jest/src/__tests__/discovery.test.ts"
-      ],
-      "interface_contract": "N/A — deletion only",
-      "test_file": "packages/jest/src/__tests__/index.test.ts",
-      "test_filter": "index.test",
-      "verify_command": "cd packages/jest && pnpm test",
-      "deliverables": [
-        "packages/jest/src/discovery.ts",
-        "packages/jest/src/__tests__/discovery.test.ts"
-      ],
-      "smart": {
-        "specific": "Delete discovery.ts and discovery.test.ts",
-        "measurable": "cd packages/jest && pnpm test exits 0 (no broken imports)",
-        "actionable": "Delete two files; verify no remaining imports",
-        "relevant": "Cleanup after discovery callers removed in JDISC-004/JDISC-005",
-        "timebound": "Single agent session"
-      },
-      "started_at": "2026-04-01T20:33:23.744381Z",
-      "completed_at": "2026-04-01T20:33:55.627452Z"
-    },
-    {
-      "id": "JDISC-007",
-      "title": "Update OSS tests to omit include",
-      "status": "done",
-      "depends_on": [
-        "JDISC-003"
-      ],
-      "objective": "Update OSS integration tests to use the new auto-discovery path by removing include from getAffectedTests calls.",
-      "context_files": [
-        "packages/jest/src/__tests__/oss/swr.oss.test.ts",
-        "packages/jest/src/__tests__/oss/jest-monorepo.oss.test.ts",
-        "packages/jest/src/__tests__/oss/symbol.oss.test.ts",
-        "packages/jest/src/index.ts"
-      ],
-      "interface_contract": "getAffectedTests({ root, changedFiles }) — no include parameter in OSS test calls",
-      "test_file": "packages/jest/src/__tests__/oss/swr.oss.test.ts",
-      "test_filter": "oss",
-      "verify_command": "echo 'OSS tests require repo clones — skipping verification'",
-      "deliverables": [
-        "packages/jest/src/__tests__/oss/swr.oss.test.ts",
-        "packages/jest/src/__tests__/oss/jest-monorepo.oss.test.ts",
-        "packages/jest/src/__tests__/oss/symbol.oss.test.ts"
-      ],
-      "smart": {
-        "specific": "Remove include: allFiles from all getAffectedTests calls in 3 OSS test files; keep collectTypeScriptFiles for test setup",
-        "measurable": "Code compiles (manual review — OSS tests not run in CI)",
-        "actionable": "Mechanical removal of include parameter from function calls",
-        "relevant": "Aligns OSS tests with new auto-discovery API",
-        "timebound": "Single agent session"
-      },
-      "started_at": "2026-04-01T20:34:00.119514Z",
-      "completed_at": "2026-04-01T20:34:56.655283Z"
-    },
-    {
-      "id": "JDISC-008",
-      "title": "Rebuild native addon and run full verification",
-      "status": "done",
-      "depends_on": [
-        "JDISC-006",
-        "JDISC-007"
-      ],
-      "objective": "Rebuild the native addon and run both Rust and JS test suites to confirm everything works end-to-end.",
-      "context_files": [
-        "scripts/build-native.sh"
-      ],
-      "interface_contract": "N/A — build and verify only",
-      "test_file": "packages/jest/src/__tests__/index.test.ts",
-      "test_filter": "all",
-      "verify_command": "cargo xtask verify && cd packages/jest && pnpm test",
-      "deliverables": [],
-      "smart": {
-        "specific": "Run build-native.sh, cargo xtask verify, and pnpm test",
-        "measurable": "Both cargo xtask verify and pnpm test exit 0",
-        "actionable": "Run three commands in sequence",
-        "relevant": "Final verification that the migration is complete",
-        "timebound": "Single agent session"
-      },
-      "started_at": "2026-04-01T20:35:00.530381Z",
-      "completed_at": "2026-04-01T20:35:51.396987Z"
-    }
-  ],
   "phases": [
     {
       "id": 1,
@@ -279,6 +32,253 @@
         "JDISC-007",
         "JDISC-008"
       ]
+    }
+  ],
+  "tasks": [
+    {
+      "completed_at": "2026-04-01T20:29:07.609717Z",
+      "context_files": [
+        "crates/napi/src/conversions.rs",
+        "crates/napi/src/graph_api.rs",
+        "crates/napi/index.d.ts",
+        "crates/napi/tests/graph_api_tests.rs"
+      ],
+      "deliverables": [
+        "crates/napi/src/conversions.rs",
+        "crates/napi/src/graph_api.rs",
+        "crates/napi/index.d.ts",
+        "crates/napi/tests/graph_api_tests.rs"
+      ],
+      "depends_on": [],
+      "id": "JDISC-001",
+      "interface_contract": "pub struct JsGraphResult { pub file_count: u32, pub edge_count: u32, pub test_file_count: u32, pub diagnostics: Vec<JsDiagnostic> }; GraphResult.testFileCount: number",
+      "objective": "Expose the number of test files discovered in the graph so JS consumers can compute skipped counts without needing an explicit include list.",
+      "smart": {
+        "actionable": "All context files listed; straightforward struct extension",
+        "measurable": "cargo xtask verify --filter napi_build_graph exits 0",
+        "relevant": "JDISC-003 needs testFileCount to compute skipped without include list",
+        "specific": "Add pub test_file_count: u32 to JsGraphResult, compute it in build_graph_inner, add testFileCount to TypeScript GraphResult interface",
+        "timebound": "Single agent session"
+      },
+      "started_at": "2026-04-01T20:26:37.306423Z",
+      "status": "done",
+      "test_file": "crates/napi/tests/graph_api_tests.rs",
+      "test_filter": "napi_build_graph",
+      "title": "Add test_file_count to JsGraphResult",
+      "verify_command": "cargo xtask verify --filter napi_build_graph"
+    },
+    {
+      "completed_at": "2026-04-01T20:29:43.880682Z",
+      "context_files": [
+        "packages/jest/src/native.ts",
+        "crates/napi/index.d.ts"
+      ],
+      "deliverables": [
+        "packages/jest/src/native.ts"
+      ],
+      "depends_on": [
+        "JDISC-001"
+      ],
+      "id": "JDISC-002",
+      "interface_contract": "NativeGraphResult { fileCount: number; edgeCount: number; testFileCount: number; diagnostics: NativeDiagnostic[] }",
+      "objective": "Mirror the new testFileCount field in the TypeScript NativeGraphResult interface so the jest package can consume it.",
+      "smart": {
+        "actionable": "Single interface field addition mirroring index.d.ts",
+        "measurable": "cd packages/jest && pnpm test -- --testPathPattern index.test exits 0",
+        "relevant": "JDISC-003 reads testFileCount from the buildGraph return value",
+        "specific": "Add testFileCount: number to NativeGraphResult interface in native.ts",
+        "timebound": "Single agent session"
+      },
+      "started_at": "2026-04-01T20:29:14.987050Z",
+      "status": "done",
+      "test_file": "packages/jest/src/__tests__/index.test.ts",
+      "test_filter": "index.test",
+      "title": "Add testFileCount to NativeGraphResult",
+      "verify_command": "cd packages/jest && pnpm test -- --testPathPattern index.test"
+    },
+    {
+      "completed_at": "2026-04-01T20:31:18.566816Z",
+      "context_files": [
+        "packages/jest/src/index.ts",
+        "packages/jest/src/native.ts",
+        "packages/jest/src/__tests__/index.test.ts"
+      ],
+      "deliverables": [
+        "packages/jest/src/index.ts",
+        "packages/jest/src/__tests__/index.test.ts"
+      ],
+      "depends_on": [
+        "JDISC-002"
+      ],
+      "id": "JDISC-003",
+      "interface_contract": "FileScoprConfig { root: string; include?: string[]; changedFiles: string[]; testPattern?: string; granularity?: 'file' | 'symbol' }",
+      "objective": "Allow callers to omit include so the native addon auto-discovers files via git, using testFileCount from the graph result for skipped computation.",
+      "smart": {
+        "actionable": "Context files fully describe the change; test updates add auto-discovery path coverage",
+        "measurable": "cd packages/jest && pnpm test -- --testPathPattern index.test exits 0",
+        "relevant": "JDISC-004 and JDISC-005 will call getAffectedTests without include",
+        "specific": "Change include to optional, capture buildGraph return, compute totalTestFileCount from graphResult.testFileCount when include is omitted",
+        "timebound": "Single agent session"
+      },
+      "started_at": "2026-04-01T20:29:47.810498Z",
+      "status": "done",
+      "test_file": "packages/jest/src/__tests__/index.test.ts",
+      "test_filter": "index.test",
+      "title": "Make include optional in FileScoprConfig",
+      "verify_command": "cd packages/jest && pnpm test -- --testPathPattern index.test"
+    },
+    {
+      "completed_at": "2026-04-01T20:32:20.648425Z",
+      "context_files": [
+        "packages/jest/src/sequencer.ts",
+        "packages/jest/src/__tests__/sequencer.test.ts",
+        "packages/jest/src/index.ts"
+      ],
+      "deliverables": [
+        "packages/jest/src/sequencer.ts",
+        "packages/jest/src/__tests__/sequencer.test.ts"
+      ],
+      "depends_on": [
+        "JDISC-003"
+      ],
+      "id": "JDISC-004",
+      "interface_contract": "getAffectedTests({ root: rootDir, changedFiles }) — no include parameter",
+      "objective": "Remove tsconfig-based discovery from the sequencer and rely on the native addon's git-based auto-discovery.",
+      "smart": {
+        "actionable": "Straightforward removal; test mocks updated to match new call shape",
+        "measurable": "cd packages/jest && pnpm test -- --testPathPattern sequencer.test exits 0",
+        "relevant": "Part of the migration from tsconfig discovery to git discovery",
+        "specific": "Remove discoverSourceFiles import and call, pass only root and changedFiles to getAffectedTests",
+        "timebound": "Single agent session"
+      },
+      "started_at": "2026-04-01T20:31:23.177027Z",
+      "status": "done",
+      "test_file": "packages/jest/src/__tests__/sequencer.test.ts",
+      "test_filter": "sequencer.test",
+      "title": "Remove discovery import from sequencer.ts",
+      "verify_command": "cd packages/jest && pnpm test -- --testPathPattern sequencer.test"
+    },
+    {
+      "completed_at": "2026-04-01T20:33:19.354955Z",
+      "context_files": [
+        "packages/jest/src/watch-plugin.ts",
+        "packages/jest/src/__tests__/watch-plugin.test.ts",
+        "packages/jest/src/index.ts"
+      ],
+      "deliverables": [
+        "packages/jest/src/watch-plugin.ts",
+        "packages/jest/src/__tests__/watch-plugin.test.ts"
+      ],
+      "depends_on": [
+        "JDISC-003"
+      ],
+      "id": "JDISC-005",
+      "interface_contract": "getAffectedTests({ root: this.rootDir, changedFiles }) — no include parameter",
+      "objective": "Remove tsconfig-based discovery from the watch plugin and rely on the native addon's git-based auto-discovery.",
+      "smart": {
+        "actionable": "Straightforward removal; test mocks updated to match new call shape",
+        "measurable": "cd packages/jest && pnpm test -- --testPathPattern watch-plugin.test exits 0",
+        "relevant": "Part of the migration from tsconfig discovery to git discovery",
+        "specific": "Remove discoverSourceFiles import and call, pass only root and changedFiles to getAffectedTests",
+        "timebound": "Single agent session"
+      },
+      "started_at": "2026-04-01T20:32:24.779572Z",
+      "status": "done",
+      "test_file": "packages/jest/src/__tests__/watch-plugin.test.ts",
+      "test_filter": "watch-plugin.test",
+      "title": "Remove discovery import from watch-plugin.ts",
+      "verify_command": "cd packages/jest && pnpm test -- --testPathPattern watch-plugin.test"
+    },
+    {
+      "completed_at": "2026-04-01T20:33:55.627452Z",
+      "context_files": [
+        "packages/jest/src/discovery.ts",
+        "packages/jest/src/__tests__/discovery.test.ts"
+      ],
+      "deliverables": [
+        "packages/jest/src/discovery.ts",
+        "packages/jest/src/__tests__/discovery.test.ts"
+      ],
+      "depends_on": [
+        "JDISC-004",
+        "JDISC-005"
+      ],
+      "id": "JDISC-006",
+      "interface_contract": "N/A — deletion only",
+      "objective": "Remove the now-unused tsconfig-based discovery module and its tests.",
+      "smart": {
+        "actionable": "Delete two files; verify no remaining imports",
+        "measurable": "cd packages/jest && pnpm test exits 0 (no broken imports)",
+        "relevant": "Cleanup after discovery callers removed in JDISC-004/JDISC-005",
+        "specific": "Delete discovery.ts and discovery.test.ts",
+        "timebound": "Single agent session"
+      },
+      "started_at": "2026-04-01T20:33:23.744381Z",
+      "status": "done",
+      "test_file": "packages/jest/src/__tests__/index.test.ts",
+      "test_filter": "index.test",
+      "title": "Delete discovery.ts and discovery.test.ts",
+      "verify_command": "cd packages/jest && pnpm test"
+    },
+    {
+      "completed_at": "2026-04-01T20:34:56.655283Z",
+      "context_files": [
+        "packages/jest/src/__tests__/oss/swr.oss.test.ts",
+        "packages/jest/src/__tests__/oss/jest-monorepo.oss.test.ts",
+        "packages/jest/src/__tests__/oss/symbol.oss.test.ts",
+        "packages/jest/src/index.ts"
+      ],
+      "deliverables": [
+        "packages/jest/src/__tests__/oss/swr.oss.test.ts",
+        "packages/jest/src/__tests__/oss/jest-monorepo.oss.test.ts",
+        "packages/jest/src/__tests__/oss/symbol.oss.test.ts"
+      ],
+      "depends_on": [
+        "JDISC-003"
+      ],
+      "id": "JDISC-007",
+      "interface_contract": "getAffectedTests({ root, changedFiles }) — no include parameter in OSS test calls",
+      "objective": "Update OSS integration tests to use the new auto-discovery path by removing include from getAffectedTests calls.",
+      "smart": {
+        "actionable": "Mechanical removal of include parameter from function calls",
+        "measurable": "Code compiles (manual review — OSS tests not run in CI)",
+        "relevant": "Aligns OSS tests with new auto-discovery API",
+        "specific": "Remove include: allFiles from all getAffectedTests calls in 3 OSS test files; keep collectTypeScriptFiles for test setup",
+        "timebound": "Single agent session"
+      },
+      "started_at": "2026-04-01T20:34:00.119514Z",
+      "status": "done",
+      "test_file": "packages/jest/src/__tests__/oss/swr.oss.test.ts",
+      "test_filter": "oss",
+      "title": "Update OSS tests to omit include",
+      "verify_command": "echo 'OSS tests require repo clones — skipping verification'"
+    },
+    {
+      "completed_at": "2026-04-01T20:35:51.396987Z",
+      "context_files": [
+        "scripts/build-native.sh"
+      ],
+      "deliverables": [],
+      "depends_on": [
+        "JDISC-006",
+        "JDISC-007"
+      ],
+      "id": "JDISC-008",
+      "interface_contract": "N/A — build and verify only",
+      "objective": "Rebuild the native addon and run both Rust and JS test suites to confirm everything works end-to-end.",
+      "smart": {
+        "actionable": "Run three commands in sequence",
+        "measurable": "Both cargo xtask verify and pnpm test exit 0",
+        "relevant": "Final verification that the migration is complete",
+        "specific": "Run build-native.sh, cargo xtask verify, and pnpm test",
+        "timebound": "Single agent session"
+      },
+      "started_at": "2026-04-01T20:35:00.530381Z",
+      "status": "done",
+      "test_file": "packages/jest/src/__tests__/index.test.ts",
+      "test_filter": "all",
+      "title": "Rebuild native addon and run full verification",
+      "verify_command": "cargo xtask verify && cd packages/jest && pnpm test"
     }
   ]
 }

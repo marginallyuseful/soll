@@ -4,109 +4,120 @@
     {
       "id": 1,
       "name": "Affected package computation",
-      "task_ids": ["VERIFY-001"]
+      "task_ids": [
+        "VERIFY-001"
+      ]
     },
     {
       "id": 2,
       "name": "Verify step integration",
-      "task_ids": ["VERIFY-002"]
+      "task_ids": [
+        "VERIFY-002"
+      ]
     },
     {
       "id": 3,
       "name": "CLI wiring with fallback",
-      "task_ids": ["VERIFY-003"]
+      "task_ids": [
+        "VERIFY-003"
+      ]
     }
   ],
   "tasks": [
     {
-      "id": "VERIFY-001",
-      "title": "Implement affected package computation module",
-      "status": "done",
-      "depends_on": [],
-      "objective": "Create crates/xtask/src/affected.rs with functions to run soll affected, parse its JSON output, and map affected file paths to Cargo package names.",
+      "assignee": null,
+      "completed_at": "2026-04-11T00:00:00Z",
       "context_files": [
         "crates/xtask/src/main.rs",
         "crates/xtask/src/task_model.rs",
         "crates/xtask/Cargo.toml",
         "crates/cli/src/main.rs"
       ],
-      "interface_contract": "pub(crate) fn compute_affected_packages() -> Result<Vec<String>, String>; fn parse_affected_files(json: &str) -> Result<Vec<String>, String>; fn map_files_to_packages(files: &[String], workspace_root: &Path) -> Vec<String>;",
-      "test_file": "crates/xtask/src/affected.rs",
-      "test_filter": "affected::tests",
-      "verify_command": "cargo xtask verify --filter affected::tests",
       "deliverables": [
         "crates/xtask/src/affected.rs",
         "crates/xtask/src/main.rs",
         "crates/xtask/Cargo.toml"
       ],
+      "depends_on": [],
+      "id": "VERIFY-001",
+      "interface_contract": "pub(crate) fn compute_affected_packages() -> Result<Vec<String>, String>; fn parse_affected_files(json: &str) -> Result<Vec<String>, String>; fn map_files_to_packages(files: &[String], workspace_root: &Path) -> Vec<String>;",
+      "notes": null,
+      "objective": "Create crates/xtask/src/affected.rs with functions to run soll affected, parse its JSON output, and map affected file paths to Cargo package names.",
       "smart": {
-        "specific": "Creates affected.rs module with parse_affected_files, map_files_to_packages, compute_affected_packages, and read_package_name functions. Adds toml dependency and mod affected to main.rs.",
-        "measurable": "cargo xtask verify --filter affected::tests exits 0 with 10 passing tests.",
         "actionable": "Yes — soll CLI JSON output format is documented in crates/cli/src/main.rs, path mapping uses Cargo.toml parsing via toml crate.",
+        "measurable": "cargo xtask verify --filter affected::tests exits 0 with 10 passing tests.",
         "relevant": "Consumed by VERIFY-002 and VERIFY-003 to scope nextest to affected crates.",
+        "specific": "Creates affected.rs module with parse_affected_files, map_files_to_packages, compute_affected_packages, and read_package_name functions. Adds toml dependency and mod affected to main.rs.",
         "timebound": "Yes — single module, 10 unit tests."
       },
-      "notes": null,
-      "assignee": null,
       "started_at": "2026-04-11T00:00:00Z",
-      "completed_at": "2026-04-11T00:00:00Z"
+      "status": "done",
+      "test_file": "crates/xtask/src/affected.rs",
+      "test_filter": "affected::tests",
+      "title": "Implement affected package computation module",
+      "verify_command": "cargo xtask verify --filter affected::tests"
     },
     {
-      "id": "VERIFY-002",
-      "title": "Extend build_verify_steps for affected packages",
-      "status": "done",
-      "depends_on": ["VERIFY-001"],
-      "objective": "Add affected_packages parameter to build_verify_steps to support package-scoped nextest steps, including empty-set skip and conflict detection with --filter.",
+      "assignee": null,
+      "completed_at": "2026-04-11T00:00:00Z",
       "context_files": [
         "crates/xtask/src/verify.rs"
       ],
-      "interface_contract": "fn build_verify_steps(filter: Option<&str>, mutants: bool, post_plan: bool, affected_packages: Option<&[String]>) -> Result<Vec<VerifyStep>, String>;",
-      "test_file": "crates/xtask/src/verify.rs",
-      "test_filter": "verify::tests",
-      "verify_command": "cargo xtask verify --filter verify::tests",
       "deliverables": [
         "crates/xtask/src/verify.rs"
       ],
+      "depends_on": [
+        "VERIFY-001"
+      ],
+      "id": "VERIFY-002",
+      "interface_contract": "fn build_verify_steps(filter: Option<&str>, mutants: bool, post_plan: bool, affected_packages: Option<&[String]>) -> Result<Vec<VerifyStep>, String>;",
+      "notes": null,
+      "objective": "Add affected_packages parameter to build_verify_steps to support package-scoped nextest steps, including empty-set skip and conflict detection with --filter.",
       "smart": {
-        "specific": "Extends build_verify_steps signature with affected_packages: Option<&[String]>. When Some(non-empty), builds -p pkg1 -p pkg2 nextest step. When Some([]), skips nextest. When None, full suite. Conflict with filter returns Err.",
-        "measurable": "cargo xtask verify --filter verify::tests exits 0 with all 20 verify tests passing (12 existing + 8 new).",
         "actionable": "Yes — pure function modification with clear match arm additions. All existing tests updated to pass None.",
+        "measurable": "cargo xtask verify --filter verify::tests exits 0 with all 20 verify tests passing (12 existing + 8 new).",
         "relevant": "Consumed by VERIFY-003 to wire CLI flag into step construction.",
+        "specific": "Extends build_verify_steps signature with affected_packages: Option<&[String]>. When Some(non-empty), builds -p pkg1 -p pkg2 nextest step. When Some([]), skips nextest. When None, full suite. Conflict with filter returns Err.",
         "timebound": "Yes — single function modification, 8 new tests."
       },
-      "notes": null,
-      "assignee": null,
       "started_at": "2026-04-11T00:00:00Z",
-      "completed_at": "2026-04-11T00:00:00Z"
+      "status": "done",
+      "test_file": "crates/xtask/src/verify.rs",
+      "test_filter": "verify::tests",
+      "title": "Extend build_verify_steps for affected packages",
+      "verify_command": "cargo xtask verify --filter verify::tests"
     },
     {
-      "id": "VERIFY-003",
-      "title": "Add --affected flag to VerifyArgs with graceful fallback",
-      "status": "done",
-      "depends_on": ["VERIFY-001", "VERIFY-002"],
-      "objective": "Add --affected bool flag to VerifyArgs (conflicts_with filter), wire compute_affected_packages into run() with fallback to full suite on failure, and print informational messages about affected crate count.",
+      "assignee": null,
+      "completed_at": "2026-04-11T00:00:00Z",
       "context_files": [
         "crates/xtask/src/verify.rs",
         "crates/xtask/src/affected.rs"
       ],
-      "interface_contract": "#[arg(long, conflicts_with = \"filter\")] pub affected: bool; In run(): when affected is true, call compute_affected_packages(); Ok(packages) -> Some(packages), Err(e) -> eprintln warning + None.",
-      "test_file": "crates/xtask/src/verify.rs",
-      "test_filter": "verify::tests",
-      "verify_command": "cargo xtask verify",
       "deliverables": [
         "crates/xtask/src/verify.rs"
       ],
+      "depends_on": [
+        "VERIFY-001",
+        "VERIFY-002"
+      ],
+      "id": "VERIFY-003",
+      "interface_contract": "#[arg(long, conflicts_with = \"filter\")] pub affected: bool; In run(): when affected is true, call compute_affected_packages(); Ok(packages) -> Some(packages), Err(e) -> eprintln warning + None.",
+      "notes": null,
+      "objective": "Add --affected bool flag to VerifyArgs (conflicts_with filter), wire compute_affected_packages into run() with fallback to full suite on failure, and print informational messages about affected crate count.",
       "smart": {
-        "specific": "Adds affected: bool to VerifyArgs with clap conflicts_with = \"filter\". In run(), calls compute_affected_packages when affected is true, passes result to build_verify_steps, falls back to None on error.",
-        "measurable": "cargo xtask verify exits 0 with full pipeline passing. cargo xtask verify --affected --filter X exits 2 (clap conflict).",
         "actionable": "Yes — VerifyArgs is a clap derive struct, run() is the entry point. compute_affected_packages is available from affected module.",
+        "measurable": "cargo xtask verify exits 0 with full pipeline passing. cargo xtask verify --affected --filter X exits 2 (clap conflict).",
         "relevant": "End-user feature — enables cargo xtask verify --affected for fast TDD feedback loops.",
+        "specific": "Adds affected: bool to VerifyArgs with clap conflicts_with = \"filter\". In run(), calls compute_affected_packages when affected is true, passes result to build_verify_steps, falls back to None on error.",
         "timebound": "Yes — small wiring change in run() function."
       },
-      "notes": null,
-      "assignee": null,
       "started_at": "2026-04-11T00:00:00Z",
-      "completed_at": "2026-04-11T00:00:00Z"
+      "status": "done",
+      "test_file": "crates/xtask/src/verify.rs",
+      "test_filter": "verify::tests",
+      "title": "Add --affected flag to VerifyArgs with graceful fallback",
+      "verify_command": "cargo xtask verify"
     }
   ]
 }

@@ -1,67 +1,5 @@
 {
   "$schema": "../tasks.schema.json",
-  "tasks": [
-    {
-      "id": "INTERN-001",
-      "title": "Return CachedFileFact from parallel phase for cache hits",
-      "status": "done",
-      "depends_on": [],
-      "objective": "Introduce an ExtractPayload enum that carries either a CachedFileFact (for Tier 1/2 cache hits) or a FileFact+Interner (for Tier 3 misses), so cache hits skip the local interner entirely in the parallel phase.",
-      "context_files": [
-        "docs/brief-cache-direct-intern.md",
-        "crates/facts/src/collection.rs",
-        "crates/facts/src/cache_convert.rs",
-        "crates/facts/tests/cache_collect_tests.rs"
-      ],
-      "interface_contract": "enum ExtractPayload { Cached(CachedFileFact), Parsed { fact: FileFact, local_interner: Interner } } — defined in crates/facts/src/collection.rs. ExtractResult tuple replaces Option<FileFact> + Interner with ExtractPayload. For Tier 1/2 hits, return ExtractPayload::Cached(cached_file_fact) without calling from_cached. For Tier 3 misses, return ExtractPayload::Parsed { fact, local_interner }.",
-      "test_file": "crates/facts/tests/cache_collect_tests.rs",
-      "test_filter": "test(cache_collect)",
-      "verify_command": "cargo xtask verify --filter 'test(cache_collect)'",
-      "deliverables": [
-        "crates/facts/src/collection.rs"
-      ],
-      "smart": {
-        "specific": "Add ExtractPayload enum to collection.rs. Modify the parallel phase closure to return ExtractPayload::Cached for Tier 1/2 hits (skipping from_cached and local interner) and ExtractPayload::Parsed for Tier 3 misses.",
-        "measurable": "cargo xtask verify --filter 'test(cache_collect)' exits 0 — all 5 existing cache_collect tests pass with identical semantics.",
-        "actionable": "Yes — collection.rs and cache_convert.rs provide full context. The enum is local to collection.rs.",
-        "relevant": "INTERN-002 depends on this to dispatch in the merge phase.",
-        "timebound": "Single agent session — one file change, no new dependencies."
-      },
-      "started_at": "2026-04-04T04:55:54.626308Z",
-      "completed_at": "2026-04-04T05:04:21.997403Z"
-    },
-    {
-      "id": "INTERN-002",
-      "title": "Intern CachedFileFact directly into shared interner in merge phase",
-      "status": "done",
-      "depends_on": [
-        "INTERN-001"
-      ],
-      "objective": "Update the merge loop to dispatch on ExtractPayload: for Cached variant, call from_cached directly into the shared interner (single intern pass); for Parsed variant, call remap_fact as before. This eliminates the double-interning for cache hits.",
-      "context_files": [
-        "docs/brief-cache-direct-intern.md",
-        "crates/facts/src/collection.rs",
-        "crates/facts/src/cache_convert.rs",
-        "crates/facts/tests/cache_collect_tests.rs"
-      ],
-      "interface_contract": "In the merge loop of collect_facts, match on ExtractPayload: ExtractPayload::Cached(cached) => { let fact = from_cached(&cached, interner); map.insert(fact); }, ExtractPayload::Parsed { mut fact, local_interner } => { remap_fact(&mut fact, &local_interner, interner); map.insert(fact); }. No signature changes to from_cached or remap_fact.",
-      "test_file": "crates/facts/tests/cache_collect_tests.rs",
-      "test_filter": "test(cache_collect) | test(collection) | test(cache_convert)",
-      "verify_command": "cargo xtask verify --filter 'test(cache_collect) | test(collection) | test(cache_convert)'",
-      "deliverables": [
-        "crates/facts/src/collection.rs"
-      ],
-      "smart": {
-        "specific": "Modify the merge loop in collect_facts to dispatch on ExtractPayload enum. Cached variant calls from_cached with shared interner. Parsed variant calls remap_fact as before.",
-        "measurable": "cargo xtask verify --filter 'test(cache_collect) | test(collection) | test(cache_convert)' exits 0 — all cache, collection, and cache_convert tests pass.",
-        "actionable": "Yes — INTERN-001 provides the enum; from_cached already accepts &mut Interner. The merge loop is a straightforward match.",
-        "relevant": "This is the terminal task — completes the R1 optimization.",
-        "timebound": "Single agent session — one match block change in the merge loop."
-      },
-      "started_at": "2026-04-04T05:04:34.216724Z",
-      "completed_at": "2026-04-04T05:04:51.033771Z"
-    }
-  ],
   "phases": [
     {
       "id": 1,
@@ -76,6 +14,68 @@
       "task_ids": [
         "INTERN-002"
       ]
+    }
+  ],
+  "tasks": [
+    {
+      "completed_at": "2026-04-04T05:04:21.997403Z",
+      "context_files": [
+        "docs/brief-cache-direct-intern.md",
+        "crates/facts/src/collection.rs",
+        "crates/facts/src/cache_convert.rs",
+        "crates/facts/tests/cache_collect_tests.rs"
+      ],
+      "deliverables": [
+        "crates/facts/src/collection.rs"
+      ],
+      "depends_on": [],
+      "id": "INTERN-001",
+      "interface_contract": "enum ExtractPayload { Cached(CachedFileFact), Parsed { fact: FileFact, local_interner: Interner } } — defined in crates/facts/src/collection.rs. ExtractResult tuple replaces Option<FileFact> + Interner with ExtractPayload. For Tier 1/2 hits, return ExtractPayload::Cached(cached_file_fact) without calling from_cached. For Tier 3 misses, return ExtractPayload::Parsed { fact, local_interner }.",
+      "objective": "Introduce an ExtractPayload enum that carries either a CachedFileFact (for Tier 1/2 cache hits) or a FileFact+Interner (for Tier 3 misses), so cache hits skip the local interner entirely in the parallel phase.",
+      "smart": {
+        "actionable": "Yes — collection.rs and cache_convert.rs provide full context. The enum is local to collection.rs.",
+        "measurable": "cargo xtask verify --filter 'test(cache_collect)' exits 0 — all 5 existing cache_collect tests pass with identical semantics.",
+        "relevant": "INTERN-002 depends on this to dispatch in the merge phase.",
+        "specific": "Add ExtractPayload enum to collection.rs. Modify the parallel phase closure to return ExtractPayload::Cached for Tier 1/2 hits (skipping from_cached and local interner) and ExtractPayload::Parsed for Tier 3 misses.",
+        "timebound": "Single agent session — one file change, no new dependencies."
+      },
+      "started_at": "2026-04-04T04:55:54.626308Z",
+      "status": "done",
+      "test_file": "crates/facts/tests/cache_collect_tests.rs",
+      "test_filter": "test(cache_collect)",
+      "title": "Return CachedFileFact from parallel phase for cache hits",
+      "verify_command": "cargo xtask verify --filter 'test(cache_collect)'"
+    },
+    {
+      "completed_at": "2026-04-04T05:04:51.033771Z",
+      "context_files": [
+        "docs/brief-cache-direct-intern.md",
+        "crates/facts/src/collection.rs",
+        "crates/facts/src/cache_convert.rs",
+        "crates/facts/tests/cache_collect_tests.rs"
+      ],
+      "deliverables": [
+        "crates/facts/src/collection.rs"
+      ],
+      "depends_on": [
+        "INTERN-001"
+      ],
+      "id": "INTERN-002",
+      "interface_contract": "In the merge loop of collect_facts, match on ExtractPayload: ExtractPayload::Cached(cached) => { let fact = from_cached(&cached, interner); map.insert(fact); }, ExtractPayload::Parsed { mut fact, local_interner } => { remap_fact(&mut fact, &local_interner, interner); map.insert(fact); }. No signature changes to from_cached or remap_fact.",
+      "objective": "Update the merge loop to dispatch on ExtractPayload: for Cached variant, call from_cached directly into the shared interner (single intern pass); for Parsed variant, call remap_fact as before. This eliminates the double-interning for cache hits.",
+      "smart": {
+        "actionable": "Yes — INTERN-001 provides the enum; from_cached already accepts &mut Interner. The merge loop is a straightforward match.",
+        "measurable": "cargo xtask verify --filter 'test(cache_collect) | test(collection) | test(cache_convert)' exits 0 — all cache, collection, and cache_convert tests pass.",
+        "relevant": "This is the terminal task — completes the R1 optimization.",
+        "specific": "Modify the merge loop in collect_facts to dispatch on ExtractPayload enum. Cached variant calls from_cached with shared interner. Parsed variant calls remap_fact as before.",
+        "timebound": "Single agent session — one match block change in the merge loop."
+      },
+      "started_at": "2026-04-04T05:04:34.216724Z",
+      "status": "done",
+      "test_file": "crates/facts/tests/cache_collect_tests.rs",
+      "test_filter": "test(cache_collect) | test(collection) | test(cache_convert)",
+      "title": "Intern CachedFileFact directly into shared interner in merge phase",
+      "verify_command": "cargo xtask verify --filter 'test(cache_collect) | test(collection) | test(cache_convert)'"
     }
   ]
 }

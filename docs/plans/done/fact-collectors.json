@@ -1,254 +1,5 @@
 {
   "$schema": "../tasks.schema.json",
-  "tasks": [
-    {
-      "id": "FC-001",
-      "title": "Define FactCollector trait, CollectorContext, CollectorOutput, and FactCollectorRegistry",
-      "status": "done",
-      "depends_on": [],
-      "objective": "Establish the core trait and supporting types that all fact collectors implement, plus the registry that owns and runs them.",
-      "context_files": [
-        "docs/briefs/19-fact-collector-plugins.md",
-        "crates/facts/src/custom/mod.rs",
-        "crates/parser/src/types.rs",
-        "crates/core/src/ids.rs",
-        "crates/core/src/interner.rs",
-        "crates/core/src/diagnostic.rs",
-        "crates/core/src/category.rs",
-        "crates/core/src/root_relative_path.rs"
-      ],
-      "interface_contract": "pub trait FactCollector: std::fmt::Debug + Send + Sync { fn name(&self) -> &str; fn languages(&self) -> &[Language]; fn collect(&self, ctx: &CollectorContext<'_>, interner: &mut Interner, diagnostics: &mut DiagnosticBag) -> CollectorOutput; } pub struct CollectorContext<'a> { pub program: &'a oxc_ast::ast::Program<'a>, pub source: &'a str, pub path: &'a RootRelativePath, pub file_id: FileId, pub is_tsx: bool, pub imports: &'a [ImportRecord] } #[derive(Debug, Default)] pub struct CollectorOutput { pub dynamic_imports: Vec<DynamicImportRecord>, pub test_cases: Vec<TestCaseRecord> } pub struct FactCollectorRegistry { collectors: Vec<Box<dyn FactCollector>> } impl FactCollectorRegistry { pub fn new() -> Self; pub fn add(mut self, collector: impl FactCollector + 'static) -> Self; pub fn with_defaults(self) -> Self; pub fn collectors(&self) -> &[Box<dyn FactCollector>]; pub fn is_empty(&self) -> bool; }",
-      "test_file": "crates/facts/tests/fact_collector_tests.rs",
-      "test_filter": "test(fact_collector_trait::) | test(collector_registry::)",
-      "verify_command": "cargo xtask verify --filter 'test(fact_collector_trait::) | test(collector_registry::)'",
-      "deliverables": [
-        "crates/facts/src/custom/traits.rs",
-        "crates/facts/src/custom/registry.rs",
-        "crates/facts/src/custom/mod.rs",
-        "crates/facts/tests/fact_collector_tests.rs"
-      ],
-      "smart": {
-        "specific": "Creates traits.rs with FactCollector trait + CollectorContext + CollectorOutput, registry.rs with FactCollectorRegistry, updates mod.rs to export new modules",
-        "measurable": "cargo xtask verify --filter 'test(fact_collector_trait::) | test(collector_registry::)' exits 0",
-        "actionable": "Yes — all types referenced (Language, Interner, DiagnosticBag, etc.) are in context_files",
-        "relevant": "Every subsequent task (FC-002 through FC-007) depends on these types",
-        "timebound": "Yes — single session"
-      },
-      "started_at": "2026-04-02T19:49:48.453335Z",
-      "completed_at": "2026-04-02T20:27:14.951938Z"
-    },
-    {
-      "id": "FC-002",
-      "title": "Implement TestCaseCollector",
-      "status": "done",
-      "depends_on": [
-        "FC-001"
-      ],
-      "objective": "Create the TestCaseCollector that detects describe/it/test calls and extracts test names and imported symbol usage, replicating the existing parse_typescript test-case extraction logic.",
-      "context_files": [
-        "docs/briefs/19-fact-collector-plugins.md",
-        "crates/parser/src/typescript.rs",
-        "crates/facts/src/custom/traits.rs",
-        "crates/facts/src/custom/registry.rs",
-        "crates/parser/src/types.rs"
-      ],
-      "interface_contract": "#[derive(Debug)] pub struct TestCaseCollector; impl TestCaseCollector { pub fn new() -> Self; } impl FactCollector for TestCaseCollector { fn name(&self) -> &str { \"TestCase\" } fn languages(&self) -> &[Language] { &[Language::TypeScript, Language::TypeScriptReact, Language::JavaScript, Language::JavaScriptReact] } fn collect(&self, ctx: &CollectorContext<'_>, interner: &mut Interner, diagnostics: &mut DiagnosticBag) -> CollectorOutput; }",
-      "test_file": "crates/facts/tests/fact_collector_tests.rs",
-      "test_filter": "test(test_case_collector::)",
-      "verify_command": "cargo xtask verify --filter 'test(test_case_collector::)'",
-      "deliverables": [
-        "crates/facts/src/custom/test_case.rs",
-        "crates/facts/src/custom/mod.rs"
-      ],
-      "smart": {
-        "specific": "Creates test_case.rs implementing FactCollector trait for describe/it/test detection with symbol tracking",
-        "measurable": "cargo xtask verify --filter 'test(test_case_collector::)' exits 0",
-        "actionable": "Yes — existing extraction logic in typescript.rs lines 568-868 provides exact algorithm to port",
-        "relevant": "FC-005 (pipeline threading) will run this collector; replaces hardcoded test case extraction",
-        "timebound": "Yes — single session"
-      },
-      "started_at": "2026-04-02T20:49:58.973301Z"
-    },
-    {
-      "id": "FC-003",
-      "title": "Implement JestMockCollector",
-      "status": "done",
-      "depends_on": [
-        "FC-001"
-      ],
-      "objective": "Create the JestMockCollector that detects jest.mock('./path') calls and produces dynamic import edges.",
-      "context_files": [
-        "docs/briefs/19-fact-collector-plugins.md",
-        "crates/facts/src/custom/traits.rs",
-        "crates/facts/src/custom/templates.rs",
-        "crates/parser/src/types.rs"
-      ],
-      "interface_contract": "#[derive(Debug)] pub struct JestMockCollector; impl JestMockCollector { pub fn new() -> Self; } impl FactCollector for JestMockCollector { fn name(&self) -> &str { \"JestMock\" } fn languages(&self) -> &[Language]; fn collect(&self, ctx: &CollectorContext<'_>, interner: &mut Interner, diagnostics: &mut DiagnosticBag) -> CollectorOutput; }",
-      "test_file": "crates/facts/tests/fact_collector_tests.rs",
-      "test_filter": "test(jest_mock_collector::)",
-      "verify_command": "cargo xtask verify --filter 'test(jest_mock_collector::)'",
-      "deliverables": [
-        "crates/facts/src/custom/jest_mock.rs",
-        "crates/facts/src/custom/mod.rs"
-      ],
-      "smart": {
-        "specific": "Creates jest_mock.rs walking CallExpression for jest.mock with string arg, producing DynamicImportRecord",
-        "measurable": "cargo xtask verify --filter 'test(jest_mock_collector::)' exits 0",
-        "actionable": "Yes — pattern spec in brief + existing tree-sitter template shows exact matching logic",
-        "relevant": "FC-005 (pipeline threading) will run this collector; replaces tree-sitter JestMock template",
-        "timebound": "Yes — single session"
-      },
-      "started_at": "2026-04-02T20:49:59.510874Z"
-    },
-    {
-      "id": "FC-004",
-      "title": "Implement DynamicRequireCollector and ReactLazyCollector",
-      "status": "done",
-      "depends_on": [
-        "FC-001"
-      ],
-      "objective": "Create the DynamicRequireCollector (detects require('./path')) and ReactLazyCollector (detects import() expressions) and produce dynamic import edges.",
-      "context_files": [
-        "docs/briefs/19-fact-collector-plugins.md",
-        "crates/facts/src/custom/traits.rs",
-        "crates/facts/src/custom/templates.rs",
-        "crates/parser/src/types.rs"
-      ],
-      "interface_contract": "#[derive(Debug)] pub struct DynamicRequireCollector; impl DynamicRequireCollector { pub fn new() -> Self; } impl FactCollector for DynamicRequireCollector { fn name(&self) -> &str { \"DynamicRequire\" } } #[derive(Debug)] pub struct ReactLazyCollector; impl ReactLazyCollector { pub fn new() -> Self; } impl FactCollector for ReactLazyCollector { fn name(&self) -> &str { \"ReactLazy\" } }",
-      "test_file": "crates/facts/tests/fact_collector_tests.rs",
-      "test_filter": "test(dynamic_require_collector::) | test(react_lazy_collector::)",
-      "verify_command": "cargo xtask verify --filter 'test(dynamic_require_collector::) | test(react_lazy_collector::)'",
-      "deliverables": [
-        "crates/facts/src/custom/dynamic_require.rs",
-        "crates/facts/src/custom/react_lazy.rs",
-        "crates/facts/src/custom/mod.rs"
-      ],
-      "smart": {
-        "specific": "Creates dynamic_require.rs and react_lazy.rs implementing FactCollector for require() and import() patterns",
-        "measurable": "cargo xtask verify --filter 'test(dynamic_require_collector::) | test(react_lazy_collector::)' exits 0",
-        "actionable": "Yes — pattern specs in brief + existing tree-sitter templates show exact matching logic",
-        "relevant": "FC-005 (pipeline threading) will run these collectors",
-        "timebound": "Yes — single session"
-      },
-      "started_at": "2026-04-02T20:50:00.029454Z",
-      "completed_at": "2026-04-02T21:05:10.692215Z"
-    },
-    {
-      "id": "FC-005",
-      "title": "Thread FactCollectorRegistry through pipeline and remove hardcoded test-case extraction",
-      "status": "done",
-      "depends_on": [
-        "FC-002",
-        "FC-003",
-        "FC-004"
-      ],
-      "objective": "Pass FactCollectorRegistry through FactsPipelineBuilder → collect_facts → extract_file_fact → parse_typescript. Run collectors after core parse, merge outputs. Remove hardcoded test_cases extraction from parse_typescript. Add per-collector timing to BuildTiming.",
-      "context_files": [
-        "docs/briefs/19-fact-collector-plugins.md",
-        "crates/facts/src/custom/traits.rs",
-        "crates/facts/src/custom/registry.rs",
-        "crates/facts/src/extract.rs",
-        "crates/facts/src/collection.rs",
-        "crates/parser/src/typescript.rs",
-        "crates/graph/src/facts_pipeline.rs",
-        "crates/cli/src/graph_builder.rs",
-        "crates/cli/src/output.rs",
-        "crates/cli/src/main.rs"
-      ],
-      "interface_contract": "parse_typescript returns ParsedFile with test_cases always empty (collectors fill it). extract_file_fact gains &FactCollectorRegistry param, runs collectors after parse, merges output. collect_facts gains &FactCollectorRegistry param. FactsPipelineBuilder gains registry field set via with_registry(). BuildTiming gains fact_collectors: Vec<(String, u64)>. Timing gains fact_collectors: ReducerGroupTiming. CLI adds --collectors flag to AffectedArgs, registers appropriate registry.",
-      "test_file": "crates/facts/tests/fact_collector_tests.rs",
-      "test_filter": "test(pipeline_integration::)",
-      "verify_command": "cargo xtask verify --filter 'test(pipeline_integration::)'",
-      "deliverables": [
-        "crates/parser/src/typescript.rs",
-        "crates/facts/src/extract.rs",
-        "crates/facts/src/collection.rs",
-        "crates/graph/src/facts_pipeline.rs",
-        "crates/cli/src/graph_builder.rs",
-        "crates/cli/src/output.rs",
-        "crates/cli/src/main.rs"
-      ],
-      "smart": {
-        "specific": "Modifies 7 files to thread registry through the pipeline, removes hardcoded test-case extraction, adds per-collector timing, adds --collectors CLI flag",
-        "measurable": "cargo xtask verify --filter 'test(pipeline_integration::)' exits 0",
-        "actionable": "Yes — all files to modify are in context_files with exact signature changes specified",
-        "relevant": "Integrates all collectors into the production pipeline",
-        "timebound": "Yes — single session"
-      },
-      "started_at": "2026-04-02T21:22:02.130089Z",
-      "completed_at": "2026-04-02T21:37:58.522693Z"
-    },
-    {
-      "id": "FC-006",
-      "title": "Remove tree-sitter custom extractor code and dependencies",
-      "status": "done",
-      "depends_on": [
-        "FC-005"
-      ],
-      "objective": "Delete the tree-sitter-based query_runner.rs, templates.rs, config.rs and their test files. Remove tree-sitter, streaming-iterator, and toml dependencies from facts Cargo.toml.",
-      "context_files": [
-        "crates/facts/src/custom/query_runner.rs",
-        "crates/facts/src/custom/templates.rs",
-        "crates/facts/src/custom/config.rs",
-        "crates/facts/src/custom/mod.rs",
-        "crates/facts/Cargo.toml",
-        "crates/facts/tests/query_runner_tests.rs",
-        "crates/facts/tests/template_tests.rs",
-        "crates/facts/tests/config_tests.rs"
-      ],
-      "interface_contract": "Delete: crates/facts/src/custom/query_runner.rs, crates/facts/src/custom/templates.rs, crates/facts/src/custom/config.rs, crates/facts/tests/query_runner_tests.rs, crates/facts/tests/template_tests.rs, crates/facts/tests/config_tests.rs. Remove from Cargo.toml: tree-sitter, tree-sitter-typescript, streaming-iterator, toml, serde deps. Update mod.rs to only export new modules.",
-      "test_file": "crates/facts/tests/fact_collector_tests.rs",
-      "test_filter": "test(fact_collector)",
-      "verify_command": "cargo xtask verify",
-      "deliverables": [
-        "crates/facts/src/custom/mod.rs",
-        "crates/facts/Cargo.toml"
-      ],
-      "smart": {
-        "specific": "Deletes 6 files, removes 4 Cargo dependencies, updates mod.rs exports",
-        "measurable": "cargo xtask verify exits 0 (full pipeline including all existing tests)",
-        "actionable": "Yes — file list is explicit",
-        "relevant": "Completes the migration from tree-sitter to oxc-based collectors",
-        "timebound": "Yes — single session"
-      },
-      "notes": "The full verify must pass — this confirms no other code depends on the removed modules.",
-      "started_at": "2026-04-02T21:48:39.468637Z",
-      "completed_at": "2026-04-02T21:53:36.067838Z"
-    },
-    {
-      "id": "FC-007",
-      "title": "Full verification and documentation update",
-      "status": "done",
-      "depends_on": [
-        "FC-006"
-      ],
-      "objective": "Run full verification, update crates/facts/README.md to reflect the new FactCollector architecture, and verify the parser lib.rs docstring no longer references tree-sitter.",
-      "context_files": [
-        "crates/facts/README.md",
-        "crates/facts/src/lib.rs",
-        "crates/parser/src/lib.rs",
-        "docs/briefs/19-fact-collector-plugins.md"
-      ],
-      "interface_contract": "Update crates/facts/README.md architecture section to describe FactCollector trait, CollectorContext, CollectorOutput, FactCollectorRegistry, and built-in collectors. Update crates/parser/src/lib.rs module docstring to remove tree-sitter reference. Update crates/facts/src/lib.rs custom module docstring.",
-      "test_file": "crates/facts/tests/fact_collector_tests.rs",
-      "test_filter": "test(fact_collector)",
-      "verify_command": "cargo xtask verify --post-plan",
-      "deliverables": [
-        "crates/facts/README.md",
-        "crates/parser/src/lib.rs",
-        "crates/facts/src/lib.rs"
-      ],
-      "smart": {
-        "specific": "Updates 3 documentation/docstring files to reflect new architecture",
-        "measurable": "cargo xtask verify --post-plan exits 0",
-        "actionable": "Yes — brief describes the new architecture",
-        "relevant": "CLAUDE.md requires every crate to have a README",
-        "timebound": "Yes — single session"
-      },
-      "started_at": "2026-04-02T21:53:37.568895Z",
-      "completed_at": "2026-04-02T22:00:43.203746Z"
-    }
-  ],
   "phases": [
     {
       "id": 1,
@@ -280,6 +31,255 @@
         "FC-006",
         "FC-007"
       ]
+    }
+  ],
+  "tasks": [
+    {
+      "completed_at": "2026-04-02T20:27:14.951938Z",
+      "context_files": [
+        "docs/briefs/19-fact-collector-plugins.md",
+        "crates/facts/src/custom/mod.rs",
+        "crates/parser/src/types.rs",
+        "crates/core/src/ids.rs",
+        "crates/core/src/interner.rs",
+        "crates/core/src/diagnostic.rs",
+        "crates/core/src/category.rs",
+        "crates/core/src/root_relative_path.rs"
+      ],
+      "deliverables": [
+        "crates/facts/src/custom/traits.rs",
+        "crates/facts/src/custom/registry.rs",
+        "crates/facts/src/custom/mod.rs",
+        "crates/facts/tests/fact_collector_tests.rs"
+      ],
+      "depends_on": [],
+      "id": "FC-001",
+      "interface_contract": "pub trait FactCollector: std::fmt::Debug + Send + Sync { fn name(&self) -> &str; fn languages(&self) -> &[Language]; fn collect(&self, ctx: &CollectorContext<'_>, interner: &mut Interner, diagnostics: &mut DiagnosticBag) -> CollectorOutput; } pub struct CollectorContext<'a> { pub program: &'a oxc_ast::ast::Program<'a>, pub source: &'a str, pub path: &'a RootRelativePath, pub file_id: FileId, pub is_tsx: bool, pub imports: &'a [ImportRecord] } #[derive(Debug, Default)] pub struct CollectorOutput { pub dynamic_imports: Vec<DynamicImportRecord>, pub test_cases: Vec<TestCaseRecord> } pub struct FactCollectorRegistry { collectors: Vec<Box<dyn FactCollector>> } impl FactCollectorRegistry { pub fn new() -> Self; pub fn add(mut self, collector: impl FactCollector + 'static) -> Self; pub fn with_defaults(self) -> Self; pub fn collectors(&self) -> &[Box<dyn FactCollector>]; pub fn is_empty(&self) -> bool; }",
+      "objective": "Establish the core trait and supporting types that all fact collectors implement, plus the registry that owns and runs them.",
+      "smart": {
+        "actionable": "Yes — all types referenced (Language, Interner, DiagnosticBag, etc.) are in context_files",
+        "measurable": "cargo xtask verify --filter 'test(fact_collector_trait::) | test(collector_registry::)' exits 0",
+        "relevant": "Every subsequent task (FC-002 through FC-007) depends on these types",
+        "specific": "Creates traits.rs with FactCollector trait + CollectorContext + CollectorOutput, registry.rs with FactCollectorRegistry, updates mod.rs to export new modules",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-02T19:49:48.453335Z",
+      "status": "done",
+      "test_file": "crates/facts/tests/fact_collector_tests.rs",
+      "test_filter": "test(fact_collector_trait::) | test(collector_registry::)",
+      "title": "Define FactCollector trait, CollectorContext, CollectorOutput, and FactCollectorRegistry",
+      "verify_command": "cargo xtask verify --filter 'test(fact_collector_trait::) | test(collector_registry::)'"
+    },
+    {
+      "context_files": [
+        "docs/briefs/19-fact-collector-plugins.md",
+        "crates/parser/src/typescript.rs",
+        "crates/facts/src/custom/traits.rs",
+        "crates/facts/src/custom/registry.rs",
+        "crates/parser/src/types.rs"
+      ],
+      "deliverables": [
+        "crates/facts/src/custom/test_case.rs",
+        "crates/facts/src/custom/mod.rs"
+      ],
+      "depends_on": [
+        "FC-001"
+      ],
+      "id": "FC-002",
+      "interface_contract": "#[derive(Debug)] pub struct TestCaseCollector; impl TestCaseCollector { pub fn new() -> Self; } impl FactCollector for TestCaseCollector { fn name(&self) -> &str { \"TestCase\" } fn languages(&self) -> &[Language] { &[Language::TypeScript, Language::TypeScriptReact, Language::JavaScript, Language::JavaScriptReact] } fn collect(&self, ctx: &CollectorContext<'_>, interner: &mut Interner, diagnostics: &mut DiagnosticBag) -> CollectorOutput; }",
+      "objective": "Create the TestCaseCollector that detects describe/it/test calls and extracts test names and imported symbol usage, replicating the existing parse_typescript test-case extraction logic.",
+      "smart": {
+        "actionable": "Yes — existing extraction logic in typescript.rs lines 568-868 provides exact algorithm to port",
+        "measurable": "cargo xtask verify --filter 'test(test_case_collector::)' exits 0",
+        "relevant": "FC-005 (pipeline threading) will run this collector; replaces hardcoded test case extraction",
+        "specific": "Creates test_case.rs implementing FactCollector trait for describe/it/test detection with symbol tracking",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-02T20:49:58.973301Z",
+      "status": "done",
+      "test_file": "crates/facts/tests/fact_collector_tests.rs",
+      "test_filter": "test(test_case_collector::)",
+      "title": "Implement TestCaseCollector",
+      "verify_command": "cargo xtask verify --filter 'test(test_case_collector::)'"
+    },
+    {
+      "context_files": [
+        "docs/briefs/19-fact-collector-plugins.md",
+        "crates/facts/src/custom/traits.rs",
+        "crates/facts/src/custom/templates.rs",
+        "crates/parser/src/types.rs"
+      ],
+      "deliverables": [
+        "crates/facts/src/custom/jest_mock.rs",
+        "crates/facts/src/custom/mod.rs"
+      ],
+      "depends_on": [
+        "FC-001"
+      ],
+      "id": "FC-003",
+      "interface_contract": "#[derive(Debug)] pub struct JestMockCollector; impl JestMockCollector { pub fn new() -> Self; } impl FactCollector for JestMockCollector { fn name(&self) -> &str { \"JestMock\" } fn languages(&self) -> &[Language]; fn collect(&self, ctx: &CollectorContext<'_>, interner: &mut Interner, diagnostics: &mut DiagnosticBag) -> CollectorOutput; }",
+      "objective": "Create the JestMockCollector that detects jest.mock('./path') calls and produces dynamic import edges.",
+      "smart": {
+        "actionable": "Yes — pattern spec in brief + existing tree-sitter template shows exact matching logic",
+        "measurable": "cargo xtask verify --filter 'test(jest_mock_collector::)' exits 0",
+        "relevant": "FC-005 (pipeline threading) will run this collector; replaces tree-sitter JestMock template",
+        "specific": "Creates jest_mock.rs walking CallExpression for jest.mock with string arg, producing DynamicImportRecord",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-02T20:49:59.510874Z",
+      "status": "done",
+      "test_file": "crates/facts/tests/fact_collector_tests.rs",
+      "test_filter": "test(jest_mock_collector::)",
+      "title": "Implement JestMockCollector",
+      "verify_command": "cargo xtask verify --filter 'test(jest_mock_collector::)'"
+    },
+    {
+      "completed_at": "2026-04-02T21:05:10.692215Z",
+      "context_files": [
+        "docs/briefs/19-fact-collector-plugins.md",
+        "crates/facts/src/custom/traits.rs",
+        "crates/facts/src/custom/templates.rs",
+        "crates/parser/src/types.rs"
+      ],
+      "deliverables": [
+        "crates/facts/src/custom/dynamic_require.rs",
+        "crates/facts/src/custom/react_lazy.rs",
+        "crates/facts/src/custom/mod.rs"
+      ],
+      "depends_on": [
+        "FC-001"
+      ],
+      "id": "FC-004",
+      "interface_contract": "#[derive(Debug)] pub struct DynamicRequireCollector; impl DynamicRequireCollector { pub fn new() -> Self; } impl FactCollector for DynamicRequireCollector { fn name(&self) -> &str { \"DynamicRequire\" } } #[derive(Debug)] pub struct ReactLazyCollector; impl ReactLazyCollector { pub fn new() -> Self; } impl FactCollector for ReactLazyCollector { fn name(&self) -> &str { \"ReactLazy\" } }",
+      "objective": "Create the DynamicRequireCollector (detects require('./path')) and ReactLazyCollector (detects import() expressions) and produce dynamic import edges.",
+      "smart": {
+        "actionable": "Yes — pattern specs in brief + existing tree-sitter templates show exact matching logic",
+        "measurable": "cargo xtask verify --filter 'test(dynamic_require_collector::) | test(react_lazy_collector::)' exits 0",
+        "relevant": "FC-005 (pipeline threading) will run these collectors",
+        "specific": "Creates dynamic_require.rs and react_lazy.rs implementing FactCollector for require() and import() patterns",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-02T20:50:00.029454Z",
+      "status": "done",
+      "test_file": "crates/facts/tests/fact_collector_tests.rs",
+      "test_filter": "test(dynamic_require_collector::) | test(react_lazy_collector::)",
+      "title": "Implement DynamicRequireCollector and ReactLazyCollector",
+      "verify_command": "cargo xtask verify --filter 'test(dynamic_require_collector::) | test(react_lazy_collector::)'"
+    },
+    {
+      "completed_at": "2026-04-02T21:37:58.522693Z",
+      "context_files": [
+        "docs/briefs/19-fact-collector-plugins.md",
+        "crates/facts/src/custom/traits.rs",
+        "crates/facts/src/custom/registry.rs",
+        "crates/facts/src/extract.rs",
+        "crates/facts/src/collection.rs",
+        "crates/parser/src/typescript.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/cli/src/output.rs",
+        "crates/cli/src/main.rs"
+      ],
+      "deliverables": [
+        "crates/parser/src/typescript.rs",
+        "crates/facts/src/extract.rs",
+        "crates/facts/src/collection.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/cli/src/output.rs",
+        "crates/cli/src/main.rs"
+      ],
+      "depends_on": [
+        "FC-002",
+        "FC-003",
+        "FC-004"
+      ],
+      "id": "FC-005",
+      "interface_contract": "parse_typescript returns ParsedFile with test_cases always empty (collectors fill it). extract_file_fact gains &FactCollectorRegistry param, runs collectors after parse, merges output. collect_facts gains &FactCollectorRegistry param. FactsPipelineBuilder gains registry field set via with_registry(). BuildTiming gains fact_collectors: Vec<(String, u64)>. Timing gains fact_collectors: ReducerGroupTiming. CLI adds --collectors flag to AffectedArgs, registers appropriate registry.",
+      "objective": "Pass FactCollectorRegistry through FactsPipelineBuilder → collect_facts → extract_file_fact → parse_typescript. Run collectors after core parse, merge outputs. Remove hardcoded test_cases extraction from parse_typescript. Add per-collector timing to BuildTiming.",
+      "smart": {
+        "actionable": "Yes — all files to modify are in context_files with exact signature changes specified",
+        "measurable": "cargo xtask verify --filter 'test(pipeline_integration::)' exits 0",
+        "relevant": "Integrates all collectors into the production pipeline",
+        "specific": "Modifies 7 files to thread registry through the pipeline, removes hardcoded test-case extraction, adds per-collector timing, adds --collectors CLI flag",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-02T21:22:02.130089Z",
+      "status": "done",
+      "test_file": "crates/facts/tests/fact_collector_tests.rs",
+      "test_filter": "test(pipeline_integration::)",
+      "title": "Thread FactCollectorRegistry through pipeline and remove hardcoded test-case extraction",
+      "verify_command": "cargo xtask verify --filter 'test(pipeline_integration::)'"
+    },
+    {
+      "completed_at": "2026-04-02T21:53:36.067838Z",
+      "context_files": [
+        "crates/facts/src/custom/query_runner.rs",
+        "crates/facts/src/custom/templates.rs",
+        "crates/facts/src/custom/config.rs",
+        "crates/facts/src/custom/mod.rs",
+        "crates/facts/Cargo.toml",
+        "crates/facts/tests/query_runner_tests.rs",
+        "crates/facts/tests/template_tests.rs",
+        "crates/facts/tests/config_tests.rs"
+      ],
+      "deliverables": [
+        "crates/facts/src/custom/mod.rs",
+        "crates/facts/Cargo.toml"
+      ],
+      "depends_on": [
+        "FC-005"
+      ],
+      "id": "FC-006",
+      "interface_contract": "Delete: crates/facts/src/custom/query_runner.rs, crates/facts/src/custom/templates.rs, crates/facts/src/custom/config.rs, crates/facts/tests/query_runner_tests.rs, crates/facts/tests/template_tests.rs, crates/facts/tests/config_tests.rs. Remove from Cargo.toml: tree-sitter, tree-sitter-typescript, streaming-iterator, toml, serde deps. Update mod.rs to only export new modules.",
+      "notes": "The full verify must pass — this confirms no other code depends on the removed modules.",
+      "objective": "Delete the tree-sitter-based query_runner.rs, templates.rs, config.rs and their test files. Remove tree-sitter, streaming-iterator, and toml dependencies from facts Cargo.toml.",
+      "smart": {
+        "actionable": "Yes — file list is explicit",
+        "measurable": "cargo xtask verify exits 0 (full pipeline including all existing tests)",
+        "relevant": "Completes the migration from tree-sitter to oxc-based collectors",
+        "specific": "Deletes 6 files, removes 4 Cargo dependencies, updates mod.rs exports",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-02T21:48:39.468637Z",
+      "status": "done",
+      "test_file": "crates/facts/tests/fact_collector_tests.rs",
+      "test_filter": "test(fact_collector)",
+      "title": "Remove tree-sitter custom extractor code and dependencies",
+      "verify_command": "cargo xtask verify"
+    },
+    {
+      "completed_at": "2026-04-02T22:00:43.203746Z",
+      "context_files": [
+        "crates/facts/README.md",
+        "crates/facts/src/lib.rs",
+        "crates/parser/src/lib.rs",
+        "docs/briefs/19-fact-collector-plugins.md"
+      ],
+      "deliverables": [
+        "crates/facts/README.md",
+        "crates/parser/src/lib.rs",
+        "crates/facts/src/lib.rs"
+      ],
+      "depends_on": [
+        "FC-006"
+      ],
+      "id": "FC-007",
+      "interface_contract": "Update crates/facts/README.md architecture section to describe FactCollector trait, CollectorContext, CollectorOutput, FactCollectorRegistry, and built-in collectors. Update crates/parser/src/lib.rs module docstring to remove tree-sitter reference. Update crates/facts/src/lib.rs custom module docstring.",
+      "objective": "Run full verification, update crates/facts/README.md to reflect the new FactCollector architecture, and verify the parser lib.rs docstring no longer references tree-sitter.",
+      "smart": {
+        "actionable": "Yes — brief describes the new architecture",
+        "measurable": "cargo xtask verify --post-plan exits 0",
+        "relevant": "CLAUDE.md requires every crate to have a README",
+        "specific": "Updates 3 documentation/docstring files to reflect new architecture",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-02T21:53:37.568895Z",
+      "status": "done",
+      "test_file": "crates/facts/tests/fact_collector_tests.rs",
+      "test_filter": "test(fact_collector)",
+      "title": "Full verification and documentation update",
+      "verify_command": "cargo xtask verify --post-plan"
     }
   ]
 }
