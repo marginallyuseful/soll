@@ -29,6 +29,8 @@ const TEST_FILE_GLOBS: [&str; 5] = [
     "**/__tests__/**/*",
 ];
 
+const TEST_ENTRY_GLOBS: [&str; 2] = ["**/*.test.*", "**/*.spec.*"];
+
 const INPUT_CALLS: [&str; 18] = [
     "readdir",
     "readdirSync",
@@ -50,7 +52,7 @@ const INPUT_CALLS: [&str; 18] = [
     "webpack",
 ];
 
-const INPUT_MODULES: [&str; 12] = [
+const INPUT_MODULES: [&str; 13] = [
     "node:fs",
     "fs",
     "node:fs/promises",
@@ -63,6 +65,7 @@ const INPUT_MODULES: [&str; 12] = [
     "rollup",
     "esbuild",
     "webpack",
+    "tsdown",
 ];
 
 const PATH_JOINS: [&str; 2] = ["join", "resolve"];
@@ -72,12 +75,14 @@ const PATH_JOINS: [&str; 2] = ["join", "resolve"];
 /// A string literal, a `new URL(literal, import.meta.url)` and a
 /// `join`/`resolve` of a base with literal segments give one entry of
 /// [`TEST_INPUT_LITERALS`]. A file system scan, read or bundler call whose
-/// first argument has no literal path sets [`TEST_SCANS_PACKAGE`]. The call
-/// counts only when its callee is bound to an import or a `require` of a file
-/// system or bundler module, or is a member of such a binding.
+/// first argument has no literal path sets [`TEST_SCANS_PACKAGE`] on a test
+/// entry file (`*.test.*` or `*.spec.*`), never on a helper. The call counts
+/// only when its callee is bound to an import or a `require` of a file system
+/// or bundler module, or is a member of such a binding.
 #[derive(Debug)]
 pub struct TestInputsCollector {
     filter: FileFilter,
+    entries: FileFilter,
 }
 
 impl TestInputsCollector {
@@ -85,6 +90,7 @@ impl TestInputsCollector {
     pub fn new() -> Self {
         Self {
             filter: FileFilter::Glob(TEST_FILE_GLOBS.iter().map(|g| g.to_string()).collect()),
+            entries: FileFilter::Glob(TEST_ENTRY_GLOBS.iter().map(|g| g.to_string()).collect()),
         }
     }
 }
@@ -144,7 +150,7 @@ impl FactCollector for TestInputsCollector {
         if !literals.is_empty() {
             output.annotations.set(&TEST_INPUT_LITERALS, &literals);
         }
-        if visitor.scans_package {
+        if visitor.scans_package && self.entries.matches(ctx.path) {
             output.annotations.set(&TEST_SCANS_PACKAGE, &true);
         }
         output
