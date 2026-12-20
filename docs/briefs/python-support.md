@@ -253,7 +253,7 @@ A candidate must resolve to at least one file or compiled module. The resolver m
 - `test*.txt` files are doctest items by default, also without `--doctest-modules`.
 - With `--doctest-modules`, each module is a test file. `conftest.py` is also a doctest source. `__main__.py` is not a doctest source. A `setup.py` whose text has `setuptools` or `distutils` is not one either.
 - A run does not walk a directory that `norecursedirs` matches surely. A pattern without `/` matches surely when it matches the directory name. A relative pattern with `/` matches surely when it matches the end of the path. This means the last whole components of the path relative to the repository root. The `*` can cross `/`. An absolute pattern never counts. A run does not walk a virtualenv directory either: a directory with `pyvenv.cfg` or `conda-meta/history`, unless `--collect-in-virtualenv` is set. A file below such a directory is not collected.
-- A `norecursedirs` match does not stop the walk of an initial path that is a directory. It stops only the directories below it, as in pytest. A file that is itself an initial path is collected, also when its directory is not walked. A `.py` file that is an initial path is a test file whatever `python_files` says. With pytest 9.2.0, a file that is an initial path inside a directory that is also an initial path is collected only when `python_files` matches it. soll lists it anyway. This is a superset. A `.txt` or `.rst` file that is an initial path is a doctest file.
+- A `norecursedirs` match does not stop the walk of an initial path that is a directory. It stops only the directories below it, as in pytest. A file that is itself an initial path is collected, also when its directory is not walked. A `.py` file that is an initial path is a test file whatever `python_files` says. pytest can collect a file that is an initial path inside a directory that is also an initial path only when `python_files` matches it. soll lists it anyway. This is a superset. A `.txt` or `.rst` file that is an initial path is a doctest file.
 - soll takes the union of pytest 8 and pytest 9. pytest 8 reads only `pytest.ini`, `.pytest.ini`, `[tool.pytest.ini_options]`, `tox.ini` and `setup.cfg`. pytest 9 also reads `pytest.toml`, `.pytest.toml` and `[tool.pytest]`. A file is a test file when either version collects it.
 - soll reads `-o` and `--override-ini` in `addopts` as a second settings set. A file is a test file when the settings with the override or the settings without it collect it.
 
@@ -523,12 +523,9 @@ The ground-truth corpus has mutations for these gaps. The mutation check measure
 
 #### Subprocess calls
 
-A subprocess call of a repository script with a literal or `__file__` path becomes an edge. The launch calls are `PROCESS_CALLS` in `crates/parser/src/python/commands.rs`:
+A subprocess call of a repository script with a literal or `__file__` path becomes an edge. The launch calls are `PROCESS_CALLS` in `crates/parser/src/python/commands.rs`.
 
-- `subprocess.run`, `call`, `check_call`, `check_output`, `Popen`, `getoutput` and `getstatusoutput`
-- `os.system` and `os.popen`
-- `asyncio.create_subprocess_shell` and `asyncio.create_subprocess_exec`
-- `os.exec*`, `os.spawn*` and `os.posix_spawn*`
+For `os.exec*`, `os.spawn*` and `os.posix_spawn*`, the parser reads the argument words of the call. It does not read the program path argument or the mode of `os.spawn*` (limit L18, see "Known limits").
 
 soll reads command strings (`shell=True`), argv lists and `-c` scripts of these shells: `sh`, `bash`, `zsh`, `dash` and `ksh`. soll skips these wrapper programs to find a Python interpreter after them:
 
@@ -600,8 +597,8 @@ The analysis of names in one file has a bound on its cost:
 - a stop at the first Opaque value;
 - a budget of 100 000 binding visits for each file;
 - the depth limits 24 and 64 of the evaluators (see "File reads");
-- a budget of 1 000 passes for each loop nest (`LOOP_PASS_BUDGET`) and 5 000 passes for each file (`FILE_LOOP_PASS_BUDGET`), see "Loops over literals";
-- the depth limit 8 of nested shell `-c` scripts (`MAX_SHELL_DEPTH`).
+- a budget of passes for each loop nest (`LOOP_PASS_BUDGET` in `crates/parser/src/python/analysis.rs`) and a budget for each file (`FILE_LOOP_PASS_BUDGET` in the same file), see "Loops over literals";
+- a depth limit for nested shell `-c` scripts (`MAX_SHELL_DEPTH` in `crates/parser/src/python/commands.rs`).
 
 A file that uses the whole binding budget gets Unknown or Opaque for the names that remain. This gives an unbounded site, so the file stays safe.
 
