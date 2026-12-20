@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 use crate::diff::diff_lockfiles;
-use crate::importers::{diff_importers, ImporterDiff};
+use crate::importers::{diff_importers, ImporterDiff, ProjectDiff};
 use crate::package_json::diff_package_json;
 
 /// The kind of dependency manifest a changed path represents.
@@ -400,16 +400,17 @@ pub fn resolve_manifest_changes(
         }
 
         let diff = diff_lockfiles(&old.packages, &new.packages);
-        let importer_diffs = match kind {
+        let project_diff = match kind {
             ManifestKind::PnpmLock => {
                 diff_importers(&base_content, &current_content).unwrap_or_default()
             }
-            _ => Vec::new(),
+            _ => ProjectDiff::default(),
         };
-        let importers_changed = !importer_diffs.is_empty();
+        let only_importers_changed =
+            !project_diff.importers.is_empty() && !project_diff.other_changed;
         resolve_importers(
             path,
-            importer_diffs,
+            project_diff.importers,
             read_base,
             read_current,
             &mut resolution,
@@ -422,7 +423,7 @@ pub fn resolve_manifest_changes(
         if diff.is_empty()
             && base_content != current_content
             && !environment_changed
-            && !importers_changed
+            && !only_importers_changed
         {
             resolution.deopts.push(Deopt {
                 reason: "lockfile changed but no package-level diff detected".to_string(),
