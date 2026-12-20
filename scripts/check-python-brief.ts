@@ -150,7 +150,8 @@ function endOfCharLiteral(source: string, start: number): number | undefined {
     const found = source.indexOf("'", start + 3);
     return found === -1 ? undefined : found + 1;
   }
-  return source[start + 2] === "'" ? start + 3 : undefined;
+  const width = (source.codePointAt(start + 1) ?? 0) > 0xffff ? 2 : 1;
+  return source[start + 1 + width] === "'" ? start + 2 + width : undefined;
 }
 
 function endOfLiteral(source: string, start: number): number | undefined {
