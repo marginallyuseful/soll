@@ -3,10 +3,12 @@
 use std::collections::{HashMap, HashSet};
 
 use oxc_ast::ast::{
-    Argument, BindingPattern, CallExpression, Expression, ImportDeclaration,
-    ImportDeclarationSpecifier, NewExpression, Program, TemplateLiteral, VariableDeclarator,
+    Argument, BindingPattern, CallExpression, ExportAllDeclaration, ExportNamedDeclaration,
+    Expression, ImportDeclaration, ImportDeclarationSpecifier, ImportExpression, NewExpression,
+    Program, TSExternalModuleReference, TSImportType, TemplateLiteral, VariableDeclarator,
 };
 use oxc_ast_visit::{walk, Visit};
+use oxc_span::{GetSpan, Span};
 use soll_core::{category::Language, AnnotationKey, DiagnosticBag, Interner, TypeTag};
 
 use crate::custom::traits::{
@@ -99,9 +101,15 @@ const MODULE_TEXT_MARKERS: [&str; 3] = ["join", "resolve", "URL"];
 ///
 /// A string literal, a `new URL(literal, import.meta.url)` and a
 /// `join`/`resolve` of a base with literal segments give one entry of
-/// [`TEST_INPUT_LITERALS`]. A file system scan, read or bundler call whose
-/// first argument has no literal path sets [`TEST_SCANS_PACKAGE`] on a test
-/// entry file (`*.test.*` or `*.spec.*`), never on a helper. The call counts
+/// [`TEST_INPUT_LITERALS`]. The module specifier of an import declaration, of
+/// `export ... from`, of `export * from`, of a dynamic `import()`, of
+/// `require()`, of `import x = require()` and of a TypeScript `import()` type
+/// gives no entry, because a module specifier is no file read and the import
+/// graph already covers it. Any other literal keeps its entry, also the
+/// argument of `require.resolve` and of a mock call. A file system scan, read
+/// or bundler call whose first argument has no literal path sets
+/// [`TEST_SCANS_PACKAGE`] on a test entry file (`*.test.*` or `*.spec.*`),
+/// never on a helper. The call counts
 /// only when its callee is bound to an import or a `require` of a file system
 /// or bundler module, or is a member of such a binding. The literal path of
 /// such a call that has no `/` gets a second entry with a trailing `/`, so
@@ -247,6 +255,7 @@ struct ImportBindings {
 #[derive(Default)]
 struct InputVisitor {
     bindings: ImportBindings,
+    specifiers: HashSet<Span>,
     literals: Vec<String>,
     path_arguments: Vec<String>,
     scans_package: bool,
@@ -262,6 +271,13 @@ impl InputVisitor {
             directory
         };
         self.path_arguments.push(path);
+    }
+
+    fn skip_specifier(&mut self, expression: &Expression<'_>) {
+        let expression = expression.get_inner_expression();
+        if string_value(expression).is_some() {
+            self.specifiers.insert(expression.span());
+        }
     }
 }
 
@@ -615,17 +631,58 @@ impl<'a> Visit<'a> for ModuleVisitor {
 
 impl<'a> Visit<'a> for InputVisitor {
     fn visit_string_literal(&mut self, literal: &oxc_ast::ast::StringLiteral<'a>) {
-        self.literals.push(literal.value.to_string());
+        if !self.specifiers.contains(&literal.span) {
+            self.literals.push(literal.value.to_string());
+        }
     }
 
     fn visit_template_literal(&mut self, template: &TemplateLiteral<'a>) {
-        if let Some(value) = plain_template(template) {
-            self.literals.push(value);
+        if !self.specifiers.contains(&template.span) {
+            if let Some(value) = plain_template(template) {
+                self.literals.push(value);
+            }
         }
         walk::walk_template_literal(self, template);
     }
 
+    fn visit_import_declaration(&mut self, declaration: &ImportDeclaration<'a>) {
+        self.specifiers.insert(declaration.source.span);
+        walk::walk_import_declaration(self, declaration);
+    }
+
+    fn visit_export_named_declaration(&mut self, declaration: &ExportNamedDeclaration<'a>) {
+        if let Some(source) = &declaration.source {
+            self.specifiers.insert(source.span);
+        }
+        walk::walk_export_named_declaration(self, declaration);
+    }
+
+    fn visit_export_all_declaration(&mut self, declaration: &ExportAllDeclaration<'a>) {
+        self.specifiers.insert(declaration.source.span);
+        walk::walk_export_all_declaration(self, declaration);
+    }
+
+    fn visit_import_expression(&mut self, import: &ImportExpression<'a>) {
+        self.skip_specifier(&import.source);
+        walk::walk_import_expression(self, import);
+    }
+
+    fn visit_ts_external_module_reference(&mut self, reference: &TSExternalModuleReference<'a>) {
+        self.specifiers.insert(reference.expression.span);
+        walk::walk_ts_external_module_reference(self, reference);
+    }
+
+    fn visit_ts_import_type(&mut self, import: &TSImportType<'a>) {
+        self.specifiers.insert(import.source.span);
+        walk::walk_ts_import_type(self, import);
+    }
+
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        if required_source(call).is_some() {
+            if let Some(argument) = call.arguments.first().and_then(Argument::as_expression) {
+                self.skip_specifier(argument);
+            }
+        }
         if let Some(joined) = joined_literal(call) {
             self.literals.push(joined);
         }
