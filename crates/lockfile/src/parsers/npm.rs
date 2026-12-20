@@ -68,7 +68,7 @@ fn parse_v2_packages(
 ) -> std::collections::HashMap<String, PackageSnapshot> {
     let mut result = std::collections::HashMap::new();
 
-    for (key, entry) in packages {
+    for (key, entry) in sorted_entries(packages) {
         // Skip root entry.
         if key.is_empty() {
             continue;
@@ -132,7 +132,7 @@ fn collect_v1_recursive(
     deps: &serde_json::Map<String, Value>,
     result: &mut std::collections::HashMap<String, PackageSnapshot>,
 ) {
-    for (name, entry) in deps {
+    for (name, entry) in sorted_entries(deps) {
         let version = entry
             .get("version")
             .and_then(Value::as_str)
@@ -162,6 +162,12 @@ fn collect_v1_recursive(
             collect_v1_recursive(nested, result);
         }
     }
+}
+
+fn sorted_entries(map: &serde_json::Map<String, Value>) -> Vec<(&String, &Value)> {
+    let mut entries: Vec<(&String, &Value)> = map.iter().collect();
+    entries.sort_by_key(|(key, _)| *key);
+    entries
 }
 
 /// Extracts the logical package name from a `node_modules/<name>` path key.
