@@ -183,7 +183,7 @@ fn compute_filter(args: &Args) -> Result<FilterResult, String> {
     }
 
     // Compute the affected set.
-    let affected = AffectedSet::compute(&changed_ids, graph, SelectionTask::default());
+    let affected = AffectedSet::compute(&changed_ids, graph, SelectionTask::Test);
 
     // Count total test targets in the graph (nodes with nextest_filter annotations).
     let total_test_targets = count_test_targets(graph);

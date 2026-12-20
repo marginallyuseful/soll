@@ -126,6 +126,7 @@ pub struct AffectedSet {
     /// `all_files()` can return a `&HashSet<FileId>` reference and callers can
     /// use `.contains()`, `.len()`, and `.is_empty()` without collecting.
     files: HashSet<FileId>,
+    task: SelectionTask,
 }
 
 fn in_bazel_package(
@@ -266,7 +267,7 @@ impl AffectedSet {
 
         let files: HashSet<FileId> = reached.into_keys().collect();
 
-        Self { files }
+        Self { files, task }
     }
 
     fn is_barrel(graph: &ImportGraph, file_id: FileId) -> bool {
@@ -344,6 +345,8 @@ impl AffectedSet {
     /// propagation, cross-package dependents would be incorrectly pruned,
     /// reintroducing the false-negative F-1 forbids.
     ///
+    /// The closure uses the [`SelectionTask`] that computed this set.
+    ///
     /// For Workspace scope, seeding all nodes and running BFS yields all files
     /// (same result as verbatim union), so behavior there is unchanged.
     ///
@@ -395,7 +398,7 @@ impl AffectedSet {
                         .collect()
                 }
             };
-            let closure = Self::compute(&seeds, graph, SelectionTask::default());
+            let closure = Self::compute(&seeds, graph, self.task);
             self.union_extend(closure.all_files().iter().copied());
         }
     }
