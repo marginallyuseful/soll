@@ -503,3 +503,103 @@ fn the_overlay_fallback_names_a_missing_cached_graph() {
 
     assert_eq!(fallback_of(&envelope).as_deref(), Some("no-cached-graph"));
 }
+
+fn run_with_reason(root: &Path, changed: &[String], task: &str) -> Option<String> {
+    let args = changed_args(changed, task);
+    let overlay = affected_envelope(root, &args);
+    let mut fresh_args = vec!["--no-cache"];
+    fresh_args.extend(args);
+    let fresh = affected_envelope(root, &fresh_args);
+    assert!(affected_paths(&overlay).is_superset(&affected_paths(&fresh)));
+    let reason = fallback_of(&overlay);
+    assert_eq!(
+        reason.is_none(),
+        rebuild_phase_us(&overlay) == 0,
+        "the reason and the rebuild phases must agree: {reason:?}"
+    );
+    reason
+}
+
+fn edit_script(rng: &mut Rng, root: &Path, script: usize) -> Vec<String> {
+    let mut modified: Vec<String> = Vec::new();
+    for _ in 0..=rng.below(3) {
+        let path = SOURCES[rng.below(SOURCES.len())].0.to_string();
+        if !modified.contains(&path) {
+            modified.push(path);
+        }
+    }
+    for (serial, path) in modified.iter().enumerate() {
+        edit(rng, root, path, script * 10 + serial);
+    }
+    modified.sort();
+    modified
+}
+
+fn summary(reasons: &[Option<String>]) -> String {
+    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for reason in reasons {
+        *counts
+            .entry(reason.clone().unwrap_or_else(|| "overlay".to_string()))
+            .or_default() += 1;
+    }
+    format!("{} runs: {counts:?}", reasons.len())
+}
+
+fn assert_all_overlay(label: &str, reasons: &[Option<String>]) {
+    let taken = reasons.iter().filter(|reason| reason.is_none()).count();
+    eprintln!(
+        "{label}: {taken} of {} runs took the overlay",
+        reasons.len()
+    );
+    assert_eq!(taken, reasons.len(), "{label}: {}", summary(reasons));
+}
+
+fn sequential_loop(between: impl Fn(&Path, &[String])) -> Vec<Option<String>> {
+    let repository = committed_repository_with_a_warm_cache();
+    let root = repository.path();
+    let mut rng = Rng(0x5011_0a77_1e5c_0de1);
+    let mut reasons = Vec::new();
+    for script in 0..24 {
+        let changed = edit_script(&mut rng, root, script);
+        between(root, &changed);
+        for task in ["typecheck", "test"] {
+            reasons.push(run_with_reason(root, &changed, task));
+        }
+        git(root, &["checkout", "--", "."]);
+    }
+    reasons
+}
+
+#[test]
+fn a_sequential_loop_with_checkout_between_edit_scripts_takes_the_overlay_every_time() {
+    let reasons = sequential_loop(|_, _| {});
+
+    assert_all_overlay("checkout loop", &reasons);
+}
+
+#[test]
+fn a_sequential_loop_with_touched_clean_files_takes_the_overlay_every_time() {
+    let reasons = sequential_loop(|root, changed| {
+        for (path, _) in SOURCES {
+            if !changed.iter().any(|edited| edited == path) {
+                let file = std::fs::File::options()
+                    .write(true)
+                    .open(root.join(path))
+                    .unwrap();
+                file.set_modified(std::time::SystemTime::now()).unwrap();
+            }
+        }
+    });
+
+    assert_all_overlay("touch loop", &reasons);
+}
+
+#[test]
+fn a_sequential_loop_with_stash_and_pop_takes_the_overlay_every_time() {
+    let reasons = sequential_loop(|root, _| {
+        git(root, &["stash"]);
+        git(root, &["stash", "pop"]);
+    });
+
+    assert_all_overlay("stash loop", &reasons);
+}
