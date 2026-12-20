@@ -9,6 +9,7 @@ use soll_graph::affected::AffectedSet;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::types::{FileEdge, ImportGraph};
+use soll_graph::SelectionTask;
 
 use crate::model::Project;
 
@@ -139,6 +140,11 @@ fn permutations(items: &[usize]) -> Vec<Vec<usize>> {
 }
 
 pub fn affected(graph: &ImportGraph, ids: &[FileId], changed: usize) -> Vec<bool> {
-    let set = AffectedSet::compute_with_deps(&[ids[changed]], &HashSet::new(), graph);
+    let set = AffectedSet::compute_with_deps(
+        &[ids[changed]],
+        &HashSet::new(),
+        graph,
+        SelectionTask::default(),
+    );
     ids.iter().map(|&id| set.is_affected(id)).collect()
 }

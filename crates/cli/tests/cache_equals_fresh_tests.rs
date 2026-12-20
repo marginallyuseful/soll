@@ -210,6 +210,16 @@ impl Fixture {
         self.commits += 1;
     }
 
+    fn settle(&mut self, message: &str) {
+        match self.rng.below(4) {
+            0 => {}
+            1 => {
+                git(self.root(), &["add", "-A"]);
+            }
+            _ => self.commit_all(message),
+        }
+    }
+
     fn rewrite_source(&mut self) {
         let index = self.rng.below(SOURCE_FILES);
         let import = if index == 0 {
@@ -292,25 +302,19 @@ impl Fixture {
                     self.toggles.barrels = !self.toggles.barrels;
                 }
                 write(self.root(), "soll.toml", &soll_toml(self.toggles));
-                if self.rng.below(4) != 0 {
-                    self.commit_all("soll.toml");
-                }
+                self.settle("soll.toml");
                 "soll.toml edit"
             }
             7 => {
                 self.toggles.alias_to_lib = !self.toggles.alias_to_lib;
                 write(self.root(), "tsconfig.json", &tsconfig(self.toggles));
-                if self.rng.below(4) != 0 {
-                    self.commit_all("tsconfig.json");
-                }
+                self.settle("tsconfig.json");
                 "tsconfig.json edit"
             }
             _ => {
                 self.toggles.workspaces = !self.toggles.workspaces;
                 write(self.root(), "package.json", &package_json(self.toggles));
-                if self.rng.below(4) != 0 {
-                    self.commit_all("package.json");
-                }
+                self.settle("package.json");
                 "package.json edit"
             }
         }
@@ -358,7 +362,7 @@ fn paths(files: &[serde_json::Value]) -> Vec<&str> {
 fn check(fixture: &Fixture, seed: u64, step: usize, history: &[&str], query: &str) {
     let warm = run_soll(fixture.root(), query, false);
     let copy = fresh_copy(fixture.root());
-    let fresh = run_soll(copy.path(), query, false);
+    let fresh = run_soll(copy.path(), query, true);
     assert!(
         warm == fresh,
         "seed {seed} step {step} query {query}: warm result differs from a fresh build\nsteps: {history:?}\nwarm:  {:?}\nfresh: {:?}",
@@ -434,5 +438,199 @@ fn warm_affected_equals_no_cache_after_random_edit_sequences() {
             .map(|(_, m)| m.as_str())
             .collect::<Vec<_>>()
             .join("\n")
+    );
+}
+
+fn touch(root: &Path, relative: &str) {
+    let file = std::fs::File::options()
+        .write(true)
+        .open(root.join(relative))
+        .expect("open for touch");
+    file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(3600))
+        .expect("set mtime");
+}
+
+#[test]
+fn a_touched_file_with_the_same_content_keeps_the_warm_result_equal_to_a_fresh_build() {
+    let dir = init_repo();
+    let root = dir.path();
+    run_soll(root, QUERIES[0], false);
+    run_soll(root, QUERIES[0], false);
+    for index in 0..SOURCE_FILES {
+        touch(root, &format!("src/f{index}.ts"));
+        for query in QUERIES {
+            let warm = run_soll(root, query, false);
+            let copy = fresh_copy(root);
+            let fresh = run_soll(copy.path(), query, true);
+            assert!(
+                warm == fresh,
+                "touched src/f{index}.ts, query {query}: warm {:?} fresh {:?}",
+                paths(&warm),
+                paths(&fresh)
+            );
+        }
+    }
+}
+
+const BASE_TOGGLES: Toggles = Toggles {
+    tsconfig_paths: true,
+    barrels: false,
+    alias_to_lib: false,
+    workspaces: true,
+};
+
+fn edit_without_commit(root: &Path, kind: &str) {
+    match kind {
+        "import" => write(root, "src/f3.ts", &source(3, Some(0))),
+        "package.json" => write(
+            root,
+            "package.json",
+            &package_json(Toggles {
+                workspaces: false,
+                ..BASE_TOGGLES
+            }),
+        ),
+        _ => write(
+            root,
+            "tsconfig.json",
+            &tsconfig(Toggles {
+                alias_to_lib: true,
+                ..BASE_TOGGLES
+            }),
+        ),
+    }
+}
+
+#[test]
+fn an_uncommitted_edit_keeps_the_warm_result_equal_to_a_fresh_build() {
+    for kind in ["import", "package.json", "tsconfig.json"] {
+        for staged in [false, true] {
+            let dir = init_repo();
+            let root = dir.path();
+            run_soll(root, QUERIES[0], false);
+            run_soll(root, QUERIES[0], false);
+            edit_without_commit(root, kind);
+            if staged {
+                git(root, &["add", "-A"]);
+            }
+            for query in QUERIES {
+                let warm = run_soll(root, query, false);
+                let copy = fresh_copy(root);
+                let fresh = run_soll(copy.path(), query, true);
+                assert!(
+                    warm == fresh,
+                    "{kind} edit, staged {staged}, query {query}: warm {:?} fresh {:?}",
+                    paths(&warm),
+                    paths(&fresh)
+                );
+            }
+        }
+    }
+}
+
+fn set_modified(path: &Path, time: std::time::SystemTime) {
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap_or_else(|e| panic!("open {}: {e}", path.display()))
+        .set_modified(time)
+        .unwrap();
+}
+
+#[test]
+fn a_same_size_edit_within_the_mtime_of_the_index_keeps_the_warm_result_equal_to_a_fresh_build() {
+    let dir = init_repo();
+    let root = dir.path();
+    run_soll(root, QUERIES[0], false);
+    run_soll(root, QUERIES[0], false);
+    let path = root.join("src/f3.ts");
+    let original = std::fs::metadata(&path).unwrap();
+    let mtime = original.modified().unwrap();
+    write(root, "src/f3.ts", &source(3, Some(1)));
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), original.len());
+    set_modified(&path, mtime);
+    set_modified(&root.join(".git/index"), mtime);
+    for query in QUERIES.iter().chain(["src/f1.ts"].iter()) {
+        let warm = run_soll(root, query, false);
+        let copy = fresh_copy(root);
+        let fresh = run_soll(copy.path(), query, true);
+        assert!(
+            warm == fresh,
+            "query {query}: warm {:?} fresh {:?}",
+            paths(&warm),
+            paths(&fresh)
+        );
+    }
+}
+
+fn inspect_graph(root: &Path, file: &str, no_cache: bool) -> (Vec<String>, Vec<String>) {
+    let mut args = vec!["inspect", file];
+    if no_cache {
+        args.push("--no-cache");
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(&args)
+        .current_dir(root)
+        .output()
+        .expect("spawn soll binary");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut value: serde_json::Value = serde_json::from_str(&stdout).unwrap_or_else(|e| {
+        panic!(
+            "soll output was not valid JSON: {e}\nstdout: {stdout}\nstderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+    value.sort_all_objects();
+    let sorted = |key: &str| {
+        let mut items: Vec<String> = value["data"][key]
+            .as_array()
+            .unwrap_or_else(|| panic!("{key} must be an array: {value}"))
+            .iter()
+            .map(|item| item.to_string())
+            .collect();
+        items.sort();
+        items
+    };
+    (sorted("nodes"), sorted("edges"))
+}
+
+#[test]
+fn a_staged_deletion_of_the_last_file_of_a_directory_keeps_the_warm_result_equal_to_a_fresh_build()
+{
+    let dir = init_repo();
+    let root = dir.path();
+    write(root, "src/util/index.ts", "export const u = 1;\n");
+    write(
+        root,
+        "src/f0.ts",
+        "import { u } from './util';\nexport const v0 = u;\n",
+    );
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "add util"]);
+    run_soll(root, QUERIES[0], false);
+    run_soll(root, QUERIES[0], false);
+    inspect_graph(root, "src/f0.ts", false);
+    git(root, &["rm", "-q", "src/util/index.ts"]);
+    assert!(!root.join("src/util").exists());
+    for query in QUERIES
+        .iter()
+        .chain(["src/util/index.ts", "src/f0.ts"].iter())
+    {
+        let warm = run_soll(root, query, false);
+        let copy = fresh_copy(root);
+        let fresh = run_soll(copy.path(), query, true);
+        assert!(
+            warm == fresh,
+            "query {query}: warm {:?} fresh {:?}",
+            paths(&warm),
+            paths(&fresh)
+        );
+    }
+    let warm = inspect_graph(root, "src/f0.ts", false);
+    let copy = fresh_copy(root);
+    let fresh = inspect_graph(copy.path(), "src/f0.ts", true);
+    assert!(
+        warm == fresh,
+        "inspect src/f0.ts: warm {warm:?} fresh {fresh:?}"
     );
 }

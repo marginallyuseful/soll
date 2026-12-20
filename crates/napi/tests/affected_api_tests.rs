@@ -18,7 +18,7 @@ fn napi_affected_empty_changed_returns_empty() {
     fs.add_file("project/a.ts", "export const x = 1;");
 
     let scope = build(&fs, "project", &["project/a.ts"]);
-    let result = scope.get_affected_files(&[]);
+    let result = scope.get_affected_files(&[], soll_graph::SelectionTask::default());
     assert!(result.affected_files.is_empty());
 }
 
@@ -30,7 +30,8 @@ fn napi_affected_known_file_is_affected() {
     let scope = build(&fs, "project", &["project/a.ts"]);
 
     // Changed files must use root-relative paths since FileIds are root-relative.
-    let result = scope.get_affected_files(&["a.ts".to_string()]);
+    let result =
+        scope.get_affected_files(&["a.ts".to_string()], soll_graph::SelectionTask::default());
     assert_eq!(result.affected_files.len(), 1);
     assert_eq!(result.affected_files[0].path, "a.ts");
 }

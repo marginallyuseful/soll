@@ -15,6 +15,7 @@ use soll_core::vfs::OsFs;
 use soll_graph::affected::AffectedSet;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
+use soll_graph::SelectionTask;
 
 use integration_tests::harness::RepoFixture;
 use integration_tests::suite::{collect_ts_files, discover_workspace};
@@ -108,7 +109,7 @@ fn target_repo_affected_set_logger_change() {
         .map(soll_core::FileId::new);
 
     if let Some(id) = logger_id {
-        let affected = AffectedSet::compute(&[id], &result.graph);
+        let affected = AffectedSet::compute(&[id], &result.graph, SelectionTask::default());
         assert!(
             affected.all_files().len() >= 2,
             "logger change should affect multiple files, got {}",
@@ -147,7 +148,7 @@ fn target_repo_affected_set_disconnected_apps() {
         .map(soll_core::FileId::new);
 
     if let (Some(app_id), Some(other_id)) = (app_id, other_id) {
-        let affected = AffectedSet::compute(&[app_id], &result.graph);
+        let affected = AffectedSet::compute(&[app_id], &result.graph, SelectionTask::default());
         assert!(
             !affected.is_affected(other_id),
             "unrelated app should not be in affected set"

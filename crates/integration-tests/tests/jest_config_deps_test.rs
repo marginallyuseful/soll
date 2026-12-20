@@ -26,6 +26,7 @@ use soll_graph::compose::compose_pipeline;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::types::ImportGraph;
+use soll_graph::SelectionTask;
 use soll_plugin::registry::PluginRegistry;
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -131,7 +132,7 @@ export default {
 
     let (graph, interner) = build_graph(root, &fs, &files);
     let changed = vec![file_id(&interner, "setup.ts")];
-    let affected = AffectedSet::compute(&changed, &graph);
+    let affected = AffectedSet::compute(&changed, &graph, SelectionTask::default());
 
     assert!(
         is_affected(&affected, &interner, "src/a.test.ts"),
@@ -180,7 +181,7 @@ export default {
 
     let (graph, interner) = build_graph(root, &fs, &files);
     let changed = vec![file_id(&interner, "jest.config.ts")];
-    let affected = AffectedSet::compute(&changed, &graph);
+    let affected = AffectedSet::compute(&changed, &graph, SelectionTask::default());
 
     assert!(
         is_affected(&affected, &interner, "src/a.test.ts"),
@@ -231,7 +232,7 @@ export default {
 
     let (graph, interner) = build_graph(root, &fs, &files);
     let changed = vec![file_id(&interner, "src/a.ts")];
-    let affected = AffectedSet::compute(&changed, &graph);
+    let affected = AffectedSet::compute(&changed, &graph, SelectionTask::default());
 
     assert!(
         is_affected(&affected, &interner, "src/a.test.ts"),
@@ -283,7 +284,7 @@ export default {
 
     let (graph, interner) = build_graph(root, &fs, &files);
     let changed = vec![file_id(&interner, "db-seed.ts")];
-    let affected = AffectedSet::compute(&changed, &graph);
+    let affected = AffectedSet::compute(&changed, &graph, SelectionTask::default());
 
     assert!(
         is_affected(&affected, &interner, "setup.ts"),
@@ -327,7 +328,7 @@ fn jest_config_json_works() {
 
     let (graph, interner) = build_graph(root, &fs, &files);
     let changed = vec![file_id(&interner, "polyfills.ts")];
-    let affected = AffectedSet::compute(&changed, &graph);
+    let affected = AffectedSet::compute(&changed, &graph, SelectionTask::default());
 
     assert!(
         is_affected(&affected, &interner, "src/app.test.ts"),
@@ -385,7 +386,7 @@ export default {
 
     let (graph, interner) = build_graph(root, &fs, &files);
     let changed = vec![file_id(&interner, "packages/foo/setup.ts")];
-    let affected = AffectedSet::compute(&changed, &graph);
+    let affected = AffectedSet::compute(&changed, &graph, SelectionTask::default());
 
     assert!(
         is_affected(&affected, &interner, "packages/foo/src/foo.test.ts"),
@@ -427,7 +428,7 @@ export default {
 
     let (graph, interner) = build_graph(root, &fs, &files);
     let changed = vec![file_id(&interner, "jest.config.ts")];
-    let affected = AffectedSet::compute(&changed, &graph);
+    let affected = AffectedSet::compute(&changed, &graph, SelectionTask::default());
 
     assert!(
         is_affected(&affected, &interner, "src/a.spec.ts"),

@@ -6,6 +6,9 @@
  */
 
 import { describe, test, expect } from "bun:test";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { mapAffectedToTests } from "../select.ts";
 
 describe("mapAffectedToTests", () => {
@@ -112,5 +115,29 @@ describe("selectTests", () => {
     });
 
     expect(result).toEqual([]);
+  });
+
+  test("asks soll to select for the test task", async () => {
+    const { selectTests } = await import("../select.ts");
+    const dir = mkdtempSync(join(tmpdir(), "select-task-"));
+    const argsFile = join(dir, "args.txt");
+    const bin = join(dir, "soll");
+    writeFileSync(
+      bin,
+      `#!/bin/sh\nprintf '%s\\n' "$@" > '${argsFile}'\nprintf '%s' '{"ok":true,"data":{"files":[{"path":"tests/a.test.ts"}]}}'\n`,
+    );
+    chmodSync(bin, 0o755);
+
+    const result = await selectTests({
+      repoRoot: dir,
+      changedFiles: ["src/b.ts", "src/c.ts"],
+      testFiles: ["tests/a.test.ts", "tests/b.test.ts"],
+      sollBin: bin,
+    });
+
+    expect(result).toEqual(["tests/a.test.ts"]);
+    const args = readFileSync(argsFile, "utf8").trim().split("\n");
+    expect(args).toEqual(["affected", "--task", "test", "--changed", "src/b.ts", "src/c.ts"]);
+    rmSync(dir, { recursive: true, force: true });
   });
 });

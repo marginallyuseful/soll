@@ -298,6 +298,7 @@ impl Pipeline {
                             import_flow(imp, default_symbol, local_exports_depend_on_imports),
                             imp.span,
                             imp.is_dynamic,
+                            imp.all_specifiers_type,
                         )
                     })
                     .collect::<Vec<_>>()
@@ -330,6 +331,7 @@ impl Pipeline {
                             ),
                             exp.span,
                             false,
+                            exp.all_specifiers_type,
                         )),
                         ExportKind::ReExportWildcard { source } => Some((
                             from_file_id,
@@ -338,6 +340,7 @@ impl Pipeline {
                             exp.is_type_only,
                             None,
                             exp.span,
+                            false,
                             false,
                         )),
                         ExportKind::ReExportNamespace { source, namespace } => Some((
@@ -351,6 +354,7 @@ impl Pipeline {
                             }),
                             exp.span,
                             false,
+                            false,
                         )),
                         ExportKind::Named | ExportKind::Default => None,
                     })
@@ -363,7 +367,7 @@ impl Pipeline {
         let resolved_work: Vec<_> = import_work
             .into_iter()
             .map(
-                |(from_id, from_path, spec_id, is_type_only, flow, span, is_dynamic)| {
+                |(from_id, from_path, spec_id, is_type_only, flow, span, is_dynamic, inline)| {
                     let specifier_str = spec_id.resolve(ctx.interner).to_owned();
                     (
                         from_id,
@@ -374,6 +378,7 @@ impl Pipeline {
                         flow,
                         span,
                         is_dynamic,
+                        inline,
                     )
                 },
             )
@@ -396,6 +401,7 @@ impl Pipeline {
             FxHashMap::with_capacity_and_hasher(resolved_work.len(), Default::default());
 
         let mut importer_source = ImporterSource::default();
+        let mut inline_kept_by_dir: HashMap<PathBuf, bool> = HashMap::new();
 
         let resolve_loop_start = Instant::now();
         for (
@@ -407,6 +413,7 @@ impl Pipeline {
             symbol_flow,
             span,
             is_dynamic,
+            all_specifiers_type,
         ) in resolved_work
         {
             let from_str = from_path.to_str().unwrap_or("");
@@ -456,17 +463,36 @@ impl Pipeline {
                 }
             }
 
+            let inline_kept = all_specifiers_type
+                && *inline_kept_by_dir
+                    .entry(
+                        from_path
+                            .parent()
+                            .map(Path::to_path_buf)
+                            .unwrap_or_default(),
+                    )
+                    .or_insert_with(|| {
+                        soll_resolver::tsconfig::keeps_inline_type_imports(
+                            &ctx.root.join(&from_path),
+                            ctx.vfs,
+                        )
+                    });
+            let erased_by_compiler = is_type_only || (all_specifiers_type && !inline_kept);
+
             match resolution {
                 SpecifierResolution::Resolved { file_id, .. } => {
+                    let kind = if is_dynamic {
+                        EdgeKind::Dynamic
+                    } else if inline_kept {
+                        EdgeKind::SideEffect
+                    } else {
+                        EdgeKind::Resolved
+                    };
                     ctx.graph.add_edge(FileEdge {
                         from: from_file_id,
                         to: file_id,
-                        is_type_only,
-                        kind: if is_dynamic {
-                            EdgeKind::Dynamic
-                        } else {
-                            EdgeKind::Resolved
-                        },
+                        is_type_only: erased_by_compiler,
+                        kind,
                         symbol_flow,
                         raw_specifier: Some(spec_id),
                     });
@@ -480,7 +506,7 @@ impl Pipeline {
                     ctx.graph.add_edge(FileEdge {
                         from: from_file_id,
                         to: placeholder_id,
-                        is_type_only,
+                        is_type_only: erased_by_compiler,
                         kind: EdgeKind::Unresolved,
                         symbol_flow,
                         raw_specifier: Some(spec_id),

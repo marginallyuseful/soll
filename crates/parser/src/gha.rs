@@ -173,6 +173,7 @@ fn parse_composite_action(
             };
             let id = interner.intern(&specifier);
             vec![ImportRecord {
+                all_specifiers_type: false,
                 specifier: ModuleSpecifier::new(id),
                 names: vec![],
                 default: None,
@@ -251,6 +252,7 @@ fn parse_workflow(
                 if seen_specifiers.insert(specifier.clone()) {
                     let id = interner.intern(&specifier);
                     file_imports.push(ImportRecord {
+                        all_specifiers_type: false,
                         specifier: ModuleSpecifier::new(id),
                         names: vec![],
                         default: None,
@@ -335,6 +337,7 @@ fn extract_step_uses_imports(node: &Value, interner: &mut Interner) -> Vec<Impor
             if let Some(specifier) = resolve_local_action(uses_str) {
                 let id = interner.intern(&specifier);
                 imports.push(ImportRecord {
+                    all_specifiers_type: false,
                     specifier: ModuleSpecifier::new(id),
                     names: vec![],
                     default: None,

@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as driver from "../python-ground-truth";
@@ -546,6 +554,16 @@ describe("childEnv", () => {
     expect(Object.keys(env).sort()).toEqual(["PATH", "PYTHONDONTWRITEBYTECODE", "PYTHONPATH"]);
   });
 
+  test("removes the host MYPY* settings", () => {
+    const env = driver.childEnv({
+      PATH: "/bin",
+      MYPYPATH: "/shadow",
+      MYPY_CACHE_DIR: "/cache",
+      MYPY_FORCE_COLOR: "1",
+    });
+    expect(Object.keys(env).sort()).toEqual(["PATH", "PYTHONDONTWRITEBYTECODE", "PYTHONPATH"]);
+  });
+
   test("keeps the other variables and clears PYTHONPATH", () => {
     const env = driver.childEnv(host);
     expect(env.PATH).toBe("/bin");
@@ -566,6 +584,15 @@ describe("pytestCommand", () => {
       (driver as { PYTHON_VERSION?: string }).PYTHON_VERSION as string,
     ]);
     expect((driver as { PYTHON_VERSION?: string }).PYTHON_VERSION).toBe("3.12.3");
+  });
+});
+
+describe("pytestCommand: pytest-mock", () => {
+  test("installs the pinned pytest-mock", () => {
+    const cmd = driver.pytestCommand("/x.xml");
+    const i = cmd.indexOf("pytest-mock==3.15.1");
+    expect(i).toBeGreaterThan(0);
+    expect(cmd[i - 1]).toBe("--with");
   });
 });
 
@@ -634,6 +661,88 @@ describe("applyEdit", () => {
     expect(() => driver.applyEdit(root, m)).toThrow(/already exists/);
     expect(existsSync(join(root, "src/a.py"))).toBe(true);
   });
+
+  test("delete-file removes an existing file", () => {
+    const root = tempDir();
+    writeTree(root, { "src/a.py": "x", "src/b.py": "y" });
+    const m = { id: "del", file: "src/a.py", kind: "delete-file", pattern: 1 } as Mutation;
+    driver.applyEdit(root, m);
+    expect(existsSync(join(root, "src/a.py"))).toBe(false);
+    expect(existsSync(join(root, "src/b.py"))).toBe(true);
+  });
+
+  test("delete-file refuses a missing file", () => {
+    const root = tempDir();
+    const m = { id: "del", file: "src/a.py", kind: "delete-file", pattern: 1 } as Mutation;
+    expect(() => driver.applyEdit(root, m)).toThrow(/file not found/);
+  });
+});
+
+describe("prepareRun", () => {
+  test("lists the candidates of the mutated config", () => {
+    const source = tempDir();
+    writeTree(source, {
+      "pyproject.toml": '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n',
+      "tests/test_a.py": "",
+      "tests/check_b.py": "",
+      [driver.OVERSIZED_MODULE]: "",
+    });
+    const root = join(tempDir(), "repo");
+    const m = {
+      id: "glob",
+      file: "pyproject.toml",
+      kind: "break-return",
+      find: 'testpaths = ["tests"]',
+      replace: 'testpaths = ["tests"]\npython_files = ["test_*.py", "check_*.py"]',
+      pattern: 1,
+    } as Mutation;
+    expect(driver.prepareRun(source, root, m)).toEqual(["tests/check_b.py", "tests/test_a.py"]);
+    expect(driver.prepareRun(source, join(tempDir(), "repo"), null)).toEqual(["tests/test_a.py"]);
+  });
+
+  test("grows the oversized module above 2 MiB before the mutation", () => {
+    const source = tempDir();
+    const head = '"""big."""\n\n\ndef big_value():\n    return 42\n';
+    writeTree(source, { [driver.OVERSIZED_MODULE]: head });
+    const root = join(tempDir(), "repo");
+    const m = {
+      id: "big",
+      file: driver.OVERSIZED_MODULE,
+      kind: "break-return",
+      find: "return 42",
+      replace: "return 0",
+      pattern: 1,
+    } as Mutation;
+    driver.prepareRun(source, root, m);
+    const text = readFileSync(join(root, driver.OVERSIZED_MODULE), "utf8");
+    expect(Buffer.byteLength(text)).toBeGreaterThan(2 * 1024 * 1024);
+    expect(text.startsWith(head.replace("return 42", "return 0"))).toBe(true);
+    expect(readFileSync(join(source, driver.OVERSIZED_MODULE), "utf8")).toBe(head);
+  });
+
+  test("applies the mutation to the grown module, not to the head", () => {
+    const source = tempDir();
+    writeTree(source, { [driver.OVERSIZED_MODULE]: '"""big."""\n' });
+    const root = join(tempDir(), "repo");
+    const m = {
+      id: "padding",
+      file: driver.OVERSIZED_MODULE,
+      kind: "break-return",
+      find: 'PADDING = "',
+      replace: 'PADDING = "z',
+      pattern: 1,
+    } as Mutation;
+    driver.prepareRun(source, root, m);
+    expect(readFileSync(join(root, driver.OVERSIZED_MODULE), "utf8")).toContain('PADDING = "za');
+  });
+
+  test("fails when the oversized module is missing", () => {
+    const source = tempDir();
+    writeTree(source, { "tests/test_a.py": "" });
+    expect(() => driver.prepareRun(source, join(tempDir(), "repo"), null)).toThrow(
+      driver.OVERSIZED_MODULE,
+    );
+  });
 });
 
 describe("loadMutations", () => {
@@ -650,6 +759,19 @@ describe("loadMutations", () => {
     ]);
     expect(list).toHaveLength(1);
   });
+
+  test("accepts a delete-file entry with a path only", () => {
+    const list = load([{ id: "del", file: "src/a.py", kind: "delete-file", pattern: 3 }]);
+    expect(list).toHaveLength(1);
+  });
+
+  for (const field of ["find", "replace", "content"]) {
+    test(`rejects a delete-file entry with ${field}`, () => {
+      expect(() =>
+        load([{ id: "del", file: "src/a.py", kind: "delete-file", [field]: "x", pattern: 3 }]),
+      ).toThrow(/delete-file takes no content, find or replace/);
+    });
+  }
 
   test("rejects an add-file entry without content", () => {
     expect(() => load([{ id: "add", file: "src/new.py", kind: "add-file", pattern: 3 }])).toThrow(
@@ -676,6 +798,14 @@ describe("loadMutations", () => {
       { id: "e", file: "a.py", kind: "break-return", find: "x", replace: "y", pattern: 3, gap: "test-order" },
     ]);
     expect(list[0].gap).toBe("test-order");
+  });
+
+  test("rejects setup-py-pytest11 as a gap marker, because the design gives soll a runAll for it", () => {
+    expect(() =>
+      load([
+        { id: "e", file: "a.py", kind: "break-return", find: "x", replace: "y", pattern: 3, gap: "setup-py-pytest11" },
+      ]),
+    ).toThrow(/unknown gap marker setup-py-pytest11/);
   });
 
   test("rejects an expect value other than no-failure", () => {
@@ -759,6 +889,19 @@ describe("listTestFiles: python_files", () => {
       "tests/c_test.py": "",
     });
     expect(driver.listTestFiles(repo)).toEqual(["tests/check_a.py", "tests/test_b.py"]);
+  });
+});
+
+describe("listTestFiles: -o python_files in addopts", () => {
+  test("pytest ignores an -o override in addopts, so python_files of the config stays", () => {
+    const repo = tempDir();
+    writeTree(repo, {
+      "pyproject.toml":
+        '[tool.pytest.ini_options]\npython_files = ["test_*.py"]\naddopts = "-q -o python_files=check_*.py"\n',
+      "tests/check_a.py": "",
+      "tests/test_b.py": "",
+    });
+    expect(driver.listTestFiles(repo)).toEqual(["tests/test_b.py"]);
   });
 });
 
@@ -887,15 +1030,91 @@ describe("pytestCommand: pins and plugins", () => {
       expect(cmd[cmd.indexOf(pin) - 1]).toBe("--with");
   });
 
-  test("installs the pytest11 plugin project as editable", () => {
+  test("installs each subproject as editable", () => {
     const cmd = driver.pytestCommand("/x.xml");
-    expect(cmd[cmd.indexOf("--with-editable") + 1]).toBe("./localplug");
+    const editables = cmd.flatMap((arg, i) => (cmd[i - 1] === "--with-editable" ? [arg] : []));
+    expect(editables).toEqual([
+      "./localplug",
+      "./buildsrc",
+      "./poetryplug",
+      "./cfgplug",
+    ]);
+  });
+});
+
+const configlessGit = { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+
+describe("childEnv and the fixture environment", () => {
+  test("drops each variable that the fixture reads", () => {
+    const host = Object.fromEntries(driver.FIXTURE_ENVIRONMENT_NAMES.map((name) => [name, "host"]));
+    expect(driver.childEnv({ ...host, PATH: "/bin" })).toEqual({
+      PATH: "/bin",
+      PYTHONDONTWRITEBYTECODE: "1",
+      PYTHONPATH: "",
+    });
+  });
+
+  test("the list names every variable that a fixture file reads and that is no GT_ variable", () => {
+    const names = new Set<string>();
+    const pattern = /(?:environ\.get\(|environ\[|getenv\()\s*["']([A-Za-z_][A-Za-z0-9_]*)["']/g;
+    for (const file of new Bun.Glob("**/*.py").scanSync({
+      cwd: join(import.meta.dir, "../../crates/integration-tests/fixtures"),
+      absolute: true,
+    })) {
+      for (const match of readFileSync(file, "utf8").matchAll(pattern)) names.add(match[1]);
+    }
+    expect(names.size).toBeGreaterThan(5);
+    const undecided = [...names].filter(
+      (name) => !name.startsWith("GT_") && !driver.FIXTURE_ENVIRONMENT_NAMES.includes(name),
+    );
+    expect(undecided).toEqual([]);
   });
 });
 
 describe("gitEnv", () => {
   test("drops GIT_DIR and GIT_WORK_TREE and keeps the rest", () => {
-    expect(driver.gitEnv({ GIT_DIR: "/a", GIT_WORK_TREE: "/b", HOME: "/h" })).toEqual({ HOME: "/h" });
+    expect(driver.gitEnv({ GIT_DIR: "/a", GIT_WORK_TREE: "/b", PATH: "/bin" })).toEqual({ ...configlessGit, PATH: "/bin" });
+  });
+
+  test("drops each variable that selects a repository or an index", () => {
+    const host = {
+      GIT_DIR: "/a",
+      GIT_WORK_TREE: "/b",
+      GIT_INDEX_FILE: "/c",
+      GIT_OBJECT_DIRECTORY: "/d",
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: "/e",
+      GIT_COMMON_DIR: "/f",
+      GIT_NAMESPACE: "ns",
+      GIT_PREFIX: "sub/",
+      PATH: "/bin",
+    };
+    expect(driver.gitEnv(host)).toEqual({ ...configlessGit, PATH: "/bin" });
+  });
+
+  test("drops each other GIT_* variable that can change a result", () => {
+    const host = {
+      GIT_TEMPLATE_DIR: "/tpl",
+      GIT_DEFAULT_HASH: "sha256",
+      GIT_AUTHOR_NAME: "host",
+      GIT_TERMINAL_PROMPT: "0",
+      PATH: "/bin",
+    };
+    expect(driver.gitEnv(host)).toEqual({ ...configlessGit, PATH: "/bin" });
+  });
+
+  test("drops each variable that injects or locates git configuration", () => {
+    const host = {
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "core.excludesFile",
+      GIT_CONFIG_VALUE_0: "/x",
+      GIT_CONFIG_PARAMETERS: "'core.hooksPath=/h'",
+      GIT_CONFIG_SYSTEM: "/s",
+      GIT_CONFIG_GLOBAL: "/g",
+      HOME: "/h",
+      XDG_CONFIG_HOME: "/xdg",
+      PATH: "/bin",
+    };
+    expect(driver.gitEnv(host)).toEqual({ ...configlessGit, PATH: "/bin" });
   });
 });
 
@@ -947,5 +1166,397 @@ describe("listTestFiles: python_files with a path", () => {
       "tests/unit/check_a.py",
       "tests/unit/deep/check_d.py",
     ]);
+  });
+});
+
+const nestedRun: driver.RunSpec = {
+  id: "nested",
+  cwd: ".",
+  rootdir: "nested",
+  args: ["-c", "nested/pytest.ini", "nested/tests"],
+};
+
+describe("sessionCommand", () => {
+  test("installs only pytest and the pins of the run, as no editable project", () => {
+    const cmd = driver.sessionCommand("/x.xml", { ...nestedRun, with: ["pytest-mypy==1.1.0"] });
+    expect(cmd).toContain("--no-project");
+    expect(cmd[cmd.indexOf("pytest-mypy==1.1.0") - 1]).toBe("--with");
+    expect(cmd[cmd.indexOf("pytest==8.4.2") - 1]).toBe("--with");
+    expect(cmd).not.toContain("--with-editable");
+    expect(cmd).not.toContain(driver.PYTEST_MOCK_PIN);
+  });
+
+  test("puts the arguments of the run after the pytest options", () => {
+    const cmd = driver.sessionCommand("/x.xml", nestedRun);
+    expect(cmd.slice(-3)).toEqual(["-c", "nested/pytest.ini", "nested/tests"]);
+    expect(cmd).toContain("--junitxml=/x.xml");
+    expect(cmd).toContain("--continue-on-collection-errors");
+  });
+});
+
+describe("listRunFiles", () => {
+  const tree = {
+    "nested/tests/chk_a.py": "",
+    "nested/tests/test_b.py": "",
+    "nested/lib/helper.py": "",
+    "other/test_c.py": "",
+  };
+
+  test("lists the default globs below the rootdir, relative to the rootdir", () => {
+    const repo = tempDir();
+    writeTree(repo, tree);
+    expect(driver.listRunFiles(repo, nestedRun)).toEqual(["tests/test_b.py"]);
+  });
+
+  test("lists the globs of the run", () => {
+    const repo = tempDir();
+    writeTree(repo, tree);
+    expect(driver.listRunFiles(repo, { ...nestedRun, candidates: ["chk_*.py"] })).toEqual([
+      "tests/chk_a.py",
+    ]);
+    expect(driver.listRunFiles(repo, { ...nestedRun, candidates: ["*.py"] })).toEqual([
+      "lib/helper.py",
+      "tests/chk_a.py",
+      "tests/test_b.py",
+    ]);
+  });
+
+  test("a rootdir of a dot lists the whole repository", () => {
+    const repo = tempDir();
+    writeTree(repo, tree);
+    expect(driver.listRunFiles(repo, { ...nestedRun, rootdir: "." })).toEqual([
+      "nested/tests/test_b.py",
+      "other/test_c.py",
+    ]);
+  });
+});
+
+describe("prefixResult", () => {
+  const result: MutationResult = {
+    outcome: "failed",
+    failing_test_files: ["tests/a.py"],
+    skipped_test_files: ["tests/b.py"],
+    run: "nested",
+  };
+
+  test("puts the rootdir before each file", () => {
+    expect(driver.prefixResult(result, "nested")).toEqual({
+      outcome: "failed",
+      failing_test_files: ["nested/tests/a.py"],
+      skipped_test_files: ["nested/tests/b.py"],
+      run: "nested",
+    });
+  });
+
+  test("a rootdir of a dot changes nothing", () => {
+    expect(driver.prefixResult(result, ".")).toEqual(result);
+  });
+});
+
+describe("prepareRun: a run spec", () => {
+  test("copies, mutates and lists the files of the run without the oversized module", () => {
+    const source = tempDir();
+    writeTree(source, { "nested/tests/test_a.py": "x = 1\n" });
+    const m = {
+      id: "e",
+      file: "nested/tests/test_a.py",
+      kind: "break-return",
+      find: "x = 1",
+      replace: "x = 2",
+      pattern: 1,
+    } as Mutation;
+    const root = join(tempDir(), "repo");
+    expect(driver.prepareRun(source, root, m, nestedRun)).toEqual(["tests/test_a.py"]);
+    expect(readFileSync(join(root, "nested/tests/test_a.py"), "utf8")).toBe("x = 2\n");
+  });
+});
+
+describe("loadRuns", () => {
+  function loadRuns(list: unknown[]): driver.RunSpec[] {
+    const path = join(tempDir(), "runs.json");
+    writeFileSync(path, JSON.stringify(list));
+    return driver.loadRuns(path);
+  }
+
+  test("accepts a run with the optional fields", () => {
+    const list = loadRuns([{ ...nestedRun, candidates: ["*.py"], with: ["x==1"] }]);
+    expect(list[0].with).toEqual(["x==1"]);
+  });
+
+  test("rejects a run without an id", () => {
+    expect(() => loadRuns([{ ...nestedRun, id: "" }])).toThrow(/bad field id/);
+  });
+
+  test("rejects arguments that are not a list of strings", () => {
+    expect(() => loadRuns([{ ...nestedRun, args: "-q" }])).toThrow(/args must be a list of strings/);
+  });
+
+  test("rejects a duplicate id", () => {
+    expect(() => loadRuns([nestedRun, nestedRun])).toThrow(/duplicate run id: nested/);
+  });
+});
+
+describe("loadMutations: run", () => {
+  const path = () => join(tempDir(), "mutations.json");
+  const entry = { id: "e", file: "a.py", kind: "break-return", find: "x", replace: "y", pattern: 3 };
+
+  test("keeps the run of a mutation", () => {
+    const p = path();
+    writeFileSync(p, JSON.stringify([{ ...entry, run: "nested" }]));
+    expect(driver.loadMutations(p)[0].run).toBe("nested");
+  });
+
+  test("rejects an empty run", () => {
+    const p = path();
+    writeFileSync(p, JSON.stringify([{ ...entry, run: "" }]));
+    expect(() => driver.loadMutations(p)).toThrow(/bad field run/);
+  });
+});
+
+describe("classifyRun: run", () => {
+  test("a result carries the run of its mutation", () => {
+    const m = { id: "e", file: "a.py", kind: "k", pattern: 1, run: "nested" } as Mutation;
+    const report = driver.classifyRun(m, run({ exitCode: 0, xml: junit([passed("tests.test_a")]) }), [
+      "tests/test_a.py",
+    ]);
+    expect(report.result.run).toBe("nested");
+  });
+});
+
+describe("diffExpected: runs", () => {
+  const base = {
+    pytest: "8.4.2",
+    python: "3.12",
+    baseline_test_files: ["a/tests/test_a.py"],
+    runs: { a: ["a/tests/test_a.py"] },
+    mutations: {},
+  } as Expected;
+
+  test("reports a changed baseline of one run", () => {
+    const changed = { ...base, runs: { a: [] } } as Expected;
+    expect(driver.diffExpected(base, changed, false).join("\n")).toMatch(/baseline of run a differs/);
+  });
+
+  test("equal runs give no difference", () => {
+    expect(driver.diffExpected(base, { ...base }, false)).toEqual([]);
+  });
+});
+
+describe("FIXTURES", () => {
+  test("lists the main, config and global corpora in this order", () => {
+    expect(driver.FIXTURES.map((f) => f.name)).toEqual([
+      "python-ground-truth",
+      "python-ground-truth-config",
+      "python-ground-truth-global",
+    ]);
+  });
+
+  test("gives the global corpus a runs file", () => {
+    const global = driver.FIXTURES[2];
+    expect(global.runsPath).toBe(join(dirname(global.repo), "runs.json"));
+    expect(existsSync(global.runsPath as string)).toBe(true);
+  });
+
+  test("keeps each mutation id unique across the corpora", () => {
+    const ids = driver.FIXTURES.flatMap((f) => driver.loadMutations(f.mutationsPath).map((m) => m.id));
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  test("names a known run for each mutation of the global corpus", () => {
+    const global = driver.FIXTURES[2];
+    const runs = driver.loadRuns(global.runsPath as string).map((r) => r.id);
+    for (const m of driver.loadMutations(global.mutationsPath)) expect(runs).toContain(m.run as string);
+  });
+});
+
+describe("main corpus: patterns that give runAll for the whole project", () => {
+  const repo = driver.FIXTURES[0].repo;
+  const files = (readdirSync(repo, { recursive: true }) as string[]).filter(
+    (rel) => existsSync(join(repo, rel)) && statSync(join(repo, rel)).isFile(),
+  );
+
+  test("has no argument file in addopts", () => {
+    const config = readFileSync(join(repo, "pyproject.toml"), "utf8");
+    expect(config).not.toMatch(/addopts\s*=.*@\S/);
+  });
+
+  test("has no setup.py with a pytest11 entry point", () => {
+    for (const rel of files.filter((f) => f.endsWith("setup.py")))
+      expect(readFileSync(join(repo, rel), "utf8")).not.toContain("pytest11");
+  });
+
+  test("defines no hook that runs after the deselection", () => {
+    const hook =
+      /def (pytest_collection_modifyitems|pytest_collection_finish|pytest_runtestloop|pytest_deselected|pytest_report_collectionfinish|pytest_collection)\b/;
+    const definers = files.filter(
+      (rel) => rel.endsWith(".py") && hook.test(readFileSync(join(repo, rel), "utf8")),
+    );
+    expect(definers).toEqual([]);
+  });
+});
+
+describe("global corpus", () => {
+  const repo = driver.FIXTURES[2].repo;
+
+  test("has an argument file in addopts", () => {
+    expect(readFileSync(join(repo, "pyproject.toml"), "utf8")).toMatch(/addopts\s*=.*@opts\.txt/);
+  });
+
+  test("has a setup.py with a pytest11 entry point", () => {
+    expect(readFileSync(join(repo, "setuppy_plug/setup.py"), "utf8")).toContain("pytest11");
+  });
+
+  test("has a collection hook in a conftest with a test file and in one without", () => {
+    for (const dir of ["tests/hook_tests", "tests/hooks_only"])
+      expect(readFileSync(join(repo, dir, "conftest.py"), "utf8")).toContain(
+        "def pytest_collection_modifyitems",
+      );
+  });
+});
+
+describe("sessionCommand: editable projects", () => {
+  test("installs each editable project of the run", () => {
+    const cmd = driver.sessionCommand("x.xml", { ...nestedRun, editable: ["./setuppy_plug"] });
+    expect(cmd[cmd.indexOf("./setuppy_plug") - 1]).toBe("--with-editable");
+  });
+});
+
+describe("loadRuns: editable", () => {
+  function loadRuns(list: unknown[]): driver.RunSpec[] {
+    const path = join(tempDir(), "runs.json");
+    writeFileSync(path, JSON.stringify(list));
+    return driver.loadRuns(path);
+  }
+
+  test("accepts a list of editable projects", () => {
+    expect(loadRuns([{ ...nestedRun, editable: ["./p"] }])[0].editable).toEqual(["./p"]);
+  });
+
+  test("rejects editable projects that are not a list of strings", () => {
+    expect(() => loadRuns([{ ...nestedRun, editable: "./p" }])).toThrow(
+      /editable must be a list of strings/,
+    );
+  });
+});
+
+describe("main corpus: tainted conftest", () => {
+  const main = driver.FIXTURES[0];
+  const global = driver.FIXTURES[2];
+
+  function conftests(repo: string): string[] {
+    return (readdirSync(repo, { recursive: true }) as string[]).filter((rel) => rel.endsWith("conftest.py"));
+  }
+
+  test("has no conftest that reads the environment", () => {
+    const readers = conftests(main.repo).filter((rel) =>
+      /environ|getenv/.test(readFileSync(join(main.repo, rel), "utf8")),
+    );
+    expect(readers).toEqual([]);
+  });
+
+  test("moved the sys.path edit and the unresolved read to the global corpus", () => {
+    for (const dir of ["tests/syspath_tests", "tests/cfgread_tests"]) {
+      expect(existsSync(join(main.repo, dir))).toBe(false);
+      expect(readFileSync(join(global.repo, dir, "conftest.py"), "utf8")).toMatch(/environ/);
+    }
+  });
+
+  test("moved the files that the two patterns read", () => {
+    for (const rel of ["extra/extra_mod.py", "data/c.json"]) {
+      expect(existsSync(join(main.repo, rel))).toBe(false);
+      expect(existsSync(join(global.repo, rel))).toBe(true);
+    }
+  });
+
+  test("runs the mutations of patterns 63 and 64 in the global session", () => {
+    const moved = driver.loadMutations(global.mutationsPath).filter((m) => [63, 64].includes(m.pattern));
+    expect(moved.map((m) => m.id).sort()).toEqual(["corrupt-data-c", "raise-extra-extra-mod"]);
+    for (const m of moved) expect(m.run).toBe("global");
+    const inMain = driver.loadMutations(main.mutationsPath).filter((m) => [63, 64].includes(m.pattern));
+    expect(inMain).toEqual([]);
+  });
+
+  test("keeps no result of the moved mutations in the main expected.json", () => {
+    const expected = JSON.parse(readFileSync(main.expectedPath, "utf8")) as Expected;
+    expect(Object.keys(expected.mutations)).not.toContain("corrupt-data-c");
+    expect(Object.keys(expected.mutations)).not.toContain("raise-extra-extra-mod");
+  });
+});
+
+describe("fixture bytecode", () => {
+  const root = join(dirname(driver.FIXTURES[0].repo), "..");
+
+  test("tracks no bytecode below the fixtures", () => {
+    const run = Bun.spawnSync(["git", "ls-files", "."], { cwd: root });
+    const tracked = run.stdout.toString().split("\n");
+    expect(tracked.filter((path) => /__pycache__|\.pyc$/.test(path))).toEqual([]);
+  });
+
+  test("ignores bytecode below each fixture repository", () => {
+    for (const fixture of driver.FIXTURES) {
+      const path = join(fixture.repo, "pkg/__pycache__/mod.cpython-312.pyc");
+      expect(Bun.spawnSync(["git", "check-ignore", "-q", path], { cwd: root }).exitCode).toBe(0);
+    }
+  });
+});
+
+describe("config corpus: mypy status item on a test file", () => {
+  const config = driver.FIXTURES[1];
+  const project = join(config.repo, "typed_status");
+  const mutations = driver.loadMutations(config.mutationsPath).filter((m) => m.pattern === 83);
+  const expected = JSON.parse(readFileSync(config.expectedPath, "utf8")) as Expected;
+
+  test("has a session with the pins of the checker-flag session", () => {
+    const runs = driver.loadRuns(config.runsPath as string);
+    const status = runs.find((r) => r.id === "checker-status");
+    const flag = runs.find((r) => r.id === "checker-flag");
+    expect(status?.cwd).toBe("typed_status");
+    expect(status?.with).toEqual(flag?.with);
+  });
+
+  test("collects the test directory first, so the status item lands on a test file", () => {
+    const ini = readFileSync(join(project, "pytest.ini"), "utf8");
+    expect(ini).toMatch(/addopts\s*=\s*--mypy/);
+    expect(ini).toMatch(/testpaths\s*=\s*tests\s*$/m);
+  });
+
+  test("has no module file that shares a name with a standard library module", () => {
+    const files = (readdirSync(project, { recursive: true }) as string[]).filter((rel) => rel.endsWith(".py"));
+    const names = files.map((rel) => rel.split("/").pop());
+    expect(names.filter((name) => ["types.py", "typing.py", "enum.py"].includes(name as string))).toEqual([]);
+  });
+
+  test("names no module of the typed_proj project, so the import resolver finds one candidate", () => {
+    const modules = readdirSync(project).filter((name) => statSync(join(project, name)).isDirectory());
+    const other = readdirSync(join(config.repo, "typed_proj"));
+    expect(modules.filter((name) => other.includes(name))).toEqual(["tests"]);
+  });
+
+  test("imports the module that only mypy sees under TYPE_CHECKING", () => {
+    const service = readFileSync(join(project, "status_app/service.py"), "utf8");
+    expect(service).toMatch(/if TYPE_CHECKING:\n\s+from status_only\.shapes import Thing/);
+    expect(readFileSync(join(project, "tests/test_status.py"), "utf8")).not.toContain("status_only");
+  });
+
+  test("mutates only the module that only mypy sees, with no gap marker", () => {
+    expect(mutations.length).toBeGreaterThanOrEqual(2);
+    for (const m of mutations) {
+      expect(m.run).toBe("checker-status");
+      expect(m.file).toBe("typed_status/status_only/shapes.py");
+      expect(m.gap).toBeUndefined();
+    }
+  });
+
+  test("records a failure of only the status item on the test file", () => {
+    const failing = mutations.filter((m) => m.expect !== "no-failure");
+    expect(failing.length).toBeGreaterThanOrEqual(1);
+    for (const m of failing)
+      expect(expected.mutations[m.id].failing_test_files).toEqual(["typed_status/tests/test_status.py"]);
+  });
+
+  test("records a control that fails nothing", () => {
+    const controls = mutations.filter((m) => m.expect === "no-failure");
+    expect(controls.length).toBe(1);
+    expect(expected.mutations[controls[0].id].failing_test_files).toEqual([]);
   });
 });

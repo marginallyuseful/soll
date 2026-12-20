@@ -43,6 +43,7 @@ mod cache_convert {
                 imports: vec![
                     // Named imports: import { useState, useEffect } from "react"
                     ImportRecord {
+                        all_specifiers_type: true,
                         specifier: specifier_react,
                         names: vec![
                             ImportedName {
@@ -63,6 +64,7 @@ mod cache_convert {
                     },
                     // Default import: import React from "react"
                     ImportRecord {
+                        all_specifiers_type: false,
                         specifier: specifier_react,
                         names: vec![],
                         default: Some(sym_react),
@@ -74,6 +76,7 @@ mod cache_convert {
                     },
                     // Namespace import: import * as Styles from "./styles"
                     ImportRecord {
+                        all_specifiers_type: false,
                         specifier: specifier_styles,
                         names: vec![],
                         default: None,
@@ -88,6 +91,7 @@ mod cache_convert {
                     },
                     // Type-only import: import type { helper } from "./utils"
                     ImportRecord {
+                        all_specifiers_type: false,
                         specifier: specifier_utils,
                         names: vec![ImportedName {
                             local: sym_helper,
@@ -105,6 +109,7 @@ mod cache_convert {
                     },
                     // Side-effect import: import "./styles"
                     ImportRecord {
+                        all_specifiers_type: false,
                         specifier: specifier_styles,
                         names: vec![],
                         default: None,
@@ -119,6 +124,7 @@ mod cache_convert {
                     },
                     // Dynamic import: import("./LazyComponent")
                     ImportRecord {
+                        all_specifiers_type: false,
                         specifier: specifier_lazy,
                         names: vec![],
                         default: None,
@@ -135,6 +141,7 @@ mod cache_convert {
                 exports: vec![
                     // Named export: export { helper as format }
                     ExportRecord {
+                        all_specifiers_type: true,
                         kind: ExportKind::Named,
                         names: vec![ExportedName {
                             local: sym_helper,
@@ -148,6 +155,7 @@ mod cache_convert {
                     },
                     // Default export
                     ExportRecord {
+                        all_specifiers_type: false,
                         kind: ExportKind::Default,
                         names: vec![ExportedName {
                             local: sym_button,
@@ -161,6 +169,7 @@ mod cache_convert {
                     },
                     // Re-export named: export { helper } from "./utils"
                     ExportRecord {
+                        all_specifiers_type: false,
                         kind: ExportKind::ReExportNamed {
                             source: specifier_utils,
                         },
@@ -176,6 +185,7 @@ mod cache_convert {
                     },
                     // Re-export wildcard: export * from "./types"
                     ExportRecord {
+                        all_specifiers_type: false,
                         kind: ExportKind::ReExportWildcard {
                             source: specifier_types,
                         },
@@ -188,6 +198,7 @@ mod cache_convert {
                     },
                     // Re-export namespace: export * as Icons from "./icons"
                     ExportRecord {
+                        all_specifiers_type: false,
                         kind: ExportKind::ReExportNamespace {
                             source: specifier_icons,
                             namespace: sym_icon_ns,
@@ -201,6 +212,7 @@ mod cache_convert {
                     },
                     // Type-only re-export
                     ExportRecord {
+                        all_specifiers_type: false,
                         kind: ExportKind::ReExportNamed {
                             source: specifier_types,
                         },
@@ -280,6 +292,7 @@ mod cache_convert {
                 o.namespace.map(|s| orig_interner.resolve(s.0))
             );
             assert_eq!(r.is_type_only, o.is_type_only);
+            assert_eq!(r.all_specifiers_type, o.all_specifiers_type);
             assert_eq!(r.is_side_effect, o.is_side_effect);
             assert_eq!(r.is_dynamic, o.is_dynamic);
             assert_eq!(r.span, o.span);
@@ -336,6 +349,7 @@ mod cache_convert {
                 );
             }
             assert_eq!(r.is_type_only, o.is_type_only);
+            assert_eq!(r.all_specifiers_type, o.all_specifiers_type);
             assert_eq!(r.span, o.span);
         }
     }
@@ -495,6 +509,7 @@ mod cache_convert {
                     file_id,
                     imports: vec![],
                     exports: vec![ExportRecord {
+                        all_specifiers_type: false,
                         kind,
                         names: vec![],
                         is_type_only: false,
@@ -570,6 +585,7 @@ mod cache_convert {
                 file_id,
                 imports: vec![
                     ImportRecord {
+                        all_specifiers_type: false,
                         specifier: spec,
                         names: vec![],
                         default: None,
@@ -580,6 +596,7 @@ mod cache_convert {
                         span: Span { start: 42, end: 99 },
                     },
                     ImportRecord {
+                        all_specifiers_type: false,
                         specifier: spec,
                         names: vec![],
                         default: None,

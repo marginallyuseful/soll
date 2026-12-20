@@ -4,7 +4,7 @@
 //! a specific git commit. This module handles reading, writing, listing, and
 //! deleting manifest files on disk.
 //!
-//! Each manifest is serialized with [`postcard`], compressed with zstd at level 3,
+//! Each manifest is serialized with [`postcard`], compressed with zstd at level 1,
 //! and written atomically via a temp-file rename. Files are named after the
 //! commit OID in lowercase hex: `<40-hex-sha>.manifest`.
 
@@ -41,7 +41,7 @@ fn decode_hex(s: &str) -> Option<[u8; 20]> {
 
 /// Writes a manifest to `manifests_dir` for the given `commit`.
 ///
-/// The manifest is serialized with postcard, compressed with zstd at level 3,
+/// The manifest is serialized with postcard, compressed with zstd at level 1,
 /// and written atomically: first to a `.tmp` file alongside the final path,
 /// then renamed into place to prevent torn reads.
 ///
@@ -59,7 +59,7 @@ pub fn write_manifest(
 
     let postcard_bytes =
         postcard::to_allocvec(manifest).map_err(|e| format!("serialization failed: {e}"))?;
-    let compressed = zstd::encode_all(postcard_bytes.as_slice(), 3)
+    let compressed = zstd::encode_all(postcard_bytes.as_slice(), 1)
         .map_err(|e| format!("compression failed: {e}"))?;
 
     std::fs::write(&tmp_path, &compressed)

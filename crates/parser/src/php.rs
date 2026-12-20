@@ -121,6 +121,7 @@ impl LanguageParser for PhpParser {
             .map(|(spec, span)| {
                 let interned = ModuleSpecifier::new(interner.intern(&spec));
                 ImportRecord {
+                    all_specifiers_type: false,
                     specifier: interned,
                     names: Vec::new(),
                     default: None,

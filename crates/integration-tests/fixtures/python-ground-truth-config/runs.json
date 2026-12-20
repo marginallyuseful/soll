@@ -1,0 +1,108 @@
+[
+  {
+    "id": "ini-pytest-ini",
+    "cwd": "ini_pytest",
+    "rootdir": "ini_pytest",
+    "args": [],
+    "candidates": [
+      "chk_*.py",
+      "test_*.py"
+    ]
+  },
+  {
+    "id": "ini-tox-ini",
+    "cwd": "ini_tox",
+    "rootdir": "ini_tox",
+    "args": [],
+    "candidates": [
+      "chk_*.py",
+      "test_*.py"
+    ]
+  },
+  {
+    "id": "ini-setup-cfg",
+    "cwd": "ini_setup",
+    "rootdir": "ini_setup",
+    "args": [],
+    "candidates": [
+      "chk_*.py",
+      "test_*.py"
+    ]
+  },
+  {
+    "id": "nested-config",
+    "cwd": ".",
+    "rootdir": "nested",
+    "args": [
+      "-c",
+      "nested/pytest.ini",
+      "nested/tests"
+    ],
+    "candidates": [
+      "chk_*.py",
+      "test_*.py"
+    ]
+  },
+  {
+    "id": "nested-pythonpath",
+    "cwd": ".",
+    "rootdir": ".",
+    "args": [
+      "-c",
+      "sub/pytest.ini",
+      "--rootdir",
+      ".",
+      "sub/tests"
+    ]
+  },
+  {
+    "id": "confcutdir",
+    "cwd": ".",
+    "rootdir": ".",
+    "args": [
+      "--rootdir",
+      ".",
+      "--confcutdir",
+      "cc/inner",
+      "cc/inner/tests"
+    ]
+  },
+  {
+    "id": "checker-flag",
+    "cwd": "typed_proj",
+    "rootdir": "typed_proj",
+    "args": [],
+    "candidates": [
+      "*.py"
+    ],
+    "with": [
+      "pytest-mypy==1.1.0",
+      "mypy==2.5.0",
+      "mypy_extensions==1.2.0",
+      "pathspec==1.1.1",
+      "typing_extensions==4.16.0",
+      "librt==0.17.0",
+      "ast_serialize==0.13.1",
+      "filelock==4.7.0"
+    ]
+  },
+  {
+    "id": "checker-status",
+    "cwd": "typed_status",
+    "rootdir": "typed_status",
+    "args": [],
+    "candidates": [
+      "*.py"
+    ],
+    "with": [
+      "pytest-mypy==1.1.0",
+      "mypy==2.5.0",
+      "mypy_extensions==1.2.0",
+      "pathspec==1.1.1",
+      "typing_extensions==4.16.0",
+      "librt==0.17.0",
+      "ast_serialize==0.13.1",
+      "filelock==4.7.0"
+    ]
+  }
+]

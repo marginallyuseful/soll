@@ -13,6 +13,7 @@ use soll_graph::compose::compose_pipeline;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
 use soll_graph::reducer::builtins::rust_test_filter::NEXTEST_FILTER;
 use soll_graph::reducer::cache::ReducerCache;
+use soll_graph::SelectionTask;
 use soll_plugin::registry::PluginRegistry;
 use tempfile::TempDir;
 
@@ -103,7 +104,7 @@ fn affected_filters(root: &Path, changed: &str) -> Vec<(String, String)> {
         .lookup(changed)
         .map(FileId::new)
         .unwrap_or_else(|| panic!("{changed} not in the interner"));
-    let affected = AffectedSet::compute(&[changed_id], &result.graph);
+    let affected = AffectedSet::compute(&[changed_id], &result.graph, SelectionTask::default());
     let mut out: Vec<(String, String)> = result
         .graph
         .nodes()

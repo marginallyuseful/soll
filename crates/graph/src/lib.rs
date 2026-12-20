@@ -8,8 +8,11 @@
 pub mod affected;
 pub mod base_build;
 pub mod cached_builder;
+#[cfg(test)]
+mod cached_builder_race_tests;
 pub mod compose;
 pub mod cycles;
+mod dirty_paths_vfs;
 pub mod facts_pipeline;
 pub mod file_set_hash;
 pub mod graph_cache;
@@ -17,7 +20,7 @@ pub mod reducer;
 pub mod resolution_stamp;
 pub mod types;
 
-pub use affected::AffectedSet;
+pub use affected::{AffectedSet, SelectionTask};
 pub use base_build::BaseGraphBuilder;
 pub use facts_pipeline::{FactsPipelineBuilder, GraphBuildResult};
 pub use types::{EdgeKind, ExternalNode, FileEdge, FileNode, ImportGraph};

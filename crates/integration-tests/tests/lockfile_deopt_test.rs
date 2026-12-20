@@ -21,6 +21,7 @@ use soll_graph::compose::compose_pipeline;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::types::ImportGraph;
+use soll_graph::SelectionTask;
 use soll_plugin::registry::PluginRegistry;
 
 /// Builds an import graph from fixture files using the full default pipeline
@@ -85,7 +86,12 @@ fn lockfile_bump_selects_importing_file_via_auto_detected_diff() {
     );
     assert!(resolution.changed_packages.contains("lodash"));
 
-    let affected = AffectedSet::compute_with_deps(&[], &resolution.changed_packages, &graph);
+    let affected = AffectedSet::compute_with_deps(
+        &[],
+        &resolution.changed_packages,
+        &graph,
+        SelectionTask::default(),
+    );
 
     let a_id = file_id(&interner, "src/a.ts");
     assert!(
@@ -124,7 +130,12 @@ fn package_json_edit_deopts_to_package_scope() {
     );
 
     // Apply deopts using the production code path.
-    let mut affected = AffectedSet::compute_with_deps(&[], &resolution.changed_packages, &graph);
+    let mut affected = AffectedSet::compute_with_deps(
+        &[],
+        &resolution.changed_packages,
+        &graph,
+        SelectionTask::default(),
+    );
     affected.apply_deopts(&graph, &resolution.deopts);
 
     let foo_id = file_id(&interner, "packages/foo/index.ts");
@@ -172,7 +183,12 @@ fn package_json_edit_propagates_to_cross_package_importers() {
     );
 
     // Apply deopts using the production code path.
-    let mut affected = AffectedSet::compute_with_deps(&[], &resolution.changed_packages, &graph);
+    let mut affected = AffectedSet::compute_with_deps(
+        &[],
+        &resolution.changed_packages,
+        &graph,
+        SelectionTask::default(),
+    );
     affected.apply_deopts(&graph, &resolution.deopts);
 
     let foo_id = file_id(&interner, "packages/foo/index.ts");

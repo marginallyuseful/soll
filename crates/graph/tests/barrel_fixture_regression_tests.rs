@@ -12,6 +12,7 @@ use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_graph::affected::AffectedSet;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
+use soll_graph::SelectionTask;
 
 const FIXTURE: [(&str, &str); 16] = [
     ("c", "export const x = 1;\nexport const a = 2;\n"),
@@ -88,7 +89,7 @@ fn affected_by(files: &[(&str, &str)], changed: &str) -> BTreeSet<String> {
         .lookup(&format!("src/{changed}.ts"))
         .map(soll_core::FileId::new)
         .expect("changed file is in the graph");
-    let set = AffectedSet::compute(&[id], &result.graph);
+    let set = AffectedSet::compute(&[id], &result.graph, SelectionTask::default());
     set.all_files()
         .iter()
         .map(|file| {

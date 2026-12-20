@@ -13,6 +13,7 @@ use soll_core::{MemoryFs, WorkspaceTopology};
 use soll_graph::affected::AffectedSet;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
+use soll_graph::SelectionTask;
 
 // ---------------------------------------------------------------------------
 // Helper: build a graph from MemoryFs files and return the build result.
@@ -68,7 +69,8 @@ fn affected_cli_changed_file_and_dependent_both_in_affected_set() {
     let a_id = a_node.file_id;
 
     let changed_packages: HashSet<String> = HashSet::new();
-    let affected = AffectedSet::compute_with_deps(&[a_id], &changed_packages, graph);
+    let affected =
+        AffectedSet::compute_with_deps(&[a_id], &changed_packages, graph, SelectionTask::default());
 
     // a.ts itself must be in the affected set.
     assert!(
@@ -107,7 +109,8 @@ fn affected_cli_empty_changed_files_produces_empty_affected_set() {
     let graph = &result.graph;
 
     let changed_packages: HashSet<String> = HashSet::new();
-    let affected = AffectedSet::compute_with_deps(&[], &changed_packages, graph);
+    let affected =
+        AffectedSet::compute_with_deps(&[], &changed_packages, graph, SelectionTask::default());
 
     assert!(
         affected.all_files().is_empty(),
@@ -166,7 +169,8 @@ fn affected_cli_changed_package_propagates_to_importing_files() {
     graph.add_file_to_external_edge(file_id, "lodash");
 
     let changed_packages: HashSet<String> = ["lodash".to_string()].into_iter().collect();
-    let affected = AffectedSet::compute_with_deps(&[], &changed_packages, &graph);
+    let affected =
+        AffectedSet::compute_with_deps(&[], &changed_packages, &graph, SelectionTask::default());
 
     assert!(
         affected.is_affected(file_id),

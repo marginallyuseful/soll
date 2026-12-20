@@ -21,7 +21,7 @@ discovery/ ──► git-index  (reads .git/index directly)
                    └──► graph/ cache invalidation
 ```
 
-`git-index` depends only on `bstr` (byte-string utilities) and `rustc-hash`. It does **not**
+`git-index` depends only on `bstr` (byte-string utilities), `rustc-hash` and `sha1_smol` (blob OIDs for racy entries). It does **not**
 depend on any other soll crate, making it easy to test and reuse in isolation.
 
 ## How to use

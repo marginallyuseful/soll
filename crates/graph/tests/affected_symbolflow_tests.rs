@@ -9,6 +9,7 @@ mod affected_symbolflow {
     use soll_graph::affected::AffectedSet;
     use soll_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL};
     use soll_graph::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
+    use soll_graph::SelectionTask;
 
     fn make_node(
         graph: &mut ImportGraph,
@@ -75,7 +76,7 @@ mod affected_symbolflow {
         // consumer_b imports bar from barrel (not from impl.ts)
         make_edge(&mut graph, consumer_b, barrel, SymbolFlow::named(vec![bar]));
 
-        let affected = AffectedSet::compute(&[impl_ts], &graph);
+        let affected = AffectedSet::compute(&[impl_ts], &graph, SelectionTask::default());
 
         assert!(affected.is_affected(impl_ts));
         assert!(affected.is_affected(barrel));
@@ -105,7 +106,7 @@ mod affected_symbolflow {
         // consumer imports foo from barrel
         make_edge(&mut graph, consumer, barrel, SymbolFlow::named(vec![foo]));
 
-        let affected = AffectedSet::compute(&[impl_ts], &graph);
+        let affected = AffectedSet::compute(&[impl_ts], &graph, SelectionTask::default());
 
         assert!(affected.is_affected(impl_ts));
         assert!(affected.is_affected(barrel));
@@ -133,7 +134,7 @@ mod affected_symbolflow {
         make_edge(&mut graph, consumer, barrel, SymbolFlow::named(vec![bar]));
 
         // Only other_ts changed -> consumer (importing bar) should be affected
-        let affected = AffectedSet::compute(&[other_ts], &graph);
+        let affected = AffectedSet::compute(&[other_ts], &graph, SelectionTask::default());
 
         assert!(affected.is_affected(other_ts));
         assert!(affected.is_affected(barrel));
@@ -155,7 +156,7 @@ mod affected_symbolflow {
 
         make_edge(&mut graph, consumer, lib, SymbolFlow::named(vec![foo]));
 
-        let affected = AffectedSet::compute(&[lib], &graph);
+        let affected = AffectedSet::compute(&[lib], &graph, SelectionTask::default());
 
         assert!(affected.is_affected(lib));
         assert!(

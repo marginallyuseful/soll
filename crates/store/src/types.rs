@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 /// - v8: the graph invalidation key covers the plugin snapshots that the
 ///   enabled reducers read, and a graph hit returns the manifest content
 ///   hashes. Graphs of v7 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 9;
+pub const CACHE_SCHEMA_VERSION: u32 = 10;
 
 /// A single key-value annotation entry in the cached format.
 ///
@@ -95,6 +95,7 @@ pub struct CachedImportRecord {
     pub namespace: Option<String>,
     /// Whether this import is `import type { ... }`.
     pub is_type_only: bool,
+    pub all_specifiers_type: bool,
     /// Whether this import has no bindings (`import "./side-effect"`).
     pub is_side_effect: bool,
     /// Whether this import came from a dynamic `import()` expression.
@@ -118,6 +119,7 @@ pub struct CachedExportRecord {
     pub names: Vec<CachedExportedName>,
     /// Whether this export is `export type { ... }`.
     pub is_type_only: bool,
+    pub all_specifiers_type: bool,
     /// Source span of the export declaration.
     pub span: CachedSpan,
 }
