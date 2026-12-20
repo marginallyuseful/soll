@@ -247,4 +247,63 @@ mod jni_api {
         );
         assert_eq!(result.affected_tests, test_files);
     }
+
+    fn build_barrel_project() -> (MemoryFs, Vec<String>) {
+        let mut fs = MemoryFs::new();
+        fs.add_file("project/src/a.ts", "export const a = 1;");
+        fs.add_file("project/src/b.ts", "export const b = 2;");
+        fs.add_file(
+            "project/src/index.ts",
+            "export { a } from './a';\nexport { b } from './b';",
+        );
+        fs.add_file("project/src/a.test.ts", "import { a } from './index';\na;");
+        let files = vec![
+            "project/src/a.ts".to_string(),
+            "project/src/b.ts".to_string(),
+            "project/src/index.ts".to_string(),
+            "project/src/a.test.ts".to_string(),
+        ];
+        (fs, files)
+    }
+
+    #[test]
+    fn affected_tests_wrapper_selects_a_test_through_a_barrel_for_an_unread_export() {
+        let (fs, files) = build_barrel_project();
+        let json = soll_jni::get_affected_tests_inner(
+            "project",
+            &files,
+            &["src/b.ts".to_string()],
+            &["src/a.test.ts".to_string()],
+            &fs,
+        );
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            parsed["affectedTests"],
+            serde_json::json!(["src/a.test.ts"])
+        );
+    }
+
+    #[test]
+    fn affected_tests_for_the_typecheck_task_prune_an_unread_barrel_export() {
+        let (fs, files) = build_barrel_project();
+        let (inner, _result) = SollJni::build("project", &files, &fs);
+        let result = inner.get_affected_tests(
+            &["src/b.ts".to_string()],
+            &["src/a.test.ts".to_string()],
+            SelectionTask::Typecheck,
+        );
+        assert!(result.affected_tests.is_empty());
+    }
+
+    #[test]
+    fn affected_tests_for_the_test_task_select_through_a_barrel() {
+        let (fs, files) = build_barrel_project();
+        let (inner, _result) = SollJni::build("project", &files, &fs);
+        let result = inner.get_affected_tests(
+            &["src/b.ts".to_string()],
+            &["src/a.test.ts".to_string()],
+            SelectionTask::Test,
+        );
+        assert_eq!(result.affected_tests, ["src/a.test.ts"]);
+    }
 }

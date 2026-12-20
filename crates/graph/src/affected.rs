@@ -5,9 +5,10 @@
 //! and entry points need to be re-checked after a change.
 //!
 //! A barrel (a file with re-exports) exposes the names that its re-export
-//! edges carry. The computation tracks which of those names changed and
-//! selects only importers that read one of them. Star re-exports and namespace
-//! imports carry no name and collapse to unconditional propagation.
+//! edges carry. For `SelectionTask::Typecheck` the computation tracks which of
+//! those names changed and selects only importers that read one of them. Star
+//! re-exports and namespace imports carry no name and collapse to
+//! unconditional propagation. `SelectionTask::Test` does not track names.
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -16,7 +17,7 @@ use soll_core::symbol_flow::SymbolFlow;
 use soll_core::{FileId, SymbolId};
 
 use crate::reducer::builtins::barrel_classifier::BARREL;
-use crate::types::{EdgeKind, FileEdge, ImportGraph};
+use crate::types::{FileEdge, ImportGraph};
 
 /// The task that a selection is for. The task decides which edges the
 /// affected-set computation follows.
@@ -35,6 +36,11 @@ use crate::types::{EdgeKind, FileEdge, ImportGraph};
 /// compiler keep the import as a side effect. Its edge is `EdgeKind::SideEffect`
 /// and `Test` treats it as reading every export. An import that is only used
 /// as a type but has no `type` keyword stays a runtime edge for both tasks.
+///
+/// `Test` does not prune through a barrel. A test that loads a barrel loads
+/// every module that the barrel re-exports, so every export of a reached
+/// barrel counts as changed. `Typecheck` reads only the names that a file
+/// uses, so it keeps the barrel filter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SelectionTask {
     Test,
@@ -70,9 +76,9 @@ impl SelectionTask {
     }
 
     fn symbol_flow(self, edge: &FileEdge) -> Option<&SymbolFlow> {
-        match (self, edge.kind) {
-            (SelectionTask::Test, EdgeKind::SideEffect) => None,
-            _ => edge.symbol_flow.as_ref(),
+        match self {
+            SelectionTask::Test => None,
+            SelectionTask::Typecheck => edge.symbol_flow.as_ref(),
         }
     }
 }
@@ -120,6 +126,7 @@ pub struct AffectedSet {
     /// `all_files()` can return a `&HashSet<FileId>` reference and callers can
     /// use `.contains()`, `.len()`, and `.is_empty()` without collecting.
     files: HashSet<FileId>,
+    task: SelectionTask,
 }
 
 fn in_bazel_package(
@@ -196,14 +203,17 @@ impl AffectedSet {
     ///
     /// Runs a worklist on the reverse (imported_by) index until no file's
     /// [`Changed`] value grows. A changed file, a non-barrel and a barrel that
-    /// reached a wildcard edge change all of their exports. A barrel that only
-    /// reached named edges changes the names on those edges, and a file is
-    /// processed again each time its value grows. An importer joins the set
-    /// only when its edge reads a changed name or carries no name.
+    /// reached a wildcard edge change all of their exports. For
+    /// [`SelectionTask::Typecheck`], a barrel that only reached named edges
+    /// changes the names on those edges, and a file is processed again each
+    /// time its value grows. An importer joins the set only when its edge reads
+    /// a changed name or carries no name. For [`SelectionTask::Test`], every
+    /// reached barrel passes [`Changed::All`] to its importers.
     ///
     /// The `task` decides which edges the worklist follows, see [`SelectionTask`].
     ///
-    /// Symbol-level filtering through barrels assumes that a re-exported module has no top-level side effects.
+    /// For [`SelectionTask::Typecheck`], symbol-level filtering through barrels
+    /// assumes that a re-exported module has no top-level side effects.
     pub fn compute(changed: &[FileId], graph: &ImportGraph, task: SelectionTask) -> Self {
         Self::compute_inner(changed, &HashSet::new(), graph, task)
     }
@@ -257,7 +267,7 @@ impl AffectedSet {
 
         let files: HashSet<FileId> = reached.into_keys().collect();
 
-        Self { files }
+        Self { files, task }
     }
 
     fn is_barrel(graph: &ImportGraph, file_id: FileId) -> bool {
@@ -335,6 +345,8 @@ impl AffectedSet {
     /// propagation, cross-package dependents would be incorrectly pruned,
     /// reintroducing the false-negative F-1 forbids.
     ///
+    /// The closure uses the [`SelectionTask`] that computed this set.
+    ///
     /// For Workspace scope, seeding all nodes and running BFS yields all files
     /// (same result as verbatim union), so behavior there is unchanged.
     ///
@@ -386,7 +398,7 @@ impl AffectedSet {
                         .collect()
                 }
             };
-            let closure = Self::compute(&seeds, graph, SelectionTask::default());
+            let closure = Self::compute(&seeds, graph, self.task);
             self.union_extend(closure.all_files().iter().copied());
         }
     }

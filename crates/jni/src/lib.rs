@@ -344,7 +344,7 @@ pub fn get_affected_tests_inner(
     vfs: &dyn Vfs,
 ) -> String {
     let (inner, _result) = SollJni::build(root, files, vfs);
-    let affected = inner.get_affected_tests(changed_files, test_files, SelectionTask::default());
+    let affected = inner.get_affected_tests(changed_files, test_files, SelectionTask::Test);
     soll_core::json::to_string(&affected).expect("JSON serialization must not fail")
 }
 
@@ -530,7 +530,7 @@ mod jni_exports {
         let changed = read_string_list(&mut env, &changed_files_json);
         let test_files = read_string_list(&mut env, &test_files_json);
         let json = with_instance(|inner| {
-            let result = inner.get_affected_tests(&changed, &test_files, SelectionTask::default());
+            let result = inner.get_affected_tests(&changed, &test_files, SelectionTask::Test);
             soll_core::json::to_string(&result).unwrap_or_default()
         });
         to_jstring(&env, json)
