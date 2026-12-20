@@ -20,7 +20,7 @@ process.argv.push("--watch");
 const mockGetGitRoot = mock(() => "/project");
 const mockGetChangedFiles = mock(() => [] as string[]);
 
-const mockGetAffectedFiles = mock(() => ({
+const mockGetAffectedTestFiles = mock(() => ({
   affectedFiles: [] as Array<{ path: string }>,
   diagnostics: [],
 }));
@@ -28,7 +28,7 @@ const mockGetTestFiles = mock(() => ["src/__tests__/a.test.ts", "src/__tests__/b
 
 mock.module("-/crates/napi/src/index.ts", () => ({
   Soll: class MockSoll {
-    getAffectedFiles = mockGetAffectedFiles;
+    getAffectedTestFiles = mockGetAffectedTestFiles;
     getTestFiles = mockGetTestFiles;
     graph = { fileCount: 0, edgeCount: 0, diagnostics: [] };
   },

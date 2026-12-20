@@ -25,6 +25,31 @@ fn build() -> SollInner {
     inner
 }
 
+fn build_barrel() -> SollInner {
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/src/a.ts", "export const a = 1;");
+    fs.add_file("project/src/b.ts", "export const b = 2;");
+    fs.add_file(
+        "project/src/index.ts",
+        "export { a } from './a';\nexport { b } from './b';",
+    );
+    fs.add_file("project/src/a.test.ts", "import { a } from './index'; a;");
+    let files = [
+        "project/src/a.ts",
+        "project/src/b.ts",
+        "project/src/index.ts",
+        "project/src/a.test.ts",
+    ];
+    let input = BuildGraphInput {
+        root: "project".to_string(),
+        files: files.iter().map(|f| f.to_string()).collect(),
+        base_ref: None,
+        config: None,
+    };
+    let (inner, _result) = SollInner::build(input, &fs);
+    inner
+}
+
 fn paths(result: soll_napi::conversions::JsAffectedResult) -> Vec<String> {
     result.affected_files.into_iter().map(|f| f.path).collect()
 }
@@ -79,4 +104,18 @@ fn napi_affected_options_reject_an_unknown_task() {
         task: Some("build".to_string()),
     };
     assert!(selection_task(Some(&unknown)).is_err());
+}
+
+#[test]
+fn napi_affected_test_files_select_a_test_through_a_barrel() {
+    let inner = build_barrel();
+    let got = paths(inner.get_affected_test_files(&["src/b.ts".to_string()]));
+    assert!(got.contains(&"src/a.test.ts".to_string()), "got: {got:?}");
+}
+
+#[test]
+fn napi_affected_files_with_the_default_task_drop_a_test_behind_a_barrel() {
+    let inner = build_barrel();
+    let got = paths(inner.get_affected_files(&["src/b.ts".to_string()], SelectionTask::default()));
+    assert!(!got.contains(&"src/a.test.ts".to_string()), "got: {got:?}");
 }

@@ -15,7 +15,7 @@ import { describe, test, expect, mock, spyOn, afterAll } from "bun:test";
 const mockGetGitRoot = mock(() => "/project");
 const mockGetChangedFiles = mock(() => [] as string[]);
 
-const mockGetAffectedFiles = mock(() => ({
+const mockGetAffectedTestFiles = mock(() => ({
   affectedFiles: [] as Array<{ path: string }>,
   diagnostics: [],
 }));
@@ -23,7 +23,7 @@ const mockGetTestFiles = mock(() => ["src/__tests__/a.test.ts", "src/__tests__/b
 
 mock.module("-/crates/napi/src/index.ts", () => ({
   Soll: class MockSoll {
-    getAffectedFiles = mockGetAffectedFiles;
+    getAffectedTestFiles = mockGetAffectedTestFiles;
     getTestFiles = mockGetTestFiles;
     graph = { fileCount: 0, edgeCount: 0, diagnostics: [] };
   },
@@ -51,7 +51,7 @@ describe.skip("preload — uses native addon for change detection (regression)",
   });
 
   test("computes affected files from the changed file list", () => {
-    expect(mockGetAffectedFiles).toHaveBeenCalledWith([]);
+    expect(mockGetAffectedTestFiles).toHaveBeenCalledWith([]);
   });
 
   test("exits 0 when no tests are affected (clean main branch)", () => {

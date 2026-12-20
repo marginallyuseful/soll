@@ -1,10 +1,7 @@
 import { describe, test, expect, mock, beforeEach } from "bun:test";
 
-const mockGetAffectedFiles = mock(
-  (
-    _changedFiles?: string[],
-    _options?: { task?: string },
-  ): { affectedFiles: { path: string }[]; diagnostics: unknown[] } => ({
+const mockGetAffectedTestFiles = mock(
+  (_changedFiles?: string[]): { affectedFiles: { path: string }[]; diagnostics: unknown[] } => ({
     affectedFiles: [],
     diagnostics: [],
   }),
@@ -13,7 +10,7 @@ const mockGetAffectedFiles = mock(
 mock.module("-/crates/napi/src/index.ts", () => ({
   Soll: class MockSoll {
     graph = { fileCount: 0, edgeCount: 0, diagnostics: [] };
-    getAffectedFiles = mockGetAffectedFiles;
+    getAffectedTestFiles = mockGetAffectedTestFiles;
     getFiles = (): string[] => [];
   },
   getGitRoot: () => "/repo",
@@ -23,22 +20,22 @@ mock.module("-/crates/napi/src/index.ts", () => ({
 const { getAffectedTests } = await import("-/packages/bun/src/index.ts");
 
 beforeEach(() => {
-  mockGetAffectedFiles.mockClear();
+  mockGetAffectedTestFiles.mockClear();
 });
 
 describe("bun index — task selection", () => {
-  test("selects with the test task", () => {
+  test("selects through getAffectedTestFiles", () => {
     getAffectedTests({
       root: "/repo",
       include: [],
       changedFiles: ["/repo/src/a.ts"],
       tests: [],
     });
-    expect(mockGetAffectedFiles).toHaveBeenCalledWith(["/repo/src/a.ts"], { task: "test" });
+    expect(mockGetAffectedTestFiles).toHaveBeenCalledWith(["/repo/src/a.ts"]);
   });
 
   test("returns the affected test files", () => {
-    mockGetAffectedFiles.mockReturnValueOnce({
+    mockGetAffectedTestFiles.mockReturnValueOnce({
       affectedFiles: [{ path: "src/a.test.ts" }, { path: "src/lib.ts" }],
       diagnostics: [],
     });

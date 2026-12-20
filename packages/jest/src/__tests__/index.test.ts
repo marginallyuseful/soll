@@ -2,7 +2,7 @@ import { describe, test, expect, beforeEach, mock } from "bun:test";
 import * as path from "path";
 
 // Create mocks for the native addon's Soll constructor and its methods.
-const mockGetAffectedFiles = mock(
+const mockGetAffectedTestFiles = mock(
   (
     _changedFiles?: string[],
   ): {
@@ -18,14 +18,14 @@ const mockGraph = { fileCount: 0, edgeCount: 0, diagnostics: [] as unknown[] };
 
 type MockSollInstance = {
   graph: typeof mockGraph;
-  getAffectedFiles: typeof mockGetAffectedFiles;
+  getAffectedTestFiles: typeof mockGetAffectedTestFiles;
   getFiles: typeof mockGetFiles;
 };
 type MockSollConstructor = (new (opts: { root: string; include: string[] }) => MockSollInstance) &
   ReturnType<typeof mock>;
 const MockSoll = mock().mockImplementation(() => ({
   graph: mockGraph,
-  getAffectedFiles: mockGetAffectedFiles,
+  getAffectedTestFiles: mockGetAffectedTestFiles,
   getFiles: mockGetFiles,
 })) as unknown as MockSollConstructor;
 
@@ -49,7 +49,7 @@ function getAffectedTests(config: {
   const include = config.include ?? [];
   const tests = config.tests ?? [];
   const scope = new MockSoll({ root: config.root, include });
-  const result = scope.getAffectedFiles(config.changedFiles);
+  const result = scope.getAffectedTestFiles(config.changedFiles);
   const affectedPaths = new Set(
     result.affectedFiles.map((f: { path: string }) => path.resolve(config.root, f.path)),
   );
@@ -68,15 +68,15 @@ beforeEach(() => {
   MockSoll.mockClear();
   MockSoll.mockImplementation(() => ({
     graph: mockGraph,
-    getAffectedFiles: mockGetAffectedFiles,
+    getAffectedTestFiles: mockGetAffectedTestFiles,
     getFiles: mockGetFiles,
   }));
-  mockGetAffectedFiles.mockClear();
+  mockGetAffectedTestFiles.mockClear();
   mockGetFiles.mockClear();
   mockGraph.fileCount = 0;
   mockGraph.edgeCount = 0;
   mockGraph.diagnostics = [];
-  mockGetAffectedFiles.mockReturnValue({
+  mockGetAffectedTestFiles.mockReturnValue({
     affectedFiles: [],
     diagnostics: [],
   });
@@ -139,7 +139,7 @@ describe("index_wiring — native addon integration", () => {
     });
   });
 
-  test("index_wiring passes changedFiles to getAffectedFiles", () => {
+  test("index_wiring passes changedFiles to getAffectedTestFiles", () => {
     const config: SollConfig = {
       root: "/repo",
       include: [],
@@ -147,11 +147,11 @@ describe("index_wiring — native addon integration", () => {
       tests: [],
     };
     getAffectedTests(config);
-    expect(mockGetAffectedFiles).toHaveBeenCalledWith(["/repo/src/a.ts"]);
+    expect(mockGetAffectedTestFiles).toHaveBeenCalledWith(["/repo/src/a.ts"]);
   });
 
   test("index_wiring intersects affected files with tests list (soll)", () => {
-    mockGetAffectedFiles.mockReturnValue({
+    mockGetAffectedTestFiles.mockReturnValue({
       affectedFiles: [{ path: "src/a.test.ts" }, { path: "src/b.test.ts" }, { path: "src/lib.ts" }],
       diagnostics: [],
     });
