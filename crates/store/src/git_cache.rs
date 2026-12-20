@@ -185,9 +185,10 @@ impl GitCache {
 
     /// Write a manifest for the current HEAD commit.
     ///
-    /// Entries are sorted by path before writing to ensure deterministic
-    /// serialization. The manifest is tagged with the current schema version
-    /// and the provided collector fingerprint.
+    /// Entries are sorted by path, resolutions by key and the extension index
+    /// by entry before writing to ensure deterministic serialization. The
+    /// manifest is tagged with the current schema version and the provided
+    /// collector fingerprint.
     ///
     /// Context-dependent caches (resolution, graph, extension index, topology,
     /// interner) are embedded alongside the file entries so all cache data for
@@ -216,9 +217,15 @@ impl GitCache {
             collector_fingerprint: *collector_fingerprint,
             config_hash: data.config_hash,
             entries: sorted_entries,
-            resolutions: data.resolutions,
+            resolutions: data.resolutions.map(|mut resolutions| {
+                resolutions.sort_by(|a, b| a.key.cmp(&b.key));
+                resolutions
+            }),
             graph_bytes: data.graph_bytes,
-            extension_index: data.extension_index,
+            extension_index: data.extension_index.map(|mut index| {
+                index.sort();
+                index
+            }),
             topology_bytes: data.topology_bytes,
             interner_strings: data.interner_strings,
             resolution_stamp: data.resolution_stamp,
