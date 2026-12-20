@@ -610,7 +610,7 @@ Replaced rules of section 4:
 
 **Rule:** an import cycle between Python files is a defect for soll.
 
-- The command is `soll check python-cycles`. The baseline is `python-cycles.baseline.json` at the repository root: a JSON list of cycles, each a list of paths. A missing baseline, or one that soll cannot read or parse, counts as an empty list.
+- The command is `soll check python-cycles`. The baseline is `python-cycles.baseline.json` at the repository root: a JSON list of cycles, each a list of paths. A missing baseline counts as an empty list. A baseline that soll cannot read or parse stops the command with the error `INVALID_CONFIG`.
 - The output has `cycles`, `stale` and `removable`. `cycles` has one entry for each strongly connected group of two or more Python files, with its member paths. The Python graph drops a link from a file to itself, so a self link gives no cycle. The output has no import site.
 - `stale` has each cycle that is not inside one baseline cycle, with `newFiles`, the members that no baseline cycle names. `removable` has each baseline cycle that is not a current cycle.
 - With `--strict`, the command exits with 1 when `stale` is not empty. The command is `soll check python-cycles --strict`. The soll repository has no baseline file and no job for this command.
