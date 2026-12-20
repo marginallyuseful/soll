@@ -5,9 +5,10 @@
 //! and entry points need to be re-checked after a change.
 //!
 //! A barrel (a file with re-exports) exposes the names that its re-export
-//! edges carry. The computation tracks which of those names changed and
-//! selects only importers that read one of them. Star re-exports and namespace
-//! imports carry no name and collapse to unconditional propagation.
+//! edges carry. For `SelectionTask::Typecheck` the computation tracks which of
+//! those names changed and selects only importers that read one of them. Star
+//! re-exports and namespace imports carry no name and collapse to
+//! unconditional propagation. `SelectionTask::Test` does not track names.
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -16,7 +17,7 @@ use soll_core::symbol_flow::SymbolFlow;
 use soll_core::{FileId, SymbolId};
 
 use crate::reducer::builtins::barrel_classifier::BARREL;
-use crate::types::{EdgeKind, FileEdge, ImportGraph};
+use crate::types::{FileEdge, ImportGraph};
 
 /// The task that a selection is for. The task decides which edges the
 /// affected-set computation follows.
@@ -35,6 +36,11 @@ use crate::types::{EdgeKind, FileEdge, ImportGraph};
 /// compiler keep the import as a side effect. Its edge is `EdgeKind::SideEffect`
 /// and `Test` treats it as reading every export. An import that is only used
 /// as a type but has no `type` keyword stays a runtime edge for both tasks.
+///
+/// `Test` does not prune through a barrel. A test that loads a barrel loads
+/// every module that the barrel re-exports, so every export of a reached
+/// barrel counts as changed. `Typecheck` reads only the names that a file
+/// uses, so it keeps the barrel filter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SelectionTask {
     Test,
@@ -70,9 +76,9 @@ impl SelectionTask {
     }
 
     fn symbol_flow(self, edge: &FileEdge) -> Option<&SymbolFlow> {
-        match (self, edge.kind) {
-            (SelectionTask::Test, EdgeKind::SideEffect) => None,
-            _ => edge.symbol_flow.as_ref(),
+        match self {
+            SelectionTask::Test => None,
+            SelectionTask::Typecheck => edge.symbol_flow.as_ref(),
         }
     }
 }

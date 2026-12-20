@@ -301,7 +301,7 @@ struct AffectedArgs {
         long,
         value_enum,
         default_value_t = TaskArg::Typecheck,
-        help = "Task the selection is for: typecheck follows every edge, test skips explicit type-only edges"
+        help = "Task the selection is for: typecheck follows every edge, test skips explicit type-only edges and does not prune through barrels"
     )]
     task: TaskArg,
 
