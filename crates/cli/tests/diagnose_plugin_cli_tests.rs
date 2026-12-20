@@ -72,6 +72,48 @@ const BUN_FILES: [(&str, &str); 4] = [
     ("src/b.test.ts", "test('b', () => {});\n"),
 ];
 
+const VITEST_ONLY_FILES: [(&str, &str); 6] = [
+    (
+        "package.json",
+        r#"{ "name": "acme-app", "private": true, "devDependencies": { "vitest": "^2.0.0" } }"#,
+    ),
+    (
+        "vitest.config.ts",
+        "import { defineConfig } from 'vitest/config';\nexport default defineConfig({\n  test: {\n    setupFiles: ['./setup.ts'],\n    include: ['**/*.test.ts'],\n  },\n});\n",
+    ),
+    ("setup.ts", "export function setup() {}\n"),
+    ("src/name.ts", "export const name = 'soll';\n"),
+    (
+        "src/greeting.ts",
+        "import { name } from './name';\nexport const greeting = () => `hello ${name}`;\n",
+    ),
+    (
+        "src/greeting.test.ts",
+        "import { describe, it, expect, vi } from 'vitest';\nimport { greeting } from './greeting';\nvi.mock('./name', () => ({ name: 'mock' }));\ndescribe('greeting', () => {\n  it('greets', () => {\n    expect(greeting()).toContain('hello');\n  });\n});\n",
+    ),
+];
+
+const JEST_DECLARED_FILES: [(&str, &str); 6] = [
+    (
+        "package.json",
+        r#"{ "name": "acme-app", "private": true, "devDependencies": { "jest": "^29.0.0" } }"#,
+    ),
+    (
+        "jest.config.js",
+        "module.exports = {\n  globalSetup: './setup.js',\n  testMatch: ['**/*.test.ts'],\n};\n",
+    ),
+    ("setup.js", "module.exports = async function () {};\n"),
+    ("src/name.ts", "export const name = 'soll';\n"),
+    (
+        "src/greeting.ts",
+        "import { name } from './name';\nexport const greeting = () => `hello ${name}`;\n",
+    ),
+    (
+        "src/greeting.test.ts",
+        "import { greeting } from './greeting';\njest.mock('./name', () => ({ name: 'mock' }));\ndescribe('greeting', () => {\n  it('greets', () => {\n    expect(greeting()).toContain('hello');\n  });\n});\n",
+    ),
+];
+
 fn git(repository: &Path, args: &[&str]) {
     let status = Command::new("git")
         .args(args)
@@ -167,6 +209,14 @@ fn assert_plugin_run_selects(repository: &TempDir, plugin: &str, changed: &str, 
     );
 }
 
+fn assert_disabled(toml: &str, plugins: &[&str]) {
+    for plugin in plugins {
+        let (_, enabled) = plugin_line(toml, plugin)
+            .unwrap_or_else(|| panic!("no '{plugin} =' line in the [plugins] section:\n{toml}"));
+        assert!(!enabled, "{plugin} must be false:\n{toml}");
+    }
+}
+
 #[test]
 fn diagnose_cli_literal_import_writes_dynamic_imports_true_with_evidence() {
     let repository = repository_with(&[&LITERAL_IMPORT_FILES, &RUST_FILES]);
@@ -244,4 +294,24 @@ fn diagnose_cli_fixture_control_writes_rust_true() {
     let toml = diagnose_write(repository.path());
 
     assert_enabled_with_evidence(&toml, "rust");
+}
+
+#[test]
+fn diagnose_cli_vitest_only_repository_writes_jest_false_and_vitest_true() {
+    let repository = repository_with(&[&VITEST_ONLY_FILES, &RUST_FILES]);
+
+    let toml = diagnose_write(repository.path());
+
+    assert_enabled_with_evidence(&toml, "vitest");
+    assert_disabled(&toml, &["jest", "bun"]);
+}
+
+#[test]
+fn diagnose_cli_jest_repository_writes_jest_true_and_vitest_false() {
+    let repository = repository_with(&[&JEST_DECLARED_FILES, &RUST_FILES]);
+
+    let toml = diagnose_write(repository.path());
+
+    assert_enabled_with_evidence(&toml, "jest");
+    assert_disabled(&toml, &["vitest", "bun"]);
 }
