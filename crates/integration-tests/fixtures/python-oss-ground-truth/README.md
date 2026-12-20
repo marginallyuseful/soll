@@ -4,10 +4,10 @@ For each public repository, the JSON file lists which test files fail in a full
 pytest run when one source file breaks. A later slice compares the soll test
 selection with these results. Each failed test file must be in the selection.
 
-| File | Repository |
-|------|------------|
+| File         | Repository                          |
+| ------------ | ----------------------------------- |
 | `flask.json` | pallets/flask at the recorded `sha` |
-| `httpx.json` | encode/httpx at the recorded `sha` |
+| `httpx.json` | encode/httpx at the recorded `sha`  |
 
 ## Fields
 
@@ -53,6 +53,9 @@ Proxy, color and plugin variables of the host do not reach the tests.
 flask installs from its `uv.lock`. httpx installs its pinned test requirements. A constraints file pins the other httpx packages to the versions in `packages`.
 The Python patch version of uv and each network package outside the freeze stay floating.
 The httpx tests need DNS and network access.
+The driver runs pytest with `-m "not network"`, so a test that the repository marks as network does not run.
+The stored httpx data predates this option.
+A rerun can show a `DIFF` for a test file that has such a test, until the data is written again (issue to follow).
 
 ## Regenerate
 
