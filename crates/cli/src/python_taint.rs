@@ -16,7 +16,7 @@ use soll_parser::python::{
 use soll_plugin::builtins::pytest::PYTEST_TEST;
 
 /// Returns each Python file and doctest text file with a site of unknown reach, each Python file
-/// above the parse limit, and each file that a pytest run collects with an unresolved reader call.
+/// above the parse limit, and each collected or fixture-defining file with an unresolved reader call.
 /// Such a file can import or read any file, so a change anywhere can change its behaviour.
 pub fn tainted_python_files(graph: &ImportGraph) -> Vec<FileId> {
     let fixtures = TemporaryFixtures::of(graph);
@@ -26,7 +26,7 @@ pub fn tainted_python_files(graph: &ImportGraph) -> Vec<FileId> {
         .filter(|node| {
             node.annotations.has(&NON_LITERAL_IMPORTS)
                 || node.annotations.get(&PYTHON_OVERSIZED).unwrap_or_default()
-                || is_collected_with_an_unresolved_read(node)
+                || is_test_code_with_an_unresolved_read(node)
                 || fixtures.has_an_unresolved_parameter_site(node)
                 || fixtures.uses_a_repository_bound_temporary_name(node)
         })
@@ -141,8 +141,12 @@ fn directories_above(path: &str) -> impl Iterator<Item = &str> {
     .skip(1)
 }
 
-fn is_collected_with_an_unresolved_read(node: &FileNode) -> bool {
-    node.annotations.has(&PYTEST_TEST)
+fn is_test_code(node: &FileNode) -> bool {
+    node.annotations.has(&PYTEST_TEST) || node.annotations.has(&PYTHON_FIXTURES)
+}
+
+fn is_test_code_with_an_unresolved_read(node: &FileNode) -> bool {
+    is_test_code(node)
         && node
             .annotations
             .get(&PYTHON_SITES)
