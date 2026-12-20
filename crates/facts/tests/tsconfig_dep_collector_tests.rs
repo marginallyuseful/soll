@@ -14,6 +14,7 @@
 //! 9. Does not set [`TSCONFIG_EXTENDS_KEY`] when `extends` is absent.
 //! 10. Returns default output for non-JSON AST contexts.
 //! 11. Is registered in `FactCollectorRegistry::with_defaults()`.
+#![allow(clippy::disallowed_methods)]
 
 use serde_json::json;
 use soll_core::{DiagnosticBag, FileId, InternId, Interner, RootRelativePath};

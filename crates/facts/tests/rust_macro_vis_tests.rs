@@ -6,6 +6,7 @@
 //!   rust.kind = "MacroUse" annotations.
 //! - RustVisibilityCollector extracts visibility modifiers from items inside
 //!   inline module bodies and stores them in rust.nested_visibility.
+#![allow(clippy::disallowed_methods)]
 
 use std::collections::HashMap;
 

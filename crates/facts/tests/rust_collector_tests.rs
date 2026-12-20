@@ -4,6 +4,7 @@
 //! full extraction pipeline. Each test constructs a tree-sitter parse tree from
 //! Rust source, wraps it in AstContext::Rust, builds a CollectorContext, and
 //! calls collect().
+#![allow(clippy::disallowed_methods)]
 
 use soll_core::{DiagnosticBag, FileId, Interner, Language, RootRelativePath};
 use soll_facts::custom::traits::{AstContext, AstRequirement, CollectorContext, FactCollector};

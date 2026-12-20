@@ -8,6 +8,7 @@
 //! 5. Returns default output for non-matching AST contexts.
 //! 6. Has the correct `file_filter` and `data_file_filter` glob patterns.
 //! 7. Is registered in `FactCollectorRegistry::with_defaults()`.
+#![allow(clippy::disallowed_methods)]
 
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;

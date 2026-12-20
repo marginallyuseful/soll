@@ -8,6 +8,7 @@
 //! 4. Returns default output for non-matching AST contexts.
 //! 5. Has the correct `data_file_filter` glob patterns.
 //! 6. Has `None` for `file_filter` and empty `languages`.
+#![allow(clippy::disallowed_methods)]
 
 use soll_core::{DiagnosticBag, FileId, InternId, Interner, RootRelativePath};
 use soll_facts::custom::{

@@ -8,6 +8,7 @@
 //! 5. Sets the `vite_config` annotation on matching files.
 //! 6. Returns empty output for non-matching AST contexts (None variant works fine).
 //! 7. Is registered in `FactCollectorRegistry::with_defaults()`.
+#![allow(clippy::disallowed_methods)]
 
 use soll_core::{DiagnosticBag, FileId, InternId, Interner, Language, RootRelativePath};
 use soll_facts::custom::{

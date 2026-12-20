@@ -1,3 +1,5 @@
+#![allow(clippy::disallowed_methods)]
+
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
 use oxc_span::SourceType;

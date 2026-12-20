@@ -5,6 +5,7 @@
 //! - `@vitest-environment` directives in leading comments (before first statement)
 //!
 //! Both annotations are independent — a file may have either, both, or neither.
+#![allow(clippy::disallowed_methods)]
 
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;

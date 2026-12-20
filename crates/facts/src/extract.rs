@@ -26,7 +26,9 @@ use std::collections::{HashMap, HashSet};
 
 use crate::custom::non_literal::report_non_literal_specifiers;
 use crate::custom::registry::FactCollectorRegistry;
-use crate::custom::traits::{AstContext, CollectorContext, ImportAction};
+use crate::custom::traits::{
+    AstContext, CollectorContext, CollectorOutput, FactCollector, ImportAction,
+};
 use crate::incomplete_parse::{report_incomplete_parse, IncompleteParse, INCOMPLETE_PARSE};
 use crate::python::{
     doctest_imports, fact_annotations, has_doctest_prompt, has_python_references, is_doctest_text,
@@ -193,6 +195,39 @@ fn oversized_doctest_text(
         rel_path,
         file_id,
     ))
+}
+
+#[derive(Clone, Copy)]
+enum CollectorPass {
+    Source,
+    DataFile,
+    Oversized,
+}
+
+impl CollectorPass {
+    fn selects(self, collector: &dyn FactCollector, path: &RootRelativePath) -> bool {
+        match self {
+            CollectorPass::Source => collector.file_filter().is_none_or(|f| f.matches(path)),
+            CollectorPass::DataFile => collector
+                .data_file_filter()
+                .is_some_and(|f| f.matches(path)),
+            CollectorPass::Oversized => collector
+                .oversized_file_filter()
+                .is_some_and(|f| f.matches(path)),
+        }
+    }
+}
+
+#[allow(clippy::disallowed_methods)]
+fn collect_matching(
+    collector: &dyn FactCollector,
+    pass: CollectorPass,
+    ctx: &CollectorContext<'_>,
+    interner: &mut Interner,
+    diagnostics: &mut DiagnosticBag,
+) -> Option<CollectorOutput> {
+    pass.selects(collector, ctx.path)
+        .then(|| collector.collect(ctx, interner, diagnostics))
 }
 
 /// Size in bytes above which a file is included without parsing.
@@ -391,11 +426,13 @@ pub fn extract_file_fact(
                     imports: &[],
                 };
                 for collector in registry.collectors() {
-                    if collector
-                        .oversized_file_filter()
-                        .is_some_and(|f| f.matches(&rel_path))
-                    {
-                        let output = collector.collect(&ctx, interner, diagnostics);
+                    if let Some(output) = collect_matching(
+                        collector.as_ref(),
+                        CollectorPass::Oversized,
+                        &ctx,
+                        interner,
+                        diagnostics,
+                    ) {
                         annotations.merge(output.annotations);
                         // Note: import_actions are ignored for oversized files
                         // (they have no parsed imports to modify).
@@ -541,7 +578,15 @@ pub fn extract_file_fact(
                 if !collector.languages().contains(&language) {
                     continue;
                 }
-                let output = collector.collect(&ctx, interner, diagnostics);
+                let Some(output) = collect_matching(
+                    collector.as_ref(),
+                    CollectorPass::Source,
+                    &ctx,
+                    interner,
+                    diagnostics,
+                ) else {
+                    continue;
+                };
                 for (specifier, action) in output.import_actions {
                     merged_actions.entry(specifier).or_insert(action);
                 }
@@ -600,7 +645,15 @@ pub fn extract_file_fact(
                 if !collector.languages().contains(&language) {
                     continue;
                 }
-                let output = collector.collect(&ctx, interner, diagnostics);
+                let Some(output) = collect_matching(
+                    collector.as_ref(),
+                    CollectorPass::Source,
+                    &ctx,
+                    interner,
+                    diagnostics,
+                ) else {
+                    continue;
+                };
                 for (specifier, action) in output.import_actions {
                     merged_actions.entry(specifier).or_insert(action);
                 }
@@ -708,7 +761,15 @@ pub fn extract_file_fact(
         // Merge import_actions from all collectors.
         let mut merged_actions = HashMap::with_capacity(registry.collectors().len() * 2);
         for collector in registry.collectors() {
-            let output = collector.collect(&ctx, interner, diagnostics);
+            let Some(output) = collect_matching(
+                collector.as_ref(),
+                CollectorPass::Source,
+                &ctx,
+                interner,
+                diagnostics,
+            ) else {
+                continue;
+            };
             for (specifier, action) in output.import_actions {
                 merged_actions.entry(specifier).or_insert(action);
             }
@@ -732,11 +793,13 @@ pub fn extract_file_fact(
             imports: &[],
         };
         for collector in registry.collectors() {
-            if collector
-                .data_file_filter()
-                .is_some_and(|f| f.matches(&rel_path))
-            {
-                let output = collector.collect(&ctx, interner, diagnostics);
+            if let Some(output) = collect_matching(
+                collector.as_ref(),
+                CollectorPass::DataFile,
+                &ctx,
+                interner,
+                diagnostics,
+            ) {
                 annotations.merge(output.annotations);
             }
         }
@@ -1025,13 +1088,15 @@ fn extract_data_file(
 
     let mut annotations = Annotations::new();
     for collector in registry.collectors() {
-        if collector
-            .data_file_filter()
-            .is_none_or(|f| !f.matches(rel_path))
-        {
+        let Some(output) = collect_matching(
+            collector.as_ref(),
+            CollectorPass::DataFile,
+            &ctx,
+            interner,
+            diagnostics,
+        ) else {
             continue;
-        }
-        let output = collector.collect(&ctx, interner, diagnostics);
+        };
         // Data files have no import graph — discard import_actions.
         annotations.merge(output.annotations);
     }

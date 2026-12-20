@@ -9,6 +9,7 @@
 //! 6. Sets the `playwright_setup` annotation on setup/teardown files.
 //! 7. Does NOT match unrelated files.
 //! 8. Is registered in `FactCollectorRegistry::with_defaults()`.
+#![allow(clippy::disallowed_methods)]
 
 use soll_core::{DiagnosticBag, FileId, InternId, Interner, Language, RootRelativePath};
 use soll_facts::custom::{

@@ -2,6 +2,7 @@
 //!
 //! These tests serve as the spec for brief 19 (fact-collector-plugins).
 //! Each module maps to a task in the `fact-collectors` plan.
+#![allow(clippy::disallowed_methods)]
 
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;

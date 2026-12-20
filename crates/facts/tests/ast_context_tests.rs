@@ -4,6 +4,7 @@
 //! 1. AstContext enum has TypeScript and Kotlin variants
 //! 2. Existing TS collectors still work with AstContext::TypeScript
 //! 3. Collectors correctly skip non-matching language variants
+#![allow(clippy::disallowed_methods)]
 
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;

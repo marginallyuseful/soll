@@ -292,6 +292,7 @@ impl soll_graph::reducer::traits::GraphReducer for GeneratedEdgeReducer {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
     use std::path::Path;

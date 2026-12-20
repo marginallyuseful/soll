@@ -8,6 +8,7 @@
 //! 5. Sets the `css_pipeline_config` annotation on matching files.
 //! 6. Does NOT match unrelated files.
 //! 7. Is registered in `FactCollectorRegistry::with_defaults()`.
+#![allow(clippy::disallowed_methods)]
 
 use soll_core::{DiagnosticBag, FileId, InternId, Interner, Language, RootRelativePath};
 use soll_facts::custom::{

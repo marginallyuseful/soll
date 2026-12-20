@@ -3,6 +3,7 @@
 //! Validates detection of `vi.mock`, `vi.doMock`, `vi.unmock`, `vi.doUnmock`,
 //! `vi.importActual`, and `vi.importMock` calls. Each call with a literal path
 //! gives an `ImportAction::Add`.
+#![allow(clippy::disallowed_methods)]
 
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;

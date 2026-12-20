@@ -3,6 +3,7 @@
 //! Verifies extraction of Spring route annotations from Kotlin source files:
 //! @RestController, @Controller, @RequestMapping, @GetMapping, @PostMapping,
 //! @PutMapping, @DeleteMapping, @PatchMapping.
+#![allow(clippy::disallowed_methods)]
 
 use soll_core::{DiagnosticBag, FileId, Interner, Language, RootRelativePath};
 use soll_facts::custom::kotlin_spring_route::SpringRoute;

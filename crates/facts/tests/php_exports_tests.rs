@@ -4,6 +4,7 @@
 //! `source` field. The `ast` field contains a TypeScript OXC program parsed
 //! from an empty string (a placeholder), which the PHP collector ignores — it
 //! parses the raw source via php-rs-parser instead.
+#![allow(clippy::disallowed_methods)]
 
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
