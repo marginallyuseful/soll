@@ -167,7 +167,7 @@ fn a_cache_written_with_schema_version_9_is_not_reused() {
 }
 
 #[test]
-fn a_cache_written_with_schema_version_10_is_not_reused() {
+fn a_cache_written_with_schema_version_11_is_not_reused() {
     let dir = init_typescript_repo();
     let root = dir.path();
     let args = ["affected", "--changed", "src/b.ts"];
@@ -179,12 +179,12 @@ fn a_cache_written_with_schema_version_10_is_not_reused() {
         "the control run must load the graph cache: {warm}"
     );
 
-    assert_eq!(rewrite_manifests_with_schema_version(root, 10), 1);
+    assert_eq!(rewrite_manifests_with_schema_version(root, 11), 1);
     let after_old_cache = run_soll(root, &args);
 
     assert!(
         !is_graph_cache_hit(&after_old_cache),
-        "a graph cache of schema version 10 must not be reused: {after_old_cache}"
+        "a graph cache of schema version 11 must not be reused: {after_old_cache}"
     );
     assert_eq!(
         affected_paths(&after_old_cache),
