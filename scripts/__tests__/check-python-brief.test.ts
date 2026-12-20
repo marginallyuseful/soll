@@ -270,6 +270,44 @@ describe("checkBrief", () => {
     expect(report.counts["code-name"].checked).toBe(0);
   });
 
+  test("keeps a name after a glob in a doc comment", () => {
+    const root = makeTree({
+      "crates/plugin/src/manifest.rs": [
+        "/// Decision D3 also names `requirements/*.txt`.",
+        'pub const PYTHON_MANIFESTS: [&str; 1] = ["setup.py"];',
+        "/// The tests cover paths such as `pkg/**/setup.py`.",
+      ].join("\n"),
+    });
+    expect(checkBrief("The list `PYTHON_MANIFESTS` has them.", root).misses).toEqual([]);
+  });
+
+  test("ignores a name that only a trailing comment names", () => {
+    const root = makeTree({ "crates/core/src/lib.rs": "pub fn renamed() {} // UnresolvedImport" });
+    const report = checkBrief("The type `UnresolvedImport` exists.", root);
+    expect(report.misses).toEqual([{ line: 1, kind: "code-name", name: "UnresolvedImport" }]);
+  });
+
+  test("keeps the code after a literal that looks like a comment", () => {
+    const root = makeTree({
+      "crates/core/src/lib.rs": [
+        'pub const URL: &str = "https://example.invalid/a"; pub struct AfterUrl;',
+        "pub const QUOTE: char = '\"'; pub struct AfterChar;",
+        'pub const RAW: &str = r#"// not a comment "#; pub struct AfterRaw;',
+        "pub struct AfterLifetime<'a>(&'a str); // Gone",
+      ].join("\n"),
+    });
+    const text = "Types `AfterUrl`, `AfterChar`, `AfterRaw`, `AfterLifetime` and `GoneName`.";
+    expect(checkBrief(text, root).misses).toEqual([
+      { line: 1, kind: "code-name", name: "GoneName" },
+    ]);
+  });
+
+  test("ignores an annotation key that only a rust comment names", () => {
+    const root = makeTree({ "crates/core/src/lib.rs": '// "python.oversized"\npub struct Other;' });
+    const report = checkBrief("The annotation `python.oversized` has it.", root);
+    expect(report.misses).toEqual([{ line: 1, kind: "code-name", name: "python.oversized" }]);
+  });
+
   test("counts checked, found, allowlisted and missing per class", () => {
     const root = makeTree(CODE_FILES);
     const text = [
