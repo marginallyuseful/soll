@@ -617,6 +617,53 @@ pub(crate) mod tests {
         assert!(!tmp_file.exists(), "temp file should be removed after save");
     }
 
+    fn fully_populated_file() -> TasksFile {
+        let mut first = make_task("T-001", TaskStatus::Done);
+        first.notes = Some("note".to_string());
+        first.assignee = Some("agent".to_string());
+        first.started_at = Some(Utc::now());
+        first.completed_at = Some(Utc::now());
+        let mut second = make_task("T-002", TaskStatus::Pending);
+        second.depends_on = vec!["T-001".to_string()];
+        let mut file = make_tasks_file(vec![first, second]);
+        file.phases = vec![Phase {
+            id: 1,
+            name: "Phase".to_string(),
+            task_ids: vec!["T-001".to_string(), "T-002".to_string()],
+        }];
+        file
+    }
+
+    #[test]
+    fn save_twice_writes_the_same_bytes() {
+        let file = fully_populated_file();
+        let tmp = TempDir::new().unwrap();
+        let first = tmp.path().join("first.json");
+        let second = tmp.path().join("second.json");
+
+        save(&first, &file).unwrap();
+        save(&second, &load(&first).unwrap()).unwrap();
+
+        assert_eq!(fs::read(&first).unwrap(), fs::read(&second).unwrap());
+    }
+
+    #[test]
+    fn save_writes_the_keys_of_each_object_in_sorted_order() {
+        let file = fully_populated_file();
+        let tmp = TempDir::new().unwrap();
+        let path = tmp.path().join("sorted.json");
+
+        save(&path, &file).unwrap();
+
+        let written = fs::read_to_string(&path).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&written).unwrap();
+        let canonical = format!("{}\n", soll_core::json::to_string_pretty(&parsed).unwrap());
+        assert_eq!(written, canonical);
+        let position = |key: &str| written.find(key).unwrap();
+        assert!(position("\"$schema\"") < position("\"phases\""));
+        assert!(position("\"phases\"") < position("\"tasks\""));
+    }
+
     // -- resolve_plan --
 
     #[test]
