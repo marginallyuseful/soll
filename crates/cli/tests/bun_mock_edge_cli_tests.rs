@@ -70,13 +70,17 @@ fn git(repository: &Path, args: &[&str]) {
 }
 
 fn synthetic_repository(bun: bool) -> TempDir {
+    synthetic_repository_with_config(format!("[plugins]\nbun = {bun}\n"))
+}
+
+fn synthetic_repository_with_config(soll_toml: String) -> TempDir {
     let repository = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
     let files = [
         (
             "package.json",
             r#"{ "name": "acme-app", "private": true }"#.to_string(),
         ),
-        ("soll.toml", format!("[plugins]\nbun = {bun}\n")),
+        ("soll.toml", soll_toml),
         (IMPORT_TEST, IMPORT_SOURCE.to_string()),
         (GLOBAL_TEST, GLOBAL_SOURCE.to_string()),
         (NESTED_TEST, NESTED_SOURCE.to_string()),
@@ -171,4 +175,20 @@ fn bun_mock_edge_cli_inspect_keeps_the_static_edge_with_bun_on() {
         .collect();
 
     assert_eq!(missing, Vec::<String>::new());
+}
+
+#[test]
+fn bun_mock_edge_cli_loads_a_soll_toml_with_the_bun_mock_detection_feature() {
+    for value in [true, false] {
+        let repository =
+            synthetic_repository_with_config(format!("[plugins.bun]\nmock-detection = {value}\n"));
+        let envelope = soll(repository.path(), &["affected", "--changed", IMPORT_TARGET]);
+
+        assert_eq!(envelope["ok"], true, "mock-detection = {value}: {envelope}");
+        assert_eq!(
+            unselected_importers(repository.path(), &IMPORTERS),
+            Vec::<String>::new(),
+            "mock-detection = {value}"
+        );
+    }
 }

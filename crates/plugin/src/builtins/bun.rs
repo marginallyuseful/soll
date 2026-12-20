@@ -111,30 +111,34 @@ mod tests {
             .map(|s| s.to_string())
             .collect();
 
-        assert_eq!(BunPlugin.fact_collectors(&enabled).len(), 2);
+        assert_eq!(BunPlugin.fact_collectors(&enabled).len(), 1);
         assert_eq!(BunPlugin.specifier_reducers(&enabled).len(), 0);
         assert_eq!(BunPlugin.graph_reducers(&enabled).len(), 1);
         assert_eq!(BunPlugin.enrichment_reducers(&enabled).len(), 0);
     }
 
     #[test]
-    fn disabling_mock_detection_excludes_mock_collector() {
-        let enabled: HashSet<String> = ["config-resolution"]
+    fn mock_detection_adds_no_collector() {
+        let with: HashSet<String> = ["mock-detection", "config-resolution"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let without: HashSet<String> = ["config-resolution"]
             .iter()
             .map(|s| s.to_string())
             .collect();
 
-        // Only BunConfigCollector remains.
-        assert_eq!(BunPlugin.fact_collectors(&enabled).len(), 1);
+        assert_eq!(
+            BunPlugin.fact_collectors(&with).len(),
+            BunPlugin.fact_collectors(&without).len()
+        );
     }
 
     #[test]
     fn disabling_config_resolution_excludes_config_collector_and_reducer() {
         let enabled: HashSet<String> = ["mock-detection"].iter().map(|s| s.to_string()).collect();
 
-        // Only BunMockCollector remains.
-        assert_eq!(BunPlugin.fact_collectors(&enabled).len(), 1);
-        // No graph reducers.
+        assert_eq!(BunPlugin.fact_collectors(&enabled).len(), 0);
         assert_eq!(BunPlugin.graph_reducers(&enabled).len(), 0);
     }
 }
