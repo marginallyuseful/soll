@@ -1,5 +1,7 @@
 # Brief: Python Support
 
+This document is the design. The code and its tests are the authority: when the text and the code differ, the code is right.
+
 ## Problem Statement
 
 soll supports TypeScript and JavaScript, Kotlin, PHP and Rust. It cannot analyse Python projects. A Python team cannot use soll to select the pytest tests that a change affects.
@@ -340,7 +342,7 @@ Rule A: the selection equals the full run up to pytest's own deselect step. For 
 
 The `--deselect` form has four limits. Each one is an effect after the deselect step, and the projection does not set `runAll` for it. The third limit is one general limit for a class of effects:
 
-- Collection time. The CI run imports each test module of the entry during collection, also the deselected ones. So its collection time is the collection time of the full run. Measurement: pytest-dev/pytest at tag 8.4.2, CPython 3.12.3, Linux runner. `pytest --collect-only testing` took 4.30 s cold and 0.81 s warm for 3381 tests (5 collection errors from optional test dependencies). The full run took 173.9 s (3244 passed).
+- Collection time. The CI run imports each test module of the entry during collection, also the deselected ones. So its collection time is the collection time of the full run. Measurement on a build runner, not in a CI run, so a hint: pytest-dev/pytest at tag 8.4.2, CPython 3.12.3, Linux runner. `pytest --collect-only testing` took 4.30 s cold and 0.81 s warm for 3381 tests (5 collection errors from optional test dependencies). The full run took 173.9 s (3244 passed).
 - Test order. A test in a deselected file does not run. So it no longer runs before a selected test. A selected test that passes or fails only because of the state that such a test leaves gives another result than in the full run.
 - Readers of the items after the deselect step. Code that reads the item list, the deselected items or the counts after the deselect step can see another list than in the full run. Examples: a test or fixture that reads `session.items` or `session.testscollected`, a hook method of a registered plugin object, and a hook of a plugin installed from outside the repository. soll does not detect it. With pytest-xdist, for example, the scheduler gets the item list after the deselect step. So it can put a test on another worker than in the full run. The reason `afterDeselectHook` covers only the module-level hook functions in the list below.
 - `--maxfail`. The deselected tests do not run, so the run stops after another count of failed tests than the full run.
