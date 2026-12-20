@@ -270,8 +270,6 @@ pub struct ConfigData {
 pub struct ResolveData {
     /// Whether file-relative import resolution is enabled.
     pub file_relative: bool,
-    /// Whether tsconfig paths resolution is enabled.
-    pub tsconfig_paths: bool,
     /// Whether workspace package resolution is enabled.
     pub workspaces: bool,
     /// Whether lockfile-based package resolution is enabled.

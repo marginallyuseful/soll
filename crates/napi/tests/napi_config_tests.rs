@@ -68,7 +68,6 @@ mod napi_config {
         let config = SollConfig {
             resolve: soll_core::config::ResolveConfig {
                 file_relative: true,
-                tsconfig_paths: false,
                 workspaces: false,
                 package_manager: false,
                 package_imports: false,

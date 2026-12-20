@@ -7,7 +7,6 @@ mod config_struct {
     fn default_config_has_expected_values() {
         let cfg = SollConfig::default();
         assert!(cfg.resolve.file_relative);
-        assert!(!cfg.resolve.tsconfig_paths);
         assert!(cfg.resolve.workspaces);
         assert!(cfg.analysis.barrels);
     }
@@ -16,7 +15,6 @@ mod config_struct {
     fn default_resolve_config() {
         let r = ResolveConfig::default();
         assert!(r.file_relative);
-        assert!(!r.tsconfig_paths);
         assert!(r.workspaces);
         assert!(!r.package_manager);
     }
@@ -78,7 +76,7 @@ mod config_struct {
         let toml_str = toml::to_string(&cfg).expect("serialize");
         // TOML keys should use kebab-case, not snake_case
         assert!(toml_str.contains("file-relative"));
-        assert!(toml_str.contains("tsconfig-paths"));
+        assert!(!toml_str.contains("tsconfig-paths"));
         assert!(!toml_str.contains("file_relative"));
         assert!(!toml_str.contains("tsconfig_paths"));
     }
@@ -96,7 +94,6 @@ mod config_struct {
         assert!(!parsed.resolve.workspaces);
         // Other fields should still have defaults
         assert!(parsed.resolve.file_relative);
-        assert!(!parsed.resolve.tsconfig_paths);
         assert!(parsed.analysis.barrels);
     }
 
@@ -148,7 +145,6 @@ barrels = false
 "#;
         let cfg = SollConfig::from_toml(toml_str).expect("valid TOML should parse");
         assert!(!cfg.resolve.file_relative);
-        assert!(cfg.resolve.tsconfig_paths);
         assert!(!cfg.resolve.workspaces);
         assert!(!cfg.analysis.barrels);
     }

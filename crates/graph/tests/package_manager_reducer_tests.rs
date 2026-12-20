@@ -362,7 +362,6 @@ mod compose_pipeline_package_manager {
         let config = SollConfig {
             resolve: ResolveConfig {
                 file_relative: false,
-                tsconfig_paths: false,
                 workspaces: false,
                 package_manager: true,
                 package_imports: false,
@@ -383,7 +382,6 @@ mod compose_pipeline_package_manager {
         let config = SollConfig {
             resolve: ResolveConfig {
                 file_relative: false,
-                tsconfig_paths: false,
                 workspaces: false,
                 package_manager: false,
                 package_imports: false,

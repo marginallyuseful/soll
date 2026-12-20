@@ -92,8 +92,7 @@ fn edge_raw_specifier_pipeline_tsconfig_aliased_import() {
     fs.add_file("/p/src/entry.ts", r#"import { a } from "@/utils";"#);
     fs.add_file("/p/src/utils/index.ts", "export const a = 1;");
 
-    let mut cfg = SollConfig::default();
-    cfg.resolve.tsconfig_paths = true;
+    let cfg = SollConfig::default();
 
     let files = vec!["/p/src/entry.ts".into(), "/p/src/utils/index.ts".into()];
     let result = build(&fs, &files, cfg);
