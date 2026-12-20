@@ -1,15 +1,18 @@
-use std::collections::{BTreeMap, HashSet};
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::io;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
 
 use serde_json::Value;
 use soll_cli::diagnose::{
     graph_contribution, measure_plugin_contribution, measure_plugin_contributions,
+    MAX_CONCURRENT_PLUGIN_BUILDS,
 };
 use soll_cli::graph_builder::{build_graph_for_diagnose, DiagnoseInputs};
 use soll_core::config::SollConfig;
 use soll_core::plugin_config::{PluginConfig, PluginEntry};
-use soll_core::vfs::OsFs;
+use soll_core::vfs::{OsFs, Vfs};
 use soll_graph::types::ImportGraph;
 use soll_plugin::registry::PluginRegistry;
 use tempfile::TempDir;
@@ -382,4 +385,81 @@ fn parallel_measurement_gives_the_contribution_of_a_fresh_build_for_each_plugin(
             "{plugin}: parallel measurement differs from a fresh build"
         );
     }
+}
+
+const WIDE_POOL_THREADS: usize = 8;
+
+struct PoolWidthProbe {
+    widths: Mutex<BTreeSet<usize>>,
+}
+
+impl PoolWidthProbe {
+    fn record(&self) {
+        self.widths
+            .lock()
+            .expect("the probe lock")
+            .insert(rayon::current_num_threads());
+    }
+}
+
+impl Vfs for PoolWidthProbe {
+    fn read_to_string(&self, path: &Path) -> io::Result<String> {
+        self.record();
+        OsFs.read_to_string(path)
+    }
+
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        self.record();
+        OsFs.read(path)
+    }
+
+    fn is_file(&self, path: &Path) -> bool {
+        OsFs.is_file(path)
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        OsFs.is_dir(path)
+    }
+
+    fn read_dir(&self, dir: &Path) -> io::Result<Vec<PathBuf>> {
+        OsFs.read_dir(dir)
+    }
+
+    fn file_size(&self, path: &Path) -> io::Result<u64> {
+        OsFs.file_size(path)
+    }
+
+    fn read_prefix(&self, path: &Path, max_bytes: usize) -> io::Result<String> {
+        self.record();
+        OsFs.read_prefix(path, max_bytes)
+    }
+}
+
+#[test]
+fn plugin_builds_run_on_a_pool_of_the_capped_width_inside_a_wider_pool() {
+    let repository = repository_with(&[&VITEST_FILES, &LITERAL_IMPORT_FILES, &PYTEST_FILES]);
+    let root = repository.path();
+    let registry = PluginRegistry::new().with_defaults();
+    let full = build_graph_for_diagnose(root, &OsFs, &registry, SollConfig::all_provisions())
+        .expect("the full build");
+    let inputs = DiagnoseInputs::discover(root, &OsFs).expect("the shared inputs");
+    let probe = PoolWidthProbe {
+        widths: Mutex::new(BTreeSet::new()),
+    };
+    let wide_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(WIDE_POOL_THREADS)
+        .build()
+        .expect("a wide pool");
+
+    let measured = wide_pool.install(|| {
+        measure_plugin_contributions(root, &probe, &inputs, &full.result.graph, &HashSet::new())
+            .expect("the measurements")
+    });
+
+    assert!(measured.len() >= 10, "all built-in plugins: {measured:?}");
+    assert_eq!(
+        *probe.widths.lock().expect("the probe lock"),
+        BTreeSet::from([MAX_CONCURRENT_PLUGIN_BUILDS]),
+        "every file read of a plugin build must see the capped pool"
+    );
 }
