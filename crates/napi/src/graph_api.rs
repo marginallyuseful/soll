@@ -38,7 +38,7 @@ use soll_plugin::builtins::generated::input_hash::compute_input_hash;
 use soll_resolver::extension_probing::{build_extension_index, ExtensionIndex};
 use soll_store::git_cache::GitCache;
 use soll_store::plugin_store::{
-    PluginEdge, PluginNode, PluginSnapshot, PLUGIN_STORE_SCHEMA_VERSION,
+    merge_snapshots, PluginEdge, PluginNode, PluginSnapshot, PLUGIN_STORE_SCHEMA_VERSION,
 };
 use soll_store::traits::BlobCache;
 #[cfg(not(test))]
@@ -882,33 +882,7 @@ fn commit_browser_test_merged(root: &Path, new_snapshot: &PluginSnapshot) -> Res
     let existing =
         soll_store::plugin_store::read_snapshot(root, "browser-test").map_err(|e| e.to_string())?;
 
-    let merged = match existing {
-        Some(mut old) => {
-            // Merge edges: keyed by (from, to), new overwrites old.
-            let mut edge_map: HashMap<(String, String), PluginEdge> = old
-                .edges
-                .drain(..)
-                .map(|e| ((e.from.clone(), e.to.clone()), e))
-                .collect();
-            for edge in &new_snapshot.edges {
-                edge_map.insert((edge.from.clone(), edge.to.clone()), edge.clone());
-            }
-
-            // Merge nodes: keyed by path, new overwrites old.
-            let mut node_map: HashMap<String, PluginNode> =
-                old.nodes.drain(..).map(|n| (n.path.clone(), n)).collect();
-            for node in &new_snapshot.nodes {
-                node_map.insert(node.path.clone(), node.clone());
-            }
-
-            PluginSnapshot {
-                schema_version: PLUGIN_STORE_SCHEMA_VERSION,
-                nodes: node_map.into_values().collect(),
-                edges: edge_map.into_values().collect(),
-            }
-        }
-        None => new_snapshot.clone(),
-    };
+    let merged = merge_snapshots(existing, new_snapshot);
 
     soll_store::plugin_store::write_snapshot(root, "browser-test", &merged)
         .map_err(|e| e.to_string())

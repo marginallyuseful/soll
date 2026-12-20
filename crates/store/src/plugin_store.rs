@@ -12,6 +12,7 @@
 //! output. On load, `Ok(None)` is returned when no snapshot exists yet (first
 //! run), so callers can treat absence as an empty baseline without special-casing.
 
+use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -75,6 +76,35 @@ pub struct PluginSnapshot {
     pub nodes: Vec<PluginNode>,
     /// All directed edges contributed by this plugin.
     pub edges: Vec<PluginEdge>,
+}
+
+/// Merges a new snapshot into an existing one.
+///
+/// Edges are keyed by `(from, to)` and nodes by `path`. Entries of `new`
+/// replace entries of `existing` with the same key. Without an existing
+/// snapshot the result is a copy of `new`.
+pub fn merge_snapshots(existing: Option<PluginSnapshot>, new: &PluginSnapshot) -> PluginSnapshot {
+    let Some(mut old) = existing else {
+        return new.clone();
+    };
+    let mut edge_map: HashMap<(String, String), PluginEdge> = old
+        .edges
+        .drain(..)
+        .map(|e| ((e.from.clone(), e.to.clone()), e))
+        .collect();
+    for edge in &new.edges {
+        edge_map.insert((edge.from.clone(), edge.to.clone()), edge.clone());
+    }
+    let mut node_map: HashMap<String, PluginNode> =
+        old.nodes.drain(..).map(|n| (n.path.clone(), n)).collect();
+    for node in &new.nodes {
+        node_map.insert(node.path.clone(), node.clone());
+    }
+    PluginSnapshot {
+        schema_version: PLUGIN_STORE_SCHEMA_VERSION,
+        nodes: node_map.into_values().collect(),
+        edges: edge_map.into_values().collect(),
+    }
 }
 
 /// Resolve the path where a plugin's snapshot file is stored.
