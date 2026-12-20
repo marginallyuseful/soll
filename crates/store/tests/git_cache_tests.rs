@@ -164,6 +164,10 @@ fn write_manifest_with_graph_of_schema_version_9_for_head(cache: &GitCache, fp: 
     write_manifest_of_schema_version_for_head(cache, fp, 9, Some(vec![1, 2, 3]));
 }
 
+fn write_manifest_with_graph_of_schema_version_12_for_head(cache: &GitCache, fp: [u8; 8]) {
+    write_manifest_of_schema_version_for_head(cache, fp, 12, Some(vec![1, 2, 3]));
+}
+
 #[test]
 fn resolve_manifest_rejects_an_exact_manifest_of_schema_version_8() {
     let dir = TempDir::new().unwrap();
@@ -329,4 +333,46 @@ fn is_tree_clean_is_false_after_staging_a_deletion_below_a_directory() {
     run(root, &["git", "rm", "-q", "--cached", "src/b.ts"]);
     let cache = GitCache::open(root).unwrap();
     assert!(!cache.is_tree_clean());
+}
+
+#[test]
+fn resolve_manifest_rejects_an_exact_manifest_of_schema_version_12() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    run(root, &["git", "init"]);
+    std::fs::write(root.join("a.ts"), "export const a = 1;").unwrap();
+    run(root, &["git", "add", "."]);
+    run(root, &["git", "commit", "-m", "c1"]);
+
+    let fp = [0xAA; 8];
+    let cache = GitCache::open(root).unwrap();
+    write_manifest_with_graph_of_schema_version_12_for_head(&cache, fp);
+
+    assert!(cache
+        .resolve_manifest(100, CACHE_SCHEMA_VERSION, &fp, 0)
+        .is_none());
+}
+
+#[test]
+fn resolve_manifest_rejects_an_ancestor_manifest_of_schema_version_12() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    run(root, &["git", "init"]);
+    std::fs::write(root.join("a.ts"), "export const a = 1;").unwrap();
+    run(root, &["git", "add", "."]);
+    run(root, &["git", "commit", "-m", "c1"]);
+
+    let fp = [0xAA; 8];
+    let cache = GitCache::open(root).unwrap();
+    write_manifest_with_graph_of_schema_version_12_for_head(&cache, fp);
+    drop(cache);
+
+    std::fs::write(root.join("b.ts"), "export const b = 2;").unwrap();
+    run(root, &["git", "add", "."]);
+    run(root, &["git", "commit", "-m", "c2"]);
+
+    let cache = GitCache::open(root).unwrap();
+    assert!(cache
+        .resolve_manifest(100, CACHE_SCHEMA_VERSION, &fp, 0)
+        .is_none());
 }

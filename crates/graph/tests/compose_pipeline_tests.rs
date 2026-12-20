@@ -108,6 +108,59 @@ mod compose_pipeline {
         );
     }
 
+    fn specifier_names(cfg: &SollConfig) -> Vec<String> {
+        compose_pipeline(cfg, PluginReducers::empty())
+            .specifier_reducer_names()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn all_resolve_provisions_off() -> SollConfig {
+        let mut cfg = SollConfig::default();
+        cfg.resolve.file_relative = false;
+        cfg.resolve.workspaces = false;
+        cfg.resolve.package_manager = false;
+        cfg.resolve.package_imports = false;
+        cfg.resolve.tsconfig_paths = false;
+        cfg
+    }
+
+    #[test]
+    fn default_config_runs_ts_replay_right_after_exact_match() {
+        let names = specifier_names(&SollConfig::default());
+        let exact = names.iter().position(|n| n == "ExactMatch").unwrap();
+        assert_eq!(
+            names.get(exact + 1).map(String::as_str),
+            Some("TsReplay"),
+            "{names:?}"
+        );
+    }
+
+    #[test]
+    fn ts_replay_runs_when_each_resolve_provision_is_off() {
+        let names = specifier_names(&all_resolve_provisions_off());
+        assert!(names.iter().any(|n| n == "TsReplay"), "{names:?}");
+    }
+
+    #[test]
+    fn ts_replay_runs_in_the_core_only_config() {
+        let names = specifier_names(&SollConfig::core_only());
+        assert!(names.iter().any(|n| n == "TsReplay"), "{names:?}");
+    }
+
+    #[test]
+    fn graph_reducers_that_follow_the_replay_run_in_each_config() {
+        for cfg in [
+            SollConfig::default(),
+            all_resolve_provisions_off(),
+            SollConfig::core_only(),
+        ] {
+            let debug = format!("{:?}", compose_pipeline(&cfg, PluginReducers::empty()));
+            assert!(debug.contains("PackageNode"), "{debug}");
+            assert!(debug.contains("TsconfigDep"), "{debug}");
+        }
+    }
+
     #[test]
     fn external_fallback_is_always_appended() {
         let cfg = SollConfig::default();

@@ -23,6 +23,22 @@ mod diagnose {
     }
 
     #[test]
+    fn ts_replay_wins_do_not_write_the_tsconfig_paths_key() {
+        let mut reducer_wins = HashMap::new();
+        reducer_wins.insert("TsReplay".to_string(), 5);
+
+        let result = DiagnoseResult {
+            reducer_wins,
+            has_barrel_annotations: false,
+            detected_plugins: HashSet::new(),
+            plugin_contributions: BTreeMap::new(),
+        };
+
+        let toml = generate_toml_recommendation(&result);
+        assert!(!toml.contains("tsconfig-paths"), "{toml}");
+    }
+
+    #[test]
     fn file_relative_wins_enables_file_relative() {
         let mut reducer_wins = HashMap::new();
         reducer_wins.insert("FileRelative".to_string(), 5);
