@@ -216,6 +216,24 @@ impl SollJni {
         JniAffectedTestsResult { affected_tests }
     }
 
+    /// Returns the affected tests when `task_name` names the test task.
+    ///
+    /// Test selection uses [`SelectionTask::Test`] only. Any other task name
+    /// gives an error, so a caller never gets a selection for another task.
+    pub fn get_affected_tests_for_task(
+        &self,
+        changed_files: &[String],
+        test_files: &[String],
+        task_name: &str,
+    ) -> Result<JniAffectedTestsResult, String> {
+        match task_name.parse::<SelectionTask>()? {
+            SelectionTask::Test => Ok(self.get_affected_tests(changed_files, test_files)),
+            SelectionTask::Typecheck => Err(format!(
+                "getAffectedTestsForTask selects tests with the `test` task only, got `{task_name}`"
+            )),
+        }
+    }
+
     /// Computes the affected set from changed file paths.
     ///
     /// F-1: also auto-detects dependency-manifest changes among
@@ -512,9 +530,14 @@ mod jni_exports {
         let changed = read_string_list(&mut env, &changed_files_json);
         let test_files = read_string_list(&mut env, &test_files_json);
         let task_name = read_string(&mut env, &task);
-        let json = with_task(&task_name, |inner, _task| {
-            let result = inner.get_affected_tests(&changed, &test_files);
-            soll_core::json::to_string(&result).unwrap_or_default()
+        let json = with_instance(|inner| {
+            match inner.get_affected_tests_for_task(&changed, &test_files, &task_name) {
+                Ok(result) => soll_core::json::to_string(&result).unwrap_or_default(),
+                Err(message) => {
+                    soll_core::json::to_string(&serde_json::json!({ "error": message }))
+                        .unwrap_or_default()
+                }
+            }
         });
         to_jstring(&env, json)
     }

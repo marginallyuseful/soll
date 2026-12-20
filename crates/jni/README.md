@@ -32,7 +32,7 @@ All functions live on `dev.marginallyuseful.soll.Soll` in Java:
 | `getAffectedFiles(changedFilesJson)` | JSON array of changed paths | JSON array of affected files |
 | `getAffectedTests(changedFilesJson, testFilesJson)` | Changed files + test file list | JSON array of affected test files, selected with the `"test"` task |
 | `getAffectedFilesForTask(changedFilesJson, task)` | Changed paths + `"test"` or `"typecheck"` | JSON array of affected files |
-| `getAffectedTestsForTask(changedFilesJson, testFilesJson, task)` | Changed files, test file list, task name (checked, then ignored) | JSON array of affected test files, selected with the `"test"` task |
+| `getAffectedTestsForTask(changedFilesJson, testFilesJson, task)` | Changed files, test file list, `"test"` | JSON array of affected test files, selected with the `"test"` task. Any other task gives `{ "error": ... }` |
 
 Call `buildGraph` once. The graph is held in a global instance. Subsequent `getAffected*` calls query it.
 
