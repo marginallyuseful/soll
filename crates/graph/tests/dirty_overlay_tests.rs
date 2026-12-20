@@ -8,9 +8,7 @@ use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_facts::custom::traits::{
     AstRequirement, CollectorContext, CollectorOutput, FactCollector, FileFilter,
 };
-use soll_graph::dirty_overlay::{
-    is_config_annotation, overlay_edit_blocker, OverlayFallback, CONFIG_ANNOTATION_KEYS,
-};
+use soll_graph::dirty_overlay::{overlay_edit_blocker, OverlayFallback};
 use tempfile::TempDir;
 
 #[derive(Debug)]
@@ -150,9 +148,16 @@ fn a_file_without_a_source_extension_is_not_a_source_edit() {
     }
 }
 
+fn declared_keys() -> FxHashSet<&'static str> {
+    FactCollectorRegistry::new()
+        .with_defaults()
+        .cross_file_annotation_keys()
+}
+
 #[test]
-fn the_config_annotation_keys_name_the_annotations_of_the_collectors() {
-    assert!(is_config_annotation(JEST_CONFIG.name));
+fn the_default_collectors_declare_the_annotations_that_read_other_files() {
+    let keys = declared_keys();
+    assert!(keys.contains(JEST_CONFIG.name));
     for name in [
         "jest_config",
         "vitest_config",
@@ -163,17 +168,22 @@ fn the_config_annotation_keys_name_the_annotations_of_the_collectors() {
         "playwright_setup",
         "tsconfig_dep",
         "tsconfig_extends",
-        "generated",
-        "generated_header",
-        "generated-output",
     ] {
-        assert!(CONFIG_ANNOTATION_KEYS.contains(&name), "{name}");
+        assert!(keys.contains(name), "{name}");
     }
-    assert!(!is_config_annotation("barrel"));
+    assert!(!keys.contains("barrel"));
 }
 
 #[test]
-fn the_markers_that_every_parsed_file_carries_are_no_config_annotations() {
-    assert!(!is_config_annotation("vite_config"));
-    assert!(!is_config_annotation("css_pipeline_config"));
+fn the_markers_that_every_parsed_file_carries_are_not_declared() {
+    let keys = declared_keys();
+    assert!(!keys.contains("vite_config"));
+    assert!(!keys.contains("css_pipeline_config"));
+}
+
+#[test]
+fn an_empty_registry_declares_no_annotation() {
+    assert!(FactCollectorRegistry::new()
+        .cross_file_annotation_keys()
+        .is_empty());
 }

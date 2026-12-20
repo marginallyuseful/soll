@@ -38,6 +38,10 @@ impl FactCollector for ThemeCollector {
         AstRequirement::FullAst
     }
 
+    fn writes_cross_file_annotations(&self) -> &[&'static str] {
+        &[THEME_KEY.name]
+    }
+
     fn collect(
         &self,
         ctx: &CollectorContext<'_>,

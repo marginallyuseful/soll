@@ -19,7 +19,7 @@ use std::path::PathBuf;
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use rustc_hash::{FxHashMap, FxHashSet};
 use soll_core::{AnnotationKey, FileId, TypeTag};
-use soll_facts::custom::vitest_config::{VITEST_CONFIG, VITEST_WORKSPACE};
+use soll_facts::custom::vitest_config::{VITEST_ALIASES_NAME, VITEST_CONFIG, VITEST_WORKSPACE};
 use soll_facts::custom::vitest_in_source::{VITEST_ENVIRONMENT, VITEST_IN_SOURCE};
 use soll_resolver::alias::{AliasEntry as ResolverAliasEntry, AliasMap};
 use soll_vitest_config::types::{ConfigFileRef, ConfigOption, VitestConfig, VitestWorkspace};
@@ -34,7 +34,7 @@ use crate::types::{EdgeKind, FileEdge, FileNode};
 /// aliases); non-test files receive resolve aliases only. The
 /// [`VitestAliasReducer`] reads this annotation during specifier resolution.
 pub const VITEST_ALIASES: AnnotationKey<AliasMap> =
-    AnnotationKey::new("vitest_aliases", TypeTag::VitestAliases);
+    AnnotationKey::new(VITEST_ALIASES_NAME, TypeTag::VitestAliases);
 
 /// GraphReducer that wires Vitest configuration into the import graph.
 ///

@@ -106,6 +106,10 @@ impl FactCollector for JestConfigCollector {
         AstRequirement::FullAst
     }
 
+    fn writes_cross_file_annotations(&self) -> &[&'static str] {
+        &[JEST_CONFIG.name]
+    }
+
     /// Restricts deep AST parsing to `jest.config.{ts,js,mjs,cjs}` files.
     ///
     /// Files that do not match this filter are not passed to [`collect`],

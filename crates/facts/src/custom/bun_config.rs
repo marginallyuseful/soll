@@ -113,6 +113,10 @@ impl FactCollector for BunConfigCollector {
         AstRequirement::None
     }
 
+    fn writes_cross_file_annotations(&self) -> &[&'static str] {
+        &[BUN_CONFIG.name]
+    }
+
     /// No source file filter — this collector only handles data files.
     fn file_filter(&self) -> Option<&FileFilter> {
         None

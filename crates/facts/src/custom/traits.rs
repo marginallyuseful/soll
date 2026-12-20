@@ -302,6 +302,22 @@ pub trait FactCollector: std::fmt::Debug + Send + Sync {
         None
     }
 
+    /// Names of the annotation keys that this collector writes and that depend
+    /// on other files.
+    ///
+    /// An uncommitted edit of a file with one of these annotations cannot reuse
+    /// the cached graph, because the annotation reads other files, such as the
+    /// configuration of a test runner. The default is an empty slice. A
+    /// collector that writes such an annotation must return its key names.
+    /// [`FactCollectorRegistry::cross_file_annotation_keys`] joins the names of
+    /// all registered collectors.
+    ///
+    /// [`FactCollectorRegistry::cross_file_annotation_keys`]:
+    ///     crate::custom::registry::FactCollectorRegistry::cross_file_annotation_keys
+    fn writes_cross_file_annotations(&self) -> &[&'static str] {
+        &[]
+    }
+
     /// Extract facts from a single file's parsed AST.
     ///
     /// Receives read-only context containing the oxc `Program` AST, source

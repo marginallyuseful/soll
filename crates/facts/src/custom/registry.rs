@@ -5,6 +5,7 @@
 //! calls or by calling [`with_defaults`](FactCollectorRegistry::with_defaults)
 //! to register the fourteen built-in collectors at once.
 
+use rustc_hash::FxHashSet;
 use soll_core::{category::Language, RootRelativePath};
 
 use crate::custom::{
@@ -235,6 +236,17 @@ impl FactCollectorRegistry {
             .flatten()
             .any(|filter| filter.matches(path))
         })
+    }
+
+    /// Returns the annotation key names that the registered collectors declare
+    /// through [`writes_cross_file_annotations`].
+    ///
+    /// [`writes_cross_file_annotations`]: crate::custom::traits::FactCollector::writes_cross_file_annotations
+    pub fn cross_file_annotation_keys(&self) -> FxHashSet<&'static str> {
+        self.collectors
+            .iter()
+            .flat_map(|c| c.writes_cross_file_annotations().iter().copied())
+            .collect()
     }
 
     /// Computes an 8-byte fingerprint of the active collector set.

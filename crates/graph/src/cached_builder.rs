@@ -36,9 +36,7 @@ use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_git_index::{scan_working_tree_recorded, CacheValidator, GitIndex, WorkingTreeScan};
 
 use crate::compose::{compose_pipeline, PluginReducers};
-use crate::dirty_overlay::{
-    is_config_annotation, overlay_edit_blocker, OverlayFallback, OverlayPolicy,
-};
+use crate::dirty_overlay::{overlay_edit_blocker, OverlayFallback, OverlayPolicy};
 use crate::dirty_paths_vfs::DirtyPathsVfs;
 use crate::facts_pipeline::{
     BuildTiming, FactsPipelineBuilder, GraphBuildResult, ParseTimingProfile, PipelineInput,
@@ -635,7 +633,7 @@ impl CachedGraphBuilder {
             .then(|| cached_graph_file(resolved_manifest.as_ref(), graph_inv_key))
             .flatten();
         if let (Some(Ok(paths)), Some(graph)) = (&overlay_decision, &cached_graph) {
-            if !working_tree_matches_index && has_config_node(graph, paths) {
+            if !working_tree_matches_index && has_config_node(graph, paths, collectors) {
                 overlay_decision = Some(Err(OverlayFallback::ConfigInput));
                 cached_graph = None;
             }
@@ -1308,7 +1306,12 @@ fn cached_graph_file(
     (graph_cache.invalidation_key == invalidation_key).then_some(graph_cache)
 }
 
-fn has_config_node(graph_cache: &GraphCacheFile, paths: &[String]) -> bool {
+fn has_config_node(
+    graph_cache: &GraphCacheFile,
+    paths: &[String],
+    collectors: &FactCollectorRegistry,
+) -> bool {
+    let cross_file_keys = collectors.cross_file_annotation_keys();
     let dirty: FxHashSet<&str> = paths.iter().map(String::as_str).collect();
     graph_cache
         .nodes
@@ -1317,7 +1320,7 @@ fn has_config_node(graph_cache: &GraphCacheFile, paths: &[String]) -> bool {
         .any(|node| {
             node.annotations
                 .iter()
-                .any(|annotation| is_config_annotation(&annotation.key))
+                .any(|annotation| cross_file_keys.contains(annotation.key.as_str()))
         })
 }
 

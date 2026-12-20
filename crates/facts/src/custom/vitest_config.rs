@@ -35,6 +35,10 @@ pub const VITEST_CONFIG: AnnotationKey<soll_vitest_config::VitestConfig> =
 pub const VITEST_WORKSPACE: AnnotationKey<soll_vitest_config::VitestWorkspace> =
     AnnotationKey::new("vitest_workspace", TypeTag::VitestWorkspace);
 
+/// Name of the per-file alias map annotation that the Vitest reducer derives
+/// from the output of [`VitestConfigCollector`].
+pub const VITEST_ALIASES_NAME: &str = "vitest_aliases";
+
 /// Extracts Vitest configuration from `vitest.config.*` and `vitest.workspace.*` files.
 ///
 /// Operates in three modes depending on the file type and name:
@@ -131,6 +135,14 @@ impl FactCollector for VitestConfigCollector {
     /// Requires the full AST so the JS parser can walk the object expression.
     fn ast_requirement(&self) -> AstRequirement {
         AstRequirement::FullAst
+    }
+
+    fn writes_cross_file_annotations(&self) -> &[&'static str] {
+        &[
+            VITEST_CONFIG.name,
+            VITEST_WORKSPACE.name,
+            VITEST_ALIASES_NAME,
+        ]
     }
 
     /// Restricts deep AST parsing to `vitest.config.*` and `vitest.workspace.*` files.
