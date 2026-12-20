@@ -1,0 +1,337 @@
+use std::path::Path;
+use std::process::Command;
+
+use serde_json::Value;
+use tempfile::TempDir;
+
+const USER_PROTO: &str = "proto/acme/v1/user.proto";
+const USER_PAGE: &str = "apps/web/src/user-page.ts";
+const ORDER_PAGE: &str = "apps/web/src/order-page.ts";
+const GENERATE_MJS: &str = "packages/proto/scripts/generate.mjs";
+const UNRESOLVED_MARK: &str = "cannot resolve";
+
+const PROTO_PACKAGE_FILES: [(&str, &str); 10] = [
+    (
+        "package.json",
+        r#"{ "name": "acme-root", "private": true, "workspaces": ["apps/*", "packages/*"] }"#,
+    ),
+    ("packages/proto/.gitignore", "src/generated/\n"),
+    (
+        "packages/proto/package.json",
+        r#"{
+            "name": "@acme/proto",
+            "scripts": { "generate": "node scripts/generate.mjs" },
+            "exports": {
+                "./*": {
+                    "types": "./src/generated/*_pb.d.ts",
+                    "default": "./src/generated/*_pb.js"
+                }
+            }
+        }"#,
+    ),
+    (GENERATE_MJS, "export const generate = () => {};\n"),
+    (
+        USER_PROTO,
+        "syntax = \"proto3\";\npackage acme.v1;\nmessage User { string name = 1; }\n",
+    ),
+    (
+        "proto/acme/v1/order.proto",
+        "syntax = \"proto3\";\npackage acme.v1;\nmessage Order { string id = 1; }\n",
+    ),
+    ("apps/web/package.json", r#"{ "name": "@acme/web" }"#),
+    (
+        USER_PAGE,
+        "import { User } from \"@acme/proto/acme/v1/user\";\nexport const page = User;\n",
+    ),
+    (
+        ORDER_PAGE,
+        "import { Order } from \"@acme/proto/acme/v1/order\";\nexport const page = Order;\n",
+    ),
+    ("apps/web/src/other.ts", "export const other = 1;\n"),
+];
+
+fn git(repository: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .args(args)
+        .current_dir(repository)
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "commit.gpgsign")
+        .env("GIT_CONFIG_VALUE_0", "false")
+        .env("GIT_AUTHOR_NAME", "Fixture")
+        .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Fixture")
+        .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
+        .output()
+        .expect("git runs")
+        .status;
+    assert!(status.success(), "git {args:?}");
+}
+
+fn write(repository: &Path, path: &str, content: &str) {
+    let file = repository.join(path);
+    std::fs::create_dir_all(file.parent().expect("a parent directory")).expect("directories");
+    std::fs::write(file, content).expect("a fixture file");
+}
+
+fn repository_with(files: &[(&str, &str)]) -> TempDir {
+    let repository = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    for (path, content) in files {
+        write(repository.path(), path, content);
+    }
+    git(repository.path(), &["init", "--quiet"]);
+    git(repository.path(), &["add", "--all"]);
+    git(
+        repository.path(),
+        &["commit", "--quiet", "-m", "synthetic fixture"],
+    );
+    repository
+}
+
+fn proto_repository(extra_files: &[(&str, &str)]) -> TempDir {
+    let files: Vec<(&str, &str)> = PROTO_PACKAGE_FILES
+        .iter()
+        .chain(extra_files)
+        .copied()
+        .collect();
+    repository_with(&files)
+}
+
+fn diagnose_write(repository: &Path) -> String {
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(["diagnose", "--write"])
+        .current_dir(repository)
+        .output()
+        .expect("soll runs");
+    assert!(
+        output.status.success(),
+        "diagnose failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    std::fs::read_to_string(repository.join("soll.toml")).expect("diagnose wrote soll.toml")
+}
+
+fn affected(repository: &Path, changed: &str) -> Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(["affected", "--changed", changed])
+        .current_dir(repository)
+        .output()
+        .expect("soll runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("soll printed no JSON envelope: {error}: {stdout}"))
+}
+
+fn unresolved_count(envelope: &Value) -> usize {
+    envelope["errors"]
+        .as_array()
+        .expect("the envelope has errors")
+        .iter()
+        .filter(|error| {
+            error["message"]
+                .as_str()
+                .is_some_and(|message| message.contains(UNRESOLVED_MARK))
+        })
+        .count()
+}
+
+fn selected_files(envelope: &Value) -> Vec<String> {
+    let mut files: Vec<String> = envelope["data"]["files"]
+        .as_array()
+        .expect("the data has files")
+        .iter()
+        .filter_map(|entry| entry["path"].as_str().map(str::to_string))
+        .collect();
+    files.sort_unstable();
+    files
+}
+
+fn rules(written: &str) -> Vec<(String, Vec<String>)> {
+    let parsed: toml::Value = toml::from_str(written).expect("the written soll.toml parses");
+    let Some(section) = parsed
+        .get("plugins")
+        .and_then(|plugins| plugins.get("generated-sources"))
+    else {
+        return Vec::new();
+    };
+    section["rules"]
+        .as_array()
+        .expect("rules is an array")
+        .iter()
+        .map(|rule| {
+            (
+                rule["output"].as_str().expect("an output").to_string(),
+                rule["sources"]
+                    .as_array()
+                    .expect("sources")
+                    .iter()
+                    .map(|source| source.as_str().expect("a source").to_string())
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+fn strings(values: &[&str]) -> Vec<String> {
+    values.iter().map(|value| value.to_string()).collect()
+}
+
+#[test]
+fn diagnose_write_creates_one_rule_for_the_workspace_package_with_generated_exports() {
+    let repository = proto_repository(&[]);
+
+    let written = diagnose_write(repository.path());
+
+    assert_eq!(
+        rules(&written),
+        [(
+            "packages/proto/src/generated/{path}_pb.d.ts".to_string(),
+            strings(&["proto/{path}.proto", GENERATE_MJS])
+        )],
+        "{written}"
+    );
+}
+
+#[test]
+fn diagnose_write_names_the_count_of_resolved_imports_in_a_comment_of_the_rule() {
+    let repository = proto_repository(&[]);
+
+    let written = diagnose_write(repository.path());
+
+    assert!(
+        written
+            .lines()
+            .any(|line| line.trim_start().starts_with('#') && line.contains("2 unresolved")),
+        "{written}"
+    );
+}
+
+#[test]
+fn diagnose_write_makes_a_schema_change_select_the_importer_and_drops_the_unresolved_count() {
+    let repository = proto_repository(&[]);
+    let before = affected(repository.path(), USER_PROTO);
+    assert_eq!(unresolved_count(&before), 2);
+    assert_eq!(selected_files(&before), [USER_PROTO]);
+
+    diagnose_write(repository.path());
+    let after = affected(repository.path(), USER_PROTO);
+
+    assert_eq!(unresolved_count(&after), 0, "{after}");
+    let files = selected_files(&after);
+    assert!(files.contains(&USER_PAGE.to_string()), "{files:?}");
+    assert!(!files.contains(&ORDER_PAGE.to_string()), "{files:?}");
+}
+
+#[test]
+fn diagnose_write_creates_one_rule_for_a_relative_import_into_an_ignored_directory() {
+    let repository = repository_with(&[
+        (".gitignore", "src/gen/\n"),
+        (
+            "src/app.ts",
+            "import { User } from \"./gen/acme/user_pb.js\";\nexport const app = User;\n",
+        ),
+        ("schemas/acme/user.proto", "syntax = \"proto3\";\n"),
+        ("src/other.ts", "export const other = 1;\n"),
+    ]);
+
+    let written = diagnose_write(repository.path());
+
+    assert_eq!(
+        rules(&written),
+        [(
+            "src/gen/{path}_pb.js".to_string(),
+            strings(&["schemas/{path}.proto"])
+        )],
+        "{written}"
+    );
+}
+
+#[test]
+fn diagnose_write_writes_no_generated_sources_section_without_an_import_into_an_ignored_path() {
+    let repository = repository_with(&[
+        (".gitignore", "dist/\n"),
+        (
+            "src/app.ts",
+            "import { other } from \"./other\";\nexport const app = other;\n",
+        ),
+        ("src/other.ts", "export const other = 1;\n"),
+    ]);
+
+    let written = diagnose_write(repository.path());
+
+    assert!(!written.contains("generated-sources"), "{written}");
+    assert!(!written.contains("plugins.generated"), "{written}");
+}
+
+#[test]
+fn diagnose_write_gives_a_group_without_a_source_pattern_a_count_comment_and_no_rule() {
+    let repository = repository_with(&[
+        (".gitignore", "src/gen/\n"),
+        (
+            "src/app.ts",
+            "import { A } from \"./gen/a_pb\";\nimport { B } from \"./gen/b_pb\";\nexport const app = [A, B];\n",
+        ),
+        ("schemas/a.proto", "syntax = \"proto3\";\n"),
+    ]);
+
+    let written = diagnose_write(repository.path());
+
+    assert_eq!(rules(&written), []);
+    assert!(
+        written.lines().any(|line| line.starts_with('#')
+            && line.contains("2 unresolved")
+            && line.contains("src/gen")),
+        "{written}"
+    );
+}
+
+#[test]
+fn diagnose_write_lists_the_header_files_of_the_generated_plugin_as_one_glob() {
+    let header = |source: &str| {
+        format!(
+            "// @soll-generated\n// @soll-source {source}\n// @soll-hash 0000\n// @end-soll-generated\nconsole.log(1);\n"
+        )
+    };
+    let repository = repository_with(&[
+        (
+            ".github/actions/a/dist/index.js",
+            &header(".github/actions/a/src/main.ts"),
+        ),
+        (
+            ".github/actions/b/dist/index.js",
+            &header(".github/actions/b/src/main.ts"),
+        ),
+        (".github/actions/a/src/main.ts", "export const a = 1;\n"),
+        (".github/actions/b/src/main.ts", "export const b = 1;\n"),
+    ]);
+
+    let written = diagnose_write(repository.path());
+
+    let parsed: toml::Value = toml::from_str(&written).expect("the written soll.toml parses");
+    assert_eq!(
+        parsed["plugins"]["generated"]["files"]
+            .as_array()
+            .expect("files"),
+        &[toml::Value::String(
+            ".github/actions/*/dist/*.js".to_string()
+        )],
+        "{written}"
+    );
+}
+
+#[test]
+fn diagnose_write_output_is_valid_config_and_a_second_write_gives_the_same_bytes() {
+    let repository = proto_repository(&[]);
+
+    let first = diagnose_write(repository.path());
+    let second = diagnose_write(repository.path());
+
+    toml::from_str::<toml::Value>(&first).expect("the written soll.toml parses");
+    let config = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .arg("config")
+        .current_dir(repository.path())
+        .output()
+        .expect("soll runs");
+    assert!(config.status.success(), "{config:?}");
+    assert_eq!(first, second);
+    assert!(first.contains("generated-sources"), "{first}");
+}
