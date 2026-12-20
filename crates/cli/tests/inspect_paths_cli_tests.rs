@@ -372,3 +372,34 @@ fn depth_two_paths_list_the_importers_of_a_file_in_a_cycle() {
         "import src/b.ts\nimport src/c.ts\nimporter src/b.ts\nimporter src/c.ts\nimporter src/d.ts\n"
     );
 }
+
+fn assert_rejected_with_paths(repo: &TempDir, extra: &[&str], flag: &str) {
+    let mut args = vec!["src/b.ts", "--format", "paths"];
+    args.extend_from_slice(extra);
+    let out = inspect(repo.path(), &args);
+
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(stdout(&out), "");
+    let lines = stderr_lines(&out);
+    assert_eq!(lines.len(), 1, "stderr: {lines:?}");
+    assert!(lines[0].contains(flag), "stderr: {lines:?}");
+}
+
+#[test]
+fn output_with_paths_format_is_an_error_with_one_stderr_line() {
+    let repo = chain_repo();
+    assert_rejected_with_paths(&repo, &["--output", "graph.svg"], "--output");
+    assert!(!repo.path().join("graph.svg").exists());
+}
+
+#[test]
+fn hide_with_paths_format_is_an_error_with_one_stderr_line() {
+    let repo = chain_repo();
+    assert_rejected_with_paths(&repo, &["--hide", "annotations"], "--hide");
+}
+
+#[test]
+fn show_with_paths_format_is_an_error_with_one_stderr_line() {
+    let repo = chain_repo();
+    assert_rejected_with_paths(&repo, &["--show", "testCase"], "--show");
+}
