@@ -466,21 +466,29 @@ impl Pipeline {
                 }
             }
 
+            let inline_kept = inline_type_only
+                && !is_type_only
+                && *inline_kept_by_dir
+                    .entry(
+                        from_path
+                            .parent()
+                            .map(Path::to_path_buf)
+                            .unwrap_or_default(),
+                    )
+                    .or_insert_with(|| {
+                        soll_resolver::tsconfig::keeps_inline_type_imports(
+                            &ctx.root.join(&from_path),
+                            ctx.vfs,
+                        )
+                    });
+            let erased_by_compiler = is_type_only || (inline_type_only && !inline_kept);
+
             match resolution {
                 SpecifierResolution::Resolved { file_id, .. } => {
                     let kind = if is_dynamic {
                         EdgeKind::Dynamic
                     } else if inline_type_only && !is_type_only {
-                        let dir = from_path.parent().map(Path::to_path_buf);
-                        let keeps = *inline_kept_by_dir
-                            .entry(dir.unwrap_or_default())
-                            .or_insert_with(|| {
-                                soll_resolver::tsconfig::keeps_inline_type_imports(
-                                    &ctx.root.join(&from_path),
-                                    ctx.vfs,
-                                )
-                            });
-                        if keeps {
+                        if inline_kept {
                             symbol_flow = None;
                             EdgeKind::SideEffect
                         } else {
@@ -507,7 +515,7 @@ impl Pipeline {
                     ctx.graph.add_edge(FileEdge {
                         from: from_file_id,
                         to: placeholder_id,
-                        is_type_only,
+                        is_type_only: erased_by_compiler,
                         kind: EdgeKind::Unresolved,
                         symbol_flow,
                         raw_specifier: Some(spec_id),
