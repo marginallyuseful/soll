@@ -43,6 +43,34 @@ The generated `soll.toml` lives in your project root. Commit it so your team sha
 | `package-manager` | Resolve bare specifiers via `node_modules` |
 | `barrels` | Track barrel file (index.ts) re-exports for precise scoping |
 
+### Generated files
+
+`soll diagnose --write` also writes the setup for generated files.
+
+An import can point into a directory that git ignores, for example `packages/proto/src/generated`. A generator writes that directory at install time. Soll finds no source file and reports `UnresolvedImport`. Diagnose collects these imports and writes one `[plugins.generated-sources]` rule for each group that it can pair with tracked input files:
+
+```toml
+[plugins.generated-sources]
+rules = [
+  # 150 unresolved import(s) resolved by this rule
+  { output = "packages/proto/src/generated/{path}_pb.d.ts", sources = ["proto/{path}.proto", "packages/proto/scripts/generate.mjs"] },
+]
+```
+
+- Diagnose groups the imports by the ignored directory and the output suffix (`_pb`, `_grpc_pb`, `.pb`, `.gen` and the file extension).
+- A rule needs one input pattern, such as `proto/{path}.proto`, that matches every output of the group.
+- The tracked scripts that a `generate` script of the package runs are sources without a placeholder.
+- A group without a consistent input pattern gets one comment line with its import count and no rule.
+
+Tracked files with a `@soll-generated` header in a `dist`, `build`, `generated` or `out` directory give the `files` globs of `[plugins.generated]`:
+
+```toml
+[plugins.generated]
+files = [".github/actions/*/dist/*.js"]
+```
+
+See [workspace config](../context/workspace-config.md) for the rule syntax.
+
 ## Explore your import graph
 
 ### Inspect a single file

@@ -27,7 +27,7 @@ Soll builds a file-level import graph and computes the minimal affected set for 
 brew tap marginallyuseful/tap
 brew install soll
 
-soll diagnose --write   # auto-detect your project and write soll.toml
+soll diagnose --write   # auto-detect your project and write soll.toml, with the generated-file setup
 soll inspect src/foo.ts # explore the import graph
 soll affected --base main  # see what your branch changed
 ```
