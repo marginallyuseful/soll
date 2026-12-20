@@ -82,29 +82,37 @@ pub struct PluginSnapshot {
 ///
 /// Edges are keyed by `(from, to)` and nodes by `path`. Entries of `new`
 /// replace entries of `existing` with the same key. Without an existing
-/// snapshot the result is a copy of `new`.
+/// snapshot the result is a copy of `new`. The result lists nodes by path
+/// and edges by `(from, to)`, so equal content gives equal serialized bytes.
 pub fn merge_snapshots(existing: Option<PluginSnapshot>, new: &PluginSnapshot) -> PluginSnapshot {
-    let Some(mut old) = existing else {
-        return new.clone();
+    let mut merged = match existing {
+        Some(old) => {
+            let mut edge_map: HashMap<(String, String), PluginEdge> = old
+                .edges
+                .into_iter()
+                .map(|e| ((e.from.clone(), e.to.clone()), e))
+                .collect();
+            for edge in &new.edges {
+                edge_map.insert((edge.from.clone(), edge.to.clone()), edge.clone());
+            }
+            let mut node_map: HashMap<String, PluginNode> =
+                old.nodes.into_iter().map(|n| (n.path.clone(), n)).collect();
+            for node in &new.nodes {
+                node_map.insert(node.path.clone(), node.clone());
+            }
+            PluginSnapshot {
+                schema_version: PLUGIN_STORE_SCHEMA_VERSION,
+                nodes: node_map.into_values().collect(),
+                edges: edge_map.into_values().collect(),
+            }
+        }
+        None => new.clone(),
     };
-    let mut edge_map: HashMap<(String, String), PluginEdge> = old
+    merged.nodes.sort_by(|a, b| a.path.cmp(&b.path));
+    merged
         .edges
-        .drain(..)
-        .map(|e| ((e.from.clone(), e.to.clone()), e))
-        .collect();
-    for edge in &new.edges {
-        edge_map.insert((edge.from.clone(), edge.to.clone()), edge.clone());
-    }
-    let mut node_map: HashMap<String, PluginNode> =
-        old.nodes.drain(..).map(|n| (n.path.clone(), n)).collect();
-    for node in &new.nodes {
-        node_map.insert(node.path.clone(), node.clone());
-    }
-    PluginSnapshot {
-        schema_version: PLUGIN_STORE_SCHEMA_VERSION,
-        nodes: node_map.into_values().collect(),
-        edges: edge_map.into_values().collect(),
-    }
+        .sort_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
+    merged
 }
 
 /// Resolve the path where a plugin's snapshot file is stored.
