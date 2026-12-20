@@ -398,7 +398,8 @@ struct InspectArgs {
     ///
     /// `paths` prints one line per file: `import <path>` for a file that the
     /// inspected file depends on, `importer <path>` for a file that depends
-    /// on it. Messages go to stderr.
+    /// on it. Messages go to stderr. `--output`, `--hide` and `--show` are
+    /// errors with this format.
     #[arg(long, default_value = "json")]
     format: String,
 
@@ -1175,6 +1176,18 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     if args.max.is_some() && !paths_mode {
         eprintln!("error: --max needs --format paths");
         return Err(1);
+    }
+
+    if paths_mode {
+        let ignored = [
+            ("--output", args.output.is_some()),
+            ("--hide", !args.hide.is_empty()),
+            ("--show", !args.show.is_empty()),
+        ];
+        if let Some((flag, _)) = ignored.iter().find(|(_, given)| *given) {
+            eprintln!("error: {flag} does not apply to --format paths");
+            return Err(1);
+        }
     }
 
     // Validate mutual exclusivity of --hide/--show and --exclude/--include.

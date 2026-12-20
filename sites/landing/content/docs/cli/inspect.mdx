@@ -84,6 +84,8 @@ importer src/pages/Settings.tsx
 
 The output has no JSON envelope. Errors and notes go to stderr. When the file is not in the graph, the command prints one line to stderr and exits with code 1. The `--exclude` and `--include` filters apply to the traversal.
 
+The options `--output`, `--hide` and `--show` do not apply to this format. With `--format paths`, each of them prints one line to stderr and exits with code 1.
+
 ### Cap the lines
 
 Use `--max <N>` with `--format paths` to print at most N lines for each direction. The cap applies after the sort, so the command keeps the first N paths of each group:
