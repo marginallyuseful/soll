@@ -12,7 +12,7 @@ fn workspace_topology_serde_round_trip() {
             source_entry: None,
         }],
     );
-    let json = serde_json::to_string(&topology).unwrap();
+    let json = soll_core::json::to_string(&topology).unwrap();
     let restored: WorkspaceTopology = serde_json::from_str(&json).unwrap();
     assert_eq!(restored.len(), 1);
     assert_eq!(restored.find_by_name("pkg-a").unwrap().name, "pkg-a");

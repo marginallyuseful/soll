@@ -406,7 +406,7 @@ fn skip_reason_derives_correctly() {
 #[test]
 fn jest_config_serde_roundtrip() {
     let cfg = parse_json(&json(r#"{ "preset": "ts-jest" }"#));
-    let serialized = serde_json::to_string(&cfg).expect("must serialize");
+    let serialized = soll_core::json::to_string(&cfg).expect("must serialize");
     let deserialized: JestConfig = serde_json::from_str(&serialized).expect("must deserialize");
     assert_eq!(cfg, deserialized);
 }

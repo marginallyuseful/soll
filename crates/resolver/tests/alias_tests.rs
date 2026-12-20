@@ -108,7 +108,7 @@ fn test_alias_resolution_serde_roundtrip() {
             },
         ],
     };
-    let json = serde_json::to_string(&map).expect("serialize");
+    let json = soll_core::json::to_string(&map).expect("serialize");
     let deserialized: AliasMap = serde_json::from_str(&json).expect("deserialize");
     assert_eq!(map, deserialized);
 }

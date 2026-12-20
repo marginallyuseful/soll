@@ -56,6 +56,7 @@ fn stdout_of_soll(root: &Path, args: &[&str]) -> String {
     stdout
 }
 
+#[allow(clippy::disallowed_methods)]
 fn with_sorted_keys(stdout: &str) -> String {
     let mut value: serde_json::Value = serde_json::from_str(stdout)
         .unwrap_or_else(|e| panic!("soll output was not valid JSON: {e}\nstdout: {stdout}"));
@@ -71,6 +72,7 @@ fn a_plugin_projection_prints_its_envelope_with_sorted_keys() {
     assert_eq!(stdout, with_sorted_keys(&stdout));
 }
 
+#[allow(clippy::disallowed_methods)]
 fn assert_keys_sorted_at_each_level(value: &serde_json::Value, location: &str) {
     match value {
         serde_json::Value::Object(map) => {
@@ -91,6 +93,7 @@ fn assert_keys_sorted_at_each_level(value: &serde_json::Value, location: &str) {
     }
 }
 
+#[allow(clippy::disallowed_methods)]
 fn without_timing(stdout: &str) -> String {
     let mut value: serde_json::Value = serde_json::from_str(stdout)
         .unwrap_or_else(|e| panic!("soll output was not valid JSON: {e}\nstdout: {stdout}"));
