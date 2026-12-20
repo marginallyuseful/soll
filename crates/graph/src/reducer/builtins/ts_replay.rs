@@ -11,6 +11,7 @@ use crate::reducer::builtins::resolve_utils::{bare_package_name, is_relative_spe
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 
+/// Resolves an import as TypeScript does, through the replay in soll-resolver.
 #[derive(Debug, Default)]
 pub struct TsReplayReducer {
     replay: OnceLock<Option<TsReplay>>,
