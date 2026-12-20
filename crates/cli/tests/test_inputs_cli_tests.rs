@@ -1,0 +1,329 @@
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::process::Command;
+
+use tempfile::TempDir;
+
+const STORIES_TEST: &str = "packages/ui/test/stories.test.ts";
+const MARKS_TEST: &str = "packages/ui/test/marks.test.ts";
+const STYLES_TEST: &str = "packages/app/test/bundle/styles.test.ts";
+const ENTRY_TEST: &str = "packages/app/test/bundle/entry.test.ts";
+const UNRELATED: &str = "packages/other/src/unrelated.ts";
+
+const STORIES_TEST_SOURCE: &str = r#"import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, it } from "vitest";
+
+const PACKAGE = fileURLToPath(new URL("..", import.meta.url));
+
+it("every story has a title", () => {
+  const stories = readdirSync(join(PACKAGE, "src"), { recursive: true })
+    .map(String)
+    .filter((file) => file.endsWith(".stories.tsx"));
+  for (const file of stories) {
+    expect(readFileSync(join(PACKAGE, "src", file), "utf8")).toContain("title:");
+  }
+});
+"#;
+
+const MARKS_TEST_SOURCE: &str = r#"import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+
+const SOURCE = new URL("../src", import.meta.url);
+
+function walk(directory: string): string[] {
+  return readdirSync(directory, { recursive: true })
+    .map(String)
+    .filter((file) => file.endsWith(".css") || file.endsWith(".tsx"))
+    .map((file) => join(directory, file));
+}
+
+it("every marker has an entry", () => {
+  const marks = walk(SOURCE.pathname).flatMap((file) =>
+    [...readFileSync(file, "utf8").matchAll(/@mark (\w+)/g)].map((match) => match[1]),
+  );
+  const entries = readFileSync(new URL("../MARKS.md", import.meta.url), "utf8");
+  for (const mark of marks) {
+    expect(entries).toContain(mark);
+  }
+});
+"#;
+
+const CLIENT_SOURCE: &str = r#"import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const DIST = join(process.cwd(), "dist");
+
+export function outputs(): string[] {
+  return readdirSync(DIST).map((file) => readFileSync(join(DIST, file), "utf8"));
+}
+"#;
+
+const STYLES_TEST_SOURCE: &str = r#"import { readdirSync } from "node:fs";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+import { outputs } from "./client";
+
+it("the bundle keeps every css file", () => {
+  const css = readdirSync(join(process.cwd(), "src"), { recursive: true })
+    .map(String)
+    .filter((file) => file.endsWith(".css"));
+  expect(outputs().length).toBeGreaterThanOrEqual(css.length);
+});
+"#;
+
+const ENTRY_TEST_SOURCE: &str = r#"import { fileURLToPath } from "node:url";
+import { build } from "vite";
+import { expect, it } from "vitest";
+
+const WINDOW = "src/shell/Window.tsx";
+const SETTINGS = "src/shell/Settings.tsx";
+
+function host(modules: string[]): string {
+  return modules
+    .map((module) => fileURLToPath(new URL(`../../${module}`, import.meta.url)))
+    .map((path, index) => `import * as m${index} from ${JSON.stringify(path)};`)
+    .join("\n");
+}
+
+it("the bundle keeps the named pages", async () => {
+  const output = await build({ write: false, plugins: [{ name: "host", load: () => host([WINDOW, SETTINGS]) }] });
+  expect(JSON.stringify(output)).toContain("Window");
+});
+"#;
+
+fn fixture_files() -> Vec<(&'static str, &'static str)> {
+    vec![
+        (
+            "package.json",
+            r#"{ "name": "acme", "private": true, "workspaces": ["packages/*"] }"#,
+        ),
+        (
+            "packages/ui/package.json",
+            r#"{ "name": "@acme/ui", "version": "1.0.0" }"#,
+        ),
+        (
+            "packages/ui/src/Button.tsx",
+            "import \"./button.css\";\nexport const Button = () => null;\n",
+        ),
+        (
+            "packages/ui/src/button.css",
+            "/* @mark button */\n.button { color: red; }\n",
+        ),
+        (
+            "packages/ui/src/Button.stories.tsx",
+            "import { Button } from \"./Button\";\nexport default { title: \"Button\", component: Button };\n",
+        ),
+        (
+            "packages/ui/src/card/Card.stories.tsx",
+            "export default { title: \"Card\" };\n",
+        ),
+        ("packages/ui/MARKS.md", "# Marks\n\n- button\n"),
+        (STORIES_TEST, STORIES_TEST_SOURCE),
+        (MARKS_TEST, MARKS_TEST_SOURCE),
+        (
+            "packages/theme/package.json",
+            r#"{ "name": "@acme/theme", "version": "1.0.0" }"#,
+        ),
+        (
+            "packages/theme/src/colors.module.css",
+            ".primary { color: blue; }\n",
+        ),
+        (
+            "packages/pages/package.json",
+            r#"{ "name": "@acme/pages", "version": "1.0.0", "main": "src/index.ts" }"#,
+        ),
+        (
+            "packages/pages/src/index.ts",
+            "export { homeTitle } from \"./home\";\n",
+        ),
+        (
+            "packages/pages/src/home.ts",
+            "export const homeTitle = \"Home\";\n",
+        ),
+        (
+            "packages/app/package.json",
+            r#"{ "name": "@acme/app", "version": "1.0.0", "dependencies": { "@acme/theme": "1.0.0", "@acme/pages": "1.0.0" } }"#,
+        ),
+        (
+            "packages/app/src/main.tsx",
+            "import styles from \"@acme/theme/src/colors.module.css\";\nexport const primary = styles.primary;\n",
+        ),
+        (
+            "packages/app/src/shell/Window.tsx",
+            "import { homeTitle } from \"@acme/pages\";\nexport const Window = () => homeTitle;\n",
+        ),
+        (
+            "packages/app/src/shell/Settings.tsx",
+            "export const Settings = () => null;\n",
+        ),
+        ("packages/app/test/bundle/client.ts", CLIENT_SOURCE),
+        (STYLES_TEST, STYLES_TEST_SOURCE),
+        (ENTRY_TEST, ENTRY_TEST_SOURCE),
+        (
+            "packages/other/package.json",
+            r#"{ "name": "@acme/other", "version": "1.0.0" }"#,
+        ),
+        (UNRELATED, "export const unrelated = 1;\n"),
+    ]
+}
+
+fn git(root: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "commit.gpgsign")
+        .env("GIT_CONFIG_VALUE_0", "false")
+        .env("GIT_AUTHOR_NAME", "Fixture")
+        .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Fixture")
+        .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
+        .output()
+        .expect("git runs");
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn repository() -> TempDir {
+    let repository = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    for (path, content) in fixture_files() {
+        let file = repository.path().join(path);
+        std::fs::create_dir_all(file.parent().expect("a parent directory")).expect("directories");
+        std::fs::write(file, content).expect("a fixture file");
+    }
+    git(repository.path(), &["init", "--quiet"]);
+    git(repository.path(), &["add", "--all"]);
+    git(repository.path(), &["commit", "--quiet", "-m", "fixture"]);
+    repository
+}
+
+fn selected(root: &Path, changed: &str) -> BTreeSet<String> {
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(["affected", "--no-cache", "--changed", changed])
+        .current_dir(root)
+        .output()
+        .expect("soll runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let envelope: serde_json::Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("soll printed no JSON envelope: {error}: {stdout}"));
+    envelope["data"]["files"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the envelope has no files: {stdout}"))
+        .iter()
+        .filter_map(|file| file["path"].as_str())
+        .map(str::to_string)
+        .collect()
+}
+
+fn assert_selects(root: &Path, changed: &str, test: &str) {
+    let files = selected(root, changed);
+    assert!(
+        files.contains(test),
+        "{changed} does not select {test}; selected: {files:?}"
+    );
+}
+
+fn assert_does_not_select(root: &Path, changed: &str, test: &str) {
+    let files = selected(root, changed);
+    assert!(
+        !files.contains(test),
+        "{changed} selects {test}; selected: {files:?}"
+    );
+}
+
+fn add_file(root: &Path, path: &str, content: &str) {
+    let file = root.join(path);
+    std::fs::create_dir_all(file.parent().expect("a parent directory")).expect("directories");
+    std::fs::write(file, content).expect("a new file");
+    git(root, &["add", path]);
+}
+
+#[test]
+fn test_inputs_story_scan_selects_the_test_for_a_changed_story() {
+    let repository = repository();
+    assert_selects(
+        repository.path(),
+        "packages/ui/src/card/Card.stories.tsx",
+        STORIES_TEST,
+    );
+}
+
+#[test]
+fn test_inputs_story_scan_selects_the_test_for_an_added_story() {
+    let repository = repository();
+    let added = "packages/ui/src/menu/Menu.stories.tsx";
+    add_file(
+        repository.path(),
+        added,
+        "export default { title: \"Menu\" };\n",
+    );
+    assert_selects(repository.path(), added, STORIES_TEST);
+}
+
+#[test]
+fn test_inputs_marker_scan_selects_the_test_for_a_changed_css_file() {
+    let repository = repository();
+    assert_selects(repository.path(), "packages/ui/src/button.css", MARKS_TEST);
+}
+
+#[test]
+fn test_inputs_marker_scan_selects_the_test_for_a_changed_markdown_file() {
+    let repository = repository();
+    assert_selects(repository.path(), "packages/ui/MARKS.md", MARKS_TEST);
+}
+
+#[test]
+fn test_inputs_css_module_change_selects_its_importer() {
+    let repository = repository();
+    assert_selects(
+        repository.path(),
+        "packages/theme/src/colors.module.css",
+        "packages/app/src/main.tsx",
+    );
+}
+
+#[test]
+fn test_inputs_bundle_scan_selects_the_test_for_a_css_module_of_another_package() {
+    let repository = repository();
+    assert_selects(
+        repository.path(),
+        "packages/theme/src/colors.module.css",
+        STYLES_TEST,
+    );
+}
+
+#[test]
+fn test_inputs_named_page_change_selects_its_importer() {
+    let repository = repository();
+    assert_selects(
+        repository.path(),
+        "packages/pages/src/home.ts",
+        "packages/app/src/shell/Window.tsx",
+    );
+}
+
+#[test]
+fn test_inputs_bundled_pages_select_the_test_for_a_module_of_another_package() {
+    let repository = repository();
+    assert_selects(repository.path(), "packages/pages/src/home.ts", ENTRY_TEST);
+}
+
+#[test]
+fn test_inputs_unrelated_change_selects_no_input_test() {
+    let repository = repository();
+    for test in [STORIES_TEST, MARKS_TEST, STYLES_TEST, ENTRY_TEST] {
+        assert_does_not_select(repository.path(), UNRELATED, test);
+    }
+}
+
+#[test]
+fn test_inputs_unrelated_change_is_selected_itself() {
+    let repository = repository();
+    assert_selects(repository.path(), UNRELATED, UNRELATED);
+}
