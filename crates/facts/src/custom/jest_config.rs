@@ -15,18 +15,54 @@
 //! [`file_filter`]: JestConfigCollector::file_filter
 //! [`data_file_filter`]: JestConfigCollector::data_file_filter
 
+use std::path::Path;
+
 use soll_core::{
-    category::Language, AnnotationKey, Diagnostic, DiagnosticBag, ErrorCode, Interner, TypeTag,
+    category::Language, AnnotationKey, Diagnostic, DiagnosticBag, ErrorCode, FileId, Interner,
+    TypeTag, Vfs,
 };
 use soll_jest_config::{parse_js, parse_json};
 
+use crate::custom::registry::FactCollectorRegistry;
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector, FileFilter,
 };
+use crate::extract::extract_file_fact_forcing_collector;
+use crate::types::FileFact;
 
 /// Typed annotation key for Jest configuration extracted from `jest.config.*` files.
 pub const JEST_CONFIG: AnnotationKey<soll_jest_config::JestConfig> =
     AnnotationKey::new("jest_config", TypeTag::JestConfig);
+
+/// Name that [`JestConfigCollector`] returns from [`FactCollector::name`].
+pub const JEST_CONFIG_COLLECTOR: &str = "JestConfig";
+
+/// Extracts a [`FileFact`] from a jest preset file.
+///
+/// A jest `preset` option can name a file with any name, so the jest config collector
+/// reads the file although its name is not `jest.config.*`. Other collectors run
+/// only when the path matches their `file_filter`, as in
+/// [`extract_file_fact`](crate::extract::extract_file_fact).
+pub fn extract_preset_file_fact(
+    path: &Path,
+    root: &Path,
+    file_id: FileId,
+    interner: &mut Interner,
+    vfs: &dyn Vfs,
+    diagnostics: &mut DiagnosticBag,
+    registry: &FactCollectorRegistry,
+) -> Option<FileFact> {
+    extract_file_fact_forcing_collector(
+        path,
+        root,
+        file_id,
+        interner,
+        vfs,
+        diagnostics,
+        registry,
+        JEST_CONFIG_COLLECTOR,
+    )
+}
 
 /// Extracts Jest configuration from `jest.config.*` files.
 ///
@@ -85,7 +121,7 @@ impl Default for JestConfigCollector {
 impl FactCollector for JestConfigCollector {
     /// Human-readable name used in timing output and diagnostics.
     fn name(&self) -> &str {
-        "JestConfig"
+        JEST_CONFIG_COLLECTOR
     }
 
     /// Languages this collector applies to when processing source files.

@@ -39,11 +39,14 @@ use std::time::Instant;
 use clap::{Args, Parser, Subcommand};
 
 use soll_cli::affected::{AffectedData, AffectedFileEntry, DeoptInfo};
-use soll_cli::diagnose::{generate_toml_recommendation, DiagnoseResult};
+use soll_cli::diagnose::{
+    generate_toml_recommendation, measure_plugin_contributions, DiagnoseResult,
+};
 use soll_cli::explain::{explain_affected, resolve_path};
 use soll_cli::generated_setup::{merge_into_existing, setup_notes, GeneratedSetup};
 use soll_cli::graph_builder::{
-    build_graph, build_graph_with_mode, build_graph_with_overlay, GraphBuildOptions, GraphTiming,
+    build_graph, build_graph_with_mode, build_graph_with_overlay, DiagnoseInputs,
+    GraphBuildOptions, GraphTiming,
 };
 use soll_cli::output::{
     AnalysisData, CliError, CliResponse, ConfigData, FactsCacheTiming, FileTimingEntry,
@@ -1480,15 +1483,25 @@ fn run_diagnose(args: DiagnoseArgs) -> Result<(), i32> {
     // Build the plugin registry with all defaults for full detection.
     let plugin_registry = PluginRegistry::new().with_defaults();
 
-    // Build using the graph_builder helper to get discovery + topology,
-    // but use build_with_attribution via the facts pipeline directly.
-    use soll_cli::graph_builder::build_graph_for_diagnose;
-    let build = build_graph_for_diagnose(&cwd, &OsFs, &plugin_registry, config).map_err(|e| {
+    let inputs = DiagnoseInputs::discover(&cwd, &OsFs).map_err(|e| {
         eprintln!("error: {e}");
         1i32
     })?;
+    let build = inputs.build_diagnose(&cwd, &OsFs, &plugin_registry, config);
 
     let diagnose_result = DiagnoseResult::from_attribution(&build.attribution, &build.result.graph);
+    let contributions = measure_plugin_contributions(
+        &cwd,
+        &OsFs,
+        &inputs,
+        &build.result.graph,
+        &diagnose_result.plugins_with_specifier_wins(),
+    )
+    .map_err(|e| {
+        eprintln!("error: {e}");
+        1i32
+    })?;
+    let diagnose_result = diagnose_result.with_plugin_contributions(contributions);
     let setup = GeneratedSetup::detect(&build, &cwd, &OsFs);
     let config_path = cwd.join("soll.toml");
     let recommendation = generate_toml_recommendation(&diagnose_result);

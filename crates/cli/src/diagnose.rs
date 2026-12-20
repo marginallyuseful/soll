@@ -6,20 +6,39 @@
 //! `soll.toml` that enables only the provisions, collectors, and plugins
 //! the project actually needs.
 //!
-//! No bespoke detection heuristics — the existing reducers *are* the
-//! detection logic. If `FileRelativeReducer` resolves imports, the
-//! project needs `file-relative`. If `Rust` reducer resolves specifiers,
-//! the project needs the `rust` plugin. Plugin-contributed reducers are
-//! mapped back to their owning plugin via [`reducer_to_plugin`].
-//! The Python and pytest plugins add graph edges, not specifier wins, so the
-//! graph nodes show them: a `.py` file, and a file that a pytest run collects.
+//! Three signals decide the recommendation:
+//!
+//! - The reducers. If `FileRelativeReducer` resolves imports, the project
+//!   needs `file-relative`. If the `Rust` reducer resolves specifiers, the
+//!   project needs the `rust` plugin. [`reducer_to_plugin`] maps a
+//!   plugin-contributed reducer to its owning plugin.
+//! - The graph nodes. The Python and pytest plugins add graph edges, not
+//!   specifier wins, so a `.py` file and a file that a pytest run collects
+//!   show them.
+//! - The measured contribution. [`measure_plugin_contributions`] builds the
+//!   graph once for each remaining plugin with that plugin disabled. The plugin
+//!   is enabled when the full graph has edges, annotations or external
+//!   packages that the build without it lacks.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
 
+use rayon::prelude::*;
+use soll_core::config::SollConfig;
+use soll_core::plugin_config::{PluginConfig, PluginEntry};
+use soll_core::vfs::Vfs;
 use soll_graph::reducer::builtins::barrel_classifier::BARREL;
 use soll_graph::reducer::pipeline::PipelineAttribution;
-use soll_graph::types::ImportGraph;
+use soll_graph::types::{EdgeKind, ImportGraph};
 use soll_plugin::builtins::pytest::PYTEST_TEST;
+use soll_plugin::registry::PluginRegistry;
+
+use crate::graph_builder::DiagnoseInputs;
+
+/// Number of per-plugin diagnose builds that run at the same time.
+///
+/// Each build holds a full graph in memory, so the peak memory grows with this width.
+pub const MAX_CONCURRENT_PLUGIN_BUILDS: usize = 3;
 
 const PYTHON_SUFFIX: &str = ".py";
 const PYTHON_PLUGIN: &str = "python";
@@ -41,6 +60,12 @@ pub struct DiagnoseResult {
     /// or fact collectors (without specifier reducers) are not detected by
     /// attribution alone.
     pub detected_plugins: HashSet<String>,
+    /// Graph elements each plugin adds beyond its specifier wins, keyed by plugin name.
+    ///
+    /// Measured by building the graph without the plugin and counting the edges,
+    /// node annotations and external packages that only the full build has.
+    /// A plugin with a count above zero is recommended as enabled.
+    pub plugin_contributions: BTreeMap<String, usize>,
 }
 
 impl DiagnoseResult {
@@ -66,8 +91,131 @@ impl DiagnoseResult {
             reducer_wins,
             has_barrel_annotations,
             detected_plugins,
+            plugin_contributions: BTreeMap::new(),
         }
     }
+
+    /// Returns the plugins that own a reducer with a specifier win.
+    ///
+    /// These plugins are enabled by the win and need no measurement.
+    pub fn plugins_with_specifier_wins(&self) -> HashSet<String> {
+        self.reducer_wins
+            .iter()
+            .filter(|(_, count)| **count > 0)
+            .filter_map(|(name, _)| reducer_to_plugin(name))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Returns the result with the measured plugin contributions set.
+    pub fn with_plugin_contributions(mut self, contributions: BTreeMap<String, usize>) -> Self {
+        self.plugin_contributions = contributions;
+        self
+    }
+}
+
+/// Counts the graph elements that `with_plugin` has and `without_plugin` lacks.
+///
+/// Elements are file edges (by importer path, target path and kind), node
+/// annotation keys (by path) and external packages. An annotation that
+/// [`soll_core::annotations::Annotation::is_empty`] reports as empty is not counted.
+pub fn graph_contribution(with_plugin: &ImportGraph, without_plugin: &ImportGraph) -> usize {
+    let edges_without = edge_keys(without_plugin);
+    let annotations_without = annotation_keys(without_plugin);
+    let new_edges = edge_keys(with_plugin).difference(&edges_without).count();
+    let new_annotations = annotation_keys(with_plugin)
+        .difference(&annotations_without)
+        .count();
+    let new_externals = with_plugin
+        .external_node_count()
+        .saturating_sub(without_plugin.external_node_count());
+    new_edges + new_annotations + new_externals
+}
+
+fn edge_keys(graph: &ImportGraph) -> HashSet<(String, String, EdgeKind)> {
+    graph
+        .edge_arena()
+        .iter()
+        .filter_map(|edge| {
+            let from = graph.node(edge.from)?.path.as_str().to_owned();
+            let to = graph.node(edge.to)?.path.as_str().to_owned();
+            Some((from, to, edge.kind))
+        })
+        .collect()
+}
+
+#[allow(clippy::disallowed_methods)]
+fn annotation_keys(graph: &ImportGraph) -> HashSet<(String, String)> {
+    graph
+        .nodes()
+        .flat_map(|node| {
+            let path = node.path.as_str();
+            node.annotations
+                .raw_entries()
+                .iter()
+                .filter(|annotation| !annotation.is_empty())
+                .map(move |annotation| (path.to_owned(), annotation.key.clone()))
+        })
+        .collect()
+}
+
+/// Measures what one built-in plugin adds to the graph of `root`.
+///
+/// Builds the graph with `plugin_name` disabled from the shared `inputs` and compares
+/// it with `full_graph`. Returns the count of graph elements that only the full graph has.
+pub fn measure_plugin_contribution(
+    root: &Path,
+    vfs: &dyn Vfs,
+    inputs: &DiagnoseInputs,
+    full_graph: &ImportGraph,
+    plugin_name: &str,
+) -> Result<usize, String> {
+    let disabled = PluginConfig {
+        plugins: BTreeMap::from([(plugin_name.to_owned(), PluginEntry::Enabled(false))]),
+    };
+    let registry = PluginRegistry::new()
+        .with_defaults()
+        .with_config(&disabled)?;
+    let (without_plugin, _) = inputs.build(root, vfs, &registry, SollConfig::all_provisions());
+    Ok(graph_contribution(full_graph, &without_plugin.graph))
+}
+
+/// Measures what each built-in plugin adds to the graph of `root`.
+///
+/// For every plugin in [`ALL_BUILTIN_PLUGINS`] that is not in `skip`, builds the
+/// graph with that plugin disabled and compares it with `full_graph`. The builds
+/// share `inputs` and run on a rayon pool of [`MAX_CONCURRENT_PLUGIN_BUILDS`]
+/// threads. The nested parallelism of each build uses the same pool.
+/// Returns the count of graph elements per plugin name.
+pub fn measure_plugin_contributions(
+    root: &Path,
+    vfs: &dyn Vfs,
+    inputs: &DiagnoseInputs,
+    full_graph: &ImportGraph,
+    skip: &HashSet<String>,
+) -> Result<BTreeMap<String, usize>, String> {
+    let plugins: Vec<&str> = ALL_BUILTIN_PLUGINS
+        .iter()
+        .copied()
+        .filter(|plugin_name| !skip.contains(*plugin_name))
+        .collect();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(MAX_CONCURRENT_PLUGIN_BUILDS)
+        .build()
+        .map_err(|error| format!("cannot create the plugin build pool: {error}"))?;
+    let counts: Vec<Result<usize, String>> = pool.install(|| {
+        plugins
+            .par_iter()
+            .map(|plugin_name| {
+                measure_plugin_contribution(root, vfs, inputs, full_graph, plugin_name)
+            })
+            .collect()
+    });
+    plugins
+        .into_iter()
+        .zip(counts)
+        .map(|(plugin_name, count)| Ok((plugin_name.to_owned(), count?)))
+        .collect()
 }
 
 fn plugins_detected_from_nodes(graph: &ImportGraph) -> HashSet<String> {
@@ -118,9 +266,9 @@ fn reducer_to_plugin(reducer_name: &str) -> Option<&'static str> {
 
 /// All built-in plugin names, in standard registration order.
 ///
-/// Used by [`generate_toml_recommendation`] to emit a `[plugins]` section
-/// that covers all built-in plugins, marking detected ones as `true` and
-/// undetected ones as `false`.
+/// Used by [`generate_toml_recommendation`] and [`measure_plugin_contributions`]
+/// to cover all built-in plugins. A plugin is `true` when it resolved a
+/// specifier or adds graph elements, and `false` when it adds nothing.
 const ALL_BUILTIN_PLUGINS: &[&str] = &[
     "kotlin",
     "php",
@@ -213,28 +361,26 @@ pub fn generate_toml_recommendation(result: &DiagnoseResult) -> String {
 
     lines.push(String::new());
 
-    // [plugins] section — recommend which plugins to enable/disable
-    // based on which plugin-contributed reducers resolved specifiers.
-    // Only emitted when at least one plugin was detected, to keep the
-    // output minimal for projects that don't use any plugin features.
-    if !result.detected_plugins.is_empty() {
+    if !result.detected_plugins.is_empty() || !result.plugin_contributions.is_empty() {
         lines.push("[plugins]".to_string());
         for &plugin_name in ALL_BUILTIN_PLUGINS {
-            let detected = result.detected_plugins.contains(plugin_name);
-            if detected {
-                // Collect evidence: which reducers from this plugin contributed.
-                let evidence: Vec<String> = sorted_wins(&result.reducer_wins)
-                    .into_iter()
-                    .filter(|(name, count)| {
-                        **count > 0 && reducer_to_plugin(name) == Some(plugin_name)
-                    })
-                    .map(|(name, count)| format!("# {name} resolved {count} specifier(s)"))
-                    .collect();
-                for comment in &evidence {
-                    lines.push(comment.clone());
-                }
+            let wins = sorted_wins(&result.reducer_wins)
+                .into_iter()
+                .filter(|(name, count)| **count > 0 && reducer_to_plugin(name) == Some(plugin_name))
+                .map(|(name, count)| format!("# {name} resolved {count} specifier(s)"));
+            lines.extend(wins);
+            let contribution = result
+                .plugin_contributions
+                .get(plugin_name)
+                .copied()
+                .unwrap_or(0);
+            if contribution > 0 {
+                lines.push(format!(
+                    "# {plugin_name} adds {contribution} edge(s), annotation(s) or package(s)"
+                ));
             }
-            lines.push(format!("{plugin_name} = {detected}"));
+            let enabled = result.detected_plugins.contains(plugin_name) || contribution > 0;
+            lines.push(format!("{plugin_name} = {enabled}"));
         }
         lines.push(String::new());
     }

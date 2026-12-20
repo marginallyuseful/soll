@@ -202,6 +202,59 @@ fn discover_preset_configs_preset_already_in_facts_is_not_re_extracted() {
     );
 }
 
+#[test]
+fn discover_preset_configs_preset_in_file_list_is_annotated_and_its_preset_is_followed() {
+    let fs = make_fs(&[
+        (
+            "/project/jest.config.ts",
+            &jest_config_with_preset("./first-preset"),
+        ),
+        (
+            "/project/first-preset.ts",
+            &jest_config_with_preset("./second-preset"),
+        ),
+        ("/project/second-preset.ts", jest_config_empty()),
+    ]);
+    let registry = FactCollectorRegistry::new().with_defaults();
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let files = vec![
+        PathBuf::from("/project/jest.config.ts"),
+        PathBuf::from("/project/first-preset.ts"),
+    ];
+    let (mut facts, _, _) = collect_facts(
+        &files,
+        &mut interner,
+        &mut diagnostics,
+        &make_ctx(&fs, &registry),
+        None,
+    );
+
+    discover_preset_configs(
+        &mut facts,
+        &mut interner,
+        &fs,
+        root(),
+        &registry,
+        &mut diagnostics,
+    );
+
+    for name in ["first-preset.ts", "second-preset.ts"] {
+        let path = soll_core::path::RootRelativePath::from_forward_slash(name);
+        let id = soll_core::FileId::from_root_relative(&path, &mut interner);
+        let fact = facts
+            .get(id)
+            .unwrap_or_else(|| panic!("{name} is in facts"));
+        let config: Option<JestConfig> = fact
+            .annotations
+            .get(&soll_facts::custom::jest_config::JEST_CONFIG);
+        assert!(
+            config.is_some(),
+            "{name} must have a jest_config annotation"
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Section 3: Relative preset not yet in facts — must be extracted
 // ---------------------------------------------------------------------------
