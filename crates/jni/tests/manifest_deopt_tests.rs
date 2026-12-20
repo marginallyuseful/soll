@@ -111,3 +111,82 @@ fn jni_get_affected_files_detects_committed_bump_on_default_branch() {
          via the ~1 degenerate-base fallback, got: {paths:?}"
     );
 }
+
+fn init_bazel_repo() -> TempDir {
+    let dir = TempDir::new().expect("create temp dir");
+    let root = dir.path();
+
+    git(root, &["init", "--initial-branch=main"]);
+    git(root, &["config", "user.email", "test@test.com"]);
+    git(root, &["config", "user.name", "Test"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+
+    for (relative, content) in [
+        ("pkg/BUILD.bazel", "# targets\n"),
+        ("pkg/a.ts", "export const a = 1;\n"),
+        ("other/c.ts", "export const c = 1;\n"),
+        ("MODULE.bazel", "module(name = \"repo\")\n"),
+    ] {
+        let path = root.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "init"]);
+
+    dir
+}
+
+fn affected_paths_of(root: &Path, changed: &str, task: soll_graph::SelectionTask) -> Vec<String> {
+    let root_str = root.to_string_lossy().to_string();
+    let files: Vec<String> = ["pkg/BUILD.bazel", "pkg/a.ts", "other/c.ts", "MODULE.bazel"]
+        .iter()
+        .map(|f| root.join(f).to_string_lossy().to_string())
+        .collect();
+    let (scope, _result) = SollJni::build(&root_str, &files, &OsFs).expect("the graph builds");
+    let result = scope.get_affected_files(&[changed.to_string()], task);
+    let mut paths: Vec<String> = result
+        .affected_files
+        .iter()
+        .map(|f| f.path.clone())
+        .collect();
+    paths.sort();
+    paths
+}
+
+#[test]
+fn jni_typecheck_widens_a_changed_build_file_to_its_package() {
+    let dir = init_bazel_repo();
+    let root = dir.path();
+    fs::write(root.join("pkg/BUILD.bazel"), "# changed\n").unwrap();
+
+    let paths = affected_paths_of(
+        root,
+        "pkg/BUILD.bazel",
+        soll_graph::SelectionTask::Typecheck,
+    );
+
+    assert_eq!(paths, vec!["pkg/BUILD.bazel", "pkg/a.ts"]);
+}
+
+#[test]
+fn jni_test_task_selects_no_unrelated_file_for_a_changed_build_file() {
+    let dir = init_bazel_repo();
+    let root = dir.path();
+    fs::write(root.join("pkg/BUILD.bazel"), "# changed\n").unwrap();
+
+    let paths = affected_paths_of(root, "pkg/BUILD.bazel", soll_graph::SelectionTask::Test);
+
+    assert_eq!(paths, vec!["pkg/BUILD.bazel"]);
+}
+
+#[test]
+fn jni_test_task_selects_no_unrelated_file_for_a_changed_module_bazel() {
+    let dir = init_bazel_repo();
+    let root = dir.path();
+    fs::write(root.join("MODULE.bazel"), "module(name = \"renamed\")\n").unwrap();
+
+    let paths = affected_paths_of(root, "MODULE.bazel", soll_graph::SelectionTask::Test);
+
+    assert_eq!(paths, vec!["MODULE.bazel"]);
+}

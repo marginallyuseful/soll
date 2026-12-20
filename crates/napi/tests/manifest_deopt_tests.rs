@@ -286,3 +286,48 @@ fn napi_get_affected_files_deopts_to_workspace_for_module_bazel() {
 
     assert_eq!(paths.len(), 6, "{paths:?}");
 }
+
+fn affected_paths_for_task(
+    scope: &SollInner,
+    changed: &str,
+    task: soll_graph::SelectionTask,
+) -> Vec<String> {
+    let result = scope.get_affected_files(&[changed.to_string()], task);
+    let mut paths: Vec<String> = result
+        .affected_files
+        .iter()
+        .map(|f| f.path.clone())
+        .collect();
+    paths.sort();
+    paths
+}
+
+#[test]
+fn napi_test_task_selects_no_unrelated_file_for_a_changed_build_file() {
+    let dir = init_bazel_repo();
+    let root = dir.path();
+    fs::write(root.join("pkg/BUILD.bazel"), "# changed\n").unwrap();
+
+    let paths = affected_paths_for_task(
+        &build_bazel_scope(root),
+        "pkg/BUILD.bazel",
+        soll_graph::SelectionTask::Test,
+    );
+
+    assert_eq!(paths, vec!["pkg/BUILD.bazel"]);
+}
+
+#[test]
+fn napi_test_task_selects_no_unrelated_file_for_a_changed_module_bazel() {
+    let dir = init_bazel_repo();
+    let root = dir.path();
+    fs::write(root.join("MODULE.bazel"), "module(name = \"renamed\")\n").unwrap();
+
+    let paths = affected_paths_for_task(
+        &build_bazel_scope(root),
+        "MODULE.bazel",
+        soll_graph::SelectionTask::Test,
+    );
+
+    assert_eq!(paths, vec!["MODULE.bazel"]);
+}
