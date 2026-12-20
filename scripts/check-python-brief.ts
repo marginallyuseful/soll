@@ -1,7 +1,6 @@
 #!/usr/bin/env bun
 /**
  * Checks that the names in docs/briefs/python-support.md exist in the code.
- * Review sweeps kept finding renamed reasons and moved files in the text.
  * Run from the repository root: bun scripts/check-python-brief.ts
  */
 
@@ -51,8 +50,8 @@ const SKIPPED_DIRS = new Set(["target", "node_modules", ".git"]);
 const SPAN_KINDS: SpanKind[] = ["path", "code-name", "option"];
 
 /**
- * Names of Python, pytest, tools and the OS that the brief quotes.
- * Add a name only after a search of crates/ shows that no soll file names it.
+ * Names of Python, pytest, tools, the OS and examples that the brief quotes.
+ * A name here counts as found when no soll file names it.
  */
 export const ALLOWLIST: Record<string, NameOwner> = {
   PYTEST_ADDOPTS: "pytest",
@@ -84,6 +83,9 @@ const INLINE_SPAN = /`([^`\n]+)`/g;
 const IDENTIFIER = /[A-Za-z0-9_]+/g;
 const OPTION_TOKEN = /--[A-Za-z][A-Za-z0-9-]*/g;
 const ANNOTATION_KEY_TOKEN = /python\.[a-z][a-z0-9_]*/g;
+const MEMBER_PATH_HEAD = /^([A-Za-z][A-Za-z0-9_]*)::/;
+const RUST_BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;
+const RUST_LINE_COMMENT = /^[ \t]*\/\/.*$/gm;
 
 /** Returns each inline code span of the text, with its line number, outside fenced blocks. */
 export function extractSpans(text: string): Span[] {
@@ -118,9 +120,18 @@ function annotationKeyOfSpan(span: string): string | undefined {
   return match !== null && !SOURCE_FILE_EXTENSIONS.has(match[1]) ? span : undefined;
 }
 
+function isCodeName(name: string): boolean {
+  return CAMEL_CASE_NAME.test(name) || UPPER_SNAKE_NAME.test(name);
+}
+
 function codeNameOfSpan(span: string): string | undefined {
-  if (CAMEL_CASE_NAME.test(span) || UPPER_SNAKE_NAME.test(span)) return span;
-  return annotationKeyOfSpan(span);
+  const head = MEMBER_PATH_HEAD.exec(span)?.[1];
+  if (head !== undefined) return isCodeName(head) ? head : undefined;
+  return isCodeName(span) ? span : annotationKeyOfSpan(span);
+}
+
+function withoutRustComments(content: string): string {
+  return content.replace(RUST_BLOCK_COMMENT, "").replace(RUST_LINE_COMMENT, "");
 }
 
 function* filesUnder(dir: string): Generator<string> {
@@ -157,8 +168,9 @@ export function indexCode(root: string): CodeIndex {
     const content = readFileSync(file, "utf8");
     for (const option of content.match(OPTION_TOKEN) ?? []) options.add(option);
     if (!file.endsWith(".rs") && !file.endsWith(".toml")) continue;
-    for (const word of wordsOf(content)) words.add(word);
-    for (const key of content.match(ANNOTATION_KEY_TOKEN) ?? []) words.add(key);
+    const code = file.endsWith(".rs") ? withoutRustComments(content) : content;
+    for (const word of wordsOf(code)) words.add(word);
+    for (const key of code.match(ANNOTATION_KEY_TOKEN) ?? []) words.add(key);
   }
   for (const file of filesOfDir(root, SCRIPTS_DIR)) {
     if (!isScriptSource(relative(join(root, SCRIPTS_DIR), file))) continue;
@@ -207,7 +219,7 @@ function existsInCode(index: CodeIndex, kind: SpanKind, name: string): boolean {
   return hasCodeName(index, name);
 }
 
-/** Checks every quoted name of the text against the crates/ tree under root. */
+/** Checks the quoted paths, code names, annotation keys and options against crates/ and scripts/ under root. */
 export function checkBrief(
   text: string,
   root: string,

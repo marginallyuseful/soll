@@ -109,7 +109,7 @@ jobs:
     if: |
       !cancelled() && (
         contains(needs.scope.outputs.affected-files || '', '"docs/briefs/python-support.md"') ||
-        contains(needs.scope.outputs.affected-files || '', '"scripts/check-python-brief.ts"') ||
+        contains(needs.scope.outputs.affected-files || '', '"scripts/') ||
         contains(needs.scope.outputs.affected-files || '', '"crates/') ||
         contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), 'check-python-brief') ||
         contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), '*')
@@ -119,6 +119,7 @@ jobs:
       - uses: marginallyuseful/actions/soll-checkout@main
       - uses: ./.github/actions/mise
       - run: bun install --frozen-lockfile
+      - run: bun test scripts/__tests__/check-python-brief.test.ts
       - run: bun scripts/check-python-brief.ts
 
   check-crates:
