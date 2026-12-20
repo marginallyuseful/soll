@@ -257,7 +257,7 @@ A candidate must resolve to at least one file or compiled module. The resolver m
 
 - An edge to each `conftest.py` from its directory up to the repository root.
 - An edge to each `conftest.py` that a session of the config loads (`session_conftests`). Its session hooks can act on any test. The CI run collects like the full run up to pytest's deselect step, so it loads each of these files at the same time as the full run (see Projection).
-- An edge to each `pytest_plugins` module and each `-p` module. `pytest_plugins = []` gives no edge, because pytest loads no module. A list with only computed entries gives no edge. Each computed entry gives a site by its class (D1).
+- An edge to each `pytest_plugins` module and each `-p` module. `pytest_plugins = []` gives no edge, because pytest loads no module. A list with only unbounded computed entries gives no edge. Each computed entry gives a site by its class (D1). A class 1 entry adds edges to each module of its bounded set.
 - An edge to each module of a `pytest11` entry point of a project in the repository (`plugin_modules`). pytest loads these plugins automatically, also from an editable install, in each run of the environment. So each test file of each run gets an edge to these modules, also a test file of another project. One classifier (`crates/pytest-config/src/entry_points.rs`) serves the reader and the change detector. The reader resolves these tables: `[project.entry-points]`, `[tool.poetry.plugins]` and `[tool.flit.entrypoints]` in `pyproject.toml`, and `[options.entry_points]` in `setup.cfg`. A table with only other groups, such as `console_scripts`, declares no plugin.
 - The classifier flags these forms and does not read them. Each flagged file gives a diagnostic and the reason `unreadEntryPoints` to each entry, not only to the entries of its project (rule B, see "Reasons for `runAll`"). Reason: soll does not model environments, and an installed plugin acts in each run of its environment. The forms are:
   - `entry_points` in `[options]` of `setup.cfg`, inline or as `file:`;
@@ -396,7 +396,7 @@ Class 4 sites. The list gives the main forms. The parser files `calls.rs`, `comm
 
   Limit: other forms give no site and no taint. Examples are `sort`, `reverse`, an alias (`mp = sys.meta_path`), `setattr(sys, "meta_path", ...)`, `monkeypatch.setattr(sys, "meta_path", ...)` and `mock.patch.object(sys, "meta_path", ...)`.
 
-- a computed module name of `runpy.run_module` or `python -m` that no bounded rule covers. A module name that comes from one parameter gets class 2, not class 4. This also holds in a shell string and inside a longer word, for example `f"python -m {pkg}.cli"` with `shell=True`;
+- a computed module name of `runpy.run_module` or `python -m` that no bounded rule covers. A module name that comes from one parameter gets class 2, not class 4, also inside a longer argv word. In a shell string, this applies only when the parameter is the whole word. In a longer shell word, for example `f"python -m {pkg}.cli"` with `shell=True`, the shell word rule also gives a class 4 site;
 - an `entry_points` or `iter_entry_points` call;
 - a `pkgutil` module scan;
 - an unresolved read in a file named `test_*.py`, `*_test.py` or `conftest.py`, in a doctest text file, or in a file that a pytest run collects (see D2);
@@ -515,7 +515,7 @@ A subprocess call of a repository script with a literal or `__file__` path becom
 - `hatch run`
 - `conda run`
 
-A wrapper option and a `NAME=value` word after the wrapper are skipped too. A wrapper word with `/` before the interpreter that evaluates to a repository path gives a subprocess record. Example: `conda run -p ./envs/x python`. After an option without `=`, soll tries the next word as the option value and as the program. Example: in `conda run -n env python`, soll finds `python`.
+A wrapper option and a `NAME=value` word after the wrapper are skipped too. With a `cwd=` that evaluates to a repository directory, a wrapper word with `/` before the interpreter gives a subprocess record below that directory. Example: `conda run -p ./envs/x python` with `cwd=ROOT`. Without `cwd=`, a wrapper word with a slash gives a record anchored at the working directory. After an option without `=`, soll tries the next word as the option value and as the program. Example: in `conda run -n env python`, soll finds `python`.
 
 Another program after a wrapper is a data argument of the wrapper. soll does not scan its `-c` script. Example: `["env", "bash", "-c", "python tools/gen.py"]` gives no edge and no report. A shell directly in the call, `["bash", "-c", ...]`, is scanned. A computed program after a wrapper is a reader site (D2).
 
@@ -524,6 +524,7 @@ After another program, literal or computed, soll also finds an interpreter at an
 **Program words.**
 
 - A program word that evaluates to a repository path gives a subprocess record. A program word below a temporary directory gives no record.
+- In an argv list with no `cwd=`, a relative literal program word with a slash gives a record anchored at the working directory. Examples: `["./tools/run.sh"]` and `["tools/run.sh"]`. With a `cwd=` that evaluates to a repository directory, the record is below that directory. A word without a slash is a program name that the system looks up in `PATH`, and it gives no record. An absolute word and a word with `~`, `$` or a backquote give no record.
 - A computed program word whose path ends in an interpreter name counts as that interpreter. The name is `py`, `python` or `pypy`. `python` and `pypy` take an optional version of digits and dots, for example `python3.12`. `py` takes no version.
 - In an argv list, `sys.executable` counts as an interpreter. An expression that evaluates to a repository path whose relative path ends in an interpreter name also counts as an interpreter, as for a shell word. Example: in `[ROOT / ".venv/bin/python", "tools/gen.py"]`, `tools/gen.py` is the script and gives a record. An expression outside the repository is not an interpreter, also when it ends in an interpreter name (limit L10).
 - `shutil.which` with a literal argument is that literal.
@@ -537,7 +538,7 @@ After another program, literal or computed, soll also finds an interpreter at an
 - A literal or a working-directory value that names the working directory, the directory of the file or one of their ancestors gives no record (L7). Examples: `.`, `..` and `Path.cwd()`.
 - A computed value anchored at `__file__` or at a module gives a subprocess record. This also applies to a value that names such a directory, for example `os.path.dirname(__file__)`. The record is of that directory.
 - A computed value below a temporary directory gives no record.
-- A computed value that does not evaluate gives a site. In an argv list, the site is a reader site and follows D2: outside a test file, it gives no report and no taint. In a test file, it is a class 4 site, or class 2 for a parameter. In a shell word, it is a subprocess site with class 2 for a parameter, else class 4. A parameter inside a longer word gives class 4 (see the shell word rule below). A class 4 site gives a report and taints its file.
+- A computed value that does not evaluate gives a site. In an argv list, the site is a reader site and follows D2: outside a test file, it gives no report and no taint. In a test file, it is a class 4 site, or class 2 for a parameter. In test code, a read through a parameter taints the file. A narrower rule (taint only when the parameter is not a temporary fixture) is issue 206. In a shell word, it is a subprocess site with class 2 for a parameter, else class 4. A parameter inside a longer word gives class 4 (see the shell word rule below). A class 4 site gives a report and taints its file.
 - A redirection target is a read for every program. This covers shells and interpreters.
 
 **Argv lists built in steps.** soll reads these forms word by word:
@@ -560,7 +561,7 @@ A dict view must be the iterable of a loop. A nested function that binds the sam
 **Loops over literals.** A loop over a literal list, tuple or set gives each element as a value. Each element gives its own record. An element that does not evaluate keeps its site. A target that the body rebinds keeps the site of the loop. Each loop nest has a budget of 1 000 passes, and each file has a budget of 5 000 passes. Above a budget, the loop target is Unknown and gives the site.
 
 - A shell word is a list of pieces. A piece is text or an expression. Each consumer of a word evaluates the whole word. The consumers are the script path, the program, a `cd` target, a file argument and a redirection target.
-- A word that evaluates gives a path record. A word that does not evaluate gives a site. The site has the class of the expression (class 2 for a function parameter) only in two cases: the word is a single expression, or the word is a text and an expression with a bounded last part. The last part is bounded when the text after the last space or after the last one of `;|&<>()` is empty or ends in `/`. So `--out={p}` gives class 4. A parameter inside a longer word gives class 4, except the module word after `python -m`: a module word that comes from one parameter gets class 2.
+- A word that evaluates gives a path record. A word that does not evaluate gives a site. The site has the class of the expression (class 2 for a function parameter) only in two cases: the word is a single expression, or the word is a text and an expression with a bounded last part. The last part is bounded when the text after the last space or after the last one of `;|&<>()` is empty or ends in `/`. So `--out={p}` gives class 4. A parameter inside a longer word gives class 4. This also applies to the module word after `python -m`.
 - soll evaluates the words of a shell script in each directory that a subset of its `cd` commands gives. A script with more than 4 `cd` commands gives a class 4 site. soll then uses the starting directory and the directory after all `cd` commands.
 - A `-c` script of a shell (`sh`, `bash`, `zsh`, `dash` or `ksh`) is scanned from its pieces. The scan follows nested `-c` scripts up to depth 8. A `-c` script at the limit gives a class 4 site. A `python -c` script gives a class 4 site.
 - soll decodes the full Python escapes of a string before the shell reads it. A `\N{name}` escape gives a class 4 site, because soll does not decode names.
@@ -639,7 +640,7 @@ These rules let soll select fewer tests. Each rule has a gain, a cost, a check a
 #### C3. Tool configuration outside pyproject.toml
 
 - **Rule:** pytest config goes in `pytest.ini` (or `pytest.toml`), ruff config goes in `ruff.toml`, and the other `[tool.*]` tables go in their own files. `pyproject.toml` keeps the project metadata and the dependencies.
-- **Gain:** with D3 A, each `pyproject.toml` change selects all tests of the project. With the rule, a tool setting change does not. D3 B gives the same gain without the rule.
+- **Gain:** with D3 A, each `pyproject.toml` change selects all tests of the project. With the rule, a change of a ruff setting or of another non-pytest `[tool.*]` table does not. A pytest setting change still selects all tests of that project, because `pytest.ini` and `pytest.toml` are in the D3 list. D3 B gives the same gain without the rule.
 - **Cost:** one move per project.
 - **Check:** a soll check for `[tool.*]` tables in `pyproject.toml`. No ruff rule exists.
 - **Baseline:** not necessary. The move is one change per project.
@@ -814,7 +815,7 @@ The owner decided that a form that only a constructed input reaches is a named l
 
   A sys.path edit has the same effect (the FixtureParam class). Example: `class TestB: X = repo_method` next to a temporary fixture `X`, and `@pytest.fixture def add_path(X): sys.path.insert(0, str(X))`. soll reads X as temporary, so the edit does not taint its file. A static import of a repository module still gives a candidate report.
 
-  A read through a fixture name that module scope binds to a repository path is not L1. Example: `X = repo_fixture` with an imported `repo_fixture`. The read gives a Param site, and this is the class 2 gap (issue #181).
+  A read through a fixture name that module scope binds to a repository path is not L1. Example: `X = repo_fixture` with an imported `repo_fixture`. The read gives a Param site. In test code, a read through a parameter taints the file. A narrower rule (taint only when the parameter is not a temporary fixture) is issue 206.
 
 - **L2. A hook bound by assignment.** Example: `pytest_collection_finish = _count` in a `conftest.py`. soll gives `afterDeselectHook` only for a `def` hook. Effect: a selected test that reads `session.items` can get another result than in the full run.
 - **L4. A text that goes through a container into a temporary script.** Examples: a dict that maps a script path to its text, and a list of lines. Effect: a test that runs the script with a repository path in the text can be missed.
