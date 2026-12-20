@@ -388,7 +388,11 @@ impl<'a> Repository<'a> {
                 Some(PythonSiteClass::Param {
                     prefix: Some(prefix),
                     ..
-                }) if site.kind == PythonSiteKind::ReaderUnresolved => {
+                }) if matches!(
+                    site.kind,
+                    PythonSiteKind::ReaderUnresolved | PythonSiteKind::SubprocessUnresolved
+                ) =>
+                {
                     self.add_parameter_prefix_directories(&mut reach, path, prefix, &roots);
                 }
                 _ => {}

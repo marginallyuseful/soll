@@ -30,7 +30,9 @@ use serde::{Deserialize, Serialize};
 ///   hashes. Graphs of v7 are discarded.
 /// - v11: Python facts get `CachedLanguage::Python` and the annotation tags 26 to 31.
 ///   The graph gets the Python edges and tag 31. Caches of v10 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 11;
+/// - v12: a Param prefix of a subprocess program word adds a directory dependency.
+///   Graphs of v11 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 12;
 
 /// A single key-value annotation entry in the cached format.
 ///
