@@ -150,11 +150,11 @@ The `--explain` flag prints a trace for each affected file showing which changed
 
 These `soll.toml` keys are relevant to Jest usage:
 
-| Key                                          | Description                                                   |
-| -------------------------------------------- | ------------------------------------------------------------- |
-| `typescript.collectors = ["jest-mock"]`      | Track `jest.mock()` calls as import edges                     |
-| `typescript.collectors = ["test-case"]`      | Extract individual test case names for per-test scoping       |
-| `typescript.provisions = ["barrels"]`        | Resolve barrel re-exports precisely, reducing over-triggering |
-| `typescript.provisions = ["workspaces"]`     | Resolve cross-package imports in monorepos                    |
+| Key                                      | Description                                                   |
+| ---------------------------------------- | ------------------------------------------------------------- |
+| `typescript.collectors = ["jest-mock"]`  | Track `jest.mock()` calls as import edges                     |
+| `typescript.collectors = ["test-case"]`  | Extract individual test case names for per-test scoping       |
+| `typescript.provisions = ["barrels"]`    | Resolve barrel re-exports precisely, reducing over-triggering |
+| `typescript.provisions = ["workspaces"]` | Resolve cross-package imports in monorepos                    |
 
 Run `soll diagnose` at any time to check which provisions and collectors are active and whether any are misconfigured.

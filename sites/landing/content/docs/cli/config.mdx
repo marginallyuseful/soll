@@ -47,12 +47,12 @@ source-versioned = true    # Invalidate cache when soll binary changes
 
 Each key enables a resolution strategy. `soll diagnose` recommends which to enable based on your project:
 
-| Key               | Default | What it does                                      |
-| ----------------- | ------- | ------------------------------------------------- |
-| `file-relative`   | `false` | Resolve `./foo` / `../bar` relative imports       |
+| Key               | Default | What it does                                                                                                  |
+| ----------------- | ------- | ------------------------------------------------------------------------------------------------------------- |
+| `file-relative`   | `false` | Resolve `./foo` / `../bar` relative imports                                                                   |
 | `tsconfig-paths`  | none    | Has no effect and gives a warning. Soll replays TypeScript resolution of script files in every configuration. |
-| `workspaces`      | `false` | Resolve cross-package imports in monorepos        |
-| `package-manager` | `false` | Walk `node_modules` for bare specifiers           |
+| `workspaces`      | `false` | Resolve cross-package imports in monorepos                                                                    |
+| `package-manager` | `false` | Walk `node_modules` for bare specifiers                                                                       |
 
 ### `[analysis]` — analysis features
 
