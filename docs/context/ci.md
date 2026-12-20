@@ -33,7 +33,7 @@ Determines which downstream jobs run. Outputs: `affected-files`, `changed-files`
 ### 2. check-crates (if crates/ affected)
 
 - `cargo fmt --check`
-- `cargo clippy -- -D warnings`
+- `cargo clippy --workspace --all-targets -- -D warnings`
 - Builds `nextest-soll` binary
 - Runs `cargo nextest-soll --base <base-ref>` (scoped to affected tests)
 
