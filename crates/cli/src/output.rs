@@ -243,6 +243,9 @@ pub struct Timing {
     pub facts_cache: Option<FactsCacheTiming>,
     /// Non-overlapping wall-clock phases covering the whole invocation.
     pub phases: PhaseTiming,
+    /// Reason that `soll affected` did not reuse the cached graph for an
+    /// uncommitted edit. `null` when it did, and when the tree has no edit.
+    pub overlay_fallback: Option<&'static str>,
 }
 
 /// Output data for the `soll config` subcommand.

@@ -411,3 +411,95 @@ fn the_overlay_affected_set_equals_the_fresh_build_over_generated_edit_scripts()
         "every script edits tracked source files only"
     );
 }
+
+fn fallback_of(envelope: &serde_json::Value) -> Option<String> {
+    envelope["timing"]["overlayFallback"]
+        .as_str()
+        .map(str::to_string)
+}
+
+#[test]
+fn the_overlay_fallback_is_null_for_a_clean_tree() {
+    let repository = committed_repository_with_a_warm_cache();
+
+    let envelope = affected_envelope(repository.path(), &["--changed", "src/lib/a.ts"]);
+
+    assert!(envelope["timing"]["overlayFallback"].is_null());
+}
+
+#[test]
+fn the_overlay_fallback_is_null_when_the_overlay_is_taken() {
+    let repository = committed_repository_with_a_warm_cache();
+    let root = repository.path();
+    write_file(
+        root,
+        "src/app/lazy-target.ts",
+        &format!("{}\n", read_file(root, "src/app/lazy-target.ts")),
+    );
+
+    let envelope = affected_envelope(root, &["--changed", "src/app/lazy-target.ts"]);
+
+    assert_eq!(rebuild_phase_us(&envelope), 0);
+    assert!(envelope["timing"]["overlayFallback"].is_null());
+}
+
+#[test]
+fn the_overlay_fallback_names_a_dirty_path_outside_changed() {
+    let repository = committed_repository_with_a_warm_cache();
+    let root = repository.path();
+    write_file(root, "src/app/other.ts", "export const o = 1;\n");
+
+    let envelope = affected_envelope(root, &["--changed", "src/app/lazy-target.ts"]);
+
+    assert_eq!(
+        fallback_of(&envelope).as_deref(),
+        Some("dirty-outside-changed")
+    );
+    assert!(rebuild_phase_us(&envelope) > 0);
+}
+
+#[test]
+fn the_overlay_fallback_names_a_config_input() {
+    let repository = committed_repository_with_a_warm_cache();
+    let root = repository.path();
+    write_file(
+        root,
+        "package.json",
+        r#"{ "name": "fixture", "private": true, "version": "1.0.0" }"#,
+    );
+
+    let envelope = affected_envelope(root, &["--changed", "package.json"]);
+
+    assert_eq!(fallback_of(&envelope).as_deref(), Some("config-input"));
+}
+
+#[test]
+fn the_overlay_fallback_names_a_dirty_non_source_file() {
+    let repository = committed_repository_with_a_warm_cache();
+    let root = repository.path();
+    std::fs::remove_file(root.join("src/lib/c.ts")).unwrap();
+
+    let envelope = affected_envelope(root, &["--changed", "src/lib/c.ts"]);
+
+    assert_eq!(fallback_of(&envelope).as_deref(), Some("not-source-edit"));
+}
+
+#[test]
+fn the_overlay_fallback_names_a_missing_cached_graph() {
+    let repository = committed_repository_with_a_warm_cache();
+    let root = repository.path();
+    let cache = std::fs::read_dir(root.join(".git/soll/manifests"))
+        .unwrap()
+        .count();
+    assert!(cache > 0);
+    std::fs::remove_dir_all(root.join(".git/soll/manifests")).unwrap();
+    write_file(
+        root,
+        "src/app/lazy-target.ts",
+        &format!("{}\n", read_file(root, "src/app/lazy-target.ts")),
+    );
+
+    let envelope = affected_envelope(root, &["--changed", "src/app/lazy-target.ts"]);
+
+    assert_eq!(fallback_of(&envelope).as_deref(), Some("no-cached-graph"));
+}

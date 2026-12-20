@@ -63,6 +63,7 @@ use soll_graph::affected::{AffectedSet, SelectionTask};
 use soll_plugin::builtins::pytest::{
     is_python_report, is_selection_neutral, mark_changed_entry_point_manifests,
 };
+use soll_graph::dirty_overlay::{OverlayFallback, OverlayRequest};
 use soll_plugin::registry::PluginRegistry;
 use soll_store::git_cache::GitCache;
 
@@ -541,18 +542,20 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         Some(pv) => pv,
         None => &OsFs,
     };
-    let overlay_seeds: Option<rustc_hash::FxHashSet<String>> = (!generated_plugins_active
-        && files_override.is_none()
-        && !args.changed.is_empty())
-    .then(|| {
-        args.changed
+    let overlay_request: Option<OverlayRequest> = if files_override.is_some() {
+        None
+    } else if generated_plugins_active {
+        Some(Err(OverlayFallback::GeneratedPlugin))
+    } else {
+        Some(Ok(args
+            .changed
             .iter()
             .filter_map(|path| {
                 soll_core::path::RootRelativePath::from_absolute(&cwd.join(path), &cwd)
             })
             .map(|relative| relative.as_str().to_owned())
-            .collect()
-    });
+            .collect()))
+    };
     let graph_input = build_graph_with_overlay(
         &cwd,
         files_override,
@@ -565,9 +568,10 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
             git_cache,
             config,
         },
-        overlay_seeds,
+        overlay_request,
     )?;
     let overlay_dirty = graph_input.overlay_dirty;
+    let overlay_fallback = graph_input.overlay_fallback.map(OverlayFallback::as_str);
 
     let flush_handle = graph_input.flush_handle;
     let snapshot = graph_input.snapshot;
@@ -714,6 +718,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         t.phases.changed_files_us = changed_files_us;
         t.phases.deopts_us = deopts_us;
         t.phases.affected_us = affected_us;
+        t.overlay_fallback = overlay_fallback;
         t
     };
 
@@ -2214,6 +2219,7 @@ fn timing_to_output(gt: &GraphTiming, affected_ms: u64) -> Timing {
         affected_ms,
         parse_profile,
         facts_cache,
+        overlay_fallback: None,
     }
 }
 

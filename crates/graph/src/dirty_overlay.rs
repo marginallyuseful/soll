@@ -64,15 +64,65 @@ fn has_source_extension(path: &str) -> bool {
         .is_some_and(|(_, extension)| SOURCE_EXTENSIONS.contains(&extension))
 }
 
-/// Returns `true` when the edit of the tracked file `path` can use the overlay.
+/// Reason that the build did not take the overlay path for an uncommitted edit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverlayFallback {
+    /// A dirty path is not in the set of changed paths.
+    DirtyOutsideChanged,
+    /// A generated plugin is active.
+    GeneratedPlugin,
+    /// The manifest of HEAD has no usable graph.
+    NoCachedGraph,
+    /// The stored OID snapshot differs from the index at a path that is not dirty.
+    OidSnapshot,
+    /// A dirty path is a config input.
+    ConfigInput,
+    /// A dirty path is not a tracked, regular JavaScript or TypeScript file.
+    NotSourceEdit,
+    /// The key of the cached graph does not match the current inputs.
+    GraphKey,
+}
+
+impl OverlayFallback {
+    /// Returns the name that the timing output uses for this reason.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::DirtyOutsideChanged => "dirty-outside-changed",
+            Self::GeneratedPlugin => "generated-plugin",
+            Self::NoCachedGraph => "no-cached-graph",
+            Self::OidSnapshot => "oid-snapshot",
+            Self::ConfigInput => "config-input",
+            Self::NotSourceEdit => "not-source-edit",
+            Self::GraphKey => "graph-key",
+        }
+    }
+}
+
+/// What a caller asks of the overlay path: the seeds of its closure, or the
+/// reason that it keeps the full rebuild.
+pub type OverlayRequest = Result<FxHashSet<String>, OverlayFallback>;
+
+/// Returns the reason that the edit of `path` cannot use the overlay, or
+/// `None` when it can.
 ///
 /// The path must be in `file_set`, be a regular file on disk, have a
 /// JavaScript or TypeScript extension, and not be a config input.
-pub fn is_overlay_edit(root: &Path, file_set: &FxHashSet<String>, path: &str) -> bool {
-    if !file_set.contains(path) || !has_source_extension(path) || is_config_input(path) {
-        return false;
+pub fn overlay_edit_blocker(
+    root: &Path,
+    file_set: &FxHashSet<String>,
+    path: &str,
+) -> Option<OverlayFallback> {
+    if is_config_input(path) {
+        return Some(OverlayFallback::ConfigInput);
     }
-    std::fs::symlink_metadata(root.join(path))
+    let is_regular_file = std::fs::symlink_metadata(root.join(path))
         .map(|metadata| metadata.file_type().is_file())
-        .unwrap_or(false)
+        .unwrap_or(false);
+    (!file_set.contains(path) || !has_source_extension(path) || !is_regular_file)
+        .then_some(OverlayFallback::NotSourceEdit)
+}
+
+/// Returns `true` when the edit of the tracked file `path` can use the overlay.
+pub fn is_overlay_edit(root: &Path, file_set: &FxHashSet<String>, path: &str) -> bool {
+    overlay_edit_blocker(root, file_set, path).is_none()
 }
