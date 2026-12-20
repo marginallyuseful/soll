@@ -97,7 +97,7 @@ pytest runs the examples of a doctest. An example can load a module, read a file
 
 ### 2. Module resolution
 
-**Location:** `crates/resolver/src/python.rs`, `crates/resolver/src/python_index.rs`
+**Location:** `crates/resolver/src/python.rs`, `crates/resolver/src/python_index.rs`, `crates/resolver/src/python_startup.rs`
 
 #### Package chain
 
@@ -108,7 +108,7 @@ pytest runs the examples of a doctest. An example can load a module, read a file
 
 #### TYPE_CHECKING imports
 
-Imports in `if TYPE_CHECKING` blocks give no edge, because pytest does not run them. When `addopts` makes source files test items (`--mypy` and similar), these edges stay.
+Imports in `if TYPE_CHECKING` blocks give no edge, because pytest does not run them. These edges never stay, also when `addopts` makes source files test items. `--mypy` gives `runAll` with `checkerPlugin` (see "Reasons for `runAll`"). Other checker flags check each file alone, so they need no import edge.
 
 #### Import roots
 
@@ -148,7 +148,7 @@ The rule has three cases:
 
 - **Root entry.** The roots walk already ran. The entry gets the ancestor pass for the absolute name. It also gets the repository-wide pass with the modules that the walk of the importer's package recorded.
 - **Entry that is not a root, with a top-level name that a root has.** The resolver treats the import as an absolute import of the same form. It resolves the import in the roots. It runs the ancestor pass and the repository-wide pass with the modules that the absolute walk recorded.
-- **Entry that is not a root, with a top-level name that no root has.** The directory takes part when it has a module that the walk of the importer's package recorded. It also takes part when it has a target module and the package of the importer can extend its `__path__` (see the extension check). The target modules are the specifier, when it has a module part, and `<specifier>.<name>` for each from-import name.
+- **Entry that is not a root, with a top-level name that no root has.** A directory takes part when it has a module that the walk of the importer's package recorded. Each other directory outside the roots with a target module also takes part when the package of the importer can extend its `__path__` (see the extension check). "Other" means other than the entry directory, which the extension check skips. The target modules are the specifier, when it has a module part, and `<specifier>.<name>` for each from-import name.
 
 Pytest runs gave the reason for the extension check. When the package of the importer is first on `sys.path`, the `__init__.py` of a sibling package with the same name does not run. When that sibling package is first and extends its `__path__`, a file below it can load for a relative import. The check is a property of the other directories. It does not depend on what the walk of the importer's own directory found.
 
@@ -192,9 +192,9 @@ A candidate must resolve to at least one file or compiled module. The resolver m
 
 #### Stubs and compiled modules
 
-- `.pyi` stubs get no pytest edges.
+- A `.pyi` stub gets no import edge. With a checker flag in `addopts`, soll makes a `.pyi` file a test item. Some checkers collect only `.py` files, so this is a superset.
 - A compiled extension with a matching suffix has priority over the `.py` file next to it. soll keeps the `.py` edge and reports the compiled candidate.
-- An import that resolves to a `.pyx` or `.so` file in the repository is reported.
+- An import that resolves to a `.pyx`, `.so` or `.pyd` file in the repository is reported.
 
 ### 3. pytest semantics
 
@@ -381,7 +381,7 @@ The ground-truth corpus has mutations for these gaps. The mutation check measure
 
 - A typed parameter (`x: T`, `*args: T`, `**kwargs: T` and a typed default) is a parameter like the untyped form. An annotation does not change a class or a record.
 - A path value has an absolute flag. `os.path.abspath`, `os.path.realpath`, `resolve()`, `absolute()`, `Path.cwd()` and `os.getcwd()` set the flag. `Path.cwd()` and `os.getcwd()` give the working directory anchor. `os.path.normpath` keeps the value as it is.
-- The path evaluator stops at a nesting depth of 24 (`MAX_DEPTH` in `paths.rs` and `writes.rs`). The name and value evaluators stop at a depth of 64 (`values.rs` and `derivation.rs`). Above the limit, a path is Unknown, a derivation is Opaque and a name has no value. So the expression keeps its site. In `writes.rs`, a write target at the cut counts as temporary, so soll checks the written text. A text at the cut counts as path text and gives a site.
+- The path evaluator stops at a nesting depth of 24 (`MAX_DEPTH` in `paths.rs` and `writes.rs`). The name and value evaluators stop at a depth of 64 (`values.rs` and `derivation.rs`). Above the limit, a path is Unknown, a derivation is Opaque and a name has no value. So the expression keeps its site. In `writes.rs`, a write target at the cut counts as temporary, so soll checks the written text. A text at the cut counts as path text and gives a site. The path-like check, the `files()` check and the string-shape check answer yes at the cut.
 - soll re-anchors a value only when the value is proven relative. This applies to a join base, the `cwd=` keyword and a shell `cd`. A proven relative value has the working directory anchor and no absolute flag.
 - A path below `tmp_path`, `tmp_path_factory`, `tmpdir`, `tmpdir_factory` or a `tempfile` function is not a repository read. It gives no record and no site. This holds also when the path passes through a tuple target, a helper return value or a `with` target. A copy from a repository file into such a path keeps the record of the source. `symlink_to` and `hardlink_to` give a read record of their argument.
 - The built-in temporary names apply only to a parameter of a fixture or of a test function that pytest can collect. A helper parameter named `tmp_path` gives the Param class of the helper. A parameter with a default in a collected test or a fixture has the value of its default, because pytest does not fill it.
@@ -414,7 +414,12 @@ The ground-truth corpus has mutations for these gaps. The mutation check measure
   - a local name, to the text that it is bound to;
   - a parameter with a default, to its default, for example `def test_x(tmp_path, text=f"python3 {TARGET}\n")`. A string default counts as path text and gives a site (fail-closed). The local assignment of a literal gives no site.
 - Of the path-derived values, only a whole temporary path and the value of `json.load` of a temporary file are harmless. The `name`, `stem` and `suffix` of a temporary path are path-derived, because the word resolves in the working directory. So `script.write_text(f"echo {(tmp_path / 'x').name}\n")` gives a site. `os.path.basename` and `os.path.splitext` are also path-derived.
-- The walk has a depth cut. At the cut, the text gives a site (fail-closed). A chain of more than 24 bound texts reaches the cut. A text that reaches the write through another binding form gives no site (limit L9).
+- The walk has a depth cut. At the cut, the text gives a site (fail-closed). A chain of more than 24 bound texts reaches the cut. A text that reaches the write through another binding form gives no site (limit L9). An imported name is one such form (limit L13).
+- The check of path-derived names follows these forms:
+  - an assignment, a `with` target and a default, to their value;
+  - an augmented assignment, a walrus target and a tuple unpack give a site (fail-closed);
+  - a class name and a function name are harmless;
+  - the operators `or`, `and` and `not`, `await` and the conditional expression are followed through their parts.
 - A change of the working directory gives a reader site unless the target is a temporary value or evaluates to the working directory, for example `"."` or `os.getcwd()`. The forms are `os.chdir`, `os.fchdir`, `contextlib.chdir`, `monkeypatch.chdir`, `X.chdir()`, `X.as_cwd()`, a local alias of a `chdir` attribute and `getattr(os, "chdir")`.
 - `importlib.resources` gives path references. `files(P)` (also `importlib_resources.files`, with `anchor=` or `package=` as the keyword) gives the package directory. `joinpath`, the `/` operator, bound names, helper returns and `as_file` follow the path walk. The readers `read_text`, `read_bytes`, `open`, `glob`, `rglob`, `walk` and `iterdir` give a read record of the path. A computed part gives a site.
 - The legacy functions `read_text`, `read_binary`, `open_text`, `open_binary` and `path` with (package, resource) give a read record. So do `pkgutil.get_data` and `pkg_resources.resource_filename`, `resource_string` and `resource_stream`. A computed argument gives a site. `iterdir` of a `files()` path and `contents` also give a module scan site.
@@ -464,7 +469,7 @@ A subprocess call of a repository script with a literal or `__file__` path becom
 
 **Data arguments** (an owner decision of 2026-12-19). For a literal program that is no shell and no interpreter, each data argument is a reader argument.
 
-- A literal with `/` or `.` is a read record. soll takes the value of `--option=value` and `-x=value` as the argument. soll skips an option without a value, the word `-` and the module after `-m`. A literal with `$`, a backquote or `~` gives no record (limit L6).
+- A literal with `/` or `.` is a read record. A literal with neither gives no record (limit L14). soll takes the value of `--option=value` and `-x=value` as the argument. soll skips an option without a value, the word `-` and the module after `-m`. A literal with `$`, a backquote or `~` gives no record (limit L6).
 - A computed value that evaluates to a path anchored at the working directory gives a read record, the same as a literal. This applies to an argv expression and to a shell word, for example `f"tool {DATA}/x.txt"` with `shell=True`. A proven relative value is anchored at the `cwd=` directory. It gives no record when that directory is computed or outside the repository.
 - A literal or a working-directory value that names the working directory, the directory of the file or one of their ancestors gives no record (L7). Examples: `.`, `..` and `Path.cwd()`.
 - A computed value anchored at `__file__` or at a module gives a subprocess record. This also applies to a value that names such a directory, for example `os.path.dirname(__file__)`. The record is of that directory.
@@ -732,6 +737,8 @@ The owner decided that a form that only a constructed input reaches is a named l
 - **L10. A computed interpreter outside the repository** (see "Program words"). Example: in a helper module, `[Path("/usr/bin/python3"), "tools/gen.py"]`. The expression is not an interpreter, so `tools/gen.py` gives no record and no site. Effect: a change of `tools/gen.py` can miss the test.
 - **L11. The output for many unread doctest files** (see "Config discovery"). Each file that a `--doctest-glob` pattern matches with an unread suffix gives one error and one reason. Effect: a repository with many such files gets a long output. No test file is missed, because the entry gets `runAll`.
 - **L12. The prefix of a parameter path** (see "File reads"). One form gives a wrong prefix: a prefix that starts with a name of the file directory and has more text before the next `/`, for example `f"{HERE}x/{name}"`. Effect: the directory dependency can name another directory, and a change of a data file can miss the test.
+- **L13. A path constant that another module defines** (see "File reads"). Example: `from helpers import TOOL` with `TOOL = Path(__file__).parent.parent / "scripts" / "zqtool.py"` in `tests/helpers.py`, then `script.write_text(f"python3 {TOOL}\n")`. The walk treats an imported name as harmless. Effect: a test that runs the written script can be missed. The fix needs a rule for imported values, and it adds sites in public repositories. So it is a limit of the class 2 gap family (issue #181).
+- **L14. A bare directory word in a data argument** (see "Data arguments"). A word without a slash or a dot is not read as a path. Example: `["ls", "data"]` in a helper module, with a change of `data/f.txt`. Effect: the word gives no record, and a test that depends on that file can be missed. `["ls", "./data"]` gives the record.
 
 These limits are also named in the text:
 
