@@ -12,6 +12,7 @@ pub mod cached_builder;
 mod cached_builder_race_tests;
 pub mod compose;
 pub mod cycles;
+pub mod dirty_overlay;
 mod dirty_paths_vfs;
 pub mod facts_pipeline;
 pub mod file_set_hash;

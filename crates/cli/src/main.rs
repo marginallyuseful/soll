@@ -41,7 +41,9 @@ use clap::{Args, Parser, Subcommand};
 use soll_cli::affected::{AffectedData, AffectedFileEntry, DeoptInfo};
 use soll_cli::diagnose::{generate_toml_recommendation, DiagnoseResult};
 use soll_cli::explain::{explain_affected, resolve_path};
-use soll_cli::graph_builder::{build_graph, build_graph_with_mode, GraphBuildOptions, GraphTiming};
+use soll_cli::graph_builder::{
+    build_graph, build_graph_with_mode, build_graph_with_overlay, GraphBuildOptions, GraphTiming,
+};
 use soll_cli::output::{
     AnalysisData, CliError, CliResponse, ConfigData, FactsCacheTiming, FileTimingEntry,
     ParseProfile, PhaseTiming, ReducerGroupTiming, ReducerTiming, ResolveData, Timing,
@@ -58,6 +60,7 @@ use soll_facts::custom::jest_mock::JestMockCollector;
 use soll_facts::custom::react_lazy::ReactLazyCollector;
 use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_graph::affected::{AffectedSet, SelectionTask};
+use soll_graph::dirty_overlay::{OverlayFallback, OverlayPolicy};
 use soll_plugin::builtins::pytest::{
     is_python_report, is_selection_neutral, mark_changed_entry_point_manifests,
 };
@@ -534,7 +537,22 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         Some(pv) => pv,
         None => &OsFs,
     };
-    let graph_input = build_graph_with_mode(
+    let overlay_policy = if files_override.is_some() {
+        OverlayPolicy::Disabled
+    } else if plugin_registry.reads_other_files() {
+        OverlayPolicy::Blocked(OverlayFallback::GeneratedPlugin)
+    } else {
+        OverlayPolicy::Seeds(
+            args.changed
+                .iter()
+                .filter_map(|path| {
+                    soll_core::path::RootRelativePath::from_absolute(&cwd.join(path), &cwd)
+                })
+                .map(|relative| relative.as_str().to_owned())
+                .collect(),
+        )
+    };
+    let graph_input = build_graph_with_overlay(
         &cwd,
         files_override,
         base_ref,
@@ -546,7 +564,10 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
             git_cache,
             config,
         },
+        overlay_policy,
     )?;
+    let overlay_dirty = graph_input.overlay_dirty;
+    let overlay_fallback = graph_input.overlay_fallback.map(OverlayFallback::as_str);
 
     let flush_handle = graph_input.flush_handle;
     let snapshot = graph_input.snapshot;
@@ -656,8 +677,18 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     let changed_files_us = (affected_start - changed_files_start)
         .as_micros()
         .saturating_sub(deopts_us as u128) as u64;
-    let mut affected =
-        AffectedSet::compute_with_deps(&changed_ids, &changed_packages, graph, args.task.into());
+    let dirty_ids: std::collections::HashSet<soll_core::FileId> = overlay_dirty
+        .iter()
+        .filter_map(|path| interner.lookup(path))
+        .map(soll_core::FileId::new)
+        .collect();
+    let mut affected = AffectedSet::compute_with_deps_overlaid(
+        &changed_ids,
+        &changed_packages,
+        &dirty_ids,
+        graph,
+        args.task.into(),
+    );
     if !changed_file_paths.is_empty() {
         add_files_that_reach_taint(&mut affected, graph);
         directory_dependents.add_readers(&mut affected, graph, &changed_in_read_directories);
@@ -683,6 +714,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         t.phases.changed_files_us = changed_files_us;
         t.phases.deopts_us = deopts_us;
         t.phases.affected_us = affected_us;
+        t.overlay_fallback = overlay_fallback;
         t
     };
 
@@ -2183,6 +2215,7 @@ fn timing_to_output(gt: &GraphTiming, affected_ms: u64) -> Timing {
         affected_ms,
         parse_profile,
         facts_cache,
+        overlay_fallback: None,
     }
 }
 

@@ -107,6 +107,19 @@ describe("evaluate", () => {
     expect(r.pass).toBe(false);
   });
 
+  test("a given factor replaces the factor measured from the main median", () => {
+    const r = evaluate(600, 700, t, 2);
+    expect(r.factor).toBe(2);
+    expect(r.budgetMs).toBe(1000);
+    expect(r.absoluteFail).toBe(false);
+  });
+
+  test("a PR over the budget of the given factor fails", () => {
+    const r = evaluate(600, 1100, t, 2);
+    expect(r.absoluteFail).toBe(true);
+    expect(r.pass).toBe(false);
+  });
+
   test("a faster PR never fails", () => {
     const r = evaluate(200, 120, t);
     expect(r.deltaMs).toBe(-80);
@@ -126,6 +139,15 @@ describe("renderSummary", () => {
     expect(md).toContain("| main | PR | delta | budget | result |");
     expect(md).toContain("runner factor");
     expect(md).toContain("FAIL");
+  });
+
+  test("names the series in the heading", () => {
+    const r = evaluate(100, 100, { ...DEFAULT_THRESHOLDS, referenceMs: 100 });
+    const ctx = { mainRuns: [100], prRuns: [100], file: "a.ts", commit: "abc" };
+    expect(renderSummary(r, ctx)).not.toContain("uncommitted edit");
+    expect(renderSummary(r, { ...ctx, series: "uncommitted edit" })).toContain(
+      "median wall time (uncommitted edit)",
+    );
   });
 });
 
@@ -193,7 +215,66 @@ function runGate(dir: string, mainSleep: string, prSleep: string, extra: string[
   return { ...r, summary: fs.existsSync(summary) ? fs.readFileSync(summary, "utf8") : "" };
 }
 
+function stubSollSlowWhenDirty(file: string, cleanSleep: string, dirtySleep: string): void {
+  fs.writeFileSync(
+    file,
+    [
+      "#!/bin/sh",
+      'if [ "$1" = diagnose ]; then : > soll.toml; exit 0; fi',
+      'if [ -n "$(git status --porcelain --untracked-files=no a.ts)" ]; then',
+      `  sleep ${dirtySleep}`,
+      "else",
+      `  sleep ${cleanSleep}`,
+      "fi",
+      'echo \'{"data":{"files":["a.ts","b.ts"]}}\'',
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+}
+
 describe("perf-gate CLI", () => {
+  test("fails when the PR is slower only after an uncommitted edit, and restores the file", () => {
+    const { dir } = makeFixture();
+    const mainBin = path.join(dir, "bin", "soll-main");
+    const prBin = path.join(dir, "bin", "soll-pr");
+    stubSoll(mainBin, "0.2");
+    stubSollSlowWhenDirty(prBin, "0.2", "0.6");
+    const summary = path.join(dir, "summary.md");
+    const r = spawnSync(
+      "bun",
+      [
+        SCRIPT,
+        "--work",
+        path.join(dir, "work"),
+        "--fixture-dir",
+        path.join(dir, "repo"),
+        "--main-bin",
+        mainBin,
+        "--pr-bin",
+        prBin,
+        "--changed",
+        "a.ts",
+        "--runs",
+        "3",
+        "--reference-ms",
+        "100",
+        "--summary",
+        summary,
+      ],
+      { encoding: "utf8" },
+    );
+    expect(r.status).toBe(1);
+    const text = fs.readFileSync(summary, "utf8");
+    expect(text).toContain("median wall time\n");
+    expect(text).toContain("(uncommitted edit)");
+    const status = spawnSync("git", ["status", "--porcelain", "--untracked-files=no"], {
+      cwd: path.join(dir, "work", "pr"),
+      encoding: "utf8",
+    });
+    expect(status.stdout).toBe("");
+  }, 60000);
+
   test("passes when both binaries take the same time", () => {
     const { dir } = makeFixture();
     const r = runGate(dir, "0.2", "0.2");

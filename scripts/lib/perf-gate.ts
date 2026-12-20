@@ -55,9 +55,18 @@ export function runnerFactor(runnerMainMs: number, referenceMs: number): number 
   return Math.max(1, runnerMainMs / referenceMs);
 }
 
-/** Apply the relative and absolute checks to the two medians. */
-export function evaluate(mainMs: number, prMs: number, thresholds: Thresholds): GateResult {
-  const factor = runnerFactor(mainMs, thresholds.referenceMs);
+/**
+ * Apply the relative and absolute checks to the two medians.
+ *
+ * `factor` replaces the runner factor that is measured from `mainMs`. A series
+ * whose base binary is slower on purpose passes the factor of the committed series.
+ */
+export function evaluate(
+  mainMs: number,
+  prMs: number,
+  thresholds: Thresholds,
+  factor: number = runnerFactor(mainMs, thresholds.referenceMs),
+): GateResult {
   const budgetMs = thresholds.budgetMs * factor;
   const deltaMs = prMs - mainMs;
   const deltaPct = mainMs > 0 ? (deltaMs / mainMs) * 100 : 0;
@@ -84,6 +93,8 @@ export interface SummaryContext {
   prRuns: readonly number[];
   file: string;
   commit: string;
+  /** Names the series in the heading, for example `uncommitted edit`. */
+  series?: string;
 }
 
 const ms = (v: number): string => `${v.toFixed(1)} ms`;
@@ -94,7 +105,7 @@ export function renderSummary(result: GateResult, ctx: SummaryContext): string {
   const t = result.thresholds;
   const verdict = result.pass ? "PASS" : "FAIL";
   const lines = [
-    "## perf-gate: `soll affected` median wall time",
+    `## perf-gate: \`soll affected\` median wall time${ctx.series ? ` (${ctx.series})` : ""}`,
     "",
     "| main | PR | delta | budget | result |",
     "| ---: | ---: | ---: | ---: | :--- |",

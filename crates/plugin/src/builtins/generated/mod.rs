@@ -182,6 +182,12 @@ impl Plugin for GeneratedPlugin {
         }
     }
 
+    /// Returns `true` when a config is present, because the reducers then
+    /// read the headers and the inputs of the generated files.
+    fn reads_other_files(&self) -> bool {
+        self.config.is_some()
+    }
+
     /// Returns a classification of generated files in the affected set.
     ///
     /// Iterates all files in `ctx.affected`, finds those carrying a

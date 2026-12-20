@@ -24,3 +24,4 @@ All paths are git-root-relative (`RootRelativePath`), never absolute.
 | Workspace config | [context/workspace-config.md](context/workspace-config.md) | Cargo.toml, package.json, mise, formatters, soll.toml |
 | Tree-sitter | [context/tree-sitter.md](context/tree-sitter.md) | Grammar submodule, patching workflow, language support |
 | Scripts | [context/scripts.md](context/scripts.md) | Navigation helpers, benchmark scripts, conventions |
+| Overlay | [context/overlay.md](context/overlay.md) | Preconditions of the cached-graph overlay for `soll affected`, cross-file annotations, tests |

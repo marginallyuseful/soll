@@ -11,8 +11,11 @@
  *      `affected --changed <file>` run.
  *   4. Time `--runs` runs per binary, alternating main and PR, and take the
  *      median of each.
- *   5. Fail when the PR median exceeds main by more than 10 % and 30 ms, or
- *      exceeds 500 ms times the runner factor.
+ *   5. Append a blank line to the changed file in both checkouts, run each
+ *      binary once to warm it, repeat step 4, and restore the file.
+ *   6. Fail when the PR median of either series exceeds main by more than
+ *      10 % and 30 ms, or exceeds 500 ms times the runner factor. The
+ *      uncommitted-edit series uses the runner factor of the committed series.
  *
  * Usage:
  *   bun scripts/perf-gate.ts --main-bin <soll> --pr-bin <soll> [--work <dir>]
@@ -168,6 +171,43 @@ function prepare(label: string, bin: string, cwd: string, changed: string): void
   console.error(`${label}: warm-up ${warm.ms.toFixed(1)} ms, ${files} affected files`);
 }
 
+function appendBlankLine(dir: string, file: string): void {
+  fs.appendFileSync(path.join(dir, file), "\n");
+}
+
+function restoreFile(dir: string, file: string): void {
+  run("git", ["checkout", "--", file], dir);
+}
+
+function measure(opts: Options, mainDir: string, prDir: string) {
+  const mainRuns: number[] = [];
+  const prRuns: number[] = [];
+  for (let i = 0; i < opts.runs; i++) {
+    const order = i % 2 === 0 ? ["main", "pr"] : ["pr", "main"];
+    for (const which of order) {
+      if (which === "main") {
+        mainRuns.push(timeAffected(opts.mainBin, mainDir, opts.changed, false).ms);
+      } else {
+        prRuns.push(timeAffected(opts.prBin, prDir, opts.changed, false).ms);
+      }
+    }
+  }
+  return { mainRuns, prRuns };
+}
+
+function measureUncommittedEdit(opts: Options, mainDir: string, prDir: string) {
+  appendBlankLine(mainDir, opts.changed);
+  appendBlankLine(prDir, opts.changed);
+  try {
+    timeAffected(opts.mainBin, mainDir, opts.changed, false);
+    timeAffected(opts.prBin, prDir, opts.changed, false);
+    return measure(opts, mainDir, prDir);
+  } finally {
+    restoreFile(mainDir, opts.changed);
+    restoreFile(prDir, opts.changed);
+  }
+}
+
 function main(): number {
   const opts = parseArgs(process.argv.slice(2));
   fs.mkdirSync(opts.work, { recursive: true });
@@ -184,18 +224,7 @@ function main(): number {
   prepare("main", opts.mainBin, mainDir, opts.changed);
   prepare("pr", opts.prBin, prDir, opts.changed);
 
-  const mainRuns: number[] = [];
-  const prRuns: number[] = [];
-  for (let i = 0; i < opts.runs; i++) {
-    const order = i % 2 === 0 ? ["main", "pr"] : ["pr", "main"];
-    for (const which of order) {
-      if (which === "main") {
-        mainRuns.push(timeAffected(opts.mainBin, mainDir, opts.changed, false).ms);
-      } else {
-        prRuns.push(timeAffected(opts.prBin, prDir, opts.changed, false).ms);
-      }
-    }
-  }
+  const { mainRuns, prRuns } = measure(opts, mainDir, prDir);
 
   const thresholds: Thresholds = { ...DEFAULT_THRESHOLDS, referenceMs: opts.referenceMs };
   const result = evaluate(median(mainRuns), median(prRuns), thresholds);
@@ -205,9 +234,24 @@ function main(): number {
     file: opts.changed,
     commit: commit.slice(0, 12),
   });
-  console.log(markdown);
-  if (opts.summary) fs.appendFileSync(opts.summary, markdown + "\n");
-  return result.pass ? 0 : 1;
+  const dirty = measureUncommittedEdit(opts, mainDir, prDir);
+  const dirtyResult = evaluate(
+    median(dirty.mainRuns),
+    median(dirty.prRuns),
+    thresholds,
+    result.factor,
+  );
+  const dirtyMarkdown = renderSummary(dirtyResult, {
+    mainRuns: dirty.mainRuns,
+    prRuns: dirty.prRuns,
+    file: opts.changed,
+    commit: commit.slice(0, 12),
+    series: "uncommitted edit",
+  });
+  const report = `${markdown}\n${dirtyMarkdown}`;
+  console.log(report);
+  if (opts.summary) fs.appendFileSync(opts.summary, report + "\n");
+  return result.pass && dirtyResult.pass ? 0 : 1;
 }
 
 try {

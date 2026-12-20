@@ -24,6 +24,7 @@ use soll_facts::custom::traits::{
 use super::comment_syntax::CommentSyntax;
 use super::config::GeneratedConfig;
 use super::header::parse_header;
+use super::reducer::GENERATED;
 
 /// Typed annotation key for the parsed `@soll-generated` header on dist files.
 ///
@@ -125,6 +126,10 @@ impl FactCollector for GeneratedFileCollector {
     /// No AST is required — the collector works from raw source text only.
     fn ast_requirement(&self) -> AstRequirement {
         AstRequirement::None
+    }
+
+    fn writes_cross_file_annotations(&self) -> &[&'static str] {
+        &[GENERATED_HEADER.name, GENERATED.name]
     }
 
     /// Returns the dist file glob filter for oversized file processing.
@@ -613,5 +618,17 @@ mod tests {
 
         let edges: Vec<_> = ctx.graph.imports(dist_id).collect();
         assert!(edges.is_empty());
+    }
+
+    #[test]
+    fn the_collector_declares_the_generated_annotations_as_cross_file() {
+        let collector = GeneratedFileCollector::new(GeneratedConfig {
+            files: vec!["dist/*.js".to_owned()],
+        });
+
+        assert_eq!(
+            collector.writes_cross_file_annotations(),
+            [GENERATED_HEADER.name, GENERATED.name]
+        );
     }
 }

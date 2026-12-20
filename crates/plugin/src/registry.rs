@@ -265,6 +265,19 @@ impl PluginRegistry {
         reducers
     }
 
+    /// Returns `true` when an enabled plugin reads files other than the file
+    /// that an edit changes.
+    ///
+    /// A caller that reuses the cached graph of HEAD for an uncommitted edit
+    /// must keep the full rebuild when this returns `true`. A disabled plugin
+    /// does not count.
+    pub fn reads_other_files(&self) -> bool {
+        self.plugins
+            .iter()
+            .filter(|plugin| !self.disabled.contains(plugin.name()))
+            .any(|plugin| plugin.reads_other_files())
+    }
+
     /// Assembles a [`PluginReducers`] from all enabled plugins.
     ///
     /// Collects early/late specifier reducers, graph reducers, and enrichment

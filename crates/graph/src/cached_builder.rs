@@ -36,6 +36,7 @@ use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_git_index::{scan_working_tree_recorded, CacheValidator, GitIndex, WorkingTreeScan};
 
 use crate::compose::{compose_pipeline, PluginReducers};
+use crate::dirty_overlay::{overlay_edit_blocker, OverlayFallback, OverlayPolicy};
 use crate::dirty_paths_vfs::DirtyPathsVfs;
 use crate::facts_pipeline::{
     BuildTiming, FactsPipelineBuilder, GraphBuildResult, ParseTimingProfile, PipelineInput,
@@ -107,6 +108,7 @@ pub struct CachedGraphBuilder {
     /// a `PluginRegistry` should call `registry.build_reducers()` and pass
     /// the result via [`with_plugin_reducers`](Self::with_plugin_reducers).
     plugin_reducers: Option<PluginReducers>,
+    dirty_overlay: OverlayPolicy,
     #[cfg(test)]
     pub(crate) after_early_scan: Option<Box<dyn FnOnce() + Send>>,
 }
@@ -142,6 +144,17 @@ pub struct CachedBuildResult {
     /// caller that exits the process right after printing can keep this value
     /// alive until exit instead of paying for the frees.
     pub discard: Discard,
+    /// Root-relative paths of the uncommitted edits that the overlay path
+    /// covers, sorted. Empty when the graph is a full build or a clean cache hit.
+    ///
+    /// The graph then has the edges of HEAD for these files. A caller that
+    /// computes an affected set must treat each of them as changed.
+    pub overlay_dirty: Vec<String>,
+    /// Reason that the overlay path was not taken for a dirty working tree.
+    ///
+    /// `None` when the overlay path was taken, when the tree has no dirty
+    /// tracked path, or when the caller did not allow the overlay.
+    pub overlay_fallback: Option<OverlayFallback>,
 }
 
 /// Heap-heavy build intermediates handed back to the caller to drop when convenient.
@@ -185,6 +198,8 @@ impl CachedBuildResult {
             timing: CachedBuildTiming::default(),
             flush_handle: None,
             discard: Discard::default(),
+            overlay_dirty: Vec::new(),
+            overlay_fallback: None,
         }
     }
 
@@ -353,6 +368,7 @@ impl CachedGraphBuilder {
             store_oid_snapshot: true,
             source_hash: None,
             plugin_reducers: None,
+            dirty_overlay: OverlayPolicy::Disabled,
             #[cfg(test)]
             after_early_scan: None,
         }
@@ -436,6 +452,21 @@ impl CachedGraphBuilder {
     /// When not set, the pipeline runs with only core reducers.
     pub fn with_plugin_reducers(mut self, reducers: PluginReducers) -> Self {
         self.plugin_reducers = Some(reducers);
+        self
+    }
+
+    /// Sets what the build does with an uncommitted edit of tracked files.
+    ///
+    /// With [`OverlayPolicy::Seeds`], the build returns the cached graph of
+    /// HEAD when every dirty path is in the seeds, is a modified tracked
+    /// source file, is no config file, and the graph has no config annotation
+    /// for it. It lists the dirty paths in [`CachedBuildResult::overlay_dirty`].
+    /// The edges of a dirty file are then the edges of HEAD, so the caller must
+    /// follow no symbol pruning through them. Any other dirty set keeps the
+    /// full rebuild. [`OverlayPolicy::Blocked`] keeps the full rebuild and
+    /// reports its reason in [`CachedBuildResult::overlay_fallback`].
+    pub fn with_overlay(mut self, policy: OverlayPolicy) -> Self {
+        self.dirty_overlay = policy;
         self
     }
 
@@ -526,20 +557,6 @@ impl CachedGraphBuilder {
         });
         phases.manifest_load_us = since_us(manifest_start);
 
-        // Phase 3: Discover workspace topology.
-        let topology_start = Instant::now();
-        let (topology, _topology_changed) = resolve_topology(
-            &self.root,
-            vfs,
-            &snapshot,
-            &file_set,
-            resolved_manifest
-                .as_ref()
-                .filter(|_| dirty_tracked_paths.is_empty()),
-        );
-        let topology_ms = topology_start.elapsed().as_millis() as u64;
-        phases.topology_us = since_us(topology_start);
-
         // Phase 3.5: Build CacheValidator from the git index + stored OID snapshot.
         let cache_validator_start = Instant::now();
         let mut cache_validator = build_cache_validator(&snapshot, self.git_cache.as_ref());
@@ -552,16 +569,6 @@ impl CachedGraphBuilder {
         }
         let cache_validator_ms = cache_validator_start.elapsed().as_millis() as u64;
         phases.cache_validator_us = since_us(cache_validator_start);
-
-        // Build the extension index for single-lookup resolution.
-        let ext_index_start = Instant::now();
-        let extension_index: FxHashMap<String, String> = resolve_extension_index(
-            &file_set,
-            resolved_manifest.as_ref(),
-            !dirty_tracked_paths.is_empty(),
-        );
-        let extension_index_ms = ext_index_start.elapsed().as_millis() as u64;
-        phases.extension_index_us = since_us(ext_index_start);
 
         // Resolve HEAD revision once — used for both graph invalidation key
         // and cache flush.
@@ -588,7 +595,6 @@ impl CachedGraphBuilder {
             &self.root,
         );
         let has_oid_changes = cache_validator.as_ref().is_none_or(|v| v.has_oid_changes());
-        phases.graph_cache_us = since_us(graph_cache_start);
 
         let graph_cache_candidate = !has_oid_changes
             && resolved_manifest
@@ -598,13 +604,71 @@ impl CachedGraphBuilder {
             && working_tree_scan
                 .as_ref()
                 .is_some_and(WorkingTreeScan::all_match);
+        let default_collectors;
+        let collectors = match self.registry.as_ref() {
+            Some(registry) => registry,
+            None => {
+                default_collectors = FactCollectorRegistry::new().with_defaults();
+                &default_collectors
+            }
+        };
+        let mut overlay_decision = match &self.dirty_overlay {
+            _ if dirty_tracked_paths.is_empty() => None,
+            OverlayPolicy::Disabled => None,
+            OverlayPolicy::Blocked(reason) => Some(Err(*reason)),
+            OverlayPolicy::Seeds(seeds) => Some(overlay_dirty_paths(
+                &self.root,
+                &file_set,
+                collectors,
+                &dirty_tracked_paths,
+                seeds,
+                resolved_manifest.as_ref(),
+                cache_validator.as_ref(),
+            )),
+        };
+        let overlay_candidate = matches!(overlay_decision, Some(Ok(_)));
 
         let mut discard = Discard::default();
-        let cached_result = working_tree_matches_index
-            .then(|| cached_graph_result(resolved_manifest.as_mut(), graph_inv_key, &mut discard))
+        let mut cached_graph = (working_tree_matches_index || overlay_candidate)
+            .then(|| cached_graph_file(resolved_manifest.as_ref(), graph_inv_key))
             .flatten();
+        if let (Some(Ok(paths)), Some(graph)) = (&overlay_decision, &cached_graph) {
+            if !working_tree_matches_index && has_config_node(graph, paths, collectors) {
+                overlay_decision = Some(Err(OverlayFallback::ConfigInput));
+                cached_graph = None;
+            }
+        }
+        let cached_result = cached_graph
+            .and_then(|graph| cached_graph_result(resolved_manifest.as_mut(), graph, &mut discard));
+        let (overlay_dirty, overlay_fallback) = match overlay_decision {
+            Some(Ok(paths)) if cached_result.is_some() => (paths, None),
+            Some(Ok(_)) => (Vec::new(), Some(OverlayFallback::GraphKey)),
+            Some(Err(reason)) => (Vec::new(), Some(reason)),
+            None => (Vec::new(), None),
+        };
+        let state_from_manifest = dirty_tracked_paths.is_empty() || !overlay_dirty.is_empty();
+        phases.graph_cache_us = since_us(graph_cache_start);
+
+        // Phase 3: Discover workspace topology.
+        let topology_start = Instant::now();
+        let (topology, _topology_changed) = resolve_topology(
+            &self.root,
+            vfs,
+            &snapshot,
+            &file_set,
+            resolved_manifest.as_ref().filter(|_| state_from_manifest),
+        );
+        let topology_ms = topology_start.elapsed().as_millis() as u64;
+        phases.topology_us = since_us(topology_start);
+
+        // Build the extension index for single-lookup resolution.
+        let ext_index_start = Instant::now();
+        let extension_index: FxHashMap<String, String> =
+            resolve_extension_index(&file_set, resolved_manifest.as_ref(), !state_from_manifest);
+        let extension_index_ms = ext_index_start.elapsed().as_millis() as u64;
+        phases.extension_index_us = since_us(ext_index_start);
+
         if let Some(result) = cached_result {
-            phases.graph_cache_us = since_us(graph_cache_start);
             let total_ms = total_start.elapsed().as_millis() as u64;
             let total_us = since_us(total_start);
             let listing_ms = snapshot.listing_ms;
@@ -640,10 +704,10 @@ impl CachedGraphBuilder {
                 },
                 flush_handle: None,
                 discard,
+                overlay_dirty,
+                overlay_fallback,
             });
         }
-
-        phases.graph_cache_us = since_us(graph_cache_start);
 
         // Build a map of git index file sizes so the parallel extraction phase
         // can skip oversized files without a stat syscall.
@@ -900,6 +964,8 @@ impl CachedGraphBuilder {
             },
             flush_handle,
             discard,
+            overlay_dirty: Vec::new(),
+            overlay_fallback,
         })
     }
 }
@@ -1202,16 +1268,68 @@ fn dirty_tracked_paths_of(
     dirty
 }
 
+fn overlay_dirty_paths(
+    root: &Path,
+    file_set: &FxHashSet<String>,
+    collectors: &FactCollectorRegistry,
+    dirty: &FxHashSet<String>,
+    seeds: &FxHashSet<String>,
+    manifest: Option<&ResolvedManifest>,
+    validator: Option<&CacheValidator>,
+) -> Result<Vec<String>, OverlayFallback> {
+    if !dirty.iter().all(|path| seeds.contains(path)) {
+        return Err(OverlayFallback::DirtyOutsideChanged);
+    }
+    manifest
+        .filter(|m| m.changed_since.is_none() && m.graph_bytes.is_some())
+        .ok_or(OverlayFallback::NoCachedGraph)?;
+    if !validator.is_some_and(|v| v.oid_changes_within(dirty)) {
+        return Err(OverlayFallback::OidSnapshot);
+    }
+    let mut paths: Vec<String> = dirty.iter().cloned().collect();
+    paths.sort();
+    match paths
+        .iter()
+        .find_map(|path| overlay_edit_blocker(root, file_set, collectors, path))
+    {
+        Some(reason) => Err(reason),
+        None => Ok(paths),
+    }
+}
+
+fn cached_graph_file(
+    manifest: Option<&ResolvedManifest>,
+    invalidation_key: [u8; 8],
+) -> Option<GraphCacheFile> {
+    let manifest = manifest.filter(|manifest| manifest.changed_since.is_none())?;
+    let graph_cache: GraphCacheFile = postcard::from_bytes(manifest.graph_bytes.as_ref()?).ok()?;
+    (graph_cache.invalidation_key == invalidation_key).then_some(graph_cache)
+}
+
+fn has_config_node(
+    graph_cache: &GraphCacheFile,
+    paths: &[String],
+    collectors: &FactCollectorRegistry,
+) -> bool {
+    let cross_file_keys = collectors.cross_file_annotation_keys();
+    let dirty: FxHashSet<&str> = paths.iter().map(String::as_str).collect();
+    graph_cache
+        .nodes
+        .iter()
+        .filter(|node| dirty.contains(node.path.as_str()))
+        .any(|node| {
+            node.annotations
+                .iter()
+                .any(|annotation| cross_file_keys.contains(annotation.key.as_str()))
+        })
+}
+
 fn cached_graph_result(
     manifest: Option<&mut ResolvedManifest>,
-    invalidation_key: [u8; 8],
+    graph_cache: GraphCacheFile,
     discard: &mut Discard,
 ) -> Option<GraphBuildResult> {
     let manifest = manifest.filter(|manifest| manifest.changed_since.is_none())?;
-    let graph_cache: GraphCacheFile = postcard::from_bytes(manifest.graph_bytes.as_ref()?).ok()?;
-    if graph_cache.invalidation_key != invalidation_key {
-        return None;
-    }
     let diagnostics = diagnostics_from_cached(&graph_cache.diagnostics)?;
     let (graph, interner) = graph_from_cached(&graph_cache);
     let content_hashes = std::mem::take(&mut manifest.entries);

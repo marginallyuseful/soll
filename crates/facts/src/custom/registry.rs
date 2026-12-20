@@ -5,6 +5,7 @@
 //! calls or by calling [`with_defaults`](FactCollectorRegistry::with_defaults)
 //! to register the fourteen built-in collectors at once.
 
+use rustc_hash::FxHashSet;
 use soll_core::{category::Language, RootRelativePath};
 
 use crate::custom::{
@@ -210,6 +211,42 @@ impl FactCollectorRegistry {
         self.collectors
             .iter()
             .any(|c| c.oversized_file_filter().is_some_and(|f| f.matches(path)))
+    }
+
+    /// Returns `true` when a registered collector names `path` in one of its
+    /// glob filters.
+    ///
+    /// The check covers [`file_filter`], [`data_file_filter`] and
+    /// [`oversized_file_filter`]. A collector without a filter does not claim
+    /// a path, even though it runs on every file of its languages. A caller
+    /// uses the answer to find the files that a collector reads for a reason
+    /// other than their imports, such as a config file.
+    ///
+    /// [`file_filter`]: crate::custom::traits::FactCollector::file_filter
+    /// [`data_file_filter`]: crate::custom::traits::FactCollector::data_file_filter
+    /// [`oversized_file_filter`]: crate::custom::traits::FactCollector::oversized_file_filter
+    pub fn claims_path(&self, path: &RootRelativePath) -> bool {
+        self.collectors.iter().any(|c| {
+            [
+                c.file_filter(),
+                c.data_file_filter(),
+                c.oversized_file_filter(),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|filter| filter.matches(path))
+        })
+    }
+
+    /// Returns the annotation key names that the registered collectors declare
+    /// through [`writes_cross_file_annotations`].
+    ///
+    /// [`writes_cross_file_annotations`]: crate::custom::traits::FactCollector::writes_cross_file_annotations
+    pub fn cross_file_annotation_keys(&self) -> FxHashSet<&'static str> {
+        self.collectors
+            .iter()
+            .flat_map(|c| c.writes_cross_file_annotations().iter().copied())
+            .collect()
     }
 
     /// Computes an 8-byte fingerprint of the active collector set.
