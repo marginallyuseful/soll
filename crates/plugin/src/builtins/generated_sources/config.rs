@@ -63,6 +63,16 @@ impl GeneratedSourceRule {
         })
     }
 
+    /// The output pattern of the rule as written, without a leading `./`.
+    pub fn output(&self) -> &str {
+        self.output.as_str()
+    }
+
+    /// The source patterns of the rule as written, without a leading `./`.
+    pub fn sources(&self) -> impl Iterator<Item = &str> {
+        self.sources.iter().map(PathPattern::as_str)
+    }
+
     pub fn sources_for(&self, path: &str) -> Option<Vec<String>> {
         let captures = self.output.captures(path)?;
         Some(
@@ -79,6 +89,24 @@ impl GeneratedSourceRule {
     }
 }
 
+/// Parses the `[plugins.generated-sources]` table into the rules that the plugin applies.
+///
+/// Returns the error text of the first key that the plugin rejects or the first rule that
+/// [`GeneratedSourceRule::new`] rejects.
+pub fn parse_rules(section: &toml::Value) -> Result<Vec<GeneratedSourceRule>, String> {
+    let raw: RawConfig = section
+        .clone()
+        .try_into()
+        .map_err(|error| error.to_string())?;
+    raw.rules
+        .iter()
+        .map(|rule| {
+            let sources: Vec<&str> = rule.sources.iter().map(String::as_str).collect();
+            GeneratedSourceRule::new(&rule.output, &sources)
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GeneratedSourcesConfig {
     rules: Vec<GeneratedSourceRule>,
@@ -90,19 +118,7 @@ impl GeneratedSourcesConfig {
     }
 
     pub fn from_toml(value: &toml::Value) -> Result<Self, String> {
-        let raw: RawConfig = value
-            .clone()
-            .try_into()
-            .map_err(|error| format!("{error}"))?;
-        let rules = raw
-            .rules
-            .iter()
-            .map(|rule| {
-                let sources: Vec<&str> = rule.sources.iter().map(String::as_str).collect();
-                GeneratedSourceRule::new(&rule.output, &sources)
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        Ok(Self { rules })
+        parse_rules(value).map(Self::new)
     }
 
     pub fn from_plugin_config(config: &PluginConfig) -> Result<Option<Self>, String> {

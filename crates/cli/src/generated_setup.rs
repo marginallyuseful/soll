@@ -3,7 +3,6 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use soll_core::path::RootRelativePath;
 use soll_core::Vfs;
@@ -12,8 +11,9 @@ use soll_facts::custom::traits::FileFilter;
 use soll_graph::reducer::builtins::resolve_utils::{is_relative_specifier, resolve_relative_base};
 use soll_graph::types::EdgeKind;
 use soll_plugin::builtins::generated::comment_syntax::CommentSyntax;
+use soll_plugin::builtins::generated::config::GeneratedConfig;
 use soll_plugin::builtins::generated::header::parse_header;
-use soll_plugin::builtins::generated_sources::config::GeneratedSourceRule;
+use soll_plugin::builtins::generated_sources::config::{parse_rules, GeneratedSourceRule};
 use soll_plugin::builtins::generated_sources::reducer::workspace_output_bases;
 use soll_resolver::typescript::strip_vite_query;
 
@@ -80,15 +80,26 @@ impl GeneratedSetup {
     pub fn merge_existing(&mut self, existing_toml: &str) -> Result<(), String> {
         let parsed: toml::Value =
             toml::from_str(existing_toml).map_err(|error| format!("soll.toml: {error}"))?;
-        let generated: ExistingGenerated = existing_section(&parsed, "generated")?;
-        let sources: ExistingSources = existing_section(&parsed, "generated-sources")?;
+        let generated_files = match plugin_section(&parsed, "generated") {
+            Some(section) => {
+                GeneratedConfig::from_toml(section)
+                    .map_err(|error| section_error("generated", &error))?
+                    .files
+            }
+            None => Vec::new(),
+        };
+        let existing_rules = match plugin_section(&parsed, "generated-sources") {
+            Some(section) => {
+                parse_rules(section).map_err(|error| section_error("generated-sources", &error))?
+            }
+            None => Vec::new(),
+        };
 
-        let mut rules: Vec<SourceRule> = sources
-            .rules
-            .into_iter()
+        let mut rules: Vec<SourceRule> = existing_rules
+            .iter()
             .map(|rule| SourceRule {
-                output: rule.output,
-                sources: rule.sources,
+                output: rule.output().to_string(),
+                sources: rule.sources().map(str::to_string).collect(),
                 imports: 0,
             })
             .collect();
@@ -103,7 +114,7 @@ impl GeneratedSetup {
         }
         self.rules = rules;
 
-        self.generated_files.extend(generated.files);
+        self.generated_files.extend(generated_files);
         self.generated_files.sort_unstable();
         self.generated_files.dedup();
         let rules = &self.rules;
@@ -115,37 +126,15 @@ impl GeneratedSetup {
     }
 }
 
-#[derive(Deserialize, Default)]
-struct ExistingGenerated {
-    #[serde(default)]
-    files: Vec<String>,
+fn plugin_section<'a>(parsed: &'a toml::Value, name: &str) -> Option<&'a toml::Value> {
+    parsed
+        .get("plugins")
+        .and_then(|plugins| plugins.get(name))
+        .filter(|section| section.is_table())
 }
 
-#[derive(Deserialize, Default)]
-#[serde(deny_unknown_fields)]
-struct ExistingSources {
-    #[serde(default)]
-    rules: Vec<ExistingRule>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ExistingRule {
-    output: String,
-    sources: Vec<String>,
-}
-
-fn existing_section<T: DeserializeOwned + Default>(
-    parsed: &toml::Value,
-    name: &str,
-) -> Result<T, String> {
-    match parsed.get("plugins").and_then(|plugins| plugins.get(name)) {
-        Some(value @ toml::Value::Table(_)) => value
-            .clone()
-            .try_into()
-            .map_err(|error| format!("soll.toml [plugins.{name}]: {error}")),
-        _ => Ok(T::default()),
-    }
+fn section_error(name: &str, error: &str) -> String {
+    format!("soll.toml [plugins.{name}]: {error}")
 }
 
 struct ManifestCache<'a> {
