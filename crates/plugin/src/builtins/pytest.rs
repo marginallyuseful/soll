@@ -127,11 +127,12 @@ pub fn is_selection_neutral(diagnostic: &Diagnostic) -> bool {
     diagnostic.message.starts_with(UNKNOWN_ADDOPTS_OPTION)
 }
 
-/// Returns true for a diagnostic of the Python and pytest pipeline: its file is a Python file
-/// or a pytest configuration file. The CLI gives only these diagnostics the name of their code.
+/// Returns true for a diagnostic of the Python and pytest pipeline: its file is a Python file,
+/// a doctest text file or a pytest configuration file. The CLI gives only these diagnostics the name of their code.
 pub fn is_python_report(diagnostic: &Diagnostic) -> bool {
     diagnostic.file.as_deref().is_some_and(|file| {
         FileCategory::from_path(Path::new(file)) == FileCategory::Source(Language::Python)
+            || soll_facts::python::is_python_or_doctest_text(file)
             || reducer::is_config_file(file)
     })
 }
