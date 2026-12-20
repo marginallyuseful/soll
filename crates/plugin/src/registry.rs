@@ -13,6 +13,7 @@ use soll_graph::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierRedu
 
 use crate::builtins::generated_sources::config::GeneratedSourcesConfig;
 use crate::builtins::generated_sources::GeneratedSourcesPlugin;
+use crate::builtins::ts_cycles::TsCyclesPlugin;
 use crate::traits::Plugin;
 
 /// Owns all registered plugins and assembles pipelines from them.
@@ -115,9 +116,15 @@ impl PluginRegistry {
             GeneratedSourcesConfig::from_plugin_config(config).map_err(|error| {
                 format!("invalid [plugins.generated-sources] in soll.toml: {error}")
             })?;
-        Ok(match generated_sources {
+        let ts_cycles = TsCyclesPlugin::from_plugin_config(config)
+            .map_err(|error| format!("invalid [plugins.ts-cycles] in soll.toml: {error}"))?;
+        let registry = match generated_sources {
             Some(rules) => self.replace(GeneratedSourcesPlugin::new().with_config(rules)),
             None => self,
+        };
+        Ok(match ts_cycles {
+            Some(plugin) => registry.replace(plugin),
+            None => registry,
         })
     }
 
