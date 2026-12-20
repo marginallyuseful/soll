@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use tree_sitter::Node;
 
 use super::analysis::{Analysis, Binding, ScopeKind, ScopeRef};
-use super::syntax::{named_children, text, unwrap_parentheses};
+use super::syntax::{named_children, parameter_form, text, unwrap_parentheses, ParameterForm};
 
 const MAX_FRAMES: usize = 2;
 
@@ -159,19 +159,11 @@ impl<'t> Analysis<'t> {
     fn positional_parameters(&self, parameters: Node<'t>) -> Vec<String> {
         named_children(parameters)
             .into_iter()
-            .map_while(|parameter| {
-                let name = match parameter.kind() {
-                    "identifier" => Some(parameter),
-                    "default_parameter" | "typed_default_parameter" => {
-                        parameter.child_by_field_name("name")
-                    }
-                    "typed_parameter" => named_children(parameter)
-                        .into_iter()
-                        .next()
-                        .filter(|name| name.kind() == "identifier"),
-                    _ => None,
-                };
-                name.map(|name| text(name, self.source).to_string())
+            .map_while(|parameter| match parameter_form(parameter)? {
+                ParameterForm::Plain(name) | ParameterForm::Default { name, .. } => {
+                    Some(text(name, self.source).to_string())
+                }
+                _ => None,
             })
             .collect()
     }

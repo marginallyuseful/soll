@@ -3,7 +3,9 @@ use tree_sitter::Node;
 use super::analysis::{is_exactly, Analysis, Binding, ScopeRef};
 use super::helpers::returned_part;
 use super::paths::PathEval;
-use super::syntax::{named_children, text, unwrap_parentheses, Args};
+use super::syntax::{
+    named_children, parameter_form, text, unwrap_parentheses, Args, ParameterForm,
+};
 
 const LITERAL_KINDS: &[&str] = &["integer", "float", "true", "false", "none"];
 
@@ -256,22 +258,10 @@ impl<'t> Analysis<'t> {
         };
         let mut names = Vec::new();
         for parameter in named_children(parameters) {
-            match parameter.kind() {
-                "identifier" => names.push(text(parameter, self.source)),
-                "typed_parameter" => match named_children(parameter).first() {
-                    Some(name) if name.kind() == "identifier" => {
-                        names.push(text(*name, self.source))
-                    }
-                    _ => return false,
-                },
-                "default_parameter" | "typed_default_parameter" => {
-                    let default_is_literal = parameter
-                        .child_by_field_name("value")
-                        .is_some_and(is_literal);
-                    match parameter.child_by_field_name("name") {
-                        Some(name) if default_is_literal => names.push(text(name, self.source)),
-                        _ => return false,
-                    }
+            match parameter_form(parameter) {
+                Some(ParameterForm::Plain(name)) => names.push(text(name, self.source)),
+                Some(ParameterForm::Default { name, value }) if is_literal(value) => {
+                    names.push(text(name, self.source))
                 }
                 _ => return false,
             }

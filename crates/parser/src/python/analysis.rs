@@ -8,7 +8,7 @@ use super::helpers::Frame;
 use super::imports::compact;
 use super::loops::ContainerUseIndex;
 use super::paths::PathEval;
-use super::syntax::{field_children, named_children, text};
+use super::syntax::{field_children, named_children, parameter_form, text, ParameterForm};
 use super::PythonPathAnchor;
 
 const BINDING_VISIT_BUDGET: usize = 100_000;
@@ -567,40 +567,34 @@ impl<'t> Analysis<'t> {
     }
 
     fn collect_parameters(&self, parameters: Node<'t>, function: &str, index: &mut ScopeIndex<'t>) {
-        for parameter in named_children(parameters) {
-            let name = match parameter.kind() {
-                "identifier" => Some(parameter),
-                "default_parameter" | "typed_default_parameter" => {
-                    parameter.child_by_field_name("name")
-                }
-                "typed_parameter" | "list_splat_pattern" | "dictionary_splat_pattern" => {
-                    named_children(parameter)
-                        .into_iter()
-                        .find(|child| child.kind() == "identifier")
-                }
-                _ => None,
+        for form in named_children(parameters)
+            .into_iter()
+            .filter_map(parameter_form)
+        {
+            let (name, default) = match form {
+                ParameterForm::Plain(name)
+                | ParameterForm::Splat(name)
+                | ParameterForm::KeywordSplat(name) => (name, None),
+                ParameterForm::Default { name, value } => (name, Some(value)),
+                ParameterForm::Separator => continue,
             };
-            let binding = match self.collected_default(parameters, parameter) {
+            let binding = match self.collected_default(parameters, default) {
                 Some(default) => Binding::Default(default),
                 None => Binding::Param {
                     function: function.to_string(),
                 },
             };
-            if let Some(name) = name {
-                self.bind(index, name, binding);
-            }
+            self.bind(index, name, binding);
         }
     }
 
-    fn collected_default(&self, parameters: Node<'t>, parameter: Node<'t>) -> Option<Node<'t>> {
-        let has_default = matches!(
-            parameter.kind(),
-            "default_parameter" | "typed_default_parameter"
-        );
+    fn collected_default(
+        &self,
+        parameters: Node<'t>,
+        default: Option<Node<'t>>,
+    ) -> Option<Node<'t>> {
         let function = parameters.parent()?;
-        (has_default && self.requests_fixtures(function))
-            .then(|| parameter.child_by_field_name("value"))
-            .flatten()
+        default.filter(|_| self.requests_fixtures(function))
     }
 
     fn collect_statements(&self, container: Node<'t>, index: &mut ScopeIndex<'t>) {

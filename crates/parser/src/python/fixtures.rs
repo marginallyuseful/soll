@@ -5,7 +5,9 @@ use tree_sitter::Node;
 
 use super::analysis::{is_exactly, Analysis, Binding, ScopeKind, ScopeRef};
 use super::paths::PathEval;
-use super::syntax::{is_comprehension, named_children, text, unwrap_parentheses, Args};
+use super::syntax::{
+    is_comprehension, named_children, parameter_form, text, unwrap_parentheses, Args, ParameterForm,
+};
 use super::{
     PythonFixtureValue, PythonSiteClass, PYTHON_COMPUTED_FIXTURE_NAMES, PYTHON_FIXTURES,
     PYTHON_PARAMETRIZED,
@@ -425,11 +427,8 @@ impl<'t> Analysis<'t> {
         };
         named_children(parameters)
             .into_iter()
-            .filter_map(|parameter| match parameter.kind() {
-                "identifier" => Some(parameter),
-                "typed_parameter" => named_children(parameter)
-                    .into_iter()
-                    .find(|child| child.kind() == "identifier"),
+            .filter_map(|parameter| match parameter_form(parameter)? {
+                ParameterForm::Plain(name) => Some(name),
                 _ => None,
             })
             .map(|name| text(name, self.source))

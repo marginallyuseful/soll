@@ -16,6 +16,40 @@ pub(super) fn field_children<'t>(node: Node<'t>, field: &str) -> Vec<Node<'t>> {
     node.children_by_field_name(field, &mut cursor).collect()
 }
 
+/// One entry of a parameter list with its type annotation removed.
+/// Each reader of a parameter list matches on this form, so an annotation never changes a class.
+pub(super) enum ParameterForm<'t> {
+    Plain(Node<'t>),
+    Default { name: Node<'t>, value: Node<'t> },
+    Splat(Node<'t>),
+    KeywordSplat(Node<'t>),
+    Separator,
+}
+
+fn identifier(node: Node<'_>) -> Option<Node<'_>> {
+    named_children(node)
+        .into_iter()
+        .find(|child| child.kind() == "identifier")
+}
+
+pub(super) fn parameter_form(parameter: Node<'_>) -> Option<ParameterForm<'_>> {
+    match parameter.kind() {
+        "identifier" => Some(ParameterForm::Plain(parameter)),
+        "typed_parameter" => named_children(parameter)
+            .into_iter()
+            .next()
+            .and_then(parameter_form),
+        "default_parameter" | "typed_default_parameter" => Some(ParameterForm::Default {
+            name: parameter.child_by_field_name("name")?,
+            value: parameter.child_by_field_name("value")?,
+        }),
+        "list_splat_pattern" => identifier(parameter).map(ParameterForm::Splat),
+        "dictionary_splat_pattern" => identifier(parameter).map(ParameterForm::KeywordSplat),
+        "keyword_separator" | "positional_separator" => Some(ParameterForm::Separator),
+        _ => None,
+    }
+}
+
 pub(super) fn unwrap_parentheses(node: Node<'_>) -> Node<'_> {
     let mut current = node;
     while current.kind() == "parenthesized_expression" {
