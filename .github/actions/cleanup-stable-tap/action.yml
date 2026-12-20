@@ -8,7 +8,7 @@ inputs:
   keep:
     description: "Number of most-recent releases to retain"
     required: false
-    default: "2"
+    default: "50"
   release-tag-prefix:
     description: "Only releases whose tag starts with this prefix are eligible for pruning. Empty = all releases."
     required: false
