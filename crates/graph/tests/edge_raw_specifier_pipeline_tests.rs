@@ -54,12 +54,12 @@ fn edge_raw_specifier_pipeline_resolved_relative_import() {
 
     let entry = result
         .graph
-        .nodes()
+        .nodes_by_path()
         .find(|n| n.path.as_str() == "src/index.ts")
         .expect("entry node must exist");
     let utils = result
         .graph
-        .nodes()
+        .nodes_by_path()
         .find(|n| n.path.as_str() == "src/utils.ts")
         .expect("utils node must exist");
 
@@ -100,12 +100,12 @@ fn edge_raw_specifier_pipeline_tsconfig_aliased_import() {
 
     let entry = result
         .graph
-        .nodes()
+        .nodes_by_path()
         .find(|n| n.path.as_str() == "src/entry.ts")
         .expect("entry node must exist");
     let utils = result
         .graph
-        .nodes()
+        .nodes_by_path()
         .find(|n| n.path.as_str() == "src/utils/index.ts")
         .expect("utils node must exist");
 
@@ -139,7 +139,7 @@ fn edge_raw_specifier_pipeline_unresolved_placeholder() {
 
     let entry = result
         .graph
-        .nodes()
+        .nodes_by_path()
         .find(|n| n.path.as_str() == "src/index.ts")
         .expect("entry node must exist");
 
@@ -173,12 +173,12 @@ fn edge_raw_specifier_pipeline_reexport_wildcard() {
 
     let entry = result
         .graph
-        .nodes()
+        .nodes_by_path()
         .find(|n| n.path.as_str() == "src/index.ts")
         .expect("entry node must exist");
     let bar = result
         .graph
-        .nodes()
+        .nodes_by_path()
         .find(|n| n.path.as_str() == "src/bar.ts")
         .expect("bar node must exist");
 

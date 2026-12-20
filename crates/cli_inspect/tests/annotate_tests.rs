@@ -27,7 +27,7 @@ fn extract_annotations_returns_hashmap_values() {
     let mut anns = Annotations::new();
     let mut m = HashMap::new();
     m.insert("hasStarExport".to_owned(), "true".to_owned());
-    anns.set(&BARREL_MAP, &m);
+    anns.set_map(&BARREL_MAP, &m);
 
     let map = extract_annotations(&anns, &DisplayFilter::All);
     assert!(map.contains_key("barrel"));

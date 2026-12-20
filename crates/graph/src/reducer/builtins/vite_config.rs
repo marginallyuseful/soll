@@ -90,7 +90,7 @@ impl GraphReducer for ViteConfigReducer {
         // Step 1: Collect vite config node IDs.
         let config_ids: Vec<FileId> = ctx
             .graph
-            .nodes()
+            .nodes_by_path()
             .filter(|n| n.annotations.get(&VITE_CONFIG_KEY).as_deref() == Some(VITE_CONFIG_VALUE))
             .map(|n| n.file_id)
             .collect();
@@ -98,7 +98,7 @@ impl GraphReducer for ViteConfigReducer {
         // Step 2: Collect chunk node IDs.
         let chunk_ids: Vec<FileId> = ctx
             .graph
-            .nodes()
+            .nodes_by_path()
             .filter(|n| n.annotations.get(&CHUNK_KIND_KEY).as_deref() == Some(CHUNK_KIND_VALUE))
             .map(|n| n.file_id)
             .collect();

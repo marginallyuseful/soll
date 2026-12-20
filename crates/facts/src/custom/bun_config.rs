@@ -55,6 +55,8 @@ pub struct BunTestConfig {
     pub path_ignore_patterns: Vec<String>,
 }
 
+impl soll_core::annotations::OrderedPayload for BunTestConfig {}
+
 /// Extracts Bun test configuration from `bunfig.toml` files.
 ///
 /// Operates on JSON data files only — the pipeline converts the TOML content

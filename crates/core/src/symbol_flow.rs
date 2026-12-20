@@ -44,6 +44,8 @@ pub struct SymbolFlow {
     pub is_wildcard: bool,
 }
 
+impl crate::annotations::OrderedPayload for SymbolFlow {}
+
 impl SymbolFlow {
     /// Creates a named symbol flow for specific imported/exported symbols.
     ///

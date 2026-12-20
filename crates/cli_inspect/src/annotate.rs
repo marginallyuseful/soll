@@ -136,7 +136,7 @@ mod tests {
         );
 
         let mut ann = Annotations::default();
-        ann.set(&GHA_NEEDS_GRAPH, &graph);
+        ann.set_map(&GHA_NEEDS_GRAPH, &graph);
         let val = round_trip(GHA_NEEDS_GRAPH.name, &ann);
 
         // Must be an object (HashMap), not a GhaJobInfo with garbled fields.
@@ -170,7 +170,7 @@ mod tests {
         );
 
         let mut ann = Annotations::default();
-        ann.set(&GHA_JOB_USES, &uses);
+        ann.set_map(&GHA_JOB_USES, &uses);
         let val = round_trip(GHA_JOB_USES.name, &ann);
 
         let obj = val.as_object().expect("gha.job_uses must be a JSON object");
@@ -184,7 +184,7 @@ mod tests {
         hashes.insert("build-cli".to_owned(), vec![0x01, 0x23]);
 
         let mut ann = Annotations::default();
-        ann.set(&GHA_JOB_HASHES, &hashes);
+        ann.set_map(&GHA_JOB_HASHES, &hashes);
         let val = round_trip(GHA_JOB_HASHES.name, &ann);
 
         let obj = val

@@ -253,4 +253,49 @@ mod diagnose {
         assert!(config.plugins.plugins.contains_key("rust"));
         assert!(config.plugins.plugins["rust"].is_enabled());
     }
+
+    const BUILDS: usize = 40;
+
+    fn evidence_lines(toml: &str) -> Vec<String> {
+        toml.lines()
+            .filter(|line| line.starts_with("# ") && line.contains("resolved"))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn recommendation_with_two_file_relative_reducers() -> String {
+        let mut reducer_wins = HashMap::new();
+        reducer_wins.insert("FileRelative".to_string(), 10);
+        reducer_wins.insert("ExtensionProbe".to_string(), 4);
+        reducer_wins.insert("Workspace".to_string(), 2);
+        reducer_wins.insert("Rust".to_string(), 3);
+
+        let mut detected_plugins = HashSet::new();
+        detected_plugins.insert("rust".to_string());
+
+        generate_toml_recommendation(&DiagnoseResult {
+            reducer_wins,
+            has_barrel_annotations: false,
+            detected_plugins,
+        })
+    }
+
+    #[test]
+    fn evidence_lines_have_the_same_order_in_every_build() {
+        let first = evidence_lines(&recommendation_with_two_file_relative_reducers());
+
+        assert_eq!(
+            first,
+            [
+                "# ExtensionProbe resolved 4 specifier(s)",
+                "# FileRelative resolved 10 specifier(s)",
+                "# Workspace resolved 2 specifier(s)",
+                "# Rust resolved 3 specifier(s)",
+            ]
+        );
+        for _ in 0..BUILDS {
+            let next = evidence_lines(&recommendation_with_two_file_relative_reducers());
+            assert_eq!(first, next, "the evidence order differs between two builds");
+        }
+    }
 }

@@ -39,6 +39,8 @@ pub struct ExternalDependency {
     pub version: String,
 }
 
+impl soll_core::annotations::OrderedPayload for ExternalDependency {}
+
 /// Trait for looking up whether a bare package specifier is an installed dependency.
 ///
 /// Multiple `SpecifierReducer`s can hold a reference to a `dyn DependencyIndex`

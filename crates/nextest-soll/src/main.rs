@@ -207,6 +207,7 @@ fn compute_filter(args: &Args) -> Result<FilterResult, String> {
 ///
 /// This gives the total number of test targets in the project, used to
 /// report how many targets were skipped vs affected.
+#[allow(clippy::disallowed_methods)]
 fn count_test_targets(graph: &ImportGraph) -> usize {
     graph
         .nodes()

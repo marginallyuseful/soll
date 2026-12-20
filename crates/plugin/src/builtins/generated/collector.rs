@@ -62,6 +62,8 @@ pub struct GeneratedHeaderAnnotation {
     pub command: Option<String>,
 }
 
+impl soll_core::annotations::OrderedPayload for GeneratedHeaderAnnotation {}
+
 /// Maximum number of bytes read from a dist file for header extraction.
 ///
 /// Only the first 4 KB is needed because headers are always at the top of the
@@ -243,7 +245,7 @@ impl soll_graph::reducer::traits::GraphReducer for GeneratedEdgeReducer {
         // Collect generated file nodes and their header annotations.
         let generated_nodes: Vec<(soll_core::FileId, Vec<String>)> = ctx
             .graph
-            .nodes()
+            .nodes_by_path()
             .filter(|node| self.config.matches(node.path.as_str()))
             .filter_map(|node| {
                 let header: GeneratedHeaderAnnotation = node.annotations.get(&GENERATED_HEADER)?;

@@ -21,6 +21,8 @@ pub enum IncompleteParse {
     },
 }
 
+impl soll_core::annotations::OrderedPayload for IncompleteParse {}
+
 impl IncompleteParse {
     pub fn recovered(specifiers: Vec<String>, first: Span, source: &str) -> Self {
         let location = first.start_line_column(source);

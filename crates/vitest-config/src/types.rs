@@ -93,6 +93,8 @@ pub struct VitestConfig {
     pub skipped: Vec<SkippedConfigKey>,
 }
 
+impl soll_core::annotations::OrderedPayload for VitestConfig {}
+
 /// Structured extraction result from a Vitest workspace configuration file.
 ///
 /// A `VitestWorkspace` captures the statically-knowable project list from a
@@ -125,6 +127,8 @@ pub struct VitestWorkspace {
     /// element is recorded here rather than silently dropped.
     pub skipped: Vec<SkippedConfigKey>,
 }
+
+impl soll_core::annotations::OrderedPayload for VitestWorkspace {}
 
 /// A single path alias mapping found in a Vitest config.
 ///

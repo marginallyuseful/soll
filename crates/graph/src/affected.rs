@@ -329,7 +329,7 @@ impl AffectedSet {
         for deopt in deopts {
             let seeds: Vec<FileId> = match &deopt.scope {
                 soll_lockfile::manifest::DeoptScope::BazelPackage(dir) => graph
-                    .nodes()
+                    .nodes_by_path()
                     .filter(|n| {
                         in_bazel_package(n.path.as_str(), dir, &mut |candidate| {
                             *package_root_cache
@@ -340,12 +340,12 @@ impl AffectedSet {
                     .map(|n| n.file_id)
                     .collect(),
                 soll_lockfile::manifest::DeoptScope::Workspace => {
-                    graph.nodes().map(|n| n.file_id).collect()
+                    graph.nodes_by_path().map(|n| n.file_id).collect()
                 }
                 soll_lockfile::manifest::DeoptScope::Package(prefix) => {
                     let prefix_with_slash = format!("{prefix}/");
                     graph
-                        .nodes()
+                        .nodes_by_path()
                         .filter(|n| n.path.as_str().starts_with(&prefix_with_slash))
                         .map(|n| n.file_id)
                         .collect()

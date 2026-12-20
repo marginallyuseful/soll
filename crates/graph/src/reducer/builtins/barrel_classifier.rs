@@ -43,6 +43,8 @@ pub struct BarrelInfo {
     pub has_star_export: bool,
 }
 
+impl soll_core::annotations::OrderedPayload for BarrelInfo {}
+
 fn is_reexport(kind: &ExportKind) -> bool {
     matches!(
         kind,

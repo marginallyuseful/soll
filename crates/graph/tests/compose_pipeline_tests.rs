@@ -165,12 +165,12 @@ mod compose_pipeline {
 
         let entry = result
             .graph
-            .nodes()
+            .nodes_by_path()
             .find(|n| n.path.as_str() == "src/entry.ts")
             .expect("entry node must exist");
         let utils = result
             .graph
-            .nodes()
+            .nodes_by_path()
             .find(|n| n.path.as_str() == "src/utils/index.ts")
             .expect("utils node must exist");
 

@@ -50,6 +50,8 @@ pub struct KotlinDeclaration {
     pub visibility: Visibility,
 }
 
+impl soll_core::annotations::OrderedPayload for KotlinDeclaration {}
+
 impl KotlinDeclaration {
     /// Creates a new declaration with the given name and visibility.
     pub fn new(name: &str, visibility: Visibility) -> Self {

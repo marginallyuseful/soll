@@ -116,7 +116,7 @@ impl GraphReducer for PlaywrightConfigReducer {
         // Step 1: Collect playwright config node IDs.
         let config_ids: Vec<FileId> = ctx
             .graph
-            .nodes()
+            .nodes_by_path()
             .filter(|n| {
                 n.annotations.get(&PLAYWRIGHT_CONFIG_KEY).as_deref()
                     == Some(PLAYWRIGHT_CONFIG_VALUE)
@@ -127,7 +127,7 @@ impl GraphReducer for PlaywrightConfigReducer {
         // Step 2: Collect playwright setup node IDs.
         let setup_ids: Vec<FileId> = ctx
             .graph
-            .nodes()
+            .nodes_by_path()
             .filter(|n| {
                 n.annotations.get(&PLAYWRIGHT_SETUP_KEY).as_deref() == Some(PLAYWRIGHT_SETUP_VALUE)
             })
@@ -142,7 +142,7 @@ impl GraphReducer for PlaywrightConfigReducer {
         // Step 4: Identify browser-test nodes by finding nodes with at least one
         // outgoing edge that targets a chunk node. Collect all node IDs first to
         // avoid borrowing the graph while iterating edges.
-        let all_node_ids: Vec<FileId> = ctx.graph.nodes().map(|n| n.file_id).collect();
+        let all_node_ids: Vec<FileId> = ctx.graph.nodes_by_path().map(|n| n.file_id).collect();
 
         let test_ids: Vec<FileId> = all_node_ids
             .into_iter()

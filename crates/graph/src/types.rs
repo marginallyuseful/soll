@@ -287,9 +287,22 @@ impl ImportGraph {
         }
     }
 
-    /// Iterates over all file nodes in the graph.
+    /// Iterates over all file nodes in the graph in an unspecified order.
+    ///
+    /// Clippy rejects calls to this method. Use [`nodes_by_path`](Self::nodes_by_path),
+    /// or allow the call where the order cannot reach output.
     pub fn nodes(&self) -> impl Iterator<Item = &FileNode> {
         self.nodes.values()
+    }
+
+    /// Iterates over all file nodes in the graph in path order.
+    ///
+    /// Use this instead of [`nodes`](Self::nodes) when the visit order decides
+    /// the order of edges or other data that the graph cache stores.
+    pub fn nodes_by_path(&self) -> impl Iterator<Item = &FileNode> {
+        let mut nodes: Vec<&FileNode> = self.nodes.values().collect();
+        nodes.sort_unstable_by(|a, b| a.path.as_str().cmp(b.path.as_str()));
+        nodes.into_iter()
     }
 
     /// Returns the number of file nodes in the graph.

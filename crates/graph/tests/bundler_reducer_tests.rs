@@ -324,7 +324,7 @@ fn reduce_replaces_previous_chunk_nodes() {
     // Exactly one chunk node must exist — confirming full replacement, not
     // accumulation: v1 was removed and v2 was added, leaving a total of 1.
     let chunk_count = graph
-        .nodes()
+        .nodes_by_path()
         .filter(|n| n.annotations.get(&CHUNK_KIND_KEY).as_deref() == Some(CHUNK_KIND_VALUE))
         .count();
     assert_eq!(

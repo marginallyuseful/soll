@@ -34,6 +34,7 @@ pub fn build_entries(result: &GraphBuildResult) -> Vec<JsFileEntry> {
         }
     }
 
+    #[allow(clippy::disallowed_methods)]
     let mut entries: Vec<JsFileEntry> = graph
         .nodes()
         .map(|node| build_one(node, graph, interner, &external_by_file, parsed))

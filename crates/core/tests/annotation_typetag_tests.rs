@@ -93,7 +93,7 @@ mod annotation_typetag {
             vec!["apple".to_owned(), "banana".to_owned()],
         );
         map.insert("vegs".to_owned(), vec!["carrot".to_owned()]);
-        bag.set(&key, &map);
+        bag.set_map(&key, &map);
         let retrieved = bag.get(&key).expect("should deserialize");
         assert_eq!(retrieved, map);
     }

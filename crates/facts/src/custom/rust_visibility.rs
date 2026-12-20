@@ -123,7 +123,7 @@ impl FactCollector for RustVisibilityCollector {
         let mut output = CollectorOutput::default();
         output
             .annotations
-            .set(&RUST_NESTED_VISIBILITY, &nested_visibility);
+            .set_map(&RUST_NESTED_VISIBILITY, &nested_visibility);
         output
     }
 }

@@ -211,6 +211,7 @@ impl Plugin for GeneratedPlugin {
         &self,
         ctx: &ProjectionContext<'_>,
     ) -> Option<Box<dyn erased_serde::Serialize>> {
+        #[allow(clippy::disallowed_methods)]
         let data = classify_nodes(ctx.graph.nodes());
         // Return None only when the graph is entirely free of generated nodes.
         if data.stale.is_empty() && data.fresh.is_empty() && data.unstamped.is_empty() {

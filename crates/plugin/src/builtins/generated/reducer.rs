@@ -71,6 +71,8 @@ pub struct GeneratedAnnotation {
     pub command: Option<String>,
 }
 
+impl soll_core::annotations::OrderedPayload for GeneratedAnnotation {}
+
 /// Enrichment reducer that computes whether each generated dist file is stale.
 ///
 /// For each graph node matching the configured file patterns, the reducer:
@@ -119,7 +121,7 @@ impl EnrichmentReducer for GeneratedFileReducer {
         // borrow conflicts when writing annotations later.
         let generated_nodes: Vec<(FileId, Option<GeneratedHeaderAnnotation>)> = ctx
             .graph
-            .nodes()
+            .nodes_by_path()
             .filter(|node| self.config.matches(node.path.as_str()))
             .map(|node| {
                 let header: Option<GeneratedHeaderAnnotation> =

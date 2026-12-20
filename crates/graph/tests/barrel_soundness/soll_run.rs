@@ -98,7 +98,7 @@ pub fn edge_orders(graph: &ImportGraph) -> Vec<ImportGraph> {
     let mut choice = vec![0usize; groups.len()];
     loop {
         let mut ordered = ImportGraph::new();
-        for node in graph.nodes() {
+        for node in graph.nodes_by_path() {
             ordered.add_node(node.clone());
         }
         for (group, &pick) in group_orders.iter().zip(&choice) {

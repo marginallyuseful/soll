@@ -25,6 +25,8 @@ pub struct NonLiteralSpecifier {
     pub import_argument: Option<(u32, u32)>,
 }
 
+impl soll_core::annotations::OrderedPayload for NonLiteralSpecifier {}
+
 impl NonLiteralSpecifier {
     pub fn at(source: &str, span: Span, callee: &str, argument: oxc_span::Span) -> Self {
         let location = span.start_line_column(source);

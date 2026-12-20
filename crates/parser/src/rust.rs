@@ -425,16 +425,16 @@ impl LanguageParser for RustParser {
         }
 
         if !rust_kinds.is_empty() {
-            annotations.set(&RUST_KIND, &rust_kinds);
+            annotations.set_map(&RUST_KIND, &rust_kinds);
         }
         if !rust_cfg.is_empty() {
-            annotations.set(&RUST_CFG, &rust_cfg);
+            annotations.set_map(&RUST_CFG, &rust_cfg);
         }
         if !rust_path_overrides.is_empty() {
-            annotations.set(&RUST_PATH_OVERRIDE, &rust_path_overrides);
+            annotations.set_map(&RUST_PATH_OVERRIDE, &rust_path_overrides);
         }
         if !rust_visibility.is_empty() {
-            annotations.set(&RUST_VISIBILITY, &rust_visibility);
+            annotations.set_map(&RUST_VISIBILITY, &rust_visibility);
         }
 
         ParsedFile {

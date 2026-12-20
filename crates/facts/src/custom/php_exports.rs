@@ -65,6 +65,8 @@ pub struct PhpDeclaration {
     pub kind: PhpDeclarationKind,
 }
 
+impl soll_core::annotations::OrderedPayload for PhpDeclaration {}
+
 impl PhpDeclaration {
     /// Creates a new `PhpDeclaration` with the given name and kind.
     pub fn new(name: &str, kind: PhpDeclarationKind) -> Self {

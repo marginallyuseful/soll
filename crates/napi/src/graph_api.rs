@@ -37,9 +37,9 @@ use soll_plugin::builtins::generated::header::{parse_header, replace_or_prepend_
 use soll_plugin::builtins::generated::input_hash::compute_input_hash;
 use soll_resolver::extension_probing::{build_extension_index, ExtensionIndex};
 use soll_store::git_cache::GitCache;
-use soll_store::plugin_store::{
-    PluginEdge, PluginNode, PluginSnapshot, PLUGIN_STORE_SCHEMA_VERSION,
-};
+use soll_store::plugin_store::{merge_snapshots, PluginSnapshot};
+#[cfg(not(test))]
+use soll_store::plugin_store::{PluginEdge, PluginNode, PLUGIN_STORE_SCHEMA_VERSION};
 use soll_store::traits::BlobCache;
 #[cfg(not(test))]
 use soll_store::types::CachedAnnotation;
@@ -432,7 +432,7 @@ impl SollInner {
     pub fn get_files(&self) -> Vec<String> {
         self.result
             .graph
-            .nodes()
+            .nodes_by_path()
             .map(|n| n.path.as_str().to_owned())
             .collect()
     }
@@ -445,6 +445,7 @@ impl SollInner {
     /// from non-test dependencies that happen to match test patterns.
     pub fn get_test_files(&self) -> Vec<String> {
         // Find all config node IDs (nodes with "bun_config" annotation).
+        #[allow(clippy::disallowed_methods)]
         let config_ids: FxHashSet<FileId> = self
             .result
             .graph
@@ -463,7 +464,7 @@ impl SollInner {
         // A file is a test file if it has an edge TO a config node.
         self.result
             .graph
-            .nodes()
+            .nodes_by_path()
             .filter(|n| {
                 !config_ids.contains(&n.file_id)
                     && self
@@ -882,33 +883,7 @@ fn commit_browser_test_merged(root: &Path, new_snapshot: &PluginSnapshot) -> Res
     let existing =
         soll_store::plugin_store::read_snapshot(root, "browser-test").map_err(|e| e.to_string())?;
 
-    let merged = match existing {
-        Some(mut old) => {
-            // Merge edges: keyed by (from, to), new overwrites old.
-            let mut edge_map: HashMap<(String, String), PluginEdge> = old
-                .edges
-                .drain(..)
-                .map(|e| ((e.from.clone(), e.to.clone()), e))
-                .collect();
-            for edge in &new_snapshot.edges {
-                edge_map.insert((edge.from.clone(), edge.to.clone()), edge.clone());
-            }
-
-            // Merge nodes: keyed by path, new overwrites old.
-            let mut node_map: HashMap<String, PluginNode> =
-                old.nodes.drain(..).map(|n| (n.path.clone(), n)).collect();
-            for node in &new_snapshot.nodes {
-                node_map.insert(node.path.clone(), node.clone());
-            }
-
-            PluginSnapshot {
-                schema_version: PLUGIN_STORE_SCHEMA_VERSION,
-                nodes: node_map.into_values().collect(),
-                edges: edge_map.into_values().collect(),
-            }
-        }
-        None => new_snapshot.clone(),
-    };
+    let merged = merge_snapshots(existing, new_snapshot);
 
     soll_store::plugin_store::write_snapshot(root, "browser-test", &merged)
         .map_err(|e| e.to_string())

@@ -244,7 +244,7 @@ impl GraphReducer for VitestConfigReducer {
         // Collect all file nodes and their paths (avoid borrowing graph while mutating).
         let all_nodes: Vec<(FileId, String)> = ctx
             .graph
-            .nodes()
+            .nodes_by_path()
             .map(|n| (n.file_id, n.path.as_str().to_owned()))
             .collect();
 
@@ -748,18 +748,19 @@ fn matches_include_exclude(file_path: &str, include: &GlobSet, exclude: &GlobSet
 ///
 /// Each glob in `globs` is compiled and matched against every path in the
 /// file set. Returns the list of matching paths (directories or files that
-/// matched at least one glob). Invalid glob patterns are silently skipped.
+/// matched at least one glob), in path order. Invalid glob patterns are
+/// silently skipped.
 fn expand_workspace_globs(globs: &[String], file_set: &FxHashSet<String>) -> Vec<String> {
     let glob_set = build_glob_set(globs);
     if glob_set.is_empty() {
         return Vec::new();
     }
-    let mut results: Vec<String> = Vec::new();
-    for path in file_set {
-        if glob_set.is_match(path.as_str()) {
-            results.push(path.clone());
-        }
-    }
+    let mut results: Vec<String> = file_set
+        .iter()
+        .filter(|path| glob_set.is_match(path.as_str()))
+        .cloned()
+        .collect();
+    results.sort_unstable();
     results
 }
 
