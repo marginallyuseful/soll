@@ -28,47 +28,34 @@ use crate::types::{EdgeKind, ExternalNode, FileEdge, FileNode, ImportGraph};
 /// This function is the serialization half of the graph cache round-trip;
 /// [`graph_from_cached`] is the deserialization half.
 pub fn graph_to_cached(graph: &ImportGraph, interner: &Interner) -> GraphCacheFile {
-    // ── Build the string table ─────────────────────────────────────────────
-    // Collect all unique FileId values referenced anywhere in the graph.
-    let mut string_table: Vec<String> = Vec::new();
-    let mut id_to_idx: HashMap<FileId, u32> = HashMap::new();
-
-    let add_file_id =
-        |file_id: FileId, string_table: &mut Vec<String>, id_to_idx: &mut HashMap<FileId, u32>| {
-            id_to_idx.entry(file_id).or_insert_with(|| {
-                let idx = string_table.len() as u32;
-                string_table.push(file_id.resolve(interner).to_owned());
-                idx
-            });
-        };
-
-    // Nodes contribute their own FileId.
-    for node in graph.nodes() {
-        add_file_id(node.file_id, &mut string_table, &mut id_to_idx);
-    }
-    // Edges contribute from + to FileIds.
+    let mut referenced: Vec<FileId> = Vec::new();
+    referenced.extend(graph.nodes().map(|node| node.file_id));
     for edge in graph.edge_arena() {
-        add_file_id(edge.from, &mut string_table, &mut id_to_idx);
-        add_file_id(edge.to, &mut string_table, &mut id_to_idx);
+        referenced.push(edge.from);
+        referenced.push(edge.to);
     }
-    // Forward index keys contribute their FileId (may already be present).
-    for (file_id, _) in graph.forward_index() {
-        add_file_id(*file_id, &mut string_table, &mut id_to_idx);
-    }
-    // Reverse index keys contribute their FileId (may already be present).
-    for (file_id, _) in graph.reverse_index() {
-        add_file_id(*file_id, &mut string_table, &mut id_to_idx);
-    }
-    // External imported-by values contribute their FileId (may already be present).
+    referenced.extend(graph.forward_index().map(|(file_id, _)| *file_id));
+    referenced.extend(graph.reverse_index().map(|(file_id, _)| *file_id));
     for (_, file_ids) in graph.external_imported_by_iter() {
-        for &file_id in file_ids {
-            add_file_id(file_id, &mut string_table, &mut id_to_idx);
-        }
+        referenced.extend(file_ids.iter().copied());
     }
+    let mut named: Vec<(&str, FileId)> = referenced
+        .into_iter()
+        .map(|file_id| (file_id.resolve(interner), file_id))
+        .collect();
+    named.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    named.dedup_by_key(|entry| entry.1);
+    let string_table: Vec<String> = named.iter().map(|(name, _)| (*name).to_owned()).collect();
+    let id_to_idx: HashMap<FileId, u32> = named
+        .iter()
+        .enumerate()
+        .map(|(idx, (_, file_id))| (*file_id, idx as u32))
+        .collect();
 
-    // ── Convert nodes ─────────────────────────────────────────────────────
-    let nodes: Vec<CachedGraphNode> = graph
-        .nodes()
+    let mut sorted_nodes: Vec<_> = graph.nodes().collect();
+    sorted_nodes.sort_unstable_by(|a, b| a.path.as_str().cmp(b.path.as_str()));
+    let nodes: Vec<CachedGraphNode> = sorted_nodes
+        .into_iter()
         .map(|node| {
             let file_id_idx = id_to_idx[&node.file_id];
             let annotations = node
@@ -123,19 +110,21 @@ pub fn graph_to_cached(graph: &ImportGraph, interner: &Interner) -> GraphCacheFi
         .collect();
 
     // ── Convert forward adjacency ─────────────────────────────────────────
-    let forward: Vec<(u32, Vec<u32>)> = graph
+    let mut forward: Vec<(u32, Vec<u32>)> = graph
         .forward_index()
         .map(|(file_id, edge_indices)| (id_to_idx[file_id], edge_indices.to_vec()))
         .collect();
+    forward.sort_unstable_by_key(|(idx, _)| *idx);
 
     // ── Convert reverse adjacency ─────────────────────────────────────────
-    let reverse: Vec<(u32, Vec<u32>)> = graph
+    let mut reverse: Vec<(u32, Vec<u32>)> = graph
         .reverse_index()
         .map(|(file_id, edge_indices)| (id_to_idx[file_id], edge_indices.to_vec()))
         .collect();
+    reverse.sort_unstable_by_key(|(idx, _)| *idx);
 
     // ── Convert external nodes + external_imported_by ─────────────────────
-    let external_nodes: Vec<CachedExternalNode> = graph
+    let mut external_nodes: Vec<CachedExternalNode> = graph
         .external_nodes_iter()
         .map(|(name, _node)| CachedExternalNode {
             name: name.to_owned(),
@@ -146,14 +135,16 @@ pub fn graph_to_cached(graph: &ImportGraph, interner: &Interner) -> GraphCacheFi
                 .collect(),
         })
         .collect();
+    external_nodes.sort_unstable_by(|a, b| a.name.cmp(&b.name));
 
-    let external_imported_by: Vec<(String, Vec<u32>)> = graph
+    let mut external_imported_by: Vec<(String, Vec<u32>)> = graph
         .external_imported_by_iter()
         .map(|(name, file_ids)| {
             let indices = file_ids.iter().map(|fid| id_to_idx[fid]).collect();
             (name.to_owned(), indices)
         })
         .collect();
+    external_imported_by.sort_unstable_by(|a, b| a.0.cmp(&b.0));
 
     GraphCacheFile {
         invalidation_key: [0u8; 8],
