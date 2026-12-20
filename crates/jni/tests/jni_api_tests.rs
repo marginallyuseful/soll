@@ -121,6 +121,53 @@ mod jni_api {
     // --- get_affected_tests ---
 
     #[test]
+    fn affected_tests_for_task_selects_with_the_test_task() {
+        let (fs, files) = build_ts_project();
+        let (inner, _result) = SollJni::build("project", &files, &fs);
+        let changed = vec!["src/utils.ts".to_string()];
+        let test_files = vec!["src/app.ts".to_string(), "src/standalone.ts".to_string()];
+
+        let result = inner
+            .get_affected_tests_for_task(&changed, &test_files, "test")
+            .expect("the test task is accepted");
+
+        assert_eq!(
+            result.affected_tests,
+            inner
+                .get_affected_tests(&changed, &test_files)
+                .affected_tests
+        );
+    }
+
+    #[test]
+    fn affected_tests_for_task_rejects_the_typecheck_task() {
+        let (fs, files) = build_ts_project();
+        let (inner, _result) = SollJni::build("project", &files, &fs);
+
+        let result = inner.get_affected_tests_for_task(
+            &["src/utils.ts".to_string()],
+            &["src/app.ts".to_string()],
+            "typecheck",
+        );
+
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn affected_tests_for_task_rejects_an_unknown_task() {
+        let (fs, files) = build_ts_project();
+        let (inner, _result) = SollJni::build("project", &files, &fs);
+
+        let result = inner.get_affected_tests_for_task(
+            &["src/utils.ts".to_string()],
+            &["src/app.ts".to_string()],
+            "lint",
+        );
+
+        assert!(result.is_err());
+    }
+
+    #[test]
     fn affected_tests_filters_test_files() {
         let (fs, files) = build_ts_project();
         let (inner, _result) = SollJni::build("project", &files, &fs);
