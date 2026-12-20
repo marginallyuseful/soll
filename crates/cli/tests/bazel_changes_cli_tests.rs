@@ -251,13 +251,13 @@ fn bazel_changes_test_task_bazel_files_next_to_a_source_select_what_the_source_s
         ],
     );
     assert!(
-        selected(&source_only).contains("pkg/src/a.test.ts"),
+        selected_tests(&source_only).contains("pkg/src/a.test.ts"),
         "{}",
         shown(&source_only)
     );
     assert_eq!(
-        selected(&with_bazel),
-        selected(&source_only),
+        selected_tests(&with_bazel),
+        selected_tests(&source_only),
         "{}",
         shown(&with_bazel)
     );
