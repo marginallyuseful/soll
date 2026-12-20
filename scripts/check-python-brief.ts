@@ -6,11 +6,11 @@
  */
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 
 export type SpanKind = "path" | "code-name" | "option";
 
-export type NameOwner = "python" | "pytest" | "os" | "tool";
+export type NameOwner = "python" | "pytest" | "os" | "tool" | "example";
 
 export interface Span {
   line: number;
@@ -38,11 +38,15 @@ export interface Report {
 export interface CodeIndex {
   pathExists(relativePath: string): boolean;
   hasWord(name: string): boolean;
+  hasScriptWord(name: string): boolean;
   hasOption(name: string): boolean;
 }
 
 const BRIEF_PATH = "docs/briefs/python-support.md";
 const CRATES_DIR = "crates";
+const SCRIPTS_DIR = "scripts";
+const TEST_DIR_NAME = "__tests__";
+const CHECKER_FILE = "check-python-brief.ts";
 const SKIPPED_DIRS = new Set(["target", "node_modules", ".git"]);
 const SPAN_KINDS: SpanKind[] = ["path", "code-name", "option"];
 
@@ -59,9 +63,11 @@ export const ALLOWLIST: Record<string, NameOwner> = {
   "--doctest-modules": "pytest",
   "--flake8": "pytest",
   "--import-mode": "pytest",
+  "--option": "example",
   "--maxfail": "pytest",
   "--mypy": "pytest",
   "--mypy-config-file": "pytest",
+  "--out": "example",
   "--override-ini": "pytest",
   "--pyargs": "pytest",
   "--rootdir": "pytest",
@@ -117,24 +123,55 @@ function* filesUnder(dir: string): Generator<string> {
   }
 }
 
-/** Reads crates/ once and answers the three lookups from sets of tokens. */
-export function indexCrates(root: string): CodeIndex {
+function* filesOfDir(root: string, dirName: string): Generator<string> {
+  const dir = join(root, dirName);
+  if (existsSync(dir)) yield* filesUnder(dir);
+}
+
+function isScriptSource(pathInScripts: string): boolean {
+  const parts = pathInScripts.split(sep);
+  return (
+    pathInScripts.endsWith(".ts") && !parts.includes(TEST_DIR_NAME) && parts.at(-1) !== CHECKER_FILE
+  );
+}
+
+function wordsOf(content: string): string[] {
+  return content.match(IDENTIFIER) ?? [];
+}
+
+/** Reads crates/ and scripts/ once and answers the lookups from sets of tokens. */
+export function indexCode(root: string): CodeIndex {
   const words = new Set<string>();
+  const scriptWords = new Set<string>();
   const options = new Set<string>();
-  const cratesDir = join(root, CRATES_DIR);
-  if (existsSync(cratesDir)) {
-    for (const file of filesUnder(cratesDir)) {
-      const content = readFileSync(file, "utf8");
-      for (const option of content.match(OPTION_TOKEN) ?? []) options.add(option);
-      if (!file.endsWith(".rs") && !file.endsWith(".toml")) continue;
-      for (const word of content.match(IDENTIFIER) ?? []) words.add(word);
-    }
+  for (const file of filesOfDir(root, CRATES_DIR)) {
+    const content = readFileSync(file, "utf8");
+    for (const option of content.match(OPTION_TOKEN) ?? []) options.add(option);
+    if (!file.endsWith(".rs") && !file.endsWith(".toml")) continue;
+    for (const word of wordsOf(content)) words.add(word);
+  }
+  for (const file of filesOfDir(root, SCRIPTS_DIR)) {
+    if (!isScriptSource(relative(join(root, SCRIPTS_DIR), file))) continue;
+    for (const word of wordsOf(readFileSync(file, "utf8"))) scriptWords.add(word);
   }
   return {
     pathExists: (relativePath) => existsSync(join(root, relativePath)),
     hasWord: (name) => words.has(name),
+    hasScriptWord: (name) => scriptWords.has(name),
     hasOption: (name) => options.has(name),
   };
+}
+
+function camelCaseOfWireName(name: string): string {
+  return name
+    .split("_")
+    .map((word) => word[0] + word.slice(1).toLowerCase())
+    .join("");
+}
+
+function hasCodeName(index: CodeIndex, name: string): boolean {
+  if (index.hasWord(name) || index.hasScriptWord(name)) return true;
+  return UPPER_SNAKE_NAME.test(name) && index.hasWord(camelCaseOfWireName(name));
 }
 
 function emptyCounts(): Record<SpanKind, KindCounts> {
@@ -157,7 +194,7 @@ function classify(span: string): { kind: SpanKind; name: string } | undefined {
 function existsInCode(index: CodeIndex, kind: SpanKind, name: string): boolean {
   if (kind === "path") return index.pathExists(name);
   if (kind === "option") return index.hasOption(name);
-  return index.hasWord(name);
+  return hasCodeName(index, name);
 }
 
 /** Checks every quoted name of the text against the crates/ tree under root. */
@@ -166,7 +203,7 @@ export function checkBrief(
   root: string,
   allowlist: Record<string, NameOwner> = ALLOWLIST,
 ): Report {
-  const index = indexCrates(root);
+  const index = indexCode(root);
   const counts = emptyCounts();
   const misses: Miss[] = [];
   for (const span of extractSpans(text)) {

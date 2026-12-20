@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { checkBrief, formatReport } from "../check-python-brief";
+import { ALLOWLIST, checkBrief, formatReport } from "../check-python-brief";
 
 const SCRIPT = path.resolve(import.meta.dir, "..", "check-python-brief.ts");
 const BRIEF_PATH = "docs/briefs/python-support.md";
@@ -112,6 +112,69 @@ describe("checkBrief", () => {
     expect(report.counts["code-name"].allowlisted).toBe(1);
   });
 
+  test("finds an UPPER_SNAKE name when its CamelCase form is a whole word in crates", () => {
+    const root = makeTree({ "crates/core/src/error.rs": "pub enum ErrorCode { IoError }" });
+    const report = checkBrief("The report gives `IO_ERROR`.", root);
+    expect(report.misses).toEqual([]);
+    expect(report.counts["code-name"]).toEqual({
+      checked: 1,
+      found: 1,
+      allowlisted: 0,
+      missing: 0,
+    });
+  });
+
+  test("reports an UPPER_SNAKE name when its CamelCase form is only part of a word", () => {
+    const root = makeTree({ "crates/core/src/error.rs": "pub enum ErrorCode { IoErrorKind }" });
+    const report = checkBrief("The report gives `IO_ERROR`.", root);
+    expect(report.misses).toEqual([{ line: 1, kind: "code-name", name: "IO_ERROR" }]);
+  });
+
+  test("does not read the CamelCase form of an UPPER_SNAKE name from a markdown file", () => {
+    const root = makeTree({ "crates/core/README.md": "IoError" });
+    expect(checkBrief("The report gives `IO_ERROR`.", root).misses).toHaveLength(1);
+  });
+
+  test("finds a code name that is a whole word in a ts file under scripts", () => {
+    const root = makeTree({ "scripts/ground-truth.ts": "const GAP_MARKERS = ['a'];" });
+    const report = checkBrief("The check uses `GAP_MARKERS` and `GroundTruth`.", root);
+    expect(report.misses).toEqual([{ line: 1, kind: "code-name", name: "GroundTruth" }]);
+    expect(report.counts["code-name"].found).toBe(1);
+  });
+
+  test("finds a CamelCase name that is a whole word in a ts file under scripts", () => {
+    const root = makeTree({ "scripts/ground-truth.ts": "export interface GroundTruth {}" });
+    expect(checkBrief("The type `GroundTruth` exists.", root).misses).toEqual([]);
+  });
+
+  test("ignores a name that a non-ts file under scripts names", () => {
+    const root = makeTree({ "scripts/notes.md": "GAP_MARKERS", "scripts/run.sh": "GAP_MARKERS" });
+    expect(checkBrief("The check uses `GAP_MARKERS`.", root).misses).toHaveLength(1);
+  });
+
+  test("ignores a name that only a test file under scripts names", () => {
+    const root = makeTree({ "scripts/__tests__/a.test.ts": "const GAP_MARKERS = [];" });
+    const report = checkBrief("The check uses `GAP_MARKERS`.", root);
+    expect(report.misses).toEqual([{ line: 1, kind: "code-name", name: "GAP_MARKERS" }]);
+  });
+
+  test("ignores a name that only the checker script itself names", () => {
+    const root = makeTree({ "scripts/check-python-brief.ts": "const PYTEST_ADDOPTS = 1;" });
+    const text = "Pytest reads `PYTEST_ADDOPTS`.";
+    expect(checkBrief(text, root, {}).misses).toHaveLength(1);
+    expect(checkBrief(text, root).counts["code-name"].allowlisted).toBe(1);
+  });
+
+  test("passes the placeholder options of the brief through the default allowlist", () => {
+    const root = makeTree(CODE_FILES);
+    const text = "Use `--option=value` and `--out={p}`.";
+    const report = checkBrief(text, root);
+    expect(report.misses).toEqual([]);
+    expect(report.counts.option).toEqual({ checked: 2, found: 0, allowlisted: 2, missing: 0 });
+    expect(ALLOWLIST["--option"]).toBe("example");
+    expect(ALLOWLIST["--out"]).toBe("example");
+  });
+
   test("skips a span in a fenced block", () => {
     const root = makeTree(CODE_FILES);
     const text = [
@@ -188,11 +251,25 @@ describe("command line", () => {
     const source = path.join(root, "crates/core/src/lib.rs");
     const renamed = fs
       .readFileSync(source, "utf8")
-      .replaceAll("UNRESOLVED_IMPORT", "UNRESOLVED_IMPORTS");
+      .replaceAll("UNRESOLVED_IMPORT", "UNRESOLVED_IMPORTS")
+      .replaceAll("UnresolvedImport", "UnresolvedImports");
     fs.writeFileSync(source, renamed);
     const result = run(root);
     expect(result.exitCode).toBe(1);
     expect(result.stdout.toString()).toContain(`${BRIEF_PATH}:1: code-name UNRESOLVED_IMPORT`);
+  });
+
+  test("exits 1 and names the brief line after the rename of the variant behind a wire name", () => {
+    const root = makeTree({
+      "crates/core/src/error.rs": "pub enum ErrorCode { IoError }",
+      [BRIEF_PATH]: "Line one.\nThe report gives `IO_ERROR`.",
+    });
+    expect(run(root).exitCode).toBe(0);
+    const source = path.join(root, "crates/core/src/error.rs");
+    fs.writeFileSync(source, fs.readFileSync(source, "utf8").replaceAll("IoError", "DiskError"));
+    const result = run(root);
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout.toString()).toContain(`${BRIEF_PATH}:2: code-name IO_ERROR`);
   });
 
   test("exits 1 on the seeded wrong name", () => {
