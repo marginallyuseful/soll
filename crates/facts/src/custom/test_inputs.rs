@@ -1,0 +1,292 @@
+//! `TestInputsCollector` records the files that a test reads without an import.
+
+use oxc_ast::ast::{Argument, CallExpression, Expression, NewExpression, TemplateLiteral};
+use oxc_ast_visit::{walk, Visit};
+use soll_core::{category::Language, AnnotationKey, DiagnosticBag, Interner, TypeTag};
+
+use crate::custom::traits::{
+    AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector, FileFilter,
+};
+
+/// Path literals of a test file, each a candidate input file or directory.
+pub const TEST_INPUT_LITERALS: AnnotationKey<Vec<String>> =
+    AnnotationKey::new("test_input_literals", TypeTag::VecString);
+
+/// Set on a test file that scans, reads or bundles a path that is not a literal.
+pub const TEST_SCANS_PACKAGE: AnnotationKey<bool> =
+    AnnotationKey::new("test_scans_package", TypeTag::Bool);
+
+const TEST_FILE_GLOBS: [&str; 5] = [
+    "**/*.test.*",
+    "**/*.spec.*",
+    "**/test/**/*",
+    "**/tests/**/*",
+    "**/__tests__/**/*",
+];
+
+const INPUT_CALLS: [&str; 15] = [
+    "readdir",
+    "readdirSync",
+    "opendir",
+    "opendirSync",
+    "glob",
+    "globSync",
+    "fg",
+    "fastGlob",
+    "readFile",
+    "readFileSync",
+    "createReadStream",
+    "build",
+    "createServer",
+    "rollup",
+    "webpack",
+];
+
+const PATH_JOINS: [&str; 2] = ["join", "resolve"];
+
+/// Records path literals and non-literal input calls of test files.
+///
+/// A string literal, a `new URL(literal, import.meta.url)` and a
+/// `join`/`resolve` of a base with literal segments give one entry of
+/// [`TEST_INPUT_LITERALS`]. A file system scan, read or bundler call whose
+/// first argument has no literal path sets [`TEST_SCANS_PACKAGE`].
+#[derive(Debug)]
+pub struct TestInputsCollector {
+    filter: FileFilter,
+}
+
+impl TestInputsCollector {
+    /// Creates a new `TestInputsCollector` for test files and test directories.
+    pub fn new() -> Self {
+        Self {
+            filter: FileFilter::Glob(TEST_FILE_GLOBS.iter().map(|g| g.to_string()).collect()),
+        }
+    }
+}
+
+impl Default for TestInputsCollector {
+    /// Returns a new `TestInputsCollector`.
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FactCollector for TestInputsCollector {
+    fn name(&self) -> &str {
+        "TestInputs"
+    }
+
+    fn languages(&self) -> &[Language] {
+        &[
+            Language::TypeScript,
+            Language::TypeScriptReact,
+            Language::JavaScript,
+            Language::JavaScriptReact,
+        ]
+    }
+
+    fn ast_requirement(&self) -> AstRequirement {
+        AstRequirement::FullAst
+    }
+
+    fn file_filter(&self) -> Option<&FileFilter> {
+        Some(&self.filter)
+    }
+
+    fn collect(
+        &self,
+        ctx: &CollectorContext<'_>,
+        _interner: &mut Interner,
+        _diagnostics: &mut DiagnosticBag,
+    ) -> CollectorOutput {
+        let mut output = CollectorOutput::default();
+        if !self.filter.matches(ctx.path) {
+            return output;
+        }
+        let AstContext::TypeScript { program, .. } = &ctx.ast else {
+            return output;
+        };
+        let mut visitor = InputVisitor::default();
+        visitor.visit_program(program);
+        let mut literals = visitor.literals;
+        literals.sort_unstable();
+        literals.dedup();
+        if !literals.is_empty() {
+            output.annotations.set(&TEST_INPUT_LITERALS, &literals);
+        }
+        if visitor.scans_package {
+            output.annotations.set(&TEST_SCANS_PACKAGE, &true);
+        }
+        output
+    }
+}
+
+#[derive(Default)]
+struct InputVisitor {
+    literals: Vec<String>,
+    scans_package: bool,
+}
+
+fn callee_name<'a>(call: &'a CallExpression<'_>) -> Option<&'a str> {
+    match call.callee.get_inner_expression() {
+        Expression::Identifier(identifier) => Some(identifier.name.as_str()),
+        Expression::StaticMemberExpression(member) => Some(member.property.name.as_str()),
+        _ => None,
+    }
+}
+
+fn plain_template(template: &TemplateLiteral<'_>) -> Option<String> {
+    if !template.expressions.is_empty() {
+        return None;
+    }
+    template
+        .quasis
+        .first()
+        .and_then(|quasi| quasi.value.cooked.as_ref())
+        .map(|cooked| cooked.to_string())
+}
+
+fn string_value(expression: &Expression<'_>) -> Option<String> {
+    match expression.get_inner_expression() {
+        Expression::StringLiteral(literal) => Some(literal.value.to_string()),
+        Expression::TemplateLiteral(template) => plain_template(template),
+        _ => None,
+    }
+}
+
+fn url_literal(new: &NewExpression<'_>) -> Option<String> {
+    let Expression::Identifier(callee) = new.callee.get_inner_expression() else {
+        return None;
+    };
+    if callee.name.as_str() != "URL" {
+        return None;
+    }
+    string_value(new.arguments.first()?.as_expression()?)
+}
+
+fn joined_literal(call: &CallExpression<'_>) -> Option<String> {
+    if !PATH_JOINS.contains(&callee_name(call)?) || call.arguments.len() < 2 {
+        return None;
+    }
+    let segments: Option<Vec<String>> = call
+        .arguments
+        .iter()
+        .skip(1)
+        .map(|argument| string_value(argument.as_expression()?))
+        .collect();
+    Some(segments?.join("/"))
+}
+
+fn literal_path(argument: &Argument<'_>) -> Option<String> {
+    let expression = argument.as_expression()?.get_inner_expression();
+    if let Some(value) = string_value(expression) {
+        return Some(value);
+    }
+    match expression {
+        Expression::NewExpression(new) => url_literal(new),
+        Expression::CallExpression(call) if callee_name(call) == Some("fileURLToPath") => {
+            literal_path(call.arguments.first()?)
+        }
+        Expression::CallExpression(call) => joined_literal(call),
+        _ => None,
+    }
+}
+
+impl<'a> Visit<'a> for InputVisitor {
+    fn visit_string_literal(&mut self, literal: &oxc_ast::ast::StringLiteral<'a>) {
+        self.literals.push(literal.value.to_string());
+    }
+
+    fn visit_template_literal(&mut self, template: &TemplateLiteral<'a>) {
+        if let Some(value) = plain_template(template) {
+            self.literals.push(value);
+        }
+        walk::walk_template_literal(self, template);
+    }
+
+    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        if let Some(joined) = joined_literal(call) {
+            self.literals.push(joined);
+        }
+        if callee_name(call).is_some_and(|name| INPUT_CALLS.contains(&name)) {
+            match call.arguments.first().map(literal_path) {
+                Some(Some(path)) => self.literals.push(path),
+                _ => self.scans_package = true,
+            }
+        }
+        walk::walk_call_expression(self, call);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxc_allocator::Allocator;
+    use oxc_parser::Parser;
+    use oxc_span::SourceType;
+    use soll_core::{FileId, InternId, RootRelativePath};
+
+    fn collect(path: &str, source: &str) -> (Vec<String>, bool) {
+        let allocator = Allocator::default();
+        let parsed = Parser::new(&allocator, source, SourceType::ts()).parse();
+        let path = RootRelativePath::from_forward_slash(path);
+        let ctx = CollectorContext {
+            ast: AstContext::TypeScript {
+                program: &parsed.program,
+                is_tsx: false,
+            },
+            source,
+            path: &path,
+            file_id: FileId::new(InternId(0)),
+            imports: &[],
+        };
+        let output = TestInputsCollector::new().collect(
+            &ctx,
+            &mut Interner::new(),
+            &mut DiagnosticBag::new(),
+        );
+        (
+            output
+                .annotations
+                .get(&TEST_INPUT_LITERALS)
+                .unwrap_or_default(),
+            output
+                .annotations
+                .get(&TEST_SCANS_PACKAGE)
+                .unwrap_or_default(),
+        )
+    }
+
+    #[test]
+    fn test_inputs_collector_records_joined_and_url_literals() {
+        let (literals, scans) = collect(
+            "pkg/test/a.test.ts",
+            "const a = join(process.cwd(), \"src\", \"x\");\nreadFileSync(new URL(\"../MARKS.md\", import.meta.url));\n",
+        );
+        assert!(literals.contains(&"src/x".to_string()), "{literals:?}");
+        assert!(
+            literals.contains(&"../MARKS.md".to_string()),
+            "{literals:?}"
+        );
+        assert!(!scans);
+    }
+
+    #[test]
+    fn test_inputs_collector_marks_a_non_literal_scan() {
+        let (_, scans) = collect("pkg/test/a.test.ts", "readdirSync(directory);\n");
+        assert!(scans);
+    }
+
+    #[test]
+    fn test_inputs_collector_reads_a_helper_in_a_nested_test_directory() {
+        let (_, scans) = collect("pkg/test/bundle/client.ts", "readdirSync(DIST);\n");
+        assert!(scans);
+    }
+
+    #[test]
+    fn test_inputs_collector_skips_a_source_file() {
+        let (literals, scans) = collect("pkg/src/a.ts", "readdirSync(directory, \"x\");\n");
+        assert!(literals.is_empty());
+        assert!(!scans);
+    }
+}

@@ -1,0 +1,217 @@
+//! `TestInputsReducer` adds edges from a test to the files that it reads.
+
+use std::collections::BTreeMap;
+
+use rustc_hash::FxHashSet;
+use soll_core::FileId;
+use soll_facts::custom::test_inputs::{TEST_INPUT_LITERALS, TEST_SCANS_PACKAGE};
+
+use crate::reducer::traits::GraphReducer;
+use crate::reducer::types::ReducerContext;
+use crate::types::{EdgeKind, FileEdge};
+
+/// Adds a [`EdgeKind::Resolved`] edge from a test to each file that a path
+/// literal of the test names, and to each file under a directory that a path
+/// literal names.
+///
+/// A literal resolves against the directory of the test, the package root of
+/// the test, the repository root and the workspace package names. A test that
+/// scans or reads a path that is not a literal depends on each file of its
+/// package.
+#[derive(Debug, Default)]
+pub struct TestInputsReducer;
+
+impl TestInputsReducer {
+    /// Creates a new `TestInputsReducer`.
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+struct TestInputs {
+    test: FileId,
+    path: String,
+    literals: Vec<String>,
+    scans_package: bool,
+}
+
+fn normalize(base: &str, literal: &str) -> Option<String> {
+    let mut parts: Vec<&str> = base.split('/').filter(|part| !part.is_empty()).collect();
+    for part in literal.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            part => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+fn parent(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(parent, _)| parent)
+}
+
+fn contains(directory: &str, path: &str) -> bool {
+    directory.is_empty() || path == directory || path.starts_with(&format!("{directory}/"))
+}
+
+struct Files<'a> {
+    by_path: &'a BTreeMap<String, FileId>,
+}
+
+impl Files<'_> {
+    fn under(&self, directory: &str) -> Vec<FileId> {
+        if directory.is_empty() {
+            return self.by_path.values().copied().collect();
+        }
+        let prefix = format!("{directory}/");
+        self.by_path
+            .range(prefix.clone()..)
+            .take_while(|(path, _)| path.starts_with(&prefix))
+            .map(|(_, id)| *id)
+            .collect()
+    }
+
+    fn targets(&self, candidate: &str, package: &str) -> Vec<FileId> {
+        if let Some(id) = self.by_path.get(candidate) {
+            return vec![*id];
+        }
+        if contains(candidate, package) && candidate != package {
+            return Vec::new();
+        }
+        self.under(candidate)
+    }
+}
+
+impl GraphReducer for TestInputsReducer {
+    fn name(&self) -> &str {
+        "TestInputs"
+    }
+
+    fn reduce(&self, ctx: &mut ReducerContext<'_>) {
+        let tests: Vec<TestInputs> = ctx
+            .graph
+            .nodes()
+            .filter_map(|node| {
+                let literals = node
+                    .annotations
+                    .get(&TEST_INPUT_LITERALS)
+                    .unwrap_or_default();
+                let scans_package = node
+                    .annotations
+                    .get(&TEST_SCANS_PACKAGE)
+                    .unwrap_or_default();
+                (!literals.is_empty() || scans_package).then(|| TestInputs {
+                    test: node.file_id,
+                    path: node.path.as_str().to_string(),
+                    literals,
+                    scans_package,
+                })
+            })
+            .collect();
+        if tests.is_empty() {
+            return;
+        }
+        let by_path: BTreeMap<String, FileId> = ctx
+            .graph
+            .nodes()
+            .map(|node| (node.path.as_str().to_string(), node.file_id))
+            .collect();
+        let files = Files { by_path: &by_path };
+        let packages: Vec<(String, String)> = ctx
+            .topology
+            .packages()
+            .iter()
+            .filter_map(|package| {
+                let relative = package.path.strip_prefix(ctx.root).ok()?;
+                Some((
+                    package.name.clone(),
+                    relative.to_string_lossy().replace('\\', "/"),
+                ))
+            })
+            .collect();
+
+        let mut edges = Vec::new();
+        for test in &tests {
+            let directory = parent(&test.path);
+            let package = package_root(ctx, directory);
+            let mut targets: Vec<FileId> = Vec::new();
+            for literal in &test.literals {
+                if literal.is_empty() || literal.starts_with('/') || literal.contains("://") {
+                    continue;
+                }
+                let mut candidates: Vec<String> = [directory, package.as_str(), ""]
+                    .iter()
+                    .filter_map(|base| normalize(base, literal))
+                    .collect();
+                for (name, path) in &packages {
+                    if let Some(rest) = literal.strip_prefix(&format!("{name}/")) {
+                        candidates.extend(normalize(path, rest));
+                    }
+                }
+                for candidate in candidates.iter().filter(|candidate| !candidate.is_empty()) {
+                    targets.extend(files.targets(candidate, &package));
+                }
+            }
+            if test.scans_package {
+                targets.extend(files.under(&package));
+            }
+            let mut seen = FxHashSet::default();
+            edges.extend(
+                targets
+                    .into_iter()
+                    .filter(|target| *target != test.test && seen.insert(*target))
+                    .map(|target| FileEdge {
+                        from: test.test,
+                        to: target,
+                        kind: EdgeKind::Resolved,
+                        is_type_only: false,
+                        symbol_flow: None,
+                        raw_specifier: None,
+                    }),
+            );
+        }
+        for edge in edges {
+            ctx.graph.add_edge(edge);
+        }
+    }
+}
+
+fn package_root(ctx: &ReducerContext<'_>, directory: &str) -> String {
+    let mut current = directory;
+    loop {
+        if ctx
+            .vfs
+            .is_file(&ctx.root.join(current).join("package.json"))
+        {
+            return current.to_string();
+        }
+        if current.is_empty() {
+            return String::new();
+        }
+        current = parent(current);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_inputs_normalize_resolves_parent_segments() {
+        assert_eq!(
+            normalize("packages/ui/test", "../MARKS.md").as_deref(),
+            Some("packages/ui/MARKS.md")
+        );
+        assert_eq!(normalize("", "../x"), None);
+    }
+
+    #[test]
+    fn test_inputs_targets_skip_an_ancestor_of_the_package() {
+        let by_path: BTreeMap<String, FileId> = BTreeMap::new();
+        let files = Files { by_path: &by_path };
+        assert!(files.targets("packages", "packages/ui").is_empty());
+    }
+}
