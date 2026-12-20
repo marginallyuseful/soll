@@ -253,6 +253,18 @@ impl SollInner {
             &self.result.graph,
             task,
         );
+        let changed_relative: Vec<String> = changed_files
+            .iter()
+            .map(|path| to_root_relative(path, &self.root))
+            .collect();
+        soll_graph::directory_dependents::DirectoryDependents::of(&self.result.graph)
+            .add_readers_of_changed(
+                &mut affected,
+                &self.result.graph,
+                &self.result.interner,
+                &changed_relative,
+                task,
+            );
         affected.apply_deopts_with_packages(&self.result.graph, &deopts, &|dir| {
             soll_lockfile::manifest::is_bazel_package_dir(&self.root, dir)
         });

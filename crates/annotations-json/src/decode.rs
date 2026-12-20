@@ -92,6 +92,7 @@ fn deserialize_by_tag(tag: TypeTag, bytes: &[u8]) -> Option<serde_json::Value> {
         TypeTag::VecPythonTestLiteral => try_deser::<Vec<PythonTestLiteral>>(bytes),
         TypeTag::VecPythonModuleMark => try_deser::<Vec<PythonModuleMark>>(bytes),
         TypeTag::PythonDirectoryDependencies => try_deser::<Vec<String>>(bytes),
+        TypeTag::ReadInputDirectoryDependencies => try_deser::<Vec<String>>(bytes),
     }
 }
 

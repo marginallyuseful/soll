@@ -34,7 +34,9 @@ use serde::{Deserialize, Serialize};
 ///   Graphs of v11 are discarded.
 /// - v13: the TypeScript replay resolves the imports of script files in every
 ///   configuration. Resolutions and graphs of v12 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 13;
+/// - v14: a read of a directory with more than 16 files gives tag 32 on the reader
+///   instead of one edge for each file. Graphs of v13 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 14;
 
 /// A single key-value annotation entry in the cached format.
 ///

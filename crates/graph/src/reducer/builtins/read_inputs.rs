@@ -1,18 +1,28 @@
 //! `ReadInputsReducer` adds edges from a test or a source module to the files that it reads.
 
+use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
+use soll_core::annotations::{AnnotationKey, TypeTag};
 use soll_core::FileId;
 use soll_facts::custom::read_inputs::{
     MODULE_ANCHORED_LITERALS, MODULE_UNANCHORED_LITERALS, TEST_INPUT_LITERALS,
     TEST_PATH_ARGUMENT_LITERALS, TEST_SCANS_PACKAGE,
 };
 
+use super::python::DIRECTORY_EDGE_LIMIT;
 use crate::reducer::traits::GraphReducer;
 use crate::reducer::types::ReducerContext;
 use crate::types::{EdgeKind, FileEdge, FileNode};
+
+/// The sorted directories that a test or a module reads as a whole.
+/// A directory with more files than [`DIRECTORY_EDGE_LIMIT`] gets this annotation instead of one edge for each file.
+pub const READ_INPUT_DIRECTORY_DEPENDENCIES: AnnotationKey<Vec<String>> = AnnotationKey::new(
+    "read_inputs.directory_dependencies",
+    TypeTag::ReadInputDirectoryDependencies,
+);
 
 /// Adds a [`EdgeKind::Resolved`] edge from a test to each file that a path
 /// literal of the test names, and to each file under a directory that a path
@@ -33,6 +43,9 @@ use crate::types::{EdgeKind, FileEdge, FileNode};
 /// `../` segments removed. A literal that names a directory that holds the
 /// module gives no edge. A literal without a `/` resolves to an exact file only.
 ///
+/// A directory with more than [`DIRECTORY_EDGE_LIMIT`] files gives no edge. The
+/// reader gets the directory in [`READ_INPUT_DIRECTORY_DEPENDENCIES`] instead.
+///
 /// The reducer removes the literal annotations from each node after it reads
 /// them, so the graph cache and the output of `soll affected` never carry
 /// them. The fact blobs keep them for each build that runs the reducers.
@@ -44,6 +57,25 @@ impl ReadInputsReducer {
     pub fn new() -> Self {
         Self
     }
+}
+
+#[derive(Default)]
+struct Targets {
+    files: Vec<FileId>,
+    directories: Vec<String>,
+}
+
+impl Targets {
+    fn clear(&mut self) {
+        self.files.clear();
+        self.directories.clear();
+    }
+}
+
+struct Reads {
+    reader: FileId,
+    edges: Vec<FileEdge>,
+    directories: Vec<String>,
 }
 
 struct TestInputs<'a> {
@@ -159,23 +191,30 @@ impl<'a> PathIndex<'a> {
         }
     }
 
-    fn under(&self, directory: &str, targets: &mut Vec<FileId>) {
+    fn files_under(&self, directory: &str) -> &[(&'a str, FileId)] {
+        let sorted = self.sorted();
         if directory.is_empty() {
-            targets.extend(self.sorted().iter().map(|(_, id)| *id));
-            return;
+            return sorted;
         }
         if !self.directories.contains(directory) {
-            return;
+            return &[];
         }
         let prefix = format!("{directory}/");
-        let sorted = self.sorted();
         let start = sorted.partition_point(|(path, _)| *path < prefix.as_str());
-        targets.extend(
-            sorted[start..]
-                .iter()
-                .take_while(|(path, _)| path.starts_with(&prefix))
-                .map(|(_, id)| *id),
-        );
+        let length = sorted[start..]
+            .iter()
+            .take_while(|(path, _)| path.starts_with(&prefix))
+            .count();
+        &sorted[start..start + length]
+    }
+
+    fn under(&self, directory: &str, targets: &mut Targets) {
+        let files = self.files_under(directory);
+        if files.len() > DIRECTORY_EDGE_LIMIT {
+            targets.directories.push(directory.to_string());
+        } else {
+            targets.files.extend(files.iter().map(|(_, id)| *id));
+        }
     }
 
     fn module_targets(
@@ -183,13 +222,13 @@ impl<'a> PathIndex<'a> {
         candidate: &str,
         module: &str,
         exact_only: bool,
-        targets: &mut Vec<FileId>,
+        targets: &mut Targets,
     ) {
         if candidate.is_empty() || candidate.len() > self.longest {
             return;
         }
         if let Some(id) = self.exact.get(candidate) {
-            targets.push(*id);
+            targets.files.push(*id);
             return;
         }
         if exact_only || contains(candidate, module) {
@@ -204,13 +243,13 @@ impl<'a> PathIndex<'a> {
         package: &str,
         exact_only: bool,
         path_argument: bool,
-        targets: &mut Vec<FileId>,
+        targets: &mut Targets,
     ) {
         if candidate.is_empty() || candidate.len() > self.longest {
             return;
         }
         if let Some(id) = self.exact.get(candidate) {
-            targets.push(*id);
+            targets.files.push(*id);
             return;
         }
         if exact_only {
@@ -303,9 +342,31 @@ struct Resolver<'a> {
 #[derive(Default)]
 struct Scratch {
     buffer: String,
-    raw: Vec<FileId>,
+    raw: Targets,
     seen: FxHashSet<FileId>,
     unique: Vec<FileId>,
+}
+
+impl Scratch {
+    fn finish(&mut self, reader: FileId) {
+        self.seen.clear();
+        self.unique.clear();
+        for target in &self.raw.files {
+            if *target != reader && self.seen.insert(*target) {
+                self.unique.push(*target);
+            }
+        }
+        self.raw.directories.sort_unstable();
+        self.raw.directories.dedup();
+    }
+
+    fn reads(&self, reader: FileId) -> Reads {
+        Reads {
+            reader,
+            edges: resolved_edges(reader, &self.unique),
+            directories: self.raw.directories.clone(),
+        }
+    }
 }
 
 impl Resolver<'_> {
@@ -316,7 +377,7 @@ impl Resolver<'_> {
         directory: &str,
         package: &str,
         buffer: &mut String,
-        raw: &mut Vec<FileId>,
+        raw: &mut Targets,
     ) {
         if literal.is_empty() || literal.starts_with('/') || literal.contains("://") {
             return;
@@ -384,13 +445,7 @@ impl Resolver<'_> {
                 self.resolve_module_literal(literal, anchored, module.path, package, scratch);
             }
         }
-        scratch.seen.clear();
-        scratch.unique.clear();
-        for target in &scratch.raw {
-            if *target != module.module && scratch.seen.insert(*target) {
-                scratch.unique.push(*target);
-            }
-        }
+        scratch.finish(module.module);
     }
 
     fn resolve(&self, test: &TestInputs<'_>, package: &str, scratch: &mut Scratch) {
@@ -414,13 +469,7 @@ impl Resolver<'_> {
             };
             self.index.under(scope, &mut scratch.raw);
         }
-        scratch.seen.clear();
-        scratch.unique.clear();
-        for target in &scratch.raw {
-            if *target != test.test && scratch.seen.insert(*target) {
-                scratch.unique.push(*target);
-            }
-        }
+        scratch.finish(test.test);
     }
 }
 
@@ -430,10 +479,26 @@ impl GraphReducer for ReadInputsReducer {
     }
 
     fn reduce(&self, ctx: &mut ReducerContext<'_>) {
-        let edges = build_edges(ctx);
+        let reads = build_reads(ctx);
         drop_literals(ctx);
-        for edge in edges.into_iter().flatten() {
-            ctx.graph.add_edge(edge);
+        let mut directories: FxHashMap<FileId, BTreeSet<String>> = FxHashMap::default();
+        for read in reads {
+            for edge in read.edges {
+                ctx.graph.add_edge(edge);
+            }
+            if !read.directories.is_empty() {
+                directories
+                    .entry(read.reader)
+                    .or_default()
+                    .extend(read.directories);
+            }
+        }
+        for (reader, directories) in directories {
+            if let Some(node) = ctx.graph.node_mut(reader) {
+                let directories: Vec<String> = directories.into_iter().collect();
+                node.annotations
+                    .set(&READ_INPUT_DIRECTORY_DEPENDENCIES, &directories);
+            }
         }
     }
 }
@@ -471,7 +536,7 @@ fn has_package_json(ctx: &ReducerContext<'_>, directory: &str) -> bool {
         .is_file(&ctx.root.join(directory).join("package.json"))
 }
 
-fn build_edges(ctx: &ReducerContext<'_>) -> Vec<Vec<FileEdge>> {
+fn build_reads(ctx: &ReducerContext<'_>) -> Vec<Reads> {
     let nodes: Vec<&FileNode> = ctx.graph.nodes_by_path().collect();
     let tests: Vec<TestInputs<'_>> = nodes
         .par_iter()
@@ -542,24 +607,24 @@ fn build_edges(ctx: &ReducerContext<'_>) -> Vec<Vec<FileEdge>> {
             .map(|test| test.path)
             .chain(modules.iter().map(|module| module.path)),
     );
-    let mut edges: Vec<Vec<FileEdge>> = tests
+    let mut reads: Vec<Reads> = tests
         .par_iter()
         .map_init(Scratch::default, |scratch, test| {
             let package = roots[parent(test.path)].as_str();
             resolver.resolve(test, package, scratch);
-            resolved_edges(test.test, &scratch.unique)
+            scratch.reads(test.test)
         })
         .collect();
-    let module_edges: Vec<Vec<FileEdge>> = modules
+    let module_reads: Vec<Reads> = modules
         .par_iter()
         .map_init(Scratch::default, |scratch, module| {
             let package = roots[parent(module.path)].as_str();
             resolver.resolve_module(module, package, scratch);
-            resolved_edges(module.module, &scratch.unique)
+            scratch.reads(module.module)
         })
         .collect();
-    edges.extend(module_edges);
-    edges
+    reads.extend(module_reads);
+    reads
 }
 
 fn resolved_edges(from: FileId, targets: &[FileId]) -> Vec<FileEdge> {
@@ -955,32 +1020,65 @@ mod tests {
     fn read_inputs_targets_of_a_bare_word_are_an_exact_file_only() {
         let index =
             PathIndex::new([("docs/guide.md", file_id(0)), ("Makefile", file_id(1))].into_iter());
-        let mut targets = Vec::new();
+        let mut targets = Targets::default();
         index.targets("docs", "", true, false, &mut targets);
-        assert!(targets.is_empty());
+        assert!(targets.files.is_empty());
         index.targets("docs", "", false, false, &mut targets);
-        assert_eq!(targets, vec![file_id(0)]);
+        assert_eq!(targets.files, vec![file_id(0)]);
         targets.clear();
         index.targets("Makefile", "", true, false, &mut targets);
-        assert_eq!(targets, vec![file_id(1)]);
+        assert_eq!(targets.files, vec![file_id(1)]);
+    }
+
+    fn numbered_files(directory: &str, count: usize) -> PathIndex<'static> {
+        let paths: &'static [String] = Box::leak(
+            (0..count)
+                .map(|index| format!("{directory}/f{index:02}.json"))
+                .collect::<Vec<String>>()
+                .into_boxed_slice(),
+        );
+        PathIndex::new(
+            paths
+                .iter()
+                .enumerate()
+                .map(|(index, path)| (path.as_str(), file_id(index))),
+        )
+    }
+
+    #[test]
+    fn read_inputs_targets_of_a_directory_at_the_limit_are_its_files() {
+        let index = numbered_files("data", DIRECTORY_EDGE_LIMIT);
+        let mut targets = Targets::default();
+        index.targets("data", "", false, false, &mut targets);
+        assert_eq!(targets.files.len(), DIRECTORY_EDGE_LIMIT);
+        assert!(targets.directories.is_empty());
+    }
+
+    #[test]
+    fn read_inputs_targets_of_a_directory_above_the_limit_are_the_directory() {
+        let index = numbered_files("data", DIRECTORY_EDGE_LIMIT + 1);
+        let mut targets = Targets::default();
+        index.targets("data", "", false, false, &mut targets);
+        assert!(targets.files.is_empty());
+        assert_eq!(targets.directories, vec!["data".to_string()]);
     }
 
     #[test]
     fn read_inputs_targets_skip_an_ancestor_of_the_package() {
         let index = PathIndex::new([("packages/ui/a.ts", file_id(0))].into_iter());
-        let mut targets = Vec::new();
+        let mut targets = Targets::default();
         index.targets("packages", "packages/ui", false, false, &mut targets);
-        assert!(targets.is_empty());
+        assert!(targets.files.is_empty());
     }
 
     #[test]
     fn read_inputs_targets_skip_a_candidate_longer_than_any_path() {
         let index = PathIndex::new([("a/b.ts", file_id(0))].into_iter());
-        let mut targets = Vec::new();
+        let mut targets = Targets::default();
         index.targets("a/b.ts/c.ts", "", false, false, &mut targets);
-        assert!(targets.is_empty());
+        assert!(targets.files.is_empty());
         index.targets("a/b.ts", "", false, false, &mut targets);
-        assert_eq!(targets, vec![file_id(0)]);
+        assert_eq!(targets.files, vec![file_id(0)]);
     }
 
     #[test]
@@ -1037,25 +1135,25 @@ mod tests {
     #[test]
     fn read_inputs_targets_skip_the_package_itself_for_a_literal() {
         let index = PathIndex::new([("pkg/src/a.ts", file_id(0))].into_iter());
-        let mut targets = Vec::new();
+        let mut targets = Targets::default();
         index.targets("pkg", "pkg", false, false, &mut targets);
-        assert!(targets.is_empty());
+        assert!(targets.files.is_empty());
     }
 
     #[test]
     fn read_inputs_targets_name_the_package_itself_for_a_path_argument() {
         let index = PathIndex::new([("pkg/src/a.ts", file_id(0))].into_iter());
-        let mut targets = Vec::new();
+        let mut targets = Targets::default();
         index.targets("pkg", "pkg", false, true, &mut targets);
-        assert_eq!(targets, vec![file_id(0)]);
+        assert_eq!(targets.files, vec![file_id(0)]);
     }
 
     #[test]
     fn read_inputs_targets_skip_an_ancestor_of_the_package_for_a_path_argument() {
         let index = PathIndex::new([("pkg/sub/a.ts", file_id(0))].into_iter());
-        let mut targets = Vec::new();
+        let mut targets = Targets::default();
         index.targets("pkg", "pkg/sub", false, true, &mut targets);
-        assert!(targets.is_empty());
+        assert!(targets.files.is_empty());
     }
 
     #[test]

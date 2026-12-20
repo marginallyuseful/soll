@@ -34,6 +34,7 @@ use soll_core::FileId;
 use soll_discovery::GitSourceDiscovery;
 use soll_graph::affected::{AffectedSet, SelectionTask};
 use soll_graph::compose::compose_pipeline;
+use soll_graph::directory_dependents::DirectoryDependents;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
 use soll_plugin::registry::PluginRegistry;
@@ -273,6 +274,17 @@ impl SollJni {
             &changed_ids,
             &changed_packages,
             &self.result.graph,
+            task,
+        );
+        let changed_relative: Vec<String> = changed_files
+            .iter()
+            .map(|path| to_root_relative(path, &self.root))
+            .collect();
+        DirectoryDependents::of(&self.result.graph).add_readers_of_changed(
+            &mut affected,
+            &self.result.graph,
+            &self.result.interner,
+            &changed_relative,
             task,
         );
         affected.apply_deopts_with_packages(&self.result.graph, &deopts, &|dir| {
