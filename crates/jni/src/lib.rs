@@ -474,11 +474,14 @@ mod jni_exports {
         }
     }
 
+    fn error_json(message: &str) -> String {
+        soll_core::json::to_string(&serde_json::json!({ "error": message })).unwrap_or_default()
+    }
+
     fn with_task(task_name: &str, query: impl FnOnce(&SollJni, SelectionTask) -> String) -> String {
         match task_name.parse::<SelectionTask>() {
             Ok(task) => with_instance(|inner| query(inner, task)),
-            Err(message) => soll_core::json::to_string(&serde_json::json!({ "error": message }))
-                .unwrap_or_default(),
+            Err(message) => error_json(&message),
         }
     }
 
@@ -533,10 +536,7 @@ mod jni_exports {
         let json = with_instance(|inner| {
             match inner.get_affected_tests_for_task(&changed, &test_files, &task_name) {
                 Ok(result) => soll_core::json::to_string(&result).unwrap_or_default(),
-                Err(message) => {
-                    soll_core::json::to_string(&serde_json::json!({ "error": message }))
-                        .unwrap_or_default()
-                }
+                Err(message) => error_json(&message),
             }
         });
         to_jstring(&env, json)
