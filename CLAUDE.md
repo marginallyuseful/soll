@@ -94,6 +94,7 @@ Marked **[enforced]** = wired into a tool that fails the build. **[guidance]** =
 - **[guidance]** Use `bun scripts/{glob,grep,ls,head,tail}.ts` over raw `find`/`grep`/`ls`/`head`/`tail` in code-gen scripts.
 - **[guidance]** Use `cargo xtask verify` (or `cargo nextest-soll`) over raw `cargo nextest run`.
 - **[guidance]** A ground-truth driver pins every download (a commit sha and package versions) and runs the tests of a repository with `-m "not network"`. Unit tests reject a clone without a pin and an argument list without the marker.
+- **[guidance]** Do not parse a `tsconfig.json` once for each directory. The inline type import check reads each config once through `InlineTypeImportCache`.
 
 ## Workflow
 
