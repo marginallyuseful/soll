@@ -49,26 +49,7 @@ fn main() {
     println!("cargo:rustc-env=SOLL_SOURCE_HASH={hex}");
 
     println!("cargo:rerun-if-changed={}", lockfile_path.display());
-    for dir in watched_dirs(&source_files) {
-        println!("cargo:rerun-if-changed={}", dir.display());
-    }
-}
-
-fn watched_dirs(source_files: &[PathBuf]) -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = source_files
-        .iter()
-        .filter_map(|path| path.parent().map(Path::to_path_buf))
-        .collect();
-    dirs.sort();
-    dirs.dedup();
-    let mut watched: Vec<PathBuf> = Vec::new();
-    for dir in dirs {
-        if watched.last().is_some_and(|kept| dir.starts_with(kept)) {
-            continue;
-        }
-        watched.push(dir);
-    }
-    watched
+    println!("cargo:rerun-if-changed={}", crates_dir.display());
 }
 
 /// Recursively collects all `.rs` files under `dir`, skipping `build.rs` files.
