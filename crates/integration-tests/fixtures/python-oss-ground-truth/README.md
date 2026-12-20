@@ -50,7 +50,9 @@ A baseline failure can hide a real failure of the same test. The data cannot sho
 
 pytest runs with a minimal environment: `PATH`, a `HOME` in the work directory and fixed Python variables.
 Proxy, color and plugin variables of the host do not reach the tests.
-flask installs from its `uv.lock`. httpx installs its pinned test requirements. Its other dependencies are not pinned, so compare `packages` before a rerun.
+flask installs from its `uv.lock`. httpx installs its pinned test requirements. A constraints file pins the other httpx packages to the versions in `packages`.
+The Python patch version of uv and each network package outside the freeze stay floating.
+The httpx tests need DNS and network access.
 
 ## Regenerate
 
@@ -61,9 +63,9 @@ bun scripts/python-oss-ground-truth.ts --repo flask --write
 bun scripts/python-oss-ground-truth.ts --repo httpx --write
 ```
 
-The run clones the current default branch, so `sha` changes over time.
+The run clones the repository and checks out the `sha` in `REPOS` of the driver. The driver rejects a clone without a full sha.
+To measure a newer commit, change the `sha` in `REPOS`. The stored `packages` then stop constraining the install.
 The httpx tests use a fixed server port, so httpx runs with 1 job and rejects `--jobs 2`.
-To keep the `sha`, clone the repository to `<work dir>/clean` and check out that sha first, then pass `--work <work dir>`.
 
 ## Rerun
 

@@ -455,7 +455,7 @@ describe("clone", () => {
   test("an existing work directory is moved to the pinned sha", () => {
     const origin = originWithTwoCommits();
     const root = scratch("clone");
-    expect(driver.prepareClone(root, origin.url, null).sha).toBe(origin.second);
+    expect(driver.prepareClone(root, origin.url, origin.second).sha).toBe(origin.second);
     expect(driver.prepareClone(root, origin.url, origin.first).sha).toBe(origin.first);
     expect(readFileSync(join(root, "clean/f.txt"), "utf8")).toBe("one");
   });
@@ -464,6 +464,39 @@ describe("clone", () => {
     const origin = originWithTwoCommits();
     const root = scratch("clone-missing");
     expect(() => driver.prepareClone(root, origin.url, "0".repeat(40))).toThrow(/git checkout/);
+  });
+});
+
+describe("pins", () => {
+  const FIXTURE_DIR = join(
+    import.meta.dir,
+    "../../crates/integration-tests/fixtures/python-oss-ground-truth",
+  );
+  const storedData = (repo: string) =>
+    JSON.parse(readFileSync(join(FIXTURE_DIR, repo + ".json"), "utf8"));
+
+  test("a clone without a pin is rejected before git runs", () => {
+    const root = scratch("clone-unpinned");
+    for (const pin of [null, undefined, "", "main", "49943b5a"]) {
+      expect(() =>
+        driver.prepareClone(root, "/nonexistent/origin", pin as unknown as string),
+      ).toThrow(/full commit sha/);
+    }
+    expect(existsSync(join(root, "clean"))).toBe(false);
+  });
+
+  test("each repository has the full sha that its stored data records", () => {
+    for (const [name, cfg] of Object.entries(driver.REPOS)) {
+      expect(cfg.sha).toMatch(/^[0-9a-f]{40}$/);
+      expect(cfg.sha).toBe(storedData(name).sha);
+    }
+  });
+
+  test("the stored packages pin an install at the same sha only", () => {
+    const stored = { sha: "a".repeat(40), packages: ["h11==0.16.0"] };
+    expect(driver.pinnedPackages(stored, "a".repeat(40))).toEqual(["h11==0.16.0"]);
+    expect(driver.pinnedPackages(stored, "b".repeat(40))).toEqual([]);
+    expect(driver.pinnedPackages(null, "a".repeat(40))).toEqual([]);
   });
 });
 
@@ -490,6 +523,23 @@ describe("install steps", () => {
     expect(text).not.toContain("mkdocs");
     expect(text).not.toContain("/work");
     expect(text).not.toContain(clean);
+  });
+
+  test("the httpx install passes a constraints file for the other packages", () => {
+    const clean = scratch("constraints");
+    writeFiles(clean, { "requirements.txt": "pytest==8.4.1\n" });
+    const paths = { clean, venv: "/work/venv", constraints: "/work/constraints.txt" };
+    const steps = driver.installSteps(driver.REPOS.httpx, clean, "/work/venv", paths.constraints);
+    const text = steps.map((s) => driver.describeStep(s, paths)).join("\n");
+    expect(text).toContain("-c <constraints>");
+    expect(text).not.toContain("/work");
+  });
+
+  test("the httpx install has no constraints option without a constraints file", () => {
+    const clean = scratch("no-constraints");
+    writeFiles(clean, { "requirements.txt": "pytest==8.4.1\n" });
+    const steps = driver.installSteps(driver.REPOS.httpx, clean, "/work/venv");
+    expect(steps.flatMap((s) => s.cmd)).not.toContain("-c");
   });
 });
 

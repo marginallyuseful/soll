@@ -90,6 +90,7 @@ Marked **[enforced]** = wired into a tool that fails the build. **[guidance]** =
 - **[guidance]** Avoid bare `unwrap()`/`expect()` outside test code unless an invariant comment justifies it.
 - **[guidance]** Use `bun scripts/{glob,grep,ls,head,tail}.ts` over raw `find`/`grep`/`ls`/`head`/`tail` in code-gen scripts.
 - **[guidance]** Use `cargo xtask verify` (or `cargo nextest-soll`) over raw `cargo nextest run`.
+- **[guidance]** A ground-truth driver pins every download (a commit sha and package versions). A unit test rejects a clone without a pin.
 
 ## Workflow
 

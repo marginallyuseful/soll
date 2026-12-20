@@ -44,10 +44,12 @@ const PYTEST_TIMEOUT_MS = 30 * 60 * 1000;
 const PYTHON_VERSION = "3.12";
 const PLUGIN_NAME = "soll_ground_truth";
 const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
+const FULL_SHA = /^[0-9a-f]{40}$/;
 const TEST_MODULE = /^(test_.*|.*_test)\.py$/;
 
 export interface RepoConfig {
   url: string;
+  sha: string;
   pkgDir: string;
   pythonPath: string;
   testDirs: string[];
@@ -61,6 +63,7 @@ export interface RepoConfig {
 export const REPOS: Record<string, RepoConfig> = {
   flask: {
     url: "https://github.com/pallets/flask.git",
+    sha: "49943b5a94413a530761350f04e896f76e8d620e",
     pkgDir: "src/flask",
     pythonPath: "src",
     testDirs: ["tests"],
@@ -70,6 +73,7 @@ export const REPOS: Record<string, RepoConfig> = {
   },
   httpx: {
     url: "https://github.com/encode/httpx.git",
+    sha: "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
     pkgDir: "httpx",
     pythonPath: ".",
     testDirs: ["tests"],
@@ -510,17 +514,19 @@ export function copyTree(env: Env, tag: string): string {
   return dest;
 }
 
-/** Clone into `<root>/clean` if missing, then move to `pinnedSha` when given. Fails when the clone ends at another sha. */
+/** Clone into `<root>/clean` if missing, then move to `pinnedSha`. Rejects anything but a full sha, so no download floats. */
 export function prepareClone(
   root: string,
   url: string,
-  pinnedSha: string | null,
+  pinnedSha: string,
 ): { clean: string; sha: string } {
+  if (!FULL_SHA.test(pinnedSha ?? ""))
+    throw new Error("a full commit sha is required to pin the clone, got: " + pinnedSha);
   const clean = join(root, "clean");
   if (!existsSync(clean)) sh(["git", "clone", "-q", url, clean]);
-  if (pinnedSha) sh(["git", "checkout", "-q", pinnedSha], clean);
+  sh(["git", "checkout", "-q", pinnedSha], clean);
   const sha = sh(["git", "rev-parse", "HEAD"], clean).trim();
-  if (pinnedSha && sha !== pinnedSha)
+  if (sha !== pinnedSha)
     throw new Error("sha mismatch: work directory at " + sha + ", stored result at " + pinnedSha);
   return { clean, sha };
 }
@@ -531,8 +537,13 @@ export interface InstallStep {
   env?: Record<string, string>;
 }
 
-/** List the install commands for a repository. A lock file wins over loose requirements. */
-export function installSteps(cfg: RepoConfig, clean: string, venv: string): InstallStep[] {
+/** List the install commands for a repository. A lock file wins over loose requirements. A constraints file pins the other packages. */
+export function installSteps(
+  cfg: RepoConfig,
+  clean: string,
+  venv: string,
+  constraintsFile?: string,
+): InstallStep[] {
   if (cfg.lockedGroups) {
     const groups = cfg.lockedGroups.flatMap((g) => ["--group", g]);
     return [
@@ -560,21 +571,34 @@ export function installSteps(cfg: RepoConfig, clean: string, venv: string): Inst
     }
   }
   const project = cfg.extras.length > 0 ? clean + "[" + cfg.extras.join(",") + "]" : clean;
+  const constraints = constraintsFile ? ["-c", constraintsFile] : [];
   return [
     { cmd: ["uv", "venv", "-q", "--python", PYTHON_VERSION, venv] },
-    { cmd: ["uv", "pip", "install", "-q", "-p", venv, "-e", project, ...specs] },
+    { cmd: ["uv", "pip", "install", "-q", "-p", venv, ...constraints, "-e", project, ...specs] },
   ];
 }
 
 /** Write an install step as one line, with the local paths replaced by placeholders. */
-export function describeStep(step: InstallStep, paths: { clean: string; venv: string }): string {
+export function describeStep(
+  step: InstallStep,
+  paths: { clean: string; venv: string; constraints?: string },
+): string {
   const env = Object.entries(step.env ?? {}).map(([k, v]) => k + "=" + v);
-  return [...env, ...step.cmd]
+  const text = [...env, ...step.cmd]
     .join(" ")
     .split(paths.clean)
     .join("<clean>")
     .split(paths.venv)
     .join("<venv>");
+  return paths.constraints ? text.split(paths.constraints).join("<constraints>") : text;
+}
+
+/** Return the stored packages when the stored data is at `sha`. Another sha gets no constraints, because its tree can need other versions. */
+export function pinnedPackages(
+  stored: { sha: string; packages: string[] } | null,
+  sha: string,
+): string[] {
+  return stored && stored.sha === sha ? stored.packages : [];
 }
 
 /** List the installed packages as `name==version` lines, without editable installs. */
@@ -586,17 +610,20 @@ export function freezePackages(venv: string): string[] {
     .sort();
 }
 
-/** Clone at the pinned sha or the remote head, then create the venv and install unless the venv exists. */
+/** Clone at the pinned sha, then create the venv and install unless the venv exists. Constrain the install to `packages` when given. */
 export function setup(
   root: string,
   cfg: RepoConfig,
-  pinnedSha: string | null,
+  pinnedSha: string,
+  packages: string[] = [],
 ): { env: Env; sha: string; install: string[] } {
   const { clean, sha } = prepareClone(root, cfg.url, pinnedSha);
   const venv = join(root, "venv");
-  const steps = installSteps(cfg, clean, venv);
+  const constraints = join(root, "constraints.txt");
+  if (packages.length > 0) writeFileSync(constraints, packages.join("\n") + "\n");
+  const steps = installSteps(cfg, clean, venv, packages.length > 0 ? constraints : undefined);
   if (!existsSync(venv)) for (const s of steps) sh(s.cmd, s.cwd, s.env);
-  const install = steps.map((s) => describeStep(s, { clean, venv }));
+  const install = steps.map((s) => describeStep(s, { clean, venv, constraints }));
   return { env: { root, cfg, venv, clean, timeoutMs: PYTEST_TIMEOUT_MS }, sha, install };
 }
 
@@ -853,12 +880,14 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   const cfg = REPOS[args.repo];
   const outPath = join(FIXTURE_DIR, args.repo + ".json");
-  const stored = args.rerun > 0 ? JSON.parse(readFileSync(outPath, "utf8")) : null;
+  const existing = existsSync(outPath) ? JSON.parse(readFileSync(outPath, "utf8")) : null;
+  const stored = args.rerun > 0 ? existing : null;
   const root = args.work ?? mkdtempSync(join(tmpdir(), "soll-pyoss-" + args.repo + "-"));
   mkdirSync(root, { recursive: true });
   console.error("work dir: " + root);
 
-  const { env, sha, install } = setup(root, cfg, stored?.sha ?? null);
+  const pinnedSha = stored?.sha ?? cfg.sha;
+  const { env, sha, install } = setup(root, cfg, pinnedSha, pinnedPackages(existing, pinnedSha));
   const packages = freezePackages(env.venv);
   const python = sh([
     join(env.venv, "bin/python"),
