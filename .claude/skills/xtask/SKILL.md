@@ -47,7 +47,7 @@ Emits a single JSON envelope on stdout with per-step results. Designed for agent
   "steps": [
     {
       "label": "cargo clippy --workspace --all-targets -- -D warnings",
-      "args":  ["cargo", "clippy", "--", "-D", "warnings"],
+      "args":  ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"],
       "ok": false,
       "exit_code": 101,                  // null if killed by signal
       "duration_ms": 3864,
