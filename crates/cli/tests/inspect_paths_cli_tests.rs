@@ -200,3 +200,121 @@ fn paths_apply_the_exclude_filter() {
     assert!(out.status.success());
     assert_eq!(stdout(&out), "");
 }
+
+fn stderr_lines(output: &Output) -> Vec<String> {
+    String::from_utf8_lossy(&output.stderr)
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn max_one_cuts_the_importer_list_and_prints_the_stderr_line() {
+    let repo = chain_repo();
+    let out = inspect(
+        repo.path(),
+        &[
+            "src/b.ts", "--depth", "1", "--format", "paths", "--max", "1",
+        ],
+    );
+
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(stdout(&out), "import src/c.ts\nimporter src/a.ts\n");
+    let expected = "soll: 0 more import(s) and 1 more importer(s) not printed (--max 1)";
+    let matching = stderr_lines(&out)
+        .iter()
+        .filter(|l| l.starts_with("soll: "))
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(matching, vec![expected.to_string()]);
+}
+
+#[test]
+fn max_one_cuts_both_directions_of_the_closure() {
+    let repo = chain_repo();
+    let out = inspect(
+        repo.path(),
+        &["src/b.ts", "--format", "paths", "--max", "1"],
+    );
+
+    assert!(out.status.success());
+    assert_eq!(stdout(&out), "import src/c.ts\nimporter src/a.ts\n");
+    assert!(stderr_lines(&out).contains(
+        &"soll: 1 more import(s) and 2 more importer(s) not printed (--max 1)".to_string()
+    ));
+}
+
+#[test]
+fn max_zero_prints_no_lines_and_counts_every_cut_line() {
+    let repo = chain_repo();
+    let out = inspect(
+        repo.path(),
+        &[
+            "src/b.ts", "--depth", "1", "--format", "paths", "--max", "0",
+        ],
+    );
+
+    assert!(out.status.success());
+    assert_eq!(stdout(&out), "");
+    assert!(stderr_lines(&out).contains(
+        &"soll: 1 more import(s) and 2 more importer(s) not printed (--max 0)".to_string()
+    ));
+}
+
+#[test]
+fn max_at_or_above_the_list_sizes_prints_all_lines_and_no_stderr_line() {
+    let repo = chain_repo();
+    let out = inspect(
+        repo.path(),
+        &[
+            "src/b.ts", "--depth", "1", "--format", "paths", "--max", "2",
+        ],
+    );
+
+    assert!(out.status.success());
+    assert_eq!(
+        stdout(&out),
+        "import src/c.ts\nimporter src/a.ts\nimporter src/d.ts\n"
+    );
+    assert!(
+        !stderr_lines(&out).iter().any(|l| l.starts_with("soll: ")),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn max_with_json_format_is_an_error_with_one_stderr_line() {
+    let repo = chain_repo();
+    let out = inspect(repo.path(), &["src/b.ts", "--format", "json", "--max", "1"]);
+
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(stdout(&out), "");
+    let lines = stderr_lines(&out);
+    assert_eq!(lines.len(), 1, "stderr: {lines:?}");
+    assert!(lines[0].contains("--max"), "stderr: {lines:?}");
+}
+
+#[test]
+fn max_without_format_is_an_error_with_one_stderr_line() {
+    let repo = chain_repo();
+    let out = inspect(repo.path(), &["src/b.ts", "--max", "1"]);
+
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr_lines(&out).len(), 1);
+}
+
+#[test]
+fn max_with_svg_format_is_an_error_with_one_stderr_line() {
+    let repo = chain_repo();
+    let out = inspect(repo.path(), &["src/b.ts", "--format", "svg", "--max", "1"]);
+
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr_lines(&out).len(), 1);
+}
