@@ -60,10 +60,10 @@ use soll_facts::custom::jest_mock::JestMockCollector;
 use soll_facts::custom::react_lazy::ReactLazyCollector;
 use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_graph::affected::{AffectedSet, SelectionTask};
+use soll_graph::dirty_overlay::{OverlayFallback, OverlayPolicy};
 use soll_plugin::builtins::pytest::{
     is_python_report, is_selection_neutral, mark_changed_entry_point_manifests,
 };
-use soll_graph::dirty_overlay::{OverlayFallback, OverlayPolicy};
 use soll_plugin::registry::PluginRegistry;
 use soll_store::git_cache::GitCache;
 
