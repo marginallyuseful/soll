@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use oxc_resolver::{
     FileMetadata, FileSystem, FileSystemOs, ResolveError, ResolveOptions, ResolverGeneric,
@@ -36,6 +37,61 @@ fn is_nothing_found(error: &ResolveError) -> bool {
             | ResolveError::PackagePathNotExported { .. }
             | ResolveError::PackageImportNotDefined(..)
     )
+}
+
+/// The files of a repository as the build sees them.
+///
+/// The replay checks existence against this set and not against the working
+/// tree. A graph built for a discovery snapshot then resolves only to files
+/// that have a node. The content of `package.json`, `tsconfig*.json` and
+/// `jsconfig*.json` files is read through the caller when the snapshot is
+/// built. Other files below the root are read from disk on demand.
+#[derive(Debug, Default)]
+pub struct RepoSnapshot {
+    files: HashSet<PathBuf>,
+    dirs: HashSet<PathBuf>,
+    contents: HashMap<PathBuf, String>,
+}
+
+fn is_config_name(name: &str) -> bool {
+    name == "package.json"
+        || (name.ends_with(".json")
+            && (name.starts_with("tsconfig") || name.starts_with("jsconfig")))
+}
+
+impl RepoSnapshot {
+    /// Builds a snapshot from root-relative file paths.
+    ///
+    /// `read` returns the content of a configuration file by absolute path.
+    pub fn new<'a>(
+        root: &Path,
+        relative_files: impl IntoIterator<Item = &'a str>,
+        read: impl Fn(&Path) -> io::Result<String>,
+    ) -> Self {
+        let mut snapshot = Self::default();
+        snapshot.dirs.insert(root.to_path_buf());
+        for relative in relative_files {
+            let path = root.join(relative);
+            if path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(is_config_name)
+            {
+                if let Ok(content) = read(&path) {
+                    snapshot.contents.insert(path.clone(), content);
+                }
+            }
+            let mut parent = path.parent();
+            while let Some(dir) = parent.filter(|dir| dir.starts_with(root)) {
+                if !snapshot.dirs.insert(dir.to_path_buf()) {
+                    break;
+                }
+                parent = dir.parent();
+            }
+            snapshot.files.insert(path);
+        }
+        snapshot
+    }
 }
 
 /// Replays `ts.resolveModuleName` for a repository with `oxc_resolver`.
@@ -77,10 +133,12 @@ struct WorkspaceOverlayFs {
     modules_dir: PathBuf,
     links: HashMap<PathBuf, PathBuf>,
     dirs: HashSet<PathBuf>,
+    root: PathBuf,
+    snapshot: Arc<RepoSnapshot>,
 }
 
 impl WorkspaceOverlayFs {
-    fn new(root: &Path, topology: &WorkspaceTopology) -> Self {
+    fn new(root: &Path, topology: &WorkspaceTopology, snapshot: Arc<RepoSnapshot>) -> Self {
         let modules_dir = root.join("node_modules");
         let mut links = HashMap::new();
         let mut dirs = HashSet::new();
@@ -107,7 +165,51 @@ impl WorkspaceOverlayFs {
             modules_dir,
             links,
             dirs,
+            root: root.to_path_buf(),
+            snapshot,
         }
+    }
+
+    fn in_repo(&self, path: &Path) -> bool {
+        path.strip_prefix(&self.root).is_ok_and(|rest| {
+            !rest
+                .components()
+                .any(|c| c.as_os_str() == std::ffi::OsStr::new("node_modules"))
+        })
+    }
+
+    fn raw_metadata(&self, path: &Path) -> io::Result<FileMetadata> {
+        if !self.in_repo(path) {
+            return self.os.metadata(path);
+        }
+        if self.snapshot.files.contains(path) {
+            Ok(FileMetadata::new(true, false, false))
+        } else if self.snapshot.dirs.contains(path) {
+            Ok(FileMetadata::new(false, true, false))
+        } else {
+            Err(io::ErrorKind::NotFound.into())
+        }
+    }
+
+    fn raw_read_to_string(&self, path: &Path) -> io::Result<String> {
+        if !self.in_repo(path) {
+            return self.os.read_to_string(path);
+        }
+        if let Some(content) = self.snapshot.contents.get(path) {
+            return Ok(content.clone());
+        }
+        if self.snapshot.files.contains(path) {
+            self.os.read_to_string(path)
+        } else {
+            Err(io::ErrorKind::NotFound.into())
+        }
+    }
+
+    fn raw_canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        if !self.in_repo(path) {
+            return self.os.canonicalize(path);
+        }
+        self.raw_metadata(path).map(|_| path.to_path_buf())
     }
 
     fn link_target(&self, path: &Path) -> Option<&PathBuf> {
@@ -141,42 +243,50 @@ impl FileSystem for WorkspaceOverlayFs {
             modules_dir: PathBuf::new(),
             links: HashMap::new(),
             dirs: HashSet::new(),
+            root: PathBuf::new(),
+            snapshot: Arc::default(),
         }
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        self.os.read(path).or_else(|e| match self.mapped(path) {
-            Some(real) => self.os.read(&real),
-            None => Err(e),
-        })
+        self.raw_read_to_string(path)
+            .map(String::into_bytes)
+            .or_else(|e| match self.mapped(path) {
+                Some(real) => self.raw_read_to_string(&real).map(String::into_bytes),
+                None => Err(e),
+            })
     }
 
     fn read_to_string(&self, path: &Path) -> io::Result<String> {
-        self.os
-            .read_to_string(path)
+        self.raw_read_to_string(path)
             .or_else(|e| match self.mapped(path) {
-                Some(real) => self.os.read_to_string(&real),
+                Some(real) => self.raw_read_to_string(&real),
                 None => Err(e),
             })
     }
 
     fn metadata(&self, path: &Path) -> io::Result<FileMetadata> {
-        self.os.metadata(path).or_else(|e| {
+        self.raw_metadata(path).or_else(|e| {
             if let Some(target) = self.link_target(path) {
-                return self.os.metadata(target);
+                return self.raw_metadata(target);
             }
             if self.is_virtual_dir(path) {
                 return Ok(FileMetadata::new(false, true, false));
             }
             match self.mapped(path) {
-                Some(real) => self.os.metadata(&real),
+                Some(real) => self.raw_metadata(&real),
                 None => Err(e),
             }
         })
     }
 
     fn symlink_metadata(&self, path: &Path) -> io::Result<FileMetadata> {
-        self.os.symlink_metadata(path).or_else(|e| {
+        let first = if self.in_repo(path) {
+            self.raw_metadata(path)
+        } else {
+            self.os.symlink_metadata(path)
+        };
+        first.or_else(|e| {
             if self.link_target(path).is_some() {
                 return Ok(FileMetadata::new(false, true, true));
             }
@@ -184,7 +294,7 @@ impl FileSystem for WorkspaceOverlayFs {
                 return Ok(FileMetadata::new(false, true, false));
             }
             match self.mapped(path) {
-                Some(real) => self.os.symlink_metadata(&real),
+                Some(real) => self.raw_metadata(&real),
                 None => Err(e),
             }
         })
@@ -201,12 +311,12 @@ impl FileSystem for WorkspaceOverlayFs {
     }
 
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
-        self.os.canonicalize(path).or_else(|e| {
+        self.raw_canonicalize(path).or_else(|e| {
             if let Some(target) = self.link_target(path) {
-                return self.os.canonicalize(target);
+                return self.raw_canonicalize(target);
             }
             match self.mapped(path) {
-                Some(real) => self.os.canonicalize(&real),
+                Some(real) => self.raw_canonicalize(&real),
                 None => Err(e),
             }
         })
@@ -216,9 +326,13 @@ impl FileSystem for WorkspaceOverlayFs {
 impl TsReplay {
     /// Builds a replay for the repository at `root`.
     ///
-    /// Returns `None` when `root` cannot be resolved to a canonical path.
-    pub fn new(root: &Path, topology: &WorkspaceTopology) -> Option<Self> {
-        let root = root.canonicalize().ok()?;
+    /// The `snapshot` must be built from the same canonical root.
+    pub fn new(
+        root: &Path,
+        topology: &WorkspaceTopology,
+        snapshot: Arc<RepoSnapshot>,
+    ) -> Option<Self> {
+        let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
         let options = ResolveOptions {
             tsconfig: Some(TsconfigDiscovery::Auto),
             condition_names: vec!["import".to_string()],
@@ -227,7 +341,7 @@ impl TsReplay {
         };
         Some(Self {
             resolver: ResolverGeneric::new_with_file_system(
-                WorkspaceOverlayFs::new(&root, topology),
+                WorkspaceOverlayFs::new(&root, topology, snapshot),
                 options,
             ),
             root,
@@ -287,9 +401,40 @@ mod tests {
         }
     }
 
+    fn list_files(dir: &Path, root: &Path, out: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                list_files(&path, root, out);
+            } else {
+                out.push(
+                    path.strip_prefix(root)
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            }
+        }
+    }
+
+    fn disk_snapshot(root: &Path) -> Arc<RepoSnapshot> {
+        let mut files = Vec::new();
+        list_files(root, root, &mut files);
+        files.retain(|f| !f.starts_with("node_modules/"));
+        Arc::new(RepoSnapshot::new(
+            root,
+            files.iter().map(String::as_str),
+            |path| std::fs::read_to_string(path),
+        ))
+    }
+
     fn overlay(root: &Path, packages: Vec<WorkspacePackage>) -> WorkspaceOverlayFs {
         let root = root.canonicalize().unwrap();
-        WorkspaceOverlayFs::new(&root, &WorkspaceTopology::new(root.clone(), packages))
+        WorkspaceOverlayFs::new(
+            &root,
+            &WorkspaceTopology::new(root.clone(), packages),
+            disk_snapshot(&root),
+        )
     }
 
     fn workspace() -> TempDir {
@@ -369,7 +514,81 @@ mod tests {
 
     fn replay(dir: &TempDir, packages: Vec<WorkspacePackage>) -> TsReplay {
         let root = dir.path().canonicalize().unwrap();
-        TsReplay::new(&root, &WorkspaceTopology::new(root.clone(), packages)).unwrap()
+        let snapshot = disk_snapshot(&root);
+        TsReplay::new(
+            &root,
+            &WorkspaceTopology::new(root.clone(), packages),
+            snapshot,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn resolve_ignores_a_file_that_is_on_disk_but_not_in_the_snapshot() {
+        let dir = workspace();
+        write(dir.path(), "src/a.ts", "import './b';\n");
+        write(dir.path(), "src/b.ts", "export const b = 1;\n");
+        let root = dir.path().canonicalize().unwrap();
+        let snapshot = Arc::new(RepoSnapshot::new(&root, ["src/a.ts"], |_| {
+            Err(io::ErrorKind::NotFound.into())
+        }));
+        let replay = TsReplay::new(
+            &root,
+            &WorkspaceTopology::new(root.clone(), Vec::new()),
+            snapshot,
+        )
+        .unwrap();
+
+        assert_eq!(
+            replay.resolve(Path::new("src/a.ts"), "./b"),
+            ReplayOutcome::NotFound
+        );
+    }
+
+    #[test]
+    fn resolve_finds_a_file_that_is_in_the_snapshot_but_not_on_disk() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let snapshot = Arc::new(RepoSnapshot::new(&root, ["src/a.ts", "src/b.ts"], |_| {
+            Err(io::ErrorKind::NotFound.into())
+        }));
+        let replay = TsReplay::new(
+            &root,
+            &WorkspaceTopology::new(root.clone(), Vec::new()),
+            snapshot,
+        )
+        .unwrap();
+
+        assert_eq!(
+            replay.resolve(Path::new("src/a.ts"), "./b"),
+            ReplayOutcome::File(root.join("src/b.ts"))
+        );
+    }
+
+    #[test]
+    fn resolve_reads_a_tsconfig_from_the_snapshot() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let config = r#"{"compilerOptions":{"baseUrl":".","paths":{"@app/*":["src/*"]}}}"#;
+        let snapshot = Arc::new(RepoSnapshot::new(
+            &root,
+            ["tsconfig.json", "src/a.ts", "src/b.ts"],
+            |path| match path.file_name().and_then(|n| n.to_str()) {
+                Some("tsconfig.json") => Ok(config.to_owned()),
+                _ => Err(io::ErrorKind::NotFound.into()),
+            },
+        ));
+        let replay = TsReplay::new(
+            &root,
+            &WorkspaceTopology::new(root.clone(), Vec::new()),
+            snapshot,
+        )
+        .unwrap();
+
+        assert_eq!(
+            replay.resolve(Path::new("src/a.ts"), "@app/b"),
+            ReplayOutcome::File(root.join("src/b.ts"))
+        );
     }
 
     #[test]

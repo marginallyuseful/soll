@@ -1,10 +1,11 @@
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use soll_core::error::{Diagnostic, ErrorCode};
 use soll_core::path::RootRelativePath;
 use soll_core::FileId;
-use soll_resolver::ts_replay::{ReplayOutcome, TsReplay};
+use soll_core::Vfs;
+use soll_resolver::ts_replay::{ReplayOutcome, RepoSnapshot, TsReplay};
 
 use crate::reducer::builtins::resolve_utils::{bare_package_name, is_relative_specifier};
 use crate::reducer::traits::SpecifierReducer;
@@ -19,6 +20,38 @@ impl TsReplayReducer {
     pub fn new() -> Self {
         Self::default()
     }
+}
+
+fn walk_vfs(vfs: &dyn Vfs, root: &Path, dir: &Path, out: &mut Vec<String>) {
+    let Ok(children) = vfs.read_dir(dir) else {
+        return;
+    };
+    for child in children {
+        let name = child
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        if name == "node_modules" || name == ".git" {
+            continue;
+        }
+        if vfs.is_dir(&child) {
+            walk_vfs(vfs, root, &child, out);
+        } else if let Ok(relative) = child.strip_prefix(root) {
+            out.push(relative.to_string_lossy().replace('\\', "/"));
+        }
+    }
+}
+
+fn build_snapshot(root: &Path, ctx: &ReducerContext<'_>) -> Arc<RepoSnapshot> {
+    let read = |path: &Path| ctx.vfs.read_to_string(path);
+    Arc::new(match ctx.file_set {
+        Some(set) => RepoSnapshot::new(root, set.iter().map(String::as_str), read),
+        None => {
+            let mut files = Vec::new();
+            walk_vfs(ctx.vfs, root, root, &mut files);
+            RepoSnapshot::new(root, files.iter().map(String::as_str), read)
+        }
+    })
 }
 
 impl SpecifierReducer for TsReplayReducer {
@@ -48,10 +81,13 @@ impl SpecifierReducer for TsReplayReducer {
         if !is_script || specifier.starts_with('#') {
             return SpecifierResolution::Skip;
         }
-        let Some(replay) = self
-            .replay
-            .get_or_init(|| TsReplay::new(ctx.root, ctx.topology))
-        else {
+        let Some(replay) = self.replay.get_or_init(|| {
+            let root = ctx
+                .root
+                .canonicalize()
+                .unwrap_or_else(|_| ctx.root.to_path_buf());
+            TsReplay::new(&root, ctx.topology, build_snapshot(&root, ctx))
+        }) else {
             return SpecifierResolution::Skip;
         };
         let relative = is_relative_specifier(specifier);

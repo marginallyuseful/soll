@@ -491,8 +491,5 @@ fn parser_resolver_gaps_cli_plain_subpath_to_a_tracked_asset_resolves_to_the_fil
         inspected.edge("@acme/assets/missing.css"),
         ("@acme/assets/missing.css", "Unresolved")
     );
-    assert_eq!(
-        affected.files(),
-        [ASSETS_TS, "packages/assets/package.json", THEME_CSS]
-    );
+    assert_eq!(affected.files(), [ASSETS_TS, THEME_CSS]);
 }
