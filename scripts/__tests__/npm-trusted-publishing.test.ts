@@ -8,13 +8,20 @@ const CI_PATH = path.join(ROOT, ".github/workflows/ci.yml");
 const REPOSITORY_URL = "git+https://github.com/marginallyuseful/soll.git";
 const PUBLISH_ACTION = "./.github/actions/publish-npm";
 const PROVENANCE_FOR_PUSH = "${{ github.event_name != 'pull_request' }}";
+const TOKEN_FOR_PULL_REQUESTS_ONLY =
+  "${{ github.event_name == 'pull_request' && secrets.GITHUB_TOKEN || '' }}";
+const SETUP_NODE = "actions/setup-node@";
 
 interface Step {
+  name?: string;
   uses?: string;
   with?: Record<string, string>;
+  env?: Record<string, string>;
 }
 
 interface Job {
+  "runs-on"?: string;
+  if?: string;
   permissions?: Record<string, string>;
   steps?: Step[];
 }
@@ -47,6 +54,22 @@ describe("npm trusted publishing", () => {
       expect(job.permissions?.["id-token"]).toBe("write");
     });
 
+    test(`${name} runs on a GitHub-hosted runner`, () => {
+      expect(job["runs-on"]).toBe("ubuntu-latest");
+    });
+
+    test(`${name} sets up Node 24`, () => {
+      const setups = (job.steps ?? []).filter((step) => step.uses?.startsWith(SETUP_NODE));
+      expect(setups.map((step) => String(step.with?.["node-version"]))).toEqual(["24"]);
+    });
+
+    test(`${name} gives an npm token to pull requests only`, () => {
+      const tokens = (job.steps ?? []).flatMap((step) =>
+        step.env?.NODE_AUTH_TOKEN === undefined ? [] : [step.env.NODE_AUTH_TOKEN],
+      );
+      expect(tokens.filter((token) => token !== TOKEN_FOR_PULL_REQUESTS_ONLY)).toEqual([]);
+    });
+
     test(`${name} asks for provenance on non-PR events`, () => {
       const actionSteps = (job.steps ?? []).filter((step) => step.uses === PUBLISH_ACTION);
       for (const step of actionSteps) {
@@ -54,6 +77,11 @@ describe("npm trusted publishing", () => {
       }
     });
   }
+
+  test("the trigger of check-npm-publish has no backslash in a contains pattern", () => {
+    expect(ci.jobs["check-npm-publish"]?.if).toBeDefined();
+    expect(ci.jobs["check-npm-publish"]?.if).not.toContain("\\");
+  });
 
   test("ci.yml does not mention NPM_TOKEN", () => {
     const lines = ciText.split("\n").filter((line) => line.includes("NPM_TOKEN"));
