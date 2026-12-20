@@ -116,6 +116,42 @@ fn inspect_cli_edge_carries_symbols() {
 }
 
 #[test]
+fn inspect_cli_edge_lists_imported_name_for_aliased_import() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("/p/src/a.ts", "export const x = 1;");
+    fs.add_file("/p/src/b.ts", "import { x as y } from './a';");
+
+    let result = build(&fs, &["/p/src/a.ts", "/p/src/b.ts"]);
+    let (data, _) = inspect("src/b.ts", Path::new("/p"), &result, &default_options());
+
+    let data = data.expect("data must be present");
+    let edge_to_a = data
+        .edges
+        .iter()
+        .find(|e| e.to == "src/a.ts")
+        .expect("edge to a.ts");
+    assert_eq!(edge_to_a.symbols, vec!["x".to_string()]);
+}
+
+#[test]
+fn inspect_cli_edge_lists_default_for_default_import() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("/p/src/a.ts", "export default 1;");
+    fs.add_file("/p/src/b.ts", "import d from './a';");
+
+    let result = build(&fs, &["/p/src/a.ts", "/p/src/b.ts"]);
+    let (data, _) = inspect("src/b.ts", Path::new("/p"), &result, &default_options());
+
+    let data = data.expect("data must be present");
+    let edge_to_a = data
+        .edges
+        .iter()
+        .find(|e| e.to == "src/a.ts")
+        .expect("edge to a.ts");
+    assert_eq!(edge_to_a.symbols, vec!["default".to_string()]);
+}
+
+#[test]
 fn inspect_cli_error_for_file_not_found() {
     let mut fs = MemoryFs::new();
     fs.add_file("/p/src/a.ts", "export const a = 1;");
@@ -314,7 +350,7 @@ fn inspect_cli_raw_specifier_resolved_relative_import() {
     );
 
     // And the JSON envelope should include the field.
-    let json = serde_json::to_string(&data).expect("data should serialize");
+    let json = soll_core::json::to_string(&data).expect("data should serialize");
     assert!(
         json.contains("\"rawSpecifier\":\"./utils\""),
         "rawSpecifier must appear in JSON for resolved import edge: {json}"
@@ -361,7 +397,7 @@ fn inspect_cli_raw_specifier_synthetic_edge_absent() {
     );
 
     // And the field must be skipped from the JSON for this edge.
-    let edge_json = serde_json::to_string(synthetic_edge).expect("edge should serialize");
+    let edge_json = soll_core::json::to_string(synthetic_edge).expect("edge should serialize");
     assert!(
         !edge_json.contains("rawSpecifier"),
         "rawSpecifier must be omitted from JSON for synthetic edge: {edge_json}"

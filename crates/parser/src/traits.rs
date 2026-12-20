@@ -58,7 +58,8 @@ pub trait LanguageParser: std::fmt::Debug + Send + Sync {
 /// Wraps [`parse_typescript`] and derives the `is_tsx` and `is_dts` flags from
 /// the file extension so callers do not have to perform that logic themselves.
 ///
-/// Handles `.ts`, `.tsx`, `.js`, and `.jsx` files. All four map to the same
+/// Handles `.ts`, `.tsx`, `.js`, and `.jsx` files and the module variants
+/// `.mts`, `.cts`, `.mjs`, and `.cjs`. All of them map to the same
 /// oxc-based grammar family; the only distinction is whether JSX syntax is
 /// enabled (`is_tsx`) and whether the file is an ambient declaration (`is_dts`).
 #[derive(Debug)]
@@ -103,7 +104,8 @@ impl LanguageParser for TypeScriptParser {
     /// Parses TypeScript or JavaScript source, deriving parser flags from `path`.
     ///
     /// - Files ending with `.tsx` or `.jsx` enable JSX grammar (`is_tsx = true`).
-    /// - Files ending with `.d.ts` enable ambient declaration mode (`is_dts = true`).
+    /// - Files ending with `.d.ts`, `.d.mts`, or `.d.cts` enable ambient declaration
+    ///   mode (`is_dts = true`).
     /// - All other files use plain TypeScript mode.
     fn parse(
         &self,
@@ -115,7 +117,7 @@ impl LanguageParser for TypeScriptParser {
     ) -> ParsedFile {
         let s = path.as_str();
         let is_tsx = s.ends_with(".tsx") || s.ends_with(".jsx");
-        let is_dts = s.ends_with(".d.ts");
+        let is_dts = s.ends_with(".d.ts") || s.ends_with(".d.mts") || s.ends_with(".d.cts");
 
         parse_typescript(source, file_id, is_tsx, is_dts, interner, diagnostics)
     }

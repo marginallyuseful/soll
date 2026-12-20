@@ -11,12 +11,19 @@
 //! project needs `file-relative`. If `Rust` reducer resolves specifiers,
 //! the project needs the `rust` plugin. Plugin-contributed reducers are
 //! mapped back to their owning plugin via [`reducer_to_plugin`].
+//! The Python and pytest plugins add graph edges, not specifier wins, so the
+//! graph nodes show them: a `.py` file, and a file that a pytest run collects.
 
 use std::collections::{HashMap, HashSet};
 
 use soll_graph::reducer::builtins::barrel_classifier::BARREL;
 use soll_graph::reducer::pipeline::PipelineAttribution;
 use soll_graph::types::ImportGraph;
+use soll_plugin::builtins::pytest::PYTEST_TEST;
+
+const PYTHON_SUFFIX: &str = ".py";
+const PYTHON_PLUGIN: &str = "python";
+const PYTEST_PLUGIN: &str = "pytest";
 
 /// Summary of diagnose analysis: which reducers contributed and what
 /// annotations were found. Used to generate the TOML recommendation.
@@ -43,10 +50,11 @@ impl DiagnoseResult {
     /// (plugin config) for a complete `soll.toml` recommendation.
     pub fn from_attribution(attribution: &PipelineAttribution, graph: &ImportGraph) -> Self {
         let reducer_wins = attribution.specifier_wins.clone();
+        #[allow(clippy::disallowed_methods)]
         let has_barrel_annotations = graph
             .nodes()
             .any(|node| node.annotations.get(&BARREL).is_some());
-        let mut detected_plugins = HashSet::new();
+        let mut detected_plugins = plugins_detected_from_nodes(graph);
         for (reducer_name, count) in &reducer_wins {
             if *count > 0 {
                 if let Some(plugin) = reducer_to_plugin(reducer_name) {
@@ -62,6 +70,20 @@ impl DiagnoseResult {
     }
 }
 
+fn plugins_detected_from_nodes(graph: &ImportGraph) -> HashSet<String> {
+    let mut detected = HashSet::new();
+    #[allow(clippy::disallowed_methods)]
+    for node in graph.nodes() {
+        if node.path.as_str().ends_with(PYTHON_SUFFIX) {
+            detected.insert(PYTHON_PLUGIN.to_owned());
+        }
+        if node.annotations.has(&PYTEST_TEST) {
+            detected.insert(PYTEST_PLUGIN.to_owned());
+        }
+    }
+    detected
+}
+
 /// Maps a reducer name to the config provision it belongs to.
 ///
 /// Returns `None` for reducers that are always-on (ExactMatch),
@@ -69,7 +91,7 @@ impl DiagnoseResult {
 fn reducer_to_provision(reducer_name: &str) -> Option<&'static str> {
     match reducer_name {
         "FileRelative" | "ExtensionProbe" => Some("file-relative"),
-        "TsconfigPaths" => Some("tsconfig-paths"),
+        "TsReplay" => Some("tsconfig-paths"),
         "Workspace" => Some("workspaces"),
         "PackageManager" => Some("package-manager"),
         _ => None,
@@ -108,6 +130,8 @@ const ALL_BUILTIN_PLUGINS: &[&str] = &[
     "vitest",
     "bun",
     "dynamic-imports",
+    PYTHON_PLUGIN,
+    PYTEST_PLUGIN,
 ];
 
 /// Generates a `soll.toml` recommendation from diagnose results.
@@ -129,7 +153,7 @@ pub fn generate_toml_recommendation(result: &DiagnoseResult) -> String {
     // Collect evidence comments per provision.
     let mut evidence: HashMap<&str, Vec<String>> = HashMap::new();
 
-    for (reducer_name, count) in &result.reducer_wins {
+    for (reducer_name, count) in sorted_wins(&result.reducer_wins) {
         if *count == 0 {
             continue;
         }
@@ -199,9 +223,8 @@ pub fn generate_toml_recommendation(result: &DiagnoseResult) -> String {
             let detected = result.detected_plugins.contains(plugin_name);
             if detected {
                 // Collect evidence: which reducers from this plugin contributed.
-                let evidence: Vec<String> = result
-                    .reducer_wins
-                    .iter()
+                let evidence: Vec<String> = sorted_wins(&result.reducer_wins)
+                    .into_iter()
                     .filter(|(name, count)| {
                         **count > 0 && reducer_to_plugin(name) == Some(plugin_name)
                     })
@@ -217,6 +240,12 @@ pub fn generate_toml_recommendation(result: &DiagnoseResult) -> String {
     }
 
     lines.join("\n")
+}
+
+fn sorted_wins(wins: &HashMap<String, usize>) -> Vec<(&String, &usize)> {
+    let mut sorted: Vec<(&String, &usize)> = wins.iter().collect();
+    sorted.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    sorted
 }
 
 /// Emits a single provision line with optional evidence comments.

@@ -22,6 +22,7 @@ pub struct ImportRecord {
     pub default: Option<SymbolId>,
     pub namespace: Option<SymbolId>,
     pub is_type_only: bool,
+    pub all_specifiers_type: bool,
     pub is_side_effect: bool,
     /// Whether this import came from a dynamic `import()` expression.
     ///
@@ -69,6 +70,7 @@ pub struct ExportRecord {
     pub kind: ExportKind,
     pub names: Vec<ExportedName>,
     pub is_type_only: bool,
+    pub all_specifiers_type: bool,
     pub span: Span,
 }
 

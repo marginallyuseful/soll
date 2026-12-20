@@ -67,6 +67,8 @@ pub struct SpringRoute {
     pub path: String,
 }
 
+impl soll_core::annotations::OrderedPayload for SpringRoute {}
+
 impl FactCollector for KotlinSpringRouteCollector {
     fn name(&self) -> &str {
         "KotlinSpringRoute"

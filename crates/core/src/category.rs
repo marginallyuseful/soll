@@ -30,6 +30,8 @@ pub enum Language {
     Kotlin,
     /// PHP — `.php` files.
     Php,
+    /// Python — `.py` files. Stub files (`.pyi`) are not Python source.
+    Python,
     /// GitHub Actions — `.yml` and `.yaml` files under `.github/workflows/`
     /// and `.github/actions/*/action.yml`.
     GitHubActions,
@@ -76,6 +78,14 @@ impl Language {
     /// without matching on the full `Language` enum in every call site.
     pub fn is_php(&self) -> bool {
         matches!(self, Language::Php)
+    }
+
+    /// Returns `true` when this language is Python.
+    ///
+    /// Use this predicate to gate Python-specific parser and resolver logic
+    /// without matching on the full `Language` enum in every call site.
+    pub fn is_python(&self) -> bool {
+        matches!(self, Language::Python)
     }
 
     /// Returns `true` when this language is GitHub Actions.
@@ -151,13 +161,14 @@ impl FileCategory {
         };
 
         match ext {
-            "ts" => FileCategory::Source(Language::TypeScript),
+            "ts" | "mts" | "cts" => FileCategory::Source(Language::TypeScript),
             "tsx" => FileCategory::Source(Language::TypeScriptReact),
-            "js" => FileCategory::Source(Language::JavaScript),
+            "js" | "mjs" | "cjs" => FileCategory::Source(Language::JavaScript),
             "jsx" => FileCategory::Source(Language::JavaScriptReact),
             "rs" => FileCategory::Source(Language::Rust),
             "kt" | "kts" => FileCategory::Source(Language::Kotlin),
             "php" => FileCategory::Source(Language::Php),
+            "py" => FileCategory::Source(Language::Python),
             "json" => FileCategory::Data(DataLanguage::Json),
             "yaml" | "yml" => FileCategory::Data(DataLanguage::Yaml),
             "toml" => FileCategory::Data(DataLanguage::Toml),

@@ -105,6 +105,26 @@ impl PackIndex {
         })
     }
 
+    fn oids_with_prefix(&self, hex_prefix: &str) -> Vec<[u8; 20]> {
+        let first_byte = u8::from_str_radix(&hex_prefix[..2], 16).unwrap_or(0) as usize;
+        let lo = if first_byte == 0 {
+            0
+        } else {
+            read_u32_be(&self.data, 8 + (first_byte - 1) * 4) as usize
+        };
+        let hi = read_u32_be(&self.data, 8 + first_byte * 4) as usize;
+        let oid_table_start = 8 + 256 * 4;
+        (lo..hi)
+            .filter_map(|i| {
+                let start = oid_table_start + i * 20;
+                let oid: [u8; 20] = self.data.get(start..start + 20)?.try_into().ok()?;
+                crate::util::bytes_to_hex(&oid)
+                    .starts_with(hex_prefix)
+                    .then_some(oid)
+            })
+            .collect()
+    }
+
     /// Look up an OID in the index and return its offset in the pack file.
     ///
     /// Uses the fanout table to narrow the binary search range, then does
@@ -544,6 +564,13 @@ pub(crate) fn load_all_packs(objects_dir: &Path) -> Vec<CachedPack> {
     packs
 }
 
+pub(crate) fn pack_oids_with_prefix(packs: &[CachedPack], hex_prefix: &str) -> Vec<[u8; 20]> {
+    packs
+        .iter()
+        .flat_map(|pack| pack.index.oids_with_prefix(hex_prefix))
+        .collect()
+}
+
 /// Search pre-loaded packs for an object by OID.
 ///
 /// Iterates the cached pack indices to find the OID, then reads the object
@@ -749,17 +776,18 @@ mod tests {
     fn apply_simple_copy_delta() {
         let base = b"hello world";
 
-        // Build a delta that copies all of base.
-        let mut delta = Vec::new();
-        // Source size varint.
-        delta.push(base.len() as u8);
-        // Target size varint.
-        delta.push(base.len() as u8);
-        // Copy instruction: copy from offset 0, size 11.
-        // cmd = 0x80 | 0x01 (offset byte 0) | 0x10 (size byte 0)
-        delta.push(0x80 | 0x01 | 0x10);
-        delta.push(0); // offset = 0
-        delta.push(11); // size = 11
+        let source_size = base.len() as u8;
+        let target_size = base.len() as u8;
+        let copy_with_offset_and_size_byte = 0x80 | 0x01 | 0x10;
+        let copy_offset = 0;
+        let copy_size = 11;
+        let delta = vec![
+            source_size,
+            target_size,
+            copy_with_offset_and_size_byte,
+            copy_offset,
+            copy_size,
+        ];
 
         let result = apply_delta(base, &delta).unwrap();
         assert_eq!(result, base);
@@ -770,18 +798,20 @@ mod tests {
         let base = b"hello";
         let target = b"hello world";
 
-        // Delta: copy "hello" from base, then insert " world".
-        let mut delta = Vec::new();
-        delta.push(5); // source size
-        delta.push(11); // target size
-
-        // Copy "hello" (offset 0, size 5).
-        delta.push(0x80 | 0x01 | 0x10);
-        delta.push(0); // offset
-        delta.push(5); // size
-
-        // Insert " world" (6 bytes).
-        delta.push(6);
+        let source_size = 5;
+        let target_size = 11;
+        let copy_with_offset_and_size_byte = 0x80 | 0x01 | 0x10;
+        let copy_offset = 0;
+        let copy_size = 5;
+        let insert_length = 6;
+        let mut delta = vec![
+            source_size,
+            target_size,
+            copy_with_offset_and_size_byte,
+            copy_offset,
+            copy_size,
+            insert_length,
+        ];
         delta.extend_from_slice(b" world");
 
         let result = apply_delta(base, &delta).unwrap();
@@ -790,15 +820,17 @@ mod tests {
 
     #[test]
     fn delta_target_size_extracted_correctly() {
-        // Build a delta with source_size=5, target_size=11.
-        let mut delta = Vec::new();
-        delta.push(5); // source size varint (single byte)
-        delta.push(11); // target size varint (single byte)
-                        // (remaining delta instructions don't matter for size extraction)
-        delta.push(0x80 | 0x01 | 0x10);
-        delta.push(0);
-        delta.push(5);
-        delta.push(6);
+        let source_size = 5;
+        let target_size = 11;
+        let copy_with_offset_and_size_byte = 0x80 | 0x01 | 0x10;
+        let mut delta = vec![
+            source_size,
+            target_size,
+            copy_with_offset_and_size_byte,
+            0,
+            5,
+            6,
+        ];
         delta.extend_from_slice(b" world");
 
         let target_size = read_delta_target_size(&delta).unwrap();

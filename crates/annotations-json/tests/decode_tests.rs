@@ -4,6 +4,7 @@
 use soll_annotations_json::decode_annotations;
 use soll_core::annotations::{Annotation, Annotations, TypeTag};
 use soll_core::gha::GHA_AFFECTED_JOBS;
+use soll_core::GhaJobInfo;
 use soll_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL};
 
 #[test]
@@ -68,4 +69,53 @@ fn decode_unknown_tag_byte_is_silently_skipped() {
 
     let map = decode_annotations(&anns);
     assert!(map.is_empty(), "unknown tag must be skipped, not crash");
+}
+
+fn raw_annotation<T: serde::Serialize>(key: &str, tag: TypeTag, value: &T) -> Annotation {
+    let payload = postcard::to_allocvec(value).expect("serialise annotation");
+    let mut bytes = Vec::with_capacity(1 + payload.len());
+    bytes.push(tag as u8);
+    bytes.extend_from_slice(&payload);
+    Annotation {
+        key: key.to_string(),
+        value: bytes,
+    }
+}
+
+#[test]
+fn decode_prints_the_fields_of_a_struct_in_sorted_key_order() {
+    let job = GhaJobInfo {
+        job_key: "build".to_string(),
+        workflow: ".github/workflows/ci.yml".to_string(),
+        needs: vec!["scope".to_string()],
+    };
+    let anns = Annotations::from_raw(vec![raw_annotation("job", TypeTag::GhaJobInfo, &job)]);
+
+    let map = decode_annotations(&anns);
+
+    #[allow(clippy::disallowed_methods)]
+    let printed = serde_json::to_string(&map["job"]).unwrap();
+    assert_eq!(
+        printed,
+        r#"{"jobKey":"build","needs":["scope"],"workflow":".github/workflows/ci.yml"}"#
+    );
+}
+
+#[test]
+fn decode_prints_the_entries_of_a_map_in_sorted_key_order() {
+    let aliases: std::collections::HashMap<String, String> = ["e", "b", "d", "a", "f", "c"]
+        .iter()
+        .map(|key| (key.to_string(), format!("src/{key}")))
+        .collect();
+    let anns = Annotations::from_raw(vec![raw_annotation(
+        "aliases",
+        TypeTag::VitestAliases,
+        &aliases,
+    )]);
+
+    let map = decode_annotations(&anns);
+    #[allow(clippy::disallowed_methods)]
+    let keys: Vec<&String> = map["aliases"].as_object().unwrap().keys().collect();
+
+    assert_eq!(keys, ["a", "b", "c", "d", "e", "f"]);
 }

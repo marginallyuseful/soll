@@ -46,7 +46,7 @@ cargo xtask verify --post-plan    # + OSS integration tests
 cargo xtask verify --mutants      # + mutation testing (resets mutation counter)
 ```
 
-Runs sequentially: `cargo fmt --check` → `cargo clippy -- -D warnings` → `cargo nextest run`.
+Runs sequentially: `cargo fmt --check` → `cargo clippy --workspace --all-targets -- -D warnings` → `cargo nextest run`.
 Runs in parallel: `bun run format:check` → `bun run --filter './packages/*' build` → `typecheck` → `test`.
 
 **Never run `cargo nextest run` directly.** Always use `cargo xtask verify` (with `--affected` or `--filter`) or `cargo nextest-soll`.
@@ -80,16 +80,23 @@ Marked **[enforced]** = wired into a tool that fails the build. **[guidance]** =
 
 - **[enforced]** No `TODO`/`FIXME`/`HACK`/`XXX` comments. Blocked at the agent's tool layer (Claude hook + pi extension) and by `clippy::todo` / `clippy::unimplemented` denials in CI.
 - **[enforced]** No clones on `Copy` types and no provably-redundant `.clone()` calls. `clippy::clone_on_copy` and `clippy::redundant_clone` denied workspace-wide.
+- **[enforced]** Test code follows the same lints as production code: CI runs `cargo clippy --workspace --all-targets -- -D warnings`. Allow a lint only on the smallest item that needs it.
 - **[enforced]** TDD via `tdd-guard` (see TDD and formatting section).
 - **[enforced]** Formatting via oxfmt / rustfmt on save (see TDD and formatting section).
 - **[enforced]** Hook parity between `.claude/hooks.json` and `.pi/extensions/hooks.ts` (CI: `check-agent-parity`).
+- **[enforced]** `crates/cli/build.rs` and `crates/napi/build.rs` compute `SOLL_SOURCE_HASH` with the same code and emit `rerun-if-changed` for the `crates/` directory, not for a list of files or directories, so that the first file of a new directory also re-runs them. After a change to either file, run `bun scripts/check-source-hash-rebuild.ts`. The check-crates job runs it when either file changes.
 - **[enforced]** Plan schema conformance (CI: `check-plans`; see `docs/plans/tasks.schema.json`).
+- **[enforced]** In the Python parser (`crates/parser/src/python`), a walk that decides a site passes its depth on and returns the fail-closed value at a depth cut. Two tests check this: `crates/parser/tests/python_fail_closed_scan_tests.rs` and `crates/parser/tests/python_recursion_tests.rs`. **[guidance]** The write walks follow an assignment, a with target, a parameter default, an augmented assignment, a walrus target and a tuple unpack. They do not follow a loop target, a helper return, a class attribute or a lambda (limit L9 of issue 194). A class or function name, a constant and a whole temporary path are harmless. Write a test in `crates/parser/tests/python_round_*_tests.rs` first for each review finding of this class.
+- **[enforced]** Bytes that soll writes (graph cache, snapshots, manifests, annotations, `diagnose --write`, `--output` files) do not depend on hash order. Iterate graph nodes with `ImportGraph::nodes_by_path` and sort a hash collection before you write it. `clippy.toml` (`disallowed-methods`) rejects `ImportGraph::nodes`. A `compile_fail` doctest on `Annotations::set` checks that its `OrderedPayload` bound rejects a hash collection payload, so store a map with `Annotations::set_map`.
 - **[guidance]** Docblocks on all public structs, methods, types, and functions — explain **why** and **how**. Reviewers (and the `soll-code-quality-reviewer` agent) check this.
 - **[guidance]** Every crate and package must have a README.md.
 - **[guidance]** Rust: avoid `.clone()` more broadly than the lints catch — prefer borrowing, references, and lifetimes.
 - **[guidance]** Avoid bare `unwrap()`/`expect()` outside test code unless an invariant comment justifies it.
 - **[guidance]** Use `bun scripts/{glob,grep,ls,head,tail}.ts` over raw `find`/`grep`/`ls`/`head`/`tail` in code-gen scripts.
 - **[guidance]** Use `cargo xtask verify` (or `cargo nextest-soll`) over raw `cargo nextest run`.
+- **[enforced]** When stored facts, graph cache data or annotation tags change, bump `CACHE_SCHEMA_VERSION` in `crates/store/src/types.rs`. In the same commit, update `PINNED_SCHEMA_VERSION` and the golden strings in `crates/store/tests/cache_schema_pin_tests.rs`. The pin test fails in CI until both change. The Python payload shapes of tags 26 to 31 are pinned in `crates/facts/tests/python_annotation_shape_tests.rs`.
+- **[guidance]** A ground-truth driver pins every download (a commit sha and package versions) and runs the tests of a repository with `-m "not network"`. Unit tests reject a clone without a pin and an argument list without the marker.
+- **[guidance]** Do not parse a `tsconfig.json` once for each directory. The inline type import check reads each config once through `InlineTypeImportCache`.
 
 ## Workflow
 

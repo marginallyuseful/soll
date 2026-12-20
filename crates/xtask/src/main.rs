@@ -1,3 +1,5 @@
+#![allow(clippy::disallowed_methods)]
+
 mod affected;
 mod check_repo;
 mod plan;

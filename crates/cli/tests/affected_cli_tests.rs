@@ -13,6 +13,7 @@ use soll_core::{MemoryFs, WorkspaceTopology};
 use soll_graph::affected::AffectedSet;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
+use soll_graph::SelectionTask;
 
 // ---------------------------------------------------------------------------
 // Helper: build a graph from MemoryFs files and return the build result.
@@ -62,13 +63,14 @@ fn affected_cli_changed_file_and_dependent_both_in_affected_set() {
     // own file_id avoids any path-format mismatch between the interner and
     // the graph's internal representation.
     let a_node = graph
-        .nodes()
+        .nodes_by_path()
         .find(|n| n.path.as_str().ends_with("a.ts"))
         .expect("a.ts node must exist in the graph");
     let a_id = a_node.file_id;
 
     let changed_packages: HashSet<String> = HashSet::new();
-    let affected = AffectedSet::compute_with_deps(&[a_id], &changed_packages, graph);
+    let affected =
+        AffectedSet::compute_with_deps(&[a_id], &changed_packages, graph, SelectionTask::default());
 
     // a.ts itself must be in the affected set.
     assert!(
@@ -78,7 +80,7 @@ fn affected_cli_changed_file_and_dependent_both_in_affected_set() {
 
     // b.ts imports a.ts, so it must also be affected.
     let b_node = graph
-        .nodes()
+        .nodes_by_path()
         .find(|n| n.path.as_str().ends_with("b.ts"))
         .expect("b.ts node must exist in the graph");
     let b_id = b_node.file_id;
@@ -107,7 +109,8 @@ fn affected_cli_empty_changed_files_produces_empty_affected_set() {
     let graph = &result.graph;
 
     let changed_packages: HashSet<String> = HashSet::new();
-    let affected = AffectedSet::compute_with_deps(&[], &changed_packages, graph);
+    let affected =
+        AffectedSet::compute_with_deps(&[], &changed_packages, graph, SelectionTask::default());
 
     assert!(
         affected.all_files().is_empty(),
@@ -166,7 +169,8 @@ fn affected_cli_changed_package_propagates_to_importing_files() {
     graph.add_file_to_external_edge(file_id, "lodash");
 
     let changed_packages: HashSet<String> = ["lodash".to_string()].into_iter().collect();
-    let affected = AffectedSet::compute_with_deps(&[], &changed_packages, &graph);
+    let affected =
+        AffectedSet::compute_with_deps(&[], &changed_packages, &graph, SelectionTask::default());
 
     assert!(
         affected.is_affected(file_id),
@@ -269,6 +273,7 @@ fn affected_cli_cli_response_envelope_has_required_keys() {
         ok: true,
         data: Some(data),
         errors: vec![],
+        warnings: vec![],
         timing: Timing {
             total_ms: 42,
             ..Timing::default()

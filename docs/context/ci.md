@@ -13,6 +13,8 @@ scope ──┬── check-crates ──┬── publish-npm ─────�
         │                  │
         └── check-packages ┘
                            
+scope ──── perf-gate ──── (PR, if crates/ affected)
+
 scope ──┬── deploy-site-preview ──── (PR, if sites/landing/ affected)
         └── deploy-site-production ── (main/input)
 ```
@@ -31,21 +33,33 @@ Determines which downstream jobs run. Outputs: `affected-files`, `changed-files`
 ### 2. check-crates (if crates/ affected)
 
 - `cargo fmt --check`
-- `cargo clippy -- -D warnings`
+- `cargo clippy --workspace --all-targets -- -D warnings`
 - Builds `nextest-soll` binary
 - Runs `cargo nextest-soll --base <base-ref>` (scoped to affected tests)
 
-### 3. build-cli (if cli affected)
+### 3. perf-gate (PR, if crates/ or Cargo.lock affected)
+
+Guards the `soll affected` latency budget: 0.5 s warm, one changed file, ~11000 `.ts`/`.tsx` files, on a developer Mac.
+
+- Builds the PR and the base (`pull_request.base.sha`) `soll` in release mode, each in its own target dir
+- Checks out a pinned public monorepo (`scripts/lib/perf-gate-fixture.json`: repo, commit, changed file) shallowly; the checkout is cached by `actions/cache`
+- Per binary: `soll diagnose --write`, one warm-up run, then 7 timed runs of `soll affected --changed <file>`, alternating main and PR
+- Fails when the PR median exceeds main's by more than 10 % and 30 ms, or exceeds 500 ms times the runner factor
+- Runner factor: main's median on the runner divided by `referenceMs` in the fixture file (main's median on a developer Mac), never below 1. It is printed in the job summary with the main / PR / delta / budget table
+
+Run it outside Actions with `bun scripts/perf-gate.ts --main-bin <soll> --pr-bin <soll>`. When the reference Mac changes, re-measure main there and update `referenceMs`.
+
+### 4. build-cli (if cli affected)
 
 Matrix: macOS arm64, macOS x64, Linux x64 GNU, Linux arm64 GNU.
 
 Builds the `soll` binary for each target. Caches cargo registry + target directory.
 
-### 4. build-napi (if napi affected)
+### 5. build-napi (if napi affected)
 
 Same platform matrix as build-cli. Builds the `.node` native module. Caches cargo registry + target directory.
 
-### 5. check-packages (if packages/ affected)
+### 6. check-packages (if packages/ affected)
 
 Needs build-napi artifacts. Downloads napi binaries, then runs:
 - `bun run format:check`
@@ -53,7 +67,7 @@ Needs build-napi artifacts. Downloads napi binaries, then runs:
 - typecheck
 - test
 
-### 6. publish-npm (main or manual)
+### 7. publish-npm (main or manual)
 
 Needs check-crates + build-napi + check-packages.
 
@@ -61,15 +75,15 @@ Needs check-crates + build-napi + check-packages.
 - Main builds: version `0.0.1-SHA`, published to npmjs
 - Publishes `@soll/native` + all workspace packages
 
-### 7. publish-npm-cli (main or manual)
+### 8. publish-npm-cli (main or manual)
 
 Needs check-crates + build-cli. Publishes CLI binary to npm.
 
-### 8. publish-homebrew (main only)
+### 9. publish-homebrew (main only)
 
 Needs check-crates + build-cli. Downloads CLI artifacts, computes SHA256, updates Homebrew tap formula via GitHub App token.
 
-### 9. deploy-site-preview / deploy-site-production
+### 10. deploy-site-preview / deploy-site-production
 
 Preview: PR only, if `sites/landing/` affected. Creates Vercel preview deployment + check run with URL.
 Production: main push or manual trigger. Deploys to Vercel production.

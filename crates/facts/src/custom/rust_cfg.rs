@@ -149,7 +149,7 @@ impl FactCollector for RustCfgCollector {
         for (k, v) in cfg_map {
             merged.entry(k).or_insert(v);
         }
-        output.annotations.set(&RUST_CFG, &merged);
+        output.annotations.set_map(&RUST_CFG, &merged);
         output
     }
 }

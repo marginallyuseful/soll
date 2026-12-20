@@ -15,7 +15,7 @@
 
 use serde::{Deserialize, Serialize};
 use soll_core::{AnnotationKey, Diagnostic, ErrorCode, TypeTag};
-use soll_parser::types::ExportKind;
+use soll_parser::types::{ExportKind, ExportRecord};
 
 use crate::reducer::traits::EnrichmentReducer;
 use crate::reducer::types::ReducerContext;
@@ -41,6 +41,29 @@ pub struct BarrelInfo {
     /// When `true`, symbol-level affected-set analysis cannot precisely
     /// determine which symbols are re-exported through this barrel.
     pub has_star_export: bool,
+}
+
+impl soll_core::annotations::OrderedPayload for BarrelInfo {}
+
+fn is_reexport(kind: &ExportKind) -> bool {
+    matches!(
+        kind,
+        ExportKind::ReExportNamed { .. }
+            | ExportKind::ReExportWildcard { .. }
+            | ExportKind::ReExportNamespace { .. }
+    )
+}
+
+/// Returns `true` when a file has both local exports and re-exports.
+///
+/// The affected-set filter tracks names only through re-exports. A local export
+/// depends on the whole file body, so the pipeline records no names on the
+/// import edges of such a file.
+pub(crate) fn mixes_local_exports_and_reexports(exports: &[ExportRecord]) -> bool {
+    exports.iter().any(|exp| is_reexport(&exp.kind))
+        && exports
+            .iter()
+            .any(|exp| matches!(exp.kind, ExportKind::Named | ExportKind::Default))
 }
 
 /// EnrichmentReducer that detects barrel files, writes a [`BarrelInfo`]
@@ -95,14 +118,7 @@ impl EnrichmentReducer for BarrelClassifierReducer {
                 }
 
                 // A barrel file has at least one re-export.
-                let is_barrel = exports.iter().any(|exp| {
-                    matches!(
-                        exp.kind,
-                        ExportKind::ReExportNamed { .. }
-                            | ExportKind::ReExportWildcard { .. }
-                            | ExportKind::ReExportNamespace { .. }
-                    )
-                });
+                let is_barrel = exports.iter().any(|exp| is_reexport(&exp.kind));
 
                 if !is_barrel {
                     return None;

@@ -12,6 +12,8 @@ pub mod error;
 pub mod gha;
 pub mod ids;
 pub mod interner;
+pub mod json;
+pub mod jsonc;
 pub mod path;
 pub mod plugin_config;
 pub mod selector;

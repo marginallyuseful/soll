@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -47,7 +47,7 @@ pub struct WorkspacePackage {
 pub struct WorkspaceTopology {
     root: PathBuf,
     packages: Vec<WorkspacePackage>,
-    by_name: HashMap<String, usize>,
+    by_name: BTreeMap<String, usize>,
 }
 
 impl WorkspaceTopology {
@@ -74,7 +74,7 @@ impl WorkspaceTopology {
         Self {
             root: PathBuf::new(),
             packages: Vec::new(),
-            by_name: HashMap::new(),
+            by_name: BTreeMap::new(),
         }
     }
 

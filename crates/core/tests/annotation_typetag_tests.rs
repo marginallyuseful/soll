@@ -31,6 +31,14 @@ mod annotation_typetag {
             (20, TypeTag::VecSpringRoute),
             (21, TypeTag::VecKotlinDeclaration),
             (22, TypeTag::ContentHash8),
+            (23, TypeTag::VecNonLiteralSpecifier),
+            (24, TypeTag::IncompleteParse),
+            (26, TypeTag::VecPythonStringTarget),
+            (27, TypeTag::VecPythonPathRef),
+            (28, TypeTag::VecPythonSite),
+            (29, TypeTag::VecPythonTestLiteral),
+            (30, TypeTag::VecPythonModuleMark),
+            (31, TypeTag::PythonDirectoryDependencies),
         ];
         for (byte, expected) in variants {
             let tag = TypeTag::from_u8(byte);
@@ -46,8 +54,14 @@ mod annotation_typetag {
     #[test]
     fn typetag_from_u8_returns_none_for_invalid_byte() {
         assert_eq!(TypeTag::from_u8(255), None);
-        assert_eq!(TypeTag::from_u8(23), None);
+        assert_eq!(TypeTag::from_u8(25), None);
+        assert_eq!(TypeTag::from_u8(32), None);
         assert_eq!(TypeTag::from_u8(100), None);
+    }
+
+    #[test]
+    fn typetag_from_u8_returns_none_for_bytes_reserved_by_other_branches() {
+        assert_eq!(TypeTag::from_u8(25), None, "byte 25 is reserved");
     }
 
     #[test]
@@ -79,7 +93,7 @@ mod annotation_typetag {
             vec!["apple".to_owned(), "banana".to_owned()],
         );
         map.insert("vegs".to_owned(), vec!["carrot".to_owned()]);
-        bag.set(&key, &map);
+        bag.set_map(&key, &map);
         let retrieved = bag.get(&key).expect("should deserialize");
         assert_eq!(retrieved, map);
     }

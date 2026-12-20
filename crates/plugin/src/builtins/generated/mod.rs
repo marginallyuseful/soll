@@ -211,6 +211,7 @@ impl Plugin for GeneratedPlugin {
         &self,
         ctx: &ProjectionContext<'_>,
     ) -> Option<Box<dyn erased_serde::Serialize>> {
+        #[allow(clippy::disallowed_methods)]
         let data = classify_nodes(ctx.graph.nodes());
         // Return None only when the graph is entirely free of generated nodes.
         if data.stale.is_empty() && data.fresh.is_empty() && data.unstamped.is_empty() {
@@ -284,6 +285,7 @@ mod tests {
     use soll_facts::types::FactsMap;
     use soll_graph::affected::AffectedSet;
     use soll_graph::types::{FileNode, ImportGraph};
+    use soll_graph::SelectionTask;
 
     use crate::traits::{Plugin, ProjectionContext};
 
@@ -326,7 +328,7 @@ mod tests {
             annotations,
         });
 
-        let affected = AffectedSet::compute(&[id], &graph);
+        let affected = AffectedSet::compute(&[id], &graph, SelectionTask::default());
         let facts = FactsMap::new();
 
         let ctx = ProjectionContext {
@@ -336,6 +338,7 @@ mod tests {
             interner: &interner,
             inspected_file: None,
             root: Path::new("/tmp"),
+            changed_paths: &[],
         };
 
         let plugin = GeneratedPlugin::new();
@@ -362,6 +365,7 @@ mod tests {
             interner: &interner,
             inspected_file: None,
             root: Path::new("/tmp"),
+            changed_paths: &[],
         };
 
         let plugin = GeneratedPlugin::new();
@@ -401,6 +405,7 @@ mod tests {
             interner: &interner,
             inspected_file: None,
             root: Path::new("/tmp"),
+            changed_paths: &[],
         };
 
         let plugin = GeneratedPlugin::new();

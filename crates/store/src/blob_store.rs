@@ -95,10 +95,29 @@ impl BlobStore {
         &self,
         keep: &std::collections::HashSet<[u8; 8]>,
     ) -> Result<Vec<[u8; 8]>, String> {
+        self.keys_not_in_with_snapshot_hook(keep, || {})
+    }
+
+    /// Same as [`keys_not_in`](Self::keys_not_in), and calls `after_snapshot`
+    /// once the read transaction is open, before the first entry is read.
+    ///
+    /// Tests use the hook to order a concurrent write after the snapshot
+    /// starts. Production code has no reason to call this method.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error string if the read transaction or iteration fails.
+    #[doc(hidden)]
+    pub fn keys_not_in_with_snapshot_hook(
+        &self,
+        keep: &std::collections::HashSet<[u8; 8]>,
+        after_snapshot: impl FnOnce(),
+    ) -> Result<Vec<[u8; 8]>, String> {
         let rtxn = self
             .env
             .read_txn()
             .map_err(|e| format!("begin read: {e}"))?;
+        after_snapshot();
         let mut orphans = Vec::new();
         for entry in self.db.iter(&rtxn).map_err(|e| format!("iter: {e}"))? {
             let (k, _v) = entry.map_err(|e| format!("entry: {e}"))?;

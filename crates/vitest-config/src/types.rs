@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 /// These are the patterns Vitest applies out-of-the-box when no `include` key
 /// is present. Keeping them as a constant avoids duplicating this knowledge
 /// across the codebase.
-pub const DEFAULT_INCLUDE: &[&str] = &["**/*.test.{js,ts,mjs,mts}", "**/*.spec.{js,ts,mjs,mts}"];
+pub const DEFAULT_INCLUDE: &[&str] = &["**/*.{test,spec}.?(c|m)[jt]s?(x)"];
+
+pub const DEFAULT_EXCLUDE: &[&str] = &["**/node_modules/**", "**/.git/**"];
 
 /// Structured extraction result from a Vitest configuration file.
 ///
@@ -81,6 +83,8 @@ pub struct VitestConfig {
     /// These are separate from the Vite-level `resolve.alias` entries.
     pub test_aliases: Vec<AliasEntry>,
 
+    pub projects: Vec<VitestConfig>,
+
     /// Config keys that were present but could not be statically extracted.
     ///
     /// Examples: a `setupFiles` entry that is a template literal, a
@@ -88,6 +92,8 @@ pub struct VitestConfig {
     /// callers audit coverage gaps without silently dropping information.
     pub skipped: Vec<SkippedConfigKey>,
 }
+
+impl soll_core::annotations::OrderedPayload for VitestConfig {}
 
 /// Structured extraction result from a Vitest workspace configuration file.
 ///
@@ -121,6 +127,8 @@ pub struct VitestWorkspace {
     /// element is recorded here rather than silently dropped.
     pub skipped: Vec<SkippedConfigKey>,
 }
+
+impl soll_core::annotations::OrderedPayload for VitestWorkspace {}
 
 /// A single path alias mapping found in a Vitest config.
 ///
@@ -219,4 +227,5 @@ pub enum SkipReason {
     TemplateLiteral,
     /// An array contained non-string elements that cannot be statically resolved.
     NonStaticArray,
+    ProjectPath,
 }

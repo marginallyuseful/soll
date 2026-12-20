@@ -4,7 +4,8 @@
 //! `Program` to `parse_js`, then asserts on the returned `VitestConfig`.
 
 use soll_vitest_config::{
-    parse_js, AliasEntry, ConfigFileRef, ConfigOption, SkipReason, VitestConfig, DEFAULT_INCLUDE,
+    parse_js, AliasEntry, ConfigFileRef, ConfigOption, SkipReason, VitestConfig, DEFAULT_EXCLUDE,
+    DEFAULT_INCLUDE,
 };
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -19,6 +20,22 @@ fn parse_config(source: &str) -> VitestConfig {
     let ret = oxc_parser::Parser::new(&allocator, source, source_type).parse();
     assert!(ret.errors.is_empty(), "oxc parse errors: {:?}", ret.errors);
     parse_js(&ret.program).expect("expected a config export pattern in the source")
+}
+
+fn default_include() -> Vec<String> {
+    DEFAULT_INCLUDE.iter().map(|s| s.to_string()).collect()
+}
+
+fn default_exclude() -> Vec<String> {
+    DEFAULT_EXCLUDE.iter().map(|s| s.to_string()).collect()
+}
+
+fn skipped_projects(cfg: &VitestConfig) -> Vec<&SkipReason> {
+    cfg.skipped
+        .iter()
+        .filter(|s| s.option == "projects")
+        .map(|s| &s.reason)
+        .collect()
 }
 
 /// Filter file_refs by a specific ConfigOption.
@@ -278,6 +295,21 @@ fn vitest_js_parser_default_include_when_absent() {
         parse_config(r#"export default defineConfig({ test: { setupFiles: ["./setup.ts"] } });"#);
     let expected: Vec<String> = DEFAULT_INCLUDE.iter().map(|s| s.to_string()).collect();
     assert_eq!(cfg.include, expected);
+}
+
+#[test]
+fn vitest_js_parser_default_exclude_when_absent() {
+    let cfg =
+        parse_config(r#"export default defineConfig({ test: { setupFiles: ["./setup.ts"] } });"#);
+    assert_eq!(cfg.exclude, default_exclude());
+}
+
+#[test]
+fn vitest_js_parser_custom_include_keeps_default_exclude() {
+    let cfg = parse_config(
+        r#"export default defineConfig({ test: { include: ["src/**/*.test.ts"] } });"#,
+    );
+    assert_eq!(cfg.exclude, default_exclude());
 }
 
 #[test]
@@ -810,4 +842,390 @@ fn vitest_js_parser_full_config() {
     let refs = refs_for(&cfg, ConfigOption::BrowserProvider);
     assert_eq!(refs.len(), 1);
     assert_eq!(refs[0].specifier, "playwright");
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// test.projects
+// ═══════════════════════════════════════════════════════════════════════════════
+
+#[test]
+fn vitest_js_parser_projects_absent_gives_no_projects() {
+    let cfg = parse_config(r#"export default defineConfig({ test: { globals: true } });"#);
+    assert!(cfg.projects.is_empty());
+}
+
+#[test]
+fn vitest_js_parser_projects_inline_objects_keep_their_own_include_and_exclude() {
+    let cfg = parse_config(
+        r#"export default defineConfig({
+            test: {
+                projects: [
+                    { test: { include: ["app/**/*.check.ts"] } },
+                    { test: { exclude: ["scene/skip/**"] } },
+                ],
+            },
+        });"#,
+    );
+    assert_eq!(cfg.projects.len(), 2);
+    assert_eq!(
+        cfg.projects[0].include,
+        vec!["app/**/*.check.ts".to_string()]
+    );
+    assert_eq!(cfg.projects[0].exclude, default_exclude());
+    assert_eq!(cfg.projects[1].include, default_include());
+    assert_eq!(cfg.projects[1].exclude, vec!["scene/skip/**".to_string()]);
+    assert!(cfg.skipped.is_empty());
+}
+
+#[test]
+fn vitest_js_parser_projects_read_setup_files_of_each_project() {
+    let cfg = parse_config(
+        r#"export default defineConfig({
+            test: { projects: [{ test: { setupFiles: ["./scene/setup.ts"] } }] },
+        });"#,
+    );
+    let refs = refs_for(&cfg.projects[0], ConfigOption::SetupFiles);
+    assert_eq!(refs.len(), 1);
+    assert_eq!(refs[0].specifier, "./scene/setup.ts");
+}
+
+#[test]
+fn vitest_js_parser_projects_read_define_project_calls() {
+    let cfg = parse_config(
+        r#"export default defineConfig({
+            test: {
+                projects: [defineProject({ test: { include: ["app/**/*.check.ts"] } })],
+            },
+        });"#,
+    );
+    assert_eq!(cfg.projects.len(), 1);
+    assert_eq!(
+        cfg.projects[0].include,
+        vec!["app/**/*.check.ts".to_string()]
+    );
+    assert!(cfg.skipped.is_empty());
+}
+
+#[test]
+fn vitest_js_parser_projects_unreadable_entries_fall_back_to_default_include() {
+    let cfg = parse_config(
+        r#"export default defineConfig({
+            test: { projects: ["packages/*", ...shared, makeProject("scene")] },
+        });"#,
+    );
+    assert_eq!(cfg.projects.len(), 3);
+    for project in &cfg.projects {
+        assert_eq!(project.include, default_include());
+        assert_eq!(project.exclude, default_exclude());
+    }
+    assert_eq!(
+        skipped_projects(&cfg),
+        vec![
+            &SkipReason::ProjectPath,
+            &SkipReason::SpreadElement,
+            &SkipReason::ComputedValue,
+        ]
+    );
+}
+
+#[test]
+fn vitest_js_parser_projects_computed_value_falls_back_to_one_default_project() {
+    let cfg =
+        parse_config(r#"export default defineConfig({ test: { projects: buildProjects() } });"#);
+    assert_eq!(cfg.projects.len(), 1);
+    assert_eq!(cfg.projects[0].include, default_include());
+    assert_eq!(skipped_projects(&cfg), vec![&SkipReason::ComputedValue]);
+}
+
+#[test]
+fn vitest_js_parser_projects_extends_true_inherits_include_and_exclude_of_the_root() {
+    let cfg = parse_config(
+        r#"export default defineConfig({
+            test: {
+                include: ["src/**/*.check.ts"],
+                exclude: ["src/gen/**"],
+                projects: [{ extends: true, test: { name: "node" } }],
+            },
+        });"#,
+    );
+    assert_eq!(
+        cfg.projects[0].include,
+        vec!["src/**/*.check.ts".to_string()]
+    );
+    assert_eq!(cfg.projects[0].exclude, vec!["src/gen/**".to_string()]);
+}
+
+#[test]
+fn vitest_js_parser_projects_extends_reads_the_root_include_declared_after_projects() {
+    let cfg = parse_config(
+        r#"export default defineConfig({
+            test: {
+                projects: [{ extends: true }],
+                include: ["src/**/*.check.ts"],
+            },
+        });"#,
+    );
+    assert_eq!(
+        cfg.projects[0].include,
+        vec!["src/**/*.check.ts".to_string()]
+    );
+}
+
+#[test]
+fn vitest_js_parser_projects_extends_keeps_the_own_include_and_inherits_the_exclude() {
+    let cfg = parse_config(
+        r#"export default defineConfig({
+            test: {
+                include: ["src/**/*.check.ts"],
+                exclude: ["src/gen/**"],
+                projects: [{ extends: true, test: { include: ["app/**/*.test.ts"] } }],
+            },
+        });"#,
+    );
+    assert_eq!(
+        cfg.projects[0].include,
+        vec!["app/**/*.test.ts".to_string()]
+    );
+    assert_eq!(cfg.projects[0].exclude, vec!["src/gen/**".to_string()]);
+}
+
+#[test]
+fn vitest_js_parser_projects_extends_path_inherits_the_root_include() {
+    let cfg = parse_config(
+        r#"export default defineConfig({
+            test: {
+                include: ["src/**/*.check.ts"],
+                projects: [{ extends: "./vite.config.ts" }],
+            },
+        });"#,
+    );
+    assert_eq!(
+        cfg.projects[0].include,
+        vec!["src/**/*.check.ts".to_string()]
+    );
+}
+
+#[test]
+fn vitest_js_parser_projects_extends_false_does_not_inherit_the_root_include() {
+    let cfg = parse_config(
+        r#"export default defineConfig({
+            test: {
+                include: ["src/**/*.check.ts"],
+                exclude: ["src/gen/**"],
+                projects: [{ extends: false }, {}],
+            },
+        });"#,
+    );
+    for project in &cfg.projects {
+        assert_eq!(project.include, default_include());
+        assert_eq!(project.exclude, default_exclude());
+    }
+}
+
+#[test]
+fn vitest_js_parser_projects_root_puts_the_include_under_that_directory() {
+    let cfg = parse_config(
+        r#"export default defineConfig({
+            test: {
+                projects: [
+                    { test: { root: "./packages/ui", include: ["src/**/*.test.ts", "./lib/*.spec.ts"] } },
+                    { test: { dir: "packages/api/", include: ["src/**/*.test.ts"] } },
+                ],
+            },
+        });"#,
+    );
+    assert_eq!(
+        cfg.projects[0].include,
+        vec![
+            "packages/ui/src/**/*.test.ts".to_string(),
+            "packages/ui/lib/*.spec.ts".to_string(),
+        ]
+    );
+    assert_eq!(
+        cfg.projects[1].include,
+        vec!["packages/api/src/**/*.test.ts".to_string()]
+    );
+}
+
+#[test]
+fn vitest_js_parser_projects_top_level_root_puts_the_include_under_that_directory() {
+    let cfg = parse_config(
+        r#"export default defineConfig({
+            test: {
+                projects: [{ root: "./packages/ui", test: { include: ["src/**/*.test.ts"] } }],
+            },
+        });"#,
+    );
+    assert_eq!(
+        cfg.projects[0].include,
+        vec!["packages/ui/src/**/*.test.ts".to_string()]
+    );
+}
+
+#[test]
+fn vitest_js_parser_projects_root_puts_the_inherited_include_under_that_directory() {
+    let cfg = parse_config(
+        r#"export default defineConfig({
+            test: {
+                include: ["src/**/*.check.ts"],
+                projects: [{ extends: true, test: { root: "./packages/ui" } }],
+            },
+        });"#,
+    );
+    assert_eq!(
+        cfg.projects[0].include,
+        vec!["packages/ui/src/**/*.check.ts".to_string()]
+    );
+}
+
+#[test]
+fn vitest_js_parser_projects_root_without_include_keeps_the_default_include() {
+    let cfg = parse_config(
+        r#"export default defineConfig({
+            test: { projects: [{ test: { root: "./packages/ui" } }] },
+        });"#,
+    );
+    assert_eq!(cfg.projects[0].include, default_include());
+}
+
+#[test]
+fn vitest_js_parser_projects_current_directory_root_keeps_the_include() {
+    let cfg = parse_config(
+        r#"export default defineConfig({
+            test: { projects: [{ test: { root: ".", include: ["src/**/*.test.ts"] } }] },
+        });"#,
+    );
+    assert_eq!(
+        cfg.projects[0].include,
+        vec!["src/**/*.test.ts".to_string()]
+    );
+}
+
+#[test]
+fn vitest_js_parser_projects_computed_root_keeps_the_root_include() {
+    let cfg = parse_config(
+        r#"export default defineConfig({
+            test: {
+                include: ["packages/**/*.test.ts"],
+                projects: [
+                    { test: { root: resolve(__dirname, "ui"), include: ["src/**/*.test.ts"] } },
+                ],
+            },
+        });"#,
+    );
+    assert_eq!(
+        cfg.projects[0].include,
+        vec![
+            "src/**/*.test.ts".to_string(),
+            "**/src/**/*.test.ts".to_string(),
+            "packages/**/*.test.ts".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn vitest_js_parser_projects_computed_root_matches_the_include_below_any_directory() {
+    let cfg = parse_config(
+        r#"export default defineConfig({
+            test: {
+                projects: [
+                    { test: { root: resolve(__dirname, "ui"), include: ["./src/**/*.check.ts", "**/*.spec.ts"] } },
+                ],
+            },
+        });"#,
+    );
+    assert_eq!(
+        cfg.projects[0].include,
+        vec![
+            "./src/**/*.check.ts".to_string(),
+            "**/*.spec.ts".to_string(),
+            "**/src/**/*.check.ts".to_string(),
+            DEFAULT_INCLUDE[0].to_string(),
+        ]
+    );
+}
+
+#[test]
+fn vitest_js_parser_projects_computed_root_matches_the_inherited_include_below_any_directory() {
+    let cfg = parse_config(
+        r#"export default defineConfig({
+            test: {
+                include: ["src/**/*.check.ts"],
+                projects: [{ extends: true, test: { root: resolve(__dirname, "ui") } }],
+            },
+        });"#,
+    );
+    assert_eq!(
+        cfg.projects[0].include,
+        vec![
+            "src/**/*.check.ts".to_string(),
+            "**/src/**/*.check.ts".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn vitest_js_parser_projects_two_base_directories_keep_the_root_include() {
+    let cfg = parse_config(
+        r#"export default defineConfig({
+            test: {
+                include: ["packages/**/*.test.ts"],
+                projects: [
+                    { root: "./a", test: { root: "./b", include: ["src/**/*.test.ts"] } },
+                ],
+            },
+        });"#,
+    );
+    assert_eq!(
+        cfg.projects[0].include,
+        vec![
+            "src/**/*.test.ts".to_string(),
+            "**/src/**/*.test.ts".to_string(),
+            "packages/**/*.test.ts".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn vitest_js_parser_projects_include_outside_the_root_keeps_the_root_include() {
+    let cfg = parse_config(
+        r#"export default defineConfig({
+            test: {
+                include: ["packages/**/*.test.ts"],
+                projects: [
+                    { test: { root: "./packages/ui", include: ["../shared/**/*.test.ts"] } },
+                ],
+            },
+        });"#,
+    );
+    assert_eq!(
+        cfg.projects[0].include,
+        vec![
+            "../shared/**/*.test.ts".to_string(),
+            "**/shared/**/*.test.ts".to_string(),
+            "packages/**/*.test.ts".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn vitest_js_parser_projects_unreadable_entries_keep_the_root_include() {
+    let cfg = parse_config(
+        r#"export default defineConfig({
+            test: {
+                include: ["packages/**/*.check.ts"],
+                projects: ["packages/*", ...shared, makeProject("scene")],
+            },
+        });"#,
+    );
+    assert_eq!(cfg.projects.len(), 3);
+    for project in &cfg.projects {
+        assert_eq!(
+            project.include,
+            vec![
+                DEFAULT_INCLUDE[0].to_string(),
+                "packages/**/*.check.ts".to_string(),
+            ]
+        );
+    }
 }

@@ -114,6 +114,7 @@ impl Plugin for GhaPlugin {
     ) -> Option<Box<dyn erased_serde::Serialize>> {
         let mut jobs = Vec::new();
 
+        #[allow(clippy::disallowed_methods)]
         for node in ctx.graph.nodes() {
             if let Some(info) = node.annotations.get(&GHA_JOB) {
                 // Collect action imports (non-virtual-node paths).
@@ -154,6 +155,7 @@ mod tests {
     use soll_facts::types::FactsMap;
     use soll_graph::affected::AffectedSet;
     use soll_graph::types::{FileNode, ImportGraph};
+    use soll_graph::SelectionTask;
 
     use crate::traits::{Plugin, ProjectionContext};
 
@@ -227,7 +229,7 @@ mod tests {
         );
 
         // Only "build" is affected.
-        let affected = AffectedSet::compute(&[build_id], &graph);
+        let affected = AffectedSet::compute(&[build_id], &graph, SelectionTask::default());
         let facts = FactsMap::new();
 
         let ctx = ProjectionContext {
@@ -237,6 +239,7 @@ mod tests {
             interner: &interner,
             inspected_file: None,
             root: Path::new("/tmp"),
+            changed_paths: &[],
         };
 
         let plugin = GhaPlugin;
@@ -263,6 +266,7 @@ mod tests {
             interner: &interner,
             inspected_file: None,
             root: Path::new("/tmp"),
+            changed_paths: &[],
         };
 
         let plugin = GhaPlugin;
@@ -297,6 +301,7 @@ mod tests {
             interner: &interner,
             inspected_file: None,
             root: Path::new("/tmp"),
+            changed_paths: &[],
         };
 
         let plugin = GhaPlugin;

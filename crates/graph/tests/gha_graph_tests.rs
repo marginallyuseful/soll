@@ -6,9 +6,10 @@
 
 use std::path::Path;
 
+use soll_core::config::SollConfig;
 use soll_core::gha::{GhaJobInfo, GHA_ALL_JOBS, GHA_NEEDS_GRAPH};
 use soll_core::{MemoryFs, WorkspaceTopology};
-use soll_graph::compose::PluginReducers;
+use soll_graph::compose::{compose_pipeline, PluginReducers};
 use soll_graph::reducer::builtins::gha::GhaReducer;
 use soll_graph::types::EdgeKind;
 
@@ -44,7 +45,10 @@ fn build_gha_graph(
         source_hash: None,
     };
     let (result, _timing) = soll_graph::facts_pipeline::FactsPipelineBuilder::new()
-        .with_plugin_reducers(gha_plugin_reducers())
+        .with_pipeline(compose_pipeline(
+            &SollConfig::default(),
+            gha_plugin_reducers(),
+        ))
         .build(&input, &mut soll_graph::reducer::cache::ReducerCache::new());
     result
 }
@@ -73,7 +77,7 @@ jobs:
 
     // The workflow file itself IS a graph node.
     let file_node = graph
-        .nodes()
+        .nodes_by_path()
         .find(|n| n.path.as_str() == ".github/workflows/ci.yml");
     assert!(
         file_node.is_some(),
@@ -82,7 +86,7 @@ jobs:
 
     // No fragment nodes (paths containing '#') should exist.
     let hash_nodes: Vec<_> = graph
-        .nodes()
+        .nodes_by_path()
         .filter(|n| n.path.as_str().contains('#'))
         .collect();
     assert!(
@@ -119,7 +123,7 @@ jobs:
     let graph = &result.graph;
 
     let file_node = graph
-        .nodes()
+        .nodes_by_path()
         .find(|n| n.path.as_str() == ".github/workflows/ci.yml")
         .expect("workflow file node must exist");
 
@@ -182,12 +186,12 @@ runs:
 
     // The workflow file node must exist.
     let workflow_node = graph
-        .nodes()
+        .nodes_by_path()
         .find(|n| n.path.as_str() == ".github/workflows/ci.yml")
         .expect("workflow file node must exist");
 
     let action_node = graph
-        .nodes()
+        .nodes_by_path()
         .find(|n| n.path.as_str() == ".github/actions/mise/action.yml")
         .expect("action file node must exist");
 

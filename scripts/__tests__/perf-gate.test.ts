@@ -1,0 +1,241 @@
+/**
+ * Tests for the perf-gate decision logic and its CLI wrapper.
+ *
+ * The pure functions in `scripts/lib/perf-gate.ts` decide pass/fail from two
+ * medians. The CLI tests run `scripts/perf-gate.ts` against a throwaway git
+ * repo and shell stubs that stand in for the `soll` binaries.
+ */
+
+import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import {
+  DEFAULT_THRESHOLDS,
+  evaluate,
+  median,
+  renderSummary,
+  runnerFactor,
+} from "../lib/perf-gate";
+
+const REPO_ROOT = path.resolve(import.meta.dir, "..", "..");
+const SCRIPT = path.join(REPO_ROOT, "scripts/perf-gate.ts");
+
+describe("median", () => {
+  test("odd count picks the middle value", () => {
+    expect(median([5, 1, 9, 3, 7])).toBe(5);
+  });
+
+  test("even count averages the middle pair", () => {
+    expect(median([4, 1, 3, 2])).toBe(2.5);
+  });
+
+  test("does not reorder its input", () => {
+    const xs = [3, 1, 2];
+    median(xs);
+    expect(xs).toEqual([3, 1, 2]);
+  });
+
+  test("rejects an empty list", () => {
+    expect(() => median([])).toThrow();
+  });
+});
+
+describe("runnerFactor", () => {
+  test("is the ratio of the runner main median to the reference", () => {
+    expect(runnerFactor(300, 100)).toBe(3);
+  });
+
+  test("never drops below 1", () => {
+    expect(runnerFactor(50, 100)).toBe(1);
+  });
+});
+
+describe("evaluate", () => {
+  const t = { ...DEFAULT_THRESHOLDS, referenceMs: 100 };
+
+  test("passes when the PR matches main", () => {
+    const r = evaluate(100, 100, t);
+    expect(r.pass).toBe(true);
+    expect(r.relativeFail).toBe(false);
+    expect(r.absoluteFail).toBe(false);
+  });
+
+  test("budget is 500 ms times the runner factor", () => {
+    const r = evaluate(200, 200, t);
+    expect(r.factor).toBe(2);
+    expect(r.budgetMs).toBe(1000);
+  });
+
+  test("fails when over 10 % and over 30 ms slower than main", () => {
+    const r = evaluate(100, 135, t);
+    expect(r.relativeFail).toBe(true);
+    expect(r.pass).toBe(false);
+  });
+
+  test("passes when over 10 % but within 30 ms", () => {
+    const r = evaluate(100, 125, t);
+    expect(r.relativeFail).toBe(false);
+  });
+
+  test("passes when over 30 ms but within 10 %", () => {
+    const r = evaluate(1000, 1090, { ...t, referenceMs: 1000 });
+    expect(r.relativeFail).toBe(false);
+  });
+
+  test("exactly 10 % and 30 ms over is not a failure", () => {
+    const r = evaluate(300, 330, { ...t, referenceMs: 300 });
+    expect(r.relativeFail).toBe(false);
+  });
+
+  test("fails on the absolute budget even when equal to main", () => {
+    const r = evaluate(600, 600, { ...t, referenceMs: 100 });
+    expect(r.budgetMs).toBe(3000);
+    expect(r.absoluteFail).toBe(false);
+    const slow = evaluate(600, 3100, { ...t, referenceMs: 100 });
+    expect(slow.absoluteFail).toBe(true);
+    expect(slow.pass).toBe(false);
+  });
+
+  test("fails on the absolute budget alone when main is already over it", () => {
+    const r = evaluate(600, 600, { ...t, referenceMs: 1200 });
+    expect(r.factor).toBe(1);
+    expect(r.relativeFail).toBe(false);
+    expect(r.absoluteFail).toBe(true);
+    expect(r.pass).toBe(false);
+  });
+
+  test("a faster PR never fails", () => {
+    const r = evaluate(200, 120, t);
+    expect(r.deltaMs).toBe(-80);
+    expect(r.pass).toBe(true);
+  });
+});
+
+describe("renderSummary", () => {
+  test("prints a table with main, PR, delta and budget", () => {
+    const r = evaluate(100, 140, { ...DEFAULT_THRESHOLDS, referenceMs: 100 });
+    const md = renderSummary(r, {
+      mainRuns: [100],
+      prRuns: [140],
+      file: "a.ts",
+      commit: "abc",
+    });
+    expect(md).toContain("| main | PR | delta | budget | result |");
+    expect(md).toContain("runner factor");
+    expect(md).toContain("FAIL");
+  });
+});
+
+function makeFixture(): { dir: string; bin: string } {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "perf-gate-"));
+  const repo = path.join(dir, "repo");
+  fs.mkdirSync(repo);
+  const git = (...args: string[]) =>
+    spawnSync("git", args, { cwd: repo, encoding: "utf8", stdio: "pipe" });
+  git("init", "-q");
+  git("config", "user.email", "t@example.com");
+  git("config", "user.name", "t");
+  fs.writeFileSync(path.join(repo, "a.ts"), "export const a = 1;\n");
+  git("add", ".");
+  git("commit", "-q", "-m", "init");
+  const bin = path.join(dir, "bin");
+  fs.mkdirSync(bin);
+  return { dir, bin };
+}
+
+function stubSoll(file: string, sleepSeconds: string): void {
+  fs.writeFileSync(
+    file,
+    [
+      "#!/bin/sh",
+      'if [ "$1" = diagnose ]; then : > soll.toml; exit 0; fi',
+      `sleep ${sleepSeconds}`,
+      'echo \'{"data":{"files":["a.ts","b.ts"]}}\'',
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+}
+
+function runGate(dir: string, mainSleep: string, prSleep: string, extra: string[] = []) {
+  const mainBin = path.join(dir, "bin", "soll-main");
+  const prBin = path.join(dir, "bin", "soll-pr");
+  stubSoll(mainBin, mainSleep);
+  stubSoll(prBin, prSleep);
+  const summary = path.join(dir, "summary.md");
+  const r = spawnSync(
+    "bun",
+    [
+      SCRIPT,
+      "--work",
+      path.join(dir, "work"),
+      "--fixture-dir",
+      path.join(dir, "repo"),
+      "--main-bin",
+      mainBin,
+      "--pr-bin",
+      prBin,
+      "--changed",
+      "a.ts",
+      "--runs",
+      "3",
+      "--reference-ms",
+      "100",
+      "--summary",
+      summary,
+      ...extra,
+    ],
+    { encoding: "utf8" },
+  );
+  return { ...r, summary: fs.existsSync(summary) ? fs.readFileSync(summary, "utf8") : "" };
+}
+
+describe("perf-gate CLI", () => {
+  test("passes when both binaries take the same time", () => {
+    const { dir } = makeFixture();
+    const r = runGate(dir, "0.2", "0.2");
+    expect(r.status).toBe(0);
+    expect(r.summary).toContain("PASS");
+  }, 30000);
+
+  test("fails and prints the table when the PR is slower", () => {
+    const { dir } = makeFixture();
+    const r = runGate(dir, "0.2", "0.5");
+    expect(r.status).toBe(1);
+    expect(r.summary).toContain("FAIL");
+    expect(r.stdout).toContain("| main | PR | delta | budget | result |");
+  }, 30000);
+
+  test("fails when the affected output has no dependents", () => {
+    const { dir } = makeFixture();
+    const prBin = path.join(dir, "bin", "soll-pr");
+    const mainBin = path.join(dir, "bin", "soll-main");
+    stubSoll(mainBin, "0.1");
+    fs.writeFileSync(prBin, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const r = spawnSync(
+      "bun",
+      [
+        SCRIPT,
+        "--work",
+        path.join(dir, "work"),
+        "--fixture-dir",
+        path.join(dir, "repo"),
+        "--main-bin",
+        mainBin,
+        "--pr-bin",
+        prBin,
+        "--changed",
+        "a.ts",
+        "--runs",
+        "3",
+        "--reference-ms",
+        "100",
+      ],
+      { encoding: "utf8" },
+    );
+    expect(r.status).toBe(2);
+  }, 30000);
+});

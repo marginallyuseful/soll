@@ -42,10 +42,14 @@ pub enum EdgeKind {
     /// computation still follows them.
     Dynamic,
 
-    /// Side-effect-only import (`import './styles.css'` or `import './polyfill'`).
+    /// Side-effect import (`import './styles.css'` or `import './polyfill'`), or an
+    /// inline type import that the compiler keeps (`import { type A } from './a'`
+    /// under `verbatimModuleSyntax`, `preserveValueImports` or
+    /// `importsNotUsedAsValues`).
     ///
-    /// No symbols are imported; the import is kept purely for its side effects.
-    /// The `symbols` vec on the associated `FileEdge` will always be empty.
+    /// A plain side-effect import has no symbols. A kept inline type import keeps
+    /// its symbol flow: the default task prunes through it, and the test task
+    /// reads every export of the target.
     SideEffect,
 }
 
@@ -117,6 +121,10 @@ pub struct FileEdge {
     /// Whether this is a type-only import (`import type`).
     pub is_type_only: bool,
     /// Symbol-level import information. `None` means file-level import (no named symbols).
+    ///
+    /// Names are in the export name space of `to`: an import edge lists the imported
+    /// names, not the local aliases. A re-export edge lists the names that `from`
+    /// exposes, and an aliased re-export (`export { a as b }`) also lists the source name.
     ///
     /// This replaces the generic `Annotations` bag previously used to store `SymbolFlow`
     /// under `SYMBOL_FLOW_KEY`. By storing `SymbolFlow` directly, we avoid three allocations
@@ -279,9 +287,22 @@ impl ImportGraph {
         }
     }
 
-    /// Iterates over all file nodes in the graph.
+    /// Iterates over all file nodes in the graph in an unspecified order.
+    ///
+    /// Clippy rejects calls to this method. Use [`nodes_by_path`](Self::nodes_by_path),
+    /// or allow the call where the order cannot reach output.
     pub fn nodes(&self) -> impl Iterator<Item = &FileNode> {
         self.nodes.values()
+    }
+
+    /// Iterates over all file nodes in the graph in path order.
+    ///
+    /// Use this instead of [`nodes`](Self::nodes) when the visit order decides
+    /// the order of edges or other data that the graph cache stores.
+    pub fn nodes_by_path(&self) -> impl Iterator<Item = &FileNode> {
+        let mut nodes: Vec<&FileNode> = self.nodes.values().collect();
+        nodes.sort_unstable_by(|a, b| a.path.as_str().cmp(b.path.as_str()));
+        nodes.into_iter()
     }
 
     /// Returns the number of file nodes in the graph.

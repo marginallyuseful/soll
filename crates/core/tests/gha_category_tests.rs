@@ -138,7 +138,7 @@ fn gha_job_hashes_annotation_roundtrips() {
         ("build".to_owned(), vec![1, 2, 3]),
         ("test".to_owned(), vec![4, 5, 6]),
     ]);
-    annotations.set(&GHA_JOB_HASHES, &hashes);
+    annotations.set_map(&GHA_JOB_HASHES, &hashes);
     let got: HashMap<String, Vec<u8>> = annotations.get(&GHA_JOB_HASHES).unwrap();
     assert_eq!(got, hashes);
 }
@@ -150,7 +150,7 @@ fn gha_needs_graph_annotation_roundtrips() {
         ("build".to_owned(), vec!["scope".to_owned()]),
         ("scope".to_owned(), vec![]),
     ]);
-    annotations.set(&GHA_NEEDS_GRAPH, &graph);
+    annotations.set_map(&GHA_NEEDS_GRAPH, &graph);
     let got: HashMap<String, Vec<String>> = annotations.get(&GHA_NEEDS_GRAPH).unwrap();
     assert_eq!(got, graph);
 }
@@ -162,7 +162,7 @@ fn gha_job_uses_annotation_roundtrips() {
         "build".to_owned(),
         vec![".github/actions/mise/action.yml".to_owned()],
     )]);
-    annotations.set(&GHA_JOB_USES, &uses);
+    annotations.set_map(&GHA_JOB_USES, &uses);
     let got: HashMap<String, Vec<String>> = annotations.get(&GHA_JOB_USES).unwrap();
     assert_eq!(got, uses);
 }

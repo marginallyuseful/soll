@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use soll_core::json::{entries_in_specified_file_order, sorted_entries};
 use soll_core::vfs::Vfs;
 use soll_core::{Diagnostic, ErrorCode, FileId, Interner};
 
@@ -240,7 +241,9 @@ const CONDITION_PRIORITY: &[&str] = &[
 ///
 /// - `String`: matches only if `subpath == "."`.
 /// - `Map`: looks up `subpath` as an exact key first, then falls back to
-///   wildcard pattern keys (sorted longest-first for specificity).
+///   wildcard pattern keys (sorted longest-first for specificity). A map
+///   that has only condition keys (no key starts with `.`) describes the
+///   root entry.
 /// - `Array`: tries each entry in order, returning the first match.
 fn resolve_exports_value(field: &ExportsField, subpath: &str) -> Option<String> {
     match field {
@@ -251,6 +254,9 @@ fn resolve_exports_value(field: &ExportsField, subpath: &str) -> Option<String> 
             // Exact key lookup first.
             if let Some(entry) = map.get(subpath) {
                 return resolve_to_string(entry);
+            }
+            if subpath == "." && !map.is_empty() && map.keys().all(|key| !key.starts_with('.')) {
+                return resolve_to_string(field);
             }
             // Wildcard pattern fallback, longest pattern key wins.
             // A null entry for a matching pattern blocks resolution (returns None).
@@ -411,8 +417,7 @@ fn parse_exports_field(value: &serde_json::Value) -> ExportsField {
     match value {
         serde_json::Value::String(s) => ExportsField::String(s.clone()),
         serde_json::Value::Object(map) => {
-            let entries = map
-                .iter()
+            let entries = entries_in_specified_file_order(map)
                 .map(|(k, v)| (k.clone(), parse_exports_field(v)))
                 .collect();
             ExportsField::Map(entries)
@@ -433,7 +438,8 @@ fn parse_string_map(value: Option<&serde_json::Value>) -> HashMap<String, String
     value
         .and_then(|v| v.as_object())
         .map(|obj| {
-            obj.iter()
+            sorted_entries(obj)
+                .into_iter()
                 .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
                 .collect()
         })

@@ -1,12 +1,18 @@
 use std::collections::HashMap;
 
 use soll_core::annotations::{Annotations, TypeTag};
+use soll_core::json::to_sorted_value;
 use soll_core::{GhaJobInfo, SymbolFlow};
 use soll_facts::custom::bun_config::BunTestConfig;
 use soll_facts::custom::kotlin_spring_route::SpringRoute;
+use soll_facts::custom::non_literal::NonLiteralSpecifier;
 use soll_facts::custom::php_exports::PhpDeclaration;
+use soll_facts::incomplete_parse::IncompleteParse;
 use soll_graph::reducer::builtins::barrel_classifier::BarrelInfo;
 use soll_jest_config::types::JestConfig;
+use soll_parser::python::{
+    PythonModuleMark, PythonPathRef, PythonSite, PythonStringTarget, PythonTestLiteral,
+};
 use soll_plugin::builtins::generated::collector::GeneratedHeaderAnnotation;
 use soll_plugin::builtins::generated::reducer::GeneratedAnnotation;
 use soll_resolver::dependency_index::ExternalDependency;
@@ -56,7 +62,7 @@ fn deserialize_by_tag(tag: TypeTag, bytes: &[u8]) -> Option<serde_json::Value> {
                     (k, hex)
                 })
                 .collect();
-            serde_json::to_value(hex_map).ok()
+            to_sorted_value(&hex_map).ok()
         }
         TypeTag::GhaJobInfo => try_deser::<GhaJobInfo>(bytes),
         TypeTag::VecGhaJobInfo => try_deser::<Vec<GhaJobInfo>>(bytes),
@@ -73,11 +79,19 @@ fn deserialize_by_tag(tag: TypeTag, bytes: &[u8]) -> Option<serde_json::Value> {
         TypeTag::BunConfig => try_deser::<BunTestConfig>(bytes),
         TypeTag::VecSpringRoute => try_deser::<Vec<SpringRoute>>(bytes),
         TypeTag::VecKotlinDeclaration => try_deser::<Vec<KotlinDeclaration>>(bytes),
+        TypeTag::VecNonLiteralSpecifier => try_deser::<Vec<NonLiteralSpecifier>>(bytes),
+        TypeTag::IncompleteParse => try_deser::<IncompleteParse>(bytes),
         TypeTag::ContentHash8 => {
             let v: [u8; 8] = postcard::from_bytes(bytes).ok()?;
             let hex: String = v.iter().map(|b| format!("{b:02x}")).collect();
-            serde_json::to_value(hex).ok()
+            to_sorted_value(&hex).ok()
         }
+        TypeTag::VecPythonStringTarget => try_deser::<Vec<PythonStringTarget>>(bytes),
+        TypeTag::VecPythonPathRef => try_deser::<Vec<PythonPathRef>>(bytes),
+        TypeTag::VecPythonSite => try_deser::<Vec<PythonSite>>(bytes),
+        TypeTag::VecPythonTestLiteral => try_deser::<Vec<PythonTestLiteral>>(bytes),
+        TypeTag::VecPythonModuleMark => try_deser::<Vec<PythonModuleMark>>(bytes),
+        TypeTag::PythonDirectoryDependencies => try_deser::<Vec<String>>(bytes),
     }
 }
 
@@ -86,5 +100,5 @@ where
     T: serde::de::DeserializeOwned + serde::Serialize,
 {
     let v: T = postcard::from_bytes(bytes).ok()?;
-    serde_json::to_value(v).ok()
+    to_sorted_value(&v).ok()
 }

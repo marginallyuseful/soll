@@ -173,6 +173,7 @@ fn parse_composite_action(
             };
             let id = interner.intern(&specifier);
             vec![ImportRecord {
+                all_specifiers_type: false,
                 specifier: ModuleSpecifier::new(id),
                 names: vec![],
                 default: None,
@@ -251,6 +252,7 @@ fn parse_workflow(
                 if seen_specifiers.insert(specifier.clone()) {
                     let id = interner.intern(&specifier);
                     file_imports.push(ImportRecord {
+                        all_specifiers_type: false,
                         specifier: ModuleSpecifier::new(id),
                         names: vec![],
                         default: None,
@@ -299,9 +301,9 @@ fn parse_workflow(
     // Store all four annotations on the ParsedFile.
     let mut annotations = Annotations::new();
     annotations.set(&GHA_ALL_JOBS, &all_jobs);
-    annotations.set(&GHA_JOB_HASHES, &job_hashes);
-    annotations.set(&GHA_NEEDS_GRAPH, &needs_graph);
-    annotations.set(&GHA_JOB_USES, &job_uses);
+    annotations.set_map(&GHA_JOB_HASHES, &job_hashes);
+    annotations.set_map(&GHA_NEEDS_GRAPH, &needs_graph);
+    annotations.set_map(&GHA_JOB_USES, &job_uses);
 
     ParsedFile {
         file_id,
@@ -335,6 +337,7 @@ fn extract_step_uses_imports(node: &Value, interner: &mut Interner) -> Vec<Impor
             if let Some(specifier) = resolve_local_action(uses_str) {
                 let id = interner.intern(&specifier);
                 imports.push(ImportRecord {
+                    all_specifiers_type: false,
                     specifier: ModuleSpecifier::new(id),
                     names: vec![],
                     default: None,

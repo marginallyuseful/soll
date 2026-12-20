@@ -34,6 +34,23 @@ pub fn read_loose_object(objects_dir: &Path, oid: &[u8; 20]) -> Option<GitObject
     parse_loose_object(&decompressed)
 }
 
+pub fn loose_oids_with_prefix(objects_dir: &Path, hex_prefix: &str) -> Vec<[u8; 20]> {
+    let (dir_name, file_prefix) = hex_prefix.split_at(2);
+    let Ok(entries) = fs::read_dir(objects_dir.join(dir_name)) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let file_name = entry.file_name().into_string().ok()?;
+            if !file_name.starts_with(file_prefix) {
+                return None;
+            }
+            crate::util::hex_to_bytes(&format!("{dir_name}{file_name}"))
+        })
+        .collect()
+}
+
 /// Read the decompressed data size of a loose object without returning its data.
 ///
 /// Decompresses the header (`"{type} {size}\0"`) to extract the size integer.

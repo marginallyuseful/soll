@@ -27,6 +27,7 @@ mod store_types {
             category: CachedFileCategory::Source(CachedLanguage::TypeScriptReact),
             imports: vec![
                 CachedImportRecord {
+                    all_specifiers_type: false,
                     specifier: "react".to_string(),
                     names: vec![CachedImportedName {
                         local: "useState".to_string(),
@@ -40,6 +41,7 @@ mod store_types {
                     span: CachedSpan { start: 0, end: 42 },
                 },
                 CachedImportRecord {
+                    all_specifiers_type: false,
                     specifier: "./styles".to_string(),
                     names: vec![],
                     default: None,
@@ -50,6 +52,7 @@ mod store_types {
                     span: CachedSpan { start: 43, end: 67 },
                 },
                 CachedImportRecord {
+                    all_specifiers_type: false,
                     specifier: "./types".to_string(),
                     names: vec![CachedImportedName {
                         local: "ButtonProps".to_string(),
@@ -68,6 +71,7 @@ mod store_types {
             ],
             exports: vec![
                 CachedExportRecord {
+                    all_specifiers_type: false,
                     kind: CachedExportKind::Named,
                     names: vec![CachedExportedName {
                         local: "Button".to_string(),
@@ -80,6 +84,7 @@ mod store_types {
                     },
                 },
                 CachedExportRecord {
+                    all_specifiers_type: false,
                     kind: CachedExportKind::Default,
                     names: vec![],
                     is_type_only: false,
@@ -89,6 +94,7 @@ mod store_types {
                     },
                 },
                 CachedExportRecord {
+                    all_specifiers_type: false,
                     kind: CachedExportKind::ReExportNamed {
                         source: "./utils".to_string(),
                     },
@@ -103,6 +109,7 @@ mod store_types {
                     },
                 },
                 CachedExportRecord {
+                    all_specifiers_type: false,
                     kind: CachedExportKind::ReExportWildcard {
                         source: "./constants".to_string(),
                     },
@@ -114,6 +121,7 @@ mod store_types {
                     },
                 },
                 CachedExportRecord {
+                    all_specifiers_type: false,
                     kind: CachedExportKind::ReExportNamespace {
                         source: "./icons".to_string(),
                         namespace: "Icons".to_string(),

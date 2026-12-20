@@ -84,7 +84,10 @@ fn add_node_creates_node_with_annotations() {
     );
 
     // Verify annotations are present.
-    let affected = inner.get_affected_files(&["e2e/checkout.spec.ts".to_string()]);
+    let affected = inner.get_affected_files(
+        &["e2e/checkout.spec.ts".to_string()],
+        soll_graph::SelectionTask::default(),
+    );
     let node = affected
         .affected_files
         .iter()
@@ -127,7 +130,10 @@ fn add_node_annotation_values_deserialize_correctly() {
     inner.add_node_with_annotations("src/labeled.ts", Some(&annotations));
 
     // Access the graph node directly and deserialize the annotation.
-    let result = inner.get_affected_files(&["src/labeled.ts".to_string()]);
+    let result = inner.get_affected_files(
+        &["src/labeled.ts".to_string()],
+        soll_graph::SelectionTask::default(),
+    );
     let node = result
         .affected_files
         .iter()
@@ -173,7 +179,10 @@ fn add_edge_creates_graph_edge() {
     inner.add_edge("e2e/checkout.spec.ts", "src/cart.ts");
 
     // Changing cart.ts should affect the test.
-    let result = inner.get_affected_files(&["src/cart.ts".to_string()]);
+    let result = inner.get_affected_files(
+        &["src/cart.ts".to_string()],
+        soll_graph::SelectionTask::default(),
+    );
     let affected_paths: Vec<&str> = result
         .affected_files
         .iter()

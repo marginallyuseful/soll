@@ -36,10 +36,12 @@
 
 use std::path::{Path, PathBuf};
 
+use soll_core::config::SollConfig;
 use soll_core::path::RootRelativePath;
 use soll_core::vfs::OsFs;
 use soll_core::{ErrorCode, FileId, WorkspaceTopology};
 use soll_discovery::CargoWorkspaceDiscovery;
+use soll_graph::compose::compose_pipeline;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
 use soll_plugin::registry::PluginRegistry;
@@ -163,7 +165,7 @@ fn build_dogfood_graph(root: &Path) -> (GraphBuildResult, Vec<PathBuf>) {
     };
     let (result, _timing) = FactsPipelineBuilder::new()
         .with_registry(fact_registry)
-        .with_plugin_reducers(plugin_reducers)
+        .with_pipeline(compose_pipeline(&SollConfig::default(), plugin_reducers))
         .build(&input, &mut ReducerCache::new());
     (result, rs_files)
 }

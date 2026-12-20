@@ -35,6 +35,7 @@ use soll_core::FileId;
 use soll_graph::affected::AffectedSet;
 use soll_graph::reducer::builtins::rust_test_filter::NEXTEST_FILTER;
 use soll_graph::ImportGraph;
+use soll_graph::SelectionTask;
 use soll_plugin::registry::PluginRegistry;
 
 /// Result of the soll pipeline: run decision and statistics.
@@ -137,7 +138,7 @@ fn compute_filter(args: &Args) -> Result<FilterResult, String> {
     // Build the plugin registry with defaults and config-driven overrides.
     let plugin_registry = PluginRegistry::new()
         .with_defaults()
-        .with_config(&config.plugins);
+        .with_config(&config.plugins)?;
 
     let graph_input = build_graph_with_mode(
         &cwd,
@@ -182,7 +183,7 @@ fn compute_filter(args: &Args) -> Result<FilterResult, String> {
     }
 
     // Compute the affected set.
-    let affected = AffectedSet::compute(&changed_ids, graph);
+    let affected = AffectedSet::compute(&changed_ids, graph, SelectionTask::default());
 
     // Count total test targets in the graph (nodes with nextest_filter annotations).
     let total_test_targets = count_test_targets(graph);
@@ -206,6 +207,7 @@ fn compute_filter(args: &Args) -> Result<FilterResult, String> {
 ///
 /// This gives the total number of test targets in the project, used to
 /// report how many targets were skipped vs affected.
+#[allow(clippy::disallowed_methods)]
 fn count_test_targets(graph: &ImportGraph) -> usize {
     graph
         .nodes()

@@ -40,7 +40,7 @@ fn all_graph_node_ids_resolve_to_root_relative() {
     });
 
     // Every node's FileId must resolve to its root-relative path
-    for node in graph.nodes() {
+    for node in graph.nodes_by_path() {
         let resolved = node.file_id.resolve(&interner);
         assert!(
             !resolved.starts_with('/'),

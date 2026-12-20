@@ -187,7 +187,7 @@ The agent uses the **subagent-driven-development** superpowers skill. The orches
    - Implement deliverables
    - `cargo xtask verify --filter <test_filter>` — confirm GREEN
    - Blast radius analysis: `cargo run --bin soll -- affected --changed <files>`
-   - Scoped verification: `cargo fmt --check` + `cargo clippy -- -D warnings` (full) + `cargo nextest run -p <affected-crates>` (scoped)
+   - Scoped verification: `cargo fmt --check` + `cargo clippy --workspace --all-targets -- -D warnings` (full) + `cargo nextest run -p <affected-crates>` (scoped)
    - Check for TODO/FIXME/HACK/XXX in created/modified files
    - Commit (report includes blast radius: affected file count, crate list)
 3. Orchestrator passes affected set to **spec reviewer subagent** — checks implementation against task objective, interface contract, deliverables, and blast radius scope

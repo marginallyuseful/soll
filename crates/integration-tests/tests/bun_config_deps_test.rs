@@ -11,11 +11,14 @@
 
 use std::path::{Path, PathBuf};
 
+use soll_core::config::SollConfig;
 use soll_core::{FileId, MemoryFs, WorkspaceTopology};
 use soll_graph::affected::AffectedSet;
+use soll_graph::compose::compose_pipeline;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::types::ImportGraph;
+use soll_graph::SelectionTask;
 use soll_plugin::registry::PluginRegistry;
 
 // --- Helpers ----------------------------------------------------------------
@@ -49,7 +52,7 @@ fn build_graph(
     };
     let (result, _timing) = FactsPipelineBuilder::new()
         .with_registry(registry)
-        .with_plugin_reducers(plugin_reducers)
+        .with_pipeline(compose_pipeline(&SollConfig::default(), plugin_reducers))
         .build(&input, &mut ReducerCache::new());
     (result.graph, result.interner)
 }
@@ -117,7 +120,7 @@ fn preload_change_affects_all_tests() {
 
     let (graph, interner) = build_graph(root, &fs, &files);
     let changed = vec![file_id(&interner, "setup.ts")];
-    let affected = AffectedSet::compute(&changed, &graph);
+    let affected = AffectedSet::compute(&changed, &graph, SelectionTask::default());
 
     assert!(
         is_affected(&affected, &interner, "src/a.test.ts"),
@@ -163,7 +166,7 @@ fn source_change_only_affects_importing_test() {
 
     let (graph, interner) = build_graph(root, &fs, &files);
     let changed = vec![file_id(&interner, "src/a.ts")];
-    let affected = AffectedSet::compute(&changed, &graph);
+    let affected = AffectedSet::compute(&changed, &graph, SelectionTask::default());
 
     assert!(
         is_affected(&affected, &interner, "src/a.test.ts"),
@@ -218,7 +221,7 @@ fn mock_module_severs_edge() {
 
     let (graph, interner) = build_graph(root, &fs, &files);
     let changed = vec![file_id(&interner, "src/db.ts")];
-    let affected = AffectedSet::compute(&changed, &graph);
+    let affected = AffectedSet::compute(&changed, &graph, SelectionTask::default());
 
     assert!(
         !is_affected(&affected, &interner, "src/a.test.ts"),

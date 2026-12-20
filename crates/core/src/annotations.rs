@@ -11,6 +11,7 @@
 //! semantics, and the affected-set BFS can read it without depending on the
 //! classifier crate.
 
+use std::collections::{BTreeMap, HashMap};
 use std::marker::PhantomData;
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -75,6 +76,20 @@ pub enum TypeTag {
     VecKotlinDeclaration = 21,
     /// `[u8; 8]` — fixed-size content hash for chunk overlay nodes.
     ContentHash8 = 22,
+    VecNonLiteralSpecifier = 23,
+    IncompleteParse = 24,
+    /// `Vec<PythonStringTarget>`
+    VecPythonStringTarget = 26,
+    /// `Vec<PythonPathRef>`
+    VecPythonPathRef = 27,
+    /// `Vec<PythonSite>`
+    VecPythonSite = 28,
+    /// `Vec<PythonTestLiteral>`
+    VecPythonTestLiteral = 29,
+    /// `Vec<PythonModuleMark>`
+    VecPythonModuleMark = 30,
+    /// `Vec<String>` of the directories that a Python file depends on as a whole.
+    PythonDirectoryDependencies = 31,
 }
 
 impl TypeTag {
@@ -107,10 +122,45 @@ impl TypeTag {
             20 => Some(TypeTag::VecSpringRoute),
             21 => Some(TypeTag::VecKotlinDeclaration),
             22 => Some(TypeTag::ContentHash8),
+            23 => Some(TypeTag::VecNonLiteralSpecifier),
+            24 => Some(TypeTag::IncompleteParse),
+            26 => Some(TypeTag::VecPythonStringTarget),
+            27 => Some(TypeTag::VecPythonPathRef),
+            28 => Some(TypeTag::VecPythonSite),
+            29 => Some(TypeTag::VecPythonTestLiteral),
+            30 => Some(TypeTag::VecPythonModuleMark),
+            31 => Some(TypeTag::PythonDirectoryDependencies),
             _ => None,
         }
     }
 }
+
+/// Marks a payload type whose serialized bytes do not depend on hash order.
+///
+/// [`Annotations::set`] accepts only payloads that implement this trait.
+/// `HashMap`, `HashSet`, `FxHashMap` and `FxHashSet` do not implement it, so a
+/// hash collection stored with `set` fails to compile. Store a `HashMap` with
+/// [`Annotations::set_map`], which writes the entries in key order.
+///
+/// Implement the trait for a struct or enum only when no field, at any depth,
+/// is a hash collection. A downstream crate cannot implement it for a standard
+/// hash collection, because the trait and the type are both foreign there:
+///
+/// ```compile_fail,E0117
+/// use std::collections::HashMap;
+/// use soll_core::annotations::OrderedPayload;
+///
+/// impl OrderedPayload for HashMap<String, String> {}
+/// ```
+pub trait OrderedPayload {}
+
+impl OrderedPayload for bool {}
+impl OrderedPayload for u8 {}
+impl OrderedPayload for u32 {}
+impl OrderedPayload for String {}
+impl OrderedPayload for [u8; 8] {}
+impl<T: OrderedPayload> OrderedPayload for Vec<T> {}
+impl<K: OrderedPayload, V: OrderedPayload> OrderedPayload for std::collections::BTreeMap<K, V> {}
 
 /// A statically-typed annotation key that pairs a string name with a [`TypeTag`].
 ///
@@ -202,16 +252,112 @@ impl Annotations {
     /// The tag byte enables [`get`](Self::get) to reject reads with a
     /// mismatched type, eliminating accidental cross-type deserialization.
     /// If the key already exists, its value is overwritten in place.
-    pub fn set<T: Serialize>(&mut self, key: &AnnotationKey<T>, value: &T) {
+    ///
+    /// A payload with a deterministic byte form compiles:
+    ///
+    /// ```
+    /// use soll_core::annotations::{AnnotationKey, Annotations, TypeTag};
+    ///
+    /// const KEY: AnnotationKey<Vec<String>> = AnnotationKey::new("k", TypeTag::VecString);
+    ///
+    /// let mut annotations = Annotations::new();
+    /// annotations.set(&KEY, &vec!["a".to_owned()]);
+    /// assert!(annotations.has(&KEY));
+    /// ```
+    ///
+    /// A `HashMap` payload does not compile. Use [`set_map`](Self::set_map).
+    ///
+    /// ```compile_fail,E0277
+    /// use std::collections::HashMap;
+    /// use soll_core::annotations::{AnnotationKey, Annotations, TypeTag};
+    ///
+    /// const KEY: AnnotationKey<HashMap<String, String>> =
+    ///     AnnotationKey::new("k", TypeTag::HashMapStringString);
+    ///
+    /// let mut annotations = Annotations::new();
+    /// annotations.set(&KEY, &HashMap::new());
+    /// ```
+    ///
+    /// An `FxHashMap` payload does not compile.
+    ///
+    /// ```compile_fail,E0277
+    /// use rustc_hash::FxHashMap;
+    /// use soll_core::annotations::{AnnotationKey, Annotations, TypeTag};
+    ///
+    /// const KEY: AnnotationKey<FxHashMap<String, String>> =
+    ///     AnnotationKey::new("k", TypeTag::HashMapStringString);
+    ///
+    /// let mut annotations = Annotations::new();
+    /// annotations.set(&KEY, &FxHashMap::default());
+    /// ```
+    ///
+    /// A `HashSet` payload does not compile.
+    ///
+    /// ```compile_fail,E0277
+    /// use std::collections::HashSet;
+    /// use soll_core::annotations::{AnnotationKey, Annotations, TypeTag};
+    ///
+    /// const KEY: AnnotationKey<HashSet<String>> = AnnotationKey::new("k", TypeTag::VecString);
+    ///
+    /// let mut annotations = Annotations::new();
+    /// annotations.set(&KEY, &HashSet::new());
+    /// ```
+    ///
+    /// An `FxHashSet` payload does not compile.
+    ///
+    /// ```compile_fail,E0277
+    /// use rustc_hash::FxHashSet;
+    /// use soll_core::annotations::{AnnotationKey, Annotations, TypeTag};
+    ///
+    /// const KEY: AnnotationKey<FxHashSet<String>> = AnnotationKey::new("k", TypeTag::VecString);
+    ///
+    /// let mut annotations = Annotations::new();
+    /// annotations.set(&KEY, &FxHashSet::default());
+    /// ```
+    ///
+    /// A `Vec` that holds a `HashMap` does not compile.
+    ///
+    /// ```compile_fail,E0277
+    /// use std::collections::HashMap;
+    /// use soll_core::annotations::{AnnotationKey, Annotations, TypeTag};
+    ///
+    /// const KEY: AnnotationKey<Vec<HashMap<String, String>>> =
+    ///     AnnotationKey::new("k", TypeTag::VecString);
+    ///
+    /// let mut annotations = Annotations::new();
+    /// annotations.set(&KEY, &vec![HashMap::new()]);
+    /// ```
+    pub fn set<T: Serialize + OrderedPayload>(&mut self, key: &AnnotationKey<T>, value: &T) {
         let payload = postcard::to_allocvec(value).expect("postcard serialization must not fail");
+        self.set_payload(key.name, key.tag, &payload);
+    }
+
+    /// Serializes a `HashMap` annotation with its entries in key order.
+    ///
+    /// The bytes are equal for equal maps and decode with [`get`](Self::get)
+    /// as a `HashMap`, because postcard writes a `BTreeMap` and a `HashMap`
+    /// in the same format. Use this instead of [`set`](Self::set) for map
+    /// values that reach the fact cache or a cache key.
+    pub fn set_map<K, V>(&mut self, key: &AnnotationKey<HashMap<K, V>>, value: &HashMap<K, V>)
+    where
+        K: Serialize + Ord,
+        V: Serialize + OrderedPayload,
+    {
+        let ordered: BTreeMap<&K, &V> = value.iter().collect();
+        let payload =
+            postcard::to_allocvec(&ordered).expect("postcard serialization must not fail");
+        self.set_payload(key.name, key.tag, &payload);
+    }
+
+    fn set_payload(&mut self, name: &'static str, tag: TypeTag, payload: &[u8]) {
         let mut bytes = Vec::with_capacity(1 + payload.len());
-        bytes.push(key.tag as u8);
-        bytes.extend_from_slice(&payload);
-        if let Some(entry) = self.entries.iter_mut().find(|e| e.key == key.name) {
+        bytes.push(tag as u8);
+        bytes.extend_from_slice(payload);
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.key == name) {
             entry.value = bytes;
         } else {
             self.entries.push(Annotation {
-                key: key.name.to_owned(),
+                key: name.to_owned(),
                 value: bytes,
             });
         }

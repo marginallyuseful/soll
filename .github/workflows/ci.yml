@@ -110,6 +110,7 @@ jobs:
       !cancelled() && (
         contains(needs.scope.outputs.affected-files || '', '"crates/') ||
         contains(needs.scope.outputs.changed-files || '', '"Cargo.lock"') ||
+        contains(needs.scope.outputs.changed-files || '', '"scripts/check-source-hash-rebuild.ts"') ||
         contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), 'check-crates') ||
         contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), '*')
       )
@@ -140,7 +141,7 @@ jobs:
           path: target
 
       - run: cargo fmt --check
-      - run: cargo clippy -- -D warnings
+      - run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Install nextest-soll
         env:
@@ -163,6 +164,100 @@ jobs:
             --base "${{ steps.checkout.outputs.base-ref }}" \
             --exclude soll-napi \
             --exclude soll-jni
+
+      - name: Check that SOLL_SOURCE_HASH follows added and removed files
+        if: |
+          contains(needs.scope.outputs.changed-files || '', '"crates/cli/build.rs"') ||
+          contains(needs.scope.outputs.changed-files || '', '"crates/napi/build.rs"') ||
+          contains(needs.scope.outputs.changed-files || '', '"scripts/check-source-hash-rebuild.ts"')
+        run: bun scripts/check-source-hash-rebuild.ts
+
+      - name: Run soll-core doctests
+        if: contains(needs.scope.outputs.affected-files || '', '"crates/core/')
+        run: cargo test --doc -p soll-core
+
+  # ─── Perf gate ────────────────────────────────────────────────────
+  # Times `soll affected` on a pinned public monorepo with the PR binary and
+  # the base binary on the same runner. See scripts/perf-gate.ts.
+  perf-gate:
+    needs: scope
+    if: |
+      !cancelled() &&
+      github.event_name == 'pull_request' && (
+        contains(needs.scope.outputs.affected-files || '', '"crates/') ||
+        contains(needs.scope.outputs.affected-files || '', '"scripts/perf-gate') ||
+        contains(needs.scope.outputs.changed-files || '', '"Cargo.lock"') ||
+        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), 'perf-gate') ||
+        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), '*')
+      )
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 45
+    steps:
+      - uses: marginallyuseful/actions/soll-checkout@main
+
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          fetch-depth: 1
+          persist-credentials: false
+
+      - run: mkdir -p ~/.local/bin
+
+      - uses: ./.github/actions/stickydisk-mount
+        id: stickydisk-mise
+        with:
+          key: marginallyuseful/soll-mise-${{ runner.arch }}
+          path: ~/mise-cache
+
+      - uses: ./.github/actions/mise
+        id: mise
+
+      - uses: ./.github/actions/stickydisk
+        with:
+          key: cargo-registry
+          path: ~/.cargo/registry
+
+      - uses: ./.github/actions/stickydisk
+        with:
+          key: perf-gate-pr
+          path: target
+
+      - uses: ./.github/actions/stickydisk
+        with:
+          key: perf-gate-base
+          path: base/target
+
+      - name: Build soll (PR)
+        run: cargo build --release -p soll-cli --bin soll
+
+      - name: Build soll (base)
+        run: cargo build --release --manifest-path base/Cargo.toml -p soll-cli --bin soll
+
+      - name: Stage binaries
+        run: |
+          mkdir -p "$RUNNER_TEMP/perf-gate-bin"
+          cp target/release/soll "$RUNNER_TEMP/perf-gate-bin/soll-pr"
+          cp base/target/release/soll "$RUNNER_TEMP/perf-gate-bin/soll-main"
+
+      - uses: actions/cache@v5
+        with:
+          path: .perf-gate/fixture
+          key: perf-gate-fixture-${{ hashFiles('scripts/lib/perf-gate-fixture.json') }}
+
+      - name: Run perf gate
+        run: |
+          bun scripts/perf-gate.ts \
+            --work .perf-gate \
+            --main-bin "$RUNNER_TEMP/perf-gate-bin/soll-main" \
+            --pr-bin "$RUNNER_TEMP/perf-gate-bin/soll-pr"
+
+      - uses: ./.github/actions/stickydisk-commit
+        if: steps.mise.outputs.cache-hit != 'true'
+        with:
+          expose-id: ${{ steps.stickydisk-mise.outputs.expose-id }}
+          key: marginallyuseful/soll-mise-${{ runner.arch }}
+          path: ~/mise-cache
 
   # ─── Build matrix ─────────────────────────────────────────────────
   build-cli:

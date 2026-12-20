@@ -14,6 +14,7 @@ mod exact_match {
     use soll_graph::types::ImportGraph;
 
     /// Creates a ReducerContext with a file_set for testing.
+    #[allow(clippy::too_many_arguments)]
     fn make_ctx<'a>(
         graph: &'a mut ImportGraph,
         facts: &'a FactsMap,

@@ -274,19 +274,90 @@ fn source_entry_resolve_falls_back_to_main() {
 }
 
 #[test]
-fn source_entry_resolve_falls_back_to_package_dir() {
+fn source_entry_resolve_without_entry_file_resolves_to_no_file() {
     let fs = MemoryFs::new();
 
-    let pkg_dir = PathBuf::from("project/packages/server");
     let packages = vec![WorkspacePackage {
         name: "@trpc/server".to_string(),
-        path: pkg_dir.clone(),
+        path: PathBuf::from("project/packages/server"),
         main_entry: None,
         source_entry: None,
     }];
     let topology = WorkspaceTopology::new(PathBuf::from("project"), packages);
     let result = resolve_workspace_package("@trpc/server", &topology, &fs);
-    assert_eq!(result, Some(pkg_dir));
+    assert_eq!(result, None);
+}
+
+#[test]
+fn source_entry_resolve_probes_the_source_when_types_and_main_are_not_built() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/pnpm-workspace.yaml", "packages:\n  - 'libs/*'");
+    fs.add_file("project/libs/server/src/index.ts", "export {}");
+    fs.add_file(
+        "project/libs/server/package.json",
+        r#"{ "name": "@trpc/server", "main": "dist/index.js", "types": "dist/index.d.ts" }"#,
+    );
+
+    let discovery = PnpmWorkspaceDiscovery::new();
+    let topology = discovery.discover(Path::new("project"), &fs).unwrap();
+    let pkg = topology.find_by_name("@trpc/server").unwrap();
+    assert_eq!(pkg.source_entry.as_deref(), Some("dist/index.d.ts"));
+
+    let result = resolve_workspace_package("@trpc/server", &topology, &fs);
+    assert_eq!(result, Some(pkg.path.join("src/index.ts")));
+}
+
+#[test]
+fn source_entry_resolve_probes_the_source_when_the_exports_targets_are_not_built() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/pnpm-workspace.yaml", "packages:\n  - 'libs/*'");
+    fs.add_file("project/libs/server/src/index.tsx", "export {}");
+    fs.add_file(
+        "project/libs/server/package.json",
+        r#"{ "name": "@trpc/server", "exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.mjs" } } }"#,
+    );
+
+    let discovery = PnpmWorkspaceDiscovery::new();
+    let topology = discovery.discover(Path::new("project"), &fs).unwrap();
+    let pkg = topology.find_by_name("@trpc/server").unwrap();
+
+    let result = resolve_workspace_package("@trpc/server", &topology, &fs);
+    assert_eq!(result, Some(pkg.path.join("src/index.tsx")));
+}
+
+#[test]
+fn source_entry_resolve_probes_the_source_next_to_a_main_entry_that_is_not_built() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/packages/server/lib/main.ts", "export {}");
+
+    let pkg_dir = PathBuf::from("project/packages/server");
+    let packages = vec![WorkspacePackage {
+        name: "@trpc/server".to_string(),
+        path: pkg_dir.clone(),
+        main_entry: Some("./lib/main.js".to_string()),
+        source_entry: Some("./lib/main.d.ts".to_string()),
+    }];
+    let topology = WorkspaceTopology::new(PathBuf::from("project"), packages);
+    let result = resolve_workspace_package("@trpc/server", &topology, &fs);
+    assert_eq!(result, Some(pkg_dir.join("lib/main.ts")));
+}
+
+#[test]
+fn source_entry_resolve_prefers_a_built_entry_over_the_source_probe() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("project/packages/server/src/index.ts", "export {}");
+    fs.add_file("project/packages/server/dist/index.d.ts", "export {}");
+
+    let pkg_dir = PathBuf::from("project/packages/server");
+    let packages = vec![WorkspacePackage {
+        name: "@trpc/server".to_string(),
+        path: pkg_dir.clone(),
+        main_entry: Some("dist/index.js".to_string()),
+        source_entry: Some("dist/index.d.ts".to_string()),
+    }];
+    let topology = WorkspaceTopology::new(PathBuf::from("project"), packages);
+    let result = resolve_workspace_package("@trpc/server", &topology, &fs);
+    assert_eq!(result, Some(pkg_dir.join("dist/index.d.ts")));
 }
 
 // -- DAR-002: Nested conditional exports in resolve_types_condition --

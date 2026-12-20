@@ -11,6 +11,7 @@ use soll_core::path::RootRelativePath;
 use soll_core::vfs::MemoryFs;
 use soll_core::{FileId, Interner};
 use soll_graph::types::{FileNode, ImportGraph};
+use soll_graph::SelectionTask;
 use soll_napi::graph_api::{BuildGraphInput, SollInner};
 
 /// A typed annotation key for a simple string payload used in tests.
@@ -38,7 +39,7 @@ fn affected_file_carries_empty_annotations_when_node_has_none() {
     fs.add_file("project/a.ts", "export const x = 1;");
 
     let scope = build(&fs, "project", &["project/a.ts"]);
-    let result = scope.get_affected_files(&["a.ts".to_string()]);
+    let result = scope.get_affected_files(&["a.ts".to_string()], SelectionTask::default());
 
     assert_eq!(result.affected_files.len(), 1);
     let file = &result.affected_files[0];
@@ -87,7 +88,8 @@ fn affected_file_carries_annotations_set_on_node() {
     });
 
     // Compute affected set with this single file changed.
-    let affected = soll_graph::affected::AffectedSet::compute(&[file_id], &graph);
+    let affected =
+        soll_graph::affected::AffectedSet::compute(&[file_id], &graph, SelectionTask::default());
 
     // The file must appear in the affected set.
     assert!(
@@ -132,7 +134,7 @@ fn affected_file_annotations_contain_barrel_key_for_barrel_file() {
 
     // Change the implementation file — both it and its importer (barrel)
     // should appear in the affected set.
-    let result = scope.get_affected_files(&["src/a.ts".to_string()]);
+    let result = scope.get_affected_files(&["src/a.ts".to_string()], SelectionTask::default());
 
     // Barrel classification depends on the barrel reducer running, which
     // requires the analysis config to enable barrels. The default config
@@ -171,7 +173,7 @@ fn affected_file_annotations_keys_are_accessible() {
 
     let scope = build(&fs, "project", &["project/barrel.ts", "project/impl.ts"]);
 
-    let result = scope.get_affected_files(&["impl.ts".to_string()]);
+    let result = scope.get_affected_files(&["impl.ts".to_string()], SelectionTask::default());
 
     // All affected files should have their annotations surfaced (even if empty).
     for file in &result.affected_files {

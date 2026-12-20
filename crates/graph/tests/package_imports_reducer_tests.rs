@@ -20,6 +20,7 @@ mod package_imports_reducer {
     use soll_graph::reducer::types::{ReducerContext, SpecifierResolution};
     use soll_graph::types::ImportGraph;
 
+    #[allow(clippy::too_many_arguments)]
     fn make_ctx<'a>(
         graph: &'a mut ImportGraph,
         facts: &'a FactsMap,

@@ -1,8 +1,8 @@
 //! Tests for `VitestMockCollector`.
 //!
 //! Validates detection of `vi.mock`, `vi.doMock`, `vi.unmock`, `vi.doUnmock`,
-//! `vi.importActual`, and `vi.importMock` calls, including net-action resolution
-//! when multiple calls affect the same specifier.
+//! `vi.importActual`, and `vi.importMock` calls. Each call with a literal path
+//! gives an `ImportAction::Add`.
 
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
@@ -73,22 +73,22 @@ fn spec(interner: &mut Interner, s: &str) -> ModuleSpecifier {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn vi_mock_produces_remove_action() {
+fn vi_mock_produces_add_action() {
     let (output, mut interner) = collect("vi.mock('./utils');");
     assert_eq!(output.import_actions.len(), 1);
     assert!(matches!(
         output.import_actions.get(&spec(&mut interner, "./utils")),
-        Some(ImportAction::Remove)
+        Some(ImportAction::Add { .. })
     ));
 }
 
 #[test]
-fn vi_do_mock_produces_remove_action() {
+fn vi_do_mock_produces_add_action() {
     let (output, mut interner) = collect("vi.doMock('./helpers');");
     assert_eq!(output.import_actions.len(), 1);
     assert!(matches!(
         output.import_actions.get(&spec(&mut interner, "./helpers")),
-        Some(ImportAction::Remove)
+        Some(ImportAction::Add { .. })
     ));
 }
 
@@ -113,41 +113,39 @@ fn vi_import_mock_produces_add_action() {
 }
 
 // ---------------------------------------------------------------------------
-// Cancellation tests
+// Unmock tests
 // ---------------------------------------------------------------------------
 
 #[test]
-fn vi_unmock_cancels_vi_mock() {
+fn vi_unmock_after_vi_mock_keeps_the_edge() {
     let source = r#"
 vi.mock('./utils');
 vi.unmock('./utils');
 "#;
-    let (output, _) = collect(source);
-    // unmock cancels mock — no action should remain.
-    assert!(
-        output.import_actions.is_empty(),
-        "expected no actions after unmock cancels mock, got: {:?}",
-        output.import_actions
-    );
+    let (output, mut interner) = collect(source);
+    assert_eq!(output.import_actions.len(), 1);
+    assert!(matches!(
+        output.import_actions.get(&spec(&mut interner, "./utils")),
+        Some(ImportAction::Add { .. })
+    ));
 }
 
 #[test]
-fn vi_do_unmock_cancels_vi_do_mock() {
+fn vi_do_unmock_after_vi_do_mock_keeps_the_edge() {
     let source = r#"
 vi.doMock('./helpers');
 vi.doUnmock('./helpers');
 "#;
-    let (output, _) = collect(source);
-    // doUnmock cancels doMock — no action should remain.
-    assert!(
-        output.import_actions.is_empty(),
-        "expected no actions after doUnmock cancels doMock, got: {:?}",
-        output.import_actions
-    );
+    let (output, mut interner) = collect(source);
+    assert_eq!(output.import_actions.len(), 1);
+    assert!(matches!(
+        output.import_actions.get(&spec(&mut interner, "./helpers")),
+        Some(ImportAction::Add { .. })
+    ));
 }
 
 // ---------------------------------------------------------------------------
-// importActual always-wins tests
+// importActual tests
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -157,7 +155,6 @@ vi.mock('./module');
 const real = await vi.importActual('./module');
 "#;
     let (output, mut interner) = collect(source);
-    // importActual wins — the action must be Add, not Remove.
     assert!(matches!(
         output.import_actions.get(&spec(&mut interner, "./module")),
         Some(ImportAction::Add { .. })
@@ -227,15 +224,15 @@ vi.mock('./c');
     assert_eq!(output.import_actions.len(), 3);
     assert!(matches!(
         output.import_actions.get(&spec(&mut interner, "./a")),
-        Some(ImportAction::Remove)
+        Some(ImportAction::Add { .. })
     ));
     assert!(matches!(
         output.import_actions.get(&spec(&mut interner, "./b")),
-        Some(ImportAction::Remove)
+        Some(ImportAction::Add { .. })
     ));
     assert!(matches!(
         output.import_actions.get(&spec(&mut interner, "./c")),
-        Some(ImportAction::Remove)
+        Some(ImportAction::Add { .. })
     ));
 }
 
@@ -247,11 +244,14 @@ vi.mock('./b');
 vi.unmock('./b');
 "#;
     let (output, mut interner) = collect(source);
-    // ./a is mocked (Remove), ./b is cancelled (no action)
-    assert_eq!(output.import_actions.len(), 1);
+    assert_eq!(output.import_actions.len(), 2);
+    assert!(matches!(
+        output.import_actions.get(&spec(&mut interner, "./b")),
+        Some(ImportAction::Add { .. })
+    ));
     assert!(matches!(
         output.import_actions.get(&spec(&mut interner, "./a")),
-        Some(ImportAction::Remove)
+        Some(ImportAction::Add { .. })
     ));
 }
 

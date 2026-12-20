@@ -5,47 +5,45 @@
 
 use soll_vitest_config::{
     AliasEntry, ConfigFileRef, ConfigOption, SkipReason, SkippedConfigKey, VitestConfig,
-    VitestWorkspace, DEFAULT_INCLUDE,
+    VitestWorkspace, DEFAULT_EXCLUDE, DEFAULT_INCLUDE,
 };
 
 // ── DEFAULT_INCLUDE ───────────────────────────────────────────────────────────
 
 #[test]
 fn vitest_config_types_default_include_contains_test_glob() {
-    // Both `.test.` and `.spec.` globs must be present so Vitest's default
-    // test file discovery is accurately reflected.
     assert!(
-        DEFAULT_INCLUDE.iter().any(|p| p.contains(".test.")),
-        "DEFAULT_INCLUDE must contain a .test. glob"
-    );
-    assert!(
-        DEFAULT_INCLUDE.iter().any(|p| p.contains(".spec.")),
-        "DEFAULT_INCLUDE must contain a .spec. glob"
+        DEFAULT_INCLUDE.iter().any(|p| p.contains("{test,spec}")),
+        "DEFAULT_INCLUDE must contain a {{test,spec}} glob"
     );
 }
 
 #[test]
-fn vitest_config_types_default_include_covers_ts_and_js() {
-    // Both TypeScript and JavaScript extensions must appear so that Vitest's
-    // default patterns are complete.
+fn vitest_config_types_default_include_covers_all_script_extensions() {
     let joined = DEFAULT_INCLUDE.join(",");
     assert!(
-        joined.contains("ts"),
-        "DEFAULT_INCLUDE must cover TypeScript files"
+        joined.contains("?(c|m)"),
+        "DEFAULT_INCLUDE must cover cjs, mjs, cts and mts files"
     );
     assert!(
-        joined.contains("js"),
-        "DEFAULT_INCLUDE must cover JavaScript files"
+        joined.contains("[jt]s"),
+        "DEFAULT_INCLUDE must cover JavaScript and TypeScript files"
+    );
+    assert!(
+        joined.contains("?(x)"),
+        "DEFAULT_INCLUDE must cover jsx and tsx files"
     );
 }
 
 #[test]
 fn vitest_config_types_default_include_exact_values() {
     // Pin the exact default patterns so accidental changes are caught.
-    assert_eq!(
-        DEFAULT_INCLUDE,
-        &["**/*.test.{js,ts,mjs,mts}", "**/*.spec.{js,ts,mjs,mts}",]
-    );
+    assert_eq!(DEFAULT_INCLUDE, &["**/*.{test,spec}.?(c|m)[jt]s?(x)"]);
+}
+
+#[test]
+fn vitest_config_types_default_exclude_exact_values() {
+    assert_eq!(DEFAULT_EXCLUDE, &["**/node_modules/**", "**/.git/**"]);
 }
 
 // ── SkipReason roundtrip ──────────────────────────────────────────────────────
@@ -53,7 +51,7 @@ fn vitest_config_types_default_include_exact_values() {
 #[test]
 fn vitest_config_types_skip_reason_roundtrip_computed_value() {
     let reason = SkipReason::ComputedValue;
-    let json = serde_json::to_string(&reason).expect("serialize SkipReason::ComputedValue");
+    let json = soll_core::json::to_string(&reason).expect("serialize SkipReason::ComputedValue");
     let back: SkipReason =
         serde_json::from_str(&json).expect("deserialize SkipReason::ComputedValue");
     assert_eq!(reason, back);
@@ -62,7 +60,7 @@ fn vitest_config_types_skip_reason_roundtrip_computed_value() {
 #[test]
 fn vitest_config_types_skip_reason_roundtrip_spread_element() {
     let reason = SkipReason::SpreadElement;
-    let json = serde_json::to_string(&reason).expect("serialize SkipReason::SpreadElement");
+    let json = soll_core::json::to_string(&reason).expect("serialize SkipReason::SpreadElement");
     let back: SkipReason =
         serde_json::from_str(&json).expect("deserialize SkipReason::SpreadElement");
     assert_eq!(reason, back);
@@ -71,7 +69,7 @@ fn vitest_config_types_skip_reason_roundtrip_spread_element() {
 #[test]
 fn vitest_config_types_skip_reason_roundtrip_template_literal() {
     let reason = SkipReason::TemplateLiteral;
-    let json = serde_json::to_string(&reason).expect("serialize SkipReason::TemplateLiteral");
+    let json = soll_core::json::to_string(&reason).expect("serialize SkipReason::TemplateLiteral");
     let back: SkipReason =
         serde_json::from_str(&json).expect("deserialize SkipReason::TemplateLiteral");
     assert_eq!(reason, back);
@@ -80,7 +78,7 @@ fn vitest_config_types_skip_reason_roundtrip_template_literal() {
 #[test]
 fn vitest_config_types_skip_reason_roundtrip_non_static_array() {
     let reason = SkipReason::NonStaticArray;
-    let json = serde_json::to_string(&reason).expect("serialize SkipReason::NonStaticArray");
+    let json = soll_core::json::to_string(&reason).expect("serialize SkipReason::NonStaticArray");
     let back: SkipReason =
         serde_json::from_str(&json).expect("deserialize SkipReason::NonStaticArray");
     assert_eq!(reason, back);
@@ -104,7 +102,7 @@ fn vitest_config_types_config_option_roundtrip_all_variants() {
         ConfigOption::BrowserProvider,
     ];
     for variant in variants {
-        let json = serde_json::to_string(&variant).expect("serialize ConfigOption");
+        let json = soll_core::json::to_string(&variant).expect("serialize ConfigOption");
         let back: ConfigOption = serde_json::from_str(&json).expect("deserialize ConfigOption");
         assert_eq!(variant, back);
     }
@@ -118,7 +116,7 @@ fn vitest_config_types_skipped_config_key_roundtrip() {
         option: "setupFiles".to_string(),
         reason: SkipReason::TemplateLiteral,
     };
-    let json = serde_json::to_string(&key).expect("serialize SkippedConfigKey");
+    let json = soll_core::json::to_string(&key).expect("serialize SkippedConfigKey");
     let back: SkippedConfigKey = serde_json::from_str(&json).expect("deserialize SkippedConfigKey");
     assert_eq!(key, back);
 }
@@ -131,7 +129,7 @@ fn vitest_config_types_alias_entry_roundtrip() {
         find: "@app".to_string(),
         replacement: "./src".to_string(),
     };
-    let json = serde_json::to_string(&entry).expect("serialize AliasEntry");
+    let json = soll_core::json::to_string(&entry).expect("serialize AliasEntry");
     let back: AliasEntry = serde_json::from_str(&json).expect("deserialize AliasEntry");
     assert_eq!(entry, back);
 }
@@ -144,7 +142,7 @@ fn vitest_config_types_config_file_ref_roundtrip() {
         option: ConfigOption::SetupFiles,
         specifier: "./src/setup.ts".to_string(),
     };
-    let json = serde_json::to_string(&file_ref).expect("serialize ConfigFileRef");
+    let json = soll_core::json::to_string(&file_ref).expect("serialize ConfigFileRef");
     let back: ConfigFileRef = serde_json::from_str(&json).expect("deserialize ConfigFileRef");
     assert_eq!(file_ref, back);
 }
@@ -165,9 +163,10 @@ fn vitest_config_types_vitest_config_empty_roundtrip() {
         typecheck_exclude: vec![],
         resolve_aliases: vec![],
         test_aliases: vec![],
+        projects: vec![],
         skipped: vec![],
     };
-    let json = serde_json::to_string(&cfg).expect("serialize empty VitestConfig");
+    let json = soll_core::json::to_string(&cfg).expect("serialize empty VitestConfig");
     let back: VitestConfig = serde_json::from_str(&json).expect("deserialize empty VitestConfig");
     assert_eq!(cfg, back);
 }
@@ -201,12 +200,26 @@ fn vitest_config_types_vitest_config_populated_roundtrip() {
             find: "@test-utils".to_string(),
             replacement: "./test/utils".to_string(),
         }],
+        projects: vec![VitestConfig {
+            file_refs: vec![],
+            include: vec!["app/**/*.check.ts".to_string()],
+            exclude: vec!["scene/skip/**".to_string()],
+            include_source: vec![],
+            benchmark_include: vec![],
+            benchmark_exclude: vec![],
+            typecheck_include: vec![],
+            typecheck_exclude: vec![],
+            resolve_aliases: vec![],
+            test_aliases: vec![],
+            projects: vec![],
+            skipped: vec![],
+        }],
         skipped: vec![SkippedConfigKey {
-            option: "reporters".to_string(),
-            reason: SkipReason::ComputedValue,
+            option: "projects".to_string(),
+            reason: SkipReason::ProjectPath,
         }],
     };
-    let json = serde_json::to_string(&cfg).expect("serialize populated VitestConfig");
+    let json = soll_core::json::to_string(&cfg).expect("serialize populated VitestConfig");
     let back: VitestConfig =
         serde_json::from_str(&json).expect("deserialize populated VitestConfig");
     assert_eq!(cfg, back);
@@ -222,7 +235,7 @@ fn vitest_config_types_vitest_workspace_empty_roundtrip() {
         inline_projects: vec![],
         skipped: vec![],
     };
-    let json = serde_json::to_string(&ws).expect("serialize empty VitestWorkspace");
+    let json = soll_core::json::to_string(&ws).expect("serialize empty VitestWorkspace");
     let back: VitestWorkspace =
         serde_json::from_str(&json).expect("deserialize empty VitestWorkspace");
     assert_eq!(ws, back);
@@ -244,6 +257,7 @@ fn vitest_config_types_vitest_workspace_with_globs_roundtrip() {
             typecheck_exclude: vec![],
             resolve_aliases: vec![],
             test_aliases: vec![],
+            projects: vec![],
             skipped: vec![],
         }],
         skipped: vec![SkippedConfigKey {
@@ -251,7 +265,7 @@ fn vitest_config_types_vitest_workspace_with_globs_roundtrip() {
             reason: SkipReason::SpreadElement,
         }],
     };
-    let json = serde_json::to_string(&ws).expect("serialize VitestWorkspace with globs");
+    let json = soll_core::json::to_string(&ws).expect("serialize VitestWorkspace with globs");
     let back: VitestWorkspace =
         serde_json::from_str(&json).expect("deserialize VitestWorkspace with globs");
     assert_eq!(ws, back);

@@ -3,7 +3,7 @@
 //! Exercises the full pipeline (fact extraction -> base graph -> reducer pipeline ->
 //! affected set computation) to verify that Vitest config files, their file refs
 //! (setupFiles, globalSetup, environment), test file matching, workspace resolution,
-//! in-source testing, vi.mock edge severing, per-file environment directives, and
+//! in-source testing, vi.mock edges, per-file environment directives, and
 //! alias resolution all work correctly through the config star topology.
 //!
 //! Each scenario uses an in-memory VFS with fixture files, builds the graph via
@@ -12,11 +12,14 @@
 
 use std::path::{Path, PathBuf};
 
+use soll_core::config::SollConfig;
 use soll_core::{FileId, MemoryFs, WorkspaceTopology};
 use soll_graph::affected::AffectedSet;
+use soll_graph::compose::compose_pipeline;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::types::ImportGraph;
+use soll_graph::SelectionTask;
 use soll_plugin::registry::PluginRegistry;
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -50,7 +53,7 @@ fn build_graph(
     };
     let (result, _timing) = FactsPipelineBuilder::new()
         .with_registry(registry)
-        .with_plugin_reducers(plugin_reducers)
+        .with_pipeline(compose_pipeline(&SollConfig::default(), plugin_reducers))
         .build(&input, &mut ReducerCache::new());
     (result.graph, result.interner)
 }
@@ -85,7 +88,7 @@ fn build_graph_with_file_set(
     };
     let (result, _timing) = FactsPipelineBuilder::new()
         .with_registry(registry)
-        .with_plugin_reducers(plugin_reducers)
+        .with_pipeline(compose_pipeline(&SollConfig::default(), plugin_reducers))
         .build(&input, &mut ReducerCache::new());
     (result.graph, result.interner)
 }
@@ -159,7 +162,7 @@ export default defineConfig({
 
     let (graph, interner) = build_graph(root, &fs, &files);
     let changed = vec![file_id(&interner, "setup.ts")];
-    let affected = AffectedSet::compute(&changed, &graph);
+    let affected = AffectedSet::compute(&changed, &graph, SelectionTask::default());
 
     assert!(
         is_affected(&affected, &interner, "src/a.test.ts"),
@@ -208,7 +211,7 @@ export default defineConfig({
 
     let (graph, interner) = build_graph(root, &fs, &files);
     let changed = vec![file_id(&interner, "vitest.config.ts")];
-    let affected = AffectedSet::compute(&changed, &graph);
+    let affected = AffectedSet::compute(&changed, &graph, SelectionTask::default());
 
     assert!(
         is_affected(&affected, &interner, "src/a.test.ts"),
@@ -265,7 +268,7 @@ export default defineConfig({
 
     let (graph, interner) = build_graph(root, &fs, &files);
     let changed = vec![file_id(&interner, "src/utils.ts")];
-    let affected = AffectedSet::compute(&changed, &graph);
+    let affected = AffectedSet::compute(&changed, &graph, SelectionTask::default());
 
     assert!(
         is_affected(&affected, &interner, "test/a.test.ts"),
@@ -333,7 +336,7 @@ export default defineConfig({
 
     let (graph, interner) = build_graph(root, &fs, &files);
     let changed = vec![file_id(&interner, "packages/foo/setup.ts")];
-    let affected = AffectedSet::compute(&changed, &graph);
+    let affected = AffectedSet::compute(&changed, &graph, SelectionTask::default());
 
     assert!(
         is_affected(&affected, &interner, "packages/foo/src/foo.test.ts"),
@@ -462,7 +465,7 @@ if (import.meta.vitest) {
 
     let (graph, interner) = build_graph(root, &fs, &files);
     let changed = vec![file_id(&interner, "vitest.config.ts")];
-    let affected = AffectedSet::compute(&changed, &graph);
+    let affected = AffectedSet::compute(&changed, &graph, SelectionTask::default());
 
     assert!(
         is_affected(&affected, &interner, "src/math.ts"),
@@ -474,16 +477,16 @@ if (import.meta.vitest) {
     );
 }
 
-// ─── Scenario 7: vi.mock severs edge ──────────────────────────────────────
+// ─── Scenario 7: vi.mock keeps edge ───────────────────────────────────────
 
-/// Verifies that `vi.mock('./dep')` removes the dependency edge from the test
+/// Verifies that `vi.mock('./dep')` keeps the dependency edge from the test
 /// file to the mocked module.
 ///
-/// When a test file calls `vi.mock('./dep')`, the VitestMockCollector emits
-/// an `ImportAction::Remove` for that specifier, severing the static import
-/// edge. As a result, changing `dep.ts` should NOT affect the test file.
+/// An automock reads the real module, and a factory replaces only the exports
+/// that it lists. A change of `dep.ts` can change the test result, so the test
+/// file must be affected.
 #[test]
-fn vi_mock_severs_edge() {
+fn vi_mock_keeps_edge() {
     let root = Path::new("/project");
     let mut fs = MemoryFs::new();
 
@@ -524,11 +527,11 @@ test('uses mocked dep', () => {
 
     let (graph, interner) = build_graph(root, &fs, &files);
     let changed = vec![file_id(&interner, "src/dep.ts")];
-    let affected = AffectedSet::compute(&changed, &graph);
+    let affected = AffectedSet::compute(&changed, &graph, SelectionTask::default());
 
     assert!(
-        !is_affected(&affected, &interner, "src/app.test.ts"),
-        "app.test.ts should NOT be affected (vi.mock severs the dep.ts edge)"
+        is_affected(&affected, &interner, "src/app.test.ts"),
+        "app.test.ts should be affected (vi.mock keeps the dep.ts edge)"
     );
 }
 
@@ -657,5 +660,433 @@ test('greets correctly', () => {
     assert!(
         has_utils_edge,
         "alias @app/utils should be resolved to src/utils.ts by VitestConfigReducer"
+    );
+}
+
+fn sources_affected_by_config_change(config_source: &str, sources: &[&str]) -> Vec<String> {
+    let root = Path::new("/project");
+    let mut fs = MemoryFs::new();
+    fs.add_file("/project/vitest.config.ts", config_source);
+    let mut files: Vec<PathBuf> = vec!["/project/vitest.config.ts".into()];
+    for source in sources {
+        let absolute = format!("/project/{source}");
+        fs.add_file(&absolute, "export const value = 1;");
+        files.push(absolute.into());
+    }
+
+    let (graph, interner) = build_graph(root, &fs, &files);
+    let changed = vec![file_id(&interner, "vitest.config.ts")];
+    let affected = AffectedSet::compute(&changed, &graph, SelectionTask::default());
+
+    sources
+        .iter()
+        .filter(|source| is_affected(&affected, &interner, source))
+        .map(|source| source.to_string())
+        .collect()
+}
+
+#[test]
+fn config_without_include_links_tsx_and_cts_tests() {
+    let affected = sources_affected_by_config_change(
+        r#"
+import { defineConfig } from 'vitest/config';
+export default defineConfig({
+  test: {
+    globals: true,
+  },
+});
+"#,
+        &[
+            "app/Button.test.tsx",
+            "app/format.test.cts",
+            "app/format.test.ts",
+            "scene/Scene.spec.jsx",
+            "scene/loader.spec.mts",
+            "app/format.ts",
+            "app/Button.tsx",
+        ],
+    );
+
+    assert_eq!(
+        affected,
+        vec![
+            "app/Button.test.tsx",
+            "app/format.test.cts",
+            "app/format.test.ts",
+            "scene/Scene.spec.jsx",
+            "scene/loader.spec.mts",
+        ]
+    );
+}
+
+#[test]
+fn config_without_exclude_skips_default_excluded_paths() {
+    let affected = sources_affected_by_config_change(
+        "export default { test: { globals: true } };",
+        &[
+            "app/format.test.ts",
+            "dist/format.test.js",
+            "cypress/e2e/format.test.ts",
+            "build.config.test.ts",
+            "vendor/node_modules/pkg/format.test.js",
+            ".git/hooks/format.test.js",
+        ],
+    );
+
+    assert_eq!(
+        affected,
+        vec![
+            "app/format.test.ts",
+            "dist/format.test.js",
+            "cypress/e2e/format.test.ts",
+            "build.config.test.ts",
+        ]
+    );
+}
+
+#[test]
+fn projects_link_the_union_of_project_includes() {
+    let affected = sources_affected_by_config_change(
+        r#"
+import { defineConfig } from 'vitest/config';
+export default defineConfig({
+  test: {
+    projects: [
+      { test: { include: ['app/**/*.check.ts'] } },
+      { test: { exclude: ['scene/skip/**'] } },
+    ],
+  },
+});
+"#,
+        &[
+            "app/format.check.ts",
+            "app/Button.test.tsx",
+            "scene/Scene.test.ts",
+            "scene/skip/Hidden.test.ts",
+            "scene/skip/Hidden.check.ts",
+            "app/format.ts",
+        ],
+    );
+
+    assert_eq!(
+        affected,
+        vec![
+            "app/format.check.ts",
+            "app/Button.test.tsx",
+            "scene/Scene.test.ts",
+        ]
+    );
+}
+
+#[test]
+fn config_with_explicit_include_keeps_that_include() {
+    let affected = sources_affected_by_config_change(
+        r#"
+import { defineConfig } from 'vitest/config';
+export default defineConfig({
+  test: {
+    include: ['app/**/*.test.ts'],
+  },
+});
+"#,
+        &[
+            "app/format.test.ts",
+            "app/Button.test.tsx",
+            "scene/Scene.test.ts",
+        ],
+    );
+
+    assert_eq!(affected, vec!["app/format.test.ts"]);
+}
+
+#[test]
+fn unreadable_project_entries_fall_back_to_the_default_include() {
+    let affected = sources_affected_by_config_change(
+        r#"
+import { defineConfig } from 'vitest/config';
+import { sharedProjects, makeProject } from './projects';
+export default defineConfig({
+  test: {
+    projects: [
+      'packages/*',
+      ...sharedProjects,
+      makeProject('scene'),
+      { test: { include: ['app/**/*.check.ts'] } },
+    ],
+  },
+});
+"#,
+        &[
+            "app/format.check.ts",
+            "app/Button.test.tsx",
+            "scene/Scene.spec.cts",
+            "app/format.ts",
+        ],
+    );
+
+    assert_eq!(
+        affected,
+        vec![
+            "app/format.check.ts",
+            "app/Button.test.tsx",
+            "scene/Scene.spec.cts",
+        ]
+    );
+}
+
+#[test]
+fn define_project_entries_apply_their_own_include() {
+    let affected = sources_affected_by_config_change(
+        r#"
+import { defineConfig, defineProject } from 'vitest/config';
+export default defineConfig({
+  test: {
+    projects: [
+      defineProject({ test: { include: ['app/**/*.check.ts'] } }),
+    ],
+  },
+});
+"#,
+        &["app/format.check.ts", "app/format.test.ts"],
+    );
+
+    assert_eq!(affected, vec!["app/format.check.ts"]);
+}
+
+#[test]
+fn project_setup_file_change_affects_project_tests() {
+    let root = Path::new("/project");
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "/project/vitest.config.ts",
+        r#"
+export default {
+  test: {
+    projects: [
+      { test: { setupFiles: ['./scene/setup.ts'], include: ['scene/**/*.test.tsx'] } },
+    ],
+  },
+};
+"#,
+    );
+    fs.add_file("/project/scene/setup.ts", "export const setup = 1;");
+    fs.add_file("/project/scene/Scene.test.tsx", "test('scene', () => {});");
+
+    let files: Vec<PathBuf> = vec![
+        "/project/vitest.config.ts".into(),
+        "/project/scene/setup.ts".into(),
+        "/project/scene/Scene.test.tsx".into(),
+    ];
+
+    let (graph, interner) = build_graph(root, &fs, &files);
+    let changed = vec![file_id(&interner, "scene/setup.ts")];
+    let affected = AffectedSet::compute(&changed, &graph, SelectionTask::default());
+
+    assert!(
+        is_affected(&affected, &interner, "scene/Scene.test.tsx"),
+        "a project setupFiles change should affect the tests of that project"
+    );
+}
+
+#[test]
+fn project_extending_the_root_inherits_the_root_include() {
+    let affected = sources_affected_by_config_change(
+        r#"
+import { defineConfig } from 'vitest/config';
+export default defineConfig({
+  test: {
+    include: ['src/**/*.check.ts'],
+    projects: [{ extends: true, test: { name: 'node' } }],
+  },
+});
+"#,
+        &["src/a.check.ts", "src/a.test.ts"],
+    );
+
+    assert_eq!(affected, vec!["src/a.check.ts"]);
+}
+
+#[test]
+fn project_without_extends_uses_the_default_include() {
+    let affected = sources_affected_by_config_change(
+        r#"
+import { defineConfig } from 'vitest/config';
+export default defineConfig({
+  test: {
+    include: ['src/**/*.check.ts'],
+    projects: [{ test: { name: 'node' } }],
+  },
+});
+"#,
+        &["src/a.check.ts", "src/a.test.ts"],
+    );
+
+    assert_eq!(affected, vec!["src/a.test.ts"]);
+}
+
+#[test]
+fn project_root_moves_the_project_include_under_that_directory() {
+    let affected = sources_affected_by_config_change(
+        r#"
+import { defineConfig } from 'vitest/config';
+export default defineConfig({
+  test: {
+    projects: [
+      { test: { root: './packages/ui', include: ['src/**/*.test.ts'] } },
+    ],
+  },
+});
+"#,
+        &[
+            "packages/ui/src/x.test.ts",
+            "packages/ui/lib/y.test.ts",
+            "packages/api/src/z.test.ts",
+        ],
+    );
+
+    assert_eq!(affected, vec!["packages/ui/src/x.test.ts"]);
+}
+
+#[test]
+fn project_with_computed_root_keeps_the_root_include() {
+    let affected = sources_affected_by_config_change(
+        r#"
+import { resolve } from 'node:path';
+import { defineConfig } from 'vitest/config';
+export default defineConfig({
+  test: {
+    include: ['packages/**/*.test.ts'],
+    projects: [
+      { test: { root: resolve(__dirname, 'packages/ui'), include: ['src/**/*.test.ts'] } },
+    ],
+  },
+});
+"#,
+        &["packages/ui/src/x.test.ts", "tools/y.test.ts"],
+    );
+
+    assert_eq!(affected, vec!["packages/ui/src/x.test.ts"]);
+}
+
+#[test]
+fn project_with_computed_root_links_tests_below_the_project_root() {
+    let affected = sources_affected_by_config_change(
+        r#"
+import { resolve } from 'node:path';
+import { defineConfig } from 'vitest/config';
+export default defineConfig({
+  test: {
+    projects: [
+      { test: { root: resolve(__dirname, 'packages/ui'), include: ['src/**/*.check.ts'] } },
+    ],
+  },
+});
+"#,
+        &["packages/ui/src/x.check.ts"],
+    );
+
+    assert_eq!(affected, vec!["packages/ui/src/x.check.ts"]);
+}
+
+#[test]
+fn project_with_computed_root_and_dot_slash_include_links_tests_below_the_project_root() {
+    let affected = sources_affected_by_config_change(
+        r#"
+import { resolve } from 'node:path';
+import { defineConfig } from 'vitest/config';
+export default defineConfig({
+  test: {
+    projects: [
+      { test: { root: resolve(__dirname, 'packages/ui'), include: ['./src/**/*.check.ts'] } },
+    ],
+  },
+});
+"#,
+        &["packages/ui/src/x.check.ts"],
+    );
+
+    assert_eq!(affected, vec!["packages/ui/src/x.check.ts"]);
+}
+
+#[test]
+fn project_with_computed_root_inheriting_the_root_include_links_tests_below_the_project_root() {
+    let affected = sources_affected_by_config_change(
+        r#"
+import { resolve } from 'node:path';
+import { defineConfig } from 'vitest/config';
+export default defineConfig({
+  test: {
+    include: ['src/**/*.check.ts'],
+    projects: [
+      { extends: true, test: { root: resolve(__dirname, 'packages/ui') } },
+    ],
+  },
+});
+"#,
+        &["packages/ui/src/x.check.ts"],
+    );
+
+    assert_eq!(affected, vec!["packages/ui/src/x.check.ts"]);
+}
+
+#[test]
+fn project_include_outside_the_project_root_links_the_tests_it_names() {
+    let affected = sources_affected_by_config_change(
+        r#"
+import { defineConfig } from 'vitest/config';
+export default defineConfig({
+  test: {
+    projects: [
+      { test: { root: './packages/ui', include: ['../shared/src/**/*.check.ts'] } },
+    ],
+  },
+});
+"#,
+        &["packages/shared/src/x.check.ts"],
+    );
+
+    assert_eq!(affected, vec!["packages/shared/src/x.check.ts"]);
+}
+
+#[test]
+fn project_with_root_and_dir_links_tests_below_the_project_root() {
+    let affected = sources_affected_by_config_change(
+        r#"
+import { defineConfig } from 'vitest/config';
+export default defineConfig({
+  test: {
+    projects: [
+      { root: './packages', test: { dir: 'ui', include: ['src/**/*.check.ts'] } },
+    ],
+  },
+});
+"#,
+        &["packages/ui/src/x.check.ts"],
+    );
+
+    assert_eq!(affected, vec!["packages/ui/src/x.check.ts"]);
+}
+
+#[test]
+fn nested_optional_groups_in_include_match_every_variant() {
+    let affected = sources_affected_by_config_change(
+        r#"
+export default {
+  test: {
+    include: ['src/x?(a|?(b)).test.ts'],
+  },
+};
+"#,
+        &[
+            "src/x.test.ts",
+            "src/xa.test.ts",
+            "src/xb.test.ts",
+            "src/xc.test.ts",
+        ],
+    );
+
+    assert_eq!(
+        affected,
+        vec!["src/x.test.ts", "src/xa.test.ts", "src/xb.test.ts"]
     );
 }

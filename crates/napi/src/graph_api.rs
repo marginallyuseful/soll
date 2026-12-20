@@ -27,6 +27,7 @@ use soll_discovery::SourceSnapshot;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::types::{FileEdge, FileNode};
+use soll_graph::SelectionTask;
 use soll_lockfile::composite::compute_composite_hashes;
 use soll_lockfile::parser::parser_for_path;
 use soll_lockfile::types::PackageCompositeHash;
@@ -36,9 +37,9 @@ use soll_plugin::builtins::generated::header::{parse_header, replace_or_prepend_
 use soll_plugin::builtins::generated::input_hash::compute_input_hash;
 use soll_resolver::extension_probing::{build_extension_index, ExtensionIndex};
 use soll_store::git_cache::GitCache;
-use soll_store::plugin_store::{
-    PluginEdge, PluginNode, PluginSnapshot, PLUGIN_STORE_SCHEMA_VERSION,
-};
+use soll_store::plugin_store::{merge_snapshots, PluginSnapshot};
+#[cfg(not(test))]
+use soll_store::plugin_store::{PluginEdge, PluginNode, PLUGIN_STORE_SCHEMA_VERSION};
 use soll_store::traits::BlobCache;
 #[cfg(not(test))]
 use soll_store::types::CachedAnnotation;
@@ -206,7 +207,11 @@ impl SollInner {
     /// Changed file paths may be absolute or root-relative. Absolute paths
     /// are converted to root-relative before looking up in the interner,
     /// because FileIds are interned with root-relative keys.
-    pub fn get_affected_files(&self, changed_files: &[String]) -> JsAffectedResult {
+    pub fn get_affected_files(
+        &self,
+        changed_files: &[String],
+        task: SelectionTask,
+    ) -> JsAffectedResult {
         let changed_ids: Vec<soll_core::FileId> = changed_files
             .iter()
             .filter_map(|path| {
@@ -229,8 +234,11 @@ impl SollInner {
             &changed_ids,
             &changed_packages,
             &self.result.graph,
+            task,
         );
-        affected.apply_deopts(&self.result.graph, &deopts);
+        affected.apply_deopts_with_packages(&self.result.graph, &deopts, &|dir| {
+            soll_lockfile::manifest::is_bazel_package_dir(&self.root, dir)
+        });
 
         let affected_files: Vec<JsAffectedFile> = affected
             .all_files()
@@ -424,7 +432,7 @@ impl SollInner {
     pub fn get_files(&self) -> Vec<String> {
         self.result
             .graph
-            .nodes()
+            .nodes_by_path()
             .map(|n| n.path.as_str().to_owned())
             .collect()
     }
@@ -437,6 +445,7 @@ impl SollInner {
     /// from non-test dependencies that happen to match test patterns.
     pub fn get_test_files(&self) -> Vec<String> {
         // Find all config node IDs (nodes with "bun_config" annotation).
+        #[allow(clippy::disallowed_methods)]
         let config_ids: FxHashSet<FileId> = self
             .result
             .graph
@@ -455,7 +464,7 @@ impl SollInner {
         // A file is a test file if it has an edge TO a config node.
         self.result
             .graph
-            .nodes()
+            .nodes_by_path()
             .filter(|n| {
                 !config_ids.contains(&n.file_id)
                     && self
@@ -874,33 +883,7 @@ fn commit_browser_test_merged(root: &Path, new_snapshot: &PluginSnapshot) -> Res
     let existing =
         soll_store::plugin_store::read_snapshot(root, "browser-test").map_err(|e| e.to_string())?;
 
-    let merged = match existing {
-        Some(mut old) => {
-            // Merge edges: keyed by (from, to), new overwrites old.
-            let mut edge_map: HashMap<(String, String), PluginEdge> = old
-                .edges
-                .drain(..)
-                .map(|e| ((e.from.clone(), e.to.clone()), e))
-                .collect();
-            for edge in &new_snapshot.edges {
-                edge_map.insert((edge.from.clone(), edge.to.clone()), edge.clone());
-            }
-
-            // Merge nodes: keyed by path, new overwrites old.
-            let mut node_map: HashMap<String, PluginNode> =
-                old.nodes.drain(..).map(|n| (n.path.clone(), n)).collect();
-            for node in &new_snapshot.nodes {
-                node_map.insert(node.path.clone(), node.clone());
-            }
-
-            PluginSnapshot {
-                schema_version: PLUGIN_STORE_SCHEMA_VERSION,
-                nodes: node_map.into_values().collect(),
-                edges: edge_map.into_values().collect(),
-            }
-        }
-        None => new_snapshot.clone(),
-    };
+    let merged = merge_snapshots(existing, new_snapshot);
 
     soll_store::plugin_store::write_snapshot(root, "browser-test", &merged)
         .map_err(|e| e.to_string())
@@ -1007,8 +990,14 @@ impl Soll {
 
     /// Returns all files transitively affected by the given changed files.
     #[napi]
-    pub fn get_affected_files(&self, changed_files: Vec<String>) -> JsAffectedResult {
-        self.inner.get_affected_files(&changed_files)
+    pub fn get_affected_files(
+        &self,
+        changed_files: Vec<String>,
+        options: Option<crate::conversions::JsAffectedOptions>,
+    ) -> napi::Result<JsAffectedResult> {
+        let task = crate::conversions::selection_task(options.as_ref())
+            .map_err(napi::Error::from_reason)?;
+        Ok(self.inner.get_affected_files(&changed_files, task))
     }
 
     /// Returns all file paths in the graph.

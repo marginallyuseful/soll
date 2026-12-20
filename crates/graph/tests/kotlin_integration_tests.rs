@@ -5,12 +5,14 @@
 
 use std::path::Path;
 
+use soll_core::config::SollConfig;
 use soll_core::{MemoryFs, WorkspaceTopology};
 use soll_graph::affected::AffectedSet;
-use soll_graph::compose::PluginReducers;
+use soll_graph::compose::{compose_pipeline, PluginReducers};
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
 use soll_graph::reducer::builtins::kotlin::KotlinReducer;
 use soll_graph::reducer::cache::ReducerCache;
+use soll_graph::SelectionTask;
 
 /// Builds a [`PluginReducers`] containing only the Kotlin specifier reducer.
 fn kotlin_plugin_reducers() -> PluginReducers {
@@ -66,7 +68,10 @@ fn build_kotlin_project() -> soll_graph::facts_pipeline::GraphBuildResult {
         source_hash: None,
     };
     let (result, _timing) = FactsPipelineBuilder::new()
-        .with_plugin_reducers(kotlin_plugin_reducers())
+        .with_pipeline(compose_pipeline(
+            &SollConfig::default(),
+            kotlin_plugin_reducers(),
+        ))
         .build(&input, &mut ReducerCache::new());
 
     result
@@ -90,7 +95,11 @@ mod kotlin_integration {
     #[test]
     fn node_paths_are_root_relative() {
         let result = build_kotlin_project();
-        let paths: Vec<&str> = result.graph.nodes().map(|n| n.path.as_str()).collect();
+        let paths: Vec<&str> = result
+            .graph
+            .nodes_by_path()
+            .map(|n| n.path.as_str())
+            .collect();
 
         assert!(paths.contains(&"src/main/kotlin/com/example/StringHelper.kt"));
         assert!(paths.contains(&"src/main/kotlin/com/example/Logger.kt"));
@@ -116,7 +125,7 @@ mod kotlin_integration {
         let result = build_kotlin_project();
         let standalone_id = result
             .graph
-            .nodes()
+            .nodes_by_path()
             .find(|n| n.path.as_str().ends_with("Standalone.kt"))
             .map(|n| n.file_id)
             .expect("Standalone.kt node must exist");
@@ -134,24 +143,25 @@ mod kotlin_integration {
         let result = build_kotlin_project();
         let string_helper_id = result
             .graph
-            .nodes()
+            .nodes_by_path()
             .find(|n| n.path.as_str().ends_with("StringHelper.kt"))
             .map(|n| n.file_id)
             .expect("StringHelper.kt must be in the graph");
 
-        let affected = AffectedSet::compute(&[string_helper_id], &result.graph);
+        let affected =
+            AffectedSet::compute(&[string_helper_id], &result.graph, SelectionTask::default());
 
         assert!(affected.is_affected(string_helper_id));
 
         let logger_id = result
             .graph
-            .nodes()
+            .nodes_by_path()
             .find(|n| n.path.as_str().ends_with("Logger.kt"))
             .map(|n| n.file_id)
             .expect("Logger.kt must be in the graph");
         let app_id = result
             .graph
-            .nodes()
+            .nodes_by_path()
             .find(|n| n.path.as_str().ends_with("App.kt"))
             .map(|n| n.file_id)
             .expect("App.kt must be in the graph");
@@ -168,12 +178,13 @@ mod kotlin_integration {
         let result = build_kotlin_project();
         let standalone_id = result
             .graph
-            .nodes()
+            .nodes_by_path()
             .find(|n| n.path.as_str().ends_with("Standalone.kt"))
             .map(|n| n.file_id)
             .expect("Standalone.kt must be in the graph");
 
-        let affected = AffectedSet::compute(&[standalone_id], &result.graph);
+        let affected =
+            AffectedSet::compute(&[standalone_id], &result.graph, SelectionTask::default());
         assert_eq!(
             affected.all_files().len(),
             1,
@@ -214,7 +225,10 @@ mod kotlin_integration {
             source_hash: None,
         };
         let (result, _timing) = FactsPipelineBuilder::new()
-            .with_plugin_reducers(kotlin_plugin_reducers())
+            .with_pipeline(compose_pipeline(
+                &SollConfig::default(),
+                kotlin_plugin_reducers(),
+            ))
             .build(&input, &mut ReducerCache::new());
 
         assert_eq!(

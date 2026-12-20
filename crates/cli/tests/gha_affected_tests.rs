@@ -42,12 +42,12 @@ fn gha_affected_workflow_produces_file_node_in_graph() {
     let mut job_hashes: HashMap<String, Vec<u8>> = HashMap::new();
     job_hashes.insert("build".to_owned(), vec![1, 2, 3]);
     job_hashes.insert("test".to_owned(), vec![4, 5, 6]);
-    annotations.set(&GHA_JOB_HASHES, &job_hashes);
+    annotations.set_map(&GHA_JOB_HASHES, &job_hashes);
 
     let mut needs_graph: HashMap<String, Vec<String>> = HashMap::new();
     needs_graph.insert("build".to_owned(), vec![]);
     needs_graph.insert("test".to_owned(), vec!["build".to_owned()]);
-    annotations.set(&GHA_NEEDS_GRAPH, &needs_graph);
+    annotations.set_map(&GHA_NEEDS_GRAPH, &needs_graph);
 
     // Build a minimal graph with the workflow as a regular node.
     let mut graph = ImportGraph::new();

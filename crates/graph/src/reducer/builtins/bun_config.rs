@@ -155,7 +155,7 @@ impl GraphReducer for BunConfigReducer {
         // Collect all file nodes and their paths (avoid borrowing graph while mutating).
         let all_nodes: Vec<(FileId, String)> = ctx
             .graph
-            .nodes()
+            .nodes_by_path()
             .map(|n| (n.file_id, n.path.as_str().to_owned()))
             .collect();
 

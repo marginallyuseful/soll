@@ -11,32 +11,237 @@
 
 use std::path::Path;
 
+use oxc_ast::ast::Statement;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
 use soll_core::annotations::Annotations;
 use soll_core::{
     category::{DataLanguage, Language},
-    Diagnostic, DiagnosticBag, ErrorCode, FileCategory, FileId, Interner, RootRelativePath, Vfs,
+    Diagnostic, DiagnosticBag, ErrorCode, FileCategory, FileId, Interner, ModuleSpecifier,
+    RootRelativePath, Span, Vfs,
 };
+use soll_parser::types::{ExportKind, ImportRecord};
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use crate::custom::non_literal::report_non_literal_specifiers;
 use crate::custom::registry::FactCollectorRegistry;
 use crate::custom::traits::{AstContext, CollectorContext, ImportAction};
+use crate::incomplete_parse::{report_incomplete_parse, IncompleteParse, INCOMPLETE_PARSE};
+use crate::python::{
+    doctest_imports, fact_annotations, has_doctest_prompt, has_python_references, is_doctest_text,
+    PYTHON_OVERSIZED,
+};
 use crate::types::{ContentHash, FileFact};
 
-/// Maximum file size in bytes before a file is included without parsing.
+/// Gives a text file with doctest examples a Python fact, so the Python reducer adds its edges.
+/// The examples get the path refs, sites and reports of the code of a Python file.
+/// An oversized file gets the oversized Python fact; a file with no import, path ref or site gets none.
+fn extract_doctest_text(
+    path: &Path,
+    rel_path: RootRelativePath,
+    file_id: FileId,
+    interner: &mut Interner,
+    vfs: &dyn Vfs,
+    diagnostics: &mut DiagnosticBag,
+    registry: &FactCollectorRegistry,
+) -> Option<FileFact> {
+    let limit = source_parse_limit(Language::Python, &rel_path, registry) as u64;
+    let size = vfs.file_size(path).ok()?;
+    let Ok(content) = vfs.read_to_string(path) else {
+        return non_utf8_doctest_text(path, rel_path, file_id, size, vfs, diagnostics, registry);
+    };
+    if size > limit {
+        return oversized_doctest_text(&content, size, rel_path, file_id, diagnostics, registry);
+    }
+    let imports = doctest_imports(&content, &rel_path, file_id, interner);
+    let annotations = fact_annotations(&Annotations::new(), &content, rel_path.as_str());
+    if imports.is_empty() && !has_python_references(&annotations) {
+        return None;
+    }
+    report_non_literal_specifiers(&annotations, rel_path.as_str(), diagnostics);
+    Some(FileFact {
+        file_id,
+        path: rel_path,
+        category: FileCategory::Source(Language::Python),
+        content_hash: ContentHash::from_bytes(content.as_bytes()),
+        parsed: soll_parser::types::ParsedFile {
+            file_id,
+            imports,
+            exports: Vec::new(),
+            annotations: Annotations::new(),
+        },
+        annotations,
+    })
+}
+
+/// Gives a text file with a doctest prompt that is not valid UTF-8 the opaque Python fact.
+/// Soll cannot read its examples, so the taint step selects it, and the report names it.
+fn non_utf8_doctest_text(
+    path: &Path,
+    rel_path: RootRelativePath,
+    file_id: FileId,
+    size: u64,
+    vfs: &dyn Vfs,
+    diagnostics: &mut DiagnosticBag,
+    registry: &FactCollectorRegistry,
+) -> Option<FileFact> {
+    let bytes = vfs.read(path).ok()?;
+    if !has_doctest_prompt(&String::from_utf8_lossy(&bytes)) {
+        return None;
+    }
+    if size > source_parse_limit(Language::Python, &rel_path, registry) as u64 {
+        report_oversized_file(Language::Python, &rel_path, size, registry, diagnostics);
+    } else {
+        report_non_utf8_file(&rel_path, diagnostics);
+    }
+    Some(opaque_python_fact(
+        ContentHash::from_bytes(&bytes),
+        rel_path,
+        file_id,
+    ))
+}
+
+/// Gives a Python file that the VFS cannot read as UTF-8 the opaque Python fact.
+/// The fact has the hash of the raw bytes. A file that the VFS cannot read at all gets no fact.
+fn opaque_python_fact_of_bytes(
+    path: &Path,
+    rel_path: &RootRelativePath,
+    file_id: FileId,
+    vfs: &dyn Vfs,
+) -> Option<FileFact> {
+    let bytes = vfs.read(path).ok()?;
+    Some(opaque_python_fact(
+        ContentHash::from_bytes(&bytes),
+        rel_path.clone(),
+        file_id,
+    ))
+}
+
+fn read_failure(rel_path: &RootRelativePath, error: &std::io::Error) -> Diagnostic {
+    Diagnostic::new(
+        ErrorCode::IoError,
+        format!("cannot read {}: {}", rel_path.as_str(), error),
+    )
+    .with_file(rel_path.as_str().to_owned())
+}
+
+/// Reports a Python file or doctest text file that soll cannot read as UTF-8.
+pub(crate) fn report_non_utf8_file(rel_path: &RootRelativePath, diagnostics: &mut DiagnosticBag) {
+    diagnostics.push(
+        Diagnostic::new(
+            ErrorCode::IoError,
+            format!(
+                "cannot read {}: the file is not valid UTF-8, so soll selects every test that can reach it",
+                rel_path.as_str()
+            ),
+        )
+        .with_file(rel_path.as_str().to_owned()),
+    );
+}
+
+/// Returns `true` for the opaque fact of a Python file within its parse limit.
+/// Such a fact comes from a file that is not valid UTF-8, because no other file gets it.
+pub(crate) fn is_non_utf8_python_fact(
+    fact: &FileFact,
+    size: u64,
+    registry: &FactCollectorRegistry,
+) -> bool {
+    matches!(fact.category, FileCategory::Source(Language::Python))
+        && fact.annotations.get(&PYTHON_OVERSIZED).unwrap_or_default()
+        && size <= source_parse_limit(Language::Python, &fact.path, registry) as u64
+}
+
+fn opaque_python_fact(
+    content_hash: ContentHash,
+    rel_path: RootRelativePath,
+    file_id: FileId,
+) -> FileFact {
+    let mut annotations = Annotations::new();
+    annotations.set(&PYTHON_OVERSIZED, &true);
+    FileFact {
+        file_id,
+        path: rel_path,
+        category: FileCategory::Source(Language::Python),
+        content_hash,
+        parsed: soll_parser::types::ParsedFile {
+            file_id,
+            imports: Vec::new(),
+            exports: Vec::new(),
+            annotations: Annotations::new(),
+        },
+        annotations,
+    }
+}
+
+/// Gives an oversized text file with a doctest prompt the fact of an oversized Python file.
+/// The graph treats the file as opaque, and the report names it.
+fn oversized_doctest_text(
+    content: &str,
+    size: u64,
+    rel_path: RootRelativePath,
+    file_id: FileId,
+    diagnostics: &mut DiagnosticBag,
+    registry: &FactCollectorRegistry,
+) -> Option<FileFact> {
+    if !has_doctest_prompt(content) {
+        return None;
+    }
+    report_oversized_file(Language::Python, &rel_path, size, registry, diagnostics);
+    Some(opaque_python_fact(
+        ContentHash::from_bytes(content.as_bytes()),
+        rel_path,
+        file_id,
+    ))
+}
+
+/// Size in bytes above which a file is included without parsing.
 ///
-/// Files above this threshold are included as leaf nodes with a content hash
-/// but are not parsed for imports or exports. This preserves change detection
-/// (the hash changes when the file is rebuilt) while avoiding the I/O and CPU
-/// cost of parsing bundled output files (e.g. `dist/index.js`) that will
-/// never have meaningful import edges.
-///
-/// 100 KiB is chosen to include all hand-written source and test files
-/// (the largest observed test file is ~81 KiB) while still skipping the
-/// parse phase for bundled output which is typically hundreds of KiB or more.
+/// Files above this limit are leaf nodes with a content hash but no imports or
+/// exports. JavaScript, TypeScript and Python sources use [`MAX_TYPESCRIPT_PARSE_SIZE`]
+/// unless a collector claims them as bundled output.
 pub(crate) const MAX_PARSE_SIZE: usize = 100 * 1024;
+
+/// Size in bytes above which a JavaScript, TypeScript or Python source is not parsed.
+pub const MAX_TYPESCRIPT_PARSE_SIZE: usize = 2 * 1024 * 1024;
+
+fn source_parse_limit(
+    language: Language,
+    rel_path: &RootRelativePath,
+    registry: &FactCollectorRegistry,
+) -> usize {
+    let has_large_limit = language.is_typescript_family() || language.is_python();
+    if has_large_limit && !registry.needs_oversized_file_collect(rel_path) {
+        MAX_TYPESCRIPT_PARSE_SIZE
+    } else {
+        MAX_PARSE_SIZE
+    }
+}
+
+/// Pushes an [`ErrorCode::OversizedFile`] diagnostic when `size` is above the parse limit.
+///
+/// Files that a collector claims through `oversized_file_filter` get no diagnostic.
+pub(crate) fn report_oversized_file(
+    language: Language,
+    rel_path: &RootRelativePath,
+    size: u64,
+    registry: &FactCollectorRegistry,
+    diagnostics: &mut DiagnosticBag,
+) {
+    let parse_limit = source_parse_limit(language, rel_path, registry);
+    if size > parse_limit as u64 && !registry.needs_oversized_file_collect(rel_path) {
+        let rel_str = rel_path.as_str();
+        diagnostics.push(
+            Diagnostic::new(
+                ErrorCode::OversizedFile,
+                format!(
+                    "included {rel_str} without parsing ({size} bytes exceeds {parse_limit} byte parse threshold)"
+                ),
+            )
+            .with_file(rel_str.to_owned()),
+        );
+    }
+}
 
 /// Extracts a [`FileFact`] from a single file.
 ///
@@ -44,9 +249,13 @@ pub(crate) const MAX_PARSE_SIZE: usize = 100 * 1024;
 /// not a supported source file or data file with a matching collector, the path
 /// is outside the project root, or the VFS cannot read it (in the last case an
 /// [`ErrorCode::IoError`] diagnostic is also pushed).
+/// A Python file or a doctest text file with a prompt that is not valid UTF-8 gets the same
+/// diagnostic and an opaque fact with [`PYTHON_OVERSIZED`], so the taint step selects it.
 ///
-/// Files exceeding [`MAX_PARSE_SIZE`] are included as leaf nodes: they get a
-/// content hash for change detection but have empty `imports` and `exports`.
+/// Files above their parse limit ([`MAX_PARSE_SIZE`], or
+/// [`MAX_TYPESCRIPT_PARSE_SIZE`] for JavaScript, TypeScript and Python sources) are
+/// included as leaf nodes: they get a content hash for change detection but
+/// have empty `imports` and `exports`.
 /// An [`ErrorCode::OversizedFile`] diagnostic is pushed and `Some(FileFact)`
 /// is returned.
 ///
@@ -119,12 +328,25 @@ pub fn extract_file_fact(
         );
     }
 
+    if !matches!(category, FileCategory::Source(_)) && is_doctest_text(rel_path.as_str()) {
+        return extract_doctest_text(
+            path,
+            rel_path,
+            file_id,
+            interner,
+            vfs,
+            diagnostics,
+            registry,
+        );
+    }
+
     let language = match category {
         FileCategory::Source(lang)
             if lang.is_typescript_family()
                 || lang.is_kotlin()
                 || lang.is_php()
                 || lang.is_rust()
+                || lang.is_python()
                 || lang.is_gha() =>
         {
             lang
@@ -139,29 +361,17 @@ pub fn extract_file_fact(
     // are not parsed for imports. This lets them participate in change detection
     // (their hash changes when the file changes) without spending CPU on parsing.
     match vfs.file_size(path) {
-        Ok(size) if size > MAX_PARSE_SIZE as u64 => {
-            let rel_str = rel_path.as_str();
-            // Suppress the diagnostic for files that a collector explicitly
-            // opted into via oversized_file_filter (e.g. generated dist files).
-            // These are expected to be large and the warning is noise.
+        Ok(size) if size > source_parse_limit(language, &rel_path, registry) as u64 => {
+            report_oversized_file(language, &rel_path, size, registry, diagnostics);
             let collector_expects_oversized = registry.needs_oversized_file_collect(&rel_path);
-            if !collector_expects_oversized {
-                diagnostics.push(
-                    Diagnostic::new(
-                        ErrorCode::OversizedFile,
-                        format!(
-                            "included {} without parsing ({} bytes exceeds {} byte parse threshold)",
-                            rel_str, size, MAX_PARSE_SIZE,
-                        ),
-                    )
-                    .with_file(rel_str.to_owned()),
-                );
-            }
             // Read the file to compute a content hash for change detection.
             // Even though we skip parsing, the hash allows BFS propagation to
             // fire when this file's content changes (e.g. a rebuilt dist/index.js).
             let content = match vfs.read_to_string(path) {
                 Ok(s) => s,
+                Err(_) if language.is_python() => {
+                    return opaque_python_fact_of_bytes(path, &rel_path, file_id, vfs)
+                }
                 Err(_) => return None,
             };
             let content_hash = ContentHash::from_bytes(content.as_bytes());
@@ -191,6 +401,9 @@ pub fn extract_file_fact(
                         // (they have no parsed imports to modify).
                     }
                 }
+            }
+            if language.is_python() {
+                annotations.set(&PYTHON_OVERSIZED, &true);
             }
 
             return Some(FileFact {
@@ -225,14 +438,16 @@ pub fn extract_file_fact(
     let content = match vfs.read_to_string(path) {
         Ok(s) => s,
         Err(err) => {
-            diagnostics.push(
-                Diagnostic::new(
-                    ErrorCode::IoError,
-                    format!("cannot read {}: {}", path.display(), err),
-                )
-                .with_file(path.to_string_lossy().into_owned()),
-            );
-            return None;
+            let opaque = language
+                .is_python()
+                .then(|| opaque_python_fact_of_bytes(path, &rel_path, file_id, vfs))
+                .flatten();
+            if opaque.is_some() {
+                report_non_utf8_file(&rel_path, diagnostics);
+            } else {
+                diagnostics.push(read_failure(&rel_path, &err));
+            }
+            return opaque;
         }
     };
 
@@ -258,6 +473,30 @@ pub fn extract_file_fact(
             content_hash,
             parsed,
             annotations: Annotations::new(),
+        });
+    }
+
+    if matches!(language, Language::Python) {
+        let mut parsed = soll_parser::traits::LanguageParser::parse(
+            &soll_parser::PythonParser,
+            &content,
+            &rel_path,
+            file_id,
+            interner,
+            diagnostics,
+        );
+        parsed
+            .imports
+            .extend(doctest_imports(&content, &rel_path, file_id, interner));
+        let annotations = fact_annotations(&parsed.annotations, &content, rel_path.as_str());
+        report_non_literal_specifiers(&annotations, rel_path.as_str(), diagnostics);
+        return Some(FileFact {
+            file_id,
+            path: rel_path,
+            category,
+            content_hash,
+            parsed,
+            annotations,
         });
     }
 
@@ -316,25 +555,7 @@ pub fn extract_file_fact(
                 annotations.merge(output.annotations);
             }
 
-            for (specifier, action) in merged_actions {
-                match action {
-                    ImportAction::Add { span } => {
-                        parsed.imports.push(soll_parser::types::ImportRecord {
-                            specifier,
-                            names: vec![],
-                            default: None,
-                            namespace: None,
-                            is_type_only: false,
-                            is_side_effect: false,
-                            is_dynamic: true,
-                            span,
-                        });
-                    }
-                    ImportAction::Remove => {
-                        parsed.imports.retain(|imp| imp.specifier != specifier);
-                    }
-                }
-            }
+            apply_import_actions(merged_actions, &mut parsed.imports, interner);
         }
 
         return Some(FileFact {
@@ -400,25 +621,7 @@ pub fn extract_file_fact(
                 annotations.merge(output.annotations);
             }
 
-            for (specifier, action) in merged_actions {
-                match action {
-                    ImportAction::Add { span } => {
-                        parsed.imports.push(soll_parser::types::ImportRecord {
-                            specifier,
-                            names: vec![],
-                            default: None,
-                            namespace: None,
-                            is_type_only: false,
-                            is_side_effect: false,
-                            is_dynamic: true,
-                            span,
-                        });
-                    }
-                    ImportAction::Remove => {
-                        parsed.imports.retain(|imp| imp.specifier != specifier);
-                    }
-                }
-            }
+            apply_import_actions(merged_actions, &mut parsed.imports, interner);
         }
 
         return Some(FileFact {
@@ -462,7 +665,10 @@ pub fn extract_file_fact(
         language,
         Language::TypeScriptReact | Language::JavaScriptReact
     );
-    let is_dts = path.to_string_lossy().ends_with(".d.ts");
+    let is_dts = {
+        let name = path.to_string_lossy();
+        name.ends_with(".d.ts") || name.ends_with(".d.mts") || name.ends_with(".d.cts")
+    };
 
     // Step 7: parse the file for imports, exports, and dynamic imports.
     // Record the diagnostic count before parsing so that any diagnostics the
@@ -480,6 +686,16 @@ pub fn extract_file_fact(
         }
     }
 
+    let mut annotations = Annotations::new();
+    if soll_parser::ts_parser::has_unscanned_module_statement(&content, &parsed) {
+        if let Some(report) =
+            recover_unscanned_imports(&content, source_type(is_tsx, is_dts), &mut parsed, interner)
+        {
+            annotations.set(&INCOMPLETE_PARSE, &report);
+            report_incomplete_parse(&annotations, rel_path.as_str(), diagnostics);
+        }
+    }
+
     // Step 8: run fact collectors if any registered collector needs deep AST
     // parsing for this specific file. Re-parse with oxc to get the Program AST
     // for collectors. parse_typescript allocates its own arena and drops it
@@ -488,17 +704,9 @@ pub fn extract_file_fact(
     //
     // needs_deep_parse() checks each collector's language scope, AST requirement,
     // and optional file filter to decide per-file whether deep parsing is needed.
-    let mut annotations = Annotations::new();
     if registry.needs_deep_parse(&rel_path, language) {
         let allocator = oxc_allocator::Allocator::default();
-        let source_type = if is_tsx {
-            SourceType::tsx()
-        } else if is_dts {
-            SourceType::d_ts()
-        } else {
-            SourceType::ts()
-        };
-        let parser_ret = Parser::new(&allocator, &content, source_type).parse();
+        let parser_ret = Parser::new(&allocator, &content, source_type(is_tsx, is_dts)).parse();
 
         let ctx = CollectorContext {
             ast: AstContext::TypeScript {
@@ -529,26 +737,8 @@ pub fn extract_file_fact(
             annotations.merge(output.annotations);
         }
 
-        // Apply merged actions to the parsed file.
-        for (specifier, action) in merged_actions {
-            match action {
-                ImportAction::Add { span } => {
-                    parsed.imports.push(soll_parser::types::ImportRecord {
-                        specifier,
-                        names: vec![],
-                        default: None,
-                        namespace: None,
-                        is_type_only: false,
-                        is_side_effect: false,
-                        is_dynamic: true,
-                        span,
-                    });
-                }
-                ImportAction::Remove => {
-                    parsed.imports.retain(|imp| imp.specifier != specifier);
-                }
-            }
-        }
+        apply_import_actions(merged_actions, &mut parsed.imports, interner);
+        report_non_literal_specifiers(&annotations, rel_path.as_str(), diagnostics);
     }
 
     // Step 9: run collectors whose data_file_filter matches this source file.
@@ -582,6 +772,122 @@ pub fn extract_file_fact(
         parsed,
         annotations,
     })
+}
+
+fn apply_import_actions(
+    actions: HashMap<ModuleSpecifier, ImportAction>,
+    imports: &mut Vec<ImportRecord>,
+    interner: &Interner,
+) {
+    let mut added: Vec<(Span, ModuleSpecifier)> = Vec::new();
+    for (specifier, action) in actions {
+        match action {
+            ImportAction::Add { span } => added.push((span, specifier)),
+            ImportAction::Remove => imports.retain(|import| import.specifier != specifier),
+        }
+    }
+    added.sort_unstable_by(|(left_span, left), (right_span, right)| {
+        (left_span.start, left_span.end)
+            .cmp(&(right_span.start, right_span.end))
+            .then_with(|| left.resolve(interner).cmp(right.resolve(interner)))
+    });
+    imports.extend(added.into_iter().map(|(span, specifier)| ImportRecord {
+        all_specifiers_type: false,
+        specifier,
+        names: vec![],
+        default: None,
+        namespace: None,
+        is_type_only: false,
+        is_side_effect: false,
+        is_dynamic: true,
+        span,
+    }));
+}
+
+/// Selects the oxc source type for a JavaScript or TypeScript file.
+fn source_type(is_tsx: bool, is_dts: bool) -> SourceType {
+    if is_tsx {
+        SourceType::tsx()
+    } else if is_dts {
+        SourceType::d_ts()
+    } else {
+        SourceType::ts()
+    }
+}
+
+/// Adds the module statements that the import scanner left out of `parsed`
+/// and returns what an [`ErrorCode::IncompleteParse`] diagnostic reports.
+///
+/// The full parser reads `content` and lists the source of each top-level
+/// static import and re-export. A statement that `parsed` does not have at
+/// the same start offset with the same source is added as an import record,
+/// so the graph gets the edge. Text that only looks like an import (in a
+/// template literal or a comment) is not in the syntax tree and causes no
+/// change. When the full parser cannot read the file, nothing can be
+/// recovered and the report says so.
+fn recover_unscanned_imports(
+    content: &str,
+    source_type: SourceType,
+    parsed: &mut soll_parser::ParsedFile,
+    interner: &mut Interner,
+) -> Option<IncompleteParse> {
+    let allocator = oxc_allocator::Allocator::default();
+    let parser_ret = Parser::new(&allocator, content, source_type).parse();
+    if parser_ret.panicked {
+        return Some(IncompleteParse::Unreadable);
+    }
+
+    let mut scanned: HashSet<(u32, ModuleSpecifier)> = parsed
+        .imports
+        .iter()
+        .map(|import| (import.span.start, import.specifier))
+        .collect();
+    for export in &parsed.exports {
+        match export.kind {
+            ExportKind::ReExportNamed { source }
+            | ExportKind::ReExportWildcard { source }
+            | ExportKind::ReExportNamespace { source, .. } => {
+                scanned.insert((export.span.start, source));
+            }
+            ExportKind::Named | ExportKind::Default => {}
+        }
+    }
+
+    let mut recovered: Vec<String> = Vec::new();
+    let mut first_span: Option<Span> = None;
+    for statement in &parser_ret.program.body {
+        let (source, statement_span) = match statement {
+            Statement::ImportDeclaration(import) => (&import.source, import.span),
+            Statement::ExportAllDeclaration(export) => (&export.source, export.span),
+            Statement::ExportNamedDeclaration(export) => match &export.source {
+                Some(source) => (source, export.span),
+                None => continue,
+            },
+            _ => continue,
+        };
+        let specifier = ModuleSpecifier::new(interner.intern(source.value.as_str()));
+        if scanned.insert((statement_span.start, specifier)) {
+            let span = Span {
+                start: statement_span.start,
+                end: statement_span.end,
+            };
+            recovered.push(source.value.to_string());
+            first_span.get_or_insert(span);
+            parsed.imports.push(ImportRecord {
+                all_specifiers_type: false,
+                specifier,
+                names: vec![],
+                default: None,
+                namespace: None,
+                is_type_only: false,
+                is_side_effect: true,
+                is_dynamic: false,
+                span,
+            });
+        }
+    }
+
+    first_span.map(|first| IncompleteParse::recovered(recovered, first, content))
 }
 
 /// Extracts a [`FileFact`] from a JSON or TOML data file by running matching collectors.
@@ -701,7 +1007,16 @@ fn extract_data_file(
             }
         }
     } else {
-        match serde_json::from_str(&content) {
+        let json_text = if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(soll_core::jsonc::is_jsonc_file_name)
+        {
+            soll_core::jsonc::strip_jsonc(&content)
+        } else {
+            std::borrow::Cow::Borrowed(content.as_str())
+        };
+        match serde_json::from_str(&json_text) {
             Ok(v) => v,
             Err(err) => {
                 diagnostics.push(

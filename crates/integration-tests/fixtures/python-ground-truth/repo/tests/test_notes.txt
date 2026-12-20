@@ -1,0 +1,5 @@
+Doctest text file that the test*.txt glob collects.
+
+>>> from basic.math_ops import add
+>>> add(1, 2)
+3

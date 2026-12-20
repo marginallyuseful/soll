@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 use serde_json::Value;
+use soll_core::json::sorted_entries;
 
 use crate::error::LockfileError;
 use crate::parser::LockfileParser;
@@ -68,7 +69,7 @@ fn parse_v2_packages(
 ) -> std::collections::HashMap<String, PackageSnapshot> {
     let mut result = std::collections::HashMap::new();
 
-    for (key, entry) in packages {
+    for (key, entry) in sorted_entries(packages) {
         // Skip root entry.
         if key.is_empty() {
             continue;
@@ -132,7 +133,7 @@ fn collect_v1_recursive(
     deps: &serde_json::Map<String, Value>,
     result: &mut std::collections::HashMap<String, PackageSnapshot>,
 ) {
-    for (name, entry) in deps {
+    for (name, entry) in sorted_entries(deps) {
         let version = entry
             .get("version")
             .and_then(Value::as_str)
@@ -184,7 +185,7 @@ fn collect_deps_v2(entry: &Value) -> BTreeMap<String, String> {
 
     for key in &["dependencies", "peerDependencies", "optionalDependencies"] {
         if let Some(m) = entry.get(key).and_then(Value::as_object) {
-            for (dep, ver) in m {
+            for (dep, ver) in sorted_entries(m) {
                 if let Some(ver_str) = ver.as_str() {
                     map.insert(dep.clone(), ver_str.to_string());
                 }
@@ -201,7 +202,7 @@ fn collect_deps_v2(entry: &Value) -> BTreeMap<String, String> {
 fn collect_string_map(value: Option<&Value>) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
     if let Some(Value::Object(obj)) = value {
-        for (k, v) in obj {
+        for (k, v) in sorted_entries(obj) {
             if let Some(s) = v.as_str() {
                 map.insert(k.clone(), s.to_string());
             }

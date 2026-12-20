@@ -293,3 +293,43 @@ fn parse_real_repo_index() {
         ls_count
     );
 }
+
+#[test]
+fn cache_tree_root_equals_the_head_tree_after_a_commit() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let root = dir.path();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    git(&["init", "-q"]);
+    git(&["config", "user.email", "t@t"]);
+    git(&["config", "user.name", "t"]);
+    git(&["config", "commit.gpgsign", "false"]);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/a.ts"), "one").unwrap();
+    std::fs::write(root.join("b.ts"), "two").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "init"]);
+    std::fs::write(root.join("src/a.ts"), "three").unwrap();
+    git(&["commit", "-q", "-a", "-m", "edit"]);
+
+    let tree_hex = git(&["rev-parse", "HEAD^{tree}"]);
+    let index = GitIndex::parse(&std::fs::read(root.join(".git/index")).unwrap()).unwrap();
+    let root_oid = index.cache_tree_root().expect("cache tree present");
+    let hex: String = root_oid.iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(hex, tree_hex.trim());
+
+    std::fs::write(root.join("c.ts"), "new").unwrap();
+    git(&["add", "c.ts"]);
+    let index = GitIndex::parse(&std::fs::read(root.join(".git/index")).unwrap()).unwrap();
+    assert_ne!(
+        index.cache_tree_root().map(|o| o.to_vec()),
+        Some(root_oid.to_vec())
+    );
+}

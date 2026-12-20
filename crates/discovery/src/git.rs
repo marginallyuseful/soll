@@ -118,8 +118,9 @@ impl GitSourceDiscovery {
         if needs_refresh {
             // Handle missing index (e.g. freshly initialised repo with no commits).
             let index = match std::fs::read(&index_path) {
-                Ok(data) => GitIndex::parse(&data)
-                    .ok_or_else(|| DiscoveryError::Git("failed to parse .git/index".into()))?,
+                Ok(data) => {
+                    parse_index_with_mtime(&data, current_stat.as_ref().map(|stat| stat.mtime))?
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                     GitIndex::from_entries(Vec::new())
                 }
@@ -225,9 +226,9 @@ impl GitSourceDiscovery {
         let git_dir = resolve_git_dir(root)
             .ok_or_else(|| DiscoveryError::Git("not a git repository (no .git found)".into()))?;
         let index_path = git_dir.join("index");
+        let index_mtime = index_stat_from_path(&index_path).map(|stat| stat.mtime);
         let git_index = match std::fs::read(&index_path) {
-            Ok(data) => GitIndex::parse(&data)
-                .ok_or_else(|| DiscoveryError::Git("failed to parse .git/index".into()))?,
+            Ok(data) => parse_index_with_mtime(&data, index_mtime)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 GitIndex::from_entries(Vec::new())
             }
@@ -254,7 +255,7 @@ impl GitSourceDiscovery {
         // rules, so the Watchman file list is reasonably close to what
         // gitignore would produce. Fall back to the ignore-crate parallel
         // walker when Watchman is not configured or the query fails.
-        let novel_untracked: Vec<(PathBuf, String)> = {
+        let mut novel_untracked: Vec<(PathBuf, String)> = {
             let tracked_set: HashSet<&str> = tracked_relatives.iter().map(|s| s.as_str()).collect();
 
             let watchman_result = if has_watchman_fsmonitor(&git_dir) {
@@ -284,6 +285,7 @@ impl GitSourceDiscovery {
                     .collect()
             }
         };
+        novel_untracked.sort_unstable_by(|left, right| left.1.cmp(&right.1));
 
         let mut files = tracked;
         let mut relatives = tracked_relatives;
@@ -346,12 +348,12 @@ impl GitSourceDiscovery {
         })?;
 
         // Resolve base ref.
-        let base_oid = resolve_ref_to_oid(&odb, root, base_ref).ok_or_else(|| {
-            DiscoveryError::InvalidBaseRef {
+        let base_oid = odb
+            .resolve_rev(base_ref)
+            .map_err(|err| DiscoveryError::InvalidBaseRef {
                 ref_name: base_ref.to_string(),
-                reason: format!("cannot resolve '{base_ref}'"),
-            }
-        })?;
+                reason: err.reason,
+            })?;
 
         // Resolve HEAD.
         let head_oid = odb
@@ -456,7 +458,7 @@ impl GitSourceDiscovery {
         // Try in-process merge-base first.
         if let Some(odb) = GitOdb::open(root) {
             if let Some(head_oid) = odb.resolve_ref("HEAD") {
-                if let Some(branch_oid) = resolve_ref_to_oid(&odb, root, branch) {
+                if let Ok(branch_oid) = odb.resolve_rev(branch) {
                     if let Some(base_oid) = odb.merge_base(&head_oid, &branch_oid) {
                         return Ok(soll_git_odb::bytes_to_hex(&base_oid));
                     }
@@ -490,7 +492,7 @@ impl GitSourceDiscovery {
     /// the path has no blob at that revision.
     pub fn read_file_at_rev(root: &Path, rev: &str, rel_path: &str) -> Option<String> {
         let odb = GitOdb::open(root)?;
-        let commit_oid = resolve_rev_to_oid(&odb, rev)?;
+        let commit_oid = odb.resolve_rev(rev).ok()?;
         let tree = odb.collect_tree_oids(&commit_oid)?;
         let blob_oid = tree.get(rel_path)?;
         let obj = odb.read_object(blob_oid)?;
@@ -732,58 +734,16 @@ fn resolve_git_dir(root: &Path) -> Option<PathBuf> {
     }
 }
 
-/// Resolve a ref (possibly symbolic) to a 20-byte OID via the git-odb crate.
-///
-/// Handles both direct SHA refs and short branch names like `"main"` by
-/// trying `refs/heads/<name>` as a fallback.
-/// Resolves `rev` to a commit OID, additionally supporting a trailing
-/// `~N` suffix (first-parent ancestor walk), e.g. `"HEAD~1"`. Falls back
-/// to [`resolve_ref_to_oid`] (direct ref, hex SHA, branch, or tag name)
-/// when there is no `~` suffix.
-///
-/// For `~N` syntax: returns the Nth first-parent ancestor ONLY if exactly
-/// N ancestors exist in the history. Returns `None` if the commit chain is
-/// shorter than N (e.g. `HEAD~5` in a 2-commit repo returns `None`).
-fn resolve_rev_to_oid(odb: &GitOdb, rev: &str) -> Option<[u8; 20]> {
-    if let Some((base, n_str)) = rev.split_once('~') {
-        let n: u32 = n_str.parse().ok()?;
-        let base_oid = resolve_rev_to_oid(odb, base)?;
-        if n == 0 {
-            return Some(base_oid);
-        }
-        let ancestors = odb.walk_ancestors(&base_oid, n);
-        if ancestors.len() == n as usize {
-            ancestors.last().copied()
-        } else {
-            None
-        }
-    } else {
-        resolve_ref_to_oid(odb, Path::new(""), rev)
-    }
-}
-
-fn resolve_ref_to_oid(odb: &GitOdb, _root: &Path, refname: &str) -> Option<[u8; 20]> {
-    // Try as a direct ref first (e.g. "HEAD", "refs/heads/main", or a full hex SHA).
-    if let Some(oid) = odb.resolve_ref(refname) {
-        return Some(oid);
-    }
-
-    // Try as a hex SHA.
-    if refname.len() == 40 {
-        if let Some(oid) = soll_git_odb::hex_to_bytes(refname) {
-            return Some(oid);
-        }
-    }
-
-    // Try as a branch name.
-    let branch_ref = format!("refs/heads/{refname}");
-    if let Some(oid) = odb.resolve_ref(&branch_ref) {
-        return Some(oid);
-    }
-
-    // Try as a tag.
-    let tag_ref = format!("refs/tags/{refname}");
-    odb.resolve_ref(&tag_ref)
+fn parse_index_with_mtime(
+    data: &[u8],
+    mtime: Option<SystemTime>,
+) -> Result<GitIndex, DiscoveryError> {
+    let index = GitIndex::parse(data)
+        .ok_or_else(|| DiscoveryError::Git("failed to parse .git/index".into()))?;
+    Ok(match mtime {
+        Some(mtime) => index.with_file_mtime(mtime),
+        None => index,
+    })
 }
 
 /// Read the stat identity (mtime + size) of an index file path.

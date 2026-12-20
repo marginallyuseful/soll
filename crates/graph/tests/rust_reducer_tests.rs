@@ -51,7 +51,7 @@ fn insert_rust_fact(
 
     let mut parsed_annotations = Annotations::new();
     if !kind_map.is_empty() {
-        parsed_annotations.set(&soll_parser::rust::RUST_KIND, &kind_map);
+        parsed_annotations.set_map(&soll_parser::rust::RUST_KIND, &kind_map);
     }
 
     let fact = FileFact {
@@ -733,6 +733,153 @@ mod rust_pipeline {
         assert!(
             rust_pos < exact_pos,
             "RustReducer must appear before ExactMatchReducer in debug output"
+        );
+    }
+}
+
+mod rust_glob_specifier {
+    use super::*;
+
+    fn resolve(
+        specifier: &str,
+        from_rel: &str,
+        kinds: &[(&str, &str)],
+        path_overrides: &[(&str, &str)],
+        files: &[&str],
+    ) -> (SpecifierResolution, Interner) {
+        let reducer = RustReducer::new();
+        let mut graph = ImportGraph::default();
+        let mut interner = Interner::new();
+        let mut vfs = MemoryFs::new();
+        for file in files {
+            vfs.add_file(&format!("/p/{file}"), "");
+        }
+        let topology = single_crate_topology("crates/alpha", "alpha");
+
+        let path = RootRelativePath::new(from_rel.to_string());
+        let file_id = FileId::from_root_relative(&path, &mut interner);
+        let to_map = |pairs: &[(&str, &str)]| -> HashMap<String, String> {
+            pairs
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect()
+        };
+        let mut annotations = Annotations::new();
+        annotations.set_map(&soll_parser::rust::RUST_KIND, &to_map(kinds));
+        if !path_overrides.is_empty() {
+            annotations.set_map(
+                &soll_parser::rust::RUST_PATH_OVERRIDE,
+                &to_map(path_overrides),
+            );
+        }
+        let mut facts = FactsMap::new();
+        facts.insert(FileFact {
+            file_id,
+            path,
+            category: FileCategory::Source(Language::Rust),
+            content_hash: ContentHash::from_bytes(b"stub"),
+            parsed: ParsedFile {
+                file_id,
+                imports: vec![],
+                exports: vec![],
+                annotations,
+            },
+            annotations: Annotations::new(),
+        });
+
+        let mut diags = DiagnosticBag::new();
+        let mut cache = ReducerCache::new();
+        let result = {
+            let mut ctx = make_ctx(
+                &mut graph,
+                &mut interner,
+                &vfs,
+                &mut diags,
+                &topology,
+                &facts,
+                &mut cache,
+            );
+            reducer.resolve_specifier(specifier, Path::new(from_rel), &mut ctx)
+        };
+        (result, interner)
+    }
+
+    fn resolved(rel: &str, interner: &mut Interner) -> SpecifierResolution {
+        let path = RootRelativePath::new(rel.to_string());
+        SpecifierResolution::Resolved {
+            file_id: FileId::from_root_relative(&path, interner),
+        }
+    }
+
+    const NESTED: [&str; 4] = [
+        "crates/alpha/src/lib.rs",
+        "crates/alpha/src/x.rs",
+        "crates/alpha/src/a.rs",
+        "crates/alpha/src/a/x.rs",
+    ];
+
+    const NESTED_KINDS: [(&str, &str); 2] = [("x", "ModDeclaration"), ("x::*", "CrateRelative")];
+
+    #[test]
+    fn rust_glob_specifier_of_a_crate_path_resolves_to_the_crate_module() {
+        let (result, mut interner) =
+            resolve("x::*", "crates/alpha/src/a.rs", &NESTED_KINDS, &[], &NESTED);
+
+        assert_eq!(result, resolved("crates/alpha/src/x.rs", &mut interner));
+    }
+
+    #[test]
+    fn rust_glob_specifier_leaves_the_mod_declaration_on_the_child_module() {
+        let (result, mut interner) =
+            resolve("x", "crates/alpha/src/a.rs", &NESTED_KINDS, &[], &NESTED);
+
+        assert_eq!(result, resolved("crates/alpha/src/a/x.rs", &mut interner));
+    }
+
+    #[test]
+    fn rust_glob_specifier_of_a_parent_path_resolves_from_the_parent_module() {
+        let (result, mut interner) = resolve(
+            "x::*",
+            "crates/alpha/src/a/b.rs",
+            &[("x::*", "SuperRelative")],
+            &[],
+            &["crates/alpha/src/a/b.rs", "crates/alpha/src/x.rs"],
+        );
+
+        assert_eq!(result, resolved("crates/alpha/src/x.rs", &mut interner));
+    }
+
+    #[test]
+    fn rust_glob_specifier_of_a_declared_module_uses_the_path_attribute() {
+        let (result, mut interner) = resolve(
+            "types::*",
+            "crates/alpha/src/lib.rs",
+            &[("types", "ModDeclaration"), ("types::*", "ModDeclaration")],
+            &[("types", "custom.rs")],
+            &["crates/alpha/src/lib.rs", "crates/alpha/src/custom.rs"],
+        );
+
+        assert_eq!(
+            result,
+            resolved("crates/alpha/src/custom.rs", &mut interner)
+        );
+    }
+
+    #[test]
+    fn rust_glob_specifier_of_an_unknown_crate_is_external() {
+        let (result, _) = resolve(
+            "serde::de::*",
+            "crates/alpha/src/lib.rs",
+            &[("serde::de::*", "ExternCrate")],
+            &[],
+            &["crates/alpha/src/lib.rs"],
+        );
+
+        assert_eq!(
+            result,
+            SpecifierResolution::External {
+                package_name: "serde".to_string()
+            }
         );
     }
 }

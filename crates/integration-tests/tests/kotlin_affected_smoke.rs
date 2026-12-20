@@ -12,6 +12,7 @@ use soll_discovery::MavenWorkspaceDiscovery;
 use soll_graph::affected::AffectedSet;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
+use soll_graph::SelectionTask;
 
 mod kotlin_affected_smoke {
     use super::*;
@@ -53,12 +54,13 @@ mod kotlin_affected_smoke {
             let changed_id = self
                 .result
                 .graph
-                .nodes()
+                .nodes_by_path()
                 .find(|n| n.path.as_str().ends_with(changed_suffix))
                 .map(|n| n.file_id)
                 .unwrap_or_else(|| panic!("{changed_suffix} not found in graph"));
 
-            let affected = AffectedSet::compute(&[changed_id], &self.result.graph);
+            let affected =
+                AffectedSet::compute(&[changed_id], &self.result.graph, SelectionTask::default());
             let mut paths: Vec<String> = affected
                 .all_files()
                 .iter()
@@ -80,13 +82,13 @@ mod kotlin_affected_smoke {
             let from_id = self
                 .result
                 .graph
-                .nodes()
+                .nodes_by_path()
                 .find(|n| n.path.as_str().ends_with(from_suffix))
                 .map(|n| n.file_id);
             let to_id = self
                 .result
                 .graph
-                .nodes()
+                .nodes_by_path()
                 .find(|n| n.path.as_str().ends_with(to_suffix))
                 .map(|n| n.file_id);
 
@@ -241,7 +243,7 @@ mod kotlin_affected_smoke {
         let changed = vec![
             "src/main/kotlin/org/springframework/samples/petclinic/visit/Visit.kt".to_string(),
         ];
-        let result = inner.get_affected_tests(&changed, &test_file_paths);
+        let result = inner.get_affected_tests(&changed, &test_file_paths, SelectionTask::default());
 
         eprintln!("Changed: Visit.kt");
         eprintln!("Affected tests ({}):", result.affected_tests.len());

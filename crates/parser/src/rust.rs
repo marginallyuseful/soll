@@ -8,7 +8,8 @@
 //!
 //! 1. **`use` declarations** — represented as [`ImportRecord`] entries. Each
 //!    specifier has its leading `crate::`, `super::`, or `self::` prefix stripped,
-//!    and the kind is stored in the `"rust.kind"` annotation. Nested use trees
+//!    and the kind is stored in the `"rust.kind"` annotation. A glob use keeps a
+//!    `::*` suffix (`use crate::x::*` has the specifier `"x::*"`). Nested use trees
 //!    (`use std::{a, b}`) are recursively flattened. `pub use` additionally
 //!    produces [`ExportRecord`] entries with the appropriate [`ExportKind`].
 //!
@@ -226,6 +227,7 @@ impl LanguageParser for RustParser {
         let mut rust_cfg: HashMap<String, String> = HashMap::new();
         let mut rust_path_overrides: HashMap<String, String> = HashMap::new();
         let mut rust_visibility: HashMap<String, String> = HashMap::new();
+        let mut declared_modules: Vec<String> = Vec::new();
 
         // Collect top-level children into a Vec so we can look back at
         // preceding siblings when processing each annotated item.
@@ -311,6 +313,7 @@ impl LanguageParser for RustParser {
                             name.to_owned(),
                             RustKind::ModDeclaration.as_str().to_owned(),
                         );
+                        declared_modules.push(name.to_owned());
 
                         if let Some(vis) = &visibility_text {
                             rust_visibility.insert(name.to_owned(), vis.clone());
@@ -326,6 +329,7 @@ impl LanguageParser for RustParser {
 
                         let specifier = ModuleSpecifier::new(interner.intern(name));
                         imports.push(ImportRecord {
+                            all_specifiers_type: false,
                             specifier,
                             names: vec![],
                             default: None,
@@ -340,6 +344,7 @@ impl LanguageParser for RustParser {
                         if visibility_text.is_some() {
                             let sym = SymbolId::new(interner.intern(name));
                             exports.push(ExportRecord {
+                                all_specifiers_type: false,
                                 kind: ExportKind::Named,
                                 names: vec![ExportedName {
                                     local: sym,
@@ -372,6 +377,7 @@ impl LanguageParser for RustParser {
                         });
 
                         imports.push(ImportRecord {
+                            all_specifiers_type: false,
                             specifier,
                             names: vec![],
                             default: None,
@@ -414,17 +420,21 @@ impl LanguageParser for RustParser {
             }
         }
 
+        for module in &declared_modules {
+            mark_glob_use_of_declared_module(&mut rust_kinds, module);
+        }
+
         if !rust_kinds.is_empty() {
-            annotations.set(&RUST_KIND, &rust_kinds);
+            annotations.set_map(&RUST_KIND, &rust_kinds);
         }
         if !rust_cfg.is_empty() {
-            annotations.set(&RUST_CFG, &rust_cfg);
+            annotations.set_map(&RUST_CFG, &rust_cfg);
         }
         if !rust_path_overrides.is_empty() {
-            annotations.set(&RUST_PATH_OVERRIDE, &rust_path_overrides);
+            annotations.set_map(&RUST_PATH_OVERRIDE, &rust_path_overrides);
         }
         if !rust_visibility.is_empty() {
-            annotations.set(&RUST_VISIBILITY, &rust_visibility);
+            annotations.set_map(&RUST_VISIBILITY, &rust_visibility);
         }
 
         ParsedFile {
@@ -667,6 +677,7 @@ fn export_from_import(imp: &ImportRecord, interner: &Interner, span: Span) -> Ex
         }
     };
     ExportRecord {
+        all_specifiers_type: false,
         kind,
         names: vec![],
         is_type_only: false,
@@ -749,19 +760,26 @@ fn extract_use_tree(
         }
 
         "use_wildcard" => {
-            // `<path>::*` — the prefix before `*` becomes the specifier.
+            // `<path>::*` — the path before `*` plus a `::*` suffix becomes the specifier.
             //
             // The path can be a `scoped_identifier`, an `identifier`, `crate`,
             // `super`, or `self`. Everything up to (but not including) the `*`
             // child is the path.
             let wildcard_path = build_wildcard_path(node, source);
-            let full_path = build_prefix(prefix, &wildcard_path);
-            let (kind, specifier_str) = classify_and_strip(&full_path);
+            let full_path = if wildcard_path.is_empty() {
+                prefix.to_owned()
+            } else {
+                build_prefix(prefix, &wildcard_path)
+            };
+            let (kind, module_path) = classify_and_strip(&full_path);
+            let glob_specifier = glob_specifier(module_path);
+            let specifier_str = glob_specifier.as_str();
 
             rust_kinds.insert(specifier_str.to_owned(), kind.as_str().to_owned());
             let specifier = ModuleSpecifier::new(interner.intern(specifier_str));
             let star = SymbolId::new(interner.intern("*"));
             out.push(ImportRecord {
+                all_specifiers_type: false,
                 specifier,
                 names: vec![],
                 default: None,
@@ -780,9 +798,10 @@ fn extract_use_tree(
                 return;
             }
             let (kind, specifier_str) = classify_and_strip(prefix);
-            rust_kinds.insert(specifier_str.to_owned(), kind.as_str().to_owned());
+            record_use_kind(rust_kinds, specifier_str, kind);
             let specifier = ModuleSpecifier::new(interner.intern(specifier_str));
             out.push(ImportRecord {
+                all_specifiers_type: false,
                 specifier,
                 names: vec![],
                 default: None,
@@ -802,9 +821,10 @@ fn extract_use_tree(
             };
             let full_path = build_prefix(prefix, name);
             let (kind, specifier_str) = classify_and_strip(&full_path);
-            rust_kinds.insert(specifier_str.to_owned(), kind.as_str().to_owned());
+            record_use_kind(rust_kinds, specifier_str, kind);
             let specifier = ModuleSpecifier::new(interner.intern(specifier_str));
             out.push(ImportRecord {
+                all_specifiers_type: false,
                 specifier,
                 names: vec![],
                 default: None,
@@ -824,9 +844,10 @@ fn extract_use_tree(
             };
             let full_path = build_prefix(prefix, path_text);
             let (kind, specifier_str) = classify_and_strip(&full_path);
-            rust_kinds.insert(specifier_str.to_owned(), kind.as_str().to_owned());
+            record_use_kind(rust_kinds, specifier_str, kind);
             let specifier = ModuleSpecifier::new(interner.intern(specifier_str));
             out.push(ImportRecord {
+                all_specifiers_type: false,
                 specifier,
                 names: vec![],
                 default: None,
@@ -865,11 +886,12 @@ fn extract_use_tree(
             let full_path = build_prefix(prefix, path_text);
             let (kind, specifier_str) = classify_and_strip(&full_path);
 
-            rust_kinds.insert(specifier_str.to_owned(), kind.as_str().to_owned());
+            record_use_kind(rust_kinds, specifier_str, kind);
             let specifier = ModuleSpecifier::new(interner.intern(specifier_str));
             let local = SymbolId::new(interner.intern(alias_text));
             let imported = SymbolId::new(interner.intern(imported_name));
             out.push(ImportRecord {
+                all_specifiers_type: false,
                 specifier,
                 names: vec![ImportedName { local, imported }],
                 default: None,
@@ -923,6 +945,34 @@ fn build_prefix(prefix: &str, segment: &str) -> String {
         segment.to_owned()
     } else {
         format!("{}::{}", prefix, segment)
+    }
+}
+
+pub const GLOB_SPECIFIER_SUFFIX: &str = "::*";
+
+fn glob_specifier(module_path: &str) -> String {
+    if module_path.is_empty() {
+        String::new()
+    } else {
+        format!("{module_path}{GLOB_SPECIFIER_SUFFIX}")
+    }
+}
+
+fn mark_glob_use_of_declared_module(kinds: &mut HashMap<String, String>, module: &str) {
+    if let Some(kind) = kinds.get_mut(&glob_specifier(module)) {
+        if kind == RustKind::ExternCrate.as_str() || kind == RustKind::SelfRelative.as_str() {
+            *kind = RustKind::ModDeclaration.as_str().to_owned();
+        }
+    }
+}
+
+fn record_use_kind(kinds: &mut HashMap<String, String>, specifier: &str, kind: RustKind) {
+    let names_the_declared_module = matches!(kind, RustKind::ExternCrate | RustKind::SelfRelative)
+        && kinds
+            .get(specifier)
+            .is_some_and(|known| known == RustKind::ModDeclaration.as_str());
+    if !names_the_declared_module {
+        kinds.insert(specifier.to_owned(), kind.as_str().to_owned());
     }
 }
 

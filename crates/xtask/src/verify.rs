@@ -141,10 +141,12 @@ fn build_verify_steps(
             args: vec!["cargo".into(), "fmt".into(), "--check".into()],
         },
         VerifyStep {
-            label: "cargo clippy -- -D warnings".to_string(),
+            label: "cargo clippy --workspace --all-targets -- -D warnings".to_string(),
             args: vec![
                 "cargo".into(),
                 "clippy".into(),
+                "--workspace".into(),
+                "--all-targets".into(),
                 "--".into(),
                 "-D".into(),
                 "warnings".into(),
@@ -562,6 +564,23 @@ mod tests {
     fn verify_steps_without_filter_has_seven_steps() {
         let steps = build_verify_steps(None, false, false, &none()).unwrap();
         assert_eq!(steps.len(), 7);
+    }
+
+    #[test]
+    fn clippy_step_lints_all_targets_of_the_workspace() {
+        let steps = build_verify_steps(None, false, false, &none()).unwrap();
+        assert_eq!(
+            steps[1].args,
+            vec![
+                "cargo",
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings"
+            ]
+        );
     }
 
     #[test]

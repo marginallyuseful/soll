@@ -85,6 +85,9 @@ impl From<&soll_lockfile::manifest::Deopt> for DeoptInfo {
         let scope = match &deopt.scope {
             soll_lockfile::manifest::DeoptScope::Workspace => "workspace".to_string(),
             soll_lockfile::manifest::DeoptScope::Package(prefix) => format!("package:{prefix}"),
+            soll_lockfile::manifest::DeoptScope::BazelPackage(dir) => {
+                format!("bazel-package:{dir}")
+            }
         };
         DeoptInfo {
             reason: deopt.reason.clone(),

@@ -25,6 +25,7 @@ fn from_cached_with_interner_uses_existing_ids() {
         content_hash: [1u8; 8],
         category: CachedFileCategory::Source(CachedLanguage::TypeScript),
         imports: vec![CachedImportRecord {
+            all_specifiers_type: false,
             specifier: "./utils".to_string(),
             names: vec![CachedImportedName {
                 local: "foo".to_string(),
@@ -62,6 +63,7 @@ fn from_cached_with_interner_interns_unknown_strings() {
         content_hash: [1u8; 8],
         category: CachedFileCategory::Source(CachedLanguage::TypeScript),
         imports: vec![CachedImportRecord {
+            all_specifiers_type: false,
             specifier: "./new-module".to_string(),
             names: vec![],
             default: None,
@@ -94,6 +96,7 @@ fn from_cached_with_interner_matches_from_cached_output() {
         content_hash: [5u8; 8],
         category: CachedFileCategory::Source(CachedLanguage::TypeScript),
         imports: vec![CachedImportRecord {
+            all_specifiers_type: false,
             specifier: "./dep".to_string(),
             names: vec![CachedImportedName {
                 local: "A".to_string(),
@@ -107,6 +110,7 @@ fn from_cached_with_interner_matches_from_cached_output() {
             span: CachedSpan { start: 0, end: 40 },
         }],
         exports: vec![CachedExportRecord {
+            all_specifiers_type: false,
             kind: CachedExportKind::ReExportWildcard {
                 source: "./mod".to_string(),
             },

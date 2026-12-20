@@ -12,6 +12,7 @@
 //! output. On load, `Ok(None)` is returned when no snapshot exists yet (first
 //! run), so callers can treat absence as an empty baseline without special-casing.
 
+use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -25,6 +26,12 @@ use crate::types::CachedAnnotation;
 /// Bump this whenever the serialized layout changes in a backwards-incompatible
 /// way. Readers should reject (or ignore) data whose version does not match.
 pub const PLUGIN_STORE_SCHEMA_VERSION: u32 = 1;
+
+/// Name of the plugin snapshot that `BundlerReducer` reads.
+pub const BUNDLER_SNAPSHOT: &str = "bundler";
+
+/// Name of the plugin snapshot that `BrowserTestReducer` reads.
+pub const BROWSER_TEST_SNAPSHOT: &str = "browser-test";
 
 /// A single plugin-contributed node in the import graph.
 ///
@@ -69,6 +76,47 @@ pub struct PluginSnapshot {
     pub nodes: Vec<PluginNode>,
     /// All directed edges contributed by this plugin.
     pub edges: Vec<PluginEdge>,
+}
+
+/// Merges a new snapshot into an existing one.
+///
+/// Edges are keyed by `(from, to)` and nodes by `path`. Entries of `new`
+/// replace entries of `existing` with the same key. Without an existing
+/// snapshot the result is a copy of `new`. The result lists nodes by path,
+/// edges by `(from, to)` and the annotations of each node by key. Equal
+/// content gives equal serialized bytes.
+pub fn merge_snapshots(existing: Option<PluginSnapshot>, new: &PluginSnapshot) -> PluginSnapshot {
+    let mut merged = match existing {
+        Some(old) => {
+            let mut edge_map: HashMap<(String, String), PluginEdge> = old
+                .edges
+                .into_iter()
+                .map(|e| ((e.from.clone(), e.to.clone()), e))
+                .collect();
+            for edge in &new.edges {
+                edge_map.insert((edge.from.clone(), edge.to.clone()), edge.clone());
+            }
+            let mut node_map: HashMap<String, PluginNode> =
+                old.nodes.into_iter().map(|n| (n.path.clone(), n)).collect();
+            for node in &new.nodes {
+                node_map.insert(node.path.clone(), node.clone());
+            }
+            PluginSnapshot {
+                schema_version: PLUGIN_STORE_SCHEMA_VERSION,
+                nodes: node_map.into_values().collect(),
+                edges: edge_map.into_values().collect(),
+            }
+        }
+        None => new.clone(),
+    };
+    merged.nodes.sort_by(|a, b| a.path.cmp(&b.path));
+    for node in &mut merged.nodes {
+        node.annotations.sort_by(|a, b| a.key.cmp(&b.key));
+    }
+    merged
+        .edges
+        .sort_by(|a, b| (&a.from, &a.to).cmp(&(&b.from, &b.to)));
+    merged
 }
 
 /// Resolve the path where a plugin's snapshot file is stored.
@@ -149,6 +197,18 @@ pub fn write_snapshot(root: &Path, plugin_name: &str, snapshot: &PluginSnapshot)
 /// change). Returns `Ok(Some(snapshot))` on a successful, version-matched read.
 /// Returns `Err` on corrupt data or any IO error other than file-not-found.
 pub fn read_snapshot(root: &Path, plugin_name: &str) -> io::Result<Option<PluginSnapshot>> {
+    match read_snapshot_bytes(root, plugin_name)? {
+        Some(bytes) => deserialize_snapshot(&bytes),
+        None => Ok(None),
+    }
+}
+
+/// Read the raw bytes of a plugin snapshot file.
+///
+/// Returns `Ok(None)` when no snapshot file exists for the given plugin.
+/// Callers that derive a cache key from the snapshot hash these bytes, so the
+/// key covers exactly what [`read_snapshot`] decodes.
+pub fn read_snapshot_bytes(root: &Path, plugin_name: &str) -> io::Result<Option<Vec<u8>>> {
     let path = snapshot_path(root, plugin_name);
 
     let mut file = match std::fs::File::open(&path) {
@@ -159,6 +219,5 @@ pub fn read_snapshot(root: &Path, plugin_name: &str) -> io::Result<Option<Plugin
 
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
-
-    deserialize_snapshot(&bytes)
+    Ok(Some(bytes))
 }

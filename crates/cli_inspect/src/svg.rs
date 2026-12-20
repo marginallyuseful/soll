@@ -144,10 +144,16 @@ pub fn render_svg(data: &InspectData) -> String {
         .map(|n| (n.path.as_str(), &n.annotations))
         .collect();
 
-    for (path, &(x, y)) in &positions {
+    let mut placed: Vec<(&str, (f64, f64))> = positions
+        .iter()
+        .map(|(path, position)| (*path, *position))
+        .collect();
+    placed.sort_unstable_by(|a, b| a.0.cmp(b.0));
+
+    for (path, (x, y)) in placed {
         let ann_count = annotation_counts.get(path).copied().unwrap_or(0);
         let total_h = node_total_height(ann_count);
-        let is_root = *path == data.root.as_str();
+        let is_root = path == data.root.as_str();
 
         let fill = if is_root { ROOT_FILL } else { DEFAULT_FILL };
         let sw = if is_root { 3 } else { 1 };
@@ -167,9 +173,12 @@ pub fn render_svg(data: &InspectData) -> String {
 
         // Annotations — smaller text below the path label.
         if let Some(anns) = annotations_map.get(path) {
-            for (i, (key, value)) in anns.iter().enumerate() {
+            let mut sorted_anns: Vec<(&String, &serde_json::Value)> = anns.iter().collect();
+            sorted_anns.sort_unstable_by(|a, b| a.0.cmp(b.0));
+            for (i, (key, value)) in sorted_anns.into_iter().enumerate() {
                 let ann_y = y + NODE_HEIGHT + (i as f64 + 0.8) * ANNOTATION_LINE_HEIGHT;
-                let label = format!("{key}: {value}");
+                let rendered = soll_core::json::to_string(value).unwrap_or_default();
+                let label = format!("{key}: {rendered}");
                 svg.push_str(&format!(
                     "  <text x=\"{text_x}\" y=\"{ann_y}\" fill=\"{CROSS_REF_COLOR}\" \
                      font-size=\"10\">{}</text>\n",

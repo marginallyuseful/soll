@@ -96,7 +96,7 @@ impl GraphReducer for TsconfigDepReducer {
         // Step 2: Collect tsconfig node IDs and their paths for lookup.
         let tsconfig_nodes: Vec<(FileId, String)> = ctx
             .graph
-            .nodes()
+            .nodes_by_path()
             .filter(|n| n.annotations.get(&TSCONFIG_DEP_KEY).as_deref() == Some(TSCONFIG_DEP_VALUE))
             .map(|n| (n.file_id, n.path.as_str().to_owned()))
             .collect();
@@ -117,7 +117,7 @@ impl GraphReducer for TsconfigDepReducer {
         // governing tsconfig and add source→tsconfig edge.
         let source_nodes: Vec<(FileId, String)> = ctx
             .graph
-            .nodes()
+            .nodes_by_path()
             .filter(|n| {
                 // Skip tsconfig nodes.
                 n.annotations.get(&TSCONFIG_DEP_KEY).is_none()

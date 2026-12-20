@@ -52,6 +52,7 @@ snapshots:
 "#;
 
 /// Helper to create a ReducerContext for testing with a pnpm lockfile.
+#[allow(clippy::too_many_arguments)]
 fn make_ctx<'a>(
     graph: &'a mut ImportGraph,
     interner: &'a mut Interner,

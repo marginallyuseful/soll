@@ -12,11 +12,12 @@ soll-core = { path = "../core" }
 soll-facts = { path = "../facts" }
 soll-graph = { path = "../graph" }
 soll-lockfile = { path = "../lockfile" }
+soll-parser = { path = "../parser" }
+soll-pytest-config = { path = "../pytest-config" }
+soll-resolver = { path = "../resolver" }
+rustc-hash = "2"
 erased-serde = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
-
-[dev-dependencies]
-soll-parser = { path = "../parser" }
