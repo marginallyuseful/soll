@@ -211,10 +211,13 @@ impl<'t> Analysis<'t> {
     }
 
     /// Tells if a node of an argument has a path value anchored in the repository.
-    /// Literals do not count, because a literal text in a temporary file reads nothing.
+    /// Constant strings do not count, because a constant text in a temporary file reads nothing.
     pub(super) fn has_repository_path(&self, argument: Node<'t>, chain: &[ScopeRef<'t>]) -> bool {
         let mut pending = vec![argument];
         while let Some(node) = pending.pop() {
+            if self.const_string(node, chain, 0).is_some() {
+                continue;
+            }
             if node.kind() != "string" && node.kind() != "string_content" {
                 if let PathEval::Repo(value) = self.eval_path(node, chain, 0) {
                     if matches!(

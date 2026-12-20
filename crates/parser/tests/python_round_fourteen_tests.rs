@@ -326,3 +326,15 @@ mod a_working_directory_alias {
         assert!(computed_names("import helpers\nexec(helpers.CODE)\n"));
     }
 }
+
+mod a_constant_text_write {
+    use super::*;
+
+    #[test]
+    fn a_text_bound_to_a_name_keeps_the_test_without_a_site() {
+        let parsed = parse_test(
+            "def test_a(tmp_path):\n    src = '''\\\nrepos:\n-   repo: local\n'''\n    cfg = tmp_path.joinpath(\"cfg.yaml\")\n    cfg.write_text(src)\n",
+        );
+        assert!(parsed.sites().is_empty(), "{:?}", parsed.sites());
+    }
+}
