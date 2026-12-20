@@ -104,7 +104,7 @@ describe("index_wiring — native addon integration", () => {
       tests: [],
     };
     getAffectedTests(config);
-    expect(mockGetAffectedFiles.mock.calls[0]?.[0]).toEqual(["/repo/src/a.ts"]);
+    expect(mockGetAffectedFiles).toHaveBeenCalledWith(["/repo/src/a.ts"], expect.anything());
   });
 
   test("index_wiring selects with the test task", () => {
