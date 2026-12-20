@@ -973,6 +973,7 @@ fn test_inputs_raw_query_import_selects_the_importing_test_for_a_changed_markdow
 }
 
 const WIDE_FILES: usize = 20;
+const SMALL_FILES: usize = 3;
 const WIDE_TASKS: [&str; 2] = ["test", "typecheck"];
 const WIDE_READER_TEST: &str = "packages/wide/test/reads.test.ts";
 const WIDE_LISTED_DIRECTORY: &str = "packages/wide/test/fixtures";
@@ -1007,6 +1008,10 @@ fn wide_file(directory: &str, index: usize) -> String {
 }
 
 fn wide_repository() -> TempDir {
+    directory_repository(WIDE_FILES)
+}
+
+fn directory_repository(files: usize) -> TempDir {
     let repository = repository();
     let root = repository.path();
     add_file(
@@ -1018,7 +1023,7 @@ fn wide_repository() -> TempDir {
     add_file(root, WIDE_LOADER, WIDE_LOADER_SOURCE);
     add_file(root, WIDE_LOADER_TEST, WIDE_LOADER_TEST_SOURCE);
     for directory in [WIDE_LISTED_DIRECTORY, WIDE_DATA_DIRECTORY] {
-        for index in 0..WIDE_FILES {
+        for index in 0..files {
             add_file(root, &wide_file(directory, index), "{ \"entry\": true }\n");
         }
     }
@@ -1081,5 +1086,23 @@ fn test_inputs_wide_directory_change_of_an_unrelated_file_selects_no_reader() {
                 "--task {task}: {UNRELATED} selects {reader}; selected: {files:?}"
             );
         }
+    }
+}
+
+#[test]
+fn test_inputs_small_directory_change_of_a_file_selects_the_reader() {
+    let repository = directory_repository(SMALL_FILES);
+    for (directory, readers) in WIDE_DIRECTORIES {
+        assert_wide_selection(repository.path(), &wide_file(directory, 1), readers);
+    }
+}
+
+#[test]
+fn test_inputs_small_directory_deleted_file_selects_the_reader() {
+    let repository = directory_repository(SMALL_FILES);
+    for (directory, readers) in WIDE_DIRECTORIES {
+        let deleted = wide_file(directory, 1);
+        git(repository.path(), &["rm", "--quiet", "--force", &deleted]);
+        assert_wide_selection(repository.path(), &deleted, readers);
     }
 }
