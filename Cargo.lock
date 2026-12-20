@@ -2560,6 +2560,7 @@ dependencies = [
  "soll-graph",
  "soll-lockfile",
  "soll-parser",
+ "soll-pytest-config",
  "soll-resolver",
  "toml 0.8.23",
  "xxhash-rust",
