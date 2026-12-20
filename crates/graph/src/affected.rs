@@ -155,6 +155,32 @@ impl AffectedSet {
         graph: &ImportGraph,
         task: SelectionTask,
     ) -> Self {
+        Self::compute_with_deps_overlaid(
+            changed_files,
+            changed_packages,
+            &HashSet::new(),
+            graph,
+            task,
+        )
+    }
+
+    /// Like [`compute_with_deps`](AffectedSet::compute_with_deps) for a graph
+    /// that has the committed edges of the files in `dirty`.
+    ///
+    /// Every dirty file must be in `changed_files`. It changes every export,
+    /// whatever the graph says about it, and the closure follows no symbol
+    /// pruning through it: its barrel status and its re-export names come from
+    /// HEAD and the working tree may differ. The outgoing edges of a dirty file
+    /// do not matter, because the closure starts at the file. The result
+    /// contains the result of a fresh build of the working tree, and differs
+    /// from it only where that pruning applies.
+    pub fn compute_with_deps_overlaid(
+        changed_files: &[FileId],
+        changed_packages: &HashSet<String>,
+        dirty: &HashSet<FileId>,
+        graph: &ImportGraph,
+        task: SelectionTask,
+    ) -> Self {
         // Resolve changed packages to source files.
         let mut seed_files: Vec<FileId> = changed_files.to_vec();
         for pkg_name in changed_packages {
@@ -163,7 +189,7 @@ impl AffectedSet {
             }
         }
         // Reuse the standard BFS from the combined seed set.
-        Self::compute(&seed_files, graph, task)
+        Self::compute_inner(&seed_files, dirty, graph, task)
     }
 
     /// Computes the affected set from a set of changed file ids.
@@ -179,6 +205,15 @@ impl AffectedSet {
     ///
     /// Symbol-level filtering through barrels assumes that a re-exported module has no top-level side effects.
     pub fn compute(changed: &[FileId], graph: &ImportGraph, task: SelectionTask) -> Self {
+        Self::compute_inner(changed, &HashSet::new(), graph, task)
+    }
+
+    fn compute_inner(
+        changed: &[FileId],
+        dirty: &HashSet<FileId>,
+        graph: &ImportGraph,
+        task: SelectionTask,
+    ) -> Self {
         let mut reached: HashMap<FileId, Changed> = HashMap::new();
         let mut queue: VecDeque<FileId> = VecDeque::new();
         let mut queued: HashSet<FileId> = HashSet::new();
@@ -195,7 +230,7 @@ impl AffectedSet {
             let Some(current_changed) = reached.get(&current).cloned() else {
                 continue;
             };
-            let current_is_barrel = Self::is_barrel(graph, current);
+            let current_is_barrel = dirty.contains(&current) || Self::is_barrel(graph, current);
             for edge in graph.imported_by(current).filter(|e| task.follows(e)) {
                 let importer = edge.from;
                 let importer_is_barrel = Self::is_barrel(graph, importer);

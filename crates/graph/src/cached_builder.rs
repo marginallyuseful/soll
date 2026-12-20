@@ -36,6 +36,7 @@ use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_git_index::{scan_working_tree_recorded, CacheValidator, GitIndex, WorkingTreeScan};
 
 use crate::compose::{compose_pipeline, PluginReducers};
+use crate::dirty_overlay::is_overlay_edit;
 use crate::dirty_paths_vfs::DirtyPathsVfs;
 use crate::facts_pipeline::{
     BuildTiming, FactsPipelineBuilder, GraphBuildResult, ParseTimingProfile, PipelineInput,
@@ -107,6 +108,7 @@ pub struct CachedGraphBuilder {
     /// a `PluginRegistry` should call `registry.build_reducers()` and pass
     /// the result via [`with_plugin_reducers`](Self::with_plugin_reducers).
     plugin_reducers: Option<PluginReducers>,
+    dirty_overlay: Option<FxHashSet<String>>,
     #[cfg(test)]
     pub(crate) after_early_scan: Option<Box<dyn FnOnce() + Send>>,
 }
@@ -142,6 +144,12 @@ pub struct CachedBuildResult {
     /// caller that exits the process right after printing can keep this value
     /// alive until exit instead of paying for the frees.
     pub discard: Discard,
+    /// Root-relative paths of the uncommitted edits that the overlay path
+    /// covers, sorted. Empty when the graph is a full build or a clean cache hit.
+    ///
+    /// The graph then has the edges of HEAD for these files. A caller that
+    /// computes an affected set must treat each of them as changed.
+    pub overlay_dirty: Vec<String>,
 }
 
 /// Heap-heavy build intermediates handed back to the caller to drop when convenient.
@@ -185,6 +193,7 @@ impl CachedBuildResult {
             timing: CachedBuildTiming::default(),
             flush_handle: None,
             discard: Discard::default(),
+            overlay_dirty: Vec::new(),
         }
     }
 
@@ -353,6 +362,7 @@ impl CachedGraphBuilder {
             store_oid_snapshot: true,
             source_hash: None,
             plugin_reducers: None,
+            dirty_overlay: None,
             #[cfg(test)]
             after_early_scan: None,
         }
@@ -436,6 +446,20 @@ impl CachedGraphBuilder {
     /// When not set, the pipeline runs with only core reducers.
     pub fn with_plugin_reducers(mut self, reducers: PluginReducers) -> Self {
         self.plugin_reducers = Some(reducers);
+        self
+    }
+
+    /// Allows the overlay on the cached graph of HEAD for an uncommitted edit.
+    ///
+    /// `seeds` are the root-relative paths that the caller seeds its closure
+    /// with. When every dirty path is in `seeds`, is a modified tracked source
+    /// file and is no config input, the build returns the cached graph of HEAD
+    /// and lists the dirty paths in [`CachedBuildResult::overlay_dirty`]. The
+    /// edges of a dirty file are then the edges of HEAD, so the caller must
+    /// follow no symbol pruning through them. Any other dirty set keeps the
+    /// full rebuild.
+    pub fn with_dirty_overlay(mut self, seeds: FxHashSet<String>) -> Self {
+        self.dirty_overlay = Some(seeds);
         self
     }
 
@@ -526,20 +550,6 @@ impl CachedGraphBuilder {
         });
         phases.manifest_load_us = since_us(manifest_start);
 
-        // Phase 3: Discover workspace topology.
-        let topology_start = Instant::now();
-        let (topology, _topology_changed) = resolve_topology(
-            &self.root,
-            vfs,
-            &snapshot,
-            &file_set,
-            resolved_manifest
-                .as_ref()
-                .filter(|_| dirty_tracked_paths.is_empty()),
-        );
-        let topology_ms = topology_start.elapsed().as_millis() as u64;
-        phases.topology_us = since_us(topology_start);
-
         // Phase 3.5: Build CacheValidator from the git index + stored OID snapshot.
         let cache_validator_start = Instant::now();
         let mut cache_validator = build_cache_validator(&snapshot, self.git_cache.as_ref());
@@ -552,16 +562,6 @@ impl CachedGraphBuilder {
         }
         let cache_validator_ms = cache_validator_start.elapsed().as_millis() as u64;
         phases.cache_validator_us = since_us(cache_validator_start);
-
-        // Build the extension index for single-lookup resolution.
-        let ext_index_start = Instant::now();
-        let extension_index: FxHashMap<String, String> = resolve_extension_index(
-            &file_set,
-            resolved_manifest.as_ref(),
-            !dirty_tracked_paths.is_empty(),
-        );
-        let extension_index_ms = ext_index_start.elapsed().as_millis() as u64;
-        phases.extension_index_us = since_us(ext_index_start);
 
         // Resolve HEAD revision once — used for both graph invalidation key
         // and cache flush.
@@ -588,7 +588,6 @@ impl CachedGraphBuilder {
             &self.root,
         );
         let has_oid_changes = cache_validator.as_ref().is_none_or(|v| v.has_oid_changes());
-        phases.graph_cache_us = since_us(graph_cache_start);
 
         let graph_cache_candidate = !has_oid_changes
             && resolved_manifest
@@ -598,13 +597,47 @@ impl CachedGraphBuilder {
             && working_tree_scan
                 .as_ref()
                 .is_some_and(WorkingTreeScan::all_match);
+        let overlay_dirty = self.dirty_overlay.as_ref().and_then(|seeds| {
+            overlay_dirty_paths(
+                &self.root,
+                &file_set,
+                &dirty_tracked_paths,
+                seeds,
+                resolved_manifest.as_ref(),
+                cache_validator.as_ref(),
+            )
+        });
 
         let mut discard = Discard::default();
-        let cached_result = working_tree_matches_index
+        let cached_result = (working_tree_matches_index || overlay_dirty.is_some())
             .then(|| cached_graph_result(resolved_manifest.as_mut(), graph_inv_key, &mut discard))
             .flatten();
+        let overlay_dirty = overlay_dirty
+            .filter(|_| cached_result.is_some())
+            .unwrap_or_default();
+        let state_from_manifest = dirty_tracked_paths.is_empty() || !overlay_dirty.is_empty();
+        phases.graph_cache_us = since_us(graph_cache_start);
+
+        // Phase 3: Discover workspace topology.
+        let topology_start = Instant::now();
+        let (topology, _topology_changed) = resolve_topology(
+            &self.root,
+            vfs,
+            &snapshot,
+            &file_set,
+            resolved_manifest.as_ref().filter(|_| state_from_manifest),
+        );
+        let topology_ms = topology_start.elapsed().as_millis() as u64;
+        phases.topology_us = since_us(topology_start);
+
+        // Build the extension index for single-lookup resolution.
+        let ext_index_start = Instant::now();
+        let extension_index: FxHashMap<String, String> =
+            resolve_extension_index(&file_set, resolved_manifest.as_ref(), !state_from_manifest);
+        let extension_index_ms = ext_index_start.elapsed().as_millis() as u64;
+        phases.extension_index_us = since_us(ext_index_start);
+
         if let Some(result) = cached_result {
-            phases.graph_cache_us = since_us(graph_cache_start);
             let total_ms = total_start.elapsed().as_millis() as u64;
             let total_us = since_us(total_start);
             let listing_ms = snapshot.listing_ms;
@@ -640,10 +673,9 @@ impl CachedGraphBuilder {
                 },
                 flush_handle: None,
                 discard,
+                overlay_dirty,
             });
         }
-
-        phases.graph_cache_us = since_us(graph_cache_start);
 
         // Build a map of git index file sizes so the parallel extraction phase
         // can skip oversized files without a stat syscall.
@@ -900,6 +932,7 @@ impl CachedGraphBuilder {
             },
             flush_handle,
             discard,
+            overlay_dirty: Vec::new(),
         })
     }
 }
@@ -1200,6 +1233,29 @@ fn dirty_tracked_paths_of(
         ),
     }
     dirty
+}
+
+fn overlay_dirty_paths(
+    root: &Path,
+    file_set: &FxHashSet<String>,
+    dirty: &FxHashSet<String>,
+    seeds: &FxHashSet<String>,
+    manifest: Option<&ResolvedManifest>,
+    validator: Option<&CacheValidator>,
+) -> Option<Vec<String>> {
+    if dirty.is_empty() || !dirty.iter().all(|path| seeds.contains(path)) {
+        return None;
+    }
+    manifest.filter(|m| m.changed_since.is_none() && m.graph_bytes.is_some())?;
+    if !validator?.oid_changes_within(dirty) {
+        return None;
+    }
+    let mut paths: Vec<String> = dirty.iter().cloned().collect();
+    paths.sort();
+    paths
+        .iter()
+        .all(|path| is_overlay_edit(root, file_set, path))
+        .then_some(paths)
 }
 
 fn cached_graph_result(

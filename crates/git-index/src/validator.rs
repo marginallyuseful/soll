@@ -119,6 +119,16 @@ impl CacheValidator {
         !self.changed_oids.is_empty()
     }
 
+    /// Returns `true` when every path with a changed index OID is in `paths`.
+    ///
+    /// A caller that already knows the set of dirty paths uses this to check
+    /// that the stored snapshot differs from the index at no other path.
+    pub fn oid_changes_within(&self, paths: &FxHashSet<String>) -> bool {
+        self.changed_oids
+            .iter()
+            .all(|path| paths.contains(String::from_utf8_lossy(path.as_slice()).as_ref()))
+    }
+
     /// Check if a file is eligible for tier-1 cache lookup.
     ///
     /// Returns `true` only when **both** conditions hold:

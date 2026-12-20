@@ -41,7 +41,9 @@ use clap::{Args, Parser, Subcommand};
 use soll_cli::affected::{AffectedData, AffectedFileEntry, DeoptInfo};
 use soll_cli::diagnose::{generate_toml_recommendation, DiagnoseResult};
 use soll_cli::explain::{explain_affected, resolve_path};
-use soll_cli::graph_builder::{build_graph, build_graph_with_mode, GraphBuildOptions, GraphTiming};
+use soll_cli::graph_builder::{
+    build_graph, build_graph_with_mode, build_graph_with_overlay, GraphBuildOptions, GraphTiming,
+};
 use soll_cli::output::{
     AnalysisData, CliError, CliResponse, ConfigData, FactsCacheTiming, FileTimingEntry,
     ParseProfile, PhaseTiming, ReducerGroupTiming, ReducerTiming, ResolveData, Timing,
@@ -510,6 +512,11 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     // Load generated plugin config from the raw TOML (if present) so the
     // collector and reducer are wired into the pipeline.
     let generated_config = load_generated_config(&cwd).ok();
+    let generated_plugins_active = generated_config
+        .as_ref()
+        .is_some_and(|gc| !gc.files.is_empty())
+        || config.plugins.plugins.contains_key("generated")
+        || config.plugins.plugins.contains_key("generated-sources");
     let mut plugin_registry = PluginRegistry::new()
         .with_defaults()
         .with_config(&config.plugins)?;
@@ -534,7 +541,19 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         Some(pv) => pv,
         None => &OsFs,
     };
-    let graph_input = build_graph_with_mode(
+    let overlay_seeds: Option<rustc_hash::FxHashSet<String>> = (!generated_plugins_active
+        && files_override.is_none()
+        && !args.changed.is_empty())
+    .then(|| {
+        args.changed
+            .iter()
+            .filter_map(|path| {
+                soll_core::path::RootRelativePath::from_absolute(&cwd.join(path), &cwd)
+            })
+            .map(|relative| relative.as_str().to_owned())
+            .collect()
+    });
+    let graph_input = build_graph_with_overlay(
         &cwd,
         files_override,
         base_ref,
@@ -546,7 +565,9 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
             git_cache,
             config,
         },
+        overlay_seeds,
     )?;
+    let overlay_dirty = graph_input.overlay_dirty;
 
     let flush_handle = graph_input.flush_handle;
     let snapshot = graph_input.snapshot;
@@ -656,8 +677,18 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     let changed_files_us = (affected_start - changed_files_start)
         .as_micros()
         .saturating_sub(deopts_us as u128) as u64;
-    let mut affected =
-        AffectedSet::compute_with_deps(&changed_ids, &changed_packages, graph, args.task.into());
+    let dirty_ids: std::collections::HashSet<soll_core::FileId> = overlay_dirty
+        .iter()
+        .filter_map(|path| interner.lookup(path))
+        .map(soll_core::FileId::new)
+        .collect();
+    let mut affected = AffectedSet::compute_with_deps_overlaid(
+        &changed_ids,
+        &changed_packages,
+        &dirty_ids,
+        graph,
+        args.task.into(),
+    );
     if !changed_file_paths.is_empty() {
         add_files_that_reach_taint(&mut affected, graph);
         directory_dependents.add_readers(&mut affected, graph, &changed_in_read_directories);

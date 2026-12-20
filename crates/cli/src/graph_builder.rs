@@ -66,6 +66,9 @@ pub struct GraphInput {
     pub flush_handle: Option<std::thread::JoinHandle<()>>,
     /// Build intermediates kept alive so that the process exit frees them.
     pub discard: soll_graph::cached_builder::Discard,
+    /// Root-relative paths of uncommitted edits that the graph covers with
+    /// their committed edges. Empty unless the overlay path was taken.
+    pub overlay_dirty: Vec<String>,
 }
 
 impl GraphInput {
@@ -201,6 +204,24 @@ pub fn build_graph_with_mode(
     mode: DiscoveryMode,
     opts: GraphBuildOptions<'_>,
 ) -> Result<GraphInput, String> {
+    build_graph_with_overlay(root, files_override, base_ref, mode, opts, None)
+}
+
+/// Like [`build_graph_with_mode`] and lets the build reuse the cached graph
+/// of HEAD for an uncommitted edit of tracked source files.
+///
+/// With `overlay_seeds` set to the root-relative paths that the caller seeds
+/// its closure with, [`GraphInput::overlay_dirty`] lists the edited paths when
+/// the overlay path was taken. Each of them is in `overlay_seeds`. The caller
+/// must follow no symbol pruning through them.
+pub fn build_graph_with_overlay(
+    root: &Path,
+    files_override: Option<Vec<PathBuf>>,
+    base_ref: Option<&str>,
+    mode: DiscoveryMode,
+    opts: GraphBuildOptions<'_>,
+    overlay_seeds: Option<FxHashSet<String>>,
+) -> Result<GraphInput, String> {
     let setup_start = std::time::Instant::now();
     // Derive fact collector registry: use the legacy --collectors override if
     // present, otherwise build from the plugin registry.
@@ -218,6 +239,10 @@ pub fn build_graph_with_mode(
         .with_source_hash(soll_source_hash().to_owned())
         .with_registry(fact_registry)
         .with_plugin_reducers(plugin_reducers);
+
+    if let Some(seeds) = overlay_seeds {
+        builder = builder.with_dirty_overlay(seeds);
+    }
 
     if let Some(gc) = opts.git_cache {
         builder = builder.with_git_cache(gc);
@@ -264,6 +289,7 @@ pub fn build_graph_with_mode(
         timing,
         flush_handle: cached.flush_handle,
         discard: cached.discard,
+        overlay_dirty: cached.overlay_dirty,
     })
 }
 
