@@ -155,8 +155,11 @@ Each affected file gets a `reason` and `via` chain showing the import path that 
 ### Run the affected tests with Bazel
 
 ```bash
-bazel test $(soll affected --base main --format bazel-labels)
+labels=$(soll affected --base main --format bazel-labels)
+[ -z "$labels" ] || bazel test $labels
 ```
+
+Bazel exits with an error when it gets no target, so the example skips `bazel test` when soll prints no label.
 
 The `--format` flag has two values: `json` (default) and `bazel-labels`.
 

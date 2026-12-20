@@ -16,7 +16,7 @@ pub const WORKSPACE_LABEL: &str = "//...";
 /// The Bazel labels that cover a set of affected files.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct BazelLabels {
-    /// One `//dir:all` label per package that holds an affected test file,
+    /// One `//dir:all` label per package that holds an affected file,
     /// sorted and without duplicates. The root package is `//:all`.
     pub labels: BTreeSet<String>,
     /// The number of affected files that have no Bazel package.
