@@ -690,22 +690,20 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
             soll_core::path::RootRelativePath::from_absolute(&abs, &graph_input.root);
         changed_root_relative.extend(root_relative.iter().map(|rel| rel.as_str().to_string()));
         match root_relative {
-            Some(rel) => {
-                match interner.lookup(rel.as_str()) {
-                    Some(id) => changed_ids.push(soll_core::FileId::new(id)),
-                    None if directory_dependents.covers(rel.as_str()) => {}
-                    None => {
-                        errors.push(CliError {
-                            code: "CHANGED_FILE_NOT_IN_GRAPH".to_string(),
-                            message: format!("changed file not in graph: {}", path.display()),
-                            file: Some(path.display().to_string()),
-                            line: None,
-                            column: None,
-                            help: None,
-                        });
-                    }
+            Some(rel) => match interner.lookup(rel.as_str()) {
+                Some(id) => changed_ids.push(soll_core::FileId::new(id)),
+                None if directory_dependents.covers(rel.as_str()) => {}
+                None => {
+                    errors.push(CliError {
+                        code: "CHANGED_FILE_NOT_IN_GRAPH".to_string(),
+                        message: format!("changed file not in graph: {}", path.display()),
+                        file: Some(path.display().to_string()),
+                        line: None,
+                        column: None,
+                        help: None,
+                    });
                 }
-            }
+            },
             None => {
                 errors.push(CliError {
                     code: "CHANGED_FILE_NOT_IN_GRAPH".to_string(),

@@ -413,14 +413,14 @@ fn warm_graph_cache_has_one_directory_dependency_for_a_directory_of_20_files() {
 }
 
 #[test]
-fn warm_graph_cache_keeps_the_edges_of_a_directory_of_3_files() {
+fn warm_graph_cache_keeps_the_edges_and_records_the_directory_of_3_files() {
     let repository = directory_repository();
     let graph = cached_graph(repository.path());
     assert_eq!(
         edges_into(&graph, NARROW_TEST, NARROW_DIRECTORY),
         NARROW_FILES
     );
-    assert!(directory_dependencies(&graph, NARROW_TEST).is_empty());
+    assert_eq!(directory_dependencies(&graph, NARROW_TEST), [NARROW_DIRECTORY]);
 }
 
 #[test]
