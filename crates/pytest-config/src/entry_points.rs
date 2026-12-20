@@ -69,7 +69,7 @@ pub fn classify_entry_points(path: &str, text: &str) -> EntryPointDeclarations {
         SETUP_SCRIPT => setup_script(text),
         _ => return EntryPointDeclarations::default(),
     };
-    if text.matches(GROUP).count() > declarations.read_declarations {
+    if text.to_ascii_lowercase().matches(GROUP).count() > declarations.read_declarations {
         declarations.flag_unread(format!("{GROUP} is named outside a table that soll reads"));
     }
     declarations
@@ -186,11 +186,15 @@ fn setup_cfg(directory: &str, text: &str) -> EntryPointDeclarations {
         ));
     };
     let mut declarations = EntryPointDeclarations::default();
-    if let Some(value) = parsed
+    if let Some((key, value)) = parsed
         .section("options.entry_points")
-        .and_then(|section| section.value_ignoring_case(GROUP))
+        .and_then(|section| section.entry_ignoring_case(GROUP))
     {
         declarations.flagged = true;
+        if key != GROUP {
+            declarations.flag_unread(format!("pytest reads only the key {GROUP}, not {key}"));
+            return declarations;
+        }
         declarations.read_declarations = 1;
         match setup_cfg_group_modules(value) {
             Ok(modules) => declarations.modules = modules,
@@ -376,6 +380,34 @@ mod tests {
         for (path, text) in forms {
             unread(path, text);
         }
+    }
+
+    #[test]
+    fn a_pytest11_key_in_another_spelling_is_unread() {
+        let forms = [
+            (
+                "setup.cfg",
+                "[options.entry_points]\nPYTEST11 =\n    a = a.plugin\n\n[entry_points]\npytest11 =\n    b = b.plugin\n",
+            ),
+            (
+                "setup.cfg",
+                "[options.entry_points]\nPytest11 =\n    x = a.b\n",
+            ),
+            (
+                "pyproject.toml",
+                "[project.entry-points.PYTEST11]\nx = \"a.b\"\n",
+            ),
+        ];
+        for (path, text) in forms {
+            unread(path, text);
+        }
+    }
+
+    #[test]
+    fn a_pytest11_key_written_with_an_escape_is_read() {
+        let text = "[tool.flit.entrypoints.\"\\u0070ytest11\"]\nx = \"a.b\"\n";
+
+        assert_eq!(modules("pyproject.toml", text), ["a.b"]);
     }
 
     #[test]
