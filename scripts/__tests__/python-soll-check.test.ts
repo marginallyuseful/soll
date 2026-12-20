@@ -51,6 +51,43 @@ function selection(projects: ReturnType<typeof project>[], runAll = false): chec
   return check.readSelection(envelope({ runAll, projects }));
 }
 
+const TREE_FILES = [
+  "tests/test_a.py",
+  "tests/test_b.py",
+  "tests/test_bb.py",
+  "tests/sub/test_c.py",
+  "tests/sub/deep/test_d.py",
+  "tests/subtle/test_e.py",
+];
+
+const ABSOLUTE = "<absolute path of tests/test_b.py>";
+
+const DESELECT_TABLE: { deselect: string; notRun: string[] }[] = [
+  { deselect: "tests/sub", notRun: ["tests/sub/deep/test_d.py", "tests/sub/test_c.py", "tests/subtle/test_e.py"] },
+  { deselect: "tests/sub/", notRun: ["tests/sub/deep/test_d.py", "tests/sub/test_c.py"] },
+  { deselect: "tests/sub::", notRun: [] },
+  { deselect: "tests/test_b", notRun: ["tests/test_b.py", "tests/test_bb.py"] },
+  { deselect: "tests/test_b.py", notRun: ["tests/test_b.py"] },
+  { deselect: "tests/test_b.py::", notRun: ["tests/test_b.py"] },
+  { deselect: "./tests/test_b.py", notRun: [] },
+  { deselect: ABSOLUTE, notRun: [] },
+  { deselect: "tests/test_b.py::test_x", notRun: [] },
+];
+
+function notRun(deselect: string): string[] {
+  const read = printed(["--deselect", deselect]);
+  return TREE_FILES.filter((file) => !check.isRun(file, read)).sort();
+}
+
+function pytestDeselects(tree: string, deselect: string): string[] {
+  const run = Bun.spawnSync(
+    ["uv", "run", "--no-config", "--python", "3.12.3", "--with", "pytest==8.4.2", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", "--rootdir", ".", "--deselect", deselect, "tests"],
+    { cwd: tree },
+  );
+  const collected = run.stdout.toString().split("\n").filter((line) => line.includes("::")).map((line) => line.split("::")[0]);
+  return TREE_FILES.filter((file) => !collected.includes(file)).sort();
+}
+
 describe("readSelection", () => {
   test("reads the root, the run mode, the test files and the deselected prefixes of each entry", () => {
     const read = selection([
@@ -126,21 +163,32 @@ describe("isRun: the command that CI runs", () => {
     expect(check.isRun("tests/test_a.py", read)).toBe(true);
   });
 
-  test("skips a file that a deselect names with or without the trailing separator", () => {
+  test("skips a file when its node id prefix starts with the deselect string", () => {
     expect(check.isRun("tests/test_b.py", printed(["--deselect", "tests/test_b.py::"]))).toBe(false);
     expect(check.isRun("tests/test_b.py", printed(["--deselect", "tests/test_b.py"]))).toBe(false);
     expect(check.isRun("tests/test_a.py", printed(["--deselect", "tests/test_b.py"]))).toBe(true);
   });
 
-  test("skips each file below a deselected directory", () => {
-    for (const prefix of ["tests/sub", "tests/sub/", "tests/sub::"]) {
-      const read = printed(["--deselect", prefix]);
-      expect(check.isRun("tests/sub/test_c.py", read)).toBe(false);
-      expect(check.isRun("tests/sub/deep/test_d.py", read)).toBe(false);
-      expect(check.isRun("tests/subtle/test_e.py", read)).toBe(true);
-      expect(check.isRun("tests/test_a.py", read)).toBe(true);
+  for (const row of DESELECT_TABLE) {
+    test(`follows pytest for the deselect string ${row.deselect}`, () => {
+      expect(notRun(row.deselect)).toEqual(row.notRun);
+    });
+  }
+
+  test("follows pytest for each deselect string of the table", () => {
+    const tree = mkdtempSync(join(tmpdir(), "soll-check-pytest-"));
+    for (const file of TREE_FILES) {
+      mkdirSync(dirname(join(tree, file)), { recursive: true });
+      writeFileSync(join(tree, file), "def test_x():\n    pass\n\n\ndef test_y():\n    pass\n");
     }
-  });
+    for (const row of DESELECT_TABLE) {
+      const deselect = row.deselect === ABSOLUTE ? join(tree, "tests/test_b.py") : row.deselect;
+      expect({ deselect: row.deselect, notRun: notRun(deselect) }).toEqual({
+        deselect: row.deselect,
+        notRun: pytestDeselects(tree, deselect),
+      });
+    }
+  }, 120_000);
 
   test("runs each file of an entry that runs all", () => {
     const read = selection([project("pkg", [], { runAll: true })]);

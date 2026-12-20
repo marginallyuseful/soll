@@ -194,7 +194,24 @@ bun scripts/python-soll-check.ts --soll target/release/soll
 bun scripts/python-soll-check.ts --soll target/release/soll --only <id>[,<id>]
 ```
 
-For each mutation, the script builds a git repository with the corpus as `HEAD~1` and the mutation as `HEAD`. In the main corpus, it grows `src/oversized/big.py` above 2 MiB with the function of the driver (pattern 75). It runs `soll affected pytest --base HEAD~1`. Each corpus has one report: the counts of pass, miss, gap, control and error, one line for each miss, one `stale` line for each gap marker on a mutation that soll now selects in full, and the median share of the test files that soll selects. The script judges each mutation by the CI command of the plugin README (`crates/plugin/README.md`, section pytest): CI runs the full initial paths of the entry with the nearest root and deselects the files that the printed `--deselect` arguments name, as a file (with or without the trailing `::`) or as a directory. A miss is a failing file that those arguments deselect, or a failing file whose entry gives no run: soll prints no entry for it, or its entry has no test file and no `runAll`. The share is the part of the baseline test files that this command runs. The script exits 1 on a miss without a gap marker or on an error, in any corpus.
+For each mutation, the script builds a git repository with the corpus as `HEAD~1` and the mutation as `HEAD`. In the main corpus, it grows `src/oversized/big.py` above 2 MiB with the function of the driver (pattern 75). It runs `soll affected pytest --base HEAD~1`.
+
+Each corpus has one report:
+
+- The counts of pass, miss, gap, control and error.
+- One line for each miss.
+- One `stale` line for each gap marker on a mutation that soll now selects in full.
+- The median share of the test files that soll selects.
+
+The script judges each mutation by the CI command of the plugin README (`crates/plugin/README.md`, section pytest). CI runs the full initial paths of the entry with the nearest root. Pytest deselects an item when its node id starts with a `--deselect` string. The script applies this rule to the file: `<file>::` must start with the string. The string `tests/sub` deselects `tests/sub/test_c.py` and `tests/subtle/test_e.py`. The string `tests/sub/` deselects only the first.
+
+A miss is a failing file in one of these cases:
+
+- A `--deselect` string of its entry deselects it.
+- Soll prints no entry for it.
+- Its entry has no test file and no `runAll`.
+
+The share is the part of the baseline test files that this command runs. The script exits 1 on a miss without a gap marker or on an error, in any corpus.
 
 ## Order dependence
 

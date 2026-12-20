@@ -2,7 +2,7 @@
 /**
  * Compares the `soll affected pytest` selection with the pytest ground truth of each Python corpus.
  * Each mutation runs in a fresh git repository with the corpus as HEAD~1 and the mutation as HEAD.
- * Judges each mutation by the CI command of the plugin README: a failing file is missed when the printed args of its entry deselect it, or when CI starts no run for it.
+ * Judges each mutation by the CI command of the plugin README: a failing file is missed when a `--deselect` string of its entry is a prefix of `<file>::`, or when CI starts no run for it.
  * Exits 1 when a mutation without a gap marker has a missed file, or when a mutation gives an error, in any corpus.
  * The report of each corpus has the counts, each miss and the median share of the test files that the CI command runs.
  *
@@ -112,14 +112,13 @@ function relativeTo(file: string, rootdir: string): string {
 }
 
 function deselects(prefix: string, file: string): boolean {
-  const path = prefix.replace(/::$/, "").replace(/\/$/, "");
-  return file === path || file.startsWith(`${path}/`);
+  return `${file}::`.startsWith(prefix);
 }
 
 /**
  * Tell whether the CI command of the plugin README runs the items of a file.
  * CI starts the run of the entry with the nearest root, only when it runs all or lists a test file.
- * That run collects the full initial paths and skips the files that its `--deselect` prefixes name, as a file or as a directory.
+ * That run collects the full initial paths. Pytest deselects an item when its node id starts with a `--deselect` string, so a file is skipped when `<file>::` starts with one.
  */
 export function isRun(file: string, selection: Selection): boolean {
   if (selection.runAll) return true;
