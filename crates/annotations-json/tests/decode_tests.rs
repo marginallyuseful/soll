@@ -93,8 +93,10 @@ fn decode_prints_the_fields_of_a_struct_in_sorted_key_order() {
 
     let map = decode_annotations(&anns);
 
+    #[allow(clippy::disallowed_methods)]
+    let printed = serde_json::to_string(&map["job"]).unwrap();
     assert_eq!(
-        serde_json::to_string(&map["job"]).unwrap(),
+        printed,
         r#"{"jobKey":"build","needs":["scope"],"workflow":".github/workflows/ci.yml"}"#
     );
 }
@@ -112,6 +114,7 @@ fn decode_prints_the_entries_of_a_map_in_sorted_key_order() {
     )]);
 
     let map = decode_annotations(&anns);
+    #[allow(clippy::disallowed_methods)]
     let keys: Vec<&String> = map["aliases"].as_object().unwrap().keys().collect();
 
     assert_eq!(keys, ["a", "b", "c", "d", "e", "f"]);

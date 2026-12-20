@@ -87,7 +87,7 @@ impl FactCollector for JsonDataCollector {
 
         if let AstContext::Json { value } = &ctx.ast {
             // Record the raw JSON as a string annotation to prove we saw the value.
-            let serialized = serde_json::to_string(value).unwrap_or_default();
+            let serialized = soll_core::json::to_string(value).unwrap_or_default();
             output.annotations.set(&JSON_CONTENT, &serialized);
         }
 

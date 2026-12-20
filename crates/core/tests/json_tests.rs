@@ -62,7 +62,9 @@ fn to_string_pretty_sorts_struct_fields_and_nested_objects() {
 fn to_sorted_value_sorts_objects_inside_arrays() {
     let value = to_sorted_value(&json!([{ "z": 1, "a": 2 }])).unwrap();
 
-    assert_eq!(serde_json::to_string(&value).unwrap(), r#"[{"a":2,"z":1}]"#);
+    #[allow(clippy::disallowed_methods)]
+    let printed = serde_json::to_string(&value).unwrap();
+    assert_eq!(printed, r#"[{"a":2,"z":1}]"#);
 }
 
 #[test]

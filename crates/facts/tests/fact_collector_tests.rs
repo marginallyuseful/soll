@@ -509,7 +509,7 @@ test('hello', () => {});
             source_hash: None,
         };
         let (facts, _profile, _sub_timing) = soll_facts::collection::collect_facts(
-            &[file_path.clone()],
+            std::slice::from_ref(&file_path),
             &mut interner,
             &mut diagnostics,
             &ctx,

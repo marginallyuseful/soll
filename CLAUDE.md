@@ -46,7 +46,7 @@ cargo xtask verify --post-plan    # + OSS integration tests
 cargo xtask verify --mutants      # + mutation testing (resets mutation counter)
 ```
 
-Runs sequentially: `cargo fmt --check` → `cargo clippy -- -D warnings` → `cargo nextest run`.
+Runs sequentially: `cargo fmt --check` → `cargo clippy --workspace --all-targets -- -D warnings` → `cargo nextest run`.
 Runs in parallel: `bun run format:check` → `bun run --filter './packages/*' build` → `typecheck` → `test`.
 
 **Never run `cargo nextest run` directly.** Always use `cargo xtask verify` (with `--affected` or `--filter`) or `cargo nextest-soll`.
@@ -80,6 +80,7 @@ Marked **[enforced]** = wired into a tool that fails the build. **[guidance]** =
 
 - **[enforced]** No `TODO`/`FIXME`/`HACK`/`XXX` comments. Blocked at the agent's tool layer (Claude hook + pi extension) and by `clippy::todo` / `clippy::unimplemented` denials in CI.
 - **[enforced]** No clones on `Copy` types and no provably-redundant `.clone()` calls. `clippy::clone_on_copy` and `clippy::redundant_clone` denied workspace-wide.
+- **[enforced]** Test code follows the same lints as production code: CI runs `cargo clippy --workspace --all-targets -- -D warnings`. Allow a lint only on the smallest item that needs it.
 - **[enforced]** TDD via `tdd-guard` (see TDD and formatting section).
 - **[enforced]** Formatting via oxfmt / rustfmt on save (see TDD and formatting section).
 - **[enforced]** Hook parity between `.claude/hooks.json` and `.pi/extensions/hooks.ts` (CI: `check-agent-parity`).

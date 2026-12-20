@@ -49,5 +49,5 @@ jobs:
 
       - name: Prime cache from main
         run: |
-          cargo clippy -- -D warnings
+          cargo clippy --workspace --all-targets -- -D warnings
           cargo build -p nextest-soll --bin cargo-nextest-soll

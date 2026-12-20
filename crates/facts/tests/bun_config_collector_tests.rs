@@ -277,7 +277,7 @@ fn bun_test_config_serde_round_trip() {
         root: Some("src".to_owned()),
         path_ignore_patterns: vec!["node_modules".to_owned()],
     };
-    let json = serde_json::to_string(&config).unwrap();
+    let json = soll_core::json::to_string(&config).unwrap();
     let deserialized: BunTestConfig = serde_json::from_str(&json).unwrap();
     assert_eq!(deserialized.preload, config.preload);
     assert_eq!(deserialized.root, config.root);

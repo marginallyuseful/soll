@@ -141,7 +141,7 @@ jobs:
           path: target
 
       - run: cargo fmt --check
-      - run: cargo clippy -- -D warnings
+      - run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Install nextest-soll
         env:

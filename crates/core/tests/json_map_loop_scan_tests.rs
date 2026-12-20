@@ -55,9 +55,9 @@ fn names_bound_to_a_map(source: &str) -> HashSet<String> {
         if let Some(index) = line.find("Map<String, ") {
             let before = line[..index]
                 .trim_end_matches("serde_json::")
-                .trim_end_matches(|c: char| c == ':' || c == ' ' || c == '&')
+                .trim_end_matches([':', ' ', '&'])
                 .trim_end_matches("mut")
-                .trim_end_matches(|c: char| c == ' ' || c == '&');
+                .trim_end_matches([' ', '&']);
             let name: String = before
                 .chars()
                 .rev()
