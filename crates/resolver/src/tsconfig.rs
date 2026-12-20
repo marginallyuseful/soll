@@ -176,6 +176,7 @@ struct DefinedPaths {
 struct TsconfigChain {
     base_url: Option<PathBuf>,
     paths: Option<DefinedPaths>,
+    import_elision: ImportElision,
 }
 
 /// Inner recursive implementation with depth tracking to prevent
@@ -239,8 +240,8 @@ fn parse_tsconfig_chain(
         });
 
     // Follow extends chain if present and within depth limit.
-    let extends = raw.get("extends").and_then(|v| v.as_str());
-    let mut parent = if let Some(extends_path) = extends {
+    let extends = raw.get("extends");
+    let mut parent = if let Some(extends_path) = extends.and_then(|v| v.as_str()) {
         if depth < MAX_EXTENDS_DEPTH {
             let resolved_extends = normalize_path(&tsconfig_dir.join(extends_path));
             parse_tsconfig_chain(&resolved_extends, vfs, depth + 1).ok()
@@ -258,9 +259,16 @@ fn parse_tsconfig_chain(
         })
         .or_else(|| parent.as_mut().and_then(|p| p.paths.take()));
 
+    let inherited_elision = match (extends, &parent) {
+        (None, _) => ImportElision::default(),
+        (Some(_), Some(chain)) => chain.import_elision.clone(),
+        (Some(_), None) => ImportElision::unreadable(),
+    };
+
     Ok(TsconfigChain {
         base_url: local_base_url.or_else(|| parent.and_then(|p| p.base_url)),
         paths,
+        import_elision: ImportElision::of_config(&raw).over(inherited_elision),
     })
 }
 
@@ -380,57 +388,39 @@ impl ImportElision {
             unreadable: self.unreadable || parent.unreadable,
         }
     }
-}
 
-fn read_import_elision(tsconfig_path: &Path, vfs: &dyn Vfs, depth: usize) -> ImportElision {
-    let unreadable = ImportElision {
-        unreadable: true,
-        ..ImportElision::default()
-    };
-    if depth >= MAX_EXTENDS_DEPTH {
-        return unreadable;
-    }
-    let Ok(content) = vfs.read_to_string(tsconfig_path) else {
-        return unreadable;
-    };
-    let Ok(raw) =
-        serde_json::from_str::<serde_json::Value>(&soll_core::jsonc::strip_jsonc(&content))
-    else {
-        return unreadable;
-    };
-    let dir = tsconfig_path.parent().unwrap_or(Path::new("."));
-
-    let extended: Vec<&str> = match raw.get("extends") {
-        Some(serde_json::Value::String(s)) => vec![s.as_str()],
-        Some(serde_json::Value::Array(items)) => items.iter().filter_map(|v| v.as_str()).collect(),
-        _ => Vec::new(),
-    };
-    let mut inherited = ImportElision::default();
-    for spec in extended {
-        let parent = if spec.starts_with('.') || spec.starts_with('/') {
-            let mut target = normalize_path(&dir.join(spec));
-            if target.extension().is_none_or(|e| e != "json") {
-                target.set_extension("json");
-            }
-            read_import_elision(&target, vfs, depth + 1)
-        } else {
-            unreadable.clone()
-        };
-        inherited = parent.over(inherited);
+    fn unreadable() -> ImportElision {
+        ImportElision {
+            unreadable: true,
+            ..ImportElision::default()
+        }
     }
 
-    let options = raw.get("compilerOptions");
-    let flag = |name: &str| options.and_then(|o| o.get(name)).and_then(|v| v.as_bool());
-    let local = ImportElision {
-        verbatim_module_syntax: flag("verbatimModuleSyntax"),
-        preserve_value_imports: flag("preserveValueImports"),
-        preserve_unused_imports: options
-            .and_then(|o| o.get("importsNotUsedAsValues"))
-            .and_then(|v| v.as_str())
-            .map(|v| v.eq_ignore_ascii_case("preserve") || v.eq_ignore_ascii_case("error")),
-        unreadable: false,
-    };
-    local.over(inherited)
+    fn of_config(raw: &serde_json::Value) -> ImportElision {
+        let options = raw.get("compilerOptions");
+        let references_only = options.is_none()
+            && raw
+                .get("references")
+                .and_then(|v| v.as_array())
+                .is_some_and(|references| !references.is_empty());
+        let flag = |name: &str| options.and_then(|o| o.get(name)).and_then(|v| v.as_bool());
+        ImportElision {
+            verbatim_module_syntax: flag("verbatimModuleSyntax"),
+            preserve_value_imports: flag("preserveValueImports"),
+            preserve_unused_imports: options
+                .and_then(|o| o.get("importsNotUsedAsValues"))
+                .and_then(|v| v.as_str())
+                .map(|v| v.eq_ignore_ascii_case("preserve") || v.eq_ignore_ascii_case("error")),
+            unreadable: references_only,
+        }
+    }
+
+    fn keeps_inline_type_imports(&self) -> bool {
+        self.unreadable
+            || self.verbatim_module_syntax == Some(true)
+            || self.preserve_value_imports == Some(true)
+            || self.preserve_unused_imports == Some(true)
+    }
 }
 
 pub fn keeps_inline_type_imports(from_file: &Path, vfs: &dyn Vfs) -> bool {
@@ -438,11 +428,10 @@ pub fn keeps_inline_type_imports(from_file: &Path, vfs: &dyn Vfs) -> bool {
     while let Some(current) = dir {
         let candidate = current.join("tsconfig.json");
         if vfs.is_file(&candidate) {
-            let elision = read_import_elision(&candidate, vfs, 0);
-            return elision.unreadable
-                || elision.verbatim_module_syntax == Some(true)
-                || elision.preserve_value_imports == Some(true)
-                || elision.preserve_unused_imports == Some(true);
+            return match parse_tsconfig_chain(&candidate, vfs, 0) {
+                Ok(chain) => chain.import_elision.keeps_inline_type_imports(),
+                Err(_) => true,
+            };
         }
         dir = match current.parent() {
             Some(parent) if parent != current => Some(parent.to_path_buf()),
