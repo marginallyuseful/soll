@@ -44,7 +44,6 @@ Commit the generated `soll.toml` so your team shares the same configuration.
 | Provision         | What it enables                                             |
 | ----------------- | ----------------------------------------------------------- |
 | `file-relative`   | Resolve `./foo` style relative imports                      |
-| `tsconfig-paths`  | Resolve path aliases from `tsconfig.json`                   |
 | `workspaces`      | Cross-package resolution in monorepos                       |
 | `package-manager` | Resolve bare specifiers via `node_modules`                  |
 | `barrels`         | Track barrel file (index.ts) re-exports for precise scoping |
@@ -107,7 +106,7 @@ Each affected file gets a `reason` and `via` chain showing the import path that 
 If `soll inspect` shows unresolved imports in the `errors` array:
 
 - **Missing provision** — re-run `soll diagnose --write` to pick up new resolution strategies
-- **Path alias not found** — check your `tsconfig.json` `paths` entries and ensure `tsconfig-paths = true` in `soll.toml`
+- **Path alias not found** — check your `tsconfig.json` `paths` entries. Soll resolves them in every configuration, and `tsconfig-paths` in `soll.toml` has no effect
 - **Workspace package not resolved** — enable the `workspaces` provision
 
 To bypass the cache and re-parse everything:

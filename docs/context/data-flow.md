@@ -67,7 +67,7 @@ Every step of `soll affected` that can take more than 1 percent of the wall time
 
 ## Output contract (CLI)
 
-With `tsconfig-paths` on, an import of a workspace package that resolves to no file has an Unresolved edge to the node `<package dir>/package.json`. That node is not a source file. It can appear in the `files` of `soll affected` and in the `nodes` and `edges` of `soll inspect`. Consumers that run only source files must filter it by path.
+An import of a workspace package that resolves to no file has an Unresolved edge to the node `<package dir>/package.json`. That node is not a source file. It can appear in the `files` of `soll affected` and in the `nodes` and `edges` of `soll inspect`. Consumers that run only source files must filter it by path.
 
 ```json
 {
