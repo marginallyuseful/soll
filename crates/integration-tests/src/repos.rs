@@ -80,7 +80,7 @@ pub const BACKSTAGE: (&str, &str, &str) = (
 pub const SPRING_PETCLINIC: (&str, &str, &str) = (
     "spring-petclinic",
     "https://github.com/spring-petclinic/spring-petclinic-kotlin",
-    "main",
+    "c8a715b8d1f4cf03b4fee687ea61eed0f3dd26ae",
 );
 
 /// laravel/framework — Laravel framework, ~1800 PHP files, PSR-4, rich namespace hierarchy.
