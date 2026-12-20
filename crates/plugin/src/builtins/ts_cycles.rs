@@ -436,6 +436,16 @@ mod tests {
     }
 
     #[test]
+    fn empty_paths_list_matches_no_file() {
+        let edges = [import("a.ts", "b.ts"), import("b.ts", "a.ts")];
+
+        let plugin = TsCyclesPlugin::with_scope(&[]).expect("an empty list is valid");
+
+        assert!(plugin.script_import_cycles(&graph_of(&edges)).is_empty());
+        assert!(!plugin.contains("a.ts"));
+    }
+
+    #[test]
     fn invalid_glob_is_an_error() {
         let error = TsCyclesPlugin::with_scope(&["src/[a".to_string()]).expect_err("an error");
 
