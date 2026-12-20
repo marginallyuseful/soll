@@ -231,6 +231,147 @@ fn package_json_dependency_and_inert_changes_together_select_only_the_dependency
     assert!(resolution.deopts.is_empty(), "{:?}", resolution.deopts);
 }
 
+const LINK_PREFIXES: [&str; 4] = ["workspace:", "link:", "file:", "portal:"];
+
+fn workspace_link_reason(name: &str) -> String {
+    format!("package.json dependency {name} is a workspace link")
+}
+
+fn assert_link_deopt(resolution: &ManifestResolution, name: &str, scope: DeoptScope) {
+    let deopt = only_deopt(resolution);
+    assert_eq!(deopt.reason, workspace_link_reason(name));
+    assert_eq!(deopt.scope, scope);
+    assert!(!deopt.precise);
+    assert!(resolution.changed_packages.is_empty());
+}
+
+fn package_scope() -> DeoptScope {
+    DeoptScope::Package("packages/a".to_string())
+}
+
+#[test]
+fn package_json_workspace_spec_edit_deopts_the_package() {
+    let base = r#"{"name":"demo","dependencies":{"@demo/b":"workspace:^1.0.0"}}"#;
+    let current = r#"{"name":"demo","dependencies":{"@demo/b":"workspace:*"}}"#;
+    let resolution = resolve("packages/a/package.json", Some(base), Some(current));
+    assert_link_deopt(&resolution, "@demo/b", package_scope());
+}
+
+#[test]
+fn package_json_link_spec_edit_deopts_the_package() {
+    let base = r#"{"name":"demo","dependencies":{"b":"link:../b"}}"#;
+    let current = r#"{"name":"demo","dependencies":{"b":"link:../c"}}"#;
+    let resolution = resolve("packages/a/package.json", Some(base), Some(current));
+    assert_link_deopt(&resolution, "b", package_scope());
+}
+
+#[test]
+fn package_json_file_spec_edit_deopts_the_package() {
+    let base = r#"{"name":"demo","dependencies":{"b":"file:../b"}}"#;
+    let current = r#"{"name":"demo","dependencies":{"b":"file:../c"}}"#;
+    let resolution = resolve("packages/a/package.json", Some(base), Some(current));
+    assert_link_deopt(&resolution, "b", package_scope());
+}
+
+#[test]
+fn package_json_portal_spec_edit_deopts_the_package() {
+    let base = r#"{"name":"demo","dependencies":{"b":"portal:../b"}}"#;
+    let current = r#"{"name":"demo","dependencies":{"b":"portal:../c"}}"#;
+    let resolution = resolve("packages/a/package.json", Some(base), Some(current));
+    assert_link_deopt(&resolution, "b", package_scope());
+}
+
+fn link_dependency(field: &str, prefix: &str) -> String {
+    with_field(field, &format!("{{\"b\":\"{prefix}../b\"}}"))
+}
+
+#[test]
+fn package_json_added_link_dependency_deopts_the_package() {
+    for prefix in LINK_PREFIXES {
+        let base = with_field("dependencies", "{}");
+        let current = link_dependency("dependencies", prefix);
+        let resolution = resolve("packages/a/package.json", Some(&base), Some(&current));
+        assert_link_deopt(&resolution, "b", package_scope());
+    }
+}
+
+#[test]
+fn package_json_removed_link_dependency_deopts_the_package() {
+    for prefix in LINK_PREFIXES {
+        let base = link_dependency("devDependencies", prefix);
+        let current = with_field("devDependencies", "{}");
+        let resolution = resolve("packages/a/package.json", Some(&base), Some(&current));
+        assert_link_deopt(&resolution, "b", package_scope());
+    }
+}
+
+#[test]
+fn package_json_registry_to_link_switch_deopts_the_package() {
+    for prefix in LINK_PREFIXES {
+        let base = with_field("dependencies", "{\"b\":\"1.0.0\"}");
+        let current = link_dependency("dependencies", prefix);
+        let resolution = resolve("packages/a/package.json", Some(&base), Some(&current));
+        assert_link_deopt(&resolution, "b", package_scope());
+    }
+}
+
+#[test]
+fn package_json_link_to_registry_switch_deopts_the_package() {
+    for prefix in LINK_PREFIXES {
+        let base = link_dependency("dependencies", prefix);
+        let current = with_field("dependencies", "{\"b\":\"1.0.0\"}");
+        let resolution = resolve("packages/a/package.json", Some(&base), Some(&current));
+        assert_link_deopt(&resolution, "b", package_scope());
+    }
+}
+
+#[test]
+fn package_json_root_link_dependency_edit_deopts_the_workspace() {
+    let base = r#"{"name":"demo","dependencies":{"b":"workspace:^1.0.0"}}"#;
+    let current = r#"{"name":"demo","dependencies":{"b":"workspace:*"}}"#;
+    let resolution = resolve("package.json", Some(base), Some(current));
+    assert_link_deopt(&resolution, "b", DeoptScope::Workspace);
+    assert_eq!(resolution.deopts[0].path, "package.json");
+}
+
+#[test]
+fn package_json_every_dependency_section_deopts_a_link_edit() {
+    for field in DEPENDENCY_FIELDS {
+        let base = with_field(field, "{\"b\":\"workspace:^1.0.0\"}");
+        let current = with_field(field, "{\"b\":\"workspace:*\"}");
+        let resolution = resolve("packages/a/package.json", Some(&base), Some(&current));
+        assert_link_deopt(&resolution, "b", package_scope());
+    }
+}
+
+#[test]
+fn package_json_link_and_registry_edits_together_select_only_the_registry_name() {
+    let base = r#"{"name":"demo","dependencies":{"b":"workspace:^1.0.0","lodash":"4.17.20"}}"#;
+    let current = r#"{"name":"demo","dependencies":{"b":"workspace:*","lodash":"4.17.21"}}"#;
+    let resolution = resolve("packages/a/package.json", Some(base), Some(current));
+    assert_eq!(names(&resolution), BTreeSet::from(["lodash"]));
+    let deopt = only_deopt(&resolution);
+    assert_eq!(deopt.reason, workspace_link_reason("b"));
+}
+
+#[test]
+fn package_json_registry_version_edit_records_no_deopt_and_adds_the_name() {
+    let base = r#"{"name":"demo","dependencies":{"b":"1.0.0"}}"#;
+    let current = r#"{"name":"demo","dependencies":{"b":"1.1.0"}}"#;
+    let resolution = resolve("packages/a/package.json", Some(base), Some(current));
+    assert_eq!(names(&resolution), BTreeSet::from(["b"]));
+    assert!(resolution.deopts.is_empty(), "{:?}", resolution.deopts);
+}
+
+#[test]
+fn package_json_unchanged_link_dependency_records_nothing() {
+    let base = r#"{"name":"demo","version":"1.0.0","dependencies":{"b":"workspace:*"}}"#;
+    let current = r#"{"name":"demo","version":"1.0.1","dependencies":{"b":"workspace:*"}}"#;
+    let resolution = resolve("packages/a/package.json", Some(base), Some(current));
+    assert!(resolution.changed_packages.is_empty());
+    assert!(resolution.deopts.is_empty(), "{:?}", resolution.deopts);
+}
+
 #[test]
 fn package_json_exports_change_keeps_the_package_deopt_and_names_the_field() {
     let base = r#"{"name":"demo","exports":{".":"./src/index.ts"}}"#;

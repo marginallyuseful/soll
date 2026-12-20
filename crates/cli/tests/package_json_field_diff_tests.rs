@@ -154,6 +154,44 @@ fn package_json_cli_dependency_version_change_selects_only_its_importers() {
 }
 
 #[test]
+fn package_json_cli_workspace_dependency_edit_selects_the_package_files() {
+    let dir = repo();
+    let linked = A_JSON.replace(
+        r#""dependencies":{"lodash":"4.17.20"}"#,
+        r#""dependencies":{"lodash":"4.17.20","@demo/b":"workspace:^1.0.0"}"#,
+    );
+    commit_edit(dir.path(), "packages/a/package.json", &linked);
+    git(dir.path(), &["tag", "-f", "baseline"]);
+    let changed = linked.replace("workspace:^1.0.0", "workspace:*");
+    commit_edit(dir.path(), "packages/a/package.json", &changed);
+
+    let envelope = affected(dir.path());
+    let records = deopts(&envelope);
+
+    assert_eq!(records.len(), 1, "{envelope:#}");
+    assert_eq!(records[0]["scope"], "package:packages/a");
+    assert_eq!(records[0]["path"], "packages/a/package.json");
+    assert_eq!(
+        records[0]["reason"],
+        "package.json dependency @demo/b is a workspace link"
+    );
+    assert_eq!(envelope["data"]["changedPackages"], serde_json::json!([]));
+    let tests = selected_tests(&envelope);
+    assert!(
+        tests.iter().any(|p| p == "packages/a/src/index.test.ts"),
+        "{envelope:#}"
+    );
+    assert!(
+        tests.iter().any(|p| p == "packages/a/src/lodash.test.ts"),
+        "{envelope:#}"
+    );
+    assert!(
+        !tests.iter().any(|p| p.starts_with("packages/b/")),
+        "{envelope:#}"
+    );
+}
+
+#[test]
 fn package_json_cli_exports_change_keeps_the_package_deopt_and_names_the_field() {
     let dir = repo();
     let changed = A_JSON.replace("./src/index.ts", "./src/main.ts");
