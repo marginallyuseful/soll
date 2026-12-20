@@ -513,11 +513,6 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     // Load generated plugin config from the raw TOML (if present) so the
     // collector and reducer are wired into the pipeline.
     let generated_config = load_generated_config(&cwd).ok();
-    let generated_plugins_active = generated_config
-        .as_ref()
-        .is_some_and(|gc| !gc.files.is_empty())
-        || config.plugins.plugins.contains_key("generated")
-        || config.plugins.plugins.contains_key("generated-sources");
     let mut plugin_registry = PluginRegistry::new()
         .with_defaults()
         .with_config(&config.plugins)?;
@@ -544,7 +539,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     };
     let overlay_request: Option<OverlayRequest> = if files_override.is_some() {
         None
-    } else if generated_plugins_active {
+    } else if plugin_registry.reads_other_files() {
         Some(Err(OverlayFallback::GeneratedPlugin))
     } else {
         Some(Ok(args

@@ -38,6 +38,10 @@ impl Plugin for GeneratedSourcesPlugin {
         vec![]
     }
 
+    fn reads_other_files(&self) -> bool {
+        self.config.is_some()
+    }
+
     fn specifier_reducers(
         &self,
         _enabled: &HashSet<String>,
