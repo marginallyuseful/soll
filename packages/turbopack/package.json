@@ -2,6 +2,11 @@
   "name": "@marginallyuseful/soll-turbopack",
   "version": "0.1.0",
   "description": "Turbopack integration for soll — scans production builds for chunk-to-source mappings",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/marginallyuseful/soll.git",
+    "directory": "packages/turbopack"
+  },
   "bin": {
     "soll-turbopack": "./cli.mjs"
   },

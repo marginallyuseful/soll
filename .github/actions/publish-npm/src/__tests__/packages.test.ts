@@ -6,6 +6,11 @@ import {
   type PlatformTarget,
 } from "../packages";
 
+const REPOSITORY = {
+  type: "git",
+  url: "git+https://github.com/marginallyuseful/soll.git",
+};
+
 describe("generatePlatformPackageJson", () => {
   const darwinArm64: PlatformTarget = {
     name: "darwin-arm64",
@@ -57,6 +62,24 @@ describe("generatePlatformPackageJson", () => {
     expect(pkg.license).toBe("LicenseRef-Proprietary");
   });
 
+  it("sets the repository field on native and CLI platform packages", () => {
+    const native = generatePlatformPackageJson(
+      "@marginallyuseful",
+      "soll-native",
+      "1.1.0",
+      darwinArm64,
+    );
+    const cli = generatePlatformPackageJson(
+      "@marginallyuseful",
+      "soll-cli",
+      "1.1.0",
+      darwinArm64,
+      "cli",
+    );
+    expect(native.repository).toEqual(REPOSITORY);
+    expect(cli.repository).toEqual(REPOSITORY);
+  });
+
   it("generates correct darwin CLI package", () => {
     const pkg = generatePlatformPackageJson(
       "@marginallyuseful",
@@ -104,6 +127,24 @@ describe("generateRootPackageJson", () => {
       "@marginallyuseful/soll-native-linux-x64-gnu": "1.3.0",
       "@marginallyuseful/soll-native-linux-arm64-gnu": "1.3.0",
     });
+  });
+
+  it("sets the repository field on native and CLI root packages", () => {
+    const native = generateRootPackageJson(
+      "@marginallyuseful",
+      "soll-native",
+      "1.3.0",
+      PLATFORM_TARGETS,
+    );
+    const cli = generateRootPackageJson(
+      "@marginallyuseful",
+      "soll-cli",
+      "1.3.0",
+      PLATFORM_TARGETS,
+      "cli",
+    );
+    expect(native.repository).toEqual(REPOSITORY);
+    expect(cli.repository).toEqual(REPOSITORY);
   });
 
   it("includes index.js and index.d.ts in files", () => {

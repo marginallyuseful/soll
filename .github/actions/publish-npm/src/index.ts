@@ -2,6 +2,7 @@ import * as core from "@actions/core";
 import * as exec from "@actions/exec";
 import { writeFileSync, mkdirSync, copyFileSync, chmodSync } from "fs";
 import { join } from "path";
+import { supportsTrustedPublishing } from "./npm-version";
 import {
   generatePlatformPackageJson,
   generateRootPackageJson,
@@ -24,6 +25,33 @@ async function npmPublish(
   await exec.exec("npm", args, {
     cwd: packageDir,
   });
+}
+
+const NPMJS_REGISTRY = "https://registry.npmjs.org";
+const NPM_FOR_TRUSTED_PUBLISHING = "npm@^11.5.1";
+
+async function npmVersion(): Promise<string> {
+  const { stdout } = await exec.getExecOutput("npm", ["--version"]);
+  return stdout.trim();
+}
+
+async function ensureNpmSupportsTrustedPublishing(): Promise<void> {
+  const before = await npmVersion();
+  if (supportsTrustedPublishing(before)) {
+    core.info(`npm ${before} supports trusted publishing`);
+    return;
+  }
+  core.info(
+    `npm ${before} is too old for trusted publishing. Installing ${NPM_FOR_TRUSTED_PUBLISHING}.`,
+  );
+  await exec.exec("npm", ["install", "--global", NPM_FOR_TRUSTED_PUBLISHING]);
+  const after = await npmVersion();
+  if (!supportsTrustedPublishing(after)) {
+    throw new Error(
+      `Trusted publishing needs npm 11.5.1 or newer. npm is ${after} after the upgrade.`,
+    );
+  }
+  core.info(`npm upgraded from ${before} to ${after}`);
 }
 
 async function npmDistTagAdd(packageSpec: string, tag: string, registry: string): Promise<void> {
@@ -64,7 +92,7 @@ async function run(): Promise<void> {
   try {
     const mode = core.getInput("mode", { required: true }) as Mode;
     const version = core.getInput("version", { required: true });
-    const registry = core.getInput("registry") || "https://registry.npmjs.org";
+    const registry = core.getInput("registry") || NPMJS_REGISTRY;
     const tag = core.getInput("tag") || "latest";
     const provenance = core.getInput("provenance") === "true";
     const product = (core.getInput("product") || "native") as ProductKind;
@@ -91,6 +119,10 @@ async function run(): Promise<void> {
       product === "native" ? core.getInput("index-js-path", { required: true }) : "";
     const indexDtsPath =
       product === "native" ? core.getInput("index-dts-path", { required: true }) : "";
+
+    if (registry === NPMJS_REGISTRY) {
+      await ensureNpmSupportsTrustedPublishing();
+    }
 
     for (const target of PLATFORM_TARGETS) {
       const pkgDir = join("npm-staging", `${baseName}-${target.name}`);

@@ -2,6 +2,11 @@
   "name": "@marginallyuseful/soll-webpack",
   "version": "0.1.0",
   "description": "Webpack plugin for soll — extracts chunk-to-source mappings for browser test selection",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/marginallyuseful/soll.git",
+    "directory": "packages/webpack"
+  },
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",

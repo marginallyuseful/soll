@@ -1,6 +1,15 @@
 /** Product kind: "native" for Node.js bindings, "cli" for standalone binary. */
 export type ProductKind = "native" | "cli";
 
+/**
+ * Repository field of every generated package.
+ * npm checks it against the repository that runs the workflow when it creates provenance.
+ */
+const REPOSITORY = {
+  type: "git",
+  url: "git+https://github.com/marginallyuseful/soll.git",
+};
+
 /** Platform target metadata for npm package.json generation. */
 export interface PlatformTarget {
   /** Platform name used in package name and .node filename (e.g., "darwin-arm64"). */
@@ -43,6 +52,7 @@ export function generatePlatformPackageJson(
     main: file,
     files: [file],
     license: "LicenseRef-Proprietary",
+    repository: REPOSITORY,
   };
   if (target.libc) {
     pkg.libc = [target.libc];
@@ -78,6 +88,7 @@ export function generateRootPackageJson(
       files: ["bin.mjs"],
       optionalDependencies,
       license: "LicenseRef-Proprietary",
+      repository: REPOSITORY,
     };
   }
   return {
@@ -88,5 +99,6 @@ export function generateRootPackageJson(
     files: ["index.js", "index.d.ts"],
     optionalDependencies,
     license: "LicenseRef-Proprietary",
+    repository: REPOSITORY,
   };
 }

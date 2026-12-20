@@ -2,6 +2,11 @@
   "name": "@marginallyuseful/soll-jest",
   "version": "0.1.0",
   "description": "Jest integration for soll — scope test runs to affected files",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/marginallyuseful/soll.git",
+    "directory": "packages/jest"
+  },
   "files": [
     "dist",
     "jest-preset.cjs"
