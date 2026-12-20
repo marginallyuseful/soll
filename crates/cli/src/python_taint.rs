@@ -154,10 +154,7 @@ fn is_test_code_with_an_unresolved_read(node: &FileNode) -> bool {
             .iter()
             .any(|site| {
                 site.kind == PythonSiteKind::ReaderUnresolved
-                    && !matches!(
-                        site.class,
-                        Some(PythonSiteClass::Bounded(_) | PythonSiteClass::Param { .. })
-                    )
+                    && !matches!(site.class, Some(PythonSiteClass::Bounded(_)))
             })
 }
 
