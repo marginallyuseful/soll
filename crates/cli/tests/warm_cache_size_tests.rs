@@ -420,7 +420,10 @@ fn warm_graph_cache_keeps_the_edges_and_records_the_directory_of_3_files() {
         edges_into(&graph, NARROW_TEST, NARROW_DIRECTORY),
         NARROW_FILES
     );
-    assert_eq!(directory_dependencies(&graph, NARROW_TEST), [NARROW_DIRECTORY]);
+    assert_eq!(
+        directory_dependencies(&graph, NARROW_TEST),
+        [NARROW_DIRECTORY]
+    );
 }
 
 #[test]
