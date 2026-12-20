@@ -444,3 +444,56 @@ fn bazel_changes_test_task_build_file_selects_the_test_with_an_edge_to_it() {
         shown(&envelope)
     );
 }
+
+fn bazel_labels(root: &Path, task: &str, changed: &[&str]) -> BTreeSet<String> {
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args([
+            "affected",
+            "--no-cache",
+            "--task",
+            task,
+            "--format",
+            "bazel-labels",
+        ])
+        .arg("--changed")
+        .args(changed)
+        .current_dir(root)
+        .output()
+        .expect("spawn soll binary");
+    assert!(
+        output.status.success(),
+        "soll affected failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn bazel_changes_test_task_bazel_labels_agree_with_bazel_changes() {
+    let repo = bazel_repo();
+    for (changed, kind, package, labels) in [
+        ("pkg/BUILD.bazel", "build", "pkg", ["//pkg:all"]),
+        ("MODULE.bazel.lock", "workspace", "", ["//..."]),
+        (".bazelrc", "workspace", "", ["//..."]),
+    ] {
+        let envelope = affected(repo.path(), Some("test"), &[changed]);
+        assert_eq!(
+            envelope["data"]["bazelChanges"],
+            json!([{ "path": changed, "kind": kind, "package": package }]),
+            "{}",
+            shown(&envelope)
+        );
+        assert_eq!(
+            bazel_labels(repo.path(), "test", &[changed]),
+            labels
+                .into_iter()
+                .map(str::to_string)
+                .collect::<BTreeSet<_>>(),
+            "{changed}: {}",
+            shown(&envelope)
+        );
+    }
+}
