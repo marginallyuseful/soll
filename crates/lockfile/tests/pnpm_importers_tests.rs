@@ -246,6 +246,19 @@ fn importer_workspace_link_change_deopts_to_its_directory_and_names_the_link() {
 }
 
 #[test]
+fn importer_registry_style_spec_linked_to_a_workspace_package_deopts_to_its_directory() {
+    let base = lockfile(&[importer("packages/a", &[]), shared_left_pad()], "1.3.0");
+    let link = vec![("dependencies", entry("demo-b", "^1.0.0", "link:../b"))];
+    let current = lockfile(&[importer("packages/a", &link), shared_left_pad()], "1.3.0");
+    let resolution = resolve(&base, &current);
+    assert_eq!(resolution.deopts.len(), 1, "{:?}", resolution.deopts);
+    let deopt = &resolution.deopts[0];
+    assert_eq!(deopt.scope, DeoptScope::Package("packages/a".to_string()));
+    assert!(deopt.reason.contains("demo-b"), "{}", deopt.reason);
+    assert!(resolution.importer_changes.is_empty());
+}
+
+#[test]
 fn importer_outside_the_lockfile_directory_deopts_to_the_lockfile_directory() {
     let base = lockfile(&[importer("../shared", &[])], "1.3.0");
     let current = lockfile(
