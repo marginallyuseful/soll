@@ -403,3 +403,68 @@ fn show_with_paths_format_is_an_error_with_one_stderr_line() {
     let repo = chain_repo();
     assert_rejected_with_paths(&repo, &["--show", "testCase"], "--show");
 }
+
+const DIAGNOSTICS_NOTE: &str = "note: 1 diagnostics; run without --format paths to read them";
+
+fn unresolved_import_repo() -> TempDir {
+    let dir = TempDir::new().expect("create temp dir");
+    let root = dir.path();
+    git(root, &["init", "--initial-branch=main"]);
+    git(root, &["config", "user.email", "test@test.com"]);
+    git(root, &["config", "user.name", "Test"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    let files = [
+        (
+            "src/main.ts",
+            "import { dep } from './dep';\nimport { gone } from './missing';\nexport const main = dep + gone;\n",
+        ),
+        ("src/dep.ts", "export const dep = 1;\n"),
+    ];
+    for (path, content) in files {
+        let full = root.join(path);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        std::fs::write(full, content).unwrap();
+    }
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "init"]);
+    dir
+}
+
+#[test]
+fn paths_with_an_unresolved_import_print_the_paths_and_one_diagnostics_note() {
+    let repo = unresolved_import_repo();
+    let out = inspect(repo.path(), &["src/main.ts", "--format", "paths"]);
+
+    assert_eq!(out.status.code(), Some(0), "{:?}", stderr_lines(&out));
+    assert_eq!(stdout(&out), "import src/dep.ts\n");
+    assert_eq!(stderr_lines(&out), vec![DIAGNOSTICS_NOTE.to_string()]);
+}
+
+#[test]
+fn strict_paths_with_an_unresolved_import_exit_one_after_the_paths_and_the_note() {
+    let repo = unresolved_import_repo();
+    let out = inspect(
+        repo.path(),
+        &["src/main.ts", "--format", "paths", "--strict"],
+    );
+
+    assert_eq!(out.status.code(), Some(1), "{:?}", stderr_lines(&out));
+    assert_eq!(stdout(&out), "import src/dep.ts\n");
+    assert_eq!(stderr_lines(&out), vec![DIAGNOSTICS_NOTE.to_string()]);
+}
+
+#[test]
+fn strict_paths_without_diagnostics_exit_zero_and_print_no_note() {
+    let repo = chain_repo();
+    let out = inspect(
+        repo.path(),
+        &["src/b.ts", "--depth", "1", "--format", "paths", "--strict"],
+    );
+
+    assert_eq!(out.status.code(), Some(0), "{:?}", stderr_lines(&out));
+    assert_eq!(
+        stdout(&out),
+        "import src/c.ts\nimporter src/a.ts\nimporter src/d.ts\n"
+    );
+    assert_eq!(stderr_lines(&out), Vec::<String>::new());
+}
