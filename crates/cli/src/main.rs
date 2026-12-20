@@ -304,6 +304,21 @@ struct AffectedArgs {
         help = "Task the selection is for: typecheck follows every edge, test skips explicit type-only edges"
     )]
     task: TaskArg,
+
+    #[arg(
+        long,
+        value_enum,
+        default_value_t = AffectedFormat::Json,
+        conflicts_with_all = ["plugin", "explain"],
+        help = "Output format: json prints the envelope, bazel-labels prints one label per Bazel package with an affected file"
+    )]
+    format: AffectedFormat,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+enum AffectedFormat {
+    Json,
+    BazelLabels,
 }
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug)]
@@ -414,21 +429,28 @@ fn main() {
     let cli = Cli::parse();
     let arg_parse_us = soll_cli::phase_clock::since_main_us();
     match cli.command {
-        Command::Affected(args) => match run_affected(args, startup_us, arg_parse_us) {
-            Ok(exit_code) => process::exit(exit_code),
-            Err(e) => {
-                let response: CliResponse<AffectedData> = CliResponse::err(vec![CliError {
-                    code: "HARD_FAILURE".to_string(),
-                    message: e,
-                    file: None,
-                    line: None,
-                    column: None,
-                    help: None,
-                }]);
-                response.print();
-                process::exit(1);
+        Command::Affected(args) => {
+            let format = args.format;
+            match run_affected(args, startup_us, arg_parse_us) {
+                Ok(exit_code) => process::exit(exit_code),
+                Err(e) if format == AffectedFormat::BazelLabels => {
+                    eprintln!("soll: {e}");
+                    process::exit(1);
+                }
+                Err(e) => {
+                    let response: CliResponse<AffectedData> = CliResponse::err(vec![CliError {
+                        code: "HARD_FAILURE".to_string(),
+                        message: e,
+                        file: None,
+                        line: None,
+                        column: None,
+                        help: None,
+                    }]);
+                    response.print();
+                    process::exit(1);
+                }
             }
-        },
+        }
         Command::Inspect(args) => {
             if let Err(exit_code) = run_inspect(args) {
                 process::exit(exit_code);
@@ -760,6 +782,35 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         }
         if let Some(handle) = flush_handle {
             let _ = handle.join();
+        }
+        return Ok(if args.strict && !errors.is_empty() {
+            1
+        } else {
+            0
+        });
+    }
+
+    if args.format == AffectedFormat::BazelLabels {
+        let result = soll_cli::bazel_labels::affected_bazel_labels(
+            &affected,
+            &deopts,
+            graph,
+            &graph_input.root,
+        );
+        for label in &result.labels {
+            println!("{label}");
+        }
+        if result.unpackaged > 0 {
+            eprintln!(
+                "soll: {} affected file(s) have no Bazel package",
+                result.unpackaged
+            );
+        }
+        if let Some(handle) = flush_handle {
+            let _ = handle.join();
+        }
+        for error in &errors {
+            eprintln!("soll: {}", error.message);
         }
         return Ok(if args.strict && !errors.is_empty() {
             1

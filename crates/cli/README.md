@@ -27,7 +27,14 @@ soll affected --changed src/a.ts src/b.ts
 # Lockfile / manifest changes are auto-detected -- no flag needed:
 soll affected --changed src/a.ts pnpm-lock.yaml
 soll affected --base main
+
+# Bazel labels of the packages with an affected file:
+bazel test $(soll affected --base main --format bazel-labels)
 ```
+
+`--format` is `json` (default) or `bazel-labels`. See the
+[getting started guide](../../docs/guides/getting-started.md#run-the-affected-tests-with-bazel)
+for the rules of the label output.
 
 ## Lockfile / manifest handling
 
