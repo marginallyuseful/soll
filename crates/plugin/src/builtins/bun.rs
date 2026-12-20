@@ -16,8 +16,8 @@ use crate::traits::{Plugin, PluginFeature, ReducerPhase};
 
 /// Bun framework plugin.
 ///
-/// Contributes mock-detection (severs/preserves edges based on `mock.module` /
-/// Bun mock patterns) and config-resolution (wires `bunfig.toml` into the
+/// Contributes mock-detection (adds no edge and removes no edge for
+/// `mock.module`) and config-resolution (wires `bunfig.toml` into the
 /// import graph so config changes invalidate the right tests).
 ///
 /// Both features are enabled by default. Disabling "mock-detection" removes
@@ -35,7 +35,7 @@ impl Plugin for BunPlugin {
         vec![
             PluginFeature {
                 name: "mock-detection".to_string(),
-                description: "Detect Bun mock.module calls".to_string(),
+                description: "Keep the static edge of a module that mock.module names".to_string(),
                 default_enabled: true,
             },
             PluginFeature {
