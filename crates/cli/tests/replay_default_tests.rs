@@ -216,6 +216,38 @@ fn provision_flag_for_tsconfig_paths_prints_the_warning_once_on_stderr() {
 }
 
 #[test]
+fn key_in_soll_toml_and_provision_flag_print_the_warning_once() {
+    let dir = repo(Some("[resolve]\ntsconfig-paths = true\n"));
+
+    let output = run_soll_raw(
+        dir.path(),
+        &["inspect", "src/main.ts", "--provision", "tsconfig-paths"],
+    );
+
+    assert_eq!(warning_count(&output), 1, "{}", stderr_of(&output));
+}
+
+#[test]
+fn provision_flag_and_enable_flag_for_tsconfig_paths_print_the_warning_once() {
+    let dir = repo(None);
+
+    let output = run_soll_raw(
+        dir.path(),
+        &[
+            "affected",
+            "--changed",
+            "src/util.ts",
+            "--provision",
+            "tsconfig-paths",
+            "--enable",
+            "tsconfig-paths",
+        ],
+    );
+
+    assert_eq!(warning_count(&output), 1, "{}", stderr_of(&output));
+}
+
+#[test]
 fn config_without_tsconfig_paths_prints_no_warning() {
     let with_toml = repo(Some("[resolve]\nworkspaces = true\n"));
     let without_toml = repo(None);
