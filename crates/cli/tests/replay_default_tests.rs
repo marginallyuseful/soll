@@ -267,3 +267,35 @@ fn each_run_prints_the_warning_once() {
     assert_eq!(warning_count(&first), 1, "{}", stderr_of(&first));
     assert_eq!(warning_count(&second), 1, "{}", stderr_of(&second));
 }
+
+#[test]
+fn config_output_has_no_tsconfig_paths_key() {
+    for soll_toml in [
+        None,
+        Some("[resolve]\ntsconfig-paths = true\n"),
+        Some("[resolve]\ntsconfig-paths = false\n"),
+        Some("[resolve]\ntsconfig-paths = \"yes\"\n"),
+    ] {
+        let dir = repo(soll_toml);
+        let config = run_soll(dir.path(), &["config"]);
+        let resolve = config["data"]["resolve"]
+            .as_object()
+            .unwrap_or_else(|| panic!("{config:#}"));
+
+        assert!(!resolve.contains_key("tsconfigPaths"), "{config:#}");
+        assert!(resolve.contains_key("fileRelative"), "{config:#}");
+    }
+}
+
+#[test]
+fn config_loads_any_value_of_the_key_and_prints_the_warning_once() {
+    for value in ["true", "false", "\"yes\"", "3", "[1, 2]", "{ a = 1 }"] {
+        let dir = repo(Some(&format!("[resolve]\ntsconfig-paths = {value}\n")));
+
+        let output = run_soll_raw(dir.path(), &["config"]);
+
+        let config = json_of(&output);
+        assert_eq!(config["ok"], true, "{value}: {config:#}");
+        assert_eq!(warning_count(&output), 1, "{value}: {}", stderr_of(&output));
+    }
+}
