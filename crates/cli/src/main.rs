@@ -55,7 +55,7 @@ use soll_facts::custom::dynamic_require::DynamicRequireCollector;
 use soll_facts::custom::jest_mock::JestMockCollector;
 use soll_facts::custom::react_lazy::ReactLazyCollector;
 use soll_facts::custom::registry::FactCollectorRegistry;
-use soll_graph::affected::AffectedSet;
+use soll_graph::affected::{AffectedSet, SelectionTask};
 use soll_plugin::registry::PluginRegistry;
 use soll_store::git_cache::GitCache;
 
@@ -287,6 +287,29 @@ struct AffectedArgs {
     /// The resulting pipeline uses only ExactMatchReducer with no collectors.
     #[arg(long)]
     core_only: bool,
+
+    #[arg(
+        long,
+        value_enum,
+        default_value_t = TaskArg::Typecheck,
+        help = "Task the selection is for: typecheck follows every edge, test skips explicit type-only edges"
+    )]
+    task: TaskArg,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy, Debug)]
+enum TaskArg {
+    Test,
+    Typecheck,
+}
+
+impl From<TaskArg> for SelectionTask {
+    fn from(task: TaskArg) -> Self {
+        match task {
+            TaskArg::Test => SelectionTask::Test,
+            TaskArg::Typecheck => SelectionTask::Typecheck,
+        }
+    }
 }
 
 /// Arguments for the `inspect` sub-command.
@@ -606,7 +629,8 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     let changed_files_us = (affected_start - changed_files_start)
         .as_micros()
         .saturating_sub(deopts_us as u128) as u64;
-    let mut affected = AffectedSet::compute_with_deps(&changed_ids, &changed_packages, graph);
+    let mut affected =
+        AffectedSet::compute_with_deps(&changed_ids, &changed_packages, graph, args.task.into());
 
     // Conservative-deopt safety net (F-1): a manifest change that could not
     // be diffed precisely must never leave the affected set empty. Union in
@@ -685,6 +709,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
             interner,
             &cwd,
             args.explain_depth,
+            args.task.into(),
         );
         let mut entries: Vec<AffectedFileEntry> = explained
             .into_iter()
@@ -891,7 +916,7 @@ fn run_check(args: CheckArgs) -> Result<(), i32> {
     // command examines every generated file, not just those reachable from
     // a set of changed files.
     let all_file_ids: Vec<soll_core::FileId> = graph.nodes().map(|node| node.file_id).collect();
-    let affected = AffectedSet::compute(&all_file_ids, graph);
+    let affected = AffectedSet::compute(&all_file_ids, graph, SelectionTask::default());
 
     // Run the plugin's affected projection.
     let facts = FactsMap::new();

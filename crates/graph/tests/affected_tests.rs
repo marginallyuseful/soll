@@ -3,6 +3,7 @@ use soll_core::path::RootRelativePath;
 use soll_core::{FileId, Interner};
 use soll_graph::affected::AffectedSet;
 use soll_graph::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
+use soll_graph::SelectionTask;
 
 /// Helper: intern a path and create a FileNode.
 fn add_node(graph: &mut ImportGraph, interner: &mut Interner, path: &str) -> FileId {
@@ -30,7 +31,7 @@ fn add_edge(graph: &mut ImportGraph, from: FileId, to: FileId) {
 #[test]
 fn affected_set_empty_changed_set() {
     let graph = ImportGraph::new();
-    let affected = AffectedSet::compute(&[], &graph);
+    let affected = AffectedSet::compute(&[], &graph, SelectionTask::default());
 
     assert!(affected.all_files().is_empty());
 }
@@ -41,7 +42,7 @@ fn affected_set_single_changed_file_no_dependents() {
     let mut interner = Interner::new();
     let a = add_node(&mut graph, &mut interner, "a.ts");
 
-    let affected = AffectedSet::compute(&[a], &graph);
+    let affected = AffectedSet::compute(&[a], &graph, SelectionTask::default());
 
     assert!(affected.is_affected(a));
     assert_eq!(affected.all_files().len(), 1);
@@ -57,7 +58,7 @@ fn affected_set_direct_dependent() {
     // app imports lib
     add_edge(&mut graph, app, lib);
 
-    let affected = AffectedSet::compute(&[lib], &graph);
+    let affected = AffectedSet::compute(&[lib], &graph, SelectionTask::default());
 
     assert!(affected.is_affected(lib));
     assert!(affected.is_affected(app));
@@ -76,7 +77,7 @@ fn affected_set_transitive_closure() {
     add_edge(&mut graph, top, mid);
     add_edge(&mut graph, mid, shared);
 
-    let affected = AffectedSet::compute(&[shared], &graph);
+    let affected = AffectedSet::compute(&[shared], &graph, SelectionTask::default());
 
     assert!(affected.is_affected(shared));
     assert!(affected.is_affected(mid));
@@ -99,7 +100,7 @@ fn affected_set_diamond_dependency() {
     add_edge(&mut graph, a, shared);
     add_edge(&mut graph, b, shared);
 
-    let affected = AffectedSet::compute(&[shared], &graph);
+    let affected = AffectedSet::compute(&[shared], &graph, SelectionTask::default());
 
     assert_eq!(affected.all_files().len(), 4);
     assert!(affected.is_affected(shared));
@@ -119,7 +120,7 @@ fn affected_set_disconnected_not_affected() {
     // b → a, c is disconnected
     add_edge(&mut graph, b, a);
 
-    let affected = AffectedSet::compute(&[a], &graph);
+    let affected = AffectedSet::compute(&[a], &graph, SelectionTask::default());
 
     assert!(affected.is_affected(a));
     assert!(affected.is_affected(b));
@@ -138,7 +139,7 @@ fn affected_set_multiple_changed_files() {
     add_edge(&mut graph, consumer_a, a);
     add_edge(&mut graph, consumer_b, b);
 
-    let affected = AffectedSet::compute(&[a, b], &graph);
+    let affected = AffectedSet::compute(&[a, b], &graph, SelectionTask::default());
 
     assert_eq!(affected.all_files().len(), 4);
 }
@@ -149,7 +150,7 @@ fn affected_set_changed_file_not_in_graph() {
     let mut interner = Interner::new();
     let unknown = FileId::new(interner.intern("unknown.ts"));
 
-    let affected = AffectedSet::compute(&[unknown], &graph);
+    let affected = AffectedSet::compute(&[unknown], &graph, SelectionTask::default());
 
     // The changed file itself is still in the affected set
     assert!(affected.is_affected(unknown));
@@ -173,7 +174,7 @@ fn affected_set_shared_lib_many_consumers() {
         apps.push(app);
     }
 
-    let affected = AffectedSet::compute(&[logger], &graph);
+    let affected = AffectedSet::compute(&[logger], &graph, SelectionTask::default());
 
     // logger + 10 apps = 11
     assert_eq!(affected.all_files().len(), 11);

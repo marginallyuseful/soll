@@ -68,6 +68,7 @@ mod junit_filter {
         let result = inner.get_affected_tests(
             &["src/main/kotlin/com/example/UserService.kt".to_string()],
             &test_files,
+            soll_graph::SelectionTask::default(),
         );
 
         assert!(
@@ -92,6 +93,7 @@ mod junit_filter {
         let result = inner.get_affected_tests(
             &["src/main/kotlin/com/example/UserService.kt".to_string()],
             &test_files,
+            soll_graph::SelectionTask::default(),
         );
 
         assert!(
@@ -116,6 +118,7 @@ mod junit_filter {
         let result = inner.get_affected_tests(
             &["src/main/kotlin/com/example/UserService.kt".to_string()],
             &test_files,
+            soll_graph::SelectionTask::default(),
         );
 
         assert!(
@@ -135,7 +138,8 @@ mod junit_filter {
 
         let test_files = vec!["src/test/kotlin/com/example/UserServiceTest.kt".to_string()];
 
-        let result = inner.get_affected_tests(&[], &test_files);
+        let result =
+            inner.get_affected_tests(&[], &test_files, soll_graph::SelectionTask::default());
         assert!(
             result.affected_tests.is_empty(),
             "no changes means no affected tests"
@@ -150,6 +154,7 @@ mod junit_filter {
         let result = inner.get_affected_tests(
             &["src/main/kotlin/com/example/UserService.kt".to_string()],
             &[],
+            soll_graph::SelectionTask::default(),
         );
         assert!(
             result.affected_tests.is_empty(),

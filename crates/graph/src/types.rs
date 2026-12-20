@@ -42,10 +42,14 @@ pub enum EdgeKind {
     /// computation still follows them.
     Dynamic,
 
-    /// Side-effect-only import (`import './styles.css'` or `import './polyfill'`).
+    /// Side-effect import (`import './styles.css'` or `import './polyfill'`), or an
+    /// inline type import that the compiler keeps (`import { type A } from './a'`
+    /// under `verbatimModuleSyntax`, `preserveValueImports` or
+    /// `importsNotUsedAsValues`).
     ///
-    /// No symbols are imported; the import is kept purely for its side effects.
-    /// The `symbols` vec on the associated `FileEdge` will always be empty.
+    /// A plain side-effect import has no symbols. A kept inline type import keeps
+    /// its symbol flow: the default task prunes through it, and the test task
+    /// reads every export of the target.
     SideEffect,
 }
 

@@ -11,6 +11,7 @@ use soll_core::ids::FileId;
 use soll_core::interner::{Interner, InternerExt};
 use soll_core::path::RootRelativePath;
 use soll_graph::types::{EdgeKind, ExternalNode, FileEdge, FileNode, ImportGraph};
+use soll_graph::SelectionTask;
 
 use soll_cli::explain::{explain_affected, AffectedReason};
 use soll_core::annotations::Annotations;
@@ -63,7 +64,15 @@ fn affected_explain_directly_changed_file_has_changed_reason() {
     let changed = vec![a_id];
     let changed_pkgs = HashSet::new();
 
-    let entries = explain_affected(&changed, &changed_pkgs, &graph, &interner, root, None);
+    let entries = explain_affected(
+        &changed,
+        &changed_pkgs,
+        &graph,
+        &interner,
+        root,
+        None,
+        SelectionTask::default(),
+    );
 
     assert_eq!(entries.len(), 1, "only one file should be affected");
     let (_, reason) = find_entry(&entries, a_id).expect("a.ts entry not found");
@@ -88,7 +97,15 @@ fn affected_explain_one_hop_dependent_has_imports_reason_with_via() {
     let changed = vec![a_id];
     let changed_pkgs = HashSet::new();
 
-    let entries = explain_affected(&changed, &changed_pkgs, &graph, &interner, root, None);
+    let entries = explain_affected(
+        &changed,
+        &changed_pkgs,
+        &graph,
+        &interner,
+        root,
+        None,
+        SelectionTask::default(),
+    );
 
     assert_eq!(entries.len(), 2, "both a.ts and b.ts should be affected");
 
@@ -123,7 +140,15 @@ fn affected_explain_two_hop_dependent_has_full_via_chain() {
     let changed = vec![a_id];
     let changed_pkgs = HashSet::new();
 
-    let entries = explain_affected(&changed, &changed_pkgs, &graph, &interner, root, None);
+    let entries = explain_affected(
+        &changed,
+        &changed_pkgs,
+        &graph,
+        &interner,
+        root,
+        None,
+        SelectionTask::default(),
+    );
 
     assert_eq!(
         entries.len(),
@@ -173,7 +198,15 @@ fn affected_explain_package_triggered_file_has_package_reason() {
     let mut changed_pkgs = HashSet::new();
     changed_pkgs.insert("lodash".to_string());
 
-    let entries = explain_affected(&changed_files, &changed_pkgs, &graph, &interner, root, None);
+    let entries = explain_affected(
+        &changed_files,
+        &changed_pkgs,
+        &graph,
+        &interner,
+        root,
+        None,
+        SelectionTask::default(),
+    );
 
     // app.ts imports lodash which is in the changed packages.
     let app_entry = find_entry(&entries, app_id);
@@ -204,7 +237,15 @@ fn affected_explain_depth_truncates_via_chain() {
     let changed_pkgs = HashSet::new();
 
     // depth = 1 should truncate via to just the last 1 entry.
-    let entries = explain_affected(&changed, &changed_pkgs, &graph, &interner, root, Some(1));
+    let entries = explain_affected(
+        &changed,
+        &changed_pkgs,
+        &graph,
+        &interner,
+        root,
+        Some(1),
+        SelectionTask::default(),
+    );
 
     let (_, c_reason) = find_entry(&entries, c_id).expect("c.ts entry not found");
     match c_reason {
@@ -243,7 +284,15 @@ fn affected_explain_depth_zero_gives_empty_via() {
     let changed_pkgs = HashSet::new();
 
     // depth = 0 should give empty via for all non-Changed entries.
-    let entries = explain_affected(&changed, &changed_pkgs, &graph, &interner, root, Some(0));
+    let entries = explain_affected(
+        &changed,
+        &changed_pkgs,
+        &graph,
+        &interner,
+        root,
+        Some(0),
+        SelectionTask::default(),
+    );
 
     let (_, b_reason) = find_entry(&entries, b_id).expect("b.ts entry not found");
     match b_reason {
@@ -268,7 +317,15 @@ fn affected_explain_empty_changed_set_produces_empty_result() {
     let changed = vec![];
     let changed_pkgs = HashSet::new();
 
-    let entries = explain_affected(&changed, &changed_pkgs, &graph, &interner, root, None);
+    let entries = explain_affected(
+        &changed,
+        &changed_pkgs,
+        &graph,
+        &interner,
+        root,
+        None,
+        SelectionTask::default(),
+    );
 
     assert!(
         entries.is_empty(),

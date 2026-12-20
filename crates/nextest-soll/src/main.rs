@@ -35,6 +35,7 @@ use soll_core::FileId;
 use soll_graph::affected::AffectedSet;
 use soll_graph::reducer::builtins::rust_test_filter::NEXTEST_FILTER;
 use soll_graph::ImportGraph;
+use soll_graph::SelectionTask;
 use soll_plugin::registry::PluginRegistry;
 
 /// Result of the soll pipeline: run decision and statistics.
@@ -182,7 +183,7 @@ fn compute_filter(args: &Args) -> Result<FilterResult, String> {
     }
 
     // Compute the affected set.
-    let affected = AffectedSet::compute(&changed_ids, graph);
+    let affected = AffectedSet::compute(&changed_ids, graph, SelectionTask::default());
 
     // Count total test targets in the graph (nodes with nextest_filter annotations).
     let total_test_targets = count_test_targets(graph);

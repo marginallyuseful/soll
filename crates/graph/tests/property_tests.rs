@@ -4,6 +4,7 @@ use soll_core::path::RootRelativePath;
 use soll_core::{FileId, Interner};
 use soll_graph::affected::AffectedSet;
 use soll_graph::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
+use soll_graph::SelectionTask;
 
 /// Build a random graph from a list of edges over `num_nodes` nodes.
 fn build_graph(num_nodes: usize, edges: &[(usize, usize)]) -> (ImportGraph, Interner, Vec<FileId>) {
@@ -69,7 +70,7 @@ proptest! {
         let (graph, _interner, ids) = build_graph(num_nodes, &edges);
 
         for &id in &ids {
-            let affected = AffectedSet::compute(&[id], &graph);
+            let affected = AffectedSet::compute(&[id], &graph, SelectionTask::default());
             prop_assert!(affected.is_affected(id), "File {:?} not in its own affected set", id);
         }
     }
@@ -89,8 +90,8 @@ proptest! {
         let s = vec![ids[s_idx]];
         let t: Vec<FileId> = ids;
 
-        let affected_s = AffectedSet::compute(&s, &graph);
-        let affected_t = AffectedSet::compute(&t, &graph);
+        let affected_s = AffectedSet::compute(&s, &graph, SelectionTask::default());
+        let affected_t = AffectedSet::compute(&t, &graph, SelectionTask::default());
 
         for file in affected_s.all_files() {
             prop_assert!(
@@ -109,8 +110,8 @@ proptest! {
         if ids.is_empty() { return Ok(()); }
 
         let changed = vec![ids[0]];
-        let first = AffectedSet::compute(&changed, &graph);
-        let second = AffectedSet::compute(&changed, &graph);
+        let first = AffectedSet::compute(&changed, &graph, SelectionTask::default());
+        let second = AffectedSet::compute(&changed, &graph, SelectionTask::default());
 
         prop_assert_eq!(first.all_files(), second.all_files());
     }
@@ -123,7 +124,7 @@ proptest! {
 
         // For each node, check that its transitive reverse closure is complete
         for &start in &ids {
-            let affected = AffectedSet::compute(&[start], &graph);
+            let affected = AffectedSet::compute(&[start], &graph, SelectionTask::default());
 
             // All direct importers should be affected
             for edge in graph.imported_by(start) {

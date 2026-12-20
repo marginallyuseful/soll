@@ -36,6 +36,8 @@ The crate is both a Rust library (`lib` crate type for unit testing) and a C dyn
 
 Call `buildGraph()` once, then call any `getAffected*()` function. The graph is held in module-level state until the next `buildGraph()` call.
 
+The selection follows every edge by default. Pass `{ task: "test" }` as the second argument of `getAffectedFiles` to skip explicit type-only edges.
+
 ## Building
 
 ```bash

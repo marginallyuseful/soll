@@ -20,7 +20,7 @@ pub mod reducer;
 pub mod resolution_stamp;
 pub mod types;
 
-pub use affected::AffectedSet;
+pub use affected::{AffectedSet, SelectionTask};
 pub use base_build::BaseGraphBuilder;
 pub use facts_pipeline::{FactsPipelineBuilder, GraphBuildResult};
 pub use types::{EdgeKind, ExternalNode, FileEdge, FileNode, ImportGraph};

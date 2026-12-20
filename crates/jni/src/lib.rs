@@ -32,7 +32,7 @@ use soll_core::vfs::OsFs;
 use soll_core::vfs::Vfs;
 use soll_core::FileId;
 use soll_discovery::GitSourceDiscovery;
-use soll_graph::affected::AffectedSet;
+use soll_graph::affected::{AffectedSet, SelectionTask};
 use soll_graph::compose::compose_pipeline;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
@@ -168,8 +168,12 @@ impl SollJni {
     /// Returns all files transitively affected by the given changed files.
     ///
     /// Changed file paths may be absolute or root-relative.
-    pub fn get_affected_files(&self, changed_files: &[String]) -> JniAffectedResult {
-        let affected = self.compute_affected(changed_files);
+    pub fn get_affected_files(
+        &self,
+        changed_files: &[String],
+        task: SelectionTask,
+    ) -> JniAffectedResult {
+        let affected = self.compute_affected(changed_files, task);
 
         let affected_files: Vec<JniAffectedFile> = affected
             .all_files()
@@ -192,8 +196,9 @@ impl SollJni {
         &self,
         changed_files: &[String],
         test_files: &[String],
+        task: SelectionTask,
     ) -> JniAffectedTestsResult {
-        let affected = self.compute_affected(changed_files);
+        let affected = self.compute_affected(changed_files, task);
 
         let affected_tests: Vec<String> = test_files
             .iter()
@@ -223,7 +228,7 @@ impl SollJni {
     /// the CLI reads `--base`/`HEAD` (with a `~1` degenerate fallback), while
     /// napi and jni read the merge-base with the default branch (also with a
     /// `~1` degenerate fallback) -- see `resolve_manifest_changes`.
-    fn compute_affected(&self, changed_files: &[String]) -> AffectedSet {
+    fn compute_affected(&self, changed_files: &[String], task: SelectionTask) -> AffectedSet {
         let changed_ids: Vec<FileId> = changed_files
             .iter()
             .filter_map(|path| {
@@ -236,8 +241,12 @@ impl SollJni {
             .collect();
 
         let (changed_packages, deopts) = self.resolve_manifest_changes(changed_files);
-        let mut affected =
-            AffectedSet::compute_with_deps(&changed_ids, &changed_packages, &self.result.graph);
+        let mut affected = AffectedSet::compute_with_deps(
+            &changed_ids,
+            &changed_packages,
+            &self.result.graph,
+            task,
+        );
         affected.apply_deopts_with_packages(&self.result.graph, &deopts, &|dir| {
             soll_lockfile::manifest::is_bazel_package_dir(&self.root, dir)
         });
@@ -322,7 +331,7 @@ pub fn get_affected_files_inner(
     vfs: &dyn Vfs,
 ) -> String {
     let (inner, _result) = SollJni::build(root, files, vfs);
-    let affected = inner.get_affected_files(changed_files);
+    let affected = inner.get_affected_files(changed_files, SelectionTask::default());
     soll_core::json::to_string(&affected).expect("JSON serialization must not fail")
 }
 
@@ -335,7 +344,7 @@ pub fn get_affected_tests_inner(
     vfs: &dyn Vfs,
 ) -> String {
     let (inner, _result) = SollJni::build(root, files, vfs);
-    let affected = inner.get_affected_tests(changed_files, test_files);
+    let affected = inner.get_affected_tests(changed_files, test_files, SelectionTask::default());
     soll_core::json::to_string(&affected).expect("JSON serialization must not fail")
 }
 
@@ -429,6 +438,38 @@ mod jni_exports {
             .unwrap_or(std::ptr::null_mut())
     }
 
+    fn read_string(env: &mut JNIEnv<'_>, value: &JString<'_>) -> String {
+        env.get_string(value).map(|s| s.into()).unwrap_or_default()
+    }
+
+    fn read_string_list(env: &mut JNIEnv<'_>, value: &JString<'_>) -> Vec<String> {
+        serde_json::from_str(&read_string(env, value)).unwrap_or_default()
+    }
+
+    fn with_instance(query: impl FnOnce(&SollJni) -> String) -> String {
+        match INSTANCE.lock() {
+            Ok(guard) => match guard.as_ref() {
+                Some(inner) => query(inner),
+                None => r#"{"error":"graph not built"}"#.to_string(),
+            },
+            Err(_) => r#"{"error":"lock poisoned"}"#.to_string(),
+        }
+    }
+
+    fn with_task(task_name: &str, query: impl FnOnce(&SollJni, SelectionTask) -> String) -> String {
+        match task_name.parse::<SelectionTask>() {
+            Ok(task) => with_instance(|inner| query(inner, task)),
+            Err(message) => soll_core::json::to_string(&serde_json::json!({ "error": message }))
+                .unwrap_or_default(),
+        }
+    }
+
+    fn to_jstring(env: &JNIEnv<'_>, json: String) -> jstring {
+        env.new_string(json)
+            .map(|s| s.into_raw())
+            .unwrap_or(std::ptr::null_mut())
+    }
+
     /// JNI export: returns affected files as JSON.
     #[no_mangle]
     pub extern "system" fn Java_dev_marginallyuseful_soll_Soll_getAffectedFiles<'local>(
@@ -436,26 +477,46 @@ mod jni_exports {
         _class: JClass<'local>,
         changed_files_json: JString<'local>,
     ) -> jstring {
-        let changed_str: String = env
-            .get_string(&changed_files_json)
-            .map(|s| s.into())
-            .unwrap_or_default();
-        let changed: Vec<String> = serde_json::from_str(&changed_str).unwrap_or_default();
+        let changed = read_string_list(&mut env, &changed_files_json);
+        let json = with_instance(|inner| {
+            let result = inner.get_affected_files(&changed, SelectionTask::default());
+            soll_core::json::to_string(&result).unwrap_or_default()
+        });
+        to_jstring(&env, json)
+    }
 
-        let json = if let Ok(guard) = INSTANCE.lock() {
-            if let Some(ref inner) = *guard {
-                let result = inner.get_affected_files(&changed);
-                soll_core::json::to_string(&result).unwrap_or_default()
-            } else {
-                r#"{"error":"graph not built"}"#.to_string()
-            }
-        } else {
-            r#"{"error":"lock poisoned"}"#.to_string()
-        };
+    #[no_mangle]
+    pub extern "system" fn Java_dev_marginallyuseful_soll_Soll_getAffectedFilesForTask<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        changed_files_json: JString<'local>,
+        task: JString<'local>,
+    ) -> jstring {
+        let changed = read_string_list(&mut env, &changed_files_json);
+        let task_name = read_string(&mut env, &task);
+        let json = with_task(&task_name, |inner, task| {
+            let result = inner.get_affected_files(&changed, task);
+            soll_core::json::to_string(&result).unwrap_or_default()
+        });
+        to_jstring(&env, json)
+    }
 
-        env.new_string(json)
-            .map(|s| s.into_raw())
-            .unwrap_or(std::ptr::null_mut())
+    #[no_mangle]
+    pub extern "system" fn Java_dev_marginallyuseful_soll_Soll_getAffectedTestsForTask<'local>(
+        mut env: JNIEnv<'local>,
+        _class: JClass<'local>,
+        changed_files_json: JString<'local>,
+        test_files_json: JString<'local>,
+        task: JString<'local>,
+    ) -> jstring {
+        let changed = read_string_list(&mut env, &changed_files_json);
+        let test_files = read_string_list(&mut env, &test_files_json);
+        let task_name = read_string(&mut env, &task);
+        let json = with_task(&task_name, |inner, task| {
+            let result = inner.get_affected_tests(&changed, &test_files, task);
+            soll_core::json::to_string(&result).unwrap_or_default()
+        });
+        to_jstring(&env, json)
     }
 
     /// JNI export: returns affected test files as JSON.
@@ -466,30 +527,12 @@ mod jni_exports {
         changed_files_json: JString<'local>,
         test_files_json: JString<'local>,
     ) -> jstring {
-        let changed_str: String = env
-            .get_string(&changed_files_json)
-            .map(|s| s.into())
-            .unwrap_or_default();
-        let test_str: String = env
-            .get_string(&test_files_json)
-            .map(|s| s.into())
-            .unwrap_or_default();
-        let changed: Vec<String> = serde_json::from_str(&changed_str).unwrap_or_default();
-        let test_files: Vec<String> = serde_json::from_str(&test_str).unwrap_or_default();
-
-        let json = if let Ok(guard) = INSTANCE.lock() {
-            if let Some(ref inner) = *guard {
-                let result = inner.get_affected_tests(&changed, &test_files);
-                soll_core::json::to_string(&result).unwrap_or_default()
-            } else {
-                r#"{"error":"graph not built"}"#.to_string()
-            }
-        } else {
-            r#"{"error":"lock poisoned"}"#.to_string()
-        };
-
-        env.new_string(json)
-            .map(|s| s.into_raw())
-            .unwrap_or(std::ptr::null_mut())
+        let changed = read_string_list(&mut env, &changed_files_json);
+        let test_files = read_string_list(&mut env, &test_files_json);
+        let json = with_instance(|inner| {
+            let result = inner.get_affected_tests(&changed, &test_files, SelectionTask::default());
+            soll_core::json::to_string(&result).unwrap_or_default()
+        });
+        to_jstring(&env, json)
     }
 }

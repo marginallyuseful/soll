@@ -15,7 +15,7 @@ use std::path::Path;
 use serde::Serialize;
 use soll_core::path::RootRelativePath;
 use soll_core::{FileId, Interner};
-use soll_graph::ImportGraph;
+use soll_graph::{ImportGraph, SelectionTask};
 
 /// The reason a file appears in the affected set.
 ///
@@ -76,6 +76,7 @@ pub fn explain_affected(
     interner: &Interner,
     root: &Path,
     depth: Option<usize>,
+    task: SelectionTask,
 ) -> Vec<(FileId, AffectedReason)> {
     // Maps each discovered FileId -> the BFS path from the seed to its predecessor.
     // The path vec does NOT include the file itself; for seeds it is empty.
@@ -100,7 +101,7 @@ pub fn explain_affected(
         let mut child_chain = current_chain;
         child_chain.push(current);
 
-        for edge in graph.imported_by(current) {
+        for edge in graph.imported_by(current).filter(|e| task.follows(e)) {
             let dependent = edge.from;
             if let std::collections::hash_map::Entry::Vacant(e) = chains.entry(dependent) {
                 e.insert(child_chain.clone());
@@ -132,7 +133,7 @@ pub fn explain_affected(
         let mut child_chain = current_chain;
         child_chain.push(current);
 
-        for edge in graph.imported_by(current) {
+        for edge in graph.imported_by(current).filter(|e| task.follows(e)) {
             let dependent = edge.from;
             if let std::collections::hash_map::Entry::Vacant(e) = chains.entry(dependent) {
                 e.insert(child_chain.clone());

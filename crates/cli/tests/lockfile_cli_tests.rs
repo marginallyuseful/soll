@@ -130,6 +130,7 @@ fn lockfile_cli_changed_packages_feed_into_affected_set() {
     use soll_core::path::RootRelativePath;
     use soll_graph::affected::AffectedSet;
     use soll_graph::types::{ExternalNode, FileNode, ImportGraph};
+    use soll_graph::SelectionTask;
     use std::path::PathBuf;
 
     let mut interner = Interner::new();
@@ -147,7 +148,7 @@ fn lockfile_cli_changed_packages_feed_into_affected_set() {
     graph.add_file_to_external_edge(file_id, "lodash");
 
     let changed: HashSet<String> = ["lodash".to_string()].into_iter().collect();
-    let affected = AffectedSet::compute_with_deps(&[], &changed, &graph);
+    let affected = AffectedSet::compute_with_deps(&[], &changed, &graph, SelectionTask::default());
     assert!(
         affected.is_affected(file_id),
         "src/app.ts must be affected because lodash changed"

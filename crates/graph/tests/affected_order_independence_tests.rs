@@ -7,6 +7,7 @@ use soll_core::{FileId, Interner, SymbolId};
 use soll_graph::affected::AffectedSet;
 use soll_graph::reducer::builtins::barrel_classifier::{BarrelInfo, BARREL};
 use soll_graph::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
+use soll_graph::SelectionTask;
 
 const SHUFFLED_ORDER_COUNT: usize = 500;
 
@@ -89,7 +90,7 @@ impl Scenario {
             .iter()
             .map(|path| FileId::new(interner.intern(path)))
             .collect();
-        let affected = AffectedSet::compute(&changed_ids, &graph);
+        let affected = AffectedSet::compute(&changed_ids, &graph, SelectionTask::default());
         paths
             .into_iter()
             .filter(|path| affected.is_affected(FileId::new(interner.intern(path))))

@@ -95,6 +95,7 @@ pub struct CachedImportRecord {
     pub namespace: Option<String>,
     /// Whether this import is `import type { ... }`.
     pub is_type_only: bool,
+    pub all_specifiers_type: bool,
     /// Whether this import has no bindings (`import "./side-effect"`).
     pub is_side_effect: bool,
     /// Whether this import came from a dynamic `import()` expression.
@@ -118,6 +119,7 @@ pub struct CachedExportRecord {
     pub names: Vec<CachedExportedName>,
     /// Whether this export is `export type { ... }`.
     pub is_type_only: bool,
+    pub all_specifiers_type: bool,
     /// Source span of the export declaration.
     pub span: CachedSpan,
 }

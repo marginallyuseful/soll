@@ -18,6 +18,7 @@ use soll_discovery::MavenWorkspaceDiscovery;
 use soll_graph::affected::AffectedSet;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
+use soll_graph::SelectionTask;
 
 mod kotlin_oss {
     use super::*;
@@ -124,7 +125,8 @@ mod kotlin_oss {
             .find(|n| n.path.as_str().ends_with("PetClinicApplication.kt"));
 
         if let Some(node) = app_node {
-            let affected = AffectedSet::compute(&[node.file_id], &result.graph);
+            let affected =
+                AffectedSet::compute(&[node.file_id], &result.graph, SelectionTask::default());
             let fraction = affected.all_files().len() as f64 / files.len() as f64;
             assert!(
                 fraction <= 0.5,

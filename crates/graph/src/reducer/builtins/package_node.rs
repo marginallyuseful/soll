@@ -46,7 +46,7 @@ impl GraphReducer for PackageNodeReducer {
     /// one Resolved edge from the manifest node to each file of the package.
     /// The files of a package come from a sorted path index built once.
     fn reduce(&self, ctx: &mut ReducerContext<'_>) {
-        let importers: Vec<(FileId, String)> = ctx
+        let importers: Vec<(FileId, String, bool)> = ctx
             .graph
             .edge_arena()
             .iter()
@@ -58,7 +58,7 @@ impl GraphReducer for PackageNodeReducer {
                 }
                 let package = ctx.topology.find_by_name(bare_package_name(specifier))?;
                 let dir = RootRelativePath::from_absolute(&package.path, ctx.root)?;
-                Some((edge.from, dir.as_str().to_owned()))
+                Some((edge.from, dir.as_str().to_owned(), edge.is_type_only))
             })
             .collect();
         if importers.is_empty() {
@@ -72,7 +72,7 @@ impl GraphReducer for PackageNodeReducer {
             .collect();
         let mut manifest_nodes: FxHashMap<String, FileId> = FxHashMap::default();
 
-        for (from, package_dir) in importers {
+        for (from, package_dir, is_type_only) in importers {
             let manifest = manifest_path(&package_dir);
             let node_id = match manifest_nodes.get(&manifest) {
                 Some(&id) => id,
@@ -105,7 +105,7 @@ impl GraphReducer for PackageNodeReducer {
                 ctx.graph.add_edge(FileEdge {
                     from,
                     to: node_id,
-                    is_type_only: false,
+                    is_type_only,
                     kind: EdgeKind::Unresolved,
                     symbol_flow: None,
                     raw_specifier: None,
