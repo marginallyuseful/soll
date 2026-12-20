@@ -6,6 +6,7 @@ use crate::parsers::pnpm::split_documents;
 use crate::yaml::read_documents;
 
 const DEPENDENCY_GROUPS: [&str; 3] = ["dependencies", "devDependencies", "optionalDependencies"];
+const SECTIONS: [&str; 2] = ["importers", "projects"];
 const LINK_PREFIXES: [&str; 4] = ["link:", "file:", "workspace:", "portal:"];
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -15,30 +16,57 @@ pub(crate) struct ImporterDiff {
     pub(crate) unattributed: Vec<String>,
 }
 
-pub(crate) fn diff_importers(base: &str, current: &str) -> Option<Vec<ImporterDiff>> {
-    let base = split_documents(read_documents(base).ok()?).1;
-    let current = split_documents(read_documents(current).ok()?).1;
-    let base = importers_of(&base)?;
-    let current = importers_of(&current)?;
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct ProjectDiff {
+    pub(crate) importers: Vec<ImporterDiff>,
+    pub(crate) other_changed: bool,
+}
+
+pub(crate) fn diff_importers(base: &str, current: &str) -> Option<ProjectDiff> {
+    let base_document = split_documents(read_documents(base).ok()?).1;
+    let current_document = split_documents(read_documents(current).ok()?).1;
+    let base = importers_of(&base_document)?;
+    let current = importers_of(&current_document)?;
     let empty = Mapping::new();
     let dirs: BTreeSet<&str> = base.keys().chain(current.keys()).copied().collect();
-    Some(
-        dirs.into_iter()
-            .map(|dir| {
-                diff_importer(
-                    dir,
-                    base.get(dir).copied().unwrap_or(&empty),
-                    current.get(dir).copied().unwrap_or(&empty),
-                )
-            })
-            .filter(|diff| !diff.names.is_empty() || !diff.unattributed.is_empty())
-            .collect(),
-    )
+    let importers = dirs
+        .into_iter()
+        .map(|dir| {
+            diff_importer(
+                dir,
+                base.get(dir).copied().unwrap_or(&empty),
+                current.get(dir).copied().unwrap_or(&empty),
+            )
+        })
+        .filter(|diff| !diff.names.is_empty() || !diff.unattributed.is_empty())
+        .collect();
+    Some(ProjectDiff {
+        importers,
+        other_changed: differs_outside_importers(&base_document, &current_document),
+    })
+}
+
+fn differs_outside_importers(base: &Value, current: &Value) -> bool {
+    let (Value::Mapping(base), Value::Mapping(current)) = (base, current) else {
+        return base != current;
+    };
+    let outside = |mapping: &Mapping| {
+        mapping
+            .iter()
+            .filter(|(key, _)| !key.as_str().is_some_and(|key| SECTIONS.contains(&key)))
+            .count()
+    };
+    outside(base) != outside(current)
+        || base.iter().any(|(key, value)| {
+            !key.as_str().is_some_and(|key| SECTIONS.contains(&key))
+                && current.get(key) != Some(value)
+        })
 }
 
 fn importers_of(document: &Value) -> Option<BTreeMap<&str, &Mapping>> {
     let mut importers = BTreeMap::new();
-    let Some(Value::Mapping(entries)) = document.get("importers") else {
+    let Some(Value::Mapping(entries)) = SECTIONS.iter().find_map(|section| document.get(section))
+    else {
         return Some(importers);
     };
     for (key, value) in entries {
@@ -97,10 +125,13 @@ fn keys_of<'a>(base: &'a Mapping, current: &'a Mapping) -> BTreeSet<&'a str> {
 }
 
 fn is_link(entry: &Value) -> bool {
-    ["specifier", "version"].iter().any(|key| {
-        entry
-            .get(key)
-            .and_then(Value::as_str)
+    let has_link_prefix = |value: &Value| {
+        value
+            .as_str()
             .is_some_and(|text| LINK_PREFIXES.iter().any(|prefix| text.starts_with(prefix)))
-    })
+    };
+    has_link_prefix(entry)
+        || ["specifier", "version"]
+            .iter()
+            .any(|key| entry.get(key).is_some_and(has_link_prefix))
 }
