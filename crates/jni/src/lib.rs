@@ -287,9 +287,12 @@ impl SollJni {
             &changed_relative,
             task,
         );
-        affected.apply_deopts_with_packages(&self.result.graph, &deopts, &|dir| {
-            soll_lockfile::manifest::is_bazel_package_dir(&self.root, dir)
-        });
+        affected.apply_deopts_with_packages(
+            &self.result.graph,
+            &deopts,
+            &|dir| soll_lockfile::manifest::is_bazel_package_dir(&self.root, dir),
+            task,
+        );
         affected
     }
 

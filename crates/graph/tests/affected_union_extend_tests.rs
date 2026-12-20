@@ -53,6 +53,7 @@ fn apply_deopts_workspace_scope_covers_all_files() {
         reason: "no base pre-image available".to_string(),
         path: "pnpm-lock.yaml".to_string(),
         scope: soll_lockfile::manifest::DeoptScope::Workspace,
+        kind: soll_lockfile::manifest::ManifestKind::PnpmLock,
         precise: false,
     }];
 
@@ -75,6 +76,7 @@ fn apply_deopts_package_scope_only_covers_that_package() {
         reason: "precise diffing not supported for this manifest kind".to_string(),
         path: "packages/foo/package.json".to_string(),
         scope: soll_lockfile::manifest::DeoptScope::Package("packages/foo".to_string()),
+        kind: soll_lockfile::manifest::ManifestKind::PackageJson,
         precise: false,
     }];
 
@@ -109,6 +111,7 @@ fn apply_deopts_package_scope_propagates_to_external_importers() {
         reason: "package.json change affects runtime behavior".to_string(),
         path: "packages/foo/package.json".to_string(),
         scope: soll_lockfile::manifest::DeoptScope::Package("packages/foo".to_string()),
+        kind: soll_lockfile::manifest::ManifestKind::PackageJson,
         precise: false,
     }];
 
@@ -129,6 +132,7 @@ fn bazel_package_deopt(dir: &str) -> soll_lockfile::manifest::Deopt {
         reason: "bazel BUILD file changed".to_string(),
         path: format!("{dir}/BUILD.bazel"),
         scope: soll_lockfile::manifest::DeoptScope::BazelPackage(dir.to_string()),
+        kind: soll_lockfile::manifest::ManifestKind::BazelBuild,
         precise: false,
     }
 }
@@ -146,9 +150,12 @@ fn apply_deopts_bazel_package_excludes_nested_packages() {
     let id_sibling_prefix = add_file(&mut graph, &mut interner, "pkg/foobar/f.ts");
 
     let mut affected = AffectedSet::compute(&[], &graph, SelectionTask::default());
-    affected.apply_deopts_with_packages(&graph, &[bazel_package_deopt("pkg/foo")], &|dir| {
-        dir == "pkg/foo/nested"
-    });
+    affected.apply_deopts_with_packages(
+        &graph,
+        &[bazel_package_deopt("pkg/foo")],
+        &|dir| dir == "pkg/foo/nested",
+        SelectionTask::default(),
+    );
 
     assert!(affected.is_affected(id_own));
     assert!(affected.is_affected(id_sub));
@@ -168,7 +175,12 @@ fn apply_deopts_root_bazel_package_covers_files_outside_nested_packages() {
     let id_nested = add_file(&mut graph, &mut interner, "pkg/c.ts");
 
     let mut affected = AffectedSet::compute(&[], &graph, SelectionTask::default());
-    affected.apply_deopts_with_packages(&graph, &[bazel_package_deopt("")], &|dir| dir == "pkg");
+    affected.apply_deopts_with_packages(
+        &graph,
+        &[bazel_package_deopt("")],
+        &|dir| dir == "pkg",
+        SelectionTask::default(),
+    );
 
     assert!(affected.is_affected(id_root));
     assert!(affected.is_affected(id_dir));
@@ -194,7 +206,61 @@ fn apply_deopts_bazel_package_propagates_to_importers_outside_the_package() {
     });
 
     let mut affected = AffectedSet::compute(&[], &graph, SelectionTask::default());
-    affected.apply_deopts_with_packages(&graph, &[bazel_package_deopt("pkg/foo")], &|_| false);
+    affected.apply_deopts_with_packages(
+        &graph,
+        &[bazel_package_deopt("pkg/foo")],
+        &|_| false,
+        SelectionTask::default(),
+    );
 
     assert!(affected.is_affected(id_consumer));
+}
+
+#[test]
+fn apply_deopts_skips_a_bazel_deopt_for_the_test_task_and_reports_what_it_applied() {
+    let mut interner = Interner::new();
+    let mut graph = ImportGraph::new();
+
+    let id_own = add_file(&mut graph, &mut interner, "pkg/foo/a.ts");
+    let deopts = [bazel_package_deopt("pkg/foo")];
+
+    let mut for_test = AffectedSet::compute(&[], &graph, SelectionTask::Test);
+    let applied_for_test =
+        for_test.apply_deopts_with_packages(&graph, &deopts, &|_| false, SelectionTask::Test);
+
+    assert!(!for_test.is_affected(id_own));
+    assert!(applied_for_test.is_empty());
+
+    let mut for_typecheck = AffectedSet::compute(&[], &graph, SelectionTask::Typecheck);
+    let applied_for_typecheck = for_typecheck.apply_deopts_with_packages(
+        &graph,
+        &deopts,
+        &|_| false,
+        SelectionTask::Typecheck,
+    );
+
+    assert!(for_typecheck.is_affected(id_own));
+    assert_eq!(applied_for_typecheck.len(), 1);
+}
+
+#[test]
+fn apply_deopts_keeps_a_non_bazel_deopt_for_the_test_task() {
+    let mut interner = Interner::new();
+    let mut graph = ImportGraph::new();
+
+    let id_foo = add_file(&mut graph, &mut interner, "packages/foo/index.ts");
+    let deopts = [soll_lockfile::manifest::Deopt {
+        reason: "precise diffing not supported for this manifest kind".to_string(),
+        path: "packages/foo/package.json".to_string(),
+        scope: soll_lockfile::manifest::DeoptScope::Package("packages/foo".to_string()),
+        kind: soll_lockfile::manifest::ManifestKind::PackageJson,
+        precise: false,
+    }];
+
+    let mut affected = AffectedSet::compute(&[], &graph, SelectionTask::Test);
+    let applied =
+        affected.apply_deopts_with_packages(&graph, &deopts, &|_| false, SelectionTask::Test);
+
+    assert!(affected.is_affected(id_foo));
+    assert_eq!(applied.len(), 1);
 }

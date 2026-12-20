@@ -656,7 +656,6 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         &root_relative_changed,
         args.base.as_deref(),
         manifest_deopt_enabled,
-        task,
         &graph_input.root,
     );
     let bazel_changes = soll_lockfile::manifest::bazel_changes(&root_relative_changed, &|dir| {
@@ -755,9 +754,12 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     // every file covered by each deopt's scope (workspace or package-prefix)
     // on top of the BFS result, rather than pruning. `apply_deopts` is shared
     // with the napi bindings so both paths resolve deopt scopes identically.
-    affected.apply_deopts_with_packages(graph, &deopts, &|dir| {
-        soll_lockfile::manifest::is_bazel_package_dir(&graph_input.root, dir)
-    });
+    let applied_deopts = affected.apply_deopts_with_packages(
+        graph,
+        &deopts,
+        &|dir| soll_lockfile::manifest::is_bazel_package_dir(&graph_input.root, dir),
+        task,
+    );
     let affected_ms = affected_start.elapsed().as_millis() as u64;
     let affected_us = affected_start.elapsed().as_micros() as u64;
 
@@ -939,7 +941,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
 
     let changed_package_strings: Vec<String> = changed_packages.iter().cloned().collect();
 
-    let deopt_infos: Vec<DeoptInfo> = deopts.iter().map(DeoptInfo::from).collect();
+    let deopt_infos: Vec<DeoptInfo> = applied_deopts.into_iter().map(DeoptInfo::from).collect();
     let bazel_change_infos: Vec<BazelChangeInfo> =
         bazel_changes.iter().map(BazelChangeInfo::from).collect();
 
@@ -2598,12 +2600,6 @@ fn root_relative_paths(changed: &[PathBuf], root: &Path, cwd: &Path) -> Vec<Path
 /// diffed precisely are returned as [`Deopt`](soll_lockfile::manifest::Deopt)
 /// records instead.
 ///
-/// Bazel files deopt to a Bazel package or to the workspace for
-/// `SelectionTask::Typecheck`. For `SelectionTask::Test` they produce no
-/// deopt, because a test run never reads them; `data.bazelChanges` lists
-/// them. They stay seeds of the selection, so a file with a graph edge to a
-/// Bazel file is still selected.
-///
 /// Config (`[affected] manifest-deopt` in `soll.toml`) is the sole
 /// enable/disable mechanism for this behavior — there is no CLI flag.
 /// When `manifest_deopt_enabled` is `false`, returns empty results
@@ -2612,7 +2608,6 @@ fn resolve_changed_packages(
     changed: &[PathBuf],
     base: Option<&str>,
     manifest_deopt_enabled: bool,
-    task: SelectionTask,
     root: &Path,
 ) -> (HashSet<String>, Vec<soll_lockfile::manifest::Deopt>) {
     let mut changed_packages = HashSet::new();
@@ -2628,9 +2623,6 @@ fn resolve_changed_packages(
             soll_lockfile::manifest::resolve_manifest_changes(changed, &read_base, &read_current);
         changed_packages.extend(resolution.changed_packages);
         deopts.extend(resolution.deopts);
-        if task == SelectionTask::Test {
-            deopts.retain(|deopt| !deopt.is_bazel());
-        }
     }
 
     (changed_packages, deopts)

@@ -361,7 +361,7 @@ impl AffectedSet {
     /// Centralizes deopt-scope resolution so every caller (CLI, napi) applies
     /// deopts identically.
     pub fn apply_deopts(&mut self, graph: &ImportGraph, deopts: &[soll_lockfile::manifest::Deopt]) {
-        self.apply_deopts_with_packages(graph, deopts, &|_| false);
+        self.apply_deopts_with_packages(graph, deopts, &|_| false, SelectionTask::default());
     }
 
     /// Like [`apply_deopts`](AffectedSet::apply_deopts), and resolves
@@ -374,14 +374,28 @@ impl AffectedSet {
     /// no knowledge of build files on disk, so the caller supplies this
     /// predicate; `apply_deopts` passes one that never matches, which
     /// over-selects nested packages and stays sound.
-    pub fn apply_deopts_with_packages(
+    ///
+    /// For `SelectionTask::Test` a deopt of a Bazel file selects nothing,
+    /// because a test run never reads Bazel files. This is the one place
+    /// that applies the rule, so the CLI, napi and jni agree. `apply_deopts`
+    /// uses the default task and keeps every deopt.
+    ///
+    /// Returns the deopts that this call applied, so a caller reports the
+    /// same deopts that shaped the selection.
+    pub fn apply_deopts_with_packages<'a>(
         &mut self,
         graph: &ImportGraph,
-        deopts: &[soll_lockfile::manifest::Deopt],
+        deopts: &'a [soll_lockfile::manifest::Deopt],
         is_package_root: &dyn Fn(&str) -> bool,
-    ) {
+        task: SelectionTask,
+    ) -> Vec<&'a soll_lockfile::manifest::Deopt> {
         let mut package_root_cache: HashMap<String, bool> = HashMap::new();
+        let mut applied = Vec::new();
         for deopt in deopts {
+            if task == SelectionTask::Test && deopt.kind.is_bazel() {
+                continue;
+            }
+            applied.push(deopt);
             let seeds: Vec<FileId> = match &deopt.scope {
                 soll_lockfile::manifest::DeoptScope::BazelPackage(dir) => graph
                     .nodes_by_path()
@@ -409,5 +423,6 @@ impl AffectedSet {
             let closure = Self::compute(&seeds, graph, self.task);
             self.union_extend(closure.all_files().iter().copied());
         }
+        applied
     }
 }

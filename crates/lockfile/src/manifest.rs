@@ -215,16 +215,11 @@ pub struct Deopt {
     pub path: String,
     /// The set of files this deopt covers (see [`DeoptScope`]).
     pub scope: DeoptScope,
+    /// The kind of the manifest that triggered the deopt.
+    pub kind: ManifestKind,
     /// `true` iff the change was still handled precisely (never set here —
     /// a `Deopt` by construction represents an imprecise handling).
     pub precise: bool,
-}
-
-impl Deopt {
-    /// Returns `true` iff the deopt comes from a Bazel file.
-    pub fn is_bazel(&self) -> bool {
-        is_bazel_file(Path::new(&self.path))
-    }
 }
 
 /// Derives the [`DeoptScope`] for a manifest at `path`: `Workspace` when the
@@ -301,6 +296,7 @@ pub fn resolve_manifest_changes(
                     reason: "bazel BUILD file changed".to_string(),
                     path: path.display().to_string(),
                     scope: DeoptScope::BazelPackage(parent_dir(path)),
+                    kind,
                     precise: false,
                 });
                 continue;
@@ -310,6 +306,7 @@ pub fn resolve_manifest_changes(
                     reason: "bazel workspace configuration changed".to_string(),
                     path: path.display().to_string(),
                     scope: DeoptScope::Workspace,
+                    kind,
                     precise: false,
                 });
                 continue;
@@ -321,6 +318,7 @@ pub fn resolve_manifest_changes(
                 reason: "precise diffing not supported for this manifest kind".to_string(),
                 path: path.display().to_string(),
                 scope: deopt_scope_for(path),
+                kind,
                 precise: false,
             });
             continue;
@@ -332,6 +330,7 @@ pub fn resolve_manifest_changes(
                 reason: "no base pre-image available".to_string(),
                 path: path.display().to_string(),
                 scope: deopt_scope_for(path),
+                kind,
                 precise: false,
             });
             continue;
@@ -345,6 +344,7 @@ pub fn resolve_manifest_changes(
                 reason: "failed to parse lockfile".to_string(),
                 path: path.display().to_string(),
                 scope: deopt_scope_for(path),
+                kind,
                 precise: false,
             });
             continue;
@@ -361,6 +361,7 @@ pub fn resolve_manifest_changes(
                 reason: "lockfile changed but no package-level diff detected".to_string(),
                 path: path.display().to_string(),
                 scope: deopt_scope_for(path),
+                kind,
                 precise: false,
             });
         } else {
@@ -723,12 +724,12 @@ mod tests {
     }
 
     #[test]
-    fn deopt_is_bazel_follows_its_path() {
+    fn deopt_keeps_the_kind_of_its_manifest() {
         let changed = vec![PathBuf::from("pkg/BUILD"), PathBuf::from("package.json")];
         let read = |_: &Path| Some("{}".to_string());
         let deopts = resolve_manifest_changes(&changed, &read, &read).deopts;
         assert_eq!(deopts.len(), 2);
-        assert!(deopts[0].is_bazel());
-        assert!(!deopts[1].is_bazel());
+        assert_eq!(deopts[0].kind, ManifestKind::BazelBuild);
+        assert_eq!(deopts[1].kind, ManifestKind::PackageJson);
     }
 }
