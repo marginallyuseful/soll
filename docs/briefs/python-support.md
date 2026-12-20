@@ -19,7 +19,7 @@ Python is harder to analyse than the current languages. An import runs code in e
 ## Background
 
 - A new language touches the core `Language` enum, the parser, the facts dispatch, the cache enum, a resolver, a graph reducer and a plugin. PHP and Kotlin use this path.
-- The safety work reports each unresolved import as `UnresolvedImport` in `errors`, with file, line and column. `--strict` fails on it. Python reports use the same channel. In the output of `soll affected`, a report of an unresolved Python import also has help text.
+- The safety work reports each unresolved import as `UnresolvedImportt` in `errors`, with file, line and column. `--strict` fails on it. Python reports use the same channel. In the output of `soll affected`, a report of an unresolved Python import also has help text.
 - `crates/graph/src/cycles.rs` has `detect_cycles` and `cycles_to_diagnostics`. The Python cycle check calls `detect_cycles`. No step calls `cycles_to_diagnostics`.
 - `tree-sitter` 0.25 is already a parser dependency. `tree-sitter-python` is compatible with it.
 
