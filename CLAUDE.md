@@ -83,6 +83,7 @@ Marked **[enforced]** = wired into a tool that fails the build. **[guidance]** =
 - **[enforced]** No clones on `Copy` types and no provably-redundant `.clone()` calls. `clippy::clone_on_copy` and `clippy::redundant_clone` denied workspace-wide.
 - **[enforced]** Test code follows the same lints as production code: CI runs `cargo clippy --workspace --all-targets -- -D warnings`. Allow a lint only on the smallest item that needs it.
 - **[enforced]** TDD via `tdd-guard` (see TDD and formatting section).
+- **[enforced]** `soll diagnose --write` writes the `[plugins.generated]` and `[plugins.generated-sources]` setup. The detection sits next to the plugin config, in the `suggest` modules of `crates/plugin/src/builtins/generated` and `generated_sources`. The cli crate only reads the graph and edits the TOML. `crates/cli/tests/diagnose_generated_setup_tests.rs` checks the result (CI: `check-crates`, affected tests).
 - **[enforced]** Formatting via oxfmt / rustfmt on save (see TDD and formatting section).
 - **[enforced]** A fact collector adds import edges. It never removes or redirects a static import edge, because a lost edge drops a test from the selection. `ImportAction` has only `Add`, and the exhaustive match in `crates/facts/tests/import_action_tests.rs` stops compiling when a variant is added.
 - **[enforced]** Hook parity between `.claude/hooks.json` and `.pi/extensions/hooks.ts` (CI: `check-agent-parity`).
