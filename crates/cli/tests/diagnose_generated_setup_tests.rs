@@ -710,6 +710,19 @@ fn diagnose_write_keeps_every_section_and_key_of_an_existing_soll_toml_that_it_d
 }
 
 #[test]
+fn diagnose_write_removes_the_tsconfig_paths_key_that_has_no_effect() {
+    let repository = proto_repository(&[(
+        "soll.toml",
+        "[resolve]\ntsconfig-paths = true\nworkspaces = false\n",
+    )]);
+
+    let written = diagnose_write(repository.path());
+
+    let parsed: toml::Value = toml::from_str(&written).expect("the written soll.toml parses");
+    assert_eq!(parsed["resolve"].get("tsconfig-paths"), None, "{written}");
+}
+
+#[test]
 fn diagnose_write_gives_the_same_bytes_on_a_second_write_of_a_hand_written_soll_toml() {
     let repository = proto_repository(&[("soll.toml", HAND_WRITTEN_CONFIG)]);
 
