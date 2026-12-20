@@ -1,7 +1,17 @@
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::process::Command;
 
 use serde_json::Value;
+use soll_cli::diagnose::{
+    graph_contribution, measure_plugin_contribution, measure_plugin_contributions,
+};
+use soll_cli::graph_builder::{build_graph_for_diagnose, DiagnoseInputs};
+use soll_core::config::SollConfig;
+use soll_core::plugin_config::{PluginConfig, PluginEntry};
+use soll_core::vfs::OsFs;
+use soll_graph::types::ImportGraph;
+use soll_plugin::registry::PluginRegistry;
 use tempfile::TempDir;
 
 const PYTEST_FILES: [(&str, &str); 4] = [
@@ -314,4 +324,62 @@ fn diagnose_cli_jest_repository_writes_jest_true_and_vitest_false() {
 
     assert_enabled_with_evidence(&toml, "jest");
     assert_disabled(&toml, &["vitest", "bun"]);
+}
+
+fn fresh_contribution(root: &Path, full_graph: &ImportGraph, plugin: &str) -> usize {
+    let disabled = PluginConfig {
+        plugins: BTreeMap::from([(plugin.to_owned(), PluginEntry::Enabled(false))]),
+    };
+    let registry = PluginRegistry::new()
+        .with_defaults()
+        .with_config(&disabled)
+        .expect("a registry");
+    let without_plugin =
+        build_graph_for_diagnose(root, &OsFs, &registry, SollConfig::all_provisions())
+            .expect("a fresh build");
+    graph_contribution(full_graph, &without_plugin.result.graph)
+}
+
+#[test]
+fn shared_inputs_give_the_plugin_contribution_of_a_fresh_build() {
+    let repository = repository_with(&[&VITEST_FILES, &LITERAL_IMPORT_FILES, &PYTEST_FILES]);
+    let root = repository.path();
+    let registry = PluginRegistry::new().with_defaults();
+    let full = build_graph_for_diagnose(root, &OsFs, &registry, SollConfig::all_provisions())
+        .expect("the full build");
+    let inputs = DiagnoseInputs::discover(root, &OsFs).expect("the shared inputs");
+
+    for plugin in ["vitest", "dynamic-imports", "pytest"] {
+        let fresh = fresh_contribution(root, &full.result.graph, plugin);
+        assert!(fresh > 0, "the fixture must make {plugin} contribute");
+        let shared = measure_plugin_contribution(root, &OsFs, &inputs, &full.result.graph, plugin)
+            .expect("a shared measurement");
+        assert_eq!(
+            shared, fresh,
+            "{plugin}: shared inputs differ from a fresh build"
+        );
+    }
+}
+
+#[test]
+fn parallel_measurement_gives_the_contribution_of_a_fresh_build_for_each_plugin() {
+    let repository = repository_with(&[&VITEST_FILES, &LITERAL_IMPORT_FILES, &PYTEST_FILES]);
+    let root = repository.path();
+    let registry = PluginRegistry::new().with_defaults();
+    let full = build_graph_for_diagnose(root, &OsFs, &registry, SollConfig::all_provisions())
+        .expect("the full build");
+    let inputs = DiagnoseInputs::discover(root, &OsFs).expect("the shared inputs");
+
+    let measured =
+        measure_plugin_contributions(root, &OsFs, &inputs, &full.result.graph, &HashSet::new())
+            .expect("the measurements");
+
+    assert!(measured.len() >= 10, "all built-in plugins: {measured:?}");
+    for (plugin, count) in &measured {
+        assert_eq!(
+            *count,
+            fresh_contribution(root, &full.result.graph, plugin),
+            "{plugin}: parallel measurement differs from a fresh build"
+        );
+    }
 }
