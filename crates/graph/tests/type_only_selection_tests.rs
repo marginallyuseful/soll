@@ -424,3 +424,28 @@ fn type_only_selection_test_task_reads_every_export_of_a_kept_inline_import() {
     assert!(got.contains("src/type_user.ts"), "selected: {got:?}");
     assert!(got.contains("src/type_user.test.ts"), "selected: {got:?}");
 }
+
+#[test]
+fn type_only_selection_solution_style_tsconfig_keeps_the_inline_import_for_the_test_task() {
+    let r = build_owned(&[
+        (
+            "tsconfig.json",
+            "{\"files\":[],\"references\":[{\"path\":\"./tsconfig.app.json\"}]}".to_string(),
+        ),
+        (
+            "tsconfig.app.json",
+            "{\"compilerOptions\":{\"verbatimModuleSyntax\":true}}".to_string(),
+        ),
+        ("src/b.ts", "export type T = number;".to_string()),
+        (
+            "src/a.ts",
+            "import { type T } from './b'; export const a: T = 1;".to_string(),
+        ),
+        ("src/a.test.ts", TEST.to_string()),
+    ]);
+    let got = selected(&r, "src/b.ts");
+    assert!(got.contains("src/a.test.ts"), "selected: {got:?}");
+    let a = id_of(&r, "src/a.ts");
+    let edge = r.graph.imports(a).next().expect("a.ts has an edge to b.ts");
+    assert_eq!(edge.kind, soll_graph::types::EdgeKind::SideEffect);
+}
