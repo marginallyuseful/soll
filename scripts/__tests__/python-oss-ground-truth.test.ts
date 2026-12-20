@@ -63,7 +63,17 @@ function stderrOfPythonModule(path: string): string {
   return p.stderr.toString();
 }
 
+function isZombie(pid: number): boolean {
+  try {
+    const stat = readFileSync("/proc/" + pid + "/stat", "utf8");
+    return stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3) === "Z";
+  } catch {
+    return false;
+  }
+}
+
 function isAlive(pid: number): boolean {
+  if (isZombie(pid)) return false;
   try {
     process.kill(pid, 0);
     return true;
@@ -108,6 +118,39 @@ function stored(over: Partial<driver.MutationResult>): driver.MutationResult {
 
 afterAll(() => {
   for (const d of scratchRoots) rmSync(d, { recursive: true, force: true });
+});
+
+describe("isAlive", () => {
+  test("a running process is alive and a missing process is not", () => {
+    const child = Bun.spawn(["sleep", "30"]);
+    try {
+      expect(isAlive(child.pid)).toBe(true);
+    } finally {
+      child.kill("SIGKILL");
+    }
+    expect(isAlive(2 ** 22 + 12345)).toBe(false);
+  });
+
+  test("a zombie process that nobody reaped is not alive", async () => {
+    const parent = Bun.spawn(
+      [
+        "python3",
+        "-c",
+        "import subprocess, time; p = subprocess.Popen(['true']); print(p.pid, flush=True); time.sleep(60)",
+      ],
+      { stdout: "pipe" },
+    );
+    try {
+      const reader = parent.stdout.getReader();
+      const first = await reader.read();
+      const zombiePid = Number(new TextDecoder().decode(first.value).trim());
+      await Bun.sleep(500);
+      expect(readFileSync("/proc/" + zombiePid + "/stat", "utf8")).toContain(") Z ");
+      expect(isAlive(zombiePid)).toBe(false);
+    } finally {
+      parent.kill("SIGKILL");
+    }
+  });
 });
 
 describe("parseArgs", () => {
