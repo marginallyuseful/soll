@@ -1,0 +1,36 @@
+use std::collections::HashSet;
+
+use soll_core::FileId;
+use soll_lockfile::manifest::ImporterChange;
+
+use crate::types::ImportGraph;
+
+/// Returns the files that an importer change selects.
+///
+/// A lockfile importer is a workspace package, and its changed dependency
+/// names can only affect the files of that package. For each change this
+/// returns the files under the importer directory that import one of the
+/// changed names. The caller adds them to the changed files. Importers
+/// outside the graph give no files. An empty directory is the repository root.
+pub fn importer_seed_files(graph: &ImportGraph, changes: &[ImporterChange]) -> Vec<FileId> {
+    let mut seeds = Vec::new();
+    let mut seen = HashSet::new();
+    for change in changes {
+        let prefix = if change.dir.is_empty() {
+            String::new()
+        } else {
+            format!("{}/", change.dir)
+        };
+        for name in &change.names {
+            for &file_id in graph.files_importing_external(name) {
+                let under_importer = graph
+                    .node(file_id)
+                    .is_some_and(|node| node.path.as_str().starts_with(&prefix));
+                if under_importer && seen.insert(file_id) {
+                    seeds.push(file_id);
+                }
+            }
+        }
+    }
+    seeds
+}
