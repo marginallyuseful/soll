@@ -38,7 +38,7 @@ use std::time::Instant;
 
 use clap::{Args, Parser, Subcommand};
 
-use soll_cli::affected::{AffectedData, AffectedFileEntry, DeoptInfo};
+use soll_cli::affected::{AffectedData, AffectedFileEntry, BazelChangeInfo, DeoptInfo};
 use soll_cli::diagnose::{
     generate_toml_recommendation, measure_plugin_contributions, DiagnoseResult,
 };
@@ -650,13 +650,18 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     // Manifest auto-detection (F-1) is gated solely by `[affected] manifest-deopt`
     // in soll.toml — there is no CLI flag.
     let deopts_start = Instant::now();
+    let task: SelectionTask = args.task.into();
+    let root_relative_changed = root_relative_paths(&changed_file_paths, &graph_input.root, &cwd);
     let (changed_packages, deopts) = resolve_changed_packages(
-        &changed_file_paths,
+        &root_relative_changed,
         args.base.as_deref(),
         manifest_deopt_enabled,
+        task,
         &graph_input.root,
-        &cwd,
     );
+    let bazel_changes = soll_lockfile::manifest::bazel_changes(&root_relative_changed, &|dir| {
+        soll_lockfile::manifest::is_bazel_package_dir(&graph_input.root, dir)
+    });
     let deopts_us = deopts_start.elapsed().as_micros() as u64;
 
     let (warning_diagnostics, error_diagnostics): (Vec<&Diagnostic>, Vec<&Diagnostic>) =
@@ -732,7 +737,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         &changed_packages,
         &dirty_ids,
         graph,
-        args.task.into(),
+        task,
     );
     if !changed_file_paths.is_empty() {
         add_files_that_reach_taint(&mut affected, graph);
@@ -858,7 +863,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
             interner,
             &cwd,
             args.explain_depth,
-            args.task.into(),
+            task,
         );
         let mut entries: Vec<AffectedFileEntry> = explained
             .into_iter()
@@ -935,6 +940,8 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     let changed_package_strings: Vec<String> = changed_packages.iter().cloned().collect();
 
     let deopt_infos: Vec<DeoptInfo> = deopts.iter().map(DeoptInfo::from).collect();
+    let bazel_change_infos: Vec<BazelChangeInfo> =
+        bazel_changes.iter().map(BazelChangeInfo::from).collect();
 
     let data = AffectedData {
         files,
@@ -943,6 +950,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         node_count: graph.node_count(),
         edge_count: graph.edge_count(),
         deopts: deopt_infos,
+        bazel_changes: bazel_change_infos,
     };
 
     let has_errors = !errors.is_empty();
@@ -2564,8 +2572,23 @@ fn build_registry_from_flag(flag: Option<&str>) -> Option<FactCollectorRegistry>
     Some(registry)
 }
 
+fn root_relative_paths(changed: &[PathBuf], root: &Path, cwd: &Path) -> Vec<PathBuf> {
+    changed
+        .iter()
+        .filter_map(|p| {
+            let abs = if p.is_absolute() {
+                p.to_path_buf()
+            } else {
+                cwd.join(p)
+            };
+            soll_core::path::RootRelativePath::from_absolute(&abs, root)
+                .map(|rel| PathBuf::from(rel.as_str()))
+        })
+        .collect()
+}
+
 /// Resolves the set of changed external packages by auto-detecting
-/// dependency-manifest changes among `--changed` paths.
+/// dependency-manifest changes among the root-relative `changed` paths.
 ///
 /// Any changed path that classifies as a precisely-diffable lockfile
 /// ([`soll_lockfile::manifest`]) is diffed against its base pre-image
@@ -2575,6 +2598,12 @@ fn build_registry_from_flag(flag: Option<&str>) -> Option<FactCollectorRegistry>
 /// diffed precisely are returned as [`Deopt`](soll_lockfile::manifest::Deopt)
 /// records instead.
 ///
+/// Bazel files deopt to a Bazel package or to the workspace for
+/// `SelectionTask::Typecheck`. For `SelectionTask::Test` they produce no
+/// deopt, because a test run never reads them; `data.bazelChanges` lists
+/// them. They stay seeds of the selection, so a file with a graph edge to a
+/// Bazel file is still selected.
+///
 /// Config (`[affected] manifest-deopt` in `soll.toml`) is the sole
 /// enable/disable mechanism for this behavior — there is no CLI flag.
 /// When `manifest_deopt_enabled` is `false`, returns empty results
@@ -2583,51 +2612,25 @@ fn resolve_changed_packages(
     changed: &[PathBuf],
     base: Option<&str>,
     manifest_deopt_enabled: bool,
+    task: SelectionTask,
     root: &Path,
-    cwd: &Path,
 ) -> (HashSet<String>, Vec<soll_lockfile::manifest::Deopt>) {
     let mut changed_packages = HashSet::new();
     let mut deopts: Vec<soll_lockfile::manifest::Deopt> = Vec::new();
 
     if manifest_deopt_enabled && !changed.is_empty() {
-        // Normalize changed paths to root-relative before passing to
-        // resolve_manifest_changes. The input `changed` may contain:
-        // - Explicit `--changed` paths (as-typed, usually root-relative but
-        //   could be absolute if the user passed absolute paths), OR
-        // - `snapshot.changed_files` from `--base` mode, which are ABSOLUTE
-        //   paths (see `crates/discovery/src/git.rs`: `compute_changed`).
-        // We must normalize to root-relative so `deopt_scope_for` in
-        // `manifest.rs` produces root-relative scopes that match graph node
-        // paths in `apply_deopts`.
-        let normalized: Vec<PathBuf> = changed
-            .iter()
-            .filter_map(|p| {
-                let abs = if p.is_absolute() {
-                    p.to_path_buf()
-                } else {
-                    cwd.join(p)
-                };
-                soll_core::path::RootRelativePath::from_absolute(&abs, root)
-                    .map(|rel| PathBuf::from(rel.as_str()))
-            })
-            .collect();
-
-        if normalized.is_empty() {
-            return (changed_packages, deopts);
-        }
-
         let read_base = |p: &Path| base_text(base, root, &p.to_string_lossy());
         let read_current = |p: &Path| {
             // The input `p` is root-relative; join with root to read from disk.
             std::fs::read_to_string(root.join(p)).ok()
         };
-        let resolution = soll_lockfile::manifest::resolve_manifest_changes(
-            &normalized,
-            &read_base,
-            &read_current,
-        );
+        let resolution =
+            soll_lockfile::manifest::resolve_manifest_changes(changed, &read_base, &read_current);
         changed_packages.extend(resolution.changed_packages);
         deopts.extend(resolution.deopts);
+        if task == SelectionTask::Test {
+            deopts.retain(|deopt| !deopt.is_bazel());
+        }
     }
 
     (changed_packages, deopts)
