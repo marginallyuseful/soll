@@ -55,9 +55,13 @@ export function runnerFactor(runnerMainMs: number, referenceMs: number): number 
   return Math.max(1, runnerMainMs / referenceMs);
 }
 
-/** Apply the relative and absolute checks to the two medians. */
-export function evaluate(mainMs: number, prMs: number, thresholds: Thresholds): GateResult {
-  const factor = runnerFactor(mainMs, thresholds.referenceMs);
+/** Apply the relative and absolute checks to the two medians; `factor` overrides the runner factor measured from `mainMs`. */
+export function evaluate(
+  mainMs: number,
+  prMs: number,
+  thresholds: Thresholds,
+  factor: number = runnerFactor(mainMs, thresholds.referenceMs),
+): GateResult {
   const budgetMs = thresholds.budgetMs * factor;
   const deltaMs = prMs - mainMs;
   const deltaPct = mainMs > 0 ? (deltaMs / mainMs) * 100 : 0;
@@ -84,6 +88,8 @@ export interface SummaryContext {
   prRuns: readonly number[];
   file: string;
   commit: string;
+  title?: string;
+  factorNote?: string;
 }
 
 const ms = (v: number): string => `${v.toFixed(1)} ms`;
@@ -94,13 +100,14 @@ export function renderSummary(result: GateResult, ctx: SummaryContext): string {
   const t = result.thresholds;
   const verdict = result.pass ? "PASS" : "FAIL";
   const lines = [
-    "## perf-gate: `soll affected` median wall time",
+    `## ${ctx.title ?? "perf-gate: `soll affected` median wall time"}`,
     "",
     "| main | PR | delta | budget | result |",
     "| ---: | ---: | ---: | ---: | :--- |",
     `| ${ms(result.mainMs)} | ${ms(result.prMs)} | ${signed(result.deltaMs)} ms (${signed(result.deltaPct)} %) | ${ms(result.budgetMs)} | ${verdict} |`,
     "",
-    `- runner factor: ${result.factor.toFixed(2)} (main median ${ms(result.mainMs)} on this runner / reference ${ms(t.referenceMs)}, minimum 1)`,
+    ctx.factorNote ??
+      `- runner factor: ${result.factor.toFixed(2)} (main median ${ms(result.mainMs)} on this runner / reference ${ms(t.referenceMs)}, minimum 1)`,
     `- absolute budget: ${t.budgetMs} ms x ${result.factor.toFixed(2)} = ${ms(result.budgetMs)}: ${result.absoluteFail ? "exceeded" : "ok"}`,
     `- relative limit: PR must not exceed main by more than ${t.relativePct} % and ${t.relativeMs} ms: ${result.relativeFail ? "exceeded" : "ok"}`,
     `- changed file: \`${ctx.file}\` in fixture commit \`${ctx.commit}\``,

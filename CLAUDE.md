@@ -85,6 +85,7 @@ Marked **[enforced]** = wired into a tool that fails the build. **[guidance]** =
 - **[enforced]** Hook parity between `.claude/hooks.json` and `.pi/extensions/hooks.ts` (CI: `check-agent-parity`).
 - **[enforced]** Large per-file fact data stays out of the graph cache and the default output: a reducer drops the annotation after it reads it (CI: `warm_cache_size_tests`).
 - **[enforced]** A test-input literal without `/` resolves to an exact file only; only a literal with `/` or the path argument of an fs or bundler call may name a directory (CI: `test_inputs_cli_tests`).
+- **[enforced]** Reducers build their lookup tables once per run, never per literal or per file (CI: `perf-gate`, dirty run of a repository with 3,000 test files of 70 literals each).
 - **[enforced]** Plan schema conformance (CI: `check-plans`; see `docs/plans/tasks.schema.json`).
 - **[guidance]** Docblocks on all public structs, methods, types, and functions — explain **why** and **how**. Reviewers (and the `soll-code-quality-reviewer` agent) check this.
 - **[guidance]** Every crate and package must have a README.md.
