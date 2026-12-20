@@ -281,7 +281,8 @@ struct AffectedArgs {
 
     /// Enable a provision by name (repeatable). Provisions extend core resolution.
     ///
-    /// Valid names: file-relative, tsconfig-paths, workspaces, package-manager, barrels.
+    /// Valid names: file-relative, workspaces, package-manager, barrels. The name
+    /// tsconfig-paths is accepted, has no effect and gives a warning.
     /// Enables the named provision on top of the loaded soll.toml config.
     #[arg(long = "provision")]
     provisions: Vec<String>,
@@ -296,7 +297,7 @@ struct AffectedArgs {
     /// Disable all provisions and collectors (pure core pipeline).
     ///
     /// Overrides soll.toml and any --provision / --collector flags.
-    /// The resulting pipeline uses only ExactMatchReducer with no collectors.
+    /// The resulting pipeline uses ExactMatchReducer and the TypeScript replay with no collectors.
     #[arg(long)]
     core_only: bool,
 

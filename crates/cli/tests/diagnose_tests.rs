@@ -88,22 +88,6 @@ mod diagnose {
     }
 
     #[test]
-    fn tsconfig_wins_enables_tsconfig_paths() {
-        let mut reducer_wins = HashMap::new();
-        reducer_wins.insert("TsReplay".to_string(), 1);
-
-        let result = DiagnoseResult {
-            reducer_wins,
-            has_barrel_annotations: false,
-            detected_plugins: HashSet::new(),
-            plugin_contributions: BTreeMap::new(),
-        };
-
-        let toml = generate_toml_recommendation(&result);
-        assert!(toml.contains("tsconfig-paths = true"));
-    }
-
-    #[test]
     fn package_manager_wins_enables_package_manager() {
         let mut reducer_wins = HashMap::new();
         reducer_wins.insert("PackageManager".to_string(), 7);

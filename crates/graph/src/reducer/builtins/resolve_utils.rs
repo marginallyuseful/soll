@@ -22,6 +22,20 @@ pub fn is_relative_specifier(specifier: &str) -> bool {
         || specifier == ".."
 }
 
+/// Returns `true` when `path` has the extension of a script file: `ts`, `tsx`,
+/// `mts`, `cts`, `js`, `jsx`, `mjs` or `cjs`.
+///
+/// The TypeScript replay resolves each import of such a file. Other reducers
+/// leave these importers to it.
+pub fn is_script_file(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        matches!(
+            e,
+            "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs"
+        )
+    })
+}
+
 /// Extracts the package name from a bare specifier.
 ///
 /// - Scoped specifiers like `"@scope/name/sub"` return `"@scope/name"`.

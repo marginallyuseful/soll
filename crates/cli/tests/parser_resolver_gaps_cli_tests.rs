@@ -363,7 +363,7 @@ fn write_declaration_output(repository: &Path) {
 }
 
 fn assert_resolves_as_on_a_clean_checkout(clean: &SollRun, built: &SollRun) {
-    assert_eq!(clean.edge("@acme/typed"), (TYPED_INDEX_TS, "Resolved"));
+    assert_eq!(clean.edge("@acme/typed"), ("@acme/typed", "Unresolved"));
     assert_eq!(
         clean.edge("@acme/typed/sub"),
         ("@acme/typed/sub", "Unresolved")
@@ -477,7 +477,8 @@ const ASSET_FILES: [(&str, &str); 3] = [
 ];
 
 #[test]
-fn parser_resolver_gaps_cli_plain_subpath_to_a_tracked_asset_resolves_to_the_file() {
+fn parser_resolver_gaps_cli_plain_subpath_to_a_tracked_asset_is_unresolved_and_selects_the_importer(
+) {
     let repository = synthetic_repository_with(&ASSET_FILES);
 
     let inspected = soll(repository.path(), &["inspect", ASSETS_TS]);
@@ -485,11 +486,14 @@ fn parser_resolver_gaps_cli_plain_subpath_to_a_tracked_asset_resolves_to_the_fil
 
     assert_eq!(
         inspected.edge("@acme/assets/theme.css"),
-        (THEME_CSS, "Resolved")
+        ("@acme/assets/theme.css", "Unresolved")
     );
     assert_eq!(
         inspected.edge("@acme/assets/missing.css"),
         ("@acme/assets/missing.css", "Unresolved")
     );
-    assert_eq!(affected.files(), [ASSETS_TS, THEME_CSS]);
+    assert_eq!(
+        affected.files(),
+        [ASSETS_TS, "packages/assets/package.json", THEME_CSS]
+    );
 }

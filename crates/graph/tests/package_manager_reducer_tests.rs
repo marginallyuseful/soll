@@ -158,7 +158,7 @@ mod package_manager_reducer {
         );
 
         let result =
-            reducer.resolve_specifier("lodash", Path::new("/project/src/app.ts"), &mut ctx);
+            reducer.resolve_specifier("lodash", Path::new("/project/src/app.vue"), &mut ctx);
         assert_eq!(
             result,
             SpecifierResolution::External {
@@ -190,7 +190,7 @@ mod package_manager_reducer {
         );
 
         let result =
-            reducer.resolve_specifier("@scope/pkg", Path::new("/project/src/app.ts"), &mut ctx);
+            reducer.resolve_specifier("@scope/pkg", Path::new("/project/src/app.vue"), &mut ctx);
         assert_eq!(
             result,
             SpecifierResolution::External {
@@ -223,7 +223,7 @@ mod package_manager_reducer {
 
         // Deep imports like "lodash/merge" should resolve to "lodash"
         let result =
-            reducer.resolve_specifier("lodash/merge", Path::new("/project/src/app.ts"), &mut ctx);
+            reducer.resolve_specifier("lodash/merge", Path::new("/project/src/app.vue"), &mut ctx);
         assert_eq!(
             result,
             SpecifierResolution::External {
@@ -257,7 +257,7 @@ mod package_manager_reducer {
         // "@scope/pkg/utils" should resolve to "@scope/pkg"
         let result = reducer.resolve_specifier(
             "@scope/pkg/utils",
-            Path::new("/project/src/app.ts"),
+            Path::new("/project/src/app.vue"),
             &mut ctx,
         );
         assert_eq!(
@@ -292,7 +292,7 @@ mod package_manager_reducer {
 
         // Unknown package should Skip (let downstream reducers try)
         let result =
-            reducer.resolve_specifier("unknown-pkg", Path::new("/project/src/app.ts"), &mut ctx);
+            reducer.resolve_specifier("unknown-pkg", Path::new("/project/src/app.vue"), &mut ctx);
         assert_eq!(result, SpecifierResolution::Skip);
     }
 
@@ -320,7 +320,7 @@ mod package_manager_reducer {
 
         // "node:fs" should skip — not a lockfile concern
         let result =
-            reducer.resolve_specifier("node:fs", Path::new("/project/src/app.ts"), &mut ctx);
+            reducer.resolve_specifier("node:fs", Path::new("/project/src/app.vue"), &mut ctx);
         assert_eq!(result, SpecifierResolution::Skip);
     }
 
@@ -347,7 +347,7 @@ mod package_manager_reducer {
         );
 
         assert_eq!(
-            reducer.resolve_specifier("lodash", Path::new("/project/src/app.ts"), &mut ctx),
+            reducer.resolve_specifier("lodash", Path::new("/project/src/app.vue"), &mut ctx),
             SpecifierResolution::Skip
         );
     }

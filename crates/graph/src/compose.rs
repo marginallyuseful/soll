@@ -35,13 +35,14 @@ use crate::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 /// Each field contains boxed trait objects in the order they should be added
 /// to the pipeline. The pipeline ordering is:
 /// 1. Early specifier reducers (language-specific: Kotlin, PHP, Rust, GHA)
-/// 2. Core: ExactMatchReducer (always), then TsReplayReducer (if tsconfig_paths)
-/// 3. Core: FileRelativeReducer + ExtensionProbeReducer (if file_relative)
-/// 4. Core: PackageManagerReducer (if package_manager)
-/// 5. Late specifier reducers (framework aliases: VitestAlias)
+/// 2. Core: ExactMatchReducer
+/// 3. Late specifier reducers (framework aliases: VitestAlias), then
+///    TsReplayReducer (always)
+/// 4. Core: FileRelativeReducer + ExtensionProbeReducer (if file_relative)
+/// 5. Core: PackageManagerReducer (if package_manager)
 /// 6. Core: PackageImportsReducer (if package_imports)
 /// 7. Core: WorkspaceReducer (if workspaces) — Skip-on-miss
-/// 8. Core: TsconfigDepReducer and PackageNodeReducer (if tsconfig_paths)
+/// 8. Core: TsconfigDepReducer and PackageNodeReducer (always)
 /// 9. Core: ExternalFallbackReducer (always) — tail; classifies any remaining
 ///    bare specifier as an unresolved workspace import or as external
 /// 10. Graph reducers (Jest/Vitest/Bun config wiring)
@@ -51,7 +52,7 @@ use crate::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 pub struct PluginReducers {
     /// Specifier reducers that run before core reducers (language-specific).
     pub early_specifier_reducers: Vec<Box<dyn SpecifierReducer>>,
-    /// Specifier reducers that run after ExactMatch but before Workspace.
+    /// Specifier reducers that run after ExactMatch and before the TypeScript replay.
     pub late_specifier_reducers: Vec<Box<dyn SpecifierReducer>>,
     /// Graph reducers from plugins (e.g. Jest/Vitest/Bun config wiring).
     pub graph_reducers: Vec<Box<dyn GraphReducer>>,
@@ -77,17 +78,19 @@ impl PluginReducers {
 ///
 /// Pipeline ordering:
 /// 1. Plugin early specifier reducers (language-specific: Kotlin, PHP, Rust, GHA)
-/// 2. Core: ExactMatchReducer (always), then TsReplayReducer (if tsconfig_paths).
-///    TsReplayReducer is the only resolver for bare and relative specifiers of
-///    script files while tsconfig_paths is on. Later reducers see only the
-///    specifiers of other files.
-/// 3. Core: FileRelativeReducer + ExtensionProbeReducer (if file_relative)
-/// 4. Core: PackageManagerReducer (if package_manager)
-/// 5. Plugin late specifier reducers (framework aliases: VitestAlias)
+/// 2. Core: ExactMatchReducer (always)
+/// 3. Plugin late specifier reducers (framework aliases: VitestAlias), then
+///    Core: TsReplayReducer (always). An alias of the test runner wins over
+///    the TypeScript resolution, as it does at run time. TsReplayReducer is
+///    the only other resolver for bare and relative specifiers of script
+///    files in every configuration. Later reducers see only the specifiers of
+///    other files.
+/// 4. Core: FileRelativeReducer + ExtensionProbeReducer (if file_relative)
+/// 5. Core: PackageManagerReducer (if package_manager)
 /// 6. Core: PackageImportsReducer (if package_imports)
 /// 7. Core: WorkspaceReducer (if workspaces) — Skip-on-miss; defers external
 ///    classification to the tail [`ExternalFallbackReducer`]
-/// 8. Core: TsconfigDepReducer and PackageNodeReducer (if tsconfig_paths)
+/// 8. Core: TsconfigDepReducer and PackageNodeReducer (always)
 /// 9. Core: ExternalFallbackReducer (always) — tail; any bare specifier still
 ///    unresolved at this point stays unresolved if it names a workspace
 ///    package, and is classified as external otherwise
@@ -106,22 +109,18 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
     // 2. Core: ExactMatchReducer (always present).
     p = p.add_specifier_reducer(ExactMatchReducer);
 
-    if config.resolve.tsconfig_paths {
-        p = p.add_specifier_reducer(TsReplayReducer::new());
+    for reducer in reducers.late_specifier_reducers {
+        p = p.add_specifier_reducer_boxed(reducer);
     }
+    p = p.add_specifier_reducer(TsReplayReducer::new());
 
-    // 3-4. Core: file-relative and package-manager reducers.
+    // 4-5. Core: file-relative and package-manager reducers.
     if config.resolve.file_relative {
         p = p.add_specifier_reducer(FileRelativeReducer);
         p = p.add_specifier_reducer(ExtensionProbeReducer::new());
     }
     if config.resolve.package_manager {
         p = p.add_specifier_reducer(PackageManagerReducer::new());
-    }
-
-    // 5. Plugin late specifier reducers (framework aliases).
-    for reducer in reducers.late_specifier_reducers {
-        p = p.add_specifier_reducer_boxed(reducer);
     }
 
     // 6. Core: PackageImportsReducer (if package_imports).
@@ -133,12 +132,10 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
     if config.resolve.workspaces {
         p = p.add_specifier_reducer(WorkspaceReducer::new());
     }
-    if config.resolve.tsconfig_paths {
-        // 8b. Wire source→tsconfig and tsconfig→extends edges so tsconfig
-        // changes propagate through the affected-set BFS.
-        p = p.add_graph_reducer(TsconfigDepReducer::new());
-        p = p.add_graph_reducer(PackageNodeReducer::new());
-    }
+    // 8b. Wire source→tsconfig and tsconfig→extends edges so tsconfig
+    // changes propagate through the affected-set BFS.
+    p = p.add_graph_reducer(TsconfigDepReducer::new());
+    p = p.add_graph_reducer(PackageNodeReducer::new());
 
     // 9. Tail reducer that classifies any remaining bare specifier.
     // Always present so genuine third-party imports are still reported as

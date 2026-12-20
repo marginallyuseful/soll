@@ -20,11 +20,13 @@ use soll_resolver::typescript::{
     resolve_workspace_import_with_manifests, PackageManifests, WorkspaceImport,
 };
 
+use crate::reducer::builtins::resolve_utils::is_script_file;
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 
 /// SpecifierReducer that resolves bare package specifiers to workspace packages.
 ///
+/// Skips each import of a script file: the TypeScript replay resolves those.
 /// Skips relative specifiers (those starting with `./`, `../`, or `.`).
 /// For bare specifiers like `"@scope/pkg"` or `"@scope/pkg/sub"`, looks up the
 /// workspace topology to find the entry file or the subpath file. If the
@@ -61,9 +63,12 @@ impl SpecifierReducer for WorkspaceReducer {
     fn resolve_specifier(
         &self,
         specifier: &str,
-        _from_file: &Path,
+        from_file: &Path,
         ctx: &mut ReducerContext<'_>,
     ) -> SpecifierResolution {
+        if is_script_file(from_file) {
+            return SpecifierResolution::Skip;
+        }
         // Skip relative specifiers — those are handled by ExtensionProbeReducer.
         if specifier.starts_with("./") || specifier.starts_with("../") || specifier == "." {
             return SpecifierResolution::Skip;

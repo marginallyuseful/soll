@@ -9,6 +9,7 @@
 //! with arbitrary plugin-name keys.
 
 use std::path::Path;
+use std::sync::Once;
 
 use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::xxh3_64;
@@ -19,6 +20,25 @@ use crate::vfs::Vfs;
 /// Returns `true` — used as a serde default for boolean fields that default to enabled.
 fn default_true() -> bool {
     true
+}
+
+/// Message that names `resolve.tsconfig-paths` as a key without effect.
+pub const TSCONFIG_PATHS_NO_EFFECT_WARNING: &str = "warning: resolve.tsconfig-paths has no effect. soll resolves the imports of script files as TypeScript does in every configuration. Remove the key from soll.toml and the --provision tsconfig-paths flag.";
+
+static TSCONFIG_PATHS_WARNING_ONCE: Once = Once::new();
+
+/// Prints [`TSCONFIG_PATHS_NO_EFFECT_WARNING`] on stderr, once per process.
+fn warn_tsconfig_paths_has_no_effect() {
+    TSCONFIG_PATHS_WARNING_ONCE.call_once(|| eprintln!("{TSCONFIG_PATHS_NO_EFFECT_WARNING}"));
+}
+
+/// Returns `true` when the TOML text sets `resolve.tsconfig-paths`, to any value.
+fn sets_tsconfig_paths(toml_text: &str) -> bool {
+    toml_text
+        .parse::<toml::Table>()
+        .ok()
+        .and_then(|table| table.get("resolve")?.get("tsconfig-paths").map(|_| ()))
+        .is_some()
 }
 
 /// Top-level configuration for the soll pipeline.
@@ -78,8 +98,8 @@ pub const KNOWN_COLLECTORS: &[&str] = &["jest-mock", "dynamic-require", "react-l
 impl SollConfig {
     /// Returns a config with all provisions and collectors disabled (pure core).
     ///
-    /// The resulting pipeline uses only the `ExactMatchReducer` and no
-    /// fact collectors, giving the fastest possible graph build.
+    /// The resulting pipeline uses the `ExactMatchReducer`, the TypeScript
+    /// replay and no fact collectors.
     pub fn core_only() -> Self {
         Self {
             resolve: ResolveConfig {
@@ -133,7 +153,10 @@ impl SollConfig {
     pub fn enable_provision(&mut self, name: &str) -> Result<(), String> {
         match name {
             "file-relative" => self.resolve.file_relative = true,
-            "tsconfig-paths" => self.resolve.tsconfig_paths = true,
+            "tsconfig-paths" => {
+                warn_tsconfig_paths_has_no_effect();
+                self.resolve.tsconfig_paths = true;
+            }
             "workspaces" => self.resolve.workspaces = true,
             "package-manager" => self.resolve.package_manager = true,
             "package-imports" => self.resolve.package_imports = true,
@@ -183,12 +206,18 @@ impl SollConfig {
     pub fn load_or_default(root: &Path, vfs: &dyn Vfs) -> Self {
         let config_path = root.join("soll.toml");
         match vfs.read_to_string(&config_path) {
-            Ok(contents) => Self::from_toml(&contents).unwrap_or_else(|e| {
-                panic!(
-                    "failed to parse soll.toml at {}: {e}",
-                    config_path.display()
-                )
-            }),
+            Ok(contents) => {
+                let config = Self::from_toml(&contents).unwrap_or_else(|e| {
+                    panic!(
+                        "failed to parse soll.toml at {}: {e}",
+                        config_path.display()
+                    )
+                });
+                if sets_tsconfig_paths(&contents) {
+                    warn_tsconfig_paths_has_no_effect();
+                }
+                config
+            }
             Err(_) => Self::default(),
         }
     }
@@ -208,9 +237,11 @@ pub struct ResolveConfig {
     #[serde(default = "default_true")]
     pub file_relative: bool,
 
-    /// When `true`, enables tsconfig path alias resolution.
+    /// Deprecated and without effect.
     ///
-    /// Maps to a future `TsconfigPathsReducer` in the pipeline.
+    /// The TypeScript replay resolves the imports of script files in every
+    /// configuration. A `soll.toml` or a `--provision` flag that sets this
+    /// field gives a warning on stderr.
     /// Default: `false`.
     #[serde(default)]
     pub tsconfig_paths: bool,
@@ -370,6 +401,20 @@ impl Default for CacheConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sets_tsconfig_paths_detects_the_key_with_either_value() {
+        assert!(sets_tsconfig_paths("[resolve]\ntsconfig-paths = true\n"));
+        assert!(sets_tsconfig_paths("[resolve]\ntsconfig-paths = false\n"));
+    }
+
+    #[test]
+    fn sets_tsconfig_paths_ignores_other_keys_and_invalid_text() {
+        assert!(!sets_tsconfig_paths("[resolve]\nworkspaces = true\n"));
+        assert!(!sets_tsconfig_paths("[analysis]\ntsconfig-paths = true\n"));
+        assert!(!sets_tsconfig_paths("not toml ["));
+        assert!(!sets_tsconfig_paths(""));
+    }
 
     #[test]
     fn config_with_plugins_section_deserializes() {

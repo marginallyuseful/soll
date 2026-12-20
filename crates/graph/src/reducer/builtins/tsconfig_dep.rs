@@ -20,8 +20,8 @@
 //!
 //! # Pipeline position
 //!
-//! Registered after [`TsconfigPathsReducer`] in [`compose_pipeline`], gated by
-//! `config.resolve.tsconfig_paths`. Shares the same [`TsconfigStore`] cache slot
+//! Registered after [`TsconfigPathsReducer`] in [`compose_pipeline`], in every
+//! configuration. Shares the same [`TsconfigStore`] cache slot
 //! in the [`ReducerCache`] so parsed tsconfig files are not re-read.
 //!
 //! [`TsconfigDepCollector`]: soll_facts::custom::tsconfig_dep::TsconfigDepCollector

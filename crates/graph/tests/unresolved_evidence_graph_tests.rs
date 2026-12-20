@@ -1,5 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
+
+use tempfile::TempDir;
 
 use soll_core::error::{Diagnostic, ErrorCode};
 use soll_core::workspace::{WorkspacePackage, WorkspaceTopology};
@@ -13,8 +16,23 @@ use soll_graph::reducer::traits::SpecifierReducer;
 use soll_graph::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 use soll_graph::types::{EdgeKind, FileEdge, ImportGraph};
 
-const ROOT: &str = "/project";
+fn root() -> &'static str {
+    static ROOT_DIR: OnceLock<(TempDir, String)> = OnceLock::new();
+    &ROOT_DIR
+        .get_or_init(|| {
+            let dir = TempDir::new().expect("create the root directory");
+            let canonical = dir.path().canonicalize().expect("canonical root");
+            for package in ["packages/ui", "packages/api-client"] {
+                std::fs::create_dir_all(canonical.join(package))
+                    .expect("create a package directory");
+            }
+            let root = canonical.to_string_lossy().into_owned();
+            (dir, root)
+        })
+        .1
+}
 const MAIN_TS: &str = "apps/web/src/main.ts";
+const OTHER_IMPORTER: &str = "apps/web/src/main.vue";
 const MAIN_SOURCE: &str = r#"import { helper } from "./helper";
 import { Button } from "@acme/ui";
 import { extra } from "@acme/ui/extra";
@@ -54,24 +72,24 @@ const SYNTHETIC_FILES: [(&str, &str); 7] = [
 fn synthetic_files() -> MemoryFs {
     let mut fs = MemoryFs::new();
     for (path, content) in SYNTHETIC_FILES {
-        fs.add_file(&format!("{ROOT}/{path}"), content);
+        fs.add_file(&format!("{}/{path}", root()), content);
     }
     fs
 }
 
 fn synthetic_topology() -> WorkspaceTopology {
     WorkspaceTopology::new(
-        PathBuf::from(ROOT),
+        PathBuf::from(root()),
         vec![
             WorkspacePackage {
                 name: "@acme/ui".to_string(),
-                path: PathBuf::from("/project/packages/ui"),
+                path: PathBuf::from(format!("{}/packages/ui", root())),
                 main_entry: Some("src/index.ts".to_string()),
                 source_entry: Some("src/index.ts".to_string()),
             },
             WorkspacePackage {
                 name: GENERATED_PACKAGE.to_string(),
-                path: PathBuf::from("/project/packages/api-client"),
+                path: PathBuf::from(format!("{}/packages/api-client", root())),
                 main_entry: Some("dist/index.js".to_string()),
                 source_entry: None,
             },
@@ -86,17 +104,17 @@ fn build_synthetic_graph() -> GraphBuildResult {
 fn build_synthetic_graph_on(fs: &dyn Vfs) -> GraphBuildResult {
     let topology = synthetic_topology();
     let files: Vec<PathBuf> = [
-        "/project/apps/web/src/main.ts",
-        "/project/apps/web/src/helper.ts",
-        "/project/packages/ui/src/index.ts",
-        "/project/packages/ui/src/extra.ts",
+        format!("{}/apps/web/src/main.ts", root()),
+        format!("{}/apps/web/src/helper.ts", root()),
+        format!("{}/packages/ui/src/index.ts", root()),
+        format!("{}/packages/ui/src/extra.ts", root()),
     ]
     .iter()
     .map(PathBuf::from)
     .collect();
     let input = PipelineInput {
         files: &files,
-        root: Path::new(ROOT),
+        root: Path::new(root()),
         topology: &topology,
         vfs: fs,
         file_set: None,
@@ -177,7 +195,7 @@ fn resolve_with<R: SpecifierReducer>(
         facts: &facts,
         interner: &mut interner,
         vfs: &fs,
-        root: Path::new(ROOT),
+        root: Path::new(root()),
         diagnostics: &mut diagnostics,
         topology: &topology,
         file_set: None,
@@ -185,7 +203,7 @@ fn resolve_with<R: SpecifierReducer>(
         config: None,
         reducer_cache: &mut cache,
     };
-    let resolution = reducer.resolve_specifier(specifier, Path::new(MAIN_TS), &mut ctx);
+    let resolution = reducer.resolve_specifier(specifier, Path::new(OTHER_IMPORTER), &mut ctx);
     (resolution, interner)
 }
 
@@ -363,10 +381,10 @@ fn unresolved_evidence_graph_external_fallback_cache_is_dropped_when_a_file_chan
 fn unresolved_evidence_graph_attribution_does_not_count_an_unresolved_import() {
     let fs = synthetic_files();
     let topology = synthetic_topology();
-    let files = vec![PathBuf::from("/project/apps/web/src/main.ts")];
+    let files = vec![PathBuf::from(format!("{}/apps/web/src/main.ts", root()))];
     let input = PipelineInput {
         files: &files,
-        root: Path::new(ROOT),
+        root: Path::new(root()),
         topology: &topology,
         vfs: &fs,
         file_set: None,
@@ -387,14 +405,7 @@ fn unresolved_evidence_graph_attribution_does_not_count_an_unresolved_import() {
         .map(|(reducer, count)| (reducer.as_str(), *count))
         .collect();
     wins.sort_unstable();
-    assert_eq!(
-        wins,
-        vec![
-            ("ExtensionProbe", 1),
-            ("ExternalFallback", 1),
-            ("Workspace", 2)
-        ]
-    );
+    assert_eq!(wins, vec![("TsReplay", 4)]);
 }
 
 struct CountingFs {
