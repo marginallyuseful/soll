@@ -1,0 +1,413 @@
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::process::Command;
+
+use tempfile::TempDir;
+
+const SOURCES: &[(&str, &str)] = &[
+    ("src/lib/a.ts", "export const a = 1;\nexport type A = number;\n"),
+    ("src/lib/b.ts", "export const b = 2;\n"),
+    ("src/lib/c.ts", "export const c = 3;\n"),
+    (
+        "src/lib/index.ts",
+        "export { a } from './a';\nexport { b } from './b';\nexport * from './c';\n",
+    ),
+    ("src/types.ts", "export type T = { x: number };\n"),
+    (
+        "src/app/main.ts",
+        "import { a } from '../lib';\nimport type { T } from '../types';\nexport const m: T | number = a;\n",
+    ),
+    (
+        "src/app/other.ts",
+        "import { b } from '../lib/b';\nexport const o = b;\n",
+    ),
+    (
+        "src/app/lazy.ts",
+        "export const load = () => import('./lazy-target');\n",
+    ),
+    ("src/app/lazy-target.ts", "export const t = 1;\n"),
+    (
+        "src/features/index.ts",
+        "export { m } from '../app/main';\nexport { o } from '../app/other';\n",
+    ),
+    (
+        "src/features/page.ts",
+        "import { m } from './index';\nexport const p = m;\n",
+    ),
+    (
+        "src/features/page.test.ts",
+        "import { p } from './page';\nimport { t } from '../app/lazy-target';\ntest('p', () => expect(p + t).toBe(2));\n",
+    ),
+    (
+        "src/lib/a.test.ts",
+        "import { a } from './a';\ntest('a', () => expect(a).toBe(1));\n",
+    ),
+    (
+        "src/lib/b.test.ts",
+        "import { b } from './index';\ntest('b', () => expect(b).toBe(2));\n",
+    ),
+];
+
+const BARREL_RELATED: &[&str] = &[
+    "src/lib/a.ts",
+    "src/lib/b.ts",
+    "src/lib/c.ts",
+    "src/lib/index.ts",
+    "src/app/main.ts",
+    "src/app/other.ts",
+    "src/features/index.ts",
+];
+
+const PHASES_OF_A_REBUILD: &[&str] = &["factsUs", "baseGraphUs", "reducersUs"];
+
+fn git(root: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .unwrap_or_else(|e| panic!("git {}: {e}", args.join(" ")));
+    assert!(
+        output.status.success(),
+        "git {} failed: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn write_file(root: &Path, relative: &str, content: &str) {
+    let path = root.join(relative);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, content).unwrap();
+}
+
+fn read_file(root: &Path, relative: &str) -> String {
+    std::fs::read_to_string(root.join(relative)).unwrap()
+}
+
+fn affected_envelope(root: &Path, args: &[&str]) -> serde_json::Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .arg("affected")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .expect("spawn soll binary");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    serde_json::from_str(&stdout).unwrap_or_else(|e| {
+        panic!(
+            "soll output was not valid JSON: {e}\nstdout: {stdout}\nstderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+    })
+}
+
+fn affected_paths(envelope: &serde_json::Value) -> BTreeSet<String> {
+    envelope["data"]["files"]
+        .as_array()
+        .expect("files must be an array")
+        .iter()
+        .map(|file| file["path"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn rebuild_phase_us(envelope: &serde_json::Value) -> u64 {
+    PHASES_OF_A_REBUILD
+        .iter()
+        .map(|key| envelope["timing"]["phases"][key].as_u64().unwrap())
+        .sum()
+}
+
+fn changed_args<'a>(changed: &'a [String], task: &'a str) -> Vec<&'a str> {
+    let mut args = vec!["--task", task];
+    for path in changed {
+        args.push("--changed");
+        args.push(path);
+    }
+    args
+}
+
+fn committed_repository_with_a_warm_cache() -> TempDir {
+    let repository = TempDir::new().unwrap();
+    let root = repository.path();
+    git(root, &["init", "--initial-branch=main"]);
+    git(root, &["config", "user.email", "fixture@example.invalid"]);
+    git(root, &["config", "user.name", "fixture"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    write_file(
+        root,
+        "soll.toml",
+        "[resolve]\nfile-relative = true\nworkspaces = true\npackage-manager = false\n",
+    );
+    write_file(
+        root,
+        "package.json",
+        r#"{ "name": "fixture", "private": true }"#,
+    );
+    for (path, content) in SOURCES {
+        write_file(root, path, content);
+    }
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-m", "initial"]);
+    let warm = vec!["src/lib/a.ts".to_string()];
+    affected_envelope(root, &changed_args(&warm, "typecheck"));
+    affected_envelope(root, &changed_args(&warm, "typecheck"));
+    repository
+}
+
+fn overlay_and_fresh(
+    root: &Path,
+    changed: &[String],
+    task: &str,
+) -> (BTreeSet<String>, u64, BTreeSet<String>) {
+    let args = changed_args(changed, task);
+    let overlay = affected_envelope(root, &args);
+    let mut fresh_args = vec!["--no-cache"];
+    fresh_args.extend(args);
+    let fresh = affected_envelope(root, &fresh_args);
+    (
+        affected_paths(&overlay),
+        rebuild_phase_us(&overlay),
+        affected_paths(&fresh),
+    )
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, bound: usize) -> usize {
+        (self.next() % bound as u64) as usize
+    }
+}
+
+fn relative_specifier(from: &str, to: &str) -> String {
+    let from_dir: Vec<&str> = from
+        .rsplit_once('/')
+        .map_or(vec![], |(dir, _)| dir.split('/').collect());
+    let to_parts: Vec<&str> = to.trim_end_matches(".ts").split('/').collect();
+    let common = from_dir
+        .iter()
+        .zip(&to_parts)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut parts: Vec<String> = vec!["..".to_string(); from_dir.len() - common];
+    if parts.is_empty() {
+        parts.push(".".to_string());
+    }
+    parts.extend(to_parts[common..].iter().map(|part| part.to_string()));
+    parts.join("/")
+}
+
+fn without_import_lines(content: &str) -> String {
+    content
+        .lines()
+        .filter(|line| !line.starts_with("import ") && !line.contains(" from '"))
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
+fn edit(rng: &mut Rng, root: &Path, path: &str, serial: usize) {
+    let content = read_file(root, path);
+    let target = SOURCES[rng.below(SOURCES.len())].0;
+    let specifier = relative_specifier(path, target);
+    let edited = match rng.below(8) {
+        0 => format!("{content}\n"),
+        1 => format!("{content}export const extra{serial} = {serial};\n"),
+        2 => format!("{content}export * from '{specifier}';\n"),
+        3 => format!("{content}import '{specifier}';\n"),
+        4 => format!("{content}import type * as ns{serial} from '{specifier}';\n"),
+        5 => format!("{content}export const lazy{serial} = () => import('{specifier}');\n"),
+        6 => without_import_lines(&content),
+        _ => format!("{content}export {{ extra{serial} }} from '{specifier}';\n"),
+    };
+    write_file(root, path, &edited);
+}
+
+#[test]
+fn a_warm_committed_run_reports_zero_rebuild_phases() {
+    let repository = committed_repository_with_a_warm_cache();
+    let root = repository.path();
+
+    let envelope = affected_envelope(root, &["--changed", "src/lib/a.ts"]);
+
+    assert_eq!(rebuild_phase_us(&envelope), 0);
+}
+
+#[test]
+fn a_blank_line_edit_takes_the_overlay_path_and_matches_the_fresh_build() {
+    let repository = committed_repository_with_a_warm_cache();
+    let root = repository.path();
+    write_file(
+        root,
+        "src/app/lazy-target.ts",
+        &format!("{}\n", read_file(root, "src/app/lazy-target.ts")),
+    );
+    let changed = vec!["src/app/lazy-target.ts".to_string()];
+
+    let (overlay, rebuild_us, fresh) = overlay_and_fresh(root, &changed, "typecheck");
+
+    assert_eq!(
+        rebuild_us, 0,
+        "the overlay path runs no facts, base graph or reducers"
+    );
+    assert_eq!(overlay, fresh);
+    assert!(overlay.contains("src/features/page.test.ts"));
+}
+
+#[test]
+fn a_staged_edit_takes_the_overlay_path() {
+    let repository = committed_repository_with_a_warm_cache();
+    let root = repository.path();
+    write_file(
+        root,
+        "src/types.ts",
+        "export type T = { x: number; y: number };\n",
+    );
+    git(root, &["add", "src/types.ts"]);
+    let changed = vec!["src/types.ts".to_string()];
+
+    let (overlay, rebuild_us, fresh) = overlay_and_fresh(root, &changed, "typecheck");
+
+    assert_eq!(rebuild_us, 0);
+    assert_eq!(overlay, fresh);
+}
+
+#[test]
+fn a_dirty_file_outside_the_changed_set_keeps_the_full_rebuild() {
+    let repository = committed_repository_with_a_warm_cache();
+    let root = repository.path();
+    write_file(
+        root,
+        "src/app/other.ts",
+        "import { t } from './lazy-target';\nexport const o = t;\n",
+    );
+    let changed = vec!["src/app/lazy-target.ts".to_string()];
+
+    let (overlay, rebuild_us, fresh) = overlay_and_fresh(root, &changed, "typecheck");
+
+    assert!(rebuild_us > 0);
+    assert_eq!(overlay, fresh);
+    assert!(overlay.contains("src/app/other.ts"));
+}
+
+#[test]
+fn a_dirty_config_file_keeps_the_full_rebuild() {
+    let repository = committed_repository_with_a_warm_cache();
+    let root = repository.path();
+    write_file(
+        root,
+        "package.json",
+        r#"{ "name": "fixture", "private": true, "version": "1.0.0" }"#,
+    );
+    let changed = vec!["src/lib/a.ts".to_string()];
+
+    let (overlay, rebuild_us, fresh) = overlay_and_fresh(root, &changed, "typecheck");
+
+    assert!(rebuild_us > 0);
+    assert_eq!(overlay, fresh);
+}
+
+#[test]
+fn a_dirty_soll_toml_keeps_the_full_rebuild() {
+    let repository = committed_repository_with_a_warm_cache();
+    let root = repository.path();
+    write_file(
+        root,
+        "soll.toml",
+        "[resolve]\nfile-relative = true\nworkspaces = true\npackage-manager = false\n\n",
+    );
+    let changed = vec!["src/lib/a.ts".to_string()];
+
+    let (overlay, rebuild_us, fresh) = overlay_and_fresh(root, &changed, "typecheck");
+
+    assert!(rebuild_us > 0);
+    assert_eq!(overlay, fresh);
+}
+
+#[test]
+fn a_deleted_tracked_file_keeps_the_full_rebuild() {
+    let repository = committed_repository_with_a_warm_cache();
+    let root = repository.path();
+    std::fs::remove_file(root.join("src/lib/c.ts")).unwrap();
+    let changed = vec!["src/lib/a.ts".to_string()];
+
+    let (overlay, rebuild_us, fresh) = overlay_and_fresh(root, &changed, "typecheck");
+
+    assert!(rebuild_us > 0);
+    assert_eq!(overlay, fresh);
+}
+
+#[test]
+fn a_staged_new_file_keeps_the_full_rebuild() {
+    let repository = committed_repository_with_a_warm_cache();
+    let root = repository.path();
+    write_file(
+        root,
+        "src/lib/d.ts",
+        "import { a } from './a';\nexport const d = a;\n",
+    );
+    git(root, &["add", "src/lib/d.ts"]);
+    let changed = vec!["src/lib/a.ts".to_string()];
+
+    let (overlay, rebuild_us, fresh) = overlay_and_fresh(root, &changed, "typecheck");
+
+    assert!(rebuild_us > 0);
+    assert_eq!(overlay, fresh);
+    assert!(overlay.contains("src/lib/d.ts"));
+}
+
+#[test]
+fn the_overlay_affected_set_equals_the_fresh_build_over_generated_edit_scripts() {
+    let mut rng = Rng(0x5011_0a77_1e5c_0de1);
+    let mut overlay_runs = 0;
+    for script in 0..24 {
+        let repository = committed_repository_with_a_warm_cache();
+        let root = repository.path();
+        let mut modified: Vec<String> = Vec::new();
+        for _ in 0..=rng.below(3) {
+            let path = SOURCES[rng.below(SOURCES.len())].0.to_string();
+            if !modified.contains(&path) {
+                modified.push(path);
+            }
+        }
+        for (serial, path) in modified.iter().enumerate() {
+            edit(&mut rng, root, path, script * 10 + serial);
+        }
+        let mut changed = modified.clone();
+        if rng.below(3) == 0 {
+            changed.push(SOURCES[rng.below(SOURCES.len())].0.to_string());
+        }
+        changed.sort();
+        changed.dedup();
+        let barrel_related = modified
+            .iter()
+            .any(|path| BARREL_RELATED.contains(&path.as_str()));
+
+        for task in ["typecheck", "test"] {
+            let (overlay, rebuild_us, fresh) = overlay_and_fresh(root, &changed, task);
+            assert!(
+                overlay.is_superset(&fresh),
+                "script {script} {task}: overlay lost {:?}; modified {modified:?}",
+                fresh.difference(&overlay).collect::<Vec<_>>()
+            );
+            if !barrel_related {
+                assert_eq!(
+                    overlay, fresh,
+                    "script {script} {task}: modified {modified:?}, changed {changed:?}"
+                );
+            }
+            if rebuild_us == 0 {
+                overlay_runs += 1;
+            }
+        }
+    }
+    assert_eq!(
+        overlay_runs, 48,
+        "every script edits tracked source files only"
+    );
+}
