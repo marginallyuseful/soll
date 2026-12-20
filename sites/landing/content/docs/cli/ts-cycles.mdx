@@ -1,0 +1,89 @@
+---
+title: soll check ts-cycles
+description: Report import cycles between TypeScript and JavaScript files
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+Reports the import cycles of script files. The check replaces a lint rule for import cycles. It builds the import graph once for the whole repository.
+
+## Basic usage
+
+```bash
+soll check ts-cycles
+soll check ts-cycles --strict
+```
+
+Without `--strict`, the command exits 0 and prints the report. With `--strict`, the command exits 1 when the report has a stale cycle.
+
+## What the check reads
+
+The check reads the script files: `ts`, `tsx`, `js`, `jsx`, `mts`, `cts`, `mjs` and `cjs`.
+
+These edges count:
+
+- A static import: `import { a } from "./a"` and `import "./a"`.
+- A type-only import: `import type { A } from "./a"`.
+- A re-export: `export * from "./a"` and `export { a } from "./a"`.
+
+These edges do not count:
+
+- A dynamic `import("./a")`. The target loads at run time, so the edge does not make a start-up cycle.
+- An edge that no import statement makes, such as a link from a test file to its config file.
+- An import of a file that is not a script file, such as JSON or CSS.
+
+A file that imports itself is a cycle.
+
+## Path scope
+
+Set `paths` in `soll.toml` to check the cycles between the files under some paths.
+
+```toml
+[plugins.ts-cycles]
+paths = ["packages/app/src/**", "packages/ui/src/**"]
+```
+
+A path is a glob relative to the git root. `*` matches within one directory. `**` matches any number of directories.
+
+Soll removes each file that no glob matches, and each import that starts or ends in such a file. Then it looks for cycles in the files that remain. A cycle counts only when all of its files match a glob.
+
+A cycle that goes through a file outside the scope does not count. For example, `src/a.ts` imports `lib/b.ts` and `lib/b.ts` imports `src/a.ts`, with the scope `src/**`. The check reports no cycle.
+
+A cycle inside the scope counts when a cycle outside the scope joins it. For example, `src/a.ts` and `src/b.ts` import each other, and `src/b.ts` and `lib/c.ts` import each other. The check reports the cycle of `src/a.ts` and `src/b.ts`.
+
+Without `paths`, the scope is every script file. An empty `paths` list matches no file. A glob that is not valid, or an unknown key in the section, stops the command with the error `INVALID_CONFIG`.
+
+## Output
+
+```json
+{
+  "ok": true,
+  "data": {
+    "cycles": [["src/a.ts", "src/b.ts"]],
+    "stale": [{ "cycle": ["src/a.ts", "src/b.ts"], "newFiles": ["src/a.ts", "src/b.ts"] }],
+    "removable": []
+  },
+  "errors": []
+}
+```
+
+- **cycles** — each strongly connected component with more than one file, or with a self-import. Each cycle is a sorted list of paths.
+- **stale** — each cycle that the baseline does not allow, with the files that the baseline does not list in `newFiles`.
+- **removable** — each baseline cycle that is no longer a current cycle. The cycle went away or became smaller.
+
+## Baseline
+
+The file `ts-cycles.baseline.json` at the git root lists the cycles that exist today. It is a JSON list of cycles. Each cycle is a list of paths.
+
+```json
+[["src/a.ts", "src/b.ts"]]
+```
+
+A current cycle is allowed when all of its files are in one baseline cycle. A cycle with a new file is stale. Two baseline cycles that grow into one cycle are stale.
+
+<Callout type="info">
+  A baseline entry in `removable` does not fail `--strict`. Remove the entry from the baseline file
+  to keep the baseline small.
+</Callout>
+
+If the baseline file is missing or does not parse, the baseline is empty.
