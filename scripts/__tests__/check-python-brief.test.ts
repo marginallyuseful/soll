@@ -235,6 +235,41 @@ describe("checkBrief", () => {
     expect(report.counts["code-name"].checked).toBe(0);
   });
 
+  test("ignores a name that only a rust comment names", () => {
+    const root = makeTree({
+      "crates/core/src/lib.rs": [
+        "/// The type UnresolvedImport was renamed.",
+        "    // UnresolvedImport",
+        "/* UnresolvedImport",
+        "   UnresolvedImport */",
+        "pub struct Renamed;",
+      ].join("\n"),
+    });
+    const report = checkBrief("The type `UnresolvedImport` exists.", root);
+    expect(report.misses).toEqual([{ line: 1, kind: "code-name", name: "UnresolvedImport" }]);
+  });
+
+  test("keeps an option that only a rust comment names", () => {
+    const root = makeTree({ "crates/cli/src/main.rs": "/// Pass --strict to fail on a report." });
+    expect(checkBrief("The flag `--strict` fails.", root).misses).toEqual([]);
+  });
+
+  test("checks the head of a Type::member span", () => {
+    const root = makeTree({ "crates/core/src/lib.rs": "pub struct Other;" });
+    const text = "The call `NonLiteralSpecifier::located` reads it.";
+    expect(checkBrief(text, root).misses).toEqual([
+      { line: 1, kind: "code-name", name: "NonLiteralSpecifier" },
+    ]);
+    const present = makeTree({ "crates/core/src/lib.rs": "pub struct NonLiteralSpecifier;" });
+    expect(checkBrief(text, present).misses).toEqual([]);
+  });
+
+  test("skips a Type::member span whose head is a single word", () => {
+    const root = makeTree(CODE_FILES);
+    const report = checkBrief("The call `Extractor::call` reads it.", root);
+    expect(report.counts["code-name"].checked).toBe(0);
+  });
+
   test("counts checked, found, allowlisted and missing per class", () => {
     const root = makeTree(CODE_FILES);
     const text = [
