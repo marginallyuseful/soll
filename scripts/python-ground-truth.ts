@@ -630,12 +630,18 @@ export function prefixResult(result: MutationResult, rootdir: string): MutationR
   return out;
 }
 
-/** Drop the host pytest, Python, mypy, virtualenv, uv and fixture `GT_*` settings so that the host cannot change a result. */
+/** The variables that the fixture reads and that do not start with `GT_`. */
+export const FIXTURE_ENVIRONMENT_NAMES = ["PRODENV_DATA_DIR", "PARAMS_TARGET_NAME", "AUTO_FLAG"];
+
+/** Drop the host pytest, Python, mypy, virtualenv, uv and fixture settings so that the host cannot change a result. */
 export function childEnv(
   env: Record<string, string | undefined>,
 ): Record<string, string | undefined> {
   const kept = Object.entries(env).filter(
-    ([key]) => !/^(PYTEST_|PYTHON|MYPY|UV_|GT_)/.test(key) && key !== "VIRTUAL_ENV",
+    ([key]) =>
+      !/^(PYTEST_|PYTHON|MYPY|UV_|GT_)/.test(key) &&
+      key !== "VIRTUAL_ENV" &&
+      !FIXTURE_ENVIRONMENT_NAMES.includes(key),
   );
   return { ...Object.fromEntries(kept), PYTHONDONTWRITEBYTECODE: "1", PYTHONPATH: "" };
 }

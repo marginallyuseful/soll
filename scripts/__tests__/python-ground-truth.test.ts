@@ -1044,6 +1044,33 @@ describe("pytestCommand: pins and plugins", () => {
 
 const configlessGit = { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 
+describe("childEnv and the fixture environment", () => {
+  test("drops each variable that the fixture reads", () => {
+    const host = Object.fromEntries(driver.FIXTURE_ENVIRONMENT_NAMES.map((name) => [name, "host"]));
+    expect(driver.childEnv({ ...host, PATH: "/bin" })).toEqual({
+      PATH: "/bin",
+      PYTHONDONTWRITEBYTECODE: "1",
+      PYTHONPATH: "",
+    });
+  });
+
+  test("the list names every variable that a fixture file reads and that is no GT_ variable", () => {
+    const names = new Set<string>();
+    const pattern = /(?:environ\.get\(|environ\[|getenv\()\s*["']([A-Za-z_][A-Za-z0-9_]*)["']/g;
+    for (const file of new Bun.Glob("**/*.py").scanSync({
+      cwd: join(import.meta.dir, "../../crates/integration-tests/fixtures"),
+      absolute: true,
+    })) {
+      for (const match of readFileSync(file, "utf8").matchAll(pattern)) names.add(match[1]);
+    }
+    expect(names.size).toBeGreaterThan(5);
+    const undecided = [...names].filter(
+      (name) => !name.startsWith("GT_") && !driver.FIXTURE_ENVIRONMENT_NAMES.includes(name),
+    );
+    expect(undecided).toEqual([]);
+  });
+});
+
 describe("gitEnv", () => {
   test("drops GIT_DIR and GIT_WORK_TREE and keeps the rest", () => {
     expect(driver.gitEnv({ GIT_DIR: "/a", GIT_WORK_TREE: "/b", PATH: "/bin" })).toEqual({ ...configlessGit, PATH: "/bin" });

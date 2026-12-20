@@ -223,7 +223,7 @@ function commitAll(repo: string, message: string): void {
 export function prepareRepository(source: string, repo: string, m: Mutation, fixture: Fixture): void {
   cpSync(source, repo, { recursive: true });
   if (fixture.runsPath === null) growOversizedModule(repo);
-  git(repo, ["init", "-q"]);
+  git(repo, ["init", "-q", "--template="]);
   commitAll(repo, "corpus");
   applyEdit(repo, m);
   commitAll(repo, `mutation ${m.id}`);
