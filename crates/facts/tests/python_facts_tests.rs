@@ -554,3 +554,27 @@ mod fixture_parameter_sites {
             .is_some_and(|fixtures| fixtures.contains_key("modules_tmp_path")));
     }
 }
+
+#[test]
+fn named_test_module_predicate_matches_conftest_and_both_test_name_forms() {
+    use soll_parser::python::is_named_test_module;
+
+    let named = [
+        "conftest.py",
+        "tests/conftest.py",
+        "test_a.py",
+        "pkg/test_a.py",
+        "a_test.py",
+        "pkg/x_test.py",
+    ];
+    let unnamed = [
+        "pkg/a.py",
+        "pkg/test_a.txt",
+        "pkg/testa_.pyc",
+        "tests/conftest.pyi",
+        "pkg/attest.py",
+        "test_dir/a.py",
+    ];
+    assert!(named.iter().all(|path| is_named_test_module(path)));
+    assert!(!unnamed.iter().any(|path| is_named_test_module(path)));
+}

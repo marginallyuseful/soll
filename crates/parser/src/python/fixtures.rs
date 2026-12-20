@@ -396,10 +396,7 @@ impl<'t> Analysis<'t> {
     }
 
     fn is_conftest_or_test_module(&self) -> bool {
-        let name = self.file_name.as_str();
-        name == "conftest.py"
-            || (name.starts_with("test_") && name.ends_with(".py"))
-            || name.ends_with("_test.py")
+        super::is_named_test_module(&self.file_name)
     }
 
     fn fixture_name(&self, function: Node<'t>) -> Option<FixtureName> {

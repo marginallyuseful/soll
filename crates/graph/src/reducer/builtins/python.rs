@@ -16,9 +16,9 @@ use soll_core::{FileId, Interner, ModuleSpecifier, RootRelativePath, Span, Vfs};
 use soll_facts::python::PYTHON_OVERSIZED;
 use soll_facts::types::FileFact;
 use soll_parser::python::{
-    PythonBound, PythonModuleMark, PythonPathAnchor, PythonPathBase, PythonPathKind, PythonPathRef,
-    PythonSiteClass, PythonSiteKind, PYTHON_MAIN_MODULES, PYTHON_PATH_REFS, PYTHON_SCRIPT,
-    PYTHON_SITES, PYTHON_STRING_TARGETS, PYTHON_TEST_LITERALS,
+    is_named_test_module, PythonBound, PythonModuleMark, PythonPathAnchor, PythonPathBase,
+    PythonPathKind, PythonPathRef, PythonSiteClass, PythonSiteKind, PYTHON_MAIN_MODULES,
+    PYTHON_PATH_REFS, PYTHON_SCRIPT, PYTHON_SITES, PYTHON_STRING_TARGETS, PYTHON_TEST_LITERALS,
 };
 use soll_parser::types::ImportRecord;
 use soll_resolver::python::{
@@ -407,7 +407,7 @@ impl<'a> Repository<'a> {
             }
         }
 
-        let literals = if is_test_module(path) {
+        let literals = if is_named_test_module(path) {
             fact.annotations
                 .get(&PYTHON_TEST_LITERALS)
                 .unwrap_or_default()
@@ -795,14 +795,6 @@ fn loads_the_referenced_file(reference: &PythonPathRef) -> bool {
         reference.kind,
         PythonPathKind::Runpy | PythonPathKind::FileRead | PythonPathKind::SpecFromFileLocation
     )
-}
-
-/// Returns true for a test file or a conftest.py by its name. Decision D1 takes class 2 literal edges only from these files.
-fn is_test_module(path: &str) -> bool {
-    let file_name = path.rsplit('/').next().unwrap_or(path);
-    file_name == "conftest.py"
-        || (file_name.starts_with("test_") && file_name.ends_with(".py"))
-        || file_name.ends_with("_test.py")
 }
 
 fn parent(path: &str) -> &str {

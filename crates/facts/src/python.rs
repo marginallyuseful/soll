@@ -3,7 +3,8 @@
 use soll_core::annotations::{AnnotationKey, Annotations, TypeTag};
 use soll_core::{DiagnosticBag, ErrorCode, FileId, Interner, LineColumn, RootRelativePath, Span};
 use soll_parser::python::{
-    PythonPathRef, PythonSite, PythonSiteClass, PythonSiteKind, PYTHON_PATH_REFS, PYTHON_SITES,
+    is_named_test_module, PythonPathRef, PythonSite, PythonSiteClass, PythonSiteKind,
+    PYTHON_PATH_REFS, PYTHON_SITES,
 };
 use soll_parser::traits::LanguageParser;
 use soll_parser::types::{ImportRecord, ParsedFile};
@@ -55,16 +56,10 @@ fn has_unknown_reach(site: &PythonSite, file_name: &str) -> bool {
         (_, Some(PythonSiteClass::Bounded(_) | PythonSiteClass::Param { .. })) => false,
         (_, Some(PythonSiteClass::FixtureParam { .. })) => false,
         (PythonSiteKind::ReaderUnresolved, _) => {
-            is_test_module(file_name) || is_doctest_text(file_name)
+            is_named_test_module(file_name) || is_doctest_text(file_name)
         }
         (_, Some(PythonSiteClass::Unbounded) | None) => true,
     }
-}
-
-fn is_test_module(file_name: &str) -> bool {
-    file_name == "conftest.py"
-        || (file_name.starts_with("test_") && file_name.ends_with(".py"))
-        || file_name.ends_with("_test.py")
 }
 
 fn non_literal_specifier(site: &PythonSite, source: &str) -> NonLiteralSpecifier {

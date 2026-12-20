@@ -128,6 +128,15 @@ pub enum PythonBound {
     Table(Vec<String>),
 }
 
+/// Returns true when the file name of `path` is `conftest.py`, `test_*.py` or `*_test.py`.
+/// pytest collects these names by default, so facts, graph and fixtures share one rule.
+pub fn is_named_test_module(path: &str) -> bool {
+    let file_name = path.rsplit('/').next().unwrap_or(path);
+    file_name == "conftest.py"
+        || (file_name.starts_with("test_") && file_name.ends_with(".py"))
+        || file_name.ends_with("_test.py")
+}
+
 /// The constant directory in front of a path that a parameter completes, evaluated like a [`PythonPathRef`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PythonPathBase {
