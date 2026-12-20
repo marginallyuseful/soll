@@ -326,6 +326,10 @@ fn scan_entries(
     (scan, checks)
 }
 
+fn content_may_be_unchanged(stat: &IndexStat, meta: &std::fs::Metadata) -> bool {
+    meta.is_file() && (stat.size == 0 || meta.len() == u64::from(stat.size))
+}
+
 fn check_entry(
     index: &GitIndex,
     entry: &IndexEntry,
@@ -337,11 +341,12 @@ fn check_entry(
     let Ok(meta) = std::fs::symlink_metadata(&path) else {
         return EntryCheck::MISMATCH;
     };
-    if !entry.stat.matches(&meta) {
-        return EntryCheck::MISMATCH;
-    }
-    if !index.is_racy(&entry.stat) {
+    let stat_matches = entry.stat.matches(&meta);
+    if stat_matches && !index.is_racy(&entry.stat) {
         return EntryCheck::CLEAN;
+    }
+    if !stat_matches && !content_may_be_unchanged(&entry.stat, &meta) {
+        return EntryCheck::MISMATCH;
     }
     let Some(recording) = recording else {
         return EntryCheck {
