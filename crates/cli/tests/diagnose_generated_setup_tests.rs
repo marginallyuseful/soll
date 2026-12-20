@@ -1,7 +1,15 @@
-use std::path::Path;
+use std::collections::HashMap;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
 
 use serde_json::Value;
+use soll_cli::generated_setup::GeneratedSetup;
+use soll_cli::graph_builder::build_graph_for_diagnose;
+use soll_core::config::SollConfig;
+use soll_core::vfs::{OsFs, Vfs};
+use soll_plugin::registry::PluginRegistry;
 use tempfile::TempDir;
 
 const USER_PROTO: &str = "proto/acme/v1/user.proto";
@@ -334,4 +342,200 @@ fn diagnose_write_output_is_valid_config_and_a_second_write_gives_the_same_bytes
     assert!(config.status.success(), "{config:?}");
     assert_eq!(first, second);
     assert!(first.contains("generated-sources"), "{first}");
+}
+
+const USER_RULE_OUTPUT: &str = "packages/proto/src/generated/{path}_grpc_pb.ts";
+const USER_GLOB: &str = "tools/*/dist/*.js";
+
+fn add_user_entries(repository: &Path) {
+    let path = repository.join("soll.toml");
+    let mut parsed: toml::Value =
+        toml::from_str(&std::fs::read_to_string(&path).expect("soll.toml")).expect("parses");
+    let plugins = parsed["plugins"].as_table_mut().expect("plugins table");
+    let rule: toml::Value = toml::from_str(&format!(
+        "output = \"{USER_RULE_OUTPUT}\"\nsources = [\"proto/{{path}}.proto\"]\n"
+    ))
+    .expect("rule");
+    plugins["generated-sources"]["rules"]
+        .as_array_mut()
+        .expect("rules")
+        .push(rule);
+    let generated: toml::Value =
+        toml::from_str(&format!("files = [\"{USER_GLOB}\"]\n")).expect("generated");
+    plugins.insert("generated".to_string(), generated);
+    std::fs::write(&path, toml::to_string(&parsed).expect("serialises")).expect("writes");
+}
+
+fn generated_files(written: &str) -> Vec<String> {
+    let parsed: toml::Value = toml::from_str(written).expect("the written soll.toml parses");
+    parsed["plugins"]["generated"]["files"]
+        .as_array()
+        .expect("files")
+        .iter()
+        .map(|file| file.as_str().expect("a glob").to_string())
+        .collect()
+}
+
+#[test]
+fn diagnose_write_keeps_a_hand_added_rule_and_glob_and_a_third_write_gives_the_same_bytes() {
+    let repository = proto_repository(&[]);
+    let first = diagnose_write(repository.path());
+    add_user_entries(repository.path());
+
+    let second = diagnose_write(repository.path());
+    let third = diagnose_write(repository.path());
+
+    let outputs: Vec<String> = rules(&second)
+        .into_iter()
+        .map(|(output, _)| output)
+        .collect();
+    assert_eq!(
+        outputs,
+        [rules(&first)[0].0.clone(), USER_RULE_OUTPUT.to_string()],
+        "{second}"
+    );
+    assert_eq!(generated_files(&second), strings(&[USER_GLOB]), "{second}");
+    assert_eq!(second, third);
+}
+
+#[test]
+fn diagnose_write_prefers_a_hand_written_rule_over_a_detected_rule_with_the_same_output() {
+    let repository = proto_repository(&[(
+        "soll.toml",
+        "[plugins.generated-sources]\nrules = [\n  { output = \"packages/proto/src/generated/{path}_pb.d.ts\", sources = [\"nowhere/{path}.proto\"] },\n]\n",
+    )]);
+
+    let written = diagnose_write(repository.path());
+
+    assert_eq!(
+        rules(&written),
+        [(
+            "packages/proto/src/generated/{path}_pb.d.ts".to_string(),
+            strings(&["nowhere/{path}.proto"])
+        )],
+        "{written}"
+    );
+}
+
+#[test]
+fn diagnose_write_adds_a_detected_glob_to_a_hand_added_glob_without_a_duplicate() {
+    let header = "// @soll-generated\n// @soll-source src/main.ts\n// @soll-hash 0000\n// @end-soll-generated\nconsole.log(1);\n";
+    let repository = repository_with(&[
+        ("a/dist/index.js", header),
+        ("src/main.ts", "export const a = 1;\n"),
+        (
+            "soll.toml",
+            "[plugins.generated]\nfiles = [\"a/dist/*.js\", \"tools/*/dist/*.js\"]\n",
+        ),
+    ]);
+
+    let written = diagnose_write(repository.path());
+
+    assert_eq!(
+        generated_files(&written),
+        strings(&["a/dist/*.js", "tools/*/dist/*.js"]),
+        "{written}"
+    );
+}
+
+#[test]
+fn diagnose_write_makes_no_rule_for_an_import_into_a_node_modules_directory() {
+    let repository = repository_with(&[
+        (".gitignore", "node_modules/\n"),
+        (
+            "src/app.ts",
+            "import { A } from \"./node_modules/gen/a_pb\";\nexport const app = A;\n",
+        ),
+        ("schemas/gen/a.proto", "syntax = \"proto3\";\n"),
+    ]);
+
+    let written = diagnose_write(repository.path());
+
+    assert_eq!(rules(&written), []);
+    assert!(!written.contains("node_modules"), "{written}");
+}
+
+struct CountingFs {
+    reads: Mutex<HashMap<PathBuf, usize>>,
+}
+
+impl CountingFs {
+    fn manifest_reads(&self, suffix: &str) -> usize {
+        let reads = self.reads.lock().expect("the read counts");
+        reads
+            .iter()
+            .filter(|(path, _)| path.ends_with(suffix))
+            .map(|(_, count)| count)
+            .sum()
+    }
+}
+
+impl Vfs for CountingFs {
+    fn read_to_string(&self, path: &Path) -> io::Result<String> {
+        *self
+            .reads
+            .lock()
+            .expect("the read counts")
+            .entry(path.to_path_buf())
+            .or_default() += 1;
+        OsFs.read_to_string(path)
+    }
+
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        OsFs.read(path)
+    }
+
+    fn is_file(&self, path: &Path) -> bool {
+        OsFs.is_file(path)
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        OsFs.is_dir(path)
+    }
+
+    fn read_dir(&self, dir: &Path) -> io::Result<Vec<PathBuf>> {
+        OsFs.read_dir(dir)
+    }
+
+    fn file_size(&self, path: &Path) -> io::Result<u64> {
+        OsFs.file_size(path)
+    }
+}
+
+#[test]
+fn detect_reads_the_package_json_of_a_package_once_for_many_unresolved_imports() {
+    let importers: Vec<(String, String)> = (0..6)
+        .flat_map(|index| {
+            let name = format!("m{index}");
+            [
+                (
+                    format!("apps/web/src/{name}-a.ts"),
+                    format!("import {{ M }} from \"@acme/proto/acme/v1/{name}\";\nexport const a = M;\n"),
+                ),
+                (
+                    format!("apps/web/src/{name}-b.ts"),
+                    format!("import {{ M }} from \"@acme/proto/acme/v1/{name}\";\nexport const b = M;\n"),
+                ),
+            ]
+        })
+        .collect();
+    let extra: Vec<(&str, &str)> = importers
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let repository = proto_repository(&extra);
+    let build = build_graph_for_diagnose(
+        repository.path(),
+        &OsFs,
+        &PluginRegistry::new().with_defaults(),
+        SollConfig::all_provisions(),
+    )
+    .expect("the diagnose build");
+    let counting = CountingFs {
+        reads: Mutex::new(HashMap::new()),
+    };
+
+    GeneratedSetup::detect(&build, repository.path(), &counting);
+
+    assert_eq!(counting.manifest_reads("packages/proto/package.json"), 1);
 }
