@@ -9,6 +9,14 @@ const MARKS_TEST: &str = "packages/ui/test/marks.test.ts";
 const STYLES_TEST: &str = "packages/app/test/bundle/styles.test.ts";
 const ENTRY_TEST: &str = "packages/app/test/bundle/entry.test.ts";
 const UNRELATED: &str = "packages/other/src/unrelated.ts";
+const KIT_TESTS: [&str; 3] = [
+    "packages/kit/test/alpha.test.ts",
+    "packages/kit/test/beta.test.ts",
+    "packages/kit/test/gamma.test.ts",
+];
+const KIT_UNRELATED: &str = "packages/kit/src/unrelated.ts";
+const KIT_FIXTURE: &str = "packages/kit/fixtures/data.json";
+const ROOT_TEST: &str = "e2e/specs/pages.spec.ts";
 
 const STORIES_TEST_SOURCE: &str = r#"import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -94,8 +102,51 @@ it("the bundle keeps the named pages", async () => {
 });
 "#;
 
+const KIT_HELPER_SOURCE: &str = r#"import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+export const DATA = readFileSync(join(process.cwd(), "fixtures", "data.json"), "utf8");
+
+export function listing(directory: string): string[] {
+  return readdirSync(directory);
+}
+"#;
+
+const KIT_TEST_SOURCE: &str = r#"import { expect, it } from "vitest";
+import { listing } from "./support/files";
+
+it("lists a directory", () => {
+  expect(listing(process.cwd())).toBeDefined();
+});
+"#;
+
+const ROOT_TEST_SOURCE: &str = r#"import { readdirSync } from "node:fs";
+import { expect, it } from "vitest";
+
+const SPECS = String(process.env.SPECS_DIRECTORY);
+
+it("every spec has a page", () => {
+  expect(readdirSync(SPECS, { recursive: true }).length).toBeGreaterThan(0);
+});
+"#;
+
 fn fixture_files() -> Vec<(&'static str, &'static str)> {
     vec![
+        (
+            "packages/kit/package.json",
+            r#"{ "name": "@acme/kit", "version": "1.0.0" }"#,
+        ),
+        ("packages/kit/src/used.ts", "export const used = 1;\n"),
+        (KIT_UNRELATED, "export const unrelated = 1;\n"),
+        (KIT_FIXTURE, "{ \"kit\": true }\n"),
+        ("packages/kit/test/support/files.ts", KIT_HELPER_SOURCE),
+        (KIT_TESTS[0], KIT_TEST_SOURCE),
+        (KIT_TESTS[1], KIT_TEST_SOURCE),
+        (KIT_TESTS[2], KIT_TEST_SOURCE),
+        (ROOT_TEST, ROOT_TEST_SOURCE),
+        ("e2e/specs/data/home.json", "{ \"page\": \"home\" }\n"),
+        ("infra/x.yaml", "name: infra\n"),
+        ("docs/README.md", "# Docs\n"),
         (
             "package.json",
             r#"{ "name": "acme", "private": true, "workspaces": ["packages/*"] }"#,
@@ -326,4 +377,34 @@ fn test_inputs_unrelated_change_selects_no_input_test() {
 fn test_inputs_unrelated_change_is_selected_itself() {
     let repository = repository();
     assert_selects(repository.path(), UNRELATED, UNRELATED);
+}
+
+#[test]
+fn test_inputs_helper_scan_selects_no_test_for_an_unrelated_file_of_the_package() {
+    let repository = repository();
+    for test in KIT_TESTS {
+        assert_does_not_select(repository.path(), KIT_UNRELATED, test);
+    }
+}
+
+#[test]
+fn test_inputs_helper_literal_selects_each_importing_test() {
+    let repository = repository();
+    for test in KIT_TESTS {
+        assert_selects(repository.path(), KIT_FIXTURE, test);
+    }
+}
+
+#[test]
+fn test_inputs_root_package_scan_selects_no_test_for_a_file_of_another_top_level_directory() {
+    let repository = repository();
+    for changed in ["infra/x.yaml", "docs/README.md"] {
+        assert_does_not_select(repository.path(), changed, ROOT_TEST);
+    }
+}
+
+#[test]
+fn test_inputs_root_package_scan_selects_the_test_for_a_file_of_its_directory_tree() {
+    let repository = repository();
+    assert_selects(repository.path(), "e2e/specs/data/home.json", ROOT_TEST);
 }
