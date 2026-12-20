@@ -1358,13 +1358,85 @@ impl<'t> Extractor<'_, 't> {
     }
 
     /// Gives the class of a program expression with the rule of the program words.
-    /// A parameter gives Param only as the whole word, so `str(tools / "etcd")` is Unbounded.
+    /// A parameter gives Param as the whole word or as the base of a join with a relative literal.
+    /// The caller then names the directory, so `str(tools / "etcd")` is Param and `tools.upper()` is Unbounded.
     fn program_class(&self, program: Node<'t>, chain: &[ScopeRef<'t>]) -> PythonSiteClass {
         match self.param_class(program, chain) {
-            PythonSiteClass::Param { prefix: None, .. } if !self.is_whole_value(program) => {
+            PythonSiteClass::Param { prefix: None, .. }
+                if !self.is_whole_value(program)
+                    && !self.is_relative_literal_join(program, chain) =>
+            {
                 PythonSiteClass::Unbounded
             }
             class => class,
+        }
+    }
+
+    fn is_relative_literal_join(&self, node: Node<'t>, chain: &[ScopeRef<'t>]) -> bool {
+        let node = unwrap_parentheses(node);
+        match node.kind() {
+            "binary_operator" => self.is_operator_join(node, chain),
+            "call" => self.is_call_join(node, chain),
+            "string" => match merged_pieces(self.interpolation_pieces(node)).as_slice() {
+                [Piece::Expression(base), Piece::Text(suffix)] => {
+                    self.is_whole_value(*base) && is_slash_and_relative_segment(suffix)
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    fn is_operator_join(&self, node: Node<'t>, chain: &[ScopeRef<'t>]) -> bool {
+        let (Some(left), Some(right)) = (
+            node.child_by_field_name("left"),
+            node.child_by_field_name("right"),
+        ) else {
+            return false;
+        };
+        let Some(suffix) = self.analysis.const_string(right, chain, 0) else {
+            return false;
+        };
+        let base_is_a_join_or_whole =
+            self.is_whole_value(left) || self.is_relative_literal_join(left, chain);
+        if self.analysis.operator_is(node, "/") {
+            base_is_a_join_or_whole && is_relative_segment(&suffix)
+        } else if self.analysis.operator_is(node, "+") {
+            self.is_whole_value(left) && is_slash_and_relative_segment(&suffix)
+        } else {
+            false
+        }
+    }
+
+    fn is_call_join(&self, call: Node<'t>, chain: &[ScopeRef<'t>]) -> bool {
+        let Some(names) = call
+            .child_by_field_name("function")
+            .and_then(|function| self.analysis.dotted_names(function))
+        else {
+            return false;
+        };
+        let args = Args::of(call, self.analysis.source);
+        if args.opaque {
+            return false;
+        }
+        let positional: Vec<Node<'t>> = (0..args.positional_count())
+            .filter_map(|index| args.get(index, ""))
+            .collect();
+        let is_conversion = WORD_CONVERSIONS
+            .iter()
+            .any(|expected| is_exactly(&names, expected));
+        match positional.as_slice() {
+            [inner] if is_conversion => self.is_relative_literal_join(*inner, chain),
+            [base, segments @ ..] if ends_with(&names, &["os", "path", "join"]) => {
+                !segments.is_empty()
+                    && self.is_whole_value(*base)
+                    && segments.iter().all(|segment| {
+                        self.analysis
+                            .const_string(*segment, chain, 0)
+                            .is_some_and(|segment| is_relative_segment(&segment))
+                    })
+            }
+            _ => false,
         }
     }
 
@@ -1648,6 +1720,18 @@ fn merged_pieces(pieces: Vec<Piece<'_>>) -> Vec<Piece<'_>> {
         }
     }
     merged
+}
+
+fn is_relative_segment(segment: &str) -> bool {
+    let starts_a_drive = segment.chars().nth(1) == Some(':');
+    !segment.is_empty()
+        && !segment.starts_with(['/', '\\', '~'])
+        && !starts_a_drive
+        && !segment.split(['/', '\\']).any(|part| part == "..")
+}
+
+fn is_slash_and_relative_segment(suffix: &str) -> bool {
+    suffix.strip_prefix('/').is_some_and(is_relative_segment)
 }
 
 fn is_word_boundary(character: char) -> bool {

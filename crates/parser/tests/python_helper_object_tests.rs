@@ -125,11 +125,18 @@ mod a_splat_of_a_display {
     }
 
     #[test]
-    fn keeps_a_joined_parameter_program_unbounded() {
+    fn gives_a_joined_parameter_program_the_param_class() {
         let parsed = parse_module(
             "def start(kube_bin):\n    subprocess.Popen([*(str(kube_bin / \"etcd\"), \"--data-dir\")])\n",
         );
-        assert_eq!(classes(&parsed), vec![Some(PythonSiteClass::Unbounded)]);
+        assert_eq!(
+            classes(&parsed),
+            vec![Some(PythonSiteClass::Param {
+                function: "start".to_string(),
+                parameter: "kube_bin".to_string(),
+                prefix: None,
+            })]
+        );
     }
 
     #[test]
