@@ -46,9 +46,7 @@ fn main() {
 
     // Re-run if any source file changes.
     println!("cargo:rerun-if-changed={}", lockfile_path.display());
-    for path in &source_files {
-        println!("cargo:rerun-if-changed={}", path.display());
-    }
+    println!("cargo:rerun-if-changed={}", crates_dir.display());
 }
 
 /// Recursively collects all `.rs` files under `dir`, skipping `build.rs` files.
