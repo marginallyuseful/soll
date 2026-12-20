@@ -574,12 +574,13 @@ fn inspect_graph(root: &Path, file: &str, no_cache: bool) -> (Vec<String>, Vec<S
         .output()
         .expect("spawn soll binary");
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let value: serde_json::Value = serde_json::from_str(&stdout).unwrap_or_else(|e| {
+    let mut value: serde_json::Value = serde_json::from_str(&stdout).unwrap_or_else(|e| {
         panic!(
             "soll output was not valid JSON: {e}\nstdout: {stdout}\nstderr: {}",
             String::from_utf8_lossy(&output.stderr)
         )
     });
+    value.sort_all_objects();
     let sorted = |key: &str| {
         let mut items: Vec<String> = value["data"][key]
             .as_array()

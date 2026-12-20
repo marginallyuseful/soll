@@ -24,6 +24,7 @@ pub mod python;
 pub mod python_index;
 mod python_startup;
 pub mod rust;
+pub mod ts_replay;
 pub mod tsconfig;
 pub mod types;
 pub mod typescript;

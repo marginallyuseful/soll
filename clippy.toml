@@ -1,0 +1,14 @@
+disallowed-methods = [
+    { path = "serde_json::to_string", reason = "key order depends on the serde_json preserve_order feature; use soll_core::json::to_string" },
+    { path = "serde_json::to_string_pretty", reason = "key order depends on the serde_json preserve_order feature; use soll_core::json::to_string_pretty" },
+    { path = "serde_json::to_vec", reason = "key order depends on the serde_json preserve_order feature; use soll_core::json::to_string and into_bytes" },
+    { path = "serde_json::to_vec_pretty", reason = "key order depends on the serde_json preserve_order feature; use soll_core::json::to_string_pretty and into_bytes" },
+    { path = "serde_json::to_writer", reason = "key order depends on the serde_json preserve_order feature; write the output of soll_core::json::to_string" },
+    { path = "serde_json::to_writer_pretty", reason = "key order depends on the serde_json preserve_order feature; write the output of soll_core::json::to_string_pretty" },
+    { path = "serde_json::Map::iter", reason = "iteration order depends on the preserve_order feature; use soll_core::json::sorted_entries or entries_in_specified_file_order" },
+    { path = "serde_json::Map::iter_mut", reason = "iteration order depends on the preserve_order feature; use soll_core::json::sorted_entries or entries_in_specified_file_order" },
+    { path = "serde_json::Map::keys", reason = "iteration order depends on the preserve_order feature; use soll_core::json::sorted_entries or entries_in_specified_file_order" },
+    { path = "serde_json::Map::values", reason = "iteration order depends on the preserve_order feature; use soll_core::json::sorted_entries or entries_in_specified_file_order" },
+    { path = "serde_json::Map::values_mut", reason = "iteration order depends on the preserve_order feature; use soll_core::json::sorted_entries or entries_in_specified_file_order" },
+    { path = "serde_json::Map::into_values", reason = "iteration order depends on the preserve_order feature; use soll_core::json::sorted_entries or entries_in_specified_file_order" },
+]

@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 /// - v8: the graph invalidation key covers the plugin snapshots that the
 ///   enabled reducers read, and a graph hit returns the manifest content
 ///   hashes. Graphs of v7 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 9;
+pub const CACHE_SCHEMA_VERSION: u32 = 10;
 
 /// A single key-value annotation entry in the cached format.
 ///

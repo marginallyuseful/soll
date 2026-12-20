@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value;
+use soll_core::json::sorted_entries;
 
 use crate::error::LockfileError;
 use crate::parser::LockfileParser;
@@ -44,7 +45,7 @@ impl LockfileParser for BunLockfileParser {
 
         let mut packages = std::collections::HashMap::new();
 
-        for (pkg_key, entry) in packages_map {
+        for (pkg_key, entry) in sorted_entries(packages_map) {
             let arr = match entry.as_array() {
                 Some(a) => a,
                 None => continue,
@@ -119,7 +120,7 @@ fn extract_bun_deps(metadata: &Value) -> BTreeMap<String, String> {
 
     for key in &["dependencies", "peerDependencies"] {
         if let Some(Value::Object(deps)) = metadata.get(key) {
-            for (name, ver) in deps {
+            for (name, ver) in sorted_entries(deps) {
                 if let Some(v) = ver.as_str() {
                     map.insert(name.clone(), v.to_string());
                 }

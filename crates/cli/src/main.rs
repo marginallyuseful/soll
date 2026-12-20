@@ -659,7 +659,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
                     "errors": errors.iter().map(|e| serde_json::to_value(e).unwrap()).collect::<Vec<_>>(),
                     "timing": serde_json::to_value(phase_timing(timing_to_output(&timing, affected_ms))).unwrap(),
                 });
-                println!("{}", serde_json::to_string(&envelope).unwrap());
+                print_envelope(envelope);
             }
             None => {
                 return Err(format!(
@@ -939,7 +939,7 @@ fn run_check(args: CheckArgs) -> Result<(), i32> {
         "errors": errors.iter().map(|e| serde_json::to_value(e).unwrap()).collect::<Vec<_>>(),
         "timing": serde_json::to_value(timing_to_output(timing, 0)).unwrap(),
     });
-    println!("{}", serde_json::to_string(&envelope).unwrap());
+    print_envelope(envelope);
 
     // Wait for the background cache flush to finish before the process exits.
     if let Some(handle) = flush_handle {
@@ -1186,7 +1186,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
                     "errors": build_errors,
                     "timing": {},
                 });
-                println!("{}", serde_json::to_string(&envelope).unwrap());
+                print_envelope(envelope);
             }
             None => {
                 let response: CliResponse<InspectData> = CliResponse::err(vec![CliError {
@@ -1636,7 +1636,7 @@ fn run_config_generated_status(
         },
         "errors": [],
     });
-    println!("{}", serde_json::to_string(&envelope).unwrap());
+    print_envelope(envelope);
 
     if let Some(handle) = graph_input.flush_handle {
         let _ = handle.join();
@@ -1857,7 +1857,7 @@ fn run_config_generated_write(
             "errors": errors,
         },
     });
-    println!("{}", serde_json::to_string(&envelope).unwrap());
+    print_envelope(envelope);
 
     if let Some(handle) = graph_input.flush_handle {
         let _ = handle.join();
@@ -2013,6 +2013,10 @@ fn load_lockfile_hashes_for_stamp(
         return compute_composite_hashes(&lockfile);
     }
     HashMap::new()
+}
+
+fn print_envelope(envelope: serde_json::Value) {
+    println!("{}", soll_core::json::to_string(&envelope).unwrap());
 }
 
 /// Maps a [`GraphTiming`] and an `affected_ms` value to the output [`Timing`] struct.

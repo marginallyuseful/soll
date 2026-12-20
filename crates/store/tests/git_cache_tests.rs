@@ -134,21 +134,34 @@ fn resolve_manifest_ancestor_hit() {
     assert!(changed.contains(&"b.ts".to_string()));
 }
 
-fn write_manifest_of_schema_version_8_for_head(cache: &GitCache, fp: [u8; 8]) {
+fn write_manifest_of_schema_version_for_head(
+    cache: &GitCache,
+    fp: [u8; 8],
+    schema_version: u32,
+    graph_bytes: Option<Vec<u8>>,
+) {
     let head = cache.odb().resolve_ref("HEAD").unwrap();
     let manifest = Manifest {
-        schema_version: 8,
+        schema_version,
         collector_fingerprint: fp,
         config_hash: 0,
         entries: vec![("a.ts".to_string(), [0x01; 8])],
         resolutions: None,
-        graph_bytes: None,
+        graph_bytes,
         extension_index: None,
         topology_bytes: None,
         interner_strings: None,
         resolution_stamp: None,
     };
     write_manifest(cache.manifests_dir(), &head, &manifest).unwrap();
+}
+
+fn write_manifest_of_schema_version_8_for_head(cache: &GitCache, fp: [u8; 8]) {
+    write_manifest_of_schema_version_for_head(cache, fp, 8, None);
+}
+
+fn write_manifest_with_graph_of_schema_version_9_for_head(cache: &GitCache, fp: [u8; 8]) {
+    write_manifest_of_schema_version_for_head(cache, fp, 9, Some(vec![1, 2, 3]));
 }
 
 #[test]
@@ -181,6 +194,48 @@ fn resolve_manifest_rejects_an_ancestor_manifest_of_schema_version_8() {
     let fp = [0xAA; 8];
     let cache = GitCache::open(root).unwrap();
     write_manifest_of_schema_version_8_for_head(&cache, fp);
+    drop(cache);
+
+    std::fs::write(root.join("b.ts"), "export const b = 2;").unwrap();
+    run(root, &["git", "add", "."]);
+    run(root, &["git", "commit", "-m", "c2"]);
+
+    let cache = GitCache::open(root).unwrap();
+    assert!(cache
+        .resolve_manifest(100, CACHE_SCHEMA_VERSION, &fp, 0)
+        .is_none());
+}
+
+#[test]
+fn resolve_manifest_rejects_an_exact_manifest_of_schema_version_9() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    run(root, &["git", "init"]);
+    std::fs::write(root.join("a.ts"), "export const a = 1;").unwrap();
+    run(root, &["git", "add", "."]);
+    run(root, &["git", "commit", "-m", "c1"]);
+
+    let fp = [0xAA; 8];
+    let cache = GitCache::open(root).unwrap();
+    write_manifest_with_graph_of_schema_version_9_for_head(&cache, fp);
+
+    assert!(cache
+        .resolve_manifest(100, CACHE_SCHEMA_VERSION, &fp, 0)
+        .is_none());
+}
+
+#[test]
+fn resolve_manifest_rejects_an_ancestor_manifest_of_schema_version_9() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    run(root, &["git", "init"]);
+    std::fs::write(root.join("a.ts"), "export const a = 1;").unwrap();
+    run(root, &["git", "add", "."]);
+    run(root, &["git", "commit", "-m", "c1"]);
+
+    let fp = [0xAA; 8];
+    let cache = GitCache::open(root).unwrap();
+    write_manifest_with_graph_of_schema_version_9_for_head(&cache, fp);
     drop(cache);
 
     std::fs::write(root.join("b.ts"), "export const b = 2;").unwrap();

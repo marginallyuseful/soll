@@ -36,6 +36,8 @@ pub mod kotlin;
 pub mod package_imports;
 /// Lockfile-based package specifier resolution.
 pub mod package_manager;
+/// Package node that links an unresolved workspace import to the manifest of its package.
+pub mod package_node;
 /// PHP namespace-qualified import resolution.
 pub mod php;
 /// Playwright configuration graph reduction — wires playwright.config and
@@ -48,12 +50,12 @@ pub mod resolve_utils;
 pub mod rust;
 /// Nextest filter expression enrichment for Rust test files.
 pub mod rust_test_filter;
+/// TypeScript module resolution, replayed with oxc_resolver.
+pub mod ts_replay;
 /// Tsconfig dependency graph wiring — adds source→tsconfig and
 /// tsconfig→extends_target edges so tsconfig changes propagate through
 /// the affected-set BFS.
 pub mod tsconfig_dep;
-/// Tsconfig paths alias resolution for bare specifiers.
-pub mod tsconfig_paths;
 /// Vite configuration graph reduction — wires chunk→vite.config edges into
 /// the import graph so config changes propagate to all affected chunks.
 pub mod vite_config;

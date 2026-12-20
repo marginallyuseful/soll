@@ -344,7 +344,8 @@ impl<T: Serialize> CliResponse<T> {
     /// Panics if serialisation fails, which should never happen for well-formed
     /// `T` values — all fields are either primitives or serde-serialisable types.
     pub fn print(&self) {
-        let json = serde_json::to_string(self).expect("CliResponse serialisation must not fail");
+        let json =
+            soll_core::json::to_string(self).expect("CliResponse serialisation must not fail");
         println!("{json}");
     }
 
@@ -354,15 +355,16 @@ impl<T: Serialize> CliResponse<T> {
     /// covers entry construction and the serialization of `data`.
     /// The envelope is composed in the same key order as [`CliResponse::print`].
     pub fn print_timed(mut self, output_start: std::time::Instant) {
-        let data = serde_json::to_string(&self.data).expect("data serialisation must not fail");
+        let data =
+            soll_core::json::to_string(&self.data).expect("data serialisation must not fail");
         self.timing.phases.output_us = output_start.elapsed().as_micros() as u64;
         self.timing.phases.seal(crate::phase_clock::wall_us());
         let errors =
-            serde_json::to_string(&self.errors).expect("errors serialisation must not fail");
+            soll_core::json::to_string(&self.errors).expect("errors serialisation must not fail");
         let timing =
-            serde_json::to_string(&self.timing).expect("timing serialisation must not fail");
+            soll_core::json::to_string(&self.timing).expect("timing serialisation must not fail");
         println!(
-            "{{\"ok\":{},\"data\":{data},\"errors\":{errors},\"timing\":{timing}}}",
+            "{{\"data\":{data},\"errors\":{errors},\"ok\":{},\"timing\":{timing}}}",
             self.ok
         );
     }
