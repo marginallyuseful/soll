@@ -181,14 +181,19 @@ function makeFixture(): { dir: string; bin: string } {
   return { dir, bin };
 }
 
-function stubSoll(file: string, sleepSeconds: string, dirtySleepSeconds = sleepSeconds): void {
+function stubSoll(
+  file: string,
+  sleepSeconds: string,
+  dirtySleepSeconds = sleepSeconds,
+  overlayFallback = '"graph-key"',
+): void {
   fs.writeFileSync(
     file,
     [
       "#!/bin/sh",
       'if [ "$1" = diagnose ]; then : > soll.toml; exit 0; fi',
       `if [ -n "$(git status --porcelain --untracked-files=no packages)" ]; then sleep ${dirtySleepSeconds}; else sleep ${sleepSeconds}; fi`,
-      'echo \'{"data":{"files":["a.ts","b.ts"]}}\'',
+      `echo '{"data":{"files":["a.ts","b.ts"]},"timing":{"overlayFallback":${overlayFallback}}}'`,
       "",
     ].join("\n"),
     { mode: 0o755 },
@@ -351,6 +356,39 @@ describe("perf-gate CLI", () => {
     expect(r.status).toBe(1);
     expect(r.summary).toContain("3,000 test files with 70 literals each");
     expect(r.summary).toContain("FAIL");
+  }, 60000);
+
+  test("fails when the dirty run of the many-literals repository reuses the cached graph", () => {
+    const { dir } = makeFixture();
+    const mainBin = path.join(dir, "bin", "soll-main");
+    const prBin = path.join(dir, "bin", "soll-pr");
+    stubSoll(mainBin, "0.1");
+    stubSoll(prBin, "0.1", "0.1", "null");
+    const r = spawnSync(
+      "bun",
+      [
+        SCRIPT,
+        "--work",
+        path.join(dir, "work"),
+        "--fixture-dir",
+        path.join(dir, "repo"),
+        "--main-bin",
+        mainBin,
+        "--pr-bin",
+        prBin,
+        "--changed",
+        "a.ts",
+        "--runs",
+        "3",
+        "--reference-ms",
+        "100",
+        "--literals-packages",
+        "2",
+      ],
+      { encoding: "utf8" },
+    );
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("reused the cached graph");
   }, 60000);
 
   test("passes all three series when the PR matches main on the dirty run", () => {
