@@ -183,7 +183,7 @@ mod jest_mock_collector {
     use soll_facts::custom::jest_mock::JestMockCollector;
 
     #[test]
-    fn detects_jest_mock_call() {
+    fn jest_mock_call_gives_no_action() {
         let source = r#"jest.mock('./utils');"#;
         let alloc = Allocator::default();
         let program = parse_source(&alloc, source, false);
@@ -193,20 +193,16 @@ mod jest_mock_collector {
         let mut diag = DiagnosticBag::new();
 
         let output = JestMockCollector::new().collect(&ctx, &mut interner, &mut diag);
-        assert_eq!(output.import_actions.len(), 1);
-
-        let spec = ModuleSpecifier::new(interner.intern("./utils"));
-        assert!(matches!(
-            output.import_actions.get(&spec),
-            Some(ImportAction::Remove)
-        ));
+        assert!(output.import_actions.is_empty());
     }
 
     #[test]
-    fn detects_multiple_jest_mock_calls() {
+    fn mock_family_calls_never_remove_an_edge() {
         let source = r#"
-jest.mock('./utils');
-jest.mock('../helpers');
+jest.mock('./a');
+jest.doMock('./b', () => ({}));
+jest.unmock('./c');
+jest.dontMock('./d');
 "#;
         let alloc = Allocator::default();
         let program = parse_source(&alloc, source, false);
@@ -216,16 +212,51 @@ jest.mock('../helpers');
         let mut diag = DiagnosticBag::new();
 
         let output = JestMockCollector::new().collect(&ctx, &mut interner, &mut diag);
-        assert_eq!(output.import_actions.len(), 2);
-        let spec1 = ModuleSpecifier::new(interner.intern("./utils"));
-        let spec2 = ModuleSpecifier::new(interner.intern("../helpers"));
+        assert!(output.import_actions.is_empty());
+    }
+
+    #[test]
+    fn require_actual_adds_an_edge_and_mock_of_the_same_path_does_not_remove_it() {
+        let source = r#"
+jest.mock('./utils');
+const actual = jest.requireActual('./utils');
+"#;
+        let alloc = Allocator::default();
+        let program = parse_source(&alloc, source, false);
+        let path = rel_path();
+        let ctx = make_context(&program, source, &path, file_id(), false, &[]);
+        let mut interner = Interner::new();
+        let mut diag = DiagnosticBag::new();
+
+        let output = JestMockCollector::new().collect(&ctx, &mut interner, &mut diag);
+        assert_eq!(output.import_actions.len(), 1);
+        let spec = ModuleSpecifier::new(interner.intern("./utils"));
         assert!(matches!(
-            output.import_actions.get(&spec1),
-            Some(ImportAction::Remove)
+            output.import_actions.get(&spec),
+            Some(ImportAction::Add { .. })
         ));
+    }
+
+    #[test]
+    fn require_actual_inside_a_mock_factory_adds_an_edge() {
+        let source = r#"
+jest.mock('./utils', () => {
+  const actual = jest.requireActual('./utils');
+  return actual;
+});
+"#;
+        let alloc = Allocator::default();
+        let program = parse_source(&alloc, source, false);
+        let path = rel_path();
+        let ctx = make_context(&program, source, &path, file_id(), false, &[]);
+        let mut interner = Interner::new();
+        let mut diag = DiagnosticBag::new();
+
+        let output = JestMockCollector::new().collect(&ctx, &mut interner, &mut diag);
+        let spec = ModuleSpecifier::new(interner.intern("./utils"));
         assert!(matches!(
-            output.import_actions.get(&spec2),
-            Some(ImportAction::Remove)
+            output.import_actions.get(&spec),
+            Some(ImportAction::Add { .. })
         ));
     }
 
@@ -452,8 +483,7 @@ describe('suite', () => {
 
         let fact = fact.expect("should extract fact");
 
-        // JestMockCollector should have found jest.mock('./bar') and produced
-        // ImportAction::Remove, which strips './bar' from imports.
+        // JestMockCollector gives no action for jest.mock('./bar').
         let dynamic_specifiers: Vec<_> = fact
             .parsed
             .imports
@@ -463,7 +493,7 @@ describe('suite', () => {
             .collect();
         assert!(
             !dynamic_specifiers.contains(&"./bar"),
-            "jest.mock('./bar') should NOT appear in dynamic imports (it is a Remove action), got: {:?}",
+            "jest.mock('./bar') should NOT appear in dynamic imports (it gives no action), got: {:?}",
             dynamic_specifiers
         );
 

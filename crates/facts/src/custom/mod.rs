@@ -16,7 +16,7 @@ pub mod traits;
 /// Registry that owns and composes [`traits::FactCollector`] instances.
 pub mod registry;
 
-/// `JestMockCollector` — detects `jest.mock('./path')` call patterns.
+/// `JestMockCollector` — detects `jest.requireActual('./path')` call patterns.
 pub mod jest_mock;
 
 /// `VitestMockCollector` — detects `vi.mock('./path')` and related Vitest call patterns.
