@@ -24,6 +24,7 @@ use soll_core::FileId;
 use soll_core::{Diagnostic, ErrorCode};
 use soll_discovery::GitSourceDiscovery;
 use soll_discovery::SourceSnapshot;
+use soll_graph::directory_dependents::DirectoryDependents;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::types::{FileEdge, FileNode};
@@ -257,7 +258,8 @@ impl SollInner {
             .iter()
             .map(|path| to_root_relative(path, &self.root))
             .collect();
-        affected.add_directory_readers(
+        DirectoryDependents::of(&self.result.graph).add_readers_of_changed(
+            &mut affected,
             &self.result.graph,
             &self.result.interner,
             &changed_relative,

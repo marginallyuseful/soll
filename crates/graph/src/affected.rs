@@ -14,9 +14,8 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use soll_core::symbol_flow::SymbolFlow;
-use soll_core::{FileId, Interner, SymbolId};
+use soll_core::{FileId, SymbolId};
 
-use crate::directory_dependents::DirectoryDependents;
 use crate::reducer::builtins::barrel_classifier::BARREL;
 use crate::types::{FileEdge, ImportGraph};
 
@@ -339,21 +338,6 @@ impl AffectedSet {
     /// change is never left with an empty (silently pruned) affected set.
     pub fn union_extend(&mut self, extra: impl IntoIterator<Item = FileId>) {
         self.files.extend(extra);
-    }
-
-    /// Adds the files that read a directory above an affected file or above a changed path without a node.
-    /// The reducers record a read of a directory as an annotation, so the edges of the graph alone do not reach the readers.
-    /// Every entry point calls this after [`AffectedSet::compute_with_deps_overlaid`].
-    /// A path of `changed` that the interner does not know is a path without a node, for example an added or deleted file.
-    /// The paths are relative to the repository root.
-    pub fn add_directory_readers(
-        &mut self,
-        graph: &ImportGraph,
-        interner: &Interner,
-        changed: &[String],
-        task: SelectionTask,
-    ) {
-        DirectoryDependents::of(graph).add_readers_of_changed(self, graph, interner, changed, task);
     }
 
     /// Applies conservative-deopt records to this affected set.

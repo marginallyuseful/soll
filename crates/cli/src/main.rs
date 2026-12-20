@@ -736,7 +736,13 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     );
     if !changed_file_paths.is_empty() {
         add_files_that_reach_taint(&mut affected, graph);
-        affected.add_directory_readers(graph, interner, &changed_root_relative, args.task.into());
+        directory_dependents.add_readers_of_changed(
+            &mut affected,
+            graph,
+            interner,
+            &changed_root_relative,
+            args.task.into(),
+        );
     }
 
     // Conservative-deopt safety net (F-1): a manifest change that could not

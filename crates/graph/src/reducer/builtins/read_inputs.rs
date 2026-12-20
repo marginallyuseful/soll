@@ -12,7 +12,7 @@ use soll_facts::custom::read_inputs::{
     TEST_PATH_ARGUMENT_LITERALS, TEST_SCANS_PACKAGE,
 };
 
-use crate::directory_dependents::DIRECTORY_EDGE_LIMIT;
+use crate::reducer::builtins::python::DIRECTORY_EDGE_LIMIT;
 use crate::reducer::traits::GraphReducer;
 use crate::reducer::types::ReducerContext;
 use crate::types::{EdgeKind, FileEdge, FileNode};
