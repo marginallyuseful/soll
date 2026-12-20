@@ -16,6 +16,8 @@ mock.module("-/crates/napi/src/index.ts", () => ({
     getAffectedFiles = mockGetAffectedFiles;
     getFiles = (): string[] => [];
   },
+  getGitRoot: () => "/repo",
+  getChangedFiles: (): string[] => [],
 }));
 
 const { getAffectedTests } = await import("-/packages/bun/src/index.ts");

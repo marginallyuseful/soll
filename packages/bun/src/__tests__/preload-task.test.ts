@@ -20,9 +20,11 @@ mock.module("-/crates/napi/src/index.ts", () => ({
   getChangedFiles: () => ["src/a.ts"],
 }));
 
+const preloadSpecifier = "-/packages/bun/src/preload.ts?task-selection";
+
 const mockExit = spyOn(process, "exit").mockImplementation(() => undefined as never);
 
-await import("-/packages/bun/src/preload.ts");
+await import(preloadSpecifier);
 
 afterAll(() => {
   mockExit.mockRestore();
