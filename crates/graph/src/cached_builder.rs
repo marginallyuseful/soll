@@ -1365,3 +1365,334 @@ fn build_resolution_cache_entries(
 #[cfg(test)]
 #[path = "cached_builder_key_tests.rs"]
 mod key_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn resolved_entry(
+        from_dir: &str,
+        specifier: &str,
+        target: &str,
+        scope: CachedCacheScope,
+    ) -> ResolutionCacheEntry {
+        ResolutionCacheEntry {
+            key: format!("{from_dir}\0{specifier}"),
+            resolution: CachedResolution {
+                resolved_path: target.to_owned(),
+                reducer_name: "test".to_owned(),
+                is_external: false,
+                external_package: String::new(),
+                scope,
+            },
+        }
+    }
+
+    fn external_entry(
+        from_dir: &str,
+        specifier: &str,
+        package: &str,
+        scope: CachedCacheScope,
+    ) -> ResolutionCacheEntry {
+        ResolutionCacheEntry {
+            key: format!("{from_dir}\0{specifier}"),
+            resolution: CachedResolution {
+                resolved_path: String::new(),
+                reducer_name: "test".to_owned(),
+                is_external: true,
+                external_package: package.to_owned(),
+                scope,
+            },
+        }
+    }
+
+    fn manifest(
+        resolutions: Option<Vec<ResolutionCacheEntry>>,
+        changed_since: Option<&[&str]>,
+    ) -> ResolvedManifest {
+        ResolvedManifest {
+            commit: [0; 20],
+            changed_since: changed_since
+                .map(|paths| paths.iter().map(|path| (*path).to_owned()).collect()),
+            entries: Vec::new(),
+            collector_fingerprint: [0; 8],
+            config_hash: 0,
+            resolutions,
+            graph_bytes: None,
+            extension_index: None,
+            topology_bytes: None,
+            interner_strings: None,
+            resolution_stamp: None,
+        }
+    }
+
+    fn file_set(paths: &[&str]) -> FxHashSet<String> {
+        paths.iter().map(|path| (*path).to_owned()).collect()
+    }
+
+    fn ancestor_survivors(
+        entries: &[ResolutionCacheEntry],
+        changed: &[&str],
+        files: &[&str],
+    ) -> Vec<ResolutionCacheEntry> {
+        let manifest = manifest(Some(entries.to_vec()), Some(changed));
+        surviving_resolution_entries(Some(&manifest), &file_set(files), false)
+            .expect("an ancestor manifest with resolutions yields entries")
+    }
+
+    #[test]
+    fn file_local_entry_is_dropped_when_its_target_left_the_file_set() {
+        let entry = resolved_entry("app", "./gone", "app/gone.ts", CachedCacheScope::FileLocal);
+
+        let survivors = ancestor_survivors(&[entry], &["docs/guide.md"], &[]);
+
+        assert!(survivors.is_empty());
+    }
+
+    #[test]
+    fn file_local_entry_stays_when_its_target_is_in_the_file_set() {
+        let entry = resolved_entry("app", "./gone", "app/gone.ts", CachedCacheScope::FileLocal);
+
+        let survivors = ancestor_survivors(
+            std::slice::from_ref(&entry),
+            &["docs/guide.md"],
+            &["app/gone.ts"],
+        );
+
+        assert_eq!(survivors, [entry]);
+    }
+
+    #[test]
+    fn core_entry_is_dropped_when_its_target_left_the_file_set() {
+        let entry = resolved_entry("app", "./gone", "app/gone.ts", CachedCacheScope::Core);
+
+        let survivors = ancestor_survivors(&[entry], &["docs/guide.md"], &[]);
+
+        assert!(survivors.is_empty());
+    }
+
+    #[test]
+    fn topology_dependent_entry_is_dropped_when_its_target_left_the_file_set() {
+        let entry = resolved_entry(
+            "app",
+            "@lib/util",
+            "lib/util/index.ts",
+            CachedCacheScope::TopologyDependent,
+        );
+
+        let survivors = ancestor_survivors(&[entry], &["docs/guide.md"], &[]);
+
+        assert!(survivors.is_empty());
+    }
+
+    #[test]
+    fn external_entry_stays_without_a_target_in_the_file_set() {
+        let entry = external_entry("app", "react", "react", CachedCacheScope::FileLocal);
+
+        let survivors = ancestor_survivors(std::slice::from_ref(&entry), &["docs/guide.md"], &[]);
+
+        assert_eq!(survivors, [entry]);
+    }
+
+    #[test]
+    fn relative_entry_is_dropped_when_the_parent_directory_of_the_import_path_changed() {
+        let entry = resolved_entry(
+            "app",
+            "../lib/util",
+            "lib/util/index.ts",
+            CachedCacheScope::FileLocal,
+        );
+
+        let survivors = ancestor_survivors(&[entry], &["lib/util.ts"], &["lib/util/index.ts"]);
+
+        assert!(survivors.is_empty());
+    }
+
+    #[test]
+    fn relative_entry_is_dropped_when_the_directory_of_its_target_changed() {
+        let entry = resolved_entry(
+            "",
+            "./sub/x",
+            "sub/x/index.tsx",
+            CachedCacheScope::FileLocal,
+        );
+
+        let survivors = ancestor_survivors(&[entry], &["sub/x/index.ts"], &["sub/x/index.tsx"]);
+
+        assert!(survivors.is_empty());
+    }
+
+    #[test]
+    fn relative_entry_stays_when_only_an_unrelated_directory_changed() {
+        let parent_case = resolved_entry(
+            "app",
+            "../lib/util",
+            "lib/util/index.ts",
+            CachedCacheScope::FileLocal,
+        );
+        let target_case = resolved_entry(
+            "",
+            "./sub/x",
+            "sub/x/index.tsx",
+            CachedCacheScope::FileLocal,
+        );
+
+        let survivors = ancestor_survivors(
+            &[parent_case.clone(), target_case.clone()],
+            &["docs/guide.md"],
+            &["lib/util/index.ts", "sub/x/index.tsx"],
+        );
+
+        assert_eq!(survivors, [parent_case, target_case]);
+    }
+
+    #[test]
+    fn bare_specifier_entry_stays_when_the_directory_of_its_target_changed() {
+        let entry = resolved_entry(
+            "app",
+            "@lib/util",
+            "lib/util/index.ts",
+            CachedCacheScope::FileLocal,
+        );
+
+        let survivors = ancestor_survivors(
+            std::slice::from_ref(&entry),
+            &["lib/util/other.ts"],
+            &["lib/util/index.ts"],
+        );
+
+        assert_eq!(survivors, [entry]);
+    }
+
+    #[test]
+    fn file_local_entry_is_dropped_when_the_importer_directory_changed() {
+        let entry = resolved_entry(
+            "app",
+            "@lib/util",
+            "lib/util/index.ts",
+            CachedCacheScope::FileLocal,
+        );
+
+        let survivors = ancestor_survivors(&[entry], &["app/main.ts"], &["lib/util/index.ts"]);
+
+        assert!(survivors.is_empty());
+    }
+
+    #[test]
+    fn topology_dependent_entry_is_dropped_when_a_package_json_changed() {
+        let entry = resolved_entry(
+            "app",
+            "@lib/util",
+            "lib/util/index.ts",
+            CachedCacheScope::TopologyDependent,
+        );
+
+        let survivors = ancestor_survivors(
+            &[entry],
+            &["packages/a/package.json"],
+            &["lib/util/index.ts"],
+        );
+
+        assert!(survivors.is_empty());
+    }
+
+    #[test]
+    fn topology_dependent_entry_stays_when_only_source_files_changed() {
+        let entry = resolved_entry(
+            "app",
+            "@lib/util",
+            "lib/util/index.ts",
+            CachedCacheScope::TopologyDependent,
+        );
+
+        let survivors = ancestor_survivors(
+            std::slice::from_ref(&entry),
+            &["app/main.ts", "lib/util/index.ts"],
+            &["lib/util/index.ts"],
+        );
+
+        assert_eq!(survivors, [entry]);
+    }
+
+    #[test]
+    fn global_entry_is_dropped_when_any_file_changed() {
+        let entry = resolved_entry(
+            "app",
+            "virtual:routes",
+            "app/routes.ts",
+            CachedCacheScope::Global,
+        );
+
+        let survivors = ancestor_survivors(&[entry], &["docs/guide.md"], &["app/routes.ts"]);
+
+        assert!(survivors.is_empty());
+    }
+
+    #[test]
+    fn global_entry_stays_when_nothing_changed() {
+        let entry = resolved_entry(
+            "app",
+            "virtual:routes",
+            "app/routes.ts",
+            CachedCacheScope::Global,
+        );
+
+        let survivors = ancestor_survivors(std::slice::from_ref(&entry), &[], &["app/routes.ts"]);
+
+        assert_eq!(survivors, [entry]);
+    }
+
+    #[test]
+    fn exact_hit_on_a_clean_tree_keeps_every_entry_without_checking_the_file_set() {
+        let entries = vec![
+            resolved_entry("app", "./gone", "app/gone.ts", CachedCacheScope::FileLocal),
+            resolved_entry(
+                "app",
+                "virtual:routes",
+                "app/routes.ts",
+                CachedCacheScope::Global,
+            ),
+        ];
+        let manifest = manifest(Some(entries.clone()), None);
+
+        let survivors = surviving_resolution_entries(Some(&manifest), &file_set(&[]), false);
+
+        assert_eq!(survivors, Some(entries));
+    }
+
+    #[test]
+    fn exact_hit_on_a_dirty_tree_drops_an_entry_whose_target_left_the_file_set() {
+        let gone = resolved_entry("app", "./gone", "app/gone.ts", CachedCacheScope::FileLocal);
+        let kept = resolved_entry("app", "./kept", "app/kept.ts", CachedCacheScope::FileLocal);
+        let external = external_entry("app", "react", "react", CachedCacheScope::FileLocal);
+        let manifest = manifest(Some(vec![gone, kept.clone(), external.clone()]), None);
+
+        let survivors =
+            surviving_resolution_entries(Some(&manifest), &file_set(&["app/kept.ts"]), true);
+
+        assert_eq!(survivors, Some(vec![kept, external]));
+    }
+
+    #[test]
+    fn relative_entry_with_a_vite_query_is_dropped_when_the_candidate_directory_changed() {
+        let entry = resolved_entry("app", "./?raw", "app/index.ts", CachedCacheScope::FileLocal);
+
+        let survivors = ancestor_survivors(&[entry], &["root.ts"], &["app/index.ts"]);
+
+        assert!(survivors.is_empty());
+    }
+
+    #[test]
+    fn no_entries_come_back_without_a_manifest_or_without_resolutions() {
+        let without_resolutions = manifest(None, Some(&[]));
+
+        assert_eq!(
+            surviving_resolution_entries(None, &file_set(&[]), false),
+            None
+        );
+        assert_eq!(
+            surviving_resolution_entries(Some(&without_resolutions), &file_set(&[]), false),
+            None
+        );
+    }
+}
