@@ -91,6 +91,7 @@ Marked **[enforced]** = wired into a tool that fails the build. **[guidance]** =
 - **[guidance]** Avoid bare `unwrap()`/`expect()` outside test code unless an invariant comment justifies it.
 - **[guidance]** Use `bun scripts/{glob,grep,ls,head,tail}.ts` over raw `find`/`grep`/`ls`/`head`/`tail` in code-gen scripts.
 - **[guidance]** Use `cargo xtask verify` (or `cargo nextest-soll`) over raw `cargo nextest run`.
+- **[enforced]** When stored facts, graph cache data or annotation tags change, bump `CACHE_SCHEMA_VERSION` in `crates/store/src/types.rs`. In the same commit, update `PINNED_SCHEMA_VERSION` and the golden strings in `crates/store/tests/cache_schema_pin_tests.rs`. The pin test fails in CI until both change.
 
 ## Workflow
 
