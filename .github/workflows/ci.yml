@@ -104,6 +104,24 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun scripts/check-plans.ts
 
+  check-python-brief:
+    needs: scope
+    if: |
+      !cancelled() && (
+        contains(needs.scope.outputs.affected-files || '', '"docs/briefs/python-support.md"') ||
+        contains(needs.scope.outputs.affected-files || '', '"scripts/') ||
+        contains(needs.scope.outputs.affected-files || '', '"crates/') ||
+        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), 'check-python-brief') ||
+        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), '*')
+      )
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    steps:
+      - uses: marginallyuseful/actions/soll-checkout@main
+      - uses: ./.github/actions/mise
+      - run: bun install --frozen-lockfile
+      - run: bun test scripts/__tests__/check-python-brief.test.ts
+      - run: bun scripts/check-python-brief.ts
+
   check-npm-publish:
     needs: scope
     if: |
