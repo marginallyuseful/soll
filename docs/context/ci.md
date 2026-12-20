@@ -47,6 +47,8 @@ Guards the `soll affected` latency budget: 0.5 s warm, one changed file, ~11000 
 - Fails when the PR median exceeds main's by more than 10 % and 30 ms, or exceeds 500 ms times the runner factor
 - Runner factor: main's median on the runner divided by `referenceMs` in the fixture file (main's median on a developer Mac), never below 1. It is printed in the job summary with the main / PR / delta / budget table
 
+A further case runs after the committed and uncommitted-edit series. It generates a repository of 3,000 test files with 70 string literals each and 10,000 source files (`scripts/lib/perf-gate-literals.ts`), commits it, and makes one uncommitted edit of a source file. The dirty run builds the graph with the reducers. The case fails when the PR median exceeds main's by more than 10 % and 60 ms, because the reducers of the PR resolve 210,000 literals that main does not read. The budget is 500 ms times the runner factor of the first case. Use `--literals-packages 0` to skip it.
+
 Run it outside Actions with `bun scripts/perf-gate.ts --main-bin <soll> --pr-bin <soll>`. When the reference Mac changes, re-measure main there and update `referenceMs`.
 
 ### 4. build-cli (if cli affected)
