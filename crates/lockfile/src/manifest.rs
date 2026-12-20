@@ -24,7 +24,8 @@ pub enum ManifestKind {
     /// `bun.lock`.
     BunLock,
     /// `package.json` — diffed by field: dependency sections select the
-    /// changed dependency names, resolution fields deopt, other fields are inert.
+    /// changed dependency names, every other field deopts unless it is on the
+    /// inert allowlist.
     PackageJson,
     /// `Cargo.lock` — recognised for deopt, not precisely diffed (yet).
     CargoLock,
@@ -301,7 +302,7 @@ fn resolve_package_json(
         return;
     };
     resolution.changed_packages.extend(change.dependencies);
-    for field in change.resolution_fields {
+    for field in change.changed_fields {
         resolution.deopts.push(manifest_deopt(
             path,
             format!("package.json field {field} changed"),

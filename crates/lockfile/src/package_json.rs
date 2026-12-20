@@ -10,29 +10,24 @@ const DEPENDENCY_FIELDS: [&str; 4] = [
     "optionalDependencies",
 ];
 
-const RESOLUTION_FIELDS: [&str; 16] = [
-    "name",
-    "exports",
-    "main",
-    "module",
-    "types",
-    "typings",
-    "imports",
-    "type",
-    "browser",
-    "bin",
-    "workspaces",
-    "packageManager",
-    "pnpm",
-    "overrides",
-    "resolutions",
-    "sideEffects",
+const INERT_FIELDS: [&str; 11] = [
+    "version",
+    "description",
+    "keywords",
+    "license",
+    "author",
+    "contributors",
+    "repository",
+    "homepage",
+    "bugs",
+    "funding",
+    "private",
 ];
 
 #[derive(Debug, Default)]
 pub(crate) struct PackageJsonChange {
     pub(crate) dependencies: BTreeSet<String>,
-    pub(crate) resolution_fields: Vec<&'static str>,
+    pub(crate) changed_fields: Vec<String>,
 }
 
 pub(crate) fn diff_package_json(base: &str, current: &str) -> Option<PackageJsonChange> {
@@ -46,9 +41,12 @@ pub(crate) fn diff_package_json(base: &str, current: &str) -> Option<PackageJson
             &mut change.dependencies,
         );
     }
-    for field in RESOLUTION_FIELDS {
-        if !same_in_order(base.get(field), current.get(field)) {
-            change.resolution_fields.push(field);
+    let fields: BTreeSet<&String> = base.keys().chain(current.keys()).collect();
+    for field in fields {
+        let tracked = !DEPENDENCY_FIELDS.contains(&field.as_str())
+            && !INERT_FIELDS.contains(&field.as_str());
+        if tracked && !same_in_order(base.get(field), current.get(field)) {
+            change.changed_fields.push(field.clone());
         }
     }
     Some(change)
