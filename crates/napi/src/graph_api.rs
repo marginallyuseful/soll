@@ -37,9 +37,9 @@ use soll_plugin::builtins::generated::header::{parse_header, replace_or_prepend_
 use soll_plugin::builtins::generated::input_hash::compute_input_hash;
 use soll_resolver::extension_probing::{build_extension_index, ExtensionIndex};
 use soll_store::git_cache::GitCache;
-use soll_store::plugin_store::{
-    merge_snapshots, PluginEdge, PluginNode, PluginSnapshot, PLUGIN_STORE_SCHEMA_VERSION,
-};
+use soll_store::plugin_store::{merge_snapshots, PluginSnapshot};
+#[cfg(not(test))]
+use soll_store::plugin_store::{PluginEdge, PluginNode, PLUGIN_STORE_SCHEMA_VERSION};
 use soll_store::traits::BlobCache;
 #[cfg(not(test))]
 use soll_store::types::CachedAnnotation;
