@@ -305,3 +305,69 @@ fn dot_specifier_resolves_to_the_directory_index() {
     let inspect = run_soll(root, &["inspect", "public/app/core/sibling.ts"]);
     assert_single_resolved_edge(&inspect, ".", "public/app/core/index.ts");
 }
+
+fn broken_manifest_repo() -> TempDir {
+    let dir = TempDir::new().expect("create temp dir");
+    let root = dir.path();
+    write_file(root, "package.json", r#"{"name":"demo","private":true}"#);
+    write_file(root, "soll.toml", "[resolve]\ntsconfig-paths = true\n");
+    write_file(
+        root,
+        "packages/broken/package.json",
+        "{\"compilerOptions\": ",
+    );
+    write_file(
+        root,
+        "packages/broken/src/a.ts",
+        "import { chunk } from \"lodash\";\nexport const a = chunk;\n",
+    );
+    commit_all(root);
+    dir
+}
+
+fn diagnostic_messages(envelope: &Value) -> Vec<String> {
+    ["errors", "diagnostics"]
+        .iter()
+        .filter_map(|key| envelope[*key].as_array())
+        .flatten()
+        .filter_map(|d| d["message"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn resolve_error_from_a_malformed_package_json_is_unresolved_with_a_diagnostic() {
+    let dir = broken_manifest_repo();
+    let root = dir.path();
+
+    let inspect = run_soll(root, &["inspect", "packages/broken/src/a.ts"]);
+    let edges = edges_with_specifier(&inspect, "lodash");
+    assert!(
+        !edges.is_empty() && edges.iter().all(|e| e["kind"] == "Unresolved"),
+        "{inspect:#}"
+    );
+
+    let affected = run_soll(root, &["affected", "--changed", "packages/broken/src/a.ts"]);
+    assert!(
+        diagnostic_messages(&affected)
+            .iter()
+            .any(|m| m.contains("lodash") && m.contains("packages/broken/package.json")),
+        "{affected:#}"
+    );
+}
+
+#[test]
+fn bare_specifier_without_a_resolve_error_stays_external_without_a_diagnostic() {
+    let dir = broken_manifest_repo();
+    let root = dir.path();
+    write_file(root, "packages/broken/package.json", "{}");
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "fix manifest"]);
+
+    let affected = run_soll(root, &["affected", "--changed", "packages/broken/src/a.ts"]);
+    assert!(
+        !diagnostic_messages(&affected)
+            .iter()
+            .any(|m| m.contains("lodash")),
+        "{affected:#}"
+    );
+}
