@@ -4,7 +4,7 @@
 mod diagnose {
     use soll_cli::diagnose::{generate_toml_recommendation, DiagnoseResult};
     use soll_core::config::SollConfig;
-    use std::collections::{HashMap, HashSet};
+    use std::collections::{BTreeMap, HashMap, HashSet};
 
     #[test]
     fn empty_attribution_recommends_core_only() {
@@ -12,6 +12,7 @@ mod diagnose {
             reducer_wins: HashMap::new(),
             has_barrel_annotations: false,
             detected_plugins: HashSet::new(),
+            plugin_contributions: BTreeMap::new(),
         };
 
         let toml = generate_toml_recommendation(&result);
@@ -30,6 +31,7 @@ mod diagnose {
             reducer_wins,
             has_barrel_annotations: false,
             detected_plugins: HashSet::new(),
+            plugin_contributions: BTreeMap::new(),
         };
 
         let toml = generate_toml_recommendation(&result);
@@ -46,6 +48,7 @@ mod diagnose {
             reducer_wins,
             has_barrel_annotations: false,
             detected_plugins: HashSet::new(),
+            plugin_contributions: BTreeMap::new(),
         };
 
         let toml = generate_toml_recommendation(&result);
@@ -61,6 +64,7 @@ mod diagnose {
             reducer_wins,
             has_barrel_annotations: false,
             detected_plugins: HashSet::new(),
+            plugin_contributions: BTreeMap::new(),
         };
 
         let toml = generate_toml_recommendation(&result);
@@ -76,6 +80,7 @@ mod diagnose {
             reducer_wins,
             has_barrel_annotations: false,
             detected_plugins: HashSet::new(),
+            plugin_contributions: BTreeMap::new(),
         };
 
         let toml = generate_toml_recommendation(&result);
@@ -91,6 +96,7 @@ mod diagnose {
             reducer_wins,
             has_barrel_annotations: false,
             detected_plugins: HashSet::new(),
+            plugin_contributions: BTreeMap::new(),
         };
 
         let toml = generate_toml_recommendation(&result);
@@ -103,6 +109,7 @@ mod diagnose {
             reducer_wins: HashMap::new(),
             has_barrel_annotations: true,
             detected_plugins: HashSet::new(),
+            plugin_contributions: BTreeMap::new(),
         };
 
         let toml = generate_toml_recommendation(&result);
@@ -115,6 +122,7 @@ mod diagnose {
             reducer_wins: HashMap::new(),
             has_barrel_annotations: false,
             detected_plugins: HashSet::new(),
+            plugin_contributions: BTreeMap::new(),
         };
 
         let toml = generate_toml_recommendation(&result);
@@ -130,6 +138,7 @@ mod diagnose {
             reducer_wins,
             has_barrel_annotations: false,
             detected_plugins: HashSet::new(),
+            plugin_contributions: BTreeMap::new(),
         };
 
         let toml = generate_toml_recommendation(&result);
@@ -151,6 +160,7 @@ mod diagnose {
             reducer_wins,
             has_barrel_annotations: true,
             detected_plugins: HashSet::new(),
+            plugin_contributions: BTreeMap::new(),
         };
 
         let toml = generate_toml_recommendation(&result);
@@ -181,6 +191,7 @@ mod diagnose {
             reducer_wins,
             has_barrel_annotations: false,
             detected_plugins,
+            plugin_contributions: BTreeMap::new(),
         };
 
         let toml = generate_toml_recommendation(&result);
@@ -203,6 +214,7 @@ mod diagnose {
             reducer_wins,
             has_barrel_annotations: false,
             detected_plugins,
+            plugin_contributions: BTreeMap::new(),
         };
 
         let toml = generate_toml_recommendation(&result);
@@ -217,6 +229,7 @@ mod diagnose {
             reducer_wins: HashMap::new(),
             has_barrel_annotations: false,
             detected_plugins: HashSet::new(),
+            plugin_contributions: BTreeMap::new(),
         };
 
         let toml = generate_toml_recommendation(&result);
@@ -236,6 +249,7 @@ mod diagnose {
             reducer_wins,
             has_barrel_annotations: false,
             detected_plugins,
+            plugin_contributions: BTreeMap::new(),
         };
 
         let toml = generate_toml_recommendation(&result);
@@ -277,6 +291,7 @@ mod diagnose {
             reducer_wins,
             has_barrel_annotations: false,
             detected_plugins,
+            plugin_contributions: BTreeMap::new(),
         })
     }
 
@@ -297,5 +312,44 @@ mod diagnose {
             let next = evidence_lines(&recommendation_with_two_file_relative_reducers());
             assert_eq!(first, next, "the evidence order differs between two builds");
         }
+    }
+
+    #[test]
+    fn measured_contribution_enables_plugin_with_count_comment() {
+        let mut plugin_contributions = BTreeMap::new();
+        plugin_contributions.insert("dynamic-imports".to_string(), 3);
+        plugin_contributions.insert("jest".to_string(), 0);
+        let result = DiagnoseResult {
+            reducer_wins: HashMap::new(),
+            has_barrel_annotations: false,
+            detected_plugins: HashSet::new(),
+            plugin_contributions,
+        };
+
+        let toml = generate_toml_recommendation(&result);
+
+        assert!(toml.contains(
+            "# dynamic-imports adds 3 edge(s), annotation(s) or package(s)\ndynamic-imports = true"
+        ));
+        assert!(toml.contains("\njest = false"));
+    }
+
+    #[test]
+    fn measured_contribution_keeps_specifier_evidence_of_the_same_plugin() {
+        let mut reducer_wins = HashMap::new();
+        reducer_wins.insert("VitestAlias".to_string(), 2);
+        let mut detected_plugins = HashSet::new();
+        detected_plugins.insert("vitest".to_string());
+        let result = DiagnoseResult {
+            reducer_wins,
+            has_barrel_annotations: false,
+            detected_plugins,
+            plugin_contributions: BTreeMap::new(),
+        };
+
+        let toml = generate_toml_recommendation(&result);
+
+        assert!(toml.contains("# VitestAlias resolved 2 specifier(s)\nvitest = true"));
+        assert!(toml.contains("\njest = false"));
     }
 }
