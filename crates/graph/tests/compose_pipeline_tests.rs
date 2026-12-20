@@ -8,6 +8,8 @@ mod compose_pipeline {
     use soll_graph::compose::{compose_pipeline, PluginReducers};
     use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
     use soll_graph::reducer::cache::ReducerCache;
+    use soll_graph::reducer::traits::SpecifierReducer;
+    use soll_graph::reducer::types::{ReducerContext, SpecifierResolution};
 
     #[test]
     fn default_config_includes_extension_probe() {
@@ -159,6 +161,134 @@ mod compose_pipeline {
             assert!(debug.contains("PackageNode"), "{debug}");
             assert!(debug.contains("TsconfigDep"), "{debug}");
         }
+    }
+
+    #[derive(Debug)]
+    struct LateAliasStub;
+
+    impl SpecifierReducer for LateAliasStub {
+        fn name(&self) -> &str {
+            "LateAliasStub"
+        }
+
+        fn resolve_specifier(
+            &self,
+            specifier: &str,
+            _from_file: &Path,
+            _ctx: &mut ReducerContext<'_>,
+        ) -> SpecifierResolution {
+            if specifier == "acme.util" {
+                SpecifierResolution::External {
+                    package_name: "alias-target".to_string(),
+                }
+            } else {
+                SpecifierResolution::Skip
+            }
+        }
+    }
+
+    const LOCKFILE: &str = "lockfileVersion: '9.0'\n\npackages:\n\n  acme.util@1.0.0:\n    resolution: {integrity: sha512-acme==}\n\nsnapshots:\n\n  acme.util@1.0.0: {}\n";
+
+    fn importers_of_externals_with_late_alias(
+        sources: &[(&str, &str)],
+    ) -> Vec<(&'static str, Vec<String>)> {
+        let mut fs = MemoryFs::new();
+        fs.add_file("/p/pnpm-lock.yaml", LOCKFILE);
+        let mut files: Vec<std::path::PathBuf> = Vec::new();
+        for (path, content) in sources {
+            fs.add_file(&format!("/p/{path}"), content);
+            files.push(format!("/p/{path}").into());
+        }
+        let mut cfg = SollConfig::default();
+        cfg.resolve.package_manager = true;
+        let reducers = PluginReducers {
+            early_specifier_reducers: vec![],
+            late_specifier_reducers: vec![Box::new(LateAliasStub)],
+            graph_reducers: vec![],
+            enrichment_reducers: vec![],
+        };
+        let topology = WorkspaceTopology::empty();
+        let input = PipelineInput {
+            files: &files,
+            root: Path::new("/p"),
+            topology: &topology,
+            vfs: &fs,
+            file_set: None,
+            extension_index: None,
+            cache_validator: None,
+            index_sizes: None,
+            blob_cache: None,
+            resolved_manifest: None,
+            source_hash: None,
+        };
+        let (result, _timing) = FactsPipelineBuilder::new()
+            .with_pipeline(compose_pipeline(&cfg, reducers))
+            .build(&input, &mut ReducerCache::new());
+        ["acme.util", "alias-target"]
+            .into_iter()
+            .map(|package| {
+                let ids = result.graph.files_importing_external(package);
+                let mut paths: Vec<String> = result
+                    .graph
+                    .nodes_by_path()
+                    .filter(|n| ids.contains(&n.file_id))
+                    .map(|n| n.path.as_str().to_owned())
+                    .collect();
+                paths.sort();
+                (package, paths)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn late_reducer_does_not_beat_package_manager_for_a_non_script_importer() {
+        let importers = importers_of_externals_with_late_alias(&[(
+            "src/Job.kt",
+            "package acme\nimport acme.util\n",
+        )]);
+
+        assert_eq!(
+            importers,
+            vec![
+                ("acme.util", vec!["src/Job.kt".to_string()]),
+                ("alias-target", vec![]),
+            ]
+        );
+    }
+
+    #[test]
+    fn late_reducer_beats_the_ts_replay_for_a_script_importer() {
+        let importers = importers_of_externals_with_late_alias(&[(
+            "src/app.ts",
+            "import _ from \"acme.util\";\nexport const a = _;\n",
+        )]);
+
+        assert_eq!(
+            importers,
+            vec![
+                ("acme.util", vec![]),
+                ("alias-target", vec!["src/app.ts".to_string()]),
+            ]
+        );
+    }
+
+    #[test]
+    fn script_and_non_script_importers_of_one_directory_resolve_apart() {
+        let importers = importers_of_externals_with_late_alias(&[
+            (
+                "src/app.ts",
+                "import _ from \"acme.util\";\nexport const a = _;\n",
+            ),
+            ("src/Job.kt", "package acme\nimport acme.util\n"),
+        ]);
+
+        assert_eq!(
+            importers,
+            vec![
+                ("acme.util", vec!["src/Job.kt".to_string()]),
+                ("alias-target", vec!["src/app.ts".to_string()]),
+            ]
+        );
     }
 
     #[test]
