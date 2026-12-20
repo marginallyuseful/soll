@@ -822,7 +822,6 @@ fn extract_file_fact_in_pass(
             imports: &parsed.imports,
         };
 
-        // Merge import_actions from all collectors.
         let mut merged_actions = HashMap::with_capacity(registry.collectors().len() * 2);
         for collector in registry.collectors() {
             let Some(output) =
