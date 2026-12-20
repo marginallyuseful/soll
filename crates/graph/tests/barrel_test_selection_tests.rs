@@ -150,3 +150,48 @@ fn barrel_test_selection_direct_import_is_the_same_for_both_tasks() {
         );
     }
 }
+
+fn deopt_package_barrel() -> GraphBuildResult {
+    build(&[
+        ("lib/b.ts", "export const b = 2;"),
+        ("src/c.ts", "export const c = 3;"),
+        (
+            "src/index.ts",
+            "export { b } from '../lib/b';\nexport { c } from './c';",
+        ),
+        ("src/c.test.ts", "import { c } from './index';\nc;"),
+    ])
+}
+
+fn selected_after_package_deopt(result: &GraphBuildResult, task: SelectionTask) -> HashSet<String> {
+    let mut affected = AffectedSet::compute(&[], &result.graph, task);
+    let deopts = vec![soll_lockfile::manifest::Deopt {
+        reason: "package.json change".to_string(),
+        path: "lib/package.json".to_string(),
+        scope: soll_lockfile::manifest::DeoptScope::Package("lib".to_string()),
+        precise: false,
+    }];
+    affected.apply_deopts(&result.graph, &deopts);
+    result
+        .graph
+        .nodes_by_path()
+        .filter(|n| affected.is_affected(n.file_id))
+        .map(|n| n.path.as_str().to_string())
+        .collect()
+}
+
+#[test]
+fn barrel_test_selection_test_task_selects_a_test_through_a_barrel_after_a_package_deopt() {
+    let r = deopt_package_barrel();
+    let got = selected_after_package_deopt(&r, SelectionTask::Test);
+    assert!(got.contains("src/index.ts"), "selected: {got:?}");
+    assert!(got.contains("src/c.test.ts"), "selected: {got:?}");
+}
+
+#[test]
+fn barrel_test_selection_typecheck_task_prunes_a_barrel_after_a_package_deopt() {
+    let r = deopt_package_barrel();
+    let got = selected_after_package_deopt(&r, SelectionTask::Typecheck);
+    assert!(got.contains("src/index.ts"), "selected: {got:?}");
+    assert!(!got.contains("src/c.test.ts"), "selected: {got:?}");
+}
