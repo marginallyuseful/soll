@@ -33,6 +33,7 @@ fn build(files: &[(&str, &str)]) -> GraphBuildResult {
     result
 }
 
+#[allow(clippy::disallowed_methods)]
 fn id_of(result: &GraphBuildResult, path: &str) -> FileId {
     result
         .graph
@@ -42,6 +43,7 @@ fn id_of(result: &GraphBuildResult, path: &str) -> FileId {
         .file_id
 }
 
+#[allow(clippy::disallowed_methods)]
 fn selected(result: &GraphBuildResult, changed: &str, task: SelectionTask) -> HashSet<String> {
     let affected = AffectedSet::compute(&[id_of(result, changed)], &result.graph, task);
     result
