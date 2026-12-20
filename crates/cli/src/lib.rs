@@ -6,6 +6,7 @@
 //! entry-point lives in `main.rs`.
 
 pub mod affected;
+pub mod bazel_labels;
 pub mod diagnose;
 pub mod explain;
 pub mod generated_setup;
