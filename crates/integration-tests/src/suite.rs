@@ -10,13 +10,16 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use soll_core::config::SollConfig;
 use soll_core::vfs::OsFs;
 use soll_core::workspace::WorkspaceDiscovery;
 use soll_core::FileId;
 use soll_graph::affected::AffectedSet;
+use soll_graph::compose::compose_pipeline;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::SelectionTask;
+use soll_plugin::registry::PluginRegistry;
 use soll_resolver::composite_discovery::CompositeWorkspaceDiscovery;
 
 use crate::harness::{RepoFixture, RepoSpec};
@@ -32,6 +35,20 @@ pub struct RepoBuildOutput {
     pub package_count: usize,
     /// Wall-clock time spent building the graph.
     pub elapsed: Duration,
+}
+
+/// Returns a pipeline builder with the default plugin fact registry and reducers.
+///
+/// The graph resolves the import specifiers of the plugin languages, as the CLI and
+/// the JNI entry point do.  A bare [`FactsPipelineBuilder::new`] resolves none of them.
+pub fn plugin_pipeline_builder() -> FactsPipelineBuilder {
+    let plugin_registry = PluginRegistry::new().with_defaults();
+    FactsPipelineBuilder::new()
+        .with_registry(plugin_registry.build_fact_registry())
+        .with_pipeline(compose_pipeline(
+            &SollConfig::default(),
+            plugin_registry.build_reducers(),
+        ))
 }
 
 /// Collects files, discovers the workspace, and builds the import graph.
