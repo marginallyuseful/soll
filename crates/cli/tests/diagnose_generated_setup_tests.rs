@@ -715,6 +715,31 @@ fn diagnose_write_removes_the_mark_from_a_rule_that_matches_a_file_again() {
     assert!(written.contains(USER_RULE_OUTPUT), "{written}");
 }
 
+#[test]
+fn diagnose_write_keeps_a_rule_that_is_written_as_an_array_of_tables() {
+    let repository = proto_repository(&[(
+        "soll.toml",
+        "[cache]\nsource-versioned = false\n\n[[plugins.generated-sources.rules]]\noutput = \"gen/{path}_pb.ts\"\nsources = [\"proto/{path}.proto\"]\n",
+    )]);
+
+    let written = diagnose_write(repository.path());
+
+    let parsed: toml::Value = toml::from_str(&written).expect("the written soll.toml parses");
+    assert_eq!(
+        parsed["cache"]["source-versioned"].as_bool(),
+        Some(false),
+        "{written}"
+    );
+    assert!(
+        rules(&written).contains(&(
+            "gen/{path}_pb.ts".to_string(),
+            strings(&["proto/{path}.proto"])
+        )),
+        "{written}"
+    );
+    assert_eq!(rules(&written).len(), 2, "{written}");
+}
+
 struct CountingFs {
     reads: Mutex<HashMap<PathBuf, usize>>,
 }
