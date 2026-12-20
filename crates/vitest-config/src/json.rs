@@ -12,6 +12,7 @@
 //! entries rather than silently dropped.
 
 use serde_json::Value;
+use soll_core::json::entries_in_specified_file_order;
 
 use crate::types::{
     AliasEntry, ConfigFileRef, ConfigOption, SkipReason, SkippedConfigKey, VitestConfig,
@@ -231,7 +232,7 @@ fn extract_resolve_options_json(
 fn extract_alias_entries_json(value: &Value, aliases: &mut Vec<AliasEntry>) {
     match value {
         Value::Object(obj) => {
-            for (key, val) in obj {
+            for (key, val) in entries_in_specified_file_order(obj) {
                 if let Some(s) = val.as_str() {
                     aliases.push(AliasEntry {
                         find: key.clone(),

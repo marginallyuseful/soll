@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use soll_core::json::{entries_in_specified_file_order, sorted_entries};
 use soll_core::vfs::Vfs;
 use soll_core::{Diagnostic, ErrorCode, FileId, Interner};
 
@@ -416,8 +417,7 @@ fn parse_exports_field(value: &serde_json::Value) -> ExportsField {
     match value {
         serde_json::Value::String(s) => ExportsField::String(s.clone()),
         serde_json::Value::Object(map) => {
-            let entries = map
-                .iter()
+            let entries = entries_in_specified_file_order(map)
                 .map(|(k, v)| (k.clone(), parse_exports_field(v)))
                 .collect();
             ExportsField::Map(entries)
@@ -438,7 +438,8 @@ fn parse_string_map(value: Option<&serde_json::Value>) -> HashMap<String, String
     value
         .and_then(|v| v.as_object())
         .map(|obj| {
-            obj.iter()
+            sorted_entries(obj)
+                .into_iter()
                 .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
                 .collect()
         })

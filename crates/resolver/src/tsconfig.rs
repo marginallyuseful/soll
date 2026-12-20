@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use soll_core::error::{Diagnostic, ErrorCode};
+use soll_core::json::entries_in_specified_file_order;
 use soll_core::path::normalize_path;
 use soll_core::vfs::Vfs;
 
@@ -29,14 +30,15 @@ use soll_core::vfs::Vfs;
 pub struct TsconfigPaths {
     /// Absolute path to the `tsconfig.json` file that was parsed.
     ///
-    /// Set from the `tsconfig_path` argument to `parse_tsconfig_paths_inner()`
+    /// Set from the `tsconfig_path` argument to `parse_tsconfig_paths()`
     /// before any `extends` resolution. Always refers to the *child* (i.e. the
     /// tsconfig closest to the source file), not to any parent it extends.
     pub tsconfig_path: PathBuf,
     /// Absolute directory path that relative path candidates are
     /// resolved against. Derived from `compilerOptions.baseUrl`
-    /// relative to the tsconfig.json directory. Defaults to the
-    /// tsconfig.json directory when `baseUrl` is absent.
+    /// relative to the tsconfig that sets it. Defaults to the directory
+    /// of the tsconfig that defines `paths` when no config in the
+    /// `extends` chain sets `baseUrl`.
     pub base_url: PathBuf,
     /// Path alias patterns from `compilerOptions.paths`.
     /// Keys are patterns (e.g. `"@app/*"`), values are ordered
@@ -141,24 +143,48 @@ const MAX_EXTENDS_DEPTH: usize = 10;
 /// Follows the `extends` chain (up to a depth limit of 10) to inherit
 /// `paths` and `baseUrl`. TypeScript semantics: child `paths` fully
 /// overrides parent `paths` (no merging). Child `baseUrl` overrides
-/// parent `baseUrl`. `baseUrl` defaults to the tsconfig directory when
-/// absent in the entire chain.
+/// parent `baseUrl`. When no config in the chain sets `baseUrl`, `paths`
+/// resolve against the directory of the config that defines them.
 ///
 /// All filesystem access goes through the provided [`Vfs`].
 pub fn parse_tsconfig_paths(
     tsconfig_path: &Path,
     vfs: &dyn Vfs,
 ) -> Result<TsconfigPaths, Diagnostic> {
-    parse_tsconfig_paths_inner(tsconfig_path, vfs, 0)
+    let chain = parse_tsconfig_chain(tsconfig_path, vfs, 0)?;
+    let tsconfig_dir = tsconfig_path
+        .parent()
+        .unwrap_or(Path::new("."))
+        .to_path_buf();
+    let (paths_dir, paths) = match chain.paths {
+        Some(defined) => (defined.dir, defined.entries),
+        None => (tsconfig_dir, Vec::new()),
+    };
+
+    Ok(TsconfigPaths {
+        tsconfig_path: tsconfig_path.to_path_buf(),
+        base_url: chain.base_url.unwrap_or(paths_dir),
+        paths,
+    })
+}
+
+struct DefinedPaths {
+    dir: PathBuf,
+    entries: Vec<(String, Vec<String>)>,
+}
+
+struct TsconfigChain {
+    base_url: Option<PathBuf>,
+    paths: Option<DefinedPaths>,
 }
 
 /// Inner recursive implementation with depth tracking to prevent
 /// infinite loops from circular `extends` references.
-fn parse_tsconfig_paths_inner(
+fn parse_tsconfig_chain(
     tsconfig_path: &Path,
     vfs: &dyn Vfs,
     depth: usize,
-) -> Result<TsconfigPaths, Diagnostic> {
+) -> Result<TsconfigChain, Diagnostic> {
     let content = vfs.read_to_string(tsconfig_path).map_err(|e| {
         Diagnostic::new(
             ErrorCode::IoError,
@@ -194,8 +220,7 @@ fn parse_tsconfig_paths_inner(
         .and_then(|co| co.get("paths"))
         .and_then(|v| v.as_object())
         .map(|obj| {
-            let mut entries: Vec<(String, Vec<String>)> = obj
-                .iter()
+            let mut entries: Vec<(String, Vec<String>)> = entries_in_specified_file_order(obj)
                 .map(|(key, val)| {
                     let candidates = match val {
                         serde_json::Value::Array(arr) => arr
@@ -215,10 +240,10 @@ fn parse_tsconfig_paths_inner(
 
     // Follow extends chain if present and within depth limit.
     let extends = raw.get("extends").and_then(|v| v.as_str());
-    let parent = if let Some(extends_path) = extends {
+    let mut parent = if let Some(extends_path) = extends {
         if depth < MAX_EXTENDS_DEPTH {
             let resolved_extends = normalize_path(&tsconfig_dir.join(extends_path));
-            parse_tsconfig_paths_inner(&resolved_extends, vfs, depth + 1).ok()
+            parse_tsconfig_chain(&resolved_extends, vfs, depth + 1).ok()
         } else {
             None
         }
@@ -226,17 +251,15 @@ fn parse_tsconfig_paths_inner(
         None
     };
 
-    // Merge: child overrides parent. For paths, child fully replaces parent.
-    let base_url = local_base_url
-        .or_else(|| parent.as_ref().map(|p| p.base_url.clone()))
-        .unwrap_or(tsconfig_dir);
+    let paths = local_paths
+        .map(|entries| DefinedPaths {
+            dir: tsconfig_dir,
+            entries,
+        })
+        .or_else(|| parent.as_mut().and_then(|p| p.paths.take()));
 
-    let paths =
-        local_paths.unwrap_or_else(|| parent.as_ref().map(|p| p.paths.clone()).unwrap_or_default());
-
-    Ok(TsconfigPaths {
-        tsconfig_path: tsconfig_path.to_path_buf(),
-        base_url,
+    Ok(TsconfigChain {
+        base_url: local_base_url.or_else(|| parent.and_then(|p| p.base_url)),
         paths,
     })
 }

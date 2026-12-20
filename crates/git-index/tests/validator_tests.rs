@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use soll_git_index::{CacheValidator, GitIndex, IndexEntry, IndexStat};
+use soll_git_index::{scan_working_tree, CacheValidator, GitIndex, IndexEntry, IndexStat};
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -175,4 +175,103 @@ fn has_oid_changes_returns_true_when_file_is_new() {
 
     let validator = CacheValidator::new(&index, &stored);
     assert!(validator.has_oid_changes());
+}
+
+fn entry_with_disk_stat(root: &std::path::Path, path: &str, oid: [u8; 20]) -> IndexEntry {
+    let meta = std::fs::symlink_metadata(root.join(path)).unwrap();
+    let modified = meta
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    IndexEntry {
+        path: bstr::BString::from(path),
+        oid,
+        stat: IndexStat {
+            mtime_sec: modified.as_secs() as u32,
+            mtime_nsec: modified.subsec_nanos(),
+            size: meta.len() as u32,
+        },
+    }
+}
+
+fn stored_for(index: &GitIndex) -> HashMap<String, [u8; 20]> {
+    index
+        .oid_pairs()
+        .map(|(path, oid)| (path.to_owned(), *oid))
+        .collect()
+}
+
+#[test]
+fn scan_reports_every_entry_of_an_untouched_tree_as_matching() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.rs"), b"one").unwrap();
+    std::fs::write(dir.path().join("b.rs"), b"two").unwrap();
+    let index = GitIndex::from_entries(vec![
+        entry_with_disk_stat(dir.path(), "a.rs", [1; 20]),
+        entry_with_disk_stat(dir.path(), "b.rs", [2; 20]),
+    ]);
+    let mut validator = CacheValidator::new(&index, &stored_for(&index));
+    let scan = scan_working_tree(&index, dir.path());
+    validator.apply_scan(&index, &scan);
+    assert!(scan.all_match());
+    assert!(validator.is_unchanged(&dir.path().join("a.rs"), dir.path()));
+    assert!(validator.is_unchanged(&dir.path().join("b.rs"), dir.path()));
+}
+
+#[test]
+fn scan_separates_a_file_whose_stat_differs_but_whose_content_is_the_same() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.rs"), b"one").unwrap();
+    std::fs::write(dir.path().join("b.rs"), b"two").unwrap();
+    let index = GitIndex::from_entries(vec![
+        entry_with_disk_stat(dir.path(), "a.rs", [1; 20]),
+        entry_with_disk_stat(dir.path(), "b.rs", [2; 20]),
+    ]);
+    let mut validator = CacheValidator::new(&index, &stored_for(&index));
+    let touched = std::fs::File::options()
+        .write(true)
+        .open(dir.path().join("b.rs"))
+        .unwrap();
+    touched
+        .set_modified(std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000))
+        .unwrap();
+    let scan = scan_working_tree(&index, dir.path());
+    validator.apply_scan(&index, &scan);
+    assert!(!scan.all_match());
+    assert!(validator.is_unchanged(&dir.path().join("a.rs"), dir.path()));
+    assert!(!validator.is_unchanged(&dir.path().join("b.rs"), dir.path()));
+    assert_eq!(std::fs::read(dir.path().join("b.rs")).unwrap(), b"two");
+}
+
+#[test]
+fn scan_marks_a_deleted_file_as_not_matching() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.rs"), b"one").unwrap();
+    let index = GitIndex::from_entries(vec![entry_with_disk_stat(dir.path(), "a.rs", [1; 20])]);
+    let mut validator = CacheValidator::new(&index, &stored_for(&index));
+    std::fs::remove_file(dir.path().join("a.rs")).unwrap();
+    let scan = scan_working_tree(&index, dir.path());
+    validator.apply_scan(&index, &scan);
+    assert!(!scan.all_match());
+    assert!(!validator.is_unchanged(&dir.path().join("a.rs"), dir.path()));
+}
+
+#[test]
+fn an_applied_scan_replaces_the_per_file_stat() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.rs"), b"one").unwrap();
+    let index = GitIndex::from_entries(vec![entry_with_disk_stat(dir.path(), "a.rs", [1; 20])]);
+    let mut validator = CacheValidator::new(&index, &stored_for(&index));
+    let scan = scan_working_tree(&index, dir.path());
+    validator.apply_scan(&index, &scan);
+    std::fs::remove_file(dir.path().join("a.rs")).unwrap();
+    assert!(validator.is_unchanged(&dir.path().join("a.rs"), dir.path()));
+}
+
+#[test]
+fn an_empty_index_scans_as_matching() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = GitIndex::from_entries(vec![]);
+    assert!(scan_working_tree(&index, dir.path()).all_match());
 }

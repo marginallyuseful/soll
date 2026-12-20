@@ -128,3 +128,40 @@ fn second_run_hits_the_graph_cache_when_the_graph_has_only_import_edges() {
         "the second run must load the graph cache: {second}"
     );
 }
+
+fn rewrite_manifests_with_schema_version(root: &Path, schema_version: u32) -> usize {
+    let manifests_dir = root.join(".git").join("soll").join("manifests");
+    let commits = soll_store::manifest::list_manifests(&manifests_dir).unwrap();
+    for commit in &commits {
+        let mut manifest = soll_store::manifest::read_manifest(&manifests_dir, commit).unwrap();
+        manifest.schema_version = schema_version;
+        soll_store::manifest::write_manifest(&manifests_dir, commit, &manifest).unwrap();
+    }
+    commits.len()
+}
+
+#[test]
+fn a_cache_written_with_schema_version_9_is_not_reused() {
+    let dir = init_typescript_repo();
+    let root = dir.path();
+    let args = ["affected", "--changed", "src/b.ts"];
+
+    run_soll(root, &args);
+    let warm = run_soll(root, &args);
+    assert!(
+        is_graph_cache_hit(&warm),
+        "the control run must load the graph cache: {warm}"
+    );
+
+    assert_eq!(rewrite_manifests_with_schema_version(root, 9), 1);
+    let after_old_cache = run_soll(root, &args);
+
+    assert!(
+        !is_graph_cache_hit(&after_old_cache),
+        "a graph cache of schema version 9 must not be reused: {after_old_cache}"
+    );
+    assert_eq!(
+        affected_paths(&after_old_cache),
+        vec!["src/a.ts", "src/b.ts"]
+    );
+}

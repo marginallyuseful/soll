@@ -64,6 +64,8 @@ pub struct GraphInput {
     /// finished using the graph (e.g. after printing CLI output) to ensure
     /// the cache is persisted before the process exits.
     pub flush_handle: Option<std::thread::JoinHandle<()>>,
+    /// Build intermediates kept alive so that the process exit frees them.
+    pub discard: soll_graph::cached_builder::Discard,
 }
 
 impl GraphInput {
@@ -261,6 +263,7 @@ pub fn build_graph_with_mode(
         snapshot: cached.snapshot,
         timing,
         flush_handle: cached.flush_handle,
+        discard: cached.discard,
     })
 }
 

@@ -8,8 +8,11 @@
 pub mod affected;
 pub mod base_build;
 pub mod cached_builder;
+#[cfg(test)]
+mod cached_builder_race_tests;
 pub mod compose;
 pub mod cycles;
+mod dirty_paths_vfs;
 pub mod facts_pipeline;
 pub mod file_set_hash;
 pub mod graph_cache;

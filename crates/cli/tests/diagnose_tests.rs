@@ -70,7 +70,7 @@ mod diagnose {
     #[test]
     fn tsconfig_wins_enables_tsconfig_paths() {
         let mut reducer_wins = HashMap::new();
-        reducer_wins.insert("TsconfigPaths".to_string(), 1);
+        reducer_wins.insert("TsReplay".to_string(), 1);
 
         let result = DiagnoseResult {
             reducer_wins,

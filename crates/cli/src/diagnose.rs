@@ -69,7 +69,7 @@ impl DiagnoseResult {
 fn reducer_to_provision(reducer_name: &str) -> Option<&'static str> {
     match reducer_name {
         "FileRelative" | "ExtensionProbe" => Some("file-relative"),
-        "TsconfigPaths" => Some("tsconfig-paths"),
+        "TsReplay" => Some("tsconfig-paths"),
         "Workspace" => Some("workspaces"),
         "PackageManager" => Some("package-manager"),
         _ => None,
