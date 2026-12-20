@@ -33,7 +33,7 @@ use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_git_index::CacheValidator;
 use soll_graph::cached_builder::{BuildPhases, CachedGraphBuilder};
 use soll_graph::compose::compose_pipeline;
-use soll_graph::dirty_overlay::{OverlayFallback, OverlayRequest};
+use soll_graph::dirty_overlay::{OverlayFallback, OverlayPolicy};
 use soll_graph::facts_pipeline::{
     BuildTiming, FactsPipelineBuilder, GraphBuildResult, ParseTimingProfile, PipelineInput,
 };
@@ -207,23 +207,30 @@ pub fn build_graph_with_mode(
     mode: DiscoveryMode,
     opts: GraphBuildOptions<'_>,
 ) -> Result<GraphInput, String> {
-    build_graph_with_overlay(root, files_override, base_ref, mode, opts, None)
+    build_graph_with_overlay(
+        root,
+        files_override,
+        base_ref,
+        mode,
+        opts,
+        OverlayPolicy::Disabled,
+    )
 }
 
 /// Like [`build_graph_with_mode`] and lets the build reuse the cached graph
 /// of HEAD for an uncommitted edit of tracked source files.
 ///
-/// With `overlay` set to `Ok` of the root-relative paths that the caller seeds
-/// its closure with, [`GraphInput::overlay_dirty`] lists the edited paths when
-/// the overlay path was taken. Each of them is in the seeds. The caller
-/// must follow no symbol pruning through them.
+/// With `overlay` set to [`OverlayPolicy::Seeds`] of the root-relative paths
+/// that the caller seeds its closure with, [`GraphInput::overlay_dirty`] lists
+/// the edited paths when the overlay path was taken. Each of them is in the
+/// seeds. The caller must follow no symbol pruning through them.
 pub fn build_graph_with_overlay(
     root: &Path,
     files_override: Option<Vec<PathBuf>>,
     base_ref: Option<&str>,
     mode: DiscoveryMode,
     opts: GraphBuildOptions<'_>,
-    overlay: Option<OverlayRequest>,
+    overlay: OverlayPolicy,
 ) -> Result<GraphInput, String> {
     let setup_start = std::time::Instant::now();
     // Derive fact collector registry: use the legacy --collectors override if
@@ -243,11 +250,7 @@ pub fn build_graph_with_overlay(
         .with_registry(fact_registry)
         .with_plugin_reducers(plugin_reducers);
 
-    builder = match overlay {
-        Some(Ok(seeds)) => builder.with_dirty_overlay(seeds),
-        Some(Err(reason)) => builder.with_overlay_blocked(reason),
-        None => builder,
-    };
+    builder = builder.with_overlay(overlay);
 
     if let Some(gc) = opts.git_cache {
         builder = builder.with_git_cache(gc);

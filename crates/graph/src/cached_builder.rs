@@ -36,7 +36,7 @@ use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_git_index::{scan_working_tree_recorded, CacheValidator, GitIndex, WorkingTreeScan};
 
 use crate::compose::{compose_pipeline, PluginReducers};
-use crate::dirty_overlay::{overlay_edit_blocker, OverlayFallback, OverlayRequest};
+use crate::dirty_overlay::{overlay_edit_blocker, OverlayFallback, OverlayPolicy};
 use crate::dirty_paths_vfs::DirtyPathsVfs;
 use crate::facts_pipeline::{
     BuildTiming, FactsPipelineBuilder, GraphBuildResult, ParseTimingProfile, PipelineInput,
@@ -108,7 +108,7 @@ pub struct CachedGraphBuilder {
     /// a `PluginRegistry` should call `registry.build_reducers()` and pass
     /// the result via [`with_plugin_reducers`](Self::with_plugin_reducers).
     plugin_reducers: Option<PluginReducers>,
-    dirty_overlay: Option<OverlayRequest>,
+    dirty_overlay: OverlayPolicy,
     #[cfg(test)]
     pub(crate) after_early_scan: Option<Box<dyn FnOnce() + Send>>,
 }
@@ -368,7 +368,7 @@ impl CachedGraphBuilder {
             store_oid_snapshot: true,
             source_hash: None,
             plugin_reducers: None,
-            dirty_overlay: None,
+            dirty_overlay: OverlayPolicy::Disabled,
             #[cfg(test)]
             after_early_scan: None,
         }
@@ -455,24 +455,18 @@ impl CachedGraphBuilder {
         self
     }
 
-    /// Allows the overlay on the cached graph of HEAD for an uncommitted edit.
+    /// Sets what the build does with an uncommitted edit of tracked files.
     ///
-    /// `seeds` are the root-relative paths that the caller seeds its closure
-    /// with. When every dirty path is in `seeds`, is a modified tracked source
-    /// file and is no config input, the build returns the cached graph of HEAD
-    /// and lists the dirty paths in [`CachedBuildResult::overlay_dirty`]. The
-    /// edges of a dirty file are then the edges of HEAD, so the caller must
-    /// follow no symbol pruning through them. Any other dirty set keeps the
-    /// full rebuild.
-    pub fn with_dirty_overlay(mut self, seeds: FxHashSet<String>) -> Self {
-        self.dirty_overlay = Some(Ok(seeds));
-        self
-    }
-
-    /// Keeps the full rebuild for a dirty working tree and reports `reason`
+    /// With [`OverlayPolicy::Seeds`], the build returns the cached graph of
+    /// HEAD when every dirty path is in the seeds, is a modified tracked
+    /// source file, and is no config input. It lists the dirty paths in
+    /// [`CachedBuildResult::overlay_dirty`]. The edges of a dirty file are then
+    /// the edges of HEAD, so the caller must follow no symbol pruning through
+    /// them. Any other dirty set keeps the full rebuild.
+    /// [`OverlayPolicy::Blocked`] keeps the full rebuild and reports its reason
     /// in [`CachedBuildResult::overlay_fallback`].
-    pub fn with_overlay_blocked(mut self, reason: OverlayFallback) -> Self {
-        self.dirty_overlay = Some(Err(reason));
+    pub fn with_overlay(mut self, policy: OverlayPolicy) -> Self {
+        self.dirty_overlay = policy;
         self
     }
 
@@ -610,21 +604,19 @@ impl CachedGraphBuilder {
             && working_tree_scan
                 .as_ref()
                 .is_some_and(WorkingTreeScan::all_match);
-        let overlay_decision = self
-            .dirty_overlay
-            .as_ref()
-            .filter(|_| !dirty_tracked_paths.is_empty())
-            .map(|request| match request {
-                Ok(seeds) => overlay_dirty_paths(
-                    &self.root,
-                    &file_set,
-                    &dirty_tracked_paths,
-                    seeds,
-                    resolved_manifest.as_ref(),
-                    cache_validator.as_ref(),
-                ),
-                Err(reason) => Err(*reason),
-            });
+        let overlay_decision = match &self.dirty_overlay {
+            _ if dirty_tracked_paths.is_empty() => None,
+            OverlayPolicy::Disabled => None,
+            OverlayPolicy::Blocked(reason) => Some(Err(*reason)),
+            OverlayPolicy::Seeds(seeds) => Some(overlay_dirty_paths(
+                &self.root,
+                &file_set,
+                &dirty_tracked_paths,
+                seeds,
+                resolved_manifest.as_ref(),
+                cache_validator.as_ref(),
+            )),
+        };
         let overlay_candidate = matches!(overlay_decision, Some(Ok(_)));
 
         let mut discard = Discard::default();

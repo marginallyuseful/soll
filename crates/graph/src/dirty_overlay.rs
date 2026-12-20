@@ -98,9 +98,17 @@ impl OverlayFallback {
     }
 }
 
-/// What a caller asks of the overlay path: the seeds of its closure, or the
-/// reason that it keeps the full rebuild.
-pub type OverlayRequest = Result<FxHashSet<String>, OverlayFallback>;
+/// What a caller asks of the overlay path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OverlayPolicy {
+    /// The build keeps the full rebuild and reports no reason.
+    Disabled,
+    /// The build keeps the full rebuild and reports the reason.
+    Blocked(OverlayFallback),
+    /// The build may take the overlay path. The seeds are the root-relative
+    /// paths that the caller seeds its closure with.
+    Seeds(FxHashSet<String>),
+}
 
 /// Returns the reason that the edit of `path` cannot use the overlay, or
 /// `None` when it can.

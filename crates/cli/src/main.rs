@@ -64,6 +64,7 @@ use soll_plugin::builtins::pytest::{
     is_python_report, is_selection_neutral, mark_changed_entry_point_manifests,
 };
 use soll_graph::dirty_overlay::{OverlayFallback, OverlayRequest};
+use soll_graph::dirty_overlay::{OverlayFallback, OverlayPolicy};
 use soll_plugin::registry::PluginRegistry;
 use soll_store::git_cache::GitCache;
 
@@ -537,19 +538,20 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         Some(pv) => pv,
         None => &OsFs,
     };
-    let overlay_request: Option<OverlayRequest> = if files_override.is_some() {
-        None
+    let overlay_policy = if files_override.is_some() {
+        OverlayPolicy::Disabled
     } else if plugin_registry.reads_other_files() {
-        Some(Err(OverlayFallback::GeneratedPlugin))
+        OverlayPolicy::Blocked(OverlayFallback::GeneratedPlugin)
     } else {
-        Some(Ok(args
-            .changed
-            .iter()
-            .filter_map(|path| {
-                soll_core::path::RootRelativePath::from_absolute(&cwd.join(path), &cwd)
-            })
-            .map(|relative| relative.as_str().to_owned())
-            .collect()))
+        OverlayPolicy::Seeds(
+            args.changed
+                .iter()
+                .filter_map(|path| {
+                    soll_core::path::RootRelativePath::from_absolute(&cwd.join(path), &cwd)
+                })
+                .map(|relative| relative.as_str().to_owned())
+                .collect(),
+        )
     };
     let graph_input = build_graph_with_overlay(
         &cwd,
@@ -563,7 +565,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
             git_cache,
             config,
         },
-        overlay_request,
+        overlay_policy,
     )?;
     let overlay_dirty = graph_input.overlay_dirty;
     let overlay_fallback = graph_input.overlay_fallback.map(OverlayFallback::as_str);
