@@ -947,6 +947,74 @@ mod tests {
         assert!(!index.may_name("docs/other.md"));
     }
 
+    const PACKAGE_FILES: [&str; 4] = [
+        "pkg/package.json",
+        "pkg/src/unrelated.ts",
+        "pkg/test/a.test.ts",
+        "pkg/fixtures/data.json",
+    ];
+
+    fn resolved_package_files(literals: &[&str]) -> Vec<&'static str> {
+        let packages: Vec<(String, String)> = Vec::new();
+        let resolver = Resolver {
+            index: PathIndex::new(
+                PACKAGE_FILES
+                    .iter()
+                    .enumerate()
+                    .map(|(index, path)| (*path, file_id(index))),
+            ),
+            packages: PackageNames::new(&packages),
+        };
+        let test = TestInputs {
+            test: file_id(2),
+            path: PACKAGE_FILES[2],
+            literals: literals.to_vec(),
+            scans_package: false,
+        };
+        let mut scratch = Scratch::default();
+        resolver.resolve(&test, "pkg", &mut scratch);
+        scratch
+            .unique
+            .iter()
+            .map(|target| {
+                PACKAGE_FILES
+                    .iter()
+                    .enumerate()
+                    .find(|(index, _)| file_id(*index) == *target)
+                    .map(|(_, path)| *path)
+                    .expect("a known file")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_inputs_targets_skip_the_package_itself_for_a_literal() {
+        let index = PathIndex::new([("pkg/src/a.ts", file_id(0))].into_iter());
+        let mut targets = Vec::new();
+        index.targets("pkg", "pkg", false, &mut targets);
+        assert!(targets.is_empty());
+    }
+
+    #[test]
+    fn test_inputs_dot_slash_literal_does_not_name_an_unrelated_file_of_the_package() {
+        let resolved = resolved_package_files(&["./"]);
+        assert!(!resolved.contains(&"pkg/src/unrelated.ts"), "{resolved:?}");
+        assert!(
+            !resolved.contains(&"pkg/fixtures/data.json"),
+            "{resolved:?}"
+        );
+    }
+
+    #[test]
+    fn test_inputs_parent_url_literal_does_not_name_an_unrelated_file_of_the_package() {
+        let resolved = resolved_package_files(&["../"]);
+        assert!(!resolved.contains(&"pkg/src/unrelated.ts"), "{resolved:?}");
+        assert!(
+            !resolved.contains(&"pkg/fixtures/data.json"),
+            "{resolved:?}"
+        );
+    }
+
     const MODULE_PATHS: [&str; 7] = [
         "pkg/package.json",
         "pkg/src/infra/migrations.ts",

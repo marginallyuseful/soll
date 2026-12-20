@@ -424,6 +424,15 @@ const LIT_DATA_FIXTURE: &str = "packages/lit/fixtures/data.json";
 const LIT_PACKAGE_NAME_TEST: &str = "packages/lit/test/package-name.test.ts";
 const LIT_ROOT_RELATIVE_TEST: &str = "packages/lit/test/root-relative.test.ts";
 const LIT_PARENT_TEST: &str = "packages/lit/test/parent.test.ts";
+const LIT_UNRELATED: &str = "packages/lit/src/unrelated.ts";
+const LIT_PACKAGE_LITERAL_TESTS: [(&str, &str); 2] = [
+    ("packages/lit/test/dot/dot.test.ts", "./"),
+    ("packages/lit/test/parent-url.test.ts", "../"),
+];
+const LIT_PACKAGE_READ_TESTS: [&str; 2] = [
+    "packages/lit/test/read-dot.test.ts",
+    "packages/lit/test/read-parent-url.test.ts",
+];
 const LIT_NON_RESOLVING_TESTS: [(&str, &str); 6] = [
     ("packages/lit/test/empty.test.ts", ""),
     (
@@ -447,6 +456,12 @@ fn literal_test_source(literal: &str) -> String {
         "import {{ expect, it }} from \"vitest\";\n\nit(\"uses a literal\", () => {{\n  expect({literal:?}).toBeDefined();\n}});\n"
     )
 }
+
+const LIT_PARENT_URL_SOURCE: &str = "import { expect, it } from \"vitest\";\n\nconst ROOT = new URL(\"../\", import.meta.url);\n\nit(\"has a root\", () => {\n  expect(ROOT).toBeDefined();\n});\n";
+
+const LIT_READ_DOT_SOURCE: &str = "import { readdirSync } from \"node:fs\";\nimport { expect, it } from \"vitest\";\n\nit(\"lists the package\", () => {\n  expect(readdirSync(\"./\")).toBeDefined();\n});\n";
+
+const LIT_READ_PARENT_URL_SOURCE: &str = "import { readdirSync } from \"node:fs\";\nimport { expect, it } from \"vitest\";\n\nit(\"lists the package\", () => {\n  expect(readdirSync(new URL(\"../\", import.meta.url))).toBeDefined();\n});\n";
 
 const LIT_SEED_HELPER_SOURCE: &str = "export const ROOT = \"test\";\n";
 
@@ -506,6 +521,14 @@ fn literal_repository() -> TempDir {
     for (path, literal) in LIT_NON_RESOLVING_TESTS {
         add_file(root, path, &literal_test_source(literal));
     }
+    add_file(
+        root,
+        LIT_PACKAGE_LITERAL_TESTS[0].0,
+        &literal_test_source(LIT_PACKAGE_LITERAL_TESTS[0].1),
+    );
+    add_file(root, LIT_PACKAGE_LITERAL_TESTS[1].0, LIT_PARENT_URL_SOURCE);
+    add_file(root, LIT_PACKAGE_READ_TESTS[0], LIT_READ_DOT_SOURCE);
+    add_file(root, LIT_PACKAGE_READ_TESTS[1], LIT_READ_PARENT_URL_SOURCE);
     repository
 }
 
@@ -592,6 +615,26 @@ fn test_inputs_literal_that_cannot_resolve_selects_no_test() {
                 "{changed} selects {test} through {literal:?}; selected: {files:?}"
             );
         }
+    }
+}
+
+#[test]
+fn test_inputs_package_literal_selects_no_test_for_an_unrelated_file_of_the_package() {
+    let repository = literal_repository();
+    let files = selected(repository.path(), LIT_UNRELATED);
+    for (test, literal) in LIT_PACKAGE_LITERAL_TESTS {
+        assert!(
+            !files.contains(test),
+            "{LIT_UNRELATED} selects {test} through {literal:?}; selected: {files:?}"
+        );
+    }
+}
+
+#[test]
+fn test_inputs_package_path_argument_selects_the_test_for_an_unrelated_file_of_the_package() {
+    let repository = literal_repository();
+    for test in LIT_PACKAGE_READ_TESTS {
+        assert_selects(repository.path(), LIT_UNRELATED, test);
     }
 }
 
