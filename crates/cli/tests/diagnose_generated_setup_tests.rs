@@ -550,6 +550,171 @@ fn diagnose_write_makes_no_rule_for_an_import_into_a_node_modules_directory() {
     assert!(!written.contains("node_modules"), "{written}");
 }
 
+const STALE_MARKER: &str = "# no file matches this rule";
+const STALE_RULE_OUTPUT: &str = "gen/{path}_gone.ts";
+const STALE_GLOB: &str = "removed/*/dist/*.js";
+const LIVE_GLOB: &str = "apps/*/src/*.ts";
+
+fn marker_line_above(written: &str, entry: &str) -> bool {
+    let lines: Vec<&str> = written.lines().collect();
+    let position = lines
+        .iter()
+        .position(|line| line.contains(entry))
+        .unwrap_or_else(|| panic!("{entry} is missing:\n{written}"));
+    position > 0 && lines[position - 1].trim() == STALE_MARKER
+}
+
+fn marker_count(written: &str) -> usize {
+    written
+        .lines()
+        .filter(|line| line.trim() == STALE_MARKER)
+        .count()
+}
+
+const HAND_WRITTEN_CONFIG: &str = r#"# hand-written header
+[resolve]
+file-relative = false # keep this note
+tsconfig-paths = true
+workspaces = false
+package-manager = true
+
+[analysis]
+rust-test-filters = true
+
+[cache]
+# Disable the source-versioned key.
+source-versioned = false
+
+[plugins.x]
+mode = "strict"
+
+[plugins.generated]
+files = ["tools/*/dist/*.js"]
+"#;
+
+#[test]
+fn diagnose_write_keeps_every_section_and_key_of_an_existing_soll_toml_that_it_does_not_own() {
+    let fresh = diagnose_write(proto_repository(&[]).path());
+    let repository = proto_repository(&[("soll.toml", HAND_WRITTEN_CONFIG)]);
+
+    let written = diagnose_write(repository.path());
+
+    let parsed: toml::Value = toml::from_str(&written).expect("the written soll.toml parses");
+    let fresh_parsed: toml::Value = toml::from_str(&fresh).expect("the fresh soll.toml parses");
+    assert_eq!(
+        parsed["cache"]["source-versioned"].as_bool(),
+        Some(false),
+        "{written}"
+    );
+    assert_eq!(
+        parsed["plugins"]["x"]["mode"].as_str(),
+        Some("strict"),
+        "{written}"
+    );
+    assert_eq!(
+        parsed["analysis"]["rust-test-filters"].as_bool(),
+        Some(true),
+        "{written}"
+    );
+    assert_eq!(parsed["resolve"], fresh_parsed["resolve"], "{written}");
+    assert_eq!(
+        parsed["analysis"]["barrels"], fresh_parsed["analysis"]["barrels"],
+        "{written}"
+    );
+    assert_eq!(
+        generated_files(&written),
+        strings(&["tools/*/dist/*.js"]),
+        "{written}"
+    );
+    assert_eq!(rules(&written), rules(&fresh), "{written}");
+    assert!(written.contains("# hand-written header"), "{written}");
+    assert!(
+        written.contains("# Disable the source-versioned key."),
+        "{written}"
+    );
+    assert!(written.contains("# keep this note"), "{written}");
+}
+
+#[test]
+fn diagnose_write_gives_the_same_bytes_on_a_second_write_of_a_hand_written_soll_toml() {
+    let repository = proto_repository(&[("soll.toml", HAND_WRITTEN_CONFIG)]);
+
+    let first = diagnose_write(repository.path());
+    let second = diagnose_write(repository.path());
+
+    assert_eq!(first, second);
+}
+
+#[test]
+fn diagnose_write_keeps_an_unknown_plugin_table_next_to_the_detected_plugin_keys() {
+    let repository = repository_with(&[
+        ("src/lib.rs", "pub fn lib() {}\n"),
+        ("src/main.rs", "mod lib;\nfn main() {}\n"),
+        (
+            "Cargo.toml",
+            "[package]\nname = \"a\"\nversion = \"0.1.0\"\n",
+        ),
+        ("soll.toml", "[plugins.x]\nmode = \"strict\"\n"),
+    ]);
+
+    let written = diagnose_write(repository.path());
+
+    let parsed: toml::Value = toml::from_str(&written).expect("the written soll.toml parses");
+    assert_eq!(
+        parsed["plugins"]["x"]["mode"].as_str(),
+        Some("strict"),
+        "{written}"
+    );
+}
+
+#[test]
+fn diagnose_write_marks_a_rule_and_a_glob_that_match_no_file_and_keeps_them() {
+    let repository = proto_repository(&[(
+        "soll.toml",
+        &format!(
+            "[plugins.generated]\nfiles = [\n  \"{STALE_GLOB}\",\n  \"{LIVE_GLOB}\",\n]\n\n[plugins.generated-sources]\nrules = [\n  {{ output = \"{STALE_RULE_OUTPUT}\", sources = [\"removed/{{path}}.proto\"] }},\n  {{ output = \"{USER_RULE_OUTPUT}\", sources = [\"proto/{{path}}.proto\"] }},\n]\n"
+        ),
+    )]);
+
+    let written = diagnose_write(repository.path());
+    let again = diagnose_write(repository.path());
+
+    assert!(marker_line_above(&written, STALE_GLOB), "{written}");
+    assert!(marker_line_above(&written, STALE_RULE_OUTPUT), "{written}");
+    assert!(!marker_line_above(&written, LIVE_GLOB), "{written}");
+    assert!(!marker_line_above(&written, USER_RULE_OUTPUT), "{written}");
+    assert_eq!(marker_count(&written), 2, "{written}");
+    assert_eq!(
+        generated_files(&written),
+        strings(&[STALE_GLOB, LIVE_GLOB]),
+        "{written}"
+    );
+    let outputs: Vec<String> = rules(&written)
+        .into_iter()
+        .map(|(output, _)| output)
+        .collect();
+    assert_eq!(
+        outputs[..2],
+        [STALE_RULE_OUTPUT.to_string(), USER_RULE_OUTPUT.to_string()]
+    );
+    assert_eq!(written, again);
+}
+
+#[test]
+fn diagnose_write_removes_the_mark_from_a_rule_that_matches_a_file_again() {
+    let repository = proto_repository(&[(
+        "soll.toml",
+        &format!(
+            "[plugins.generated-sources]\nrules = [\n  {STALE_MARKER}\n  {{ output = \"{USER_RULE_OUTPUT}\", sources = [\"proto/{{path}}.proto\"] }},\n]\n"
+        ),
+    )]);
+
+    let written = diagnose_write(repository.path());
+
+    assert_eq!(marker_count(&written), 0, "{written}");
+    assert!(written.contains(USER_RULE_OUTPUT), "{written}");
+}
+
 struct CountingFs {
     reads: Mutex<HashMap<PathBuf, usize>>,
 }
