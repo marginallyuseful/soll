@@ -28,7 +28,9 @@ use serde::{Deserialize, Serialize};
 /// - v8: the graph invalidation key covers the plugin snapshots that the
 ///   enabled reducers read, and a graph hit returns the manifest content
 ///   hashes. Graphs of v7 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 10;
+/// - v11: Python facts get `CachedLanguage::Python` and the annotation tags 26 to 31.
+///   The graph gets the Python edges and tag 31. Caches of v10 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 11;
 
 /// A single key-value annotation entry in the cached format.
 ///
