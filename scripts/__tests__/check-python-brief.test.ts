@@ -205,6 +205,36 @@ describe("checkBrief", () => {
     expect(report.counts.option.checked).toBe(0);
   });
 
+  test("finds an annotation key that a rust file quotes", () => {
+    const root = makeTree({
+      "crates/core/src/annotations.rs": 'pub const KEY: &str = "python.directory_dependencies";',
+    });
+    const report = checkBrief("The annotation `python.directory_dependencies` has it.", root);
+    expect(report.misses).toEqual([]);
+    expect(report.counts["code-name"]).toEqual({
+      checked: 1,
+      found: 1,
+      allowlisted: 0,
+      missing: 0,
+    });
+  });
+
+  test("reports an annotation key that the code spells differently", () => {
+    const root = makeTree({
+      "crates/core/src/annotations.rs": 'pub const KEY: &str = "python.directory_dependencies";',
+    });
+    const report = checkBrief("The annotation `python.directory_dependency` has it.", root);
+    expect(report.misses).toEqual([
+      { line: 1, kind: "code-name", name: "python.directory_dependency" },
+    ]);
+  });
+
+  test("skips the name of a python source file", () => {
+    const root = makeTree(CODE_FILES);
+    const report = checkBrief("The module `python.rs` and `python.py` hold it.", root);
+    expect(report.counts["code-name"].checked).toBe(0);
+  });
+
   test("counts checked, found, allowlisted and missing per class", () => {
     const root = makeTree(CODE_FILES);
     const text = [
