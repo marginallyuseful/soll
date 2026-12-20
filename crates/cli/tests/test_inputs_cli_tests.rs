@@ -638,6 +638,56 @@ fn test_inputs_package_path_argument_selects_the_test_for_an_unrelated_file_of_t
     }
 }
 
+const SPAWN_UNRELATED: &str = "packages/spawn/src/unrelated.ts";
+const SPAWN_EXEC_TEST: &str = "packages/spawn/test/deep/exec.test.ts";
+const SPAWN_CLASSIC_TEST: &str = "packages/spawn/test/deep/spawn.test.ts";
+const SPAWN_ANCESTOR_TEST: &str = "packages/spawn/test/deep/ancestor.test.ts";
+
+const SPAWN_EXEC_SOURCE: &str = "import { execFile } from \"node:child_process\";\nimport { fileURLToPath } from \"node:url\";\n\nconst root = fileURLToPath(new URL(\"../..\", import.meta.url));\n\nexecFile(process.execPath, [\"-e\", \"1\"], { cwd: root });\n";
+
+const SPAWN_CLASSIC_SOURCE: &str = "import { spawn } from \"child_process\";\nimport { fileURLToPath } from \"node:url\";\n\nconst root = fileURLToPath(new URL(\"../..\", import.meta.url));\n\nspawn(process.execPath, [\"-e\", \"1\"], { cwd: root });\n";
+
+const SPAWN_ANCESTOR_SOURCE: &str = "import { execFile } from \"node:child_process\";\nimport { fileURLToPath } from \"node:url\";\n\nconst root = fileURLToPath(new URL(\"../../..\", import.meta.url));\n\nexecFile(process.execPath, [\"-e\", \"1\"], { cwd: root });\n";
+
+fn spawn_repository() -> TempDir {
+    let repository = repository();
+    let root = repository.path();
+    add_file(
+        root,
+        "packages/spawn/package.json",
+        r#"{ "name": "@acme/spawn", "version": "1.0.0" }"#,
+    );
+    add_file(
+        root,
+        "packages/spawn/src/used.ts",
+        "export const used = 1;\n",
+    );
+    add_file(root, SPAWN_UNRELATED, "export const unrelated = 1;\n");
+    add_file(root, SPAWN_EXEC_TEST, SPAWN_EXEC_SOURCE);
+    add_file(root, SPAWN_CLASSIC_TEST, SPAWN_CLASSIC_SOURCE);
+    add_file(root, SPAWN_ANCESTOR_TEST, SPAWN_ANCESTOR_SOURCE);
+    repository
+}
+
+#[test]
+fn test_inputs_exec_file_package_literal_selects_the_test_for_an_unrelated_file_of_the_package() {
+    let repository = spawn_repository();
+    assert_selects(repository.path(), SPAWN_UNRELATED, SPAWN_EXEC_TEST);
+}
+
+#[test]
+fn test_inputs_spawn_package_literal_selects_the_test_for_an_unrelated_file_of_the_package() {
+    let repository = spawn_repository();
+    assert_selects(repository.path(), SPAWN_UNRELATED, SPAWN_CLASSIC_TEST);
+}
+
+#[test]
+fn test_inputs_child_process_ancestor_literal_selects_no_test_for_an_unrelated_file_of_the_package()
+{
+    let repository = spawn_repository();
+    assert_does_not_select(repository.path(), SPAWN_UNRELATED, SPAWN_ANCESTOR_TEST);
+}
+
 const MOD_MIGRATION: &str = "packages/store/db/migrations/0002_x.sql";
 const MOD_STORE_TEST: &str = "packages/store/test/migrations.test.ts";
 const MOD_CONSUMER_TEST: &str = "packages/consumer/test/consumer.test.ts";
