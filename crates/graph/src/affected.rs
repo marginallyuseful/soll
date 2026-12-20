@@ -218,6 +218,14 @@ impl AffectedSet {
         Self::compute_inner(changed, &HashSet::new(), graph, task)
     }
 
+    /// Computes the set of tests that a change affects.
+    ///
+    /// Uses [`SelectionTask::Test`], so a reached barrel passes every export to
+    /// its importers. A caller that selects tests has no task to choose.
+    pub fn compute_for_tests(changed: &[FileId], graph: &ImportGraph) -> Self {
+        Self::compute(changed, graph, SelectionTask::Test)
+    }
+
     fn compute_inner(
         changed: &[FileId],
         dirty: &HashSet<FileId>,

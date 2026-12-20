@@ -190,15 +190,15 @@ impl SollJni {
 
     /// Returns test files that are in the affected set.
     ///
-    /// Computes the affected set from changed files, then intersects with
-    /// the provided test file list.
+    /// Computes the affected set from changed files with
+    /// [`SelectionTask::Test`], then intersects with the provided test file
+    /// list. The caller does not choose the task.
     pub fn get_affected_tests(
         &self,
         changed_files: &[String],
         test_files: &[String],
-        task: SelectionTask,
     ) -> JniAffectedTestsResult {
-        let affected = self.compute_affected(changed_files, task);
+        let affected = self.compute_affected(changed_files, SelectionTask::Test);
 
         let affected_tests: Vec<String> = test_files
             .iter()
@@ -214,6 +214,24 @@ impl SollJni {
             .collect();
 
         JniAffectedTestsResult { affected_tests }
+    }
+
+    /// Returns the affected tests when `task_name` names the test task.
+    ///
+    /// Test selection uses [`SelectionTask::Test`] only. Any other task name
+    /// gives an error, so a caller never gets a selection for another task.
+    pub fn get_affected_tests_for_task(
+        &self,
+        changed_files: &[String],
+        test_files: &[String],
+        task_name: &str,
+    ) -> Result<JniAffectedTestsResult, String> {
+        match task_name.parse::<SelectionTask>()? {
+            SelectionTask::Test => Ok(self.get_affected_tests(changed_files, test_files)),
+            SelectionTask::Typecheck => Err(format!(
+                "getAffectedTestsForTask selects tests with the `test` task only, got `{task_name}`"
+            )),
+        }
     }
 
     /// Computes the affected set from changed file paths.
@@ -344,7 +362,7 @@ pub fn get_affected_tests_inner(
     vfs: &dyn Vfs,
 ) -> String {
     let (inner, _result) = SollJni::build(root, files, vfs);
-    let affected = inner.get_affected_tests(changed_files, test_files, SelectionTask::Test);
+    let affected = inner.get_affected_tests(changed_files, test_files);
     soll_core::json::to_string(&affected).expect("JSON serialization must not fail")
 }
 
@@ -456,11 +474,14 @@ mod jni_exports {
         }
     }
 
+    fn error_json(message: &str) -> String {
+        soll_core::json::to_string(&serde_json::json!({ "error": message })).unwrap_or_default()
+    }
+
     fn with_task(task_name: &str, query: impl FnOnce(&SollJni, SelectionTask) -> String) -> String {
         match task_name.parse::<SelectionTask>() {
             Ok(task) => with_instance(|inner| query(inner, task)),
-            Err(message) => soll_core::json::to_string(&serde_json::json!({ "error": message }))
-                .unwrap_or_default(),
+            Err(message) => error_json(&message),
         }
     }
 
@@ -512,9 +533,11 @@ mod jni_exports {
         let changed = read_string_list(&mut env, &changed_files_json);
         let test_files = read_string_list(&mut env, &test_files_json);
         let task_name = read_string(&mut env, &task);
-        let json = with_task(&task_name, |inner, task| {
-            let result = inner.get_affected_tests(&changed, &test_files, task);
-            soll_core::json::to_string(&result).unwrap_or_default()
+        let json = with_instance(|inner| {
+            match inner.get_affected_tests_for_task(&changed, &test_files, &task_name) {
+                Ok(result) => soll_core::json::to_string(&result).unwrap_or_default(),
+                Err(message) => error_json(&message),
+            }
         });
         to_jstring(&env, json)
     }
@@ -530,7 +553,7 @@ mod jni_exports {
         let changed = read_string_list(&mut env, &changed_files_json);
         let test_files = read_string_list(&mut env, &test_files_json);
         let json = with_instance(|inner| {
-            let result = inner.get_affected_tests(&changed, &test_files, SelectionTask::Test);
+            let result = inner.get_affected_tests(&changed, &test_files);
             soll_core::json::to_string(&result).unwrap_or_default()
         });
         to_jstring(&env, json)

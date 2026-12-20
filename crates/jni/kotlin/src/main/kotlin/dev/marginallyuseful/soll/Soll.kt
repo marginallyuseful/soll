@@ -72,6 +72,11 @@ object Soll {
     @JvmStatic
     external fun getAffectedFilesForTask(changedFilesJson: String, task: String): String
 
+    /**
+     * Returns test files that are in the affected set, like [getAffectedTests].
+     *
+     * @param task Must be `test`. Any other task returns a JSON object with an `error` field.
+     */
     @JvmStatic
     external fun getAffectedTestsForTask(
         changedFilesJson: String,

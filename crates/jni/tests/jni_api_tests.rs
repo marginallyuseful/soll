@@ -121,15 +121,58 @@ mod jni_api {
     // --- get_affected_tests ---
 
     #[test]
+    fn affected_tests_for_task_selects_with_the_test_task() {
+        let (fs, files) = build_ts_project();
+        let (inner, _result) = SollJni::build("project", &files, &fs);
+        let changed = vec!["src/utils.ts".to_string()];
+        let test_files = vec!["src/app.ts".to_string(), "src/standalone.ts".to_string()];
+
+        let result = inner
+            .get_affected_tests_for_task(&changed, &test_files, "test")
+            .expect("the test task is accepted");
+
+        assert_eq!(
+            result.affected_tests,
+            inner
+                .get_affected_tests(&changed, &test_files)
+                .affected_tests
+        );
+    }
+
+    #[test]
+    fn affected_tests_for_task_rejects_the_typecheck_task() {
+        let (fs, files) = build_ts_project();
+        let (inner, _result) = SollJni::build("project", &files, &fs);
+
+        let result = inner.get_affected_tests_for_task(
+            &["src/utils.ts".to_string()],
+            &["src/app.ts".to_string()],
+            "typecheck",
+        );
+
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn affected_tests_for_task_rejects_an_unknown_task() {
+        let (fs, files) = build_ts_project();
+        let (inner, _result) = SollJni::build("project", &files, &fs);
+
+        let result = inner.get_affected_tests_for_task(
+            &["src/utils.ts".to_string()],
+            &["src/app.ts".to_string()],
+            "lint",
+        );
+
+        assert!(result.is_err());
+    }
+
+    #[test]
     fn affected_tests_filters_test_files() {
         let (fs, files) = build_ts_project();
         let (inner, _result) = SollJni::build("project", &files, &fs);
         let test_files = vec!["src/app.ts".to_string()];
-        let result = inner.get_affected_tests(
-            &["src/utils.ts".to_string()],
-            &test_files,
-            SelectionTask::default(),
-        );
+        let result = inner.get_affected_tests(&["src/utils.ts".to_string()], &test_files);
         assert!(
             result.affected_tests.contains(&"src/app.ts".to_string()),
             "app.ts depends on utils.ts and is a test file"
@@ -141,11 +184,7 @@ mod jni_api {
         let (fs, files) = build_ts_project();
         let (inner, _result) = SollJni::build("project", &files, &fs);
         let test_files = vec!["src/standalone.ts".to_string()];
-        let result = inner.get_affected_tests(
-            &["src/utils.ts".to_string()],
-            &test_files,
-            SelectionTask::default(),
-        );
+        let result = inner.get_affected_tests(&["src/utils.ts".to_string()], &test_files);
         assert!(
             result.affected_tests.is_empty(),
             "standalone.ts is not affected by utils.ts change"
@@ -213,39 +252,12 @@ mod jni_api {
     }
 
     #[test]
-    fn affected_tests_default_keep_a_type_only_edge() {
+    fn affected_tests_drop_a_type_only_edge() {
         let (fs, files) = build_type_only_project();
         let (inner, _result) = SollJni::build("project", &files, &fs);
         let test_files = vec!["src/a.test.ts".to_string()];
-        let result = inner.get_affected_tests(
-            &["src/b.ts".to_string()],
-            &test_files,
-            SelectionTask::default(),
-        );
-        assert_eq!(result.affected_tests, test_files);
-    }
-
-    #[test]
-    fn affected_tests_for_the_test_task_drop_a_type_only_edge() {
-        let (fs, files) = build_type_only_project();
-        let (inner, _result) = SollJni::build("project", &files, &fs);
-        let test_files = vec!["src/a.test.ts".to_string()];
-        let result =
-            inner.get_affected_tests(&["src/b.ts".to_string()], &test_files, SelectionTask::Test);
+        let result = inner.get_affected_tests(&["src/b.ts".to_string()], &test_files);
         assert!(result.affected_tests.is_empty());
-    }
-
-    #[test]
-    fn affected_tests_for_the_typecheck_task_keep_a_type_only_edge() {
-        let (fs, files) = build_type_only_project();
-        let (inner, _result) = SollJni::build("project", &files, &fs);
-        let test_files = vec!["src/a.test.ts".to_string()];
-        let result = inner.get_affected_tests(
-            &["src/b.ts".to_string()],
-            &test_files,
-            SelectionTask::Typecheck,
-        );
-        assert_eq!(result.affected_tests, test_files);
     }
 
     fn build_barrel_project() -> (MemoryFs, Vec<String>) {
@@ -284,26 +296,23 @@ mod jni_api {
     }
 
     #[test]
-    fn affected_tests_for_the_typecheck_task_prune_an_unread_barrel_export() {
+    fn affected_files_for_the_typecheck_task_prune_an_unread_barrel_export() {
         let (fs, files) = build_barrel_project();
         let (inner, _result) = SollJni::build("project", &files, &fs);
-        let result = inner.get_affected_tests(
-            &["src/b.ts".to_string()],
-            &["src/a.test.ts".to_string()],
-            SelectionTask::Typecheck,
-        );
-        assert!(result.affected_tests.is_empty());
+        let affected =
+            inner.get_affected_files(&["src/b.ts".to_string()], SelectionTask::Typecheck);
+        assert!(!affected
+            .affected_files
+            .iter()
+            .any(|f| f.path == "src/a.test.ts"));
     }
 
     #[test]
-    fn affected_tests_for_the_test_task_select_through_a_barrel() {
+    fn affected_tests_select_through_a_barrel() {
         let (fs, files) = build_barrel_project();
         let (inner, _result) = SollJni::build("project", &files, &fs);
-        let result = inner.get_affected_tests(
-            &["src/b.ts".to_string()],
-            &["src/a.test.ts".to_string()],
-            SelectionTask::Test,
-        );
+        let result =
+            inner.get_affected_tests(&["src/b.ts".to_string()], &["src/a.test.ts".to_string()]);
         assert_eq!(result.affected_tests, ["src/a.test.ts"]);
     }
 }

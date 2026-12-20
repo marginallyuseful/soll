@@ -243,7 +243,7 @@ mod kotlin_affected_smoke {
         let changed = vec![
             "src/main/kotlin/org/springframework/samples/petclinic/visit/Visit.kt".to_string(),
         ];
-        let result = inner.get_affected_tests(&changed, &test_file_paths, SelectionTask::default());
+        let result = inner.get_affected_tests(&changed, &test_file_paths);
 
         eprintln!("Changed: Visit.kt");
         eprintln!("Affected tests ({}):", result.affected_tests.len());
