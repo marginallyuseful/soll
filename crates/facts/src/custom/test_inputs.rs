@@ -1,6 +1,11 @@
 //! `TestInputsCollector` records the files that a test reads without an import.
 
-use oxc_ast::ast::{Argument, CallExpression, Expression, NewExpression, TemplateLiteral};
+use std::collections::HashMap;
+
+use oxc_ast::ast::{
+    Argument, BindingPattern, CallExpression, Expression, ImportDeclaration,
+    ImportDeclarationSpecifier, NewExpression, TemplateLiteral, VariableDeclarator,
+};
 use oxc_ast_visit::{walk, Visit};
 use soll_core::{category::Language, AnnotationKey, DiagnosticBag, Interner, TypeTag};
 
@@ -24,13 +29,16 @@ const TEST_FILE_GLOBS: [&str; 5] = [
     "**/__tests__/**/*",
 ];
 
-const INPUT_CALLS: [&str; 15] = [
+const INPUT_CALLS: [&str; 18] = [
     "readdir",
     "readdirSync",
     "opendir",
     "opendirSync",
     "glob",
     "globSync",
+    "globby",
+    "globbySync",
+    "sync",
     "fg",
     "fastGlob",
     "readFile",
@@ -42,6 +50,21 @@ const INPUT_CALLS: [&str; 15] = [
     "webpack",
 ];
 
+const INPUT_MODULES: [&str; 12] = [
+    "node:fs",
+    "fs",
+    "node:fs/promises",
+    "fs/promises",
+    "fast-glob",
+    "tinyglobby",
+    "globby",
+    "glob",
+    "vite",
+    "rollup",
+    "esbuild",
+    "webpack",
+];
+
 const PATH_JOINS: [&str; 2] = ["join", "resolve"];
 
 /// Records path literals and non-literal input calls of test files.
@@ -49,7 +72,9 @@ const PATH_JOINS: [&str; 2] = ["join", "resolve"];
 /// A string literal, a `new URL(literal, import.meta.url)` and a
 /// `join`/`resolve` of a base with literal segments give one entry of
 /// [`TEST_INPUT_LITERALS`]. A file system scan, read or bundler call whose
-/// first argument has no literal path sets [`TEST_SCANS_PACKAGE`].
+/// first argument has no literal path sets [`TEST_SCANS_PACKAGE`]. The call
+/// counts only when its callee is bound to an import or a `require` of a file
+/// system or bundler module, or is a member of such a binding.
 #[derive(Debug)]
 pub struct TestInputsCollector {
     filter: FileFilter,
@@ -106,7 +131,12 @@ impl FactCollector for TestInputsCollector {
         let AstContext::TypeScript { program, .. } = &ctx.ast else {
             return output;
         };
-        let mut visitor = InputVisitor::default();
+        let mut bindings = ImportBindings::default();
+        bindings.visit_program(program);
+        let mut visitor = InputVisitor {
+            bindings,
+            ..InputVisitor::default()
+        };
         visitor.visit_program(program);
         let mut literals = visitor.literals;
         literals.sort_unstable();
@@ -121,10 +151,126 @@ impl FactCollector for TestInputsCollector {
     }
 }
 
+enum Binding {
+    Module { callable: bool },
+    Export(String),
+}
+
+#[derive(Default)]
+struct ImportBindings {
+    by_local: HashMap<String, Binding>,
+}
+
 #[derive(Default)]
 struct InputVisitor {
+    bindings: ImportBindings,
     literals: Vec<String>,
     scans_package: bool,
+}
+
+fn required_module(call: &CallExpression<'_>) -> Option<String> {
+    let Expression::Identifier(callee) = call.callee.get_inner_expression() else {
+        return None;
+    };
+    if callee.name.as_str() != "require" {
+        return None;
+    }
+    string_value(call.arguments.first()?.as_expression()?)
+        .filter(|module| INPUT_MODULES.contains(&module.as_str()))
+}
+
+impl ImportBindings {
+    fn bind_required(&mut self, pattern: &BindingPattern<'_>) {
+        match pattern {
+            BindingPattern::BindingIdentifier(local) => {
+                self.by_local
+                    .insert(local.name.to_string(), Binding::Module { callable: true });
+            }
+            BindingPattern::ObjectPattern(object) => {
+                for property in &object.properties {
+                    let (Some(key), BindingPattern::BindingIdentifier(local)) =
+                        (property.key.static_name(), &property.value)
+                    else {
+                        continue;
+                    };
+                    self.by_local
+                        .insert(local.name.to_string(), Binding::Export(key.to_string()));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn is_module_member(&self, object: &Expression<'_>) -> bool {
+        match object.get_inner_expression() {
+            Expression::Identifier(identifier) => {
+                self.by_local.contains_key(identifier.name.as_str())
+            }
+            Expression::StaticMemberExpression(member) => self.is_module_member(&member.object),
+            Expression::CallExpression(call) => required_module(call).is_some(),
+            _ => false,
+        }
+    }
+
+    fn is_input_call(&self, call: &CallExpression<'_>) -> bool {
+        match call.callee.get_inner_expression() {
+            Expression::Identifier(identifier) => {
+                match self.by_local.get(identifier.name.as_str()) {
+                    Some(Binding::Module { callable }) => *callable,
+                    Some(Binding::Export(name)) => INPUT_CALLS.contains(&name.as_str()),
+                    None => false,
+                }
+            }
+            Expression::StaticMemberExpression(member) => {
+                INPUT_CALLS.contains(&member.property.name.as_str())
+                    && self.is_module_member(&member.object)
+            }
+            _ => false,
+        }
+    }
+}
+
+impl<'a> Visit<'a> for ImportBindings {
+    fn visit_import_declaration(&mut self, declaration: &ImportDeclaration<'a>) {
+        if declaration.import_kind.is_type()
+            || !INPUT_MODULES.contains(&declaration.source.value.as_str())
+        {
+            return;
+        }
+        for specifier in declaration.specifiers.iter().flatten() {
+            let (local, binding) = match specifier {
+                ImportDeclarationSpecifier::ImportSpecifier(named)
+                    if !named.import_kind.is_type() =>
+                {
+                    (
+                        &named.local,
+                        Binding::Export(named.imported.name().to_string()),
+                    )
+                }
+                ImportDeclarationSpecifier::ImportDefaultSpecifier(default) => {
+                    (&default.local, Binding::Module { callable: true })
+                }
+                ImportDeclarationSpecifier::ImportNamespaceSpecifier(namespace) => {
+                    (&namespace.local, Binding::Module { callable: false })
+                }
+                ImportDeclarationSpecifier::ImportSpecifier(_) => continue,
+            };
+            self.by_local.insert(local.name.to_string(), binding);
+        }
+    }
+
+    fn visit_variable_declarator(&mut self, declarator: &VariableDeclarator<'a>) {
+        if let Some(Expression::CallExpression(call)) = declarator
+            .init
+            .as_ref()
+            .map(Expression::get_inner_expression)
+        {
+            if required_module(call).is_some() {
+                self.bind_required(&declarator.id);
+            }
+        }
+        walk::walk_variable_declarator(self, declarator);
+    }
 }
 
 fn callee_name<'a>(call: &'a CallExpression<'_>) -> Option<&'a str> {
@@ -208,11 +354,13 @@ impl<'a> Visit<'a> for InputVisitor {
         if let Some(joined) = joined_literal(call) {
             self.literals.push(joined);
         }
-        if callee_name(call).is_some_and(|name| INPUT_CALLS.contains(&name)) {
-            match call.arguments.first().map(literal_path) {
-                Some(Some(path)) => self.literals.push(path),
-                _ => self.scans_package = true,
-            }
+        if self.bindings.is_input_call(call)
+            && !call
+                .arguments
+                .first()
+                .is_some_and(|argument| literal_path(argument).is_some())
+        {
+            self.scans_package = true;
         }
         walk::walk_call_expression(self, call);
     }
