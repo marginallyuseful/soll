@@ -156,3 +156,84 @@ fn a_racy_symlink_matches_when_the_oid_is_the_hash_of_its_target() {
     .with_file_mtime(seconds(mtime_sec));
     assert!(scan_working_tree(&index, dir.path()).all_match());
 }
+
+struct EditedAfterIndexWrite {
+    dir: tempfile::TempDir,
+    index: GitIndex,
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let status = Command::new("git")
+        .current_dir(dir)
+        .args([
+            "-c",
+            "user.name=tester",
+            "-c",
+            "user.email=tester@example.invalid",
+        ])
+        .args(args)
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+fn committed_file_edited_with_the_recorded_mtime(
+    index_mtime_sec_offset: i64,
+) -> EditedAfterIndexWrite {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.rs");
+    git(dir.path(), &["init", "-q"]);
+    std::fs::write(&file, b"old").unwrap();
+    set_modified(&file, SystemTime::now() - Duration::from_secs(100));
+    git(dir.path(), &["add", "a.rs"]);
+    git(dir.path(), &["commit", "-q", "-m", "add a.rs"]);
+
+    let index_path = dir.path().join(".git/index");
+    let written = GitIndex::parse(&std::fs::read(&index_path).unwrap()).unwrap();
+    let stat = written.entries()[0].stat;
+    let entry_mtime =
+        seconds(u64::from(stat.mtime_sec)) + Duration::from_nanos(stat.mtime_nsec.into());
+
+    std::fs::write(&file, b"new").unwrap();
+    set_modified(&file, entry_mtime);
+    let index_mtime = seconds(
+        u64::from(stat.mtime_sec)
+            .checked_add_signed(index_mtime_sec_offset)
+            .unwrap(),
+    );
+    set_modified(&index_path, index_mtime);
+
+    let index = GitIndex::parse(&std::fs::read(&index_path).unwrap())
+        .unwrap()
+        .with_file_mtime(std::fs::metadata(&index_path).unwrap().modified().unwrap());
+    EditedAfterIndexWrite { dir, index }
+}
+
+fn is_unchanged_by_the_validator(state: &EditedAfterIndexWrite) -> bool {
+    let stored = state
+        .index
+        .oid_pairs()
+        .map(|(path, oid)| (path.to_owned(), *oid))
+        .collect();
+    CacheValidator::new(&state.index, &stored)
+        .is_unchanged(&state.dir.path().join("a.rs"), state.dir.path())
+}
+
+#[test]
+fn an_entry_newer_than_the_index_file_is_trusted_without_a_hash() {
+    let state = committed_file_edited_with_the_recorded_mtime(-10);
+    assert!(state.index.file_mtime_sec().unwrap() < state.index.entries()[0].stat.mtime_sec);
+    assert!(scan_working_tree(&state.index, state.dir.path()).all_match());
+    assert!(is_unchanged_by_the_validator(&state));
+}
+
+#[test]
+fn an_entry_in_the_second_of_the_index_file_is_hashed_and_found_dirty() {
+    let state = committed_file_edited_with_the_recorded_mtime(0);
+    assert_eq!(
+        state.index.file_mtime_sec().unwrap(),
+        state.index.entries()[0].stat.mtime_sec
+    );
+    assert!(!scan_working_tree(&state.index, state.dir.path()).all_match());
+    assert!(!is_unchanged_by_the_validator(&state));
+}
