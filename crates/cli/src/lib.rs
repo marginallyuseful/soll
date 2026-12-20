@@ -8,6 +8,7 @@
 pub mod affected;
 pub mod diagnose;
 pub mod explain;
+pub mod generated_setup;
 pub mod graph_builder;
 pub mod output;
 pub mod phase_clock;

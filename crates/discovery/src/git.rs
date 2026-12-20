@@ -716,7 +716,7 @@ fn collect_untracked_files(root: &Path) -> Result<Vec<PathBuf>, DiscoveryError> 
 /// If `.git` is a directory, returns it directly. If `.git` is a file
 /// containing `gitdir: <path>`, resolves to the actual git directory.
 /// Returns `None` if `.git` does not exist.
-fn resolve_git_dir(root: &Path) -> Option<PathBuf> {
+pub(crate) fn resolve_git_dir(root: &Path) -> Option<PathBuf> {
     let dot_git = root.join(".git");
     if dot_git.is_dir() {
         Some(dot_git)

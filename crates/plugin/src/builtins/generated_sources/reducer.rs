@@ -4,7 +4,7 @@ use std::sync::Arc;
 use rustc_hash::FxHashSet;
 use soll_core::annotations::{AnnotationKey, Annotations, TypeTag};
 use soll_core::path::{normalize_path, RootRelativePath};
-use soll_core::FileId;
+use soll_core::{FileId, Vfs, WorkspaceTopology};
 use soll_graph::reducer::builtins::resolve_utils::{
     bare_package_name, is_relative_specifier, resolve_relative_base,
 };
@@ -66,6 +66,55 @@ fn join_package_path(package_directory: &str, target: &str) -> String {
         .into_owned()
 }
 
+/// Lists the root-relative paths that an import of a workspace package can resolve to.
+///
+/// The list follows the order of the reducer: entry fields, then the `exports` map with the
+/// `types` condition first, then the plain subpath. A package whose directory fails
+/// `keep_directory` gives an empty list.
+pub fn workspace_output_bases(
+    specifier: &str,
+    topology: &WorkspaceTopology,
+    root: &Path,
+    vfs: &dyn Vfs,
+    keep_directory: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let package_name = bare_package_name(specifier);
+    let Some(package) = topology.find_by_name(package_name) else {
+        return Vec::new();
+    };
+    let Some(directory) = RootRelativePath::from_absolute(&package.path, root) else {
+        return Vec::new();
+    };
+    let directory = directory.as_str();
+    if !keep_directory(directory) {
+        return Vec::new();
+    }
+    let subpath = specifier[package_name.len()..].trim_start_matches('/');
+    let package_json = PackageJson::from_path(&package.path.join("package.json"), vfs).ok();
+    let exports_key = if subpath.is_empty() {
+        ".".to_string()
+    } else {
+        format!("./{subpath}")
+    };
+
+    let mut targets: Vec<String> = Vec::new();
+    if subpath.is_empty() {
+        targets.extend(package.source_entry.clone());
+        targets.extend(package.main_entry.clone());
+    }
+    if let Some(package_json) = &package_json {
+        targets.extend(package_json.resolve_export_types_only(&exports_key));
+        targets.extend(package_json.resolve_export(&exports_key));
+    }
+    if !subpath.is_empty() {
+        targets.push(subpath.to_string());
+    }
+    targets
+        .iter()
+        .map(|target| join_package_path(directory, target))
+        .collect()
+}
+
 #[derive(Debug)]
 pub struct GeneratedSourcesSpecifierReducer {
     config: Arc<GeneratedSourcesConfig>,
@@ -77,41 +126,9 @@ impl GeneratedSourcesSpecifierReducer {
     }
 
     fn workspace_bases(&self, specifier: &str, ctx: &ReducerContext<'_>) -> Vec<String> {
-        let package_name = bare_package_name(specifier);
-        let Some(package) = ctx.topology.find_by_name(package_name) else {
-            return Vec::new();
-        };
-        let Some(directory) = RootRelativePath::from_absolute(&package.path, ctx.root) else {
-            return Vec::new();
-        };
-        let directory = directory.as_str();
-        if !self.config.can_match_below(directory) {
-            return Vec::new();
-        }
-        let subpath = specifier[package_name.len()..].trim_start_matches('/');
-        let package_json = PackageJson::from_path(&package.path.join("package.json"), ctx.vfs).ok();
-        let exports_key = if subpath.is_empty() {
-            ".".to_string()
-        } else {
-            format!("./{subpath}")
-        };
-
-        let mut targets: Vec<String> = Vec::new();
-        if subpath.is_empty() {
-            targets.extend(package.source_entry.clone());
-            targets.extend(package.main_entry.clone());
-        }
-        if let Some(package_json) = &package_json {
-            targets.extend(package_json.resolve_export_types_only(&exports_key));
-            targets.extend(package_json.resolve_export(&exports_key));
-        }
-        if !subpath.is_empty() {
-            targets.push(subpath.to_string());
-        }
-        targets
-            .iter()
-            .map(|target| join_package_path(directory, target))
-            .collect()
+        workspace_output_bases(specifier, ctx.topology, ctx.root, ctx.vfs, |directory| {
+            self.config.can_match_below(directory)
+        })
     }
 }
 
