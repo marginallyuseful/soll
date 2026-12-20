@@ -1,0 +1,264 @@
+use std::path::{Path, PathBuf};
+
+use soll_cli_inspect::inspect;
+use soll_cli_inspect::output::{FilterPredicate, InspectOptions, StructuralFilter};
+use soll_cli_inspect::paths::inspect_paths;
+use soll_cli_inspect::traverse::{traverse, traverse_with_depth};
+use soll_core::{FileId, MemoryFs, WorkspaceTopology};
+use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
+use soll_graph::reducer::cache::ReducerCache;
+
+fn build(fs: &MemoryFs, files: &[&str]) -> GraphBuildResult {
+    let paths: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
+    let topology = WorkspaceTopology::empty();
+    let input = PipelineInput {
+        files: &paths,
+        root: Path::new("/p"),
+        topology: &topology,
+        vfs: fs,
+        file_set: None,
+        extension_index: None,
+        cache_validator: None,
+        index_sizes: None,
+        blob_cache: None,
+        resolved_manifest: None,
+        source_hash: None,
+    };
+    let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
+    result
+}
+
+const FILES: [&str; 7] = [
+    "/p/src/e.ts",
+    "/p/src/a.ts",
+    "/p/src/d.ts",
+    "/p/src/b.ts",
+    "/p/src/c.ts",
+    "/p/src/f.ts",
+    "/p/src/h.ts",
+];
+
+fn chain_fixture() -> GraphBuildResult {
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "/p/src/e.ts",
+        "import { a } from './a';\nexport const e = a;",
+    );
+    fs.add_file(
+        "/p/src/a.ts",
+        "import { b } from './b';\nexport const a = b;",
+    );
+    fs.add_file(
+        "/p/src/d.ts",
+        "import { b } from './b';\nexport const d = b;",
+    );
+    fs.add_file(
+        "/p/src/b.ts",
+        "import { c } from './c';\nexport const b = c;",
+    );
+    fs.add_file(
+        "/p/src/c.ts",
+        "import { f } from './f';\nexport const c = f;",
+    );
+    fs.add_file(
+        "/p/src/f.ts",
+        "import { h } from './h';\nexport const f = h;",
+    );
+    fs.add_file("/p/src/h.ts", "export const h = 1;");
+    build(&fs, &FILES)
+}
+
+fn sorted_node_paths(nodes: &[(String, FileId)]) -> Vec<&str> {
+    let mut paths: Vec<&str> = nodes.iter().map(|(p, _)| p.as_str()).collect();
+    paths.sort_unstable();
+    paths
+}
+
+fn lines(depth: Option<usize>, filter: &StructuralFilter) -> Vec<String> {
+    let result = chain_fixture();
+    inspect_paths("src/b.ts", Path::new("/p"), &result, filter, depth).expect("file is in graph")
+}
+
+#[test]
+fn depth_one_keeps_only_direct_neighbours() {
+    let result = chain_fixture();
+    let sub = traverse_with_depth(
+        "src/b.ts",
+        Path::new("/p"),
+        &result,
+        &StructuralFilter::All,
+        Some(1),
+    )
+    .expect("root found");
+
+    assert_eq!(
+        sorted_node_paths(&sub.nodes),
+        vec!["src/a.ts", "src/b.ts", "src/c.ts", "src/d.ts"]
+    );
+    assert_eq!(sub.edges.len(), 3);
+}
+
+#[test]
+fn depth_two_adds_the_next_level() {
+    let result = chain_fixture();
+    let sub = traverse_with_depth(
+        "src/b.ts",
+        Path::new("/p"),
+        &result,
+        &StructuralFilter::All,
+        Some(2),
+    )
+    .expect("root found");
+
+    assert_eq!(
+        sorted_node_paths(&sub.nodes),
+        vec!["src/a.ts", "src/b.ts", "src/c.ts", "src/d.ts", "src/e.ts", "src/f.ts"]
+    );
+}
+
+#[test]
+fn depth_zero_returns_only_the_root() {
+    let result = chain_fixture();
+    let sub = traverse_with_depth(
+        "src/b.ts",
+        Path::new("/p"),
+        &result,
+        &StructuralFilter::All,
+        Some(0),
+    )
+    .expect("root found");
+
+    assert_eq!(sorted_node_paths(&sub.nodes), vec!["src/b.ts"]);
+    assert!(sub.edges.is_empty());
+}
+
+#[test]
+fn no_depth_equals_the_unlimited_traversal() {
+    let result = chain_fixture();
+    let unlimited =
+        traverse("src/b.ts", Path::new("/p"), &result, &StructuralFilter::All).expect("root found");
+    let none = traverse_with_depth(
+        "src/b.ts",
+        Path::new("/p"),
+        &result,
+        &StructuralFilter::All,
+        None,
+    )
+    .expect("root found");
+
+    assert_eq!(sorted_node_paths(&unlimited.nodes).len(), 7);
+    assert_eq!(
+        sorted_node_paths(&unlimited.nodes),
+        sorted_node_paths(&none.nodes)
+    );
+    assert_eq!(unlimited.edges.len(), none.edges.len());
+}
+
+#[test]
+fn inspect_honors_max_depth_option() {
+    let result = chain_fixture();
+    let options = InspectOptions {
+        max_depth: Some(1),
+        ..InspectOptions::default()
+    };
+    let (data, errors) = inspect("src/b.ts", Path::new("/p"), &result, &options);
+
+    assert!(errors.is_empty());
+    let data = data.expect("data present");
+    assert_eq!(data.node_count, 4);
+    assert_eq!(data.edge_count, 3);
+}
+
+#[test]
+fn paths_depth_one_lists_direct_lines_sorted() {
+    assert_eq!(
+        lines(Some(1), &StructuralFilter::All),
+        vec!["import src/c.ts", "importer src/a.ts", "importer src/d.ts"]
+    );
+}
+
+#[test]
+fn paths_depth_two_adds_the_next_level() {
+    assert_eq!(
+        lines(Some(2), &StructuralFilter::All),
+        vec![
+            "import src/c.ts",
+            "import src/f.ts",
+            "importer src/a.ts",
+            "importer src/d.ts",
+            "importer src/e.ts"
+        ]
+    );
+}
+
+#[test]
+fn paths_without_depth_lists_the_closure() {
+    let out = lines(None, &StructuralFilter::All);
+    assert!(out.contains(&"import src/h.ts".to_string()));
+    assert_eq!(out.len(), 6);
+}
+
+#[test]
+fn paths_never_list_the_root() {
+    let out = lines(None, &StructuralFilter::All);
+    assert!(out.iter().all(|l| !l.ends_with("src/b.ts")));
+}
+
+#[test]
+fn paths_list_a_mutual_import_in_both_directions() {
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "/p/src/x.ts",
+        "import { y } from './y';\nexport const x = 1;",
+    );
+    fs.add_file(
+        "/p/src/y.ts",
+        "import { x } from './x';\nexport const y = 1;",
+    );
+    let result = build(&fs, &["/p/src/x.ts", "/p/src/y.ts"]);
+
+    let out = inspect_paths(
+        "src/x.ts",
+        Path::new("/p"),
+        &result,
+        &StructuralFilter::All,
+        Some(1),
+    )
+    .expect("file is in graph");
+
+    assert_eq!(out, vec!["import src/y.ts", "importer src/y.ts"]);
+}
+
+#[test]
+fn paths_apply_the_structural_filter() {
+    let mut fs = MemoryFs::new();
+    fs.add_file("/p/src/t.ts", "export type T = number;");
+    fs.add_file("/p/src/v.ts", "export const v = 1;");
+    fs.add_file(
+        "/p/src/m.ts",
+        "import type { T } from './t';\nimport { v } from './v';\nexport const m: T = v;",
+    );
+    let result = build(&fs, &["/p/src/t.ts", "/p/src/v.ts", "/p/src/m.ts"]);
+    let exclude = StructuralFilter::Exclude(vec![FilterPredicate {
+        field: "kind".to_string(),
+        value: "TypeOnly".to_string(),
+    }]);
+
+    let out = inspect_paths("src/m.ts", Path::new("/p"), &result, &exclude, Some(1))
+        .expect("file is in graph");
+
+    assert_eq!(out, vec!["import src/v.ts"]);
+}
+
+#[test]
+fn paths_for_a_missing_file_return_none() {
+    let result = chain_fixture();
+    assert!(inspect_paths(
+        "src/missing.ts",
+        Path::new("/p"),
+        &result,
+        &StructuralFilter::All,
+        None
+    )
+    .is_none());
+}

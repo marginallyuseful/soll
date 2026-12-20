@@ -1,0 +1,202 @@
+use std::path::Path;
+use std::process::{Command, Output};
+
+use tempfile::TempDir;
+
+fn git(root: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .unwrap_or_else(|e| panic!("git {}: {e}", args.join(" ")));
+    assert!(
+        output.status.success(),
+        "git {} failed: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn chain_repo() -> TempDir {
+    let dir = TempDir::new().expect("create temp dir");
+    let root = dir.path();
+    git(root, &["init", "--initial-branch=main"]);
+    git(root, &["config", "user.email", "test@test.com"]);
+    git(root, &["config", "user.name", "Test"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    let files = [
+        (
+            "src/e.ts",
+            "import { a } from './a';\nexport const e = a;\n",
+        ),
+        (
+            "src/a.ts",
+            "import { b } from './b';\nexport const a = b;\n",
+        ),
+        (
+            "src/d.ts",
+            "import { b } from './b';\nexport const d = b;\n",
+        ),
+        (
+            "src/b.ts",
+            "import { c } from './c';\nexport const b = c;\n",
+        ),
+        (
+            "src/c.ts",
+            "import { f } from './f';\nexport const c = f;\n",
+        ),
+        ("src/f.ts", "export const f = 1;\n"),
+    ];
+    for (path, content) in files {
+        let full = root.join(path);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        std::fs::write(full, content).unwrap();
+    }
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "init"]);
+    dir
+}
+
+fn inspect(root: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_soll"))
+        .arg("inspect")
+        .arg("--no-cache")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .expect("run soll")
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8(output.stdout.clone()).expect("utf8 stdout")
+}
+
+fn json_node_paths(output: &Output) -> Vec<String> {
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json stdout");
+    let mut paths: Vec<String> = value["data"]["nodes"]
+        .as_array()
+        .expect("nodes array")
+        .iter()
+        .map(|n| n["path"].as_str().expect("path").to_string())
+        .collect();
+    paths.sort();
+    paths
+}
+
+#[test]
+fn depth_one_paths_print_exactly_the_direct_lines() {
+    let repo = chain_repo();
+    let out = inspect(
+        repo.path(),
+        &["src/b.ts", "--depth", "1", "--format", "paths"],
+    );
+
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        stdout(&out),
+        "import src/c.ts\nimporter src/a.ts\nimporter src/d.ts\n"
+    );
+}
+
+#[test]
+fn depth_two_paths_add_the_next_level() {
+    let repo = chain_repo();
+    let out = inspect(
+        repo.path(),
+        &["src/b.ts", "--depth", "2", "--format", "paths"],
+    );
+
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        stdout(&out),
+        "import src/c.ts\nimport src/f.ts\nimporter src/a.ts\nimporter src/d.ts\nimporter src/e.ts\n"
+    );
+}
+
+#[test]
+fn paths_without_depth_print_the_closure() {
+    let repo = chain_repo();
+    let out = inspect(repo.path(), &["src/b.ts", "--format", "paths"]);
+
+    assert!(out.status.success());
+    assert_eq!(stdout(&out).lines().count(), 5);
+}
+
+#[test]
+fn json_with_depth_one_has_only_files_within_depth_one() {
+    let repo = chain_repo();
+    let out = inspect(repo.path(), &["src/b.ts", "--depth", "1"]);
+
+    assert!(out.status.success());
+    assert_eq!(
+        json_node_paths(&out),
+        vec!["src/a.ts", "src/b.ts", "src/c.ts", "src/d.ts"]
+    );
+}
+
+#[test]
+fn json_without_depth_keeps_the_full_closure() {
+    let repo = chain_repo();
+    let out = inspect(repo.path(), &["src/b.ts"]);
+
+    assert!(out.status.success());
+    assert_eq!(json_node_paths(&out).len(), 6);
+}
+
+#[test]
+fn svg_with_depth_one_omits_files_beyond_depth_one() {
+    let repo = chain_repo();
+    let out = inspect(
+        repo.path(),
+        &["src/b.ts", "--depth", "1", "--format", "svg"],
+    );
+
+    assert!(out.status.success());
+    let svg = stdout(&out);
+    assert!(svg.contains("src/c.ts"));
+    assert!(!svg.contains("src/f.ts"));
+    assert!(!svg.contains("src/e.ts"));
+}
+
+#[test]
+fn missing_file_with_paths_prints_nothing_on_stdout_and_one_stderr_line() {
+    let repo = chain_repo();
+    let out = inspect(
+        repo.path(),
+        &["src/missing.ts", "--depth", "1", "--format", "paths"],
+    );
+
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(stdout(&out), "");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(stderr.lines().count(), 1, "stderr: {stderr}");
+    assert!(stderr.contains("src/missing.ts"));
+}
+
+#[test]
+fn paths_apply_the_exclude_filter() {
+    let repo = chain_repo();
+    let out = inspect(
+        repo.path(),
+        &[
+            "src/b.ts",
+            "--depth",
+            "1",
+            "--format",
+            "paths",
+            "--exclude",
+            "kind=Resolved",
+        ],
+    );
+
+    assert!(out.status.success());
+    assert_eq!(stdout(&out), "");
+}
