@@ -42,7 +42,7 @@ use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::reducer::pipeline::PipelineAttribution;
 use soll_plugin::registry::PluginRegistry;
 use soll_resolver::composite_discovery::discover_topology_with_files;
-use soll_resolver::extension_probing::build_extension_index;
+use soll_resolver::extension_probing::{build_extension_index, ExtensionIndex};
 use soll_store::git_cache::GitCache;
 use soll_store::traits::BlobCache;
 
@@ -315,36 +315,36 @@ pub struct DiagnoseBuild {
     pub topology: WorkspaceTopology,
 }
 
-/// Builds the import graph with pipeline attribution for the `diagnose` command.
+/// File discovery, topology and cache state that every `diagnose` build of one repository shares.
 ///
-/// Runs full discovery in [`DiscoveryMode::Auto`], then builds the graph
-/// via [`FactsPipelineBuilder::build_with_attribution`] so the caller
-/// can inspect which reducers resolved which specifiers.
-///
-/// Returns the graph, the attribution records, the discovered files and the
-/// workspace topology for analysis.
-pub fn build_graph_for_diagnose(
-    root: &Path,
-    vfs: &dyn Vfs,
-    plugin_registry: &PluginRegistry,
-    config: SollConfig,
-) -> Result<DiagnoseBuild, String> {
-    let snapshot = discover_sources(root, None, None, DiscoveryMode::Auto)?;
+/// [`DiagnoseInputs::discover`] reads the file list, the workspace topology, the git
+/// index and the facts cache once. [`DiagnoseInputs::build`] then runs only the facts
+/// and graph steps, so the per-plugin builds of `diagnose` skip the repeated discovery.
+/// The value is read-only after discovery and safe to share between threads.
+pub struct DiagnoseInputs {
+    snapshot: SourceSnapshot,
+    file_set: FxHashSet<String>,
+    topology: WorkspaceTopology,
+    extension_index: ExtensionIndex,
+    git_cache: Option<Arc<GitCache>>,
+    cache_validator: Option<CacheValidator>,
+    index_sizes: Option<rustc_hash::FxHashMap<String, u32>>,
+}
 
-    let file_set: FxHashSet<String> = snapshot.all_files_relative.iter().cloned().collect();
-
-    let topology =
-        discover_topology_with_files(root, vfs, Some(&snapshot.all_files), Some(&file_set));
-
-    let extension_index = build_extension_index(&file_set);
-
-    // Open the git-aware cache for facts parse avoidance. We intentionally
-    // skip resolution/graph caches so the full reducer chain runs and records
-    // attribution for the diagnose command.
-    let git_cache: Option<Arc<GitCache>> = GitCache::open(root).map(Arc::new);
-    let cache_validator = build_cache_validator(&snapshot, git_cache.as_ref());
-    let index_sizes: Option<rustc_hash::FxHashMap<String, u32>> =
-        snapshot.git_index.as_ref().map(|idx| {
+impl DiagnoseInputs {
+    /// Discovers the files, topology and cache state of the repository at `root`.
+    ///
+    /// Runs full discovery in [`DiscoveryMode::Auto`]. Resolution and graph caches stay
+    /// off so the full reducer chain runs and records attribution.
+    pub fn discover(root: &Path, vfs: &dyn Vfs) -> Result<Self, String> {
+        let snapshot = discover_sources(root, None, None, DiscoveryMode::Auto)?;
+        let file_set: FxHashSet<String> = snapshot.all_files_relative.iter().cloned().collect();
+        let topology =
+            discover_topology_with_files(root, vfs, Some(&snapshot.all_files), Some(&file_set));
+        let extension_index = build_extension_index(&file_set);
+        let git_cache: Option<Arc<GitCache>> = GitCache::open(root).map(Arc::new);
+        let cache_validator = build_cache_validator(&snapshot, git_cache.as_ref());
+        let index_sizes = snapshot.git_index.as_ref().map(|idx| {
             idx.entries()
                 .iter()
                 .filter_map(|e| {
@@ -353,39 +353,91 @@ pub fn build_graph_for_diagnose(
                 })
                 .collect()
         });
+        Ok(Self {
+            snapshot,
+            file_set,
+            topology,
+            extension_index,
+            git_cache,
+            cache_validator,
+            index_sizes,
+        })
+    }
 
-    let pipeline_input = PipelineInput {
-        files: &snapshot.all_files,
-        root,
-        topology: &topology,
-        vfs,
-        file_set: Some(&file_set),
-        extension_index: Some(&extension_index),
-        cache_validator: cache_validator.as_ref(),
-        index_sizes: index_sizes.as_ref(),
-        blob_cache: git_cache.as_ref().map(|gc| gc.as_ref() as &dyn BlobCache),
-        resolved_manifest: None,
-        source_hash: None,
-    };
+    /// Builds the import graph with pipeline attribution for one plugin registry.
+    ///
+    /// Returns `(GraphBuildResult, PipelineAttribution)`: the graph is fully built and
+    /// the attribution records which reducer resolved each specifier.
+    pub fn build(
+        &self,
+        root: &Path,
+        vfs: &dyn Vfs,
+        plugin_registry: &PluginRegistry,
+        config: SollConfig,
+    ) -> (GraphBuildResult, PipelineAttribution) {
+        let pipeline_input = PipelineInput {
+            files: &self.snapshot.all_files,
+            root,
+            topology: &self.topology,
+            vfs,
+            file_set: Some(&self.file_set),
+            extension_index: Some(&self.extension_index),
+            cache_validator: self.cache_validator.as_ref(),
+            index_sizes: self.index_sizes.as_ref(),
+            blob_cache: self
+                .git_cache
+                .as_ref()
+                .map(|gc| gc.as_ref() as &dyn BlobCache),
+            resolved_manifest: None,
+            source_hash: None,
+        };
 
-    // Derive fact registry and plugin reducers from the plugin registry.
-    let fact_registry = plugin_registry.build_fact_registry();
-    let pipeline = compose_pipeline(&config, plugin_registry.build_reducers());
+        let fact_registry = plugin_registry.build_fact_registry();
+        let pipeline = compose_pipeline(&config, plugin_registry.build_reducers());
 
-    let builder = FactsPipelineBuilder::new()
-        .with_registry(fact_registry)
-        .with_pipeline(pipeline)
-        .with_config(config);
+        let builder = FactsPipelineBuilder::new()
+            .with_registry(fact_registry)
+            .with_pipeline(pipeline)
+            .with_config(config);
 
-    let (result, _timing, attribution) =
-        builder.build_with_attribution(&pipeline_input, &mut ReducerCache::new());
+        let (result, _timing, attribution) =
+            builder.build_with_attribution(&pipeline_input, &mut ReducerCache::new());
+        (result, attribution)
+    }
 
-    Ok(DiagnoseBuild {
-        result,
-        attribution,
-        files: snapshot.all_files_relative,
-        topology,
-    })
+    /// Builds like [`DiagnoseInputs::build`] and keeps the file list and the topology.
+    ///
+    /// The generated-file setup of `diagnose` reads both next to the graph.
+    pub fn build_diagnose(
+        &self,
+        root: &Path,
+        vfs: &dyn Vfs,
+        plugin_registry: &PluginRegistry,
+        config: SollConfig,
+    ) -> DiagnoseBuild {
+        let (result, attribution) = self.build(root, vfs, plugin_registry, config);
+        DiagnoseBuild {
+            result,
+            attribution,
+            files: self.snapshot.all_files_relative.clone(),
+            topology: self.topology.clone(),
+        }
+    }
+}
+
+/// Builds the import graph with pipeline attribution for the `diagnose` command.
+///
+/// Discovers the repository with [`DiagnoseInputs::discover`] and builds once with
+/// [`DiagnoseInputs::build_diagnose`]. Callers that build several times should keep the
+/// [`DiagnoseInputs`] and call [`DiagnoseInputs::build`] for each registry.
+pub fn build_graph_for_diagnose(
+    root: &Path,
+    vfs: &dyn Vfs,
+    plugin_registry: &PluginRegistry,
+    config: SollConfig,
+) -> Result<DiagnoseBuild, String> {
+    let inputs = DiagnoseInputs::discover(root, vfs)?;
+    Ok(inputs.build_diagnose(root, vfs, plugin_registry, config))
 }
 
 /// Discovers source files using either explicit overrides or git.

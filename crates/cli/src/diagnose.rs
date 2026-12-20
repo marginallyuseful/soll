@@ -17,6 +17,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
+use rayon::prelude::*;
 use soll_core::config::SollConfig;
 use soll_core::plugin_config::{PluginConfig, PluginEntry};
 use soll_core::vfs::Vfs;
@@ -26,7 +27,7 @@ use soll_graph::types::{EdgeKind, ImportGraph};
 use soll_plugin::builtins::pytest::PYTEST_TEST;
 use soll_plugin::registry::PluginRegistry;
 
-use crate::graph_builder::build_graph_for_diagnose;
+use crate::graph_builder::DiagnoseInputs;
 
 const PYTHON_SUFFIX: &str = ".py";
 const PYTHON_PLUGIN: &str = "python";
@@ -147,36 +148,68 @@ fn annotation_keys(graph: &ImportGraph) -> HashSet<(String, String)> {
         .collect()
 }
 
+/// Maximum number of threads that the per-plugin graph builds of one `diagnose` run share.
+///
+/// Each build holds a full graph in memory. The cap bounds the peak memory of a large
+/// repository while the builds still overlap.
+const MAX_PLUGIN_BUILD_THREADS: usize = 4;
+
+/// Measures what one built-in plugin adds to the graph of `root`.
+///
+/// Builds the graph with `plugin_name` disabled from the shared `inputs` and compares
+/// it with `full_graph`. Returns the count of graph elements that only the full graph has.
+pub fn measure_plugin_contribution(
+    root: &Path,
+    vfs: &dyn Vfs,
+    inputs: &DiagnoseInputs,
+    full_graph: &ImportGraph,
+    plugin_name: &str,
+) -> Result<usize, String> {
+    let disabled = PluginConfig {
+        plugins: BTreeMap::from([(plugin_name.to_owned(), PluginEntry::Enabled(false))]),
+    };
+    let registry = PluginRegistry::new()
+        .with_defaults()
+        .with_config(&disabled)?;
+    let (without_plugin, _) = inputs.build(root, vfs, &registry, SollConfig::all_provisions());
+    Ok(graph_contribution(full_graph, &without_plugin.graph))
+}
+
 /// Measures what each built-in plugin adds to the graph of `root`.
 ///
 /// For every plugin in [`ALL_BUILTIN_PLUGINS`] that is not in `skip`, builds the
-/// graph with that plugin disabled and compares it with `full_graph`.
+/// graph with that plugin disabled and compares it with `full_graph`. The builds
+/// share `inputs` and run in parallel on at most [`MAX_PLUGIN_BUILD_THREADS`] threads.
 /// Returns the count of graph elements per plugin name.
 pub fn measure_plugin_contributions(
     root: &Path,
     vfs: &dyn Vfs,
+    inputs: &DiagnoseInputs,
     full_graph: &ImportGraph,
     skip: &HashSet<String>,
 ) -> Result<BTreeMap<String, usize>, String> {
-    let mut contributions = BTreeMap::new();
-    for &plugin_name in ALL_BUILTIN_PLUGINS {
-        if skip.contains(plugin_name) {
-            continue;
-        }
-        let disabled = PluginConfig {
-            plugins: BTreeMap::from([(plugin_name.to_owned(), PluginEntry::Enabled(false))]),
-        };
-        let registry = PluginRegistry::new()
-            .with_defaults()
-            .with_config(&disabled)?;
-        let (without_plugin, _) =
-            build_graph_for_diagnose(root, vfs, &registry, SollConfig::all_provisions())?;
-        contributions.insert(
-            plugin_name.to_owned(),
-            graph_contribution(full_graph, &without_plugin.graph),
-        );
-    }
-    Ok(contributions)
+    let plugins: Vec<&str> = ALL_BUILTIN_PLUGINS
+        .iter()
+        .copied()
+        .filter(|plugin_name| !skip.contains(*plugin_name))
+        .collect();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(MAX_PLUGIN_BUILD_THREADS)
+        .build()
+        .map_err(|error| format!("cannot start the plugin build threads: {error}"))?;
+    let counts: Vec<Result<usize, String>> = pool.install(|| {
+        plugins
+            .par_iter()
+            .map(|plugin_name| {
+                measure_plugin_contribution(root, vfs, inputs, full_graph, plugin_name)
+            })
+            .collect()
+    });
+    plugins
+        .into_iter()
+        .zip(counts)
+        .map(|(plugin_name, count)| Ok((plugin_name.to_owned(), count?)))
+        .collect()
 }
 
 fn plugins_detected_from_nodes(graph: &ImportGraph) -> HashSet<String> {
