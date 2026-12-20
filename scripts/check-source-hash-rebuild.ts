@@ -1,4 +1,10 @@
 #!/usr/bin/env bun
+/**
+ * check-source-hash-rebuild.ts: check that adding or removing a file under crates/ changes SOLL_SOURCE_HASH (#173).
+ *
+ * Usage: bun scripts/check-source-hash-rebuild.ts
+ * Exit code: 0 when each check passes, 1 when a check fails, 2 on a setup or control failure.
+ */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -132,7 +138,7 @@ function check(root: string, work: string, targetDir: string): number {
   fs.rmSync(inTree(probe));
 
   console.log(`failures: ${failures}`);
-  return failures;
+  return failures === 0 ? 0 : 1;
 }
 
 try {

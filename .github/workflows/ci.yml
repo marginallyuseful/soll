@@ -110,6 +110,7 @@ jobs:
       !cancelled() && (
         contains(needs.scope.outputs.affected-files || '', '"crates/') ||
         contains(needs.scope.outputs.changed-files || '', '"Cargo.lock"') ||
+        contains(needs.scope.outputs.changed-files || '', '"scripts/check-source-hash-rebuild.ts"') ||
         contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), 'check-crates') ||
         contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), '*')
       )
