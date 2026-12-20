@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use soll_core::FileId;
 use soll_facts::custom::non_literal::NON_LITERAL_IMPORTS;
 use soll_facts::python::{is_python_or_doctest_text, PYTHON_OVERSIZED};
-use soll_graph::affected::AffectedSet;
+use soll_graph::affected::{AffectedSet, SelectionTask};
 use soll_graph::reducer::builtins::python::PYTHON_DIRECTORY_DEPENDENCIES;
 use soll_graph::types::FileNode;
 use soll_graph::ImportGraph;
@@ -41,7 +41,7 @@ pub fn add_files_that_reach_taint(affected: &mut AffectedSet, graph: &ImportGrap
     if tainted.is_empty() {
         return;
     }
-    let reaching = AffectedSet::compute(&tainted, graph);
+    let reaching = AffectedSet::compute(&tainted, graph, SelectionTask::Typecheck);
     affected.union_extend(reaching.all_files().iter().copied());
 }
 
@@ -110,12 +110,13 @@ impl DirectoryDependents {
             if readers.is_empty() {
                 return;
             }
-            let reached: Vec<FileId> = AffectedSet::compute(&readers, graph)
-                .all_files()
-                .iter()
-                .copied()
-                .filter(|file| !affected.is_affected(*file))
-                .collect();
+            let reached: Vec<FileId> =
+                AffectedSet::compute(&readers, graph, SelectionTask::Typecheck)
+                    .all_files()
+                    .iter()
+                    .copied()
+                    .filter(|file| !affected.is_affected(*file))
+                    .collect();
             pending = reached
                 .iter()
                 .filter_map(|file| graph.node(*file))
