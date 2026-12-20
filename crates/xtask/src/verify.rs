@@ -141,10 +141,12 @@ fn build_verify_steps(
             args: vec!["cargo".into(), "fmt".into(), "--check".into()],
         },
         VerifyStep {
-            label: "cargo clippy -- -D warnings".to_string(),
+            label: "cargo clippy --workspace --all-targets -- -D warnings".to_string(),
             args: vec![
                 "cargo".into(),
                 "clippy".into(),
+                "--workspace".into(),
+                "--all-targets".into(),
                 "--".into(),
                 "-D".into(),
                 "warnings".into(),

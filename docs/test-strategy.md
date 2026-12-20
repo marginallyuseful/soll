@@ -68,7 +68,7 @@ cargo xtask verify [--filter <test-filter>]
 Under the hood, runs sequentially:
 
 1. `cargo fmt --check`
-2. `cargo clippy -- -D warnings`
+2. `cargo clippy --workspace --all-targets -- -D warnings`
 3. `cargo nextest run [-E 'test(<filter>)']`
 
 ### Agent TDD loop
