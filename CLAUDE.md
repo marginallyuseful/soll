@@ -84,6 +84,7 @@ Marked **[enforced]** = wired into a tool that fails the build. **[guidance]** =
 - **[enforced]** Formatting via oxfmt / rustfmt on save (see TDD and formatting section).
 - **[enforced]** Hook parity between `.claude/hooks.json` and `.pi/extensions/hooks.ts` (CI: `check-agent-parity`).
 - **[enforced]** Plan schema conformance (CI: `check-plans`; see `docs/plans/tasks.schema.json`).
+- **[enforced]** In the Python parser (`crates/parser/src/python`), a walk that decides a site, a write target, a path text or a temporary value fails closed: at a depth cut and for each unhandled binding or node kind, it returns the value that gives a site. Write a test in `crates/parser/tests/python_round_*_tests.rs` first for each review finding of this class. The check is `crates/parser/tests/python_fail_closed_scan_tests.rs`.
 - **[guidance]** Docblocks on all public structs, methods, types, and functions — explain **why** and **how**. Reviewers (and the `soll-code-quality-reviewer` agent) check this.
 - **[guidance]** Every crate and package must have a README.md.
 - **[guidance]** Rust: avoid `.clone()` more broadly than the lints catch — prefer borrowing, references, and lifetimes.
