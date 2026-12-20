@@ -1,0 +1,378 @@
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::process::Command;
+
+use serde_json::{json, Value};
+use tempfile::TempDir;
+
+fn git(root: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .expect("spawn git");
+    assert!(
+        output.status.success(),
+        "git {} failed: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn bazel_repo() -> TempDir {
+    let dir = TempDir::new().expect("create temp dir");
+    let root = dir.path();
+    git(root, &["init", "--initial-branch=main"]);
+    git(root, &["config", "user.email", "test@test.com"]);
+    git(root, &["config", "user.name", "Test"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    for (path, content) in [
+        ("pkg/BUILD.bazel", "# targets\n"),
+        ("pkg/src/a.ts", "export const a = 1;\n"),
+        ("pkg/src/a.test.ts", "import { a } from './a';\na;\n"),
+        ("pkg/rules/macros.bzl", "def macro():\n    pass\n"),
+        ("other/BUILD", "# targets\n"),
+        ("other/src/b.ts", "export const b = 1;\n"),
+        ("other/src/b.test.ts", "import { b } from './b';\nb;\n"),
+        ("tools/macros.bzl", "def macro():\n    pass\n"),
+        ("macros.bzl", "def macro():\n    pass\n"),
+        ("MODULE.bazel.lock", "{}\n"),
+        (".bazelrc", "build --jobs=2\n"),
+    ] {
+        let file = root.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, content).unwrap();
+    }
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "init"]);
+    dir
+}
+
+fn affected(root: &Path, task: Option<&str>, changed: &[&str]) -> Value {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_soll"));
+    command.args(["affected", "--no-cache"]);
+    if let Some(task) = task {
+        command.args(["--task", task]);
+    }
+    let output = command
+        .arg("--changed")
+        .args(changed)
+        .current_dir(root)
+        .output()
+        .expect("spawn soll binary");
+    assert!(
+        output.status.success(),
+        "soll affected failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).expect("stdout is JSON")
+}
+
+fn shown(envelope: &Value) -> Value {
+    json!({
+        "files": selected(envelope),
+        "deopts": envelope["data"]["deopts"],
+        "bazelChanges": envelope["data"]["bazelChanges"],
+    })
+}
+
+fn selected(envelope: &Value) -> BTreeSet<String> {
+    envelope["data"]["files"]
+        .as_array()
+        .expect("files array")
+        .iter()
+        .map(|f| f["path"].as_str().expect("path").to_string())
+        .collect()
+}
+
+fn selected_tests(envelope: &Value) -> BTreeSet<String> {
+    selected(envelope)
+        .into_iter()
+        .filter(|path| path.ends_with(".test.ts"))
+        .collect()
+}
+
+fn deopt_paths(envelope: &Value) -> Vec<String> {
+    envelope["data"]["deopts"]
+        .as_array()
+        .expect("deopts array")
+        .iter()
+        .map(|d| d["path"].as_str().expect("path").to_string())
+        .collect()
+}
+
+#[test]
+fn bazel_changes_test_task_build_file_selects_no_test() {
+    let repo = bazel_repo();
+    let envelope = affected(repo.path(), Some("test"), &["pkg/BUILD.bazel"]);
+    assert_eq!(
+        selected_tests(&envelope),
+        BTreeSet::new(),
+        "{}",
+        shown(&envelope)
+    );
+    assert_eq!(
+        deopt_paths(&envelope),
+        Vec::<String>::new(),
+        "{}",
+        shown(&envelope)
+    );
+    assert_eq!(
+        envelope["data"]["bazelChanges"],
+        json!([{ "path": "pkg/BUILD.bazel", "kind": "build", "package": "pkg" }]),
+        "{}",
+        shown(&envelope)
+    );
+}
+
+#[test]
+fn bazel_changes_test_task_plain_build_file_is_a_build_change() {
+    let repo = bazel_repo();
+    let envelope = affected(repo.path(), Some("test"), &["other/BUILD"]);
+    assert_eq!(
+        selected_tests(&envelope),
+        BTreeSet::new(),
+        "{}",
+        shown(&envelope)
+    );
+    assert_eq!(
+        envelope["data"]["bazelChanges"],
+        json!([{ "path": "other/BUILD", "kind": "build", "package": "other" }]),
+        "{}",
+        shown(&envelope)
+    );
+}
+
+#[test]
+fn bazel_changes_test_task_lock_file_selects_no_test() {
+    let repo = bazel_repo();
+    let envelope = affected(repo.path(), Some("test"), &["MODULE.bazel.lock"]);
+    assert_eq!(
+        selected_tests(&envelope),
+        BTreeSet::new(),
+        "{}",
+        shown(&envelope)
+    );
+    assert_eq!(
+        deopt_paths(&envelope),
+        Vec::<String>::new(),
+        "{}",
+        shown(&envelope)
+    );
+    assert_eq!(
+        envelope["data"]["bazelChanges"],
+        json!([{ "path": "MODULE.bazel.lock", "kind": "workspace", "package": "" }]),
+        "{}",
+        shown(&envelope)
+    );
+}
+
+#[test]
+fn bazel_changes_test_task_macro_without_a_build_file_has_the_root_package() {
+    let repo = bazel_repo();
+    let envelope = affected(repo.path(), Some("test"), &["tools/macros.bzl"]);
+    assert_eq!(
+        selected_tests(&envelope),
+        BTreeSet::new(),
+        "{}",
+        shown(&envelope)
+    );
+    assert_eq!(
+        deopt_paths(&envelope),
+        Vec::<String>::new(),
+        "{}",
+        shown(&envelope)
+    );
+    assert_eq!(
+        envelope["data"]["bazelChanges"],
+        json!([{ "path": "tools/macros.bzl", "kind": "macro", "package": "" }]),
+        "{}",
+        shown(&envelope)
+    );
+}
+
+#[test]
+fn bazel_changes_test_task_macro_below_a_build_file_has_that_package() {
+    let repo = bazel_repo();
+    let envelope = affected(repo.path(), Some("test"), &["pkg/rules/macros.bzl"]);
+    assert_eq!(
+        selected_tests(&envelope),
+        BTreeSet::new(),
+        "{}",
+        shown(&envelope)
+    );
+    assert_eq!(
+        envelope["data"]["bazelChanges"],
+        json!([{ "path": "pkg/rules/macros.bzl", "kind": "macro", "package": "pkg" }]),
+        "{}",
+        shown(&envelope)
+    );
+}
+
+#[test]
+fn bazel_changes_test_task_bazel_files_next_to_a_source_select_what_the_source_selects() {
+    let repo = bazel_repo();
+    let source_only = affected(repo.path(), Some("test"), &["pkg/src/a.ts"]);
+    let with_bazel = affected(
+        repo.path(),
+        Some("test"),
+        &[
+            "pkg/BUILD.bazel",
+            "pkg/src/a.ts",
+            "MODULE.bazel.lock",
+            "tools/macros.bzl",
+        ],
+    );
+    assert!(
+        selected(&source_only).contains("pkg/src/a.test.ts"),
+        "{}",
+        shown(&source_only)
+    );
+    assert_eq!(
+        selected(&with_bazel),
+        selected(&source_only),
+        "{}",
+        shown(&with_bazel)
+    );
+    assert_eq!(
+        deopt_paths(&with_bazel),
+        Vec::<String>::new(),
+        "{}",
+        shown(&with_bazel)
+    );
+}
+
+#[test]
+fn bazel_changes_test_task_lists_each_file_once_sorted_by_path() {
+    let repo = bazel_repo();
+    let envelope = affected(
+        repo.path(),
+        Some("test"),
+        &[
+            "tools/macros.bzl",
+            "pkg/BUILD.bazel",
+            "pkg/BUILD.bazel",
+            "pkg/src/a.ts",
+            "macros.bzl",
+            "MODULE.bazel.lock",
+            ".bazelrc",
+        ],
+    );
+    assert_eq!(
+        envelope["data"]["bazelChanges"],
+        json!([
+            { "path": ".bazelrc", "kind": "workspace", "package": "" },
+            { "path": "MODULE.bazel.lock", "kind": "workspace", "package": "" },
+            { "path": "macros.bzl", "kind": "macro", "package": "" },
+            { "path": "pkg/BUILD.bazel", "kind": "build", "package": "pkg" },
+            { "path": "tools/macros.bzl", "kind": "macro", "package": "" },
+        ]),
+        "{}",
+        shown(&envelope)
+    );
+}
+
+#[test]
+fn bazel_changes_typecheck_task_keeps_the_package_deopt() {
+    let repo = bazel_repo();
+    for task in [Some("typecheck"), None] {
+        let envelope = affected(repo.path(), task, &["pkg/BUILD.bazel"]);
+        let expected: BTreeSet<String> = [
+            "pkg/BUILD.bazel",
+            "pkg/rules/macros.bzl",
+            "pkg/src/a.test.ts",
+            "pkg/src/a.ts",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        assert_eq!(
+            selected(&envelope),
+            expected,
+            "task {task:?}: {}",
+            shown(&envelope)
+        );
+        assert_eq!(
+            deopt_paths(&envelope),
+            vec!["pkg/BUILD.bazel"],
+            "task {task:?}: {}",
+            shown(&envelope)
+        );
+        assert_eq!(
+            envelope["data"]["deopts"][0]["scope"],
+            "bazel-package:pkg",
+            "task {task:?}: {}",
+            shown(&envelope)
+        );
+    }
+}
+
+#[test]
+fn bazel_changes_typecheck_task_keeps_the_workspace_deopt() {
+    let repo = bazel_repo();
+    for (task, changed) in [
+        (Some("typecheck"), "MODULE.bazel.lock"),
+        (None, "MODULE.bazel.lock"),
+        (Some("typecheck"), "tools/macros.bzl"),
+        (None, "tools/macros.bzl"),
+    ] {
+        let envelope = affected(repo.path(), task, &[changed]);
+        let tests = selected_tests(&envelope);
+        assert!(
+            tests.contains("pkg/src/a.test.ts"),
+            "{changed}: {}",
+            shown(&envelope)
+        );
+        assert!(
+            tests.contains("other/src/b.test.ts"),
+            "{changed}: {}",
+            shown(&envelope)
+        );
+        assert_eq!(
+            envelope["data"]["deopts"][0]["scope"],
+            "workspace",
+            "{changed}: {}",
+            shown(&envelope)
+        );
+    }
+}
+
+#[test]
+fn bazel_changes_typecheck_task_fills_the_list() {
+    let repo = bazel_repo();
+    for task in [Some("typecheck"), None] {
+        let envelope = affected(
+            repo.path(),
+            task,
+            &[
+                "pkg/BUILD.bazel",
+                "MODULE.bazel.lock",
+                "pkg/rules/macros.bzl",
+            ],
+        );
+        assert_eq!(
+            envelope["data"]["bazelChanges"],
+            json!([
+                { "path": "MODULE.bazel.lock", "kind": "workspace", "package": "" },
+                { "path": "pkg/BUILD.bazel", "kind": "build", "package": "pkg" },
+                { "path": "pkg/rules/macros.bzl", "kind": "macro", "package": "pkg" },
+            ]),
+            "task {task:?}: {}",
+            shown(&envelope)
+        );
+    }
+}
+
+#[test]
+fn bazel_changes_is_an_empty_list_without_a_bazel_file() {
+    let repo = bazel_repo();
+    for task in [Some("test"), Some("typecheck"), None] {
+        let envelope = affected(repo.path(), task, &["pkg/src/a.ts"]);
+        assert_eq!(
+            envelope["data"]["bazelChanges"],
+            json!([]),
+            "task {task:?}: {}",
+            shown(&envelope)
+        );
+    }
+}
