@@ -356,7 +356,6 @@ fn check_entry(
     EntryCheck {
         matches,
         hashed: true,
-        verified: (matches && unchanged_while_hashing && older_than_clock && false)
-            .then_some(stamp),
+        verified: (matches && unchanged_while_hashing && older_than_clock).then_some(stamp),
     }
 }

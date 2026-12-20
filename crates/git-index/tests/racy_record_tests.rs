@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
-use soll_git_index::racy_record::{stamp_of, RacyRecord};
+use soll_git_index::racy_record::{filesystem_clock, stamp_of, RacyRecord};
 use soll_git_index::{scan_working_tree_recorded, GitIndex};
 
 struct Repo {
@@ -32,6 +32,11 @@ impl Repo {
     }
 
     fn scan(&self) -> (bool, usize) {
+        wait_for_the_next_tick(self.record_dir());
+        self.scan_without_waiting()
+    }
+
+    fn scan_without_waiting(&self) -> (bool, usize) {
         let scan = scan_working_tree_recorded(&self.index(), self.root(), self.record_dir());
         (scan.all_match(), scan.hashed_entries())
     }
@@ -93,6 +98,13 @@ fn repo_with_racy_files(count: usize, mtime: SystemTime) -> Repo {
     repo.add_all();
     repo.make_index_racy();
     repo
+}
+
+fn wait_for_the_next_tick(dir: &Path) {
+    let start = filesystem_clock(dir).unwrap();
+    while filesystem_clock(dir).unwrap() <= start {
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 fn an_hour_ago() -> SystemTime {
@@ -189,12 +201,11 @@ fn a_file_written_just_before_the_scan_and_edited_in_place_is_dirty() {
     std::fs::write(&file, b"fn a() {}\n").unwrap();
     repo.add_all();
     repo.make_index_racy();
-    let (clean, _) = repo.scan();
-    assert!(clean);
+    assert!(repo.scan_without_waiting().0);
     let mut content = std::fs::read(&file).unwrap();
     content[3] = b'b';
     std::fs::write(&file, &content).unwrap();
-    assert!(!repo.scan().0);
+    assert!(!repo.scan_without_waiting().0);
 }
 
 #[test]
