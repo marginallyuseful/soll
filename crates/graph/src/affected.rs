@@ -12,6 +12,7 @@
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet, VecDeque};
 
+use soll_core::symbol_flow::SymbolFlow;
 use soll_core::{FileId, SymbolId};
 
 use crate::reducer::builtins::barrel_classifier::BARREL;
@@ -43,6 +44,13 @@ impl SelectionTask {
         match self {
             SelectionTask::Typecheck => true,
             SelectionTask::Test => !(edge.is_type_only || edge.kind == EdgeKind::InlineTypeOnly),
+        }
+    }
+
+    pub fn symbol_flow(self, edge: &FileEdge) -> Option<&SymbolFlow> {
+        match (self, edge.kind) {
+            (SelectionTask::Test, EdgeKind::SideEffect) => None,
+            _ => edge.symbol_flow.as_ref(),
         }
     }
 }
@@ -187,7 +195,7 @@ impl AffectedSet {
                 let Some(contribution) = Self::contribution(
                     &current_changed,
                     current_is_barrel,
-                    edge,
+                    task.symbol_flow(edge),
                     importer_is_barrel,
                 ) else {
                     continue;
@@ -226,10 +234,9 @@ impl AffectedSet {
     fn contribution(
         current: &Changed,
         current_is_barrel: bool,
-        edge: &FileEdge,
+        flow: Option<&SymbolFlow>,
         importer_is_barrel: bool,
     ) -> Option<Changed> {
-        let flow = edge.symbol_flow.as_ref();
         let names: &[SymbolId] = flow.map_or(&[], |f| f.names.as_slice());
         let reads_every_export = flow.is_none_or(|f| f.is_wildcard || f.names.is_empty());
         let exposed = || {

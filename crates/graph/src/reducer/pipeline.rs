@@ -413,7 +413,7 @@ impl Pipeline {
             spec_id,
             specifier,
             is_type_only,
-            mut symbol_flow,
+            symbol_flow,
             span,
             is_dynamic,
             inline_type_only,
@@ -489,7 +489,6 @@ impl Pipeline {
                         EdgeKind::Dynamic
                     } else if inline_type_only && !is_type_only {
                         if inline_kept {
-                            symbol_flow = None;
                             EdgeKind::SideEffect
                         } else {
                             EdgeKind::InlineTypeOnly
