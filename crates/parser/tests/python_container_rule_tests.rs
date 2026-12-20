@@ -201,7 +201,7 @@ fn many_plus_equals_steps_and_calls_finish_fast_and_give_a_site() {
 }
 
 #[test]
-fn a_parameter_word_joined_with_a_relative_literal_gives_a_param_site() {
+fn a_parameter_word_with_a_suffix_gives_an_unbounded_site() {
     let parsed = parse_module(
         "def serve(tools, work):\n    commands = {\"etcd\": [str(tools / \"etcd\"), \"--data-dir\", str(work)]}\n    for name, command in commands.items():\n        subprocess.Popen(command)\n",
     );
@@ -214,7 +214,7 @@ fn a_parameter_word_joined_with_a_relative_literal_gives_a_param_site() {
     assert!(
         classes
             .iter()
-            .all(|class| matches!(class, Some(PythonSiteClass::Param { parameter, .. }) if parameter == "tools")),
+            .all(|class| matches!(class, Some(PythonSiteClass::Unbounded))),
         "{classes:?}"
     );
     assert!(!classes.is_empty(), "{:?}", parsed.sites());

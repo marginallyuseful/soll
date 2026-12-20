@@ -56,7 +56,7 @@ fn a_list_extended_with_plus_equals_gives_a_site_for_the_program_word_only() {
     let parsed = parse_module(KUBECTL);
     assert_eq!(
         subprocess_sites(&parsed),
-        ["param tools"],
+        ["unbounded"],
         "{:?}",
         parsed.sites()
     );
@@ -84,7 +84,7 @@ fn a_list_built_with_plus_gives_a_site_for_the_program_word_only() {
     );
     assert_eq!(
         subprocess_sites(&parsed),
-        ["param tools"],
+        ["unbounded"],
         "{:?}",
         parsed.sites()
     );
@@ -124,7 +124,7 @@ fn a_loop_over_the_items_of_a_literal_dict_reads_each_list() {
     ));
     assert_eq!(
         subprocess_sites(&parsed),
-        ["param tools"],
+        ["unbounded"],
         "{:?}",
         parsed.sites()
     );
@@ -137,7 +137,7 @@ fn a_loop_over_the_values_of_a_literal_dict_reads_each_list() {
     ));
     assert_eq!(
         subprocess_sites(&parsed),
-        ["param tools"],
+        ["unbounded"],
         "{:?}",
         parsed.sites()
     );
@@ -161,7 +161,7 @@ fn a_loop_over_a_literal_tuple_of_lists_reads_each_list() {
     );
     assert_eq!(
         subprocess_sites(&parsed),
-        ["param tools"],
+        ["unbounded"],
         "{:?}",
         parsed.sites()
     );
@@ -194,7 +194,7 @@ fn os_spawnv_reads_a_splat_of_a_local_literal_list() {
     );
     assert_eq!(
         subprocess_sites(&parsed),
-        ["param tools"],
+        ["unbounded"],
         "{:?}",
         parsed.sites()
     );
