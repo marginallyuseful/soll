@@ -29,13 +29,14 @@ use crate::custom::registry::FactCollectorRegistry;
 use crate::custom::traits::{AstContext, CollectorContext, ImportAction};
 use crate::incomplete_parse::{report_incomplete_parse, IncompleteParse, INCOMPLETE_PARSE};
 use crate::python::{
-    doctest_imports, fact_annotations, has_python_references, is_doctest_text, PYTHON_OVERSIZED,
+    doctest_imports, fact_annotations, has_doctest_prompt, has_python_references, is_doctest_text,
+    PYTHON_OVERSIZED,
 };
 use crate::types::{ContentHash, FileFact};
 
 /// Gives a text file with doctest examples a Python fact, so the Python reducer adds its edges.
 /// The examples get the path refs, sites and reports of the code of a Python file.
-/// A file above the Python parse limit, or with no import, path ref or site in its examples, gets no fact.
+/// An oversized file gets the oversized Python fact; a file with no import, path ref or site gets none.
 fn extract_doctest_text(
     path: &Path,
     rel_path: RootRelativePath,
@@ -46,10 +47,11 @@ fn extract_doctest_text(
     registry: &FactCollectorRegistry,
 ) -> Option<FileFact> {
     let limit = source_parse_limit(Language::Python, &rel_path, registry) as u64;
-    if vfs.file_size(path).ok()? > limit {
-        return None;
-    }
+    let size = vfs.file_size(path).ok()?;
     let content = vfs.read_to_string(path).ok()?;
+    if size > limit {
+        return oversized_doctest_text(&content, size, rel_path, file_id, diagnostics, registry);
+    }
     let imports = doctest_imports(&content, &rel_path, file_id, interner);
     let annotations = fact_annotations(&Annotations::new(), &content, rel_path.as_str());
     if imports.is_empty() && !has_python_references(&annotations) {
@@ -64,6 +66,37 @@ fn extract_doctest_text(
         parsed: soll_parser::types::ParsedFile {
             file_id,
             imports,
+            exports: Vec::new(),
+            annotations: Annotations::new(),
+        },
+        annotations,
+    })
+}
+
+/// Gives an oversized text file with a doctest prompt the fact of an oversized Python file.
+/// The graph treats the file as opaque, and the report names it.
+fn oversized_doctest_text(
+    content: &str,
+    size: u64,
+    rel_path: RootRelativePath,
+    file_id: FileId,
+    diagnostics: &mut DiagnosticBag,
+    registry: &FactCollectorRegistry,
+) -> Option<FileFact> {
+    if !has_doctest_prompt(content) {
+        return None;
+    }
+    report_oversized_file(Language::Python, &rel_path, size, registry, diagnostics);
+    let mut annotations = Annotations::new();
+    annotations.set(&PYTHON_OVERSIZED, &true);
+    Some(FileFact {
+        file_id,
+        path: rel_path,
+        category: FileCategory::Source(Language::Python),
+        content_hash: ContentHash::from_bytes(content.as_bytes()),
+        parsed: soll_parser::types::ParsedFile {
+            file_id,
+            imports: Vec::new(),
             exports: Vec::new(),
             annotations: Annotations::new(),
         },

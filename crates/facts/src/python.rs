@@ -92,6 +92,11 @@ pub fn is_doctest_text(path: &str) -> bool {
         .any(|suffix| path.ends_with(suffix))
 }
 
+/// Returns true for a text with a doctest prompt, so pytest can run an example of it.
+pub fn has_doctest_prompt(content: &str) -> bool {
+    content.contains(DOCTEST_PROMPT)
+}
+
 /// Returns true for a file that soll reads as Python: a `.py` file or a doctest text file.
 /// Both can import modules, read files and hold sites of unknown reach.
 pub fn is_python_or_doctest_text(path: &str) -> bool {
