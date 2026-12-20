@@ -8,8 +8,8 @@
 //! `deny_unknown_fields` because `PluginConfig` uses `#[serde(flatten)]`
 //! with arbitrary plugin-name keys.
 
+use std::fmt;
 use std::path::Path;
-use std::sync::Once;
 
 use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::xxh3_64;
@@ -25,11 +25,22 @@ fn default_true() -> bool {
 /// Message that names `resolve.tsconfig-paths` as a key without effect.
 pub const TSCONFIG_PATHS_NO_EFFECT_WARNING: &str = "warning: resolve.tsconfig-paths has no effect. soll resolves the imports of script files as TypeScript does in every configuration. Remove the key from soll.toml and the --provision tsconfig-paths flag.";
 
-static TSCONFIG_PATHS_WARNING_ONCE: Once = Once::new();
+/// A problem in a configuration that does not stop the run.
+///
+/// The functions of this crate return warnings as values. The caller decides
+/// where to show them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigWarning {
+    /// The configuration sets `resolve.tsconfig-paths`, which has no effect.
+    TsconfigPathsHasNoEffect,
+}
 
-/// Prints [`TSCONFIG_PATHS_NO_EFFECT_WARNING`] on stderr, once per process.
-fn warn_tsconfig_paths_has_no_effect() {
-    TSCONFIG_PATHS_WARNING_ONCE.call_once(|| eprintln!("{TSCONFIG_PATHS_NO_EFFECT_WARNING}"));
+impl fmt::Display for ConfigWarning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TsconfigPathsHasNoEffect => f.write_str(TSCONFIG_PATHS_NO_EFFECT_WARNING),
+        }
+    }
 }
 
 /// Returns `true` when the TOML text sets `resolve.tsconfig-paths`, to any value.
@@ -150,11 +161,13 @@ impl SollConfig {
     ///
     /// Provision names use kebab-case (e.g. `"file-relative"`, `"tsconfig-paths"`).
     /// Returns `Err(String)` listing valid provision names when the name is unknown.
-    pub fn enable_provision(&mut self, name: &str) -> Result<(), String> {
+    /// Returns the warnings that the provision causes: `"tsconfig-paths"` has no effect.
+    pub fn enable_provision(&mut self, name: &str) -> Result<Vec<ConfigWarning>, String> {
+        let mut warnings = Vec::new();
         match name {
             "file-relative" => self.resolve.file_relative = true,
             "tsconfig-paths" => {
-                warn_tsconfig_paths_has_no_effect();
+                warnings.push(ConfigWarning::TsconfigPathsHasNoEffect);
                 self.resolve.tsconfig_paths = true;
             }
             "workspaces" => self.resolve.workspaces = true,
@@ -172,7 +185,7 @@ impl SollConfig {
                 ))
             }
         }
-        Ok(())
+        Ok(warnings)
     }
 
     /// Computes an xxHash3-64 digest of the canonical TOML serialization.
@@ -203,7 +216,10 @@ impl SollConfig {
     /// not exist, returns `SollConfig::default()`. If the file exists but
     /// contains invalid TOML or unknown keys, this function **panics** — a broken
     /// config file is a hard error that should not be silently ignored.
-    pub fn load_or_default(root: &Path, vfs: &dyn Vfs) -> Self {
+    ///
+    /// Returns the warnings of the load together with the config. The function
+    /// prints nothing.
+    pub fn load_or_default(root: &Path, vfs: &dyn Vfs) -> (Self, Vec<ConfigWarning>) {
         let config_path = root.join("soll.toml");
         match vfs.read_to_string(&config_path) {
             Ok(contents) => {
@@ -213,12 +229,14 @@ impl SollConfig {
                         config_path.display()
                     )
                 });
-                if sets_tsconfig_paths(&contents) {
-                    warn_tsconfig_paths_has_no_effect();
-                }
-                config
+                let warnings = if sets_tsconfig_paths(&contents) {
+                    vec![ConfigWarning::TsconfigPathsHasNoEffect]
+                } else {
+                    Vec::new()
+                };
+                (config, warnings)
             }
-            Err(_) => Self::default(),
+            Err(_) => (Self::default(), Vec::new()),
         }
     }
 }
