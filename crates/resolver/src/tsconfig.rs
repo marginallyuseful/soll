@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use soll_core::error::{Diagnostic, ErrorCode};
+use soll_core::json::entries_in_specified_file_order;
 use soll_core::path::normalize_path;
 use soll_core::vfs::Vfs;
 
@@ -219,8 +220,7 @@ fn parse_tsconfig_chain(
         .and_then(|co| co.get("paths"))
         .and_then(|v| v.as_object())
         .map(|obj| {
-            let mut entries: Vec<(String, Vec<String>)> = obj
-                .iter()
+            let mut entries: Vec<(String, Vec<String>)> = entries_in_specified_file_order(obj)
                 .map(|(key, val)| {
                     let candidates = match val {
                         serde_json::Value::Array(arr) => arr

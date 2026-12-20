@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 use serde_json::Value;
+use soll_core::json::sorted_entries;
 
 use crate::error::LockfileError;
 use crate::parser::LockfileParser;
@@ -164,12 +165,6 @@ fn collect_v1_recursive(
     }
 }
 
-fn sorted_entries(map: &serde_json::Map<String, Value>) -> Vec<(&String, &Value)> {
-    let mut entries: Vec<(&String, &Value)> = map.iter().collect();
-    entries.sort_by_key(|(key, _)| *key);
-    entries
-}
-
 /// Extracts the logical package name from a `node_modules/<name>` path key.
 ///
 /// For scoped packages, the path looks like `node_modules/@scope/name`.
@@ -190,7 +185,7 @@ fn collect_deps_v2(entry: &Value) -> BTreeMap<String, String> {
 
     for key in &["dependencies", "peerDependencies", "optionalDependencies"] {
         if let Some(m) = entry.get(key).and_then(Value::as_object) {
-            for (dep, ver) in m {
+            for (dep, ver) in sorted_entries(m) {
                 if let Some(ver_str) = ver.as_str() {
                     map.insert(dep.clone(), ver_str.to_string());
                 }
@@ -207,7 +202,7 @@ fn collect_deps_v2(entry: &Value) -> BTreeMap<String, String> {
 fn collect_string_map(value: Option<&Value>) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
     if let Some(Value::Object(obj)) = value {
-        for (k, v) in obj {
+        for (k, v) in sorted_entries(obj) {
             if let Some(s) = v.as_str() {
                 map.insert(k.clone(), s.to_string());
             }

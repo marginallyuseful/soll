@@ -2015,9 +2015,8 @@ fn load_lockfile_hashes_for_stamp(
     HashMap::new()
 }
 
-fn print_envelope(mut envelope: serde_json::Value) {
-    envelope.sort_all_objects();
-    println!("{}", serde_json::to_string(&envelope).unwrap());
+fn print_envelope(envelope: serde_json::Value) {
+    println!("{}", soll_core::json::to_string(&envelope).unwrap());
 }
 
 /// Maps a [`GraphTiming`] and an `affected_ms` value to the output [`Timing`] struct.

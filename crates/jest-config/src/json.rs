@@ -11,6 +11,7 @@
 //! [`SkippedConfigKey`] entries rather than silently dropped.
 
 use serde_json::Value;
+use soll_core::json::entries_in_specified_file_order;
 
 use crate::types::{
     ConfigFileRef, ConfigOption, JestConfig, SkipReason, SkippedConfigKey, DEFAULT_TEST_MATCH,
@@ -231,7 +232,7 @@ fn extract_transform(v: &Value, out: &mut Vec<ConfigFileRef>, skipped: &mut Vec<
         None => return,
     };
 
-    for (_pattern, transformer) in obj {
+    for (_pattern, transformer) in entries_in_specified_file_order(obj) {
         match transformer {
             Value::String(s) => {
                 out.push(ConfigFileRef {

@@ -311,7 +311,7 @@ impl SollJni {
 /// build result (file count, edge count, diagnostics).
 pub fn build_graph_inner(root: &str, files: &[String], vfs: &dyn Vfs) -> String {
     let (_inner, result) = SollJni::build(root, files, vfs);
-    serde_json::to_string(&result).expect("JSON serialization must not fail")
+    soll_core::json::to_string(&result).expect("JSON serialization must not fail")
 }
 
 /// Convenience wrapper: builds graph, computes affected set, returns JSON string.
@@ -323,7 +323,7 @@ pub fn get_affected_files_inner(
 ) -> String {
     let (inner, _result) = SollJni::build(root, files, vfs);
     let affected = inner.get_affected_files(changed_files);
-    serde_json::to_string(&affected).expect("JSON serialization must not fail")
+    soll_core::json::to_string(&affected).expect("JSON serialization must not fail")
 }
 
 /// Convenience wrapper: builds graph, computes affected tests, returns JSON string.
@@ -336,7 +336,7 @@ pub fn get_affected_tests_inner(
 ) -> String {
     let (inner, _result) = SollJni::build(root, files, vfs);
     let affected = inner.get_affected_tests(changed_files, test_files);
-    serde_json::to_string(&affected).expect("JSON serialization must not fail")
+    soll_core::json::to_string(&affected).expect("JSON serialization must not fail")
 }
 
 /// Converts a `GraphBuildResult` to a `JniGraphResult`.
@@ -423,7 +423,7 @@ mod jni_exports {
             *guard = Some(inner);
         }
 
-        let json = serde_json::to_string(&result).unwrap_or_default();
+        let json = soll_core::json::to_string(&result).unwrap_or_default();
         env.new_string(json)
             .map(|s| s.into_raw())
             .unwrap_or(std::ptr::null_mut())
@@ -445,7 +445,7 @@ mod jni_exports {
         let json = if let Ok(guard) = INSTANCE.lock() {
             if let Some(ref inner) = *guard {
                 let result = inner.get_affected_files(&changed);
-                serde_json::to_string(&result).unwrap_or_default()
+                soll_core::json::to_string(&result).unwrap_or_default()
             } else {
                 r#"{"error":"graph not built"}"#.to_string()
             }
@@ -480,7 +480,7 @@ mod jni_exports {
         let json = if let Ok(guard) = INSTANCE.lock() {
             if let Some(ref inner) = *guard {
                 let result = inner.get_affected_tests(&changed, &test_files);
-                serde_json::to_string(&result).unwrap_or_default()
+                soll_core::json::to_string(&result).unwrap_or_default()
             } else {
                 r#"{"error":"graph not built"}"#.to_string()
             }

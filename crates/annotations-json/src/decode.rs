@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use soll_core::annotations::{Annotations, TypeTag};
+use soll_core::json::to_sorted_value;
 use soll_core::{GhaJobInfo, SymbolFlow};
 use soll_facts::custom::bun_config::BunTestConfig;
 use soll_facts::custom::kotlin_spring_route::SpringRoute;
@@ -30,8 +31,7 @@ pub fn decode_annotations(annotations: &Annotations) -> HashMap<String, serde_js
         let Some(tag) = TypeTag::from_u8(tag_byte) else {
             continue;
         };
-        if let Some(mut val) = deserialize_by_tag(tag, payload) {
-            val.sort_all_objects();
+        if let Some(val) = deserialize_by_tag(tag, payload) {
             map.insert(entry.key.clone(), val);
         }
     }
@@ -59,7 +59,7 @@ fn deserialize_by_tag(tag: TypeTag, bytes: &[u8]) -> Option<serde_json::Value> {
                     (k, hex)
                 })
                 .collect();
-            serde_json::to_value(hex_map).ok()
+            to_sorted_value(&hex_map).ok()
         }
         TypeTag::GhaJobInfo => try_deser::<GhaJobInfo>(bytes),
         TypeTag::VecGhaJobInfo => try_deser::<Vec<GhaJobInfo>>(bytes),
@@ -81,7 +81,7 @@ fn deserialize_by_tag(tag: TypeTag, bytes: &[u8]) -> Option<serde_json::Value> {
         TypeTag::ContentHash8 => {
             let v: [u8; 8] = postcard::from_bytes(bytes).ok()?;
             let hex: String = v.iter().map(|b| format!("{b:02x}")).collect();
-            serde_json::to_value(hex).ok()
+            to_sorted_value(&hex).ok()
         }
     }
 }
@@ -91,5 +91,5 @@ where
     T: serde::de::DeserializeOwned + serde::Serialize,
 {
     let v: T = postcard::from_bytes(bytes).ok()?;
-    serde_json::to_value(v).ok()
+    to_sorted_value(&v).ok()
 }

@@ -3,6 +3,7 @@
 //! Computes a per-package hash that covers not just the package's own identity
 //! but its entire resolved dependency subtree. See [`compute_composite_hashes`].
 
+use soll_core::json::sorted_entries;
 use std::collections::HashMap;
 
 use crate::types::{PackageCompositeHash, ParsedLockfile};
@@ -137,7 +138,7 @@ pub fn enrich_peer_deps(
             None => continue,
         };
 
-        for (peer_name, _) in peer_deps {
+        for (peer_name, _) in sorted_entries(peer_deps) {
             // Look up the resolved version from the lockfile.
             if let Some(resolved_version) = lockfile
                 .packages

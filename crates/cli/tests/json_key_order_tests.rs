@@ -70,3 +70,47 @@ fn a_plugin_projection_prints_its_envelope_with_sorted_keys() {
 
     assert_eq!(stdout, with_sorted_keys(&stdout));
 }
+
+fn assert_keys_sorted_at_each_level(value: &serde_json::Value, location: &str) {
+    match value {
+        serde_json::Value::Object(map) => {
+            let keys: Vec<&String> = map.keys().collect();
+            let mut sorted = keys.clone();
+            sorted.sort();
+            assert_eq!(keys, sorted, "keys of {location} are not sorted");
+            for (key, child) in map {
+                assert_keys_sorted_at_each_level(child, &format!("{location}.{key}"));
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                assert_keys_sorted_at_each_level(item, &format!("{location}[{index}]"));
+            }
+        }
+        _ => {}
+    }
+}
+
+fn without_timing(stdout: &str) -> String {
+    let mut value: serde_json::Value = serde_json::from_str(stdout)
+        .unwrap_or_else(|e| panic!("soll output was not valid JSON: {e}\nstdout: {stdout}"));
+    value.as_object_mut().unwrap().remove("timing");
+    serde_json::to_string(&value).unwrap()
+}
+
+#[test]
+fn affected_prints_the_same_bytes_with_sorted_keys_on_each_run() {
+    let dir = init_repo_with_a_workflow();
+    let stdouts: Vec<String> = (0..8)
+        .map(|_| stdout_of_soll(dir.path(), &["affected", "--changed", "src/a.ts"]))
+        .collect();
+
+    for stdout in &stdouts {
+        let value: serde_json::Value = serde_json::from_str(stdout).unwrap();
+        assert_keys_sorted_at_each_level(&value, "$");
+    }
+    let first = without_timing(&stdouts[0]);
+    for stdout in &stdouts[1..] {
+        assert_eq!(without_timing(stdout), first);
+    }
+}
