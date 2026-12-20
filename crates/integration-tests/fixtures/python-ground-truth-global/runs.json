@@ -1,0 +1,9 @@
+[
+  {
+    "id": "global",
+    "cwd": ".",
+    "rootdir": ".",
+    "args": [],
+    "editable": ["./setuppy_plug"]
+  }
+]

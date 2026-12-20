@@ -1044,22 +1044,6 @@
     "pattern": 28
   },
   {
-    "id": "raise-tests-hook-tests-conftest",
-    "file": "tests/hook_tests/conftest.py",
-    "kind": "raise-at-import",
-    "find": "\"\"\"tests/hook_tests/conftest.py module.\"\"\"",
-    "replace": "\"\"\"tests/hook_tests/conftest.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
-    "pattern": 29
-  },
-  {
-    "id": "break-hook-xfail-all",
-    "file": "tests/hook_tests/conftest.py",
-    "kind": "break-return",
-    "find": "pytest.mark.skipif(False, reason=\"never skipped\")",
-    "replace": "pytest.mark.xfail(strict=True)",
-    "pattern": 29
-  },
-  {
     "id": "raise-sidefx-side-mod",
     "file": "sidefx/side_mod.py",
     "kind": "raise-at-import",
@@ -1733,5 +1717,215 @@
     "find": "testpaths = [\"tests\", \"docs\"]",
     "replace": "testpaths = [\"tests\", \"docs\"]\nnorecursedirs = [\"side_b_tests\"]",
     "pattern": 62
+  },
+  {
+    "id": "delete-src-basic-math-ops",
+    "file": "src/basic/math_ops.py",
+    "kind": "delete-file",
+    "pattern": 65
+  },
+  {
+    "id": "raise-src-dup-mod",
+    "file": "src/dup/mod.py",
+    "kind": "raise-at-import",
+    "pattern": 67,
+    "find": "\"\"\"src/dup/mod.py module.\"\"\"",
+    "replace": "\"\"\"src/dup/mod.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")"
+  },
+  {
+    "id": "raise-plugins-root-dup-mod",
+    "file": "plugins_root/dup/mod.py",
+    "kind": "raise-at-import",
+    "pattern": 67,
+    "expect": "no-failure",
+    "find": "\"\"\"plugins_root/dup/mod.py module.\"\"\"",
+    "replace": "\"\"\"plugins_root/dup/mod.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")"
+  },
+  {
+    "id": "raise-src-mockpkg-mod",
+    "file": "src/mockpkg/mod.py",
+    "kind": "raise-at-import",
+    "pattern": 68,
+    "find": "\"\"\"src/mockpkg/mod.py module.\"\"\"",
+    "replace": "\"\"\"src/mockpkg/mod.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")"
+  },
+  {
+    "id": "raise-src-stubbed-core",
+    "file": "src/stubbed/core.py",
+    "kind": "raise-at-import",
+    "pattern": 69,
+    "find": "\"\"\"src/stubbed/core.py module.\"\"\"",
+    "replace": "\"\"\"src/stubbed/core.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")"
+  },
+  {
+    "id": "syntax-src-stubbed-core-pyi",
+    "file": "src/stubbed/core.pyi",
+    "kind": "syntax-error",
+    "find": "def scale(x: int) -> int: ...",
+    "replace": "def scale(x: int) -> int ...",
+    "pattern": 69,
+    "expect": "no-failure"
+  },
+  {
+    "id": "config-python-files-add-check-glob",
+    "file": "pyproject.toml",
+    "kind": "break-return",
+    "find": "testpaths = [\"tests\", \"docs\"]",
+    "replace": "testpaths = [\"tests\", \"docs\"]\npython_files = [\"test_*.py\", \"*_test.py\", \"check_*.py\"]",
+    "pattern": 71
+  },
+  {
+    "id": "raise-buildsrc-bsrc-pkg-init",
+    "file": "buildsrc/src/bsrc_pkg/__init__.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"buildsrc/src/bsrc_pkg/__init__.py module.\"\"\"",
+    "replace": "\"\"\"buildsrc/src/bsrc_pkg/__init__.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 73
+  },
+  {
+    "id": "raise-buildsrc-bsrc-pkg-core",
+    "file": "buildsrc/src/bsrc_pkg/core.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"buildsrc/src/bsrc_pkg/core.py module.\"\"\"",
+    "replace": "\"\"\"buildsrc/src/bsrc_pkg/core.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 73
+  },
+  {
+    "id": "raise-tests-anc-top",
+    "file": "tests/anc_tests/anc_top.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"tests/anc_tests/anc_top.py module.\"\"\"",
+    "replace": "\"\"\"tests/anc_tests/anc_top.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 74
+  },
+  {
+    "id": "break-tests-anc-top",
+    "file": "tests/anc_tests/anc_top.py",
+    "kind": "break-return",
+    "find": "return \"top\"",
+    "replace": "return \"broken\"",
+    "pattern": 74
+  },
+  {
+    "id": "raise-src-oversized-big",
+    "file": "src/oversized/big.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"src/oversized/big.py module.\"\"\"",
+    "replace": "\"\"\"src/oversized/big.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 75
+  },
+  {
+    "id": "break-src-oversized-big",
+    "file": "src/oversized/big.py",
+    "kind": "break-return",
+    "find": "return 42",
+    "replace": "return 0",
+    "pattern": 75
+  },
+  {
+    "id": "raise-poetryplug-plugin",
+    "file": "poetryplug/poetryplug_mod/plugin.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"poetryplug/poetryplug_mod/plugin.py module.\"\"\"",
+    "replace": "\"\"\"poetryplug/poetryplug_mod/plugin.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 76
+  },
+  {
+    "id": "raise-poetryplug-init",
+    "file": "poetryplug/poetryplug_mod/__init__.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"poetryplug/poetryplug_mod/__init__.py module.\"\"\"",
+    "replace": "\"\"\"poetryplug/poetryplug_mod/__init__.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 76
+  },
+  {
+    "id": "break-poetryplug-fixture",
+    "file": "poetryplug/poetryplug_mod/plugin.py",
+    "kind": "break-return",
+    "find": "return \"poetry\"",
+    "replace": "return \"broken\"",
+    "pattern": 76
+  },
+  {
+    "id": "raise-cfgplug-plugin",
+    "file": "cfgplug/cfgplug_mod/plugin.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"cfgplug/cfgplug_mod/plugin.py module.\"\"\"",
+    "replace": "\"\"\"cfgplug/cfgplug_mod/plugin.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 76
+  },
+  {
+    "id": "raise-cfgplug-init",
+    "file": "cfgplug/cfgplug_mod/__init__.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"cfgplug/cfgplug_mod/__init__.py module.\"\"\"",
+    "replace": "\"\"\"cfgplug/cfgplug_mod/__init__.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 76
+  },
+  {
+    "id": "break-cfgplug-fixture",
+    "file": "cfgplug/cfgplug_mod/plugin.py",
+    "kind": "break-return",
+    "find": "return \"cfg\"",
+    "replace": "return \"broken\"",
+    "pattern": 76
+  },
+  {
+    "id": "raise-localplug-init",
+    "file": "localplug/src/localplug_mod/__init__.py",
+    "kind": "raise-at-import",
+    "find": "\"\"\"localplug/src/localplug_mod/__init__.py module.\"\"\"",
+    "replace": "\"\"\"localplug/src/localplug_mod/__init__.py module.\"\"\"\nraise RuntimeError(\"mutation: import-time failure\")",
+    "pattern": 60
+  },
+  {
+    "id": "addopts-no-plugin-localplug",
+    "file": "pyproject.toml",
+    "kind": "break-return",
+    "find": "--doctest-glob=test*.txt\"",
+    "replace": "--doctest-glob=test*.txt -p no:localplug\"",
+    "pattern": 77
+  },
+  {
+    "id": "addopts-import-mode-importlib",
+    "file": "pyproject.toml",
+    "kind": "break-return",
+    "find": "--doctest-glob=test*.txt\"",
+    "replace": "--doctest-glob=test*.txt --import-mode=importlib\"",
+    "pattern": 77
+  },
+  {
+    "id": "addopts-override-python-files",
+    "file": "pyproject.toml",
+    "kind": "break-return",
+    "find": "--doctest-glob=test*.txt\"",
+    "replace": "--doctest-glob=test*.txt -o python_files=check_*.py\"",
+    "pattern": 77,
+    "expect": "no-failure"
+  },
+  {
+    "id": "addopts-path-argument",
+    "file": "pyproject.toml",
+    "kind": "break-return",
+    "find": "--doctest-glob=test*.txt\"",
+    "replace": "--doctest-glob=test*.txt tests/test_basic_math.py\"",
+    "pattern": 77
+  },
+  {
+    "id": "addopts-pyargs",
+    "file": "pyproject.toml",
+    "kind": "break-return",
+    "find": "--doctest-glob=test*.txt\"",
+    "replace": "--doctest-glob=test*.txt --pyargs\"",
+    "pattern": 77,
+    "expect": "no-failure"
+  },
+  {
+    "id": "addopts-pyargs-test-package",
+    "file": "pyproject.toml",
+    "kind": "break-return",
+    "find": "--doctest-glob=test*.txt\"",
+    "replace": "--doctest-glob=test*.txt --pyargs tests.pkg_tests\"",
+    "pattern": 77
   }
 ]
