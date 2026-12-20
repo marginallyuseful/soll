@@ -104,6 +104,25 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun scripts/check-plans.ts
 
+  check-npm-publish:
+    needs: scope
+    if: |
+      !cancelled() && (
+        contains(needs.scope.outputs.affected-files || '', '"\.github/workflows/ci.yml"') ||
+        contains(needs.scope.outputs.affected-files || '', '"\.github/actions/publish-npm/') ||
+        contains(needs.scope.outputs.affected-files || '', '"scripts/__tests__/npm-trusted-publishing.test.ts"') ||
+        contains(needs.scope.outputs.affected-files || '', '"packages/') ||
+        contains(needs.scope.outputs.affected-files || '', '"crates/napi/') ||
+        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), 'check-npm-publish') ||
+        contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), '*')
+      )
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    steps:
+      - uses: marginallyuseful/actions/soll-checkout@main
+      - uses: ./.github/actions/mise
+      - run: bun install --frozen-lockfile
+      - run: bun test ./.github/actions/publish-npm ./scripts/__tests__/npm-trusted-publishing.test.ts
+
   check-crates:
     needs: scope
     if: |
@@ -459,7 +478,6 @@ jobs:
       - run: bun run --filter './packages/*' build
       - run: bun run --filter './packages/*' typecheck
       - run: bun run --filter './packages/*' test
-      - run: bun test ./.github/actions/publish-npm ./scripts/__tests__/npm-trusted-publishing.test.ts
 
   # ─── Publish npm ──────────────────────────────────────────────────
   publish-npm:
