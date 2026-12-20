@@ -409,6 +409,7 @@ The ground-truth corpus has mutations for these gaps. The mutation check measure
   The check indexes the identifiers of a scope once and caches the field check, so its cost is linear in the scope size. A record from an imported helper keeps the site.
 
 - Each way to write text or bytes into a temporary file is a temporary write: `write_text`, `write_bytes`, `file.write`, `writelines`, `print(file=)`, `open(p, "w").write`, an alias of one of these and `functools.partial` of one of these. The written value is harmless only when each part is a constant, a temporary value or data that does not come from a path expression. Each other value gives an Unbounded site at the write. A path expression that does not evaluate is not harmless.
+- A path text that a call gives to a process also gives an Unbounded site. The channels are the `input=` and `env=` keywords of `subprocess.run`, `call`, `check_call`, `check_output` and `Popen`, and the argument of `X.communicate()` and `X.stdin.write()` on any object. A constant part is harmless, as in a temporary write. Other channels are limit L5.
 - The walk that checks a written text for path text follows these forms:
   - each part of a string, a concatenated string and an f-string;
   - a local name, to the text that it is bound to;
@@ -631,9 +632,11 @@ A second measurement ran soll on 20 commits of three public repositories. For ea
 
 | Repository | Commits | Median share | Main cause of the share                 |
 | ---------- | ------- | ------------ | --------------------------------------- |
-| flask      | 20      | 1.0          | a manifest change in 18 of 20 commits   |
+| flask      | 20      | 1.0          | a manifest change in 4 of 20 commits    |
 | httpx      | 20      | 0.065        | not measured                            |
 | pre-commit | 20      | 1.0          | `unreadEntryPoints` in 20 of 20 commits |
+
+For flask, the range is the last 20 non-merge commits at HEAD 49943b5a. A manifest change (`manifestChanged`) occurs in 4 of the 20 commits. In the other 16 commits, each test reaches `src/flask`, so soll selects all test files without `runAll`.
 
 ### 7. Crate changes
 
@@ -727,9 +730,13 @@ The owner decided that a form that only a constructed input reaches is a named l
 
   Effect: soll reads a fixture as temporary, and a test that reads a repository path through it can be missed.
 
+  A sys.path edit has the same effect (the FixtureParam class). Example: `class TestB: X = repo_dir` next to a temporary fixture `X`, and `def add_path(X): sys.path.insert(0, str(X))`. soll reads X as temporary, so the edit gives no site.
+
+  A read through a fixture name that module scope binds to a repository path is not L1. Example: `X = repo_fixture` with an imported `repo_fixture`. The read gives a Param site, and this is the class 2 gap (issue #181).
+
 - **L2. A hook bound by assignment.** Example: `pytest_collection_finish = _count` in a `conftest.py`. soll gives `afterDeselectHook` only for a `def` hook. Effect: a selected test that reads `session.items` can get another result than in the full run.
 - **L4. A text that goes through a container into a temporary script.** Examples: a dict that maps a script path to its text, and a list of lines. Effect: a test that runs the script with a repository path in the text can be missed.
-- **L5. A text with a repository path in other process channels.** Examples: `env=` of `os.exec*e` and `os.spawn*e`, and the stdin of asyncio subprocesses. Effect: a test that runs a program with that text can be missed.
+- **L5. A text with a repository path in other process channels** (see "File reads"). Examples: the `env` argument of `os.exec*e` and `os.spawn*e`, and a stdin stream with another name, for example `w = p.stdin` and then `w.write(text)`. Effect: a test that runs a program with that text can be missed.
 - **L6. A shell word with `$`, a backquote or `~`** (see "Data arguments"). Example: `subprocess.run("tool $HOME/x.txt", shell=True)` where the word names a repository file. Effect: the word gives no record, and a change of that file can be missed.
 - **L7. A value that names the working directory, the directory of the file or one of their ancestors, in a literal or a working-directory value** (see "Data arguments"). Examples: `.`, `..` and `Path.cwd()`. A computed value anchored at `__file__` gives a record. Effect: a tool that reads the directory as a whole has no edge to the files below it.
 - **L8. The argument list of the CI command.** The entry has one `--deselect` pair for each unselected test file. With a path of 30 characters, 3 000 test files give about 174 000 bytes with the pointers (126 000 bytes of strings and 48 000 bytes of pointers). The argument size limit of a default Linux system is 2 MiB (`getconf ARG_MAX` gives 2097152), for the strings and their pointers. Effect: with this path length, a repository with about 36 000 test files reaches the limit, and the command does not start.
