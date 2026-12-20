@@ -246,8 +246,12 @@ fn collect_matching(
     interner: &mut Interner,
     diagnostics: &mut DiagnosticBag,
 ) -> Option<CollectorOutput> {
-    pass.selects(collector, ctx.path)
-        .then(|| collector.collect(ctx, interner, diagnostics))
+    if !pass.selects(collector, ctx.path) {
+        return None;
+    }
+    #[allow(clippy::disallowed_methods)]
+    let output = collector.collect(ctx, interner, diagnostics);
+    Some(output)
 }
 
 /// Size in bytes above which a file is included without parsing.

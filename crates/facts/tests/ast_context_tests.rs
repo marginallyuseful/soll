@@ -4,7 +4,9 @@
 //! 1. AstContext enum has TypeScript and Kotlin variants
 //! 2. Existing TS collectors still work with AstContext::TypeScript
 //! 3. Collectors correctly skip non-matching language variants
+mod common;
 
+use common::collect_for_test;
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
@@ -93,7 +95,7 @@ mod ast_context {
         };
 
         let collector = JestMockCollector::new();
-        let output = collector.collect(&ctx, &mut interner, &mut diagnostics);
+        let output = collect_for_test(&collector, &ctx, &mut interner, &mut diagnostics);
 
         assert!(
             !output.import_actions.is_empty(),

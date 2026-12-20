@@ -8,7 +8,9 @@
 //! 4. Returns default output for non-matching AST contexts.
 //! 5. Has the correct `data_file_filter` glob patterns.
 //! 6. Has `None` for `file_filter` and empty `languages`.
+mod common;
 
+use common::collect_for_test;
 use soll_core::{DiagnosticBag, FileId, InternId, Interner, RootRelativePath};
 use soll_facts::custom::{
     bun_config::{BunConfigCollector, BunTestConfig},
@@ -49,7 +51,12 @@ fn collect_toml(
         imports: &[],
     };
 
-    let output = BunConfigCollector::new().collect(&ctx, &mut interner, &mut diagnostics);
+    let output = collect_for_test(
+        &BunConfigCollector::new(),
+        &ctx,
+        &mut interner,
+        &mut diagnostics,
+    );
     (output.annotations, diagnostics)
 }
 
@@ -252,7 +259,12 @@ fn kotlin_ast_context_returns_empty_output() {
         imports: &[],
     };
 
-    let output = BunConfigCollector::new().collect(&ctx, &mut interner, &mut diagnostics);
+    let output = collect_for_test(
+        &BunConfigCollector::new(),
+        &ctx,
+        &mut interner,
+        &mut diagnostics,
+    );
     assert!(output.annotations.is_empty());
     assert!(output.import_actions.is_empty());
     assert!(diagnostics.is_empty());

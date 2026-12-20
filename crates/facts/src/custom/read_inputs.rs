@@ -704,6 +704,7 @@ mod tests {
     use oxc_span::SourceType;
     use soll_core::{FileId, InternId, RootRelativePath};
 
+    #[allow(clippy::disallowed_methods)]
     fn collect_output(path: &str, source: &str) -> CollectorOutput {
         let allocator = Allocator::default();
         let parsed = Parser::new(&allocator, source, SourceType::ts()).parse();
@@ -1126,6 +1127,7 @@ mod tests {
         );
     }
 
+    #[allow(clippy::disallowed_methods)]
     fn collect_module_literals(path: &str, source: &str) -> (Vec<String>, Vec<String>) {
         let allocator = Allocator::default();
         let parsed = Parser::new(&allocator, source, SourceType::ts()).parse();
