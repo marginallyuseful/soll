@@ -1,6 +1,6 @@
 use tree_sitter::Node;
 
-use super::analysis::{ends_with, is_exactly, ScopeRef};
+use super::analysis::{ends_with, is_exactly, Binding, ScopeRef};
 use super::extract::span_of;
 use super::imports::embedded_imports;
 use super::literals::has_file_suffix;
@@ -89,6 +89,7 @@ impl<'t> Extractor<'_, 't> {
         self.sys_modules_call(call, function, &args);
         self.package_reader_call(call, names.as_deref(), &args, chain);
         self.chdir_call(call, function, &args, chain);
+        self.temporary_write_call(call, function, &args, chain);
         self.pytest_plugins_call(call, function, &args, chain);
         self.path_arguments(call, &args, chain);
     }
@@ -581,8 +582,9 @@ impl<'t> Extractor<'_, 't> {
         chain: &[ScopeRef<'t>],
     ) {
         let receiver = function.child_by_field_name("object");
-        let target = match self.method_name(function).as_deref() {
+        let target = match self.directory_method(function, chain).as_deref() {
             Some("chdir") => args.get(0, "path").or(receiver),
+            Some("fchdir") => args.get(0, "fd"),
             Some("as_cwd") => receiver,
             _ => None,
         };
@@ -598,6 +600,59 @@ impl<'t> Extractor<'_, 't> {
             let class = self.param_class(target, chain);
             self.push_site(call, PythonSiteKind::ReaderUnresolved, Some(class));
         }
+    }
+
+    fn temporary_write_call(
+        &mut self,
+        call: Node<'t>,
+        function: Node<'t>,
+        args: &Args<'t>,
+        chain: &[ScopeRef<'t>],
+    ) {
+        let Some(receiver) = function.child_by_field_name("object") else {
+            return;
+        };
+        let is_write = matches!(
+            self.method_name(function).as_deref(),
+            Some("write_text" | "write_bytes")
+        );
+        if is_write
+            && self.analysis.eval_path(receiver, chain, 0) == PathEval::External
+            && args
+                .values()
+                .any(|argument| self.analysis.has_repository_path(argument, chain))
+        {
+            self.push_site(
+                call,
+                PythonSiteKind::ReaderUnresolved,
+                Some(PythonSiteClass::Unbounded),
+            );
+        }
+    }
+
+    fn directory_method(&self, function: Node<'t>, chain: &[ScopeRef<'t>]) -> Option<String> {
+        match function.kind() {
+            "call" => self.getattr_name(function, chain),
+            "identifier" => match self
+                .analysis
+                .lookup(text(function, self.analysis.source), chain)
+            {
+                Some((_, [Binding::Assign(value)])) if value.kind() == "attribute" => {
+                    self.method_name(*value)
+                }
+                _ => self.method_name(function),
+            },
+            _ => self.method_name(function),
+        }
+    }
+
+    fn getattr_name(&self, call: Node<'t>, chain: &[ScopeRef<'t>]) -> Option<String> {
+        let callee = call.child_by_field_name("function")?;
+        if callee.kind() != "identifier" || text(callee, self.analysis.source) != "getattr" {
+            return None;
+        }
+        let args = Args::of(call, self.analysis.source);
+        self.analysis.const_string(args.get(1, "name")?, chain, 0)
     }
 
     fn target_call(&self, function: Node<'t>, names: Option<&[String]>) -> Option<TargetCall> {

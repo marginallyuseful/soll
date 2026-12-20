@@ -9,8 +9,8 @@ use super::syntax::{
     is_comprehension, named_children, parameter_form, text, unwrap_parentheses, Args, ParameterForm,
 };
 use super::{
-    PythonFixtureValue, PythonSiteClass, PYTHON_COMPUTED_FIXTURE_NAMES, PYTHON_FIXTURES,
-    PYTHON_PARAMETRIZED,
+    PythonFixtureValue, PythonPathAnchor, PythonSiteClass, PYTHON_AUTOUSE_OTHER,
+    PYTHON_COMPUTED_FIXTURE_NAMES, PYTHON_FIXTURES, PYTHON_PARAMETRIZED,
 };
 
 const FIXTURE_DECORATORS: &[&str] = &["fixture", "yield_fixture"];
@@ -18,6 +18,17 @@ const FIXTURE_DECORATORS: &[&str] = &["fixture", "yield_fixture"];
 const LINK_METHODS: &[&str] = &["symlink_to", "hardlink_to"];
 
 const LINK_FUNCTIONS: &[&[&str]] = &[&["os", "symlink"], &["os", "link"]];
+
+const BUILT_IN_REQUESTS: &[&str] = &[
+    "tmp_path",
+    "tmpdir",
+    "tmp_path_factory",
+    "tmpdir_factory",
+    "monkeypatch",
+    "request",
+];
+
+const TEMPORARY_NAMES: &[&str] = &["tmp_path", "tmpdir", "tmp_path_factory", "tmpdir_factory"];
 
 const NESTED_SCOPES: &[&str] = &["function_definition", "lambda", "class_definition"];
 
@@ -27,6 +38,7 @@ pub(super) struct FixtureFacts {
     definitions: BTreeMap<String, Vec<(usize, PythonFixtureValue)>>,
     parametrized: Vec<String>,
     computed_names: bool,
+    autouse_other: bool,
 }
 
 impl FixtureFacts {
@@ -50,6 +62,9 @@ impl FixtureFacts {
         }
         if self.computed_names {
             annotations.set(&PYTHON_COMPUTED_FIXTURE_NAMES, &true);
+        }
+        if self.autouse_other {
+            annotations.set(&PYTHON_AUTOUSE_OTHER, &true);
         }
     }
 }
@@ -103,7 +118,9 @@ impl<'t> Analysis<'t> {
             definitions: BTreeMap::new(),
             parametrized: Vec::new(),
             computed_names: false,
+            autouse_other: false,
         };
+        let mut fixtures = Vec::new();
         if self.is_conftest_or_test_module() {
             self.add_module_bindings(root, &mut facts);
         }
@@ -113,6 +130,7 @@ impl<'t> Analysis<'t> {
             match node.kind() {
                 "function_definition" => match self.fixture_name(node) {
                     Some(FixtureName::Literal(name)) => {
+                        fixtures.push((name.clone(), node));
                         let value = self.fixture_value(node);
                         let definition = (node.start_byte(), value);
                         facts.definitions.entry(name).or_default().push(definition);
@@ -128,7 +146,108 @@ impl<'t> Analysis<'t> {
                 _ => {}
             }
         }
+        self.mark_fixtures_with_other_requests(&fixtures, &mut facts);
+        facts.autouse_other = fixtures.iter().any(|(name, function)| {
+            self.is_autouse(*function)
+                && definition_value(&facts, name, *function) == Some(&PythonFixtureValue::Other)
+        });
         facts
+    }
+
+    fn mark_fixtures_with_other_requests(
+        &self,
+        fixtures: &[(String, Node<'t>)],
+        facts: &mut FixtureFacts,
+    ) {
+        let requests: Vec<Vec<&'t str>> = fixtures
+            .iter()
+            .map(|(_, function)| self.requested_parameters(*function))
+            .collect();
+        let mut dependents: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for (index, requested) in requests.iter().enumerate() {
+            for name in requested {
+                dependents.entry(name).or_default().push(index);
+            }
+        }
+        let mut pending: Vec<usize> = (0..fixtures.len()).collect();
+        while let Some(index) = pending.pop() {
+            let (name, function) = &fixtures[index];
+            let returned = match definition_value(facts, name, *function) {
+                Some(PythonFixtureValue::Other) | None => continue,
+                Some(PythonFixtureValue::Parameter(parameter)) => Some(parameter.clone()),
+                Some(_) => None,
+            };
+            let has_other_request = requests[index].iter().any(|requested| {
+                !BUILT_IN_REQUESTS.contains(requested)
+                    && returned.as_deref() != Some(*requested)
+                    && !is_temporary_fixture(facts, requested)
+            });
+            if has_other_request {
+                set_definition_value(facts, name, *function, PythonFixtureValue::Other);
+                pending.extend(dependents.get(name.as_str()).into_iter().flatten());
+            }
+        }
+    }
+
+    fn is_autouse(&self, function: Node<'t>) -> bool {
+        function
+            .parent()
+            .filter(|parent| parent.kind() == "decorated_definition")
+            .map(named_children)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|child| child.kind() == "decorator")
+            .filter_map(|decorator| named_children(decorator).into_iter().next())
+            .filter(|expression| {
+                expression.kind() == "call" && self.is_fixture_decorator(*expression)
+            })
+            .any(|call| {
+                let args = Args::of(call, self.source);
+                args.opaque
+                    || args.keyword("autouse").is_some_and(|value| {
+                        !matches!(text(value, self.source), "False" | "0" | "None")
+                    })
+            })
+    }
+
+    /// Tells if a node of an argument has a path value anchored in the repository.
+    /// Literals do not count, because a literal text in a temporary file reads nothing.
+    pub(super) fn has_repository_path(&self, argument: Node<'t>, chain: &[ScopeRef<'t>]) -> bool {
+        let mut pending = vec![argument];
+        while let Some(node) = pending.pop() {
+            if node.kind() != "string" && node.kind() != "string_content" {
+                if let PathEval::Repo(value) = self.eval_path(node, chain, 0) {
+                    if matches!(
+                        value.anchor,
+                        PythonPathAnchor::FileDir
+                            | PythonPathAnchor::Cwd
+                            | PythonPathAnchor::ModuleFile(_)
+                    ) {
+                        return true;
+                    }
+                    continue;
+                }
+            }
+            pending.extend(named_children(node));
+        }
+        false
+    }
+
+    fn has_temporary_receiver(&self, callee: Node<'t>, chain: &[ScopeRef<'t>]) -> bool {
+        let Some(receiver) = callee.child_by_field_name("object") else {
+            return false;
+        };
+        if self.eval_path(receiver, chain, 0) == PathEval::External {
+            return true;
+        }
+        let Some(function) = chain.last().map(|scope| scope.node) else {
+            return false;
+        };
+        self.requested_parameters(function).iter().any(|parameter| {
+            self.with_temporary_parameter(function, parameter, || {
+                self.eval_path(receiver, chain, 0) == PathEval::External
+            })
+        })
     }
 
     fn add_module_bindings(&self, root: Node<'t>, facts: &mut FixtureFacts) {
@@ -172,6 +291,26 @@ impl<'t> Analysis<'t> {
             "attribute" => node
                 .child_by_field_name("attribute")
                 .is_some_and(|attribute| text(attribute, self.source) == "__dict__"),
+            "call" => self.is_namespace_write_call(node),
+            _ => false,
+        }
+    }
+
+    fn is_namespace_write_call(&self, call: Node<'t>) -> bool {
+        let Some(callee) = call
+            .child_by_field_name("function")
+            .filter(|callee| callee.kind() == "identifier")
+        else {
+            return false;
+        };
+        match text(callee, self.source) {
+            "exec" | "eval" => true,
+            "setattr" => Args::of(call, self.source)
+                .get(0, "obj")
+                .filter(|object| object.kind() == "subscript")
+                .and_then(|object| object.child_by_field_name("value"))
+                .and_then(|value| self.dotted_names(value))
+                .is_some_and(|names| is_exactly(&names, &["sys", "modules"])),
             _ => false,
         }
     }
@@ -573,7 +712,16 @@ fn calls_beyond_known_paths<'t>(
             return true;
         };
         if callee.kind() != "identifier" {
-            match analysis.is_allowed_method_call(callee) {
+            let chain = scope_chain(node);
+            let receiver_fits = analysis.dotted_names(callee).is_some_and(|names| {
+                ALLOWED_DOTTED_FUNCTIONS
+                    .iter()
+                    .any(|expected| is_exactly(&names, expected))
+            }) || analysis.has_temporary_receiver(callee, &chain);
+            let arguments_fit = !Args::of(node, analysis.source)
+                .values()
+                .any(|argument| analysis.has_repository_path(argument, &chain));
+            match analysis.is_allowed_method_call(callee) && receiver_fits && arguments_fit {
                 true => continue,
                 false => return true,
             }
@@ -648,4 +796,46 @@ fn scope_chain(node: Node<'_>) -> Vec<ScopeRef<'_>> {
     }
     chain.reverse();
     chain
+}
+
+fn definition_value<'f>(
+    facts: &'f FixtureFacts,
+    name: &str,
+    function: Node<'_>,
+) -> Option<&'f PythonFixtureValue> {
+    facts
+        .definitions
+        .get(name)?
+        .iter()
+        .find(|(start, _)| *start == function.start_byte())
+        .map(|(_, value)| value)
+}
+
+fn set_definition_value(
+    facts: &mut FixtureFacts,
+    name: &str,
+    function: Node<'_>,
+    value: PythonFixtureValue,
+) {
+    let found = facts.definitions.get_mut(name).and_then(|values| {
+        values
+            .iter_mut()
+            .find(|(start, _)| *start == function.start_byte())
+    });
+    if let Some((_, current)) = found {
+        *current = value;
+    }
+}
+
+fn is_temporary_fixture(facts: &FixtureFacts, name: &str) -> bool {
+    facts.definitions.get(name).is_some_and(|values| {
+        !values.is_empty()
+            && values.iter().all(|(_, value)| match value {
+                PythonFixtureValue::Temporary => true,
+                PythonFixtureValue::Parameter(parameter) => {
+                    TEMPORARY_NAMES.contains(&parameter.as_str())
+                }
+                PythonFixtureValue::Other => false,
+            })
+    })
 }

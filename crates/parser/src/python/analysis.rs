@@ -7,6 +7,7 @@ use super::derivation::Derivation;
 use super::helpers::Frame;
 use super::imports::compact;
 use super::loops::ContainerUseIndex;
+use super::objects::RecordUseIndex;
 use super::paths::PathEval;
 use super::syntax::{field_children, named_children, parameter_form, text, ParameterForm};
 use super::PythonPathAnchor;
@@ -130,6 +131,7 @@ pub(super) struct Analysis<'t> {
     loop_passes: Cell<usize>,
     loop_nest_passes: Cell<(usize, usize)>,
     pub(super) container_uses: ContainerUseIndex<'t>,
+    pub(super) record_uses: RecordUseIndex<'t>,
 }
 
 const TYPING_FLAGS: &[&str] = &["typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"];
@@ -169,6 +171,7 @@ impl<'t> Analysis<'t> {
             loop_passes: Cell::new(0),
             loop_nest_passes: Cell::new((usize::MAX, 0)),
             container_uses: ContainerUseIndex::default(),
+            record_uses: RecordUseIndex::default(),
         };
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {

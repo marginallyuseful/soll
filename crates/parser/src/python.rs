@@ -247,6 +247,11 @@ pub const PYTHON_TEMP_PARAM_USES: AnnotationKey<Vec<String>> =
 pub const PYTHON_COMPUTED_FIXTURE_NAMES: AnnotationKey<bool> =
     AnnotationKey::new("python.computed_fixture_names", TypeTag::Bool);
 
+/// Annotation key set to `true` when an autouse fixture of the file has the value other.
+/// The taint step reads it, because such a fixture can fill a temporary path of each test from the repository.
+pub const PYTHON_AUTOUSE_OTHER: AnnotationKey<bool> =
+    AnnotationKey::new("python.autouse_other", TypeTag::Bool);
+
 /// Annotation key set to `true` when the module has a top-level `if __name__ == "__main__":` block.
 pub const PYTHON_SCRIPT: AnnotationKey<bool> = AnnotationKey::new("python.script", TypeTag::Bool);
 

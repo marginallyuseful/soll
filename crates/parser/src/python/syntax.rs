@@ -136,6 +136,10 @@ impl<'t> Args<'t> {
             .map(|(_, value)| *value)
     }
 
+    pub(super) fn keyword_names(&self) -> impl Iterator<Item = &str> + '_ {
+        self.keywords.iter().map(|(name, _)| name.as_str())
+    }
+
     pub(super) fn has_keyword(&self, keyword: &str) -> bool {
         self.keywords.iter().any(|(name, _)| name == keyword)
     }

@@ -14,11 +14,10 @@ const BASE_KEEPING_METHODS: &[&str] = &[
     "resolve",
     "absolute",
     "as_posix",
-    "relative_to",
     "mktemp",
     "getbasetemp",
 ];
-const BASE_KEEPING_ATTRIBUTES: &[&str] = &["parent", "parents", "name", "stem", "suffix"];
+const BASE_KEEPING_ATTRIBUTES: &[&str] = &["parent", "parents"];
 const TEMPORARY_NAMES: &[&str] = &["tmp_path", "tmpdir", "tmp_path_factory", "tmpdir_factory"];
 
 const PATH_CONSTRUCTORS: &[&str] = &["Path", "PurePath", "PosixPath", "PurePosixPath"];
