@@ -75,7 +75,8 @@ impl GeneratedSetup {
     ///
     /// Existing rules come first in their order. A detected rule with the output of an existing
     /// rule is dropped, so the existing rule wins. The globs of both sources are sorted and
-    /// deduplicated. Returns an error text when a section of the file does not parse.
+    /// deduplicated. A group of uncovered imports is dropped when a rule has an output below its
+    /// directory. Returns an error text when a section of the file does not parse.
     pub fn merge_existing(&mut self, existing_toml: &str) -> Result<(), String> {
         let parsed: toml::Value =
             toml::from_str(existing_toml).map_err(|error| format!("soll.toml: {error}"))?;
@@ -105,6 +106,11 @@ impl GeneratedSetup {
         self.generated_files.extend(generated.files);
         self.generated_files.sort_unstable();
         self.generated_files.dedup();
+        let rules = &self.rules;
+        self.uncovered.retain(|group| {
+            let prefix = format!("{}/", group.directory);
+            !rules.iter().any(|rule| rule.output.starts_with(&prefix))
+        });
         Ok(())
     }
 }
