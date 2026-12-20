@@ -78,7 +78,9 @@ const PATH_JOINS: [&str; 2] = ["join", "resolve"];
 /// first argument has no literal path sets [`TEST_SCANS_PACKAGE`] on a test
 /// entry file (`*.test.*` or `*.spec.*`), never on a helper. The call counts
 /// only when its callee is bound to an import or a `require` of a file system
-/// or bundler module, or is a member of such a binding.
+/// or bundler module, or is a member of such a binding. The literal path of
+/// such a call that has no `/` gets a second entry with a trailing `/`, so
+/// that it still names a directory.
 #[derive(Debug)]
 pub struct TestInputsCollector {
     filter: FileFilter,
@@ -360,13 +362,12 @@ impl<'a> Visit<'a> for InputVisitor {
         if let Some(joined) = joined_literal(call) {
             self.literals.push(joined);
         }
-        if self.bindings.is_input_call(call)
-            && !call
-                .arguments
-                .first()
-                .is_some_and(|argument| literal_path(argument).is_some())
-        {
-            self.scans_package = true;
+        if self.bindings.is_input_call(call) {
+            match call.arguments.first().and_then(literal_path) {
+                Some(path) if !path.contains('/') => self.literals.push(format!("{path}/")),
+                Some(_) => {}
+                None => self.scans_package = true,
+            }
         }
         walk::walk_call_expression(self, call);
     }
@@ -422,6 +423,19 @@ mod tests {
             literals.contains(&"../MARKS.md".to_string()),
             "{literals:?}"
         );
+        assert!(!scans);
+    }
+
+    #[test]
+    fn test_inputs_collector_gives_the_bare_path_of_an_input_call_a_trailing_slash() {
+        let (literals, scans) = collect(
+            "packages/app/test/a.test.ts",
+            "import { readdirSync } from \"node:fs\";\nconst a = \"docs\";\nreaddirSync(join(process.cwd(), \"src\"));\nreaddirSync(\"lib/x\");\n",
+        );
+        assert!(literals.contains(&"src/".to_string()));
+        assert!(literals.contains(&"src".to_string()));
+        assert!(!literals.contains(&"docs/".to_string()));
+        assert!(!literals.contains(&"lib/x/".to_string()));
         assert!(!scans);
     }
 
