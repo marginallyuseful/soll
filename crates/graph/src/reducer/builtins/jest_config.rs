@@ -385,7 +385,7 @@ const TEST_SUFFIXES: &[&str] = &[
 /// This is a cheap O(1) check that returns `true` for any file containing
 /// a test-related substring. False positives are OK (the glob check refines);
 /// false negatives would miss test files, so the list covers all standard Jest patterns.
-pub fn might_be_test_file(file_path: &str) -> bool {
+fn might_be_test_file(file_path: &str) -> bool {
     TEST_SUFFIXES.iter().any(|s| file_path.contains(s))
 }
 

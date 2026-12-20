@@ -1,28 +1,27 @@
-//! Bazel labels for the affected test files.
+//! Bazel labels for the affected files.
 //!
-//! Maps each affected test file to the label of its nearest Bazel package,
+//! Maps each affected file to the label of its nearest Bazel package,
 //! for `soll affected --format bazel-labels`.
 
 use std::collections::{BTreeSet, HashMap};
 
-use soll_graph::reducer::builtins::jest_config::might_be_test_file;
-
 /// The label that selects every target of the workspace.
 pub const WORKSPACE_LABEL: &str = "//...";
 
-/// The Bazel labels that cover a set of affected test files.
+/// The Bazel labels that cover a set of affected files.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct BazelLabels {
     /// One `//dir:all` label per package that holds an affected test file,
     /// sorted and without duplicates. The root package is `//:all`.
     pub labels: BTreeSet<String>,
-    /// The number of affected test files that have no Bazel package.
+    /// The number of affected files that have no Bazel package.
     pub unpackaged: usize,
 }
 
 /// Maps root-relative `paths` to the labels of their Bazel packages.
 ///
-/// A path counts as a test file when [`might_be_test_file`] accepts it.
+/// Every path maps to its package, whatever its language. `bazel test
+/// //pkg:all` runs only the test rules of the package.
 /// `is_package_dir` receives a root-relative directory, with `""` for the
 /// root, and tells whether it has a `BUILD` or `BUILD.bazel` file. The
 /// answer for each directory is computed once.
@@ -32,7 +31,7 @@ pub fn bazel_labels<'a>(
 ) -> BazelLabels {
     let mut cache: HashMap<String, Option<String>> = HashMap::new();
     let mut result = BazelLabels::default();
-    for path in paths.into_iter().filter(|path| might_be_test_file(path)) {
+    for path in paths {
         match nearest_package(parent_dir(path), &mut cache, is_package_dir) {
             Some(package) => {
                 result.labels.insert(label_of(&package));

@@ -310,7 +310,7 @@ struct AffectedArgs {
         value_enum,
         default_value_t = AffectedFormat::Json,
         conflicts_with_all = ["plugin", "explain"],
-        help = "Output format: json prints the envelope, bazel-labels prints one label per affected Bazel package with a test file"
+        help = "Output format: json prints the envelope, bazel-labels prints one label per Bazel package with an affected file"
     )]
     format: AffectedFormat,
 }
@@ -979,7 +979,7 @@ fn print_bazel_labels(
         }
         if result.unpackaged > 0 {
             eprintln!(
-                "soll: {} affected test file(s) have no Bazel package",
+                "soll: {} affected file(s) have no Bazel package",
                 result.unpackaged
             );
         }
@@ -989,10 +989,10 @@ fn print_bazel_labels(
         let _ = handle.join();
     }
 
+    for error in errors {
+        eprintln!("soll: {}", error.message);
+    }
     if args.strict && !errors.is_empty() {
-        for error in errors {
-            eprintln!("soll: {}", error.message);
-        }
         return 1;
     }
     0

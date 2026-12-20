@@ -28,7 +28,7 @@ soll affected --changed src/a.ts src/b.ts
 soll affected --changed src/a.ts pnpm-lock.yaml
 soll affected --base main
 
-# Bazel labels of the packages with an affected test file:
+# Bazel labels of the packages with an affected file:
 bazel test $(soll affected --base main --format bazel-labels)
 ```
 
