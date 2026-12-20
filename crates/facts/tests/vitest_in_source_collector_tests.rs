@@ -5,7 +5,9 @@
 //! - `@vitest-environment` directives in leading comments (before first statement)
 //!
 //! Both annotations are independent — a file may have either, both, or neither.
+mod common;
 
+use common::collect_for_test;
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
@@ -61,7 +63,12 @@ fn collect(source: &str) -> CollectorOutput {
     let ctx = make_ctx(&program, source, &path, file_id());
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
-    VitestInSourceCollector::new().collect(&ctx, &mut interner, &mut diag)
+    collect_for_test(
+        &VitestInSourceCollector::new(),
+        &ctx,
+        &mut interner,
+        &mut diag,
+    )
 }
 
 /// Retrieves the `vitest_in_source` annotation as a `bool`.
@@ -304,7 +311,12 @@ fn collector_returns_empty_for_non_typescript_ast() {
     };
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
-    let output = VitestInSourceCollector::new().collect(&ctx, &mut interner, &mut diag);
+    let output = collect_for_test(
+        &VitestInSourceCollector::new(),
+        &ctx,
+        &mut interner,
+        &mut diag,
+    );
     assert!(
         output.annotations.is_empty(),
         "non-TypeScript AST must produce no annotations"

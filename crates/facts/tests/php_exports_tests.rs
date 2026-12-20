@@ -4,7 +4,9 @@
 //! `source` field. The `ast` field contains a TypeScript OXC program parsed
 //! from an empty string (a placeholder), which the PHP collector ignores — it
 //! parses the raw source via php-rs-parser instead.
+mod common;
 
+use common::collect_for_test;
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
@@ -34,7 +36,7 @@ fn run_collector(source: &str) -> soll_facts::custom::traits::CollectorOutput {
     };
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();
-    collector.collect(&ctx, &mut interner, &mut diagnostics)
+    collect_for_test(&collector, &ctx, &mut interner, &mut diagnostics)
 }
 
 fn get_declarations(source: &str) -> Vec<PhpDeclaration> {

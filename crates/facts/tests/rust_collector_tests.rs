@@ -4,7 +4,9 @@
 //! full extraction pipeline. Each test constructs a tree-sitter parse tree from
 //! Rust source, wraps it in AstContext::Rust, builds a CollectorContext, and
 //! calls collect().
+mod common;
 
+use common::collect_for_test;
 use soll_core::{DiagnosticBag, FileId, Interner, Language, RootRelativePath};
 use soll_facts::custom::traits::{AstContext, AstRequirement, CollectorContext, FactCollector};
 
@@ -56,7 +58,7 @@ fn collect_rust(
         imports: &parsed.imports,
     };
 
-    let output = collector.collect(&ctx, &mut interner, &mut diagnostics);
+    let output = collect_for_test(collector, &ctx, &mut interner, &mut diagnostics);
     (output.annotations, diagnostics)
 }
 
@@ -116,7 +118,7 @@ mod rust_cfg_collector {
             imports: &[],
         };
 
-        let output = c.collect(&ctx, &mut interner, &mut diagnostics);
+        let output = collect_for_test(&c, &ctx, &mut interner, &mut diagnostics);
         assert!(
             output.annotations.is_empty(),
             "should return default for non-Rust AST"
@@ -294,7 +296,7 @@ mod rust_test_detector {
             imports: &[],
         };
 
-        let output = c.collect(&ctx, &mut interner, &mut diagnostics);
+        let output = collect_for_test(&c, &ctx, &mut interner, &mut diagnostics);
         assert!(
             output.annotations.is_empty(),
             "should return default for non-Rust AST"

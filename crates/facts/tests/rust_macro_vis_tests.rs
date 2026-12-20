@@ -6,7 +6,9 @@
 //!   rust.kind = "MacroUse" annotations.
 //! - RustVisibilityCollector extracts visibility modifiers from items inside
 //!   inline module bodies and stores them in rust.nested_visibility.
+mod common;
 
+use common::collect_for_test;
 use std::collections::HashMap;
 
 use soll_core::{DiagnosticBag, FileId, Interner, Language, RootRelativePath};
@@ -64,7 +66,7 @@ mod rust_macro_use {
             file_id,
             imports: &[],
         };
-        let output = make_collector().collect(&ctx, &mut interner, &mut diagnostics);
+        let output = collect_for_test(&make_collector(), &ctx, &mut interner, &mut diagnostics);
 
         // Resolve ModuleSpecifier ids to strings so tests can use string keys.
         let actions: HashMap<String, ImportAction> = output
@@ -121,7 +123,7 @@ mod rust_macro_use {
             imports: &[],
         };
 
-        let output = collector.collect(&ctx, &mut interner, &mut diagnostics);
+        let output = collect_for_test(&collector, &ctx, &mut interner, &mut diagnostics);
         assert!(
             output.import_actions.is_empty(),
             "should produce no actions for TypeScript AST"
@@ -272,7 +274,7 @@ mod rust_visibility {
             file_id,
             imports: &[],
         };
-        let output = make_collector().collect(&ctx, &mut interner, &mut diagnostics);
+        let output = collect_for_test(&make_collector(), &ctx, &mut interner, &mut diagnostics);
         (output.annotations, diagnostics)
     }
 
@@ -321,7 +323,7 @@ mod rust_visibility {
             imports: &[],
         };
 
-        let output = collector.collect(&ctx, &mut interner, &mut diagnostics);
+        let output = collect_for_test(&collector, &ctx, &mut interner, &mut diagnostics);
         assert!(
             output.annotations.is_empty(),
             "should produce no annotations for TypeScript AST"

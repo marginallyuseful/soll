@@ -341,6 +341,16 @@ mod tests {
         file_id
     }
 
+    #[allow(clippy::disallowed_methods)]
+    fn collect_for_test(
+        collector: &dyn FactCollector,
+        ctx: &CollectorContext<'_>,
+        interner: &mut Interner,
+        diagnostics: &mut DiagnosticBag,
+    ) -> CollectorOutput {
+        collector.collect(ctx, interner, diagnostics)
+    }
+
     // ── FactCollector tests ─────────────────────────────────────────────────
 
     #[test]
@@ -371,7 +381,7 @@ mod tests {
             imports: &[],
         };
 
-        let output = collector.collect(&ctx, &mut interner, &mut diagnostics);
+        let output = collect_for_test(&collector, &ctx, &mut interner, &mut diagnostics);
 
         let header: GeneratedHeaderAnnotation = output.annotations.get(&GENERATED_HEADER).unwrap();
         assert_eq!(header.sources, vec!["src/index.ts"]);
@@ -399,7 +409,7 @@ mod tests {
             imports: &[],
         };
 
-        let output = collector.collect(&ctx, &mut interner, &mut diagnostics);
+        let output = collect_for_test(&collector, &ctx, &mut interner, &mut diagnostics);
 
         let header: GeneratedHeaderAnnotation = output.annotations.get(&GENERATED_HEADER).unwrap();
         assert!(header.sources.is_empty());
@@ -431,7 +441,7 @@ mod tests {
             imports: &[],
         };
 
-        let output = collector.collect(&ctx, &mut interner, &mut diagnostics);
+        let output = collect_for_test(&collector, &ctx, &mut interner, &mut diagnostics);
 
         // Even though the content is >100KB, the header should be extracted.
         let ann: GeneratedHeaderAnnotation = output.annotations.get(&GENERATED_HEADER).unwrap();
@@ -460,7 +470,7 @@ mod tests {
             imports: &[],
         };
 
-        let output = collector.collect(&ctx, &mut interner, &mut diagnostics);
+        let output = collect_for_test(&collector, &ctx, &mut interner, &mut diagnostics);
 
         // No annotation should be set for a non-matching path.
         let header: Option<GeneratedHeaderAnnotation> = output.annotations.get(&GENERATED_HEADER);
