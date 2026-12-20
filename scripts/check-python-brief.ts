@@ -76,11 +76,14 @@ export const ALLOWLIST: Record<string, NameOwner> = {
 
 const CAMEL_CASE_NAME = /^(?:[A-Z][a-z0-9]+){2,}$/;
 const UPPER_SNAKE_NAME = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
+const ANNOTATION_KEY = /^python\.([a-z][a-z0-9_]*)$/;
+const SOURCE_FILE_EXTENSIONS = new Set(["rs", "py", "ts", "toml", "md", "json"]);
 const OPTION_SPAN = /^--[A-Za-z]/;
 const FENCE_MARKER = /^\s*(```|~~~)/;
 const INLINE_SPAN = /`([^`\n]+)`/g;
 const IDENTIFIER = /[A-Za-z0-9_]+/g;
 const OPTION_TOKEN = /--[A-Za-z][A-Za-z0-9-]*/g;
+const ANNOTATION_KEY_TOKEN = /python\.[a-z][a-z0-9_]*/g;
 
 /** Returns each inline code span of the text, with its line number, outside fenced blocks. */
 export function extractSpans(text: string): Span[] {
@@ -110,8 +113,14 @@ function optionOfSpan(span: string): string | undefined {
   return option.includes("*") ? undefined : option;
 }
 
+function annotationKeyOfSpan(span: string): string | undefined {
+  const match = ANNOTATION_KEY.exec(span);
+  return match !== null && !SOURCE_FILE_EXTENSIONS.has(match[1]) ? span : undefined;
+}
+
 function codeNameOfSpan(span: string): string | undefined {
-  return CAMEL_CASE_NAME.test(span) || UPPER_SNAKE_NAME.test(span) ? span : undefined;
+  if (CAMEL_CASE_NAME.test(span) || UPPER_SNAKE_NAME.test(span)) return span;
+  return annotationKeyOfSpan(span);
 }
 
 function* filesUnder(dir: string): Generator<string> {
@@ -149,6 +158,7 @@ export function indexCode(root: string): CodeIndex {
     for (const option of content.match(OPTION_TOKEN) ?? []) options.add(option);
     if (!file.endsWith(".rs") && !file.endsWith(".toml")) continue;
     for (const word of wordsOf(content)) words.add(word);
+    for (const key of content.match(ANNOTATION_KEY_TOKEN) ?? []) words.add(key);
   }
   for (const file of filesOfDir(root, SCRIPTS_DIR)) {
     if (!isScriptSource(relative(join(root, SCRIPTS_DIR), file))) continue;
