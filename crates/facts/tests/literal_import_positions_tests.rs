@@ -1,11 +1,12 @@
-#![allow(clippy::disallowed_methods)]
+mod common;
 
+use common::collect_for_test;
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
 use soll_core::{DiagnosticBag, FileId, InternId, Interner, RootRelativePath};
 use soll_facts::custom::react_lazy::ReactLazyCollector;
-use soll_facts::custom::traits::{AstContext, CollectorContext, FactCollector, ImportAction};
+use soll_facts::custom::traits::{AstContext, CollectorContext, ImportAction};
 
 fn added_specifiers(source: &str) -> Vec<String> {
     let allocator = Allocator::default();
@@ -28,7 +29,12 @@ fn added_specifiers(source: &str) -> Vec<String> {
     };
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();
-    let output = ReactLazyCollector::new().collect(&ctx, &mut interner, &mut diagnostics);
+    let output = collect_for_test(
+        &ReactLazyCollector::new(),
+        &ctx,
+        &mut interner,
+        &mut diagnostics,
+    );
     let mut specifiers: Vec<String> = output
         .import_actions
         .iter()

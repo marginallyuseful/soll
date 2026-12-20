@@ -8,8 +8,9 @@
 //! 5. Returns default output for non-matching AST contexts.
 //! 6. Has the correct `file_filter` and `data_file_filter` glob patterns.
 //! 7. Is registered in `FactCollectorRegistry::with_defaults()`.
-#![allow(clippy::disallowed_methods)]
+mod common;
 
+use common::collect_for_test;
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
@@ -59,7 +60,12 @@ fn collect_ts(
         imports: &[],
     };
 
-    let output = VitestConfigCollector::new().collect(&ctx, &mut interner, &mut diagnostics);
+    let output = collect_for_test(
+        &VitestConfigCollector::new(),
+        &ctx,
+        &mut interner,
+        &mut diagnostics,
+    );
     (output.annotations, diagnostics)
 }
 
@@ -80,7 +86,12 @@ fn collect_json(
         imports: &[],
     };
 
-    let output = VitestConfigCollector::new().collect(&ctx, &mut interner, &mut diagnostics);
+    let output = collect_for_test(
+        &VitestConfigCollector::new(),
+        &ctx,
+        &mut interner,
+        &mut diagnostics,
+    );
     (output.annotations, diagnostics)
 }
 
@@ -378,7 +389,12 @@ fn vitest_config_collector_kotlin_ast_context_returns_empty_output() {
         imports: &[],
     };
 
-    let output = VitestConfigCollector::new().collect(&ctx, &mut interner, &mut diagnostics);
+    let output = collect_for_test(
+        &VitestConfigCollector::new(),
+        &ctx,
+        &mut interner,
+        &mut diagnostics,
+    );
     assert!(output.annotations.is_empty());
     assert!(output.import_actions.is_empty());
     assert!(diagnostics.is_empty());

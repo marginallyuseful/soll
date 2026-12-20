@@ -9,8 +9,9 @@
 //! 6. Sets the `playwright_setup` annotation on setup/teardown files.
 //! 7. Does NOT match unrelated files.
 //! 8. Is registered in `FactCollectorRegistry::with_defaults()`.
-#![allow(clippy::disallowed_methods)]
+mod common;
 
+use common::collect_for_test;
 use soll_core::{DiagnosticBag, FileId, InternId, Interner, Language, RootRelativePath};
 use soll_facts::custom::{
     playwright_config::{
@@ -46,9 +47,13 @@ fn collect_none(path_str: &str) -> soll_core::annotations::Annotations {
         imports: &[],
     };
 
-    PlaywrightConfigCollector::new()
-        .collect(&ctx, &mut interner, &mut diagnostics)
-        .annotations
+    collect_for_test(
+        &PlaywrightConfigCollector::new(),
+        &ctx,
+        &mut interner,
+        &mut diagnostics,
+    )
+    .annotations
 }
 
 // ---------------------------------------------------------------------------
@@ -297,7 +302,12 @@ fn collect_produces_no_import_actions() {
         imports: &[],
     };
 
-    let output = PlaywrightConfigCollector::new().collect(&ctx, &mut interner, &mut diagnostics);
+    let output = collect_for_test(
+        &PlaywrightConfigCollector::new(),
+        &ctx,
+        &mut interner,
+        &mut diagnostics,
+    );
     assert!(
         output.import_actions.is_empty(),
         "PlaywrightConfigCollector should not produce import actions"

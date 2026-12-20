@@ -8,8 +8,9 @@
 //! 5. Sets the `css_pipeline_config` annotation on matching files.
 //! 6. Does NOT match unrelated files.
 //! 7. Is registered in `FactCollectorRegistry::with_defaults()`.
-#![allow(clippy::disallowed_methods)]
+mod common;
 
+use common::collect_for_test;
 use soll_core::{DiagnosticBag, FileId, InternId, Interner, Language, RootRelativePath};
 use soll_facts::custom::{
     css_pipeline::{CssPipelineCollector, CSS_PIPELINE_CONFIG_KEY, CSS_PIPELINE_CONFIG_VALUE},
@@ -42,9 +43,13 @@ fn collect_none(path_str: &str) -> soll_core::annotations::Annotations {
         imports: &[],
     };
 
-    CssPipelineCollector::new()
-        .collect(&ctx, &mut interner, &mut diagnostics)
-        .annotations
+    collect_for_test(
+        &CssPipelineCollector::new(),
+        &ctx,
+        &mut interner,
+        &mut diagnostics,
+    )
+    .annotations
 }
 
 // ---------------------------------------------------------------------------
@@ -248,7 +253,12 @@ fn collect_produces_no_import_actions() {
         imports: &[],
     };
 
-    let output = CssPipelineCollector::new().collect(&ctx, &mut interner, &mut diagnostics);
+    let output = collect_for_test(
+        &CssPipelineCollector::new(),
+        &ctx,
+        &mut interner,
+        &mut diagnostics,
+    );
     assert!(
         output.import_actions.is_empty(),
         "CssPipelineCollector should not produce import actions"

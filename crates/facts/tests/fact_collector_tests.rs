@@ -2,8 +2,9 @@
 //!
 //! These tests serve as the spec for brief 19 (fact-collector-plugins).
 //! Each module maps to a task in the `fact-collectors` plan.
-#![allow(clippy::disallowed_methods)]
+mod common;
 
+use common::collect_for_test;
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
@@ -93,7 +94,7 @@ mod fact_collector_trait {
         let mut interner = Interner::new();
         let mut diagnostics = DiagnosticBag::new();
 
-        let output = NoopCollector.collect(&ctx, &mut interner, &mut diagnostics);
+        let output = collect_for_test(&NoopCollector, &ctx, &mut interner, &mut diagnostics);
         assert!(output.import_actions.is_empty());
     }
 
@@ -193,7 +194,7 @@ mod jest_mock_collector {
         let mut interner = Interner::new();
         let mut diag = DiagnosticBag::new();
 
-        let output = JestMockCollector::new().collect(&ctx, &mut interner, &mut diag);
+        let output = collect_for_test(&JestMockCollector::new(), &ctx, &mut interner, &mut diag);
         assert!(output.import_actions.is_empty());
     }
 
@@ -212,7 +213,7 @@ jest.dontMock('./d');
         let mut interner = Interner::new();
         let mut diag = DiagnosticBag::new();
 
-        let output = JestMockCollector::new().collect(&ctx, &mut interner, &mut diag);
+        let output = collect_for_test(&JestMockCollector::new(), &ctx, &mut interner, &mut diag);
         assert!(output.import_actions.is_empty());
     }
 
@@ -229,7 +230,7 @@ const actual = jest.requireActual('./utils');
         let mut interner = Interner::new();
         let mut diag = DiagnosticBag::new();
 
-        let output = JestMockCollector::new().collect(&ctx, &mut interner, &mut diag);
+        let output = collect_for_test(&JestMockCollector::new(), &ctx, &mut interner, &mut diag);
         assert_eq!(output.import_actions.len(), 1);
         let spec = ModuleSpecifier::new(interner.intern("./utils"));
         assert!(matches!(
@@ -253,7 +254,7 @@ jest.mock('./utils', () => {
         let mut interner = Interner::new();
         let mut diag = DiagnosticBag::new();
 
-        let output = JestMockCollector::new().collect(&ctx, &mut interner, &mut diag);
+        let output = collect_for_test(&JestMockCollector::new(), &ctx, &mut interner, &mut diag);
         let spec = ModuleSpecifier::new(interner.intern("./utils"));
         assert!(matches!(
             output.import_actions.get(&spec),
@@ -275,7 +276,7 @@ jest.spyOn(obj, 'method');
         let mut interner = Interner::new();
         let mut diag = DiagnosticBag::new();
 
-        let output = JestMockCollector::new().collect(&ctx, &mut interner, &mut diag);
+        let output = collect_for_test(&JestMockCollector::new(), &ctx, &mut interner, &mut diag);
         assert!(output.import_actions.is_empty());
     }
 
@@ -289,7 +290,7 @@ jest.spyOn(obj, 'method');
         let mut interner = Interner::new();
         let mut diag = DiagnosticBag::new();
 
-        let output = JestMockCollector::new().collect(&ctx, &mut interner, &mut diag);
+        let output = collect_for_test(&JestMockCollector::new(), &ctx, &mut interner, &mut diag);
         assert!(output.import_actions.is_empty());
     }
 
@@ -315,7 +316,12 @@ mod dynamic_require_collector {
         let mut interner = Interner::new();
         let mut diag = DiagnosticBag::new();
 
-        let output = DynamicRequireCollector::new().collect(&ctx, &mut interner, &mut diag);
+        let output = collect_for_test(
+            &DynamicRequireCollector::new(),
+            &ctx,
+            &mut interner,
+            &mut diag,
+        );
         assert_eq!(output.import_actions.len(), 1);
 
         let spec = ModuleSpecifier::new(interner.intern("./module"));
@@ -338,7 +344,12 @@ const b = require('./b');
         let mut interner = Interner::new();
         let mut diag = DiagnosticBag::new();
 
-        let output = DynamicRequireCollector::new().collect(&ctx, &mut interner, &mut diag);
+        let output = collect_for_test(
+            &DynamicRequireCollector::new(),
+            &ctx,
+            &mut interner,
+            &mut diag,
+        );
         assert_eq!(output.import_actions.len(), 2);
     }
 
@@ -352,7 +363,12 @@ const b = require('./b');
         let mut interner = Interner::new();
         let mut diag = DiagnosticBag::new();
 
-        let output = DynamicRequireCollector::new().collect(&ctx, &mut interner, &mut diag);
+        let output = collect_for_test(
+            &DynamicRequireCollector::new(),
+            &ctx,
+            &mut interner,
+            &mut diag,
+        );
         assert!(output.import_actions.is_empty());
     }
 
@@ -366,7 +382,12 @@ const b = require('./b');
         let mut interner = Interner::new();
         let mut diag = DiagnosticBag::new();
 
-        let output = DynamicRequireCollector::new().collect(&ctx, &mut interner, &mut diag);
+        let output = collect_for_test(
+            &DynamicRequireCollector::new(),
+            &ctx,
+            &mut interner,
+            &mut diag,
+        );
         assert!(output.import_actions.is_empty());
     }
 
@@ -392,7 +413,7 @@ mod react_lazy_collector {
         let mut interner = Interner::new();
         let mut diag = DiagnosticBag::new();
 
-        let output = ReactLazyCollector::new().collect(&ctx, &mut interner, &mut diag);
+        let output = collect_for_test(&ReactLazyCollector::new(), &ctx, &mut interner, &mut diag);
         assert_eq!(output.import_actions.len(), 1);
 
         let spec = ModuleSpecifier::new(interner.intern("./Component"));
@@ -412,7 +433,7 @@ mod react_lazy_collector {
         let mut interner = Interner::new();
         let mut diag = DiagnosticBag::new();
 
-        let output = ReactLazyCollector::new().collect(&ctx, &mut interner, &mut diag);
+        let output = collect_for_test(&ReactLazyCollector::new(), &ctx, &mut interner, &mut diag);
         assert_eq!(output.import_actions.len(), 1);
 
         let spec = ModuleSpecifier::new(interner.intern("./lazy-module"));
@@ -432,7 +453,7 @@ mod react_lazy_collector {
         let mut interner = Interner::new();
         let mut diag = DiagnosticBag::new();
 
-        let output = ReactLazyCollector::new().collect(&ctx, &mut interner, &mut diag);
+        let output = collect_for_test(&ReactLazyCollector::new(), &ctx, &mut interner, &mut diag);
         assert!(output.import_actions.is_empty());
     }
 

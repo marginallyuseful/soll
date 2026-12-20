@@ -1,5 +1,6 @@
-#![allow(clippy::disallowed_methods)]
+mod common;
 
+use common::collect_for_test;
 use soll_core::annotations::Annotation;
 use soll_core::{DiagnosticBag, FileId, Interner, RootRelativePath};
 use soll_facts::custom::rust_cfg::RustCfgCollector;
@@ -26,7 +27,7 @@ fn annotation_bytes(collector: &dyn FactCollector, source: &str) -> Vec<(String,
         file_id,
         imports: &[],
     };
-    let output = collector.collect(&ctx, &mut interner, &mut diagnostics);
+    let output = collect_for_test(collector, &ctx, &mut interner, &mut diagnostics);
     output
         .annotations
         .raw_entries()

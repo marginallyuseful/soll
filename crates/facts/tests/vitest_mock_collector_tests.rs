@@ -3,8 +3,9 @@
 //! Validates detection of `vi.mock`, `vi.doMock`, `vi.unmock`, `vi.doUnmock`,
 //! `vi.importActual`, and `vi.importMock` calls. Each call with a literal path
 //! gives an `ImportAction::Add`.
-#![allow(clippy::disallowed_methods)]
+mod common;
 
+use common::collect_for_test;
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
@@ -60,7 +61,7 @@ fn collect(source: &str) -> (CollectorOutput, Interner) {
     let ctx = make_ctx(&program, source, &path, file_id());
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
-    let output = VitestMockCollector::new().collect(&ctx, &mut interner, &mut diag);
+    let output = collect_for_test(&VitestMockCollector::new(), &ctx, &mut interner, &mut diag);
     (output, interner)
 }
 
@@ -323,6 +324,6 @@ fn collector_returns_empty_for_non_typescript_ast() {
     };
     let mut interner = Interner::new();
     let mut diag = DiagnosticBag::new();
-    let output = VitestMockCollector::new().collect(&ctx, &mut interner, &mut diag);
+    let output = collect_for_test(&VitestMockCollector::new(), &ctx, &mut interner, &mut diag);
     assert!(output.import_actions.is_empty());
 }

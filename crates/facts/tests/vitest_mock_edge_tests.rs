@@ -1,5 +1,6 @@
-#![allow(clippy::disallowed_methods)]
+mod common;
 
+use common::collect_for_test;
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
@@ -28,7 +29,7 @@ fn actions(source: &str) -> Vec<String> {
     };
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();
-    let output = VitestMockCollector::new().collect(&ctx, &mut interner, &mut diagnostics);
+    let output = collect_for_test(&VitestMockCollector::new(), &ctx, &mut interner, &mut diagnostics);
     let mut added: Vec<String> = output
         .import_actions
         .keys()

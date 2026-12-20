@@ -52,5 +52,8 @@ fn no_test_file_allows_disallowed_methods_for_the_whole_file() {
 fn the_scan_counts_a_file_level_allow() {
     let source = format!("#![allow({COLLECT_LINT})]\n\nfn main() {{}}\n");
     assert_eq!(file_level_allows(&source), 1);
-    assert_eq!(file_level_allows("#[allow(clippy::disallowed_methods)]\nfn f() {}\n"), 0);
+    assert_eq!(
+        file_level_allows("#[allow(clippy::disallowed_methods)]\nfn f() {}\n"),
+        0
+    );
 }

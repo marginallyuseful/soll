@@ -14,8 +14,9 @@
 //! 9. Does not set [`TSCONFIG_EXTENDS_KEY`] when `extends` is absent.
 //! 10. Returns default output for non-JSON AST contexts.
 //! 11. Is registered in `FactCollectorRegistry::with_defaults()`.
-#![allow(clippy::disallowed_methods)]
+mod common;
 
+use common::collect_for_test;
 use serde_json::json;
 use soll_core::{DiagnosticBag, FileId, InternId, Interner, RootRelativePath};
 use soll_facts::custom::{
@@ -52,9 +53,13 @@ fn collect_json(path_str: &str, value: &serde_json::Value) -> soll_core::annotat
         imports: &[],
     };
 
-    TsconfigDepCollector::new()
-        .collect(&ctx, &mut interner, &mut diagnostics)
-        .annotations
+    collect_for_test(
+        &TsconfigDepCollector::new(),
+        &ctx,
+        &mut interner,
+        &mut diagnostics,
+    )
+    .annotations
 }
 
 /// Run the collector with `AstContext::None` and return the annotations.
@@ -71,9 +76,13 @@ fn collect_none(path_str: &str) -> soll_core::annotations::Annotations {
         imports: &[],
     };
 
-    TsconfigDepCollector::new()
-        .collect(&ctx, &mut interner, &mut diagnostics)
-        .annotations
+    collect_for_test(
+        &TsconfigDepCollector::new(),
+        &ctx,
+        &mut interner,
+        &mut diagnostics,
+    )
+    .annotations
 }
 
 // ---------------------------------------------------------------------------
@@ -278,7 +287,12 @@ fn collect_produces_no_import_actions() {
         imports: &[],
     };
 
-    let output = TsconfigDepCollector::new().collect(&ctx, &mut interner, &mut diagnostics);
+    let output = collect_for_test(
+        &TsconfigDepCollector::new(),
+        &ctx,
+        &mut interner,
+        &mut diagnostics,
+    );
     assert!(
         output.import_actions.is_empty(),
         "TsconfigDepCollector should not produce import actions"

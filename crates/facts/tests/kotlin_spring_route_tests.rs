@@ -3,8 +3,9 @@
 //! Verifies extraction of Spring route annotations from Kotlin source files:
 //! @RestController, @Controller, @RequestMapping, @GetMapping, @PostMapping,
 //! @PutMapping, @DeleteMapping, @PatchMapping.
-#![allow(clippy::disallowed_methods)]
+mod common;
 
+use common::collect_for_test;
 use soll_core::{DiagnosticBag, FileId, Interner, Language, RootRelativePath};
 use soll_facts::custom::kotlin_spring_route::SpringRoute;
 use soll_facts::custom::traits::{AstContext, AstRequirement, CollectorContext, FactCollector};
@@ -51,7 +52,7 @@ mod kotlin_spring_route {
             imports: &parsed.imports,
         };
 
-        let output = collector.collect(&ctx, &mut interner, &mut diagnostics);
+        let output = collect_for_test(&collector, &ctx, &mut interner, &mut diagnostics);
         (output.annotations, diagnostics)
     }
 
@@ -223,7 +224,7 @@ class ItemController {
             imports: &[],
         };
 
-        let output = collector.collect(&ctx, &mut interner, &mut diagnostics);
+        let output = collect_for_test(&collector, &ctx, &mut interner, &mut diagnostics);
         assert!(output.annotations.is_empty());
     }
 }
