@@ -152,3 +152,33 @@ fn a_pyargs_entry_that_does_not_resolve_gives_a_diagnostic_and_the_whole_directo
         .expect("a diagnostic names the entry");
     assert_eq!(diagnostic.file, "pytest.ini");
 }
+
+#[test]
+fn initial_paths_outside_a_config_directory_are_the_testpaths_and_addopts_paths_outside_it() {
+    let p = projects(&[
+        (
+            "pkg/pytest.ini",
+            "[pytest]\ntestpaths = sub ../shared/* ../other\naddopts = --import-mode=importlib\n",
+        ),
+        ("pkg/sub/test_y.py", ""),
+        ("shared/a/test_a.py", ""),
+        ("shared/test_top.py", ""),
+        ("other/test_o.py", ""),
+        (
+            "cli/pytest.ini",
+            "[pytest]\naddopts = ../shared/test_top.py tests\n",
+        ),
+        ("cli/tests/test_c.py", ""),
+    ]);
+    assert_eq!(
+        p.initial_paths_outside("pkg"),
+        ["other", "shared/a", "shared/test_top.py"]
+            .map(String::from)
+            .into()
+    );
+    assert_eq!(
+        p.initial_paths_outside("cli"),
+        ["shared/test_top.py"].map(String::from).into()
+    );
+    assert!(p.initial_paths_outside("shared").is_empty());
+}

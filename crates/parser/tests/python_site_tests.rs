@@ -721,6 +721,144 @@ mod python_param_class {
     }
 
     #[test]
+    fn parameter_after_a_constant_directory_in_an_f_string_or_a_concatenation_carries_the_directory(
+    ) {
+        let data = "import os\nDATA = os.path.join(os.path.dirname(__file__), \"data\")\n";
+        let cases = [
+            (
+                "def load(name):\n    return open(f\"{DATA}/{name}\")\n",
+                PythonPathAnchor::FileDir,
+                "data",
+            ),
+            (
+                "def load(name):\n    return open(f\"tests/fixtures/{name}\")\n",
+                PythonPathAnchor::Cwd,
+                "tests/fixtures",
+            ),
+            (
+                "def load(name):\n    return open(\"tests/fixtures/\" + name)\n",
+                PythonPathAnchor::Cwd,
+                "tests/fixtures",
+            ),
+            (
+                "def load(name):\n    return open(DATA + \"/\" + name)\n",
+                PythonPathAnchor::FileDir,
+                "data",
+            ),
+            (
+                "def load(name):\n    return open(f\"{DATA}/case_{name}.json\")\n",
+                PythonPathAnchor::FileDir,
+                "data",
+            ),
+            (
+                "def load(name):\n    return open(f\"{DATA}/{name}.json\")\n",
+                PythonPathAnchor::FileDir,
+                "data",
+            ),
+            (
+                "def load(name):\n    path = f\"{DATA}/sub/{name}\"\n    return open(path)\n",
+                PythonPathAnchor::FileDir,
+                "data/sub",
+            ),
+        ];
+        for (body, anchor, path) in cases {
+            let source = format!("{data}{body}");
+            assert_eq!(
+                parse(&source).site_class(PythonSiteKind::ReaderUnresolved),
+                param_under("load", "name", anchor, path),
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn f_string_or_concatenation_without_a_constant_directory_in_front_has_no_prefix() {
+        let cases = [
+            "def load(name):\n    return open(f\"{name}/data.json\")\n",
+            "def load(name):\n    return open(\"case_\" + name)\n",
+            "def load(name):\n    return open(f\"case_{name}.json\")\n",
+            "def load(base, name):\n    return open(f\"{base}/{name}\")\n",
+            "def load(name):\n    return open(f\"/{name}\")\n",
+        ];
+        for source in cases {
+            let class = parse(source).site_class(PythonSiteKind::ReaderUnresolved);
+            assert!(
+                matches!(class, Some(PythonSiteClass::Param { prefix: None, .. })),
+                "{source}: {class:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn f_string_parameter_directly_after_the_base_takes_the_parent_of_the_base() {
+        let data = "import os\nDATA = os.path.join(os.path.dirname(__file__), \"data\")\n";
+        let cases = [
+            "def load(name):\n    return open(f\"{DATA}{name}\")\n",
+            "def load(name):\n    return open(f\"{DATA}_{name}.json\")\n",
+        ];
+        for body in cases {
+            let source = format!("{data}{body}");
+            assert_eq!(
+                parse(&source).site_class(PythonSiteKind::ReaderUnresolved),
+                param_under("load", "name", PythonPathAnchor::FileDir, "."),
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn f_string_text_with_an_escape_stops_the_read_of_the_directory() {
+        let data = "import os\nDATA = os.path.join(os.path.dirname(__file__), \"data\")\n";
+        let cases = [
+            "def load(name):\n    return open(f\"{DATA}/a\\tb/{name}\")\n",
+            "def load(name):\n    return open(f\"{DATA}/sub\\n/{name}\")\n",
+        ];
+        for body in cases {
+            let source = format!("{data}{body}");
+            assert_eq!(
+                parse(&source).site_class(PythonSiteKind::ReaderUnresolved),
+                param_under("load", "name", PythonPathAnchor::FileDir, "."),
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn f_string_with_a_bytes_prefix_has_no_prefix() {
+        let data = "import os\nDATA = os.path.join(os.path.dirname(__file__), \"data\")\n";
+        let cases = [
+            "def load(name):\n    return open(bf\"{DATA}/{name}\")\n",
+            "def load(name):\n    return open(fb\"{DATA}/{name}\")\n",
+            "def load(name):\n    return open(b\"{DATA}/\" + name)\n",
+        ];
+        for body in cases {
+            let source = format!("{data}{body}");
+            let class = parse(&source).site_class(PythonSiteKind::ReaderUnresolved);
+            assert!(
+                matches!(class, Some(PythonSiteClass::Param { prefix: None, .. })),
+                "{body}: {class:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn base_after_other_text_is_no_base() {
+        let data = "import os\nDATA = os.path.join(os.path.dirname(__file__), \"data\")\n";
+        let cases = [
+            "def load(name):\n    return open(f\"x{DATA}/{name}\")\n",
+            "def load(name):\n    return open(\"x\" + DATA + \"/\" + name)\n",
+        ];
+        for body in cases {
+            let source = format!("{data}{body}");
+            let class = parse(&source).site_class(PythonSiteKind::ReaderUnresolved);
+            assert!(
+                matches!(class, Some(PythonSiteClass::Param { prefix: None, .. })),
+                "{body}: {class:?}"
+            );
+        }
+    }
+
+    #[test]
     fn parameter_in_the_directory_part_has_no_prefix() {
         let source = "import os\ndef load(base, name):\n    return open(os.path.join(os.path.join(base, \"x\"), name))\n";
         assert_eq!(

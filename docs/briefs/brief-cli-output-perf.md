@@ -36,6 +36,8 @@ Parse errors emit:
 {"code":"DIAGNOSTIC","message":"syntax error","file":"libs/foo/src/bar.ts","line":42,"column":5}
 ```
 
+**Code of a Python report:** `soll affected` gives the name of the diagnostic code (for example `UNRESOLVED_IMPORT`) and its `help` text only to a report of the Python and pytest pipeline. Such a report names a Python file or a pytest configuration file. All other diagnostics keep the code `DIAGNOSTIC` and no `help`, in `affected`, `inspect` and `check`.
+
 **Root cause (file):** `collect_parse_errors` in `crates/parser/src/typescript.rs:606` creates diagnostics without `.with_file()`. The file path is known only in the caller (`extract_file_fact` in `crates/facts/src/extract.rs:88`), which does not attach it to parser diagnostics.
 
 **Root cause (line/column):** Parse error diagnostics carry `Span { start, end }` (byte offsets), but the CLI mapping (`main.rs:214-226`) ignores `d.span` entirely — it sets `line: None, column: None`.

@@ -41,6 +41,12 @@ enum Operand {
     RelativeComputed,
 }
 
+enum TextPiece<'t> {
+    Text(String),
+    Expression(Node<'t>),
+    Opaque,
+}
+
 impl From<PathEval> for Operand {
     fn from(value: PathEval) -> Self {
         Operand::Known(value)
@@ -749,8 +755,107 @@ impl<'t> Analysis<'t> {
                 self.leading_operands(&[left], chain, depth)
             }
             "call" => self.leading_path_of_call(node, chain, depth),
+            "string" | "concatenated_string" => self.leading_path_of_text(node, chain, depth),
+            "binary_operator" if self.operator_is(node, "+") => {
+                self.leading_path_of_text(node, chain, depth)
+            }
             _ => None,
         }
+    }
+
+    fn leading_path_of_text(
+        &self,
+        node: Node<'t>,
+        chain: &[ScopeRef<'t>],
+        depth: usize,
+    ) -> Option<PathValue> {
+        let mut pieces = Vec::new();
+        self.text_pieces(node, &mut pieces);
+        let mut base = None;
+        let mut known = String::new();
+        for (index, piece) in pieces.into_iter().enumerate() {
+            let expression = match piece {
+                TextPiece::Text(literal) => {
+                    known.push_str(&literal);
+                    continue;
+                }
+                TextPiece::Opaque => break,
+                TextPiece::Expression(expression) => expression,
+            };
+            if let Some(literal) = self.const_string(expression, chain, depth + 1) {
+                known.push_str(&literal);
+                continue;
+            }
+            match self.eval_path(expression, chain, depth + 1) {
+                PathEval::Repo(value) if index == 0 => base = Some(value),
+                _ => break,
+            }
+        }
+        let directory = known.rfind('/').map(|slash| &known[..=slash]);
+        match (base, directory) {
+            (Some(base), Some(directory)) => base.with_suffix(directory),
+            (Some(base), None) => Some(base.parent(1)),
+            (None, Some(directory)) => match literal_path(directory) {
+                PathEval::Repo(value) => Some(value),
+                _ => None,
+            },
+            (None, None) => None,
+        }
+    }
+
+    fn text_pieces(&self, node: Node<'t>, pieces: &mut Vec<TextPiece<'t>>) {
+        let node = unwrap_parentheses(node);
+        match node.kind() {
+            "string" => match self.string_literal(node) {
+                Some(literal) => pieces.push(TextPiece::Text(literal)),
+                None => pieces.extend(self.f_string_pieces(node)),
+            },
+            "concatenated_string" => {
+                for part in named_children(node) {
+                    self.text_pieces(part, pieces);
+                }
+            }
+            "binary_operator" if self.operator_is(node, "+") => {
+                for side in ["left", "right"] {
+                    match node.child_by_field_name(side) {
+                        Some(operand) => self.text_pieces(operand, pieces),
+                        None => pieces.push(TextPiece::Opaque),
+                    }
+                }
+            }
+            _ => pieces.push(TextPiece::Expression(node)),
+        }
+    }
+
+    fn f_string_pieces(&self, node: Node<'t>) -> Vec<TextPiece<'t>> {
+        let parts = named_children(node);
+        let start = parts
+            .iter()
+            .find(|part| part.kind() == "string_start")
+            .map(|start| text(*start, self.source).to_ascii_lowercase())
+            .unwrap_or_default();
+        if start.contains('b') || !start.contains('f') {
+            return vec![TextPiece::Opaque];
+        }
+        let is_raw = start.contains('r');
+        parts
+            .into_iter()
+            .filter_map(|part| match part.kind() {
+                "string_start" | "string_end" => None,
+                "string_content" => {
+                    let content = text(part, self.source);
+                    Some(match is_raw || !content.contains('\\') {
+                        true => TextPiece::Text(content.to_string()),
+                        false => TextPiece::Opaque,
+                    })
+                }
+                "interpolation" => Some(
+                    part.child_by_field_name("expression")
+                        .map_or(TextPiece::Opaque, TextPiece::Expression),
+                ),
+                _ => Some(TextPiece::Opaque),
+            })
+            .collect()
     }
 
     fn leading_path_of_call(

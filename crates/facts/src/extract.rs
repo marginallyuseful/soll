@@ -28,16 +28,181 @@ use crate::custom::non_literal::report_non_literal_specifiers;
 use crate::custom::registry::FactCollectorRegistry;
 use crate::custom::traits::{AstContext, CollectorContext, ImportAction};
 use crate::incomplete_parse::{report_incomplete_parse, IncompleteParse, INCOMPLETE_PARSE};
+use crate::python::{
+    doctest_imports, fact_annotations, has_doctest_prompt, has_python_references, is_doctest_text,
+    PYTHON_OVERSIZED,
+};
 use crate::types::{ContentHash, FileFact};
+
+/// Gives a text file with doctest examples a Python fact, so the Python reducer adds its edges.
+/// The examples get the path refs, sites and reports of the code of a Python file.
+/// An oversized file gets the oversized Python fact; a file with no import, path ref or site gets none.
+fn extract_doctest_text(
+    path: &Path,
+    rel_path: RootRelativePath,
+    file_id: FileId,
+    interner: &mut Interner,
+    vfs: &dyn Vfs,
+    diagnostics: &mut DiagnosticBag,
+    registry: &FactCollectorRegistry,
+) -> Option<FileFact> {
+    let limit = source_parse_limit(Language::Python, &rel_path, registry) as u64;
+    let size = vfs.file_size(path).ok()?;
+    let Ok(content) = vfs.read_to_string(path) else {
+        return non_utf8_doctest_text(path, rel_path, file_id, size, vfs, diagnostics, registry);
+    };
+    if size > limit {
+        return oversized_doctest_text(&content, size, rel_path, file_id, diagnostics, registry);
+    }
+    let imports = doctest_imports(&content, &rel_path, file_id, interner);
+    let annotations = fact_annotations(&Annotations::new(), &content, rel_path.as_str());
+    if imports.is_empty() && !has_python_references(&annotations) {
+        return None;
+    }
+    report_non_literal_specifiers(&annotations, rel_path.as_str(), diagnostics);
+    Some(FileFact {
+        file_id,
+        path: rel_path,
+        category: FileCategory::Source(Language::Python),
+        content_hash: ContentHash::from_bytes(content.as_bytes()),
+        parsed: soll_parser::types::ParsedFile {
+            file_id,
+            imports,
+            exports: Vec::new(),
+            annotations: Annotations::new(),
+        },
+        annotations,
+    })
+}
+
+/// Gives a text file with a doctest prompt that is not valid UTF-8 the opaque Python fact.
+/// Soll cannot read its examples, so the taint step selects it, and the report names it.
+fn non_utf8_doctest_text(
+    path: &Path,
+    rel_path: RootRelativePath,
+    file_id: FileId,
+    size: u64,
+    vfs: &dyn Vfs,
+    diagnostics: &mut DiagnosticBag,
+    registry: &FactCollectorRegistry,
+) -> Option<FileFact> {
+    let bytes = vfs.read(path).ok()?;
+    if !has_doctest_prompt(&String::from_utf8_lossy(&bytes)) {
+        return None;
+    }
+    if size > source_parse_limit(Language::Python, &rel_path, registry) as u64 {
+        report_oversized_file(Language::Python, &rel_path, size, registry, diagnostics);
+    } else {
+        report_non_utf8_file(&rel_path, diagnostics);
+    }
+    Some(opaque_python_fact(
+        ContentHash::from_bytes(&bytes),
+        rel_path,
+        file_id,
+    ))
+}
+
+/// Gives a Python file that the VFS cannot read as UTF-8 the opaque Python fact.
+/// The fact has the hash of the raw bytes. A file that the VFS cannot read at all gets no fact.
+fn opaque_python_fact_of_bytes(
+    path: &Path,
+    rel_path: &RootRelativePath,
+    file_id: FileId,
+    vfs: &dyn Vfs,
+) -> Option<FileFact> {
+    let bytes = vfs.read(path).ok()?;
+    Some(opaque_python_fact(
+        ContentHash::from_bytes(&bytes),
+        rel_path.clone(),
+        file_id,
+    ))
+}
+
+fn read_failure(rel_path: &RootRelativePath, error: &std::io::Error) -> Diagnostic {
+    Diagnostic::new(
+        ErrorCode::IoError,
+        format!("cannot read {}: {}", rel_path.as_str(), error),
+    )
+    .with_file(rel_path.as_str().to_owned())
+}
+
+/// Reports a Python file or doctest text file that soll cannot read as UTF-8.
+pub(crate) fn report_non_utf8_file(rel_path: &RootRelativePath, diagnostics: &mut DiagnosticBag) {
+    diagnostics.push(
+        Diagnostic::new(
+            ErrorCode::IoError,
+            format!(
+                "cannot read {}: the file is not valid UTF-8, so soll selects every test that can reach it",
+                rel_path.as_str()
+            ),
+        )
+        .with_file(rel_path.as_str().to_owned()),
+    );
+}
+
+/// Returns `true` for the opaque fact of a Python file within its parse limit.
+/// Such a fact comes from a file that is not valid UTF-8, because no other file gets it.
+pub(crate) fn is_non_utf8_python_fact(
+    fact: &FileFact,
+    size: u64,
+    registry: &FactCollectorRegistry,
+) -> bool {
+    matches!(fact.category, FileCategory::Source(Language::Python))
+        && fact.annotations.get(&PYTHON_OVERSIZED).unwrap_or_default()
+        && size <= source_parse_limit(Language::Python, &fact.path, registry) as u64
+}
+
+fn opaque_python_fact(
+    content_hash: ContentHash,
+    rel_path: RootRelativePath,
+    file_id: FileId,
+) -> FileFact {
+    let mut annotations = Annotations::new();
+    annotations.set(&PYTHON_OVERSIZED, &true);
+    FileFact {
+        file_id,
+        path: rel_path,
+        category: FileCategory::Source(Language::Python),
+        content_hash,
+        parsed: soll_parser::types::ParsedFile {
+            file_id,
+            imports: Vec::new(),
+            exports: Vec::new(),
+            annotations: Annotations::new(),
+        },
+        annotations,
+    }
+}
+
+/// Gives an oversized text file with a doctest prompt the fact of an oversized Python file.
+/// The graph treats the file as opaque, and the report names it.
+fn oversized_doctest_text(
+    content: &str,
+    size: u64,
+    rel_path: RootRelativePath,
+    file_id: FileId,
+    diagnostics: &mut DiagnosticBag,
+    registry: &FactCollectorRegistry,
+) -> Option<FileFact> {
+    if !has_doctest_prompt(content) {
+        return None;
+    }
+    report_oversized_file(Language::Python, &rel_path, size, registry, diagnostics);
+    Some(opaque_python_fact(
+        ContentHash::from_bytes(content.as_bytes()),
+        rel_path,
+        file_id,
+    ))
+}
 
 /// Size in bytes above which a file is included without parsing.
 ///
 /// Files above this limit are leaf nodes with a content hash but no imports or
-/// exports. JavaScript and TypeScript sources use [`MAX_TYPESCRIPT_PARSE_SIZE`]
+/// exports. JavaScript, TypeScript and Python sources use [`MAX_TYPESCRIPT_PARSE_SIZE`]
 /// unless a collector claims them as bundled output.
 pub(crate) const MAX_PARSE_SIZE: usize = 100 * 1024;
 
-/// Size in bytes above which a JavaScript or TypeScript source is not parsed.
+/// Size in bytes above which a JavaScript, TypeScript or Python source is not parsed.
 pub const MAX_TYPESCRIPT_PARSE_SIZE: usize = 2 * 1024 * 1024;
 
 fn source_parse_limit(
@@ -45,7 +210,8 @@ fn source_parse_limit(
     rel_path: &RootRelativePath,
     registry: &FactCollectorRegistry,
 ) -> usize {
-    if language.is_typescript_family() && !registry.needs_oversized_file_collect(rel_path) {
+    let has_large_limit = language.is_typescript_family() || language.is_python();
+    if has_large_limit && !registry.needs_oversized_file_collect(rel_path) {
         MAX_TYPESCRIPT_PARSE_SIZE
     } else {
         MAX_PARSE_SIZE
@@ -83,9 +249,11 @@ pub(crate) fn report_oversized_file(
 /// not a supported source file or data file with a matching collector, the path
 /// is outside the project root, or the VFS cannot read it (in the last case an
 /// [`ErrorCode::IoError`] diagnostic is also pushed).
+/// A Python file or a doctest text file with a prompt that is not valid UTF-8 gets the same
+/// diagnostic and an opaque fact with [`PYTHON_OVERSIZED`], so the taint step selects it.
 ///
 /// Files above their parse limit ([`MAX_PARSE_SIZE`], or
-/// [`MAX_TYPESCRIPT_PARSE_SIZE`] for JavaScript and TypeScript sources) are
+/// [`MAX_TYPESCRIPT_PARSE_SIZE`] for JavaScript, TypeScript and Python sources) are
 /// included as leaf nodes: they get a content hash for change detection but
 /// have empty `imports` and `exports`.
 /// An [`ErrorCode::OversizedFile`] diagnostic is pushed and `Some(FileFact)`
@@ -160,12 +328,25 @@ pub fn extract_file_fact(
         );
     }
 
+    if !matches!(category, FileCategory::Source(_)) && is_doctest_text(rel_path.as_str()) {
+        return extract_doctest_text(
+            path,
+            rel_path,
+            file_id,
+            interner,
+            vfs,
+            diagnostics,
+            registry,
+        );
+    }
+
     let language = match category {
         FileCategory::Source(lang)
             if lang.is_typescript_family()
                 || lang.is_kotlin()
                 || lang.is_php()
                 || lang.is_rust()
+                || lang.is_python()
                 || lang.is_gha() =>
         {
             lang
@@ -188,6 +369,9 @@ pub fn extract_file_fact(
             // fire when this file's content changes (e.g. a rebuilt dist/index.js).
             let content = match vfs.read_to_string(path) {
                 Ok(s) => s,
+                Err(_) if language.is_python() => {
+                    return opaque_python_fact_of_bytes(path, &rel_path, file_id, vfs)
+                }
                 Err(_) => return None,
             };
             let content_hash = ContentHash::from_bytes(content.as_bytes());
@@ -217,6 +401,9 @@ pub fn extract_file_fact(
                         // (they have no parsed imports to modify).
                     }
                 }
+            }
+            if language.is_python() {
+                annotations.set(&PYTHON_OVERSIZED, &true);
             }
 
             return Some(FileFact {
@@ -251,14 +438,16 @@ pub fn extract_file_fact(
     let content = match vfs.read_to_string(path) {
         Ok(s) => s,
         Err(err) => {
-            diagnostics.push(
-                Diagnostic::new(
-                    ErrorCode::IoError,
-                    format!("cannot read {}: {}", path.display(), err),
-                )
-                .with_file(path.to_string_lossy().into_owned()),
-            );
-            return None;
+            let opaque = language
+                .is_python()
+                .then(|| opaque_python_fact_of_bytes(path, &rel_path, file_id, vfs))
+                .flatten();
+            if opaque.is_some() {
+                report_non_utf8_file(&rel_path, diagnostics);
+            } else {
+                diagnostics.push(read_failure(&rel_path, &err));
+            }
+            return opaque;
         }
     };
 
@@ -284,6 +473,30 @@ pub fn extract_file_fact(
             content_hash,
             parsed,
             annotations: Annotations::new(),
+        });
+    }
+
+    if matches!(language, Language::Python) {
+        let mut parsed = soll_parser::traits::LanguageParser::parse(
+            &soll_parser::PythonParser,
+            &content,
+            &rel_path,
+            file_id,
+            interner,
+            diagnostics,
+        );
+        parsed
+            .imports
+            .extend(doctest_imports(&content, &rel_path, file_id, interner));
+        let annotations = fact_annotations(&parsed.annotations, &content, rel_path.as_str());
+        report_non_literal_specifiers(&annotations, rel_path.as_str(), diagnostics);
+        return Some(FileFact {
+            file_id,
+            path: rel_path,
+            category,
+            content_hash,
+            parsed,
+            annotations,
         });
     }
 

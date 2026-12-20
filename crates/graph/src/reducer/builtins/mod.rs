@@ -44,6 +44,8 @@ pub mod php;
 /// global-setup files into browser-test nodes so config/setup changes
 /// propagate to all affected browser tests.
 pub mod playwright_config;
+/// Python import resolution: one edge for each file that an import runs.
+pub mod python;
 /// Shared file-relative resolution utilities used by multiple reducers.
 pub mod resolve_utils;
 /// Rust module-path import resolution.

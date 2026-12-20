@@ -45,7 +45,9 @@ use soll_store::types::{CachedFileFact, ResolvedManifest};
 use crate::cache_convert::{from_cached_concurrent, to_cached};
 use crate::custom::non_literal::report_non_literal_specifiers;
 use crate::custom::registry::FactCollectorRegistry;
-use crate::extract::{extract_file_fact, report_oversized_file};
+use crate::extract::{
+    extract_file_fact, is_non_utf8_python_fact, report_non_utf8_file, report_oversized_file,
+};
 use crate::incomplete_parse::report_incomplete_parse;
 use crate::types::{FactsMap, FileFact};
 
@@ -549,7 +551,7 @@ fn blob_fingerprint(collector_fp: &[u8; 8]) -> [u8; 8] {
     xxhash_rust::xxh3::xxh3_64(&input).to_le_bytes()
 }
 
-/// Reports a cached leaf fact whose file is above its parse limit, as a fresh extraction does.
+/// Reports a cached leaf fact whose file is above its parse limit or not valid UTF-8, as a fresh extraction does.
 fn report_skipped_parse(
     fact: &FileFact,
     path: &Path,
@@ -564,6 +566,9 @@ fn report_skipped_parse(
     }
     if let Ok(size) = ctx.vfs.file_size(path) {
         report_oversized_file(language, &fact.path, size, ctx.registry, diagnostics);
+        if is_non_utf8_python_fact(fact, size, ctx.registry) {
+            report_non_utf8_file(&fact.path, diagnostics);
+        }
     }
 }
 

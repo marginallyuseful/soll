@@ -37,18 +37,21 @@ fn segments_match(pattern: &[&str], path: &[&str], case: Case) -> bool {
     }
 }
 
+fn segments_of(text: &str) -> Vec<&str> {
+    text.split('/').filter(|part| !part.is_empty()).collect()
+}
+
 pub(crate) fn matches(pattern: &str, path: &str, case: Case) -> bool {
-    let split = |text: &str| -> Vec<String> {
-        text.split('/')
-            .filter(|part| !part.is_empty())
-            .map(str::to_string)
-            .collect()
-    };
-    let pattern = split(pattern);
-    let path = split(path);
-    let pattern: Vec<&str> = pattern.iter().map(String::as_str).collect();
-    let path: Vec<&str> = path.iter().map(String::as_str).collect();
-    segments_match(&pattern, &path, case)
+    let pattern = segments_of(pattern);
+    if pattern.contains(&"**") {
+        return segments_match(&pattern, &segments_of(path), case);
+    }
+    let mut names = path.split('/').filter(|part| !part.is_empty());
+    pattern.iter().all(|segment| {
+        names
+            .next()
+            .is_some_and(|name| segment_matches(segment, name, case))
+    }) && names.next().is_none()
 }
 
 pub(crate) fn escape(text: &str) -> String {
@@ -58,4 +61,21 @@ pub(crate) fn escape(text: &str) -> String {
             other => other.to_string(),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_without_double_star_compare_each_segment() {
+        assert!(matches("tests", "tests", Case::ExactOnly));
+        assert!(matches("a/*/c", "a/b/c", Case::ExactOnly));
+        assert!(matches("A/b", "a/B", Case::ExactOrFolded));
+        assert!(!matches("A/b", "a/B", Case::ExactOnly));
+        assert!(!matches("a/b", "a/b/c", Case::ExactOnly));
+        assert!(!matches("a/b/c", "a/b", Case::ExactOnly));
+        assert!(!matches("a/*", "a/.hidden", Case::ExactOnly));
+        assert!(matches("a/**/c", "a/x/y/c", Case::ExactOnly));
+    }
 }
