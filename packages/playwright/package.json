@@ -2,6 +2,11 @@
   "name": "@marginallyuseful/soll-playwright",
   "version": "0.1.0",
   "description": "Playwright integration for soll — scope E2E test runs to affected files",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/marginallyuseful/soll.git",
+    "directory": "packages/playwright"
+  },
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",

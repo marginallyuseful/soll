@@ -2,6 +2,11 @@
   "name": "@marginallyuseful/soll-vitest",
   "version": "0.1.0",
   "description": "Vitest integration for soll — scopes test runs to affected files",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/marginallyuseful/soll.git",
+    "directory": "packages/vitest"
+  },
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",

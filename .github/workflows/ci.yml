@@ -459,6 +459,7 @@ jobs:
       - run: bun run --filter './packages/*' build
       - run: bun run --filter './packages/*' typecheck
       - run: bun run --filter './packages/*' test
+      - run: bun test ./.github/actions/publish-npm ./scripts/__tests__/npm-trusted-publishing.test.ts
 
   # ─── Publish npm ──────────────────────────────────────────────────
   publish-npm:
@@ -479,6 +480,7 @@ jobs:
       contents: read
       packages: write
       checks: write
+      id-token: write
     steps:
       - uses: marginallyuseful/actions/soll-checkout@main
         with:
@@ -511,12 +513,8 @@ jobs:
           fi
 
       - name: Configure npm registry
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            npm config set //npm.pkg.github.com/:_authToken "${{ secrets.GITHUB_TOKEN }}"
-          else
-            npm config set //registry.npmjs.org/:_authToken "${{ secrets.NPM_TOKEN }}"
-          fi
+        if: github.event_name == 'pull_request'
+        run: npm config set //npm.pkg.github.com/:_authToken "${{ secrets.GITHUB_TOKEN }}"
 
       - run: bun install --frozen-lockfile
 
@@ -532,8 +530,9 @@ jobs:
           artifacts-dir: artifacts
           index-js-path: crates/napi/dist/index.js
           index-dts-path: crates/napi/dist/index.d.ts
+          provenance: ${{ github.event_name != 'pull_request' }}
         env:
-          NODE_AUTH_TOKEN: ${{ github.event_name == 'pull_request' && secrets.GITHUB_TOKEN || secrets.NPM_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ github.event_name == 'pull_request' && secrets.GITHUB_TOKEN || '' }}
 
       - name: Publish workspace packages
         if: github.ref == 'refs/heads/main'
@@ -557,8 +556,6 @@ jobs:
               " && bun run build && npm publish --access public --tag latest --no-git-checks)
             fi
           done
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - uses: actions/create-github-app-token@v3
         if: github.event_name == 'pull_request'
@@ -629,6 +626,7 @@ jobs:
       contents: read
       packages: write
       checks: write
+      id-token: write
     steps:
       - uses: actions/checkout@v6
         with:
@@ -654,12 +652,8 @@ jobs:
           fi
 
       - name: Configure npm registry
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            npm config set //npm.pkg.github.com/:_authToken "${{ secrets.GITHUB_TOKEN }}"
-          else
-            npm config set //registry.npmjs.org/:_authToken "${{ secrets.NPM_TOKEN }}"
-          fi
+        if: github.event_name == 'pull_request'
+        run: npm config set //npm.pkg.github.com/:_authToken "${{ secrets.GITHUB_TOKEN }}"
 
       - uses: ./.github/actions/publish-npm
         with:
@@ -669,8 +663,9 @@ jobs:
           registry: ${{ steps.config.outputs.registry }}
           tag: ${{ steps.config.outputs.tag }}
           artifacts-dir: artifacts
+          provenance: ${{ github.event_name != 'pull_request' }}
         env:
-          NODE_AUTH_TOKEN: ${{ github.event_name == 'pull_request' && secrets.GITHUB_TOKEN || secrets.NPM_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ github.event_name == 'pull_request' && secrets.GITHUB_TOKEN || '' }}
 
       - uses: actions/create-github-app-token@v3
         if: github.event_name == 'pull_request'

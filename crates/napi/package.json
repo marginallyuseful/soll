@@ -3,6 +3,11 @@
   "version": "0.1.0",
   "description": "Compiled napi-rs binary for soll — graph engine exposed to Node.js",
   "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/marginallyuseful/soll.git",
+    "directory": "crates/napi"
+  },
   "files": [
     "dist",
     "*.node"

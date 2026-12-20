@@ -49,7 +49,7 @@ Go to https://github.com/marginallyuseful/soll/settings/secrets/actions
 | --- | --- |
 | `SOLL_CI_APP_ID` | The GitHub App's App ID |
 | `SOLL_CI_APP_KEY` | The GitHub App's private key (full `.pem` contents) |
-| `NPM_TOKEN` | npm access token with publish permission for `@soll` scope |
+| npm token | Not needed. Publishing to npmjs.com uses trusted publishing (OIDC), so the repository needs no npm secret. |
 
 ## 5. Reserve the `@soll` npm scope
 
