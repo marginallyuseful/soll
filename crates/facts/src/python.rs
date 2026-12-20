@@ -12,7 +12,7 @@ use soll_parser::PythonParser;
 
 use crate::custom::non_literal::{NonLiteralSpecifier, NON_LITERAL_IMPORTS};
 
-/// Annotation key set to `true` on a Python file above the parse limit.
+/// Annotation key set to `true` on a Python file above the parse limit or that is not valid UTF-8.
 ///
 /// The graph has no import of such a file, so its affected set is incomplete.
 pub const PYTHON_OVERSIZED: AnnotationKey<bool> =
