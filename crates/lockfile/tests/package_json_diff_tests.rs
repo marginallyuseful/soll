@@ -34,7 +34,7 @@ fn with_field(field: &str, value: &str) -> String {
     format!("{{\"name\":\"demo\",\"{field}\":{value}}}")
 }
 
-const RESOLUTION_FIELDS: [&str; 15] = [
+const RESOLUTION_FIELDS: [&str; 16] = [
     "name",
     "exports",
     "main",
@@ -50,9 +50,10 @@ const RESOLUTION_FIELDS: [&str; 15] = [
     "pnpm",
     "overrides",
     "resolutions",
+    "sideEffects",
 ];
 
-const INERT_FIELDS: [&str; 12] = [
+const INERT_FIELDS: [&str; 11] = [
     "scripts",
     "description",
     "version",
@@ -64,7 +65,6 @@ const INERT_FIELDS: [&str; 12] = [
     "engines",
     "files",
     "publishConfig",
-    "sideEffects",
 ];
 
 const DEPENDENCY_FIELDS: [&str; 4] = [
@@ -213,6 +213,18 @@ fn package_json_exports_change_keeps_the_package_deopt_and_names_the_field() {
     assert_eq!(deopt.path, "packages/a/package.json");
     assert_eq!(deopt.scope, DeoptScope::Package("packages/a".to_string()));
     assert!(!deopt.precise);
+    assert!(resolution.changed_packages.is_empty());
+}
+
+#[test]
+fn package_json_side_effects_change_deopts_and_names_the_field() {
+    let base = r#"{"name":"demo","sideEffects":false}"#;
+    let current = r#"{"name":"demo","sideEffects":["./src/polyfill.ts"]}"#;
+    let resolution = resolve("packages/a/package.json", Some(base), Some(current));
+    let deopt = only_deopt(&resolution);
+    assert_eq!(deopt.reason, "package.json field sideEffects changed");
+    assert_eq!(deopt.path, "packages/a/package.json");
+    assert_eq!(deopt.scope, DeoptScope::Package("packages/a".to_string()));
     assert!(resolution.changed_packages.is_empty());
 }
 
