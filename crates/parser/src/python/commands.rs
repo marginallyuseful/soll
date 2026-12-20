@@ -741,7 +741,7 @@ impl<'t> Extractor<'_, 't> {
         }
         let others = bindings
             .iter()
-            .filter(|binding| matches!(binding, Binding::Other))
+            .filter(|binding| matches!(binding, Binding::Rebound | Binding::Other))
             .count();
         let fits = !extensions.is_empty()
             && others == extensions.len()

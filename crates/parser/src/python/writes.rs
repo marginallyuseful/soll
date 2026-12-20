@@ -427,7 +427,7 @@ impl<'t> Analysis<'t> {
                 visited.insert(value.id())
                     && self.is_path_derived(*value, scope, depth + 1, visited)
             }
-            Binding::Other | Binding::Unpack { .. } => true,
+            Binding::Rebound | Binding::Unpack { .. } => true,
             _ => false,
         })
     }

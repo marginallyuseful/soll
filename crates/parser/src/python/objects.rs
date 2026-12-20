@@ -212,7 +212,7 @@ impl<'t> Analysis<'t> {
             return None;
         }
         let (found_at, bindings) = self.lookup(name, chain)?;
-        let [Binding::Other] = bindings else {
+        let [Binding::Rebound | Binding::Other] = bindings else {
             return None;
         };
         let scope = chain[found_at].node;

@@ -379,7 +379,7 @@ fn binding_node<'t>(binding: &Binding<'t>) -> Option<Node<'t>> {
         | Binding::With(node)
         | Binding::Function(node)
         | Binding::Unpack { value: node, .. } => Some(*node),
-        Binding::Param { .. } | Binding::Import { .. } | Binding::Other => None,
+        Binding::Param { .. } | Binding::Import { .. } | Binding::Rebound | Binding::Other => None,
     }
 }
 

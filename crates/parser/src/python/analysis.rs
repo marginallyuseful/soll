@@ -90,6 +90,7 @@ pub(super) enum Binding<'t> {
     With(Node<'t>),
     Unpack { value: Node<'t>, index: usize },
     Function(Node<'t>),
+    Rebound,
     Other,
 }
 
@@ -651,7 +652,7 @@ impl<'t> Analysis<'t> {
             match node.kind() {
                 "named_expression" => {
                     if let Some(name) = node.child_by_field_name("name") {
-                        self.bind(index, name, Binding::Other);
+                        self.bind(index, name, Binding::Rebound);
                     }
                 }
                 "case_pattern" => {
@@ -767,20 +768,26 @@ impl<'t> Analysis<'t> {
                         self.bind(index, name, binding);
                     }
                 } else {
-                    self.bind_other_targets(left, index);
+                    self.bind_rebound_targets(left, index);
                 }
             }
             "augmented_assignment" => {
                 if let Some(left) = expression.child_by_field_name("left") {
-                    self.bind_other_targets(left, index);
+                    self.bind_rebound_targets(left, index);
                 }
             }
             "named_expression" => {
                 if let Some(name) = expression.child_by_field_name("name") {
-                    self.bind(index, name, Binding::Other);
+                    self.bind(index, name, Binding::Rebound);
                 }
             }
             _ => {}
+        }
+    }
+
+    fn bind_rebound_targets(&self, target: Node<'t>, index: &mut ScopeIndex<'t>) {
+        for identifier in pattern_identifiers(target) {
+            self.bind(index, identifier, Binding::Rebound);
         }
     }
 

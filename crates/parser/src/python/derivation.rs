@@ -171,9 +171,10 @@ impl<'t> Analysis<'t> {
                             Binding::OuterLoop(source) | Binding::Default(source) => {
                                 self.derive(*source, &chain[..found_at], depth + 1)
                             }
-                            Binding::Function(_) | Binding::Other | Binding::Import { .. } => {
-                                Derivation::Opaque
-                            }
+                            Binding::Function(_)
+                            | Binding::Rebound
+                            | Binding::Other
+                            | Binding::Import { .. } => Derivation::Opaque,
                         }
                     }
                 }))
