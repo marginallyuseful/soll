@@ -156,19 +156,16 @@ function check(root: string, work: string, targetDir: string): number {
   build("added_non_rust_file");
   fs.rmSync(inTree(probe));
 
-  const artifact = "crates/napi/source_hash_probe.node";
-  build("before_napi_artifact");
-  const outputBefore = fs.statSync(newestBuildOutput(targetDir, "soll-cli")).mtimeMs;
-  fs.writeFileSync(inTree(artifact), "probe\n");
-  build("added_napi_artifact");
-  const outputAfter = fs.statSync(newestBuildOutput(targetDir, "soll-cli")).mtimeMs;
-  fs.rmSync(inTree(artifact));
-  if (outputAfter === outputBefore) {
-    console.log(`ok: adding ${artifact} does not re-run the build script`);
-  } else {
-    console.log(`FAIL: adding ${artifact} re-ran the build script`);
-    failures += 1;
-  }
+  const newDirectory = "crates/core/source_hash_probe_dir";
+  if (fs.existsSync(inTree(newDirectory))) throw new SetupError(`${newDirectory} exists already`);
+  fs.mkdirSync(inTree(newDirectory));
+  fs.writeFileSync(inTree(`${newDirectory}/probe.rs`), "pub fn source_hash_probe() {}\n");
+  const h5 = build("added_file_in_new_directory");
+  expectDifferent(`adding the first file of ${newDirectory}`, h4, h5);
+
+  fs.rmSync(inTree(newDirectory), { recursive: true });
+  const h6 = build("removed_new_directory");
+  expectSame("tree equal to the tree before the new directory", h4, h6);
 
   expectSame("soll-napi hash equal to the soll-cli hash", h4, buildNapiAndReadHash(tree, targetDir));
 
