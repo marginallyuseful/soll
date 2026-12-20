@@ -790,6 +790,75 @@ mod python_param_class {
     }
 
     #[test]
+    fn f_string_parameter_directly_after_the_base_takes_the_parent_of_the_base() {
+        let data = "import os\nDATA = os.path.join(os.path.dirname(__file__), \"data\")\n";
+        let cases = [
+            "def load(name):\n    return open(f\"{DATA}{name}\")\n",
+            "def load(name):\n    return open(f\"{DATA}_{name}.json\")\n",
+        ];
+        for body in cases {
+            let source = format!("{data}{body}");
+            assert_eq!(
+                parse(&source).site_class(PythonSiteKind::ReaderUnresolved),
+                param_under("load", "name", PythonPathAnchor::FileDir, "."),
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn f_string_text_with_an_escape_stops_the_read_of_the_directory() {
+        let data = "import os\nDATA = os.path.join(os.path.dirname(__file__), \"data\")\n";
+        let cases = [
+            "def load(name):\n    return open(f\"{DATA}/a\\tb/{name}\")\n",
+            "def load(name):\n    return open(f\"{DATA}/sub\\n/{name}\")\n",
+        ];
+        for body in cases {
+            let source = format!("{data}{body}");
+            assert_eq!(
+                parse(&source).site_class(PythonSiteKind::ReaderUnresolved),
+                param_under("load", "name", PythonPathAnchor::FileDir, "."),
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn f_string_with_a_bytes_prefix_has_no_prefix() {
+        let data = "import os\nDATA = os.path.join(os.path.dirname(__file__), \"data\")\n";
+        let cases = [
+            "def load(name):\n    return open(bf\"{DATA}/{name}\")\n",
+            "def load(name):\n    return open(fb\"{DATA}/{name}\")\n",
+            "def load(name):\n    return open(b\"{DATA}/\" + name)\n",
+        ];
+        for body in cases {
+            let source = format!("{data}{body}");
+            let class = parse(&source).site_class(PythonSiteKind::ReaderUnresolved);
+            assert!(
+                matches!(class, Some(PythonSiteClass::Param { prefix: None, .. })),
+                "{body}: {class:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn base_after_other_text_is_no_base() {
+        let data = "import os\nDATA = os.path.join(os.path.dirname(__file__), \"data\")\n";
+        let cases = [
+            "def load(name):\n    return open(f\"x{DATA}/{name}\")\n",
+            "def load(name):\n    return open(\"x\" + DATA + \"/\" + name)\n",
+        ];
+        for body in cases {
+            let source = format!("{data}{body}");
+            let class = parse(&source).site_class(PythonSiteKind::ReaderUnresolved);
+            assert!(
+                matches!(class, Some(PythonSiteClass::Param { prefix: None, .. })),
+                "{body}: {class:?}"
+            );
+        }
+    }
+
+    #[test]
     fn parameter_in_the_directory_part_has_no_prefix() {
         let source = "import os\ndef load(base, name):\n    return open(os.path.join(os.path.join(base, \"x\"), name))\n";
         assert_eq!(
