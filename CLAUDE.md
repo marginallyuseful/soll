@@ -64,8 +64,6 @@ Prefer `soll inspect` and `soll affected` over grepping for imports or tracing d
 
 In pi sessions, the same operations are also available as first-class tools the LLM calls directly (typed parameters, structured `details` in the result): `soll_inspect(path)`, `soll_affected(base|changed)`, `soll_verify(scope|filter)`. Registered by `.pi/extensions/soll-tools.ts` — prefer these over shelling out to `bash` when the agent is reasoning about the import graph.
 
-Task-dependent deopt rules live in one shared place, `AffectedSet::apply_deopts_with_packages`, that the CLI, napi and jni call; an entry point never filters deopts itself.
-
 ## TDD and formatting
 
 TDD is enforced by the `tdd-guard` binary, wired into both Claude Code and pi:
