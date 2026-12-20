@@ -132,6 +132,7 @@ fn edge_keys(graph: &ImportGraph) -> HashSet<(String, String, EdgeKind)> {
         .collect()
 }
 
+#[allow(clippy::disallowed_methods)]
 fn annotation_keys(graph: &ImportGraph) -> HashSet<(String, String)> {
     graph
         .nodes()
