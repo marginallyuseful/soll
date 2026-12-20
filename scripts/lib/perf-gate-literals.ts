@@ -24,6 +24,8 @@ export const LITERALS_RELATIVE_MS = 60;
 /** Source file that the guard edits; the tests of its package import it, directly or through a chain. */
 export const LITERALS_CHANGED = "packages/p00/src/f0.ts";
 
+export const LITERALS_STAGED = "packages/p00/src/staged.ts";
+
 function mix(seed: number): number {
   let value = Math.imul(seed ^ 0x9e3779b9, 0x85ebca6b);
   value = Math.imul(value ^ (value >>> 13), 0xc2b2ae35);

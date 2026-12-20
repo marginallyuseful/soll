@@ -17,8 +17,9 @@
  *      10 % and 30 ms, or exceeds 500 ms times the runner factor. The
  *      uncommitted-edit series uses the runner factor of the committed series.
  *   7. Repeat steps 2 to 4 for a generated repository of 3,000 test files with
- *      70 string literals each, with one uncommitted edit of a source file
- *      (the dirty run, which runs the reducers). The limits are 10 % and 60 ms
+ *      70 string literals each, with one uncommitted edit of a source file and
+ *      one staged new source file (the dirty run, which cannot reuse the cached
+ *      graph and runs the reducers). The limits are 10 % and 60 ms
  *      over main, and the runner factor of step 6 comes from the pinned fixture.
  *
  * Usage:
@@ -45,6 +46,7 @@ import {
   LITERALS_CHANGED,
   LITERALS_RELATIVE_MS,
   LITERALS_SHAPE,
+  LITERALS_STAGED,
   writeLiteralsFixture,
 } from "./lib/perf-gate-literals";
 
@@ -152,6 +154,7 @@ function copyCheckout(from: string, to: string): void {
 
 interface Affected {
   data?: { files?: unknown[] };
+  timing?: { overlayFallback?: string | null };
 }
 
 /** One `soll affected --changed <file>` run; returns wall time in ms and the output when asked. */
@@ -177,6 +180,15 @@ function dependentCount(stdout: string | null): number {
   }
 }
 
+function overlayFallback(stdout: string | null): string | null {
+  try {
+    const parsed = JSON.parse(stdout ?? "") as Affected;
+    return parsed.timing?.overlayFallback ?? null;
+  } catch {
+    return null;
+  }
+}
+
 function prepare(label: string, bin: string, cwd: string, changed: string): void {
   run(bin, ["diagnose", "--write"], cwd);
   const warm = timeAffected(bin, cwd, changed, true);
@@ -191,6 +203,11 @@ function prepare(label: string, bin: string, cwd: string, changed: string): void
 
 function appendBlankLine(dir: string, file: string): void {
   fs.appendFileSync(path.join(dir, file), "\n");
+}
+
+function stageNewFile(dir: string, file: string): void {
+  fs.writeFileSync(path.join(dir, file), "export const staged = 1;\n");
+  run("git", ["add", file], dir);
 }
 
 function restoreFile(dir: string, file: string): void {
@@ -237,8 +254,18 @@ function runLiteralsCase(opts: Options, thresholds: Thresholds, factor: number) 
 
   prepare("literals main", opts.mainBin, mainDir, LITERALS_CHANGED);
   prepare("literals pr", opts.prBin, prDir, LITERALS_CHANGED);
-  appendBlankLine(mainDir, LITERALS_CHANGED);
-  appendBlankLine(prDir, LITERALS_CHANGED);
+  for (const [label, bin, dir] of [
+    ["main", opts.mainBin, mainDir],
+    ["pr", opts.prBin, prDir],
+  ] as const) {
+    appendBlankLine(dir, LITERALS_CHANGED);
+    stageNewFile(dir, LITERALS_STAGED);
+    if (overlayFallback(timeAffected(bin, dir, LITERALS_CHANGED, true).stdout) === null) {
+      throw new SetupError(
+        `literals ${label}: the dirty run reused the cached graph, so it does not run the reducers`,
+      );
+    }
+  }
 
   const { mainRuns, prRuns } = measure(opts, mainDir, prDir, LITERALS_CHANGED);
   const result = evaluate(
@@ -253,7 +280,7 @@ function runLiteralsCase(opts: Options, thresholds: Thresholds, factor: number) 
     file: LITERALS_CHANGED,
     commit: commit.slice(0, 12),
     series: "dirty run, 3,000 test files with 70 literals each",
-    factorNote: `- runner factor: ${factor.toFixed(2)} (from the pinned fixture above; the tree has one uncommitted edit of the changed file)`,
+    factorNote: `- runner factor: ${factor.toFixed(2)} (from the pinned fixture above; the tree has one uncommitted edit of the changed file and one staged new file)`,
   });
   return { result, markdown };
 }
