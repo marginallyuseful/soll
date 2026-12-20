@@ -364,3 +364,63 @@ fn type_only_selection_task_names_parse() {
     );
     assert!("build".parse::<SelectionTask>().is_err());
 }
+
+fn verbatim_barrel_project() -> Vec<(&'static str, String)> {
+    vec![
+        (
+            "tsconfig.json",
+            "{\"compilerOptions\":{\"verbatimModuleSyntax\":true}}".to_string(),
+        ),
+        ("src/x.ts", "export const x = 1;".to_string()),
+        ("src/y.ts", "export type Y = number;".to_string()),
+        (
+            "src/index.ts",
+            "export { x } from './x'; export type { Y } from './y';".to_string(),
+        ),
+        (
+            "src/reader.ts",
+            "import { x } from './index'; export const r = x;".to_string(),
+        ),
+        (
+            "src/type_user.ts",
+            "import { type Y } from './index'; export const t: Y = 1;".to_string(),
+        ),
+        (
+            "src/reader.test.ts",
+            "import { r } from './reader'; r;".to_string(),
+        ),
+        (
+            "src/type_user.test.ts",
+            "import { t } from './type_user'; t;".to_string(),
+        ),
+    ]
+}
+
+fn selected_for(result: &GraphBuildResult, changed: &str, task: SelectionTask) -> HashSet<String> {
+    let affected = AffectedSet::compute_for_task(&[id_of(result, changed)], &result.graph, task);
+    result
+        .graph
+        .nodes()
+        .filter(|n| affected.is_affected(n.file_id))
+        .map(|n| n.path.as_str().to_string())
+        .collect()
+}
+
+#[test]
+fn type_only_selection_default_task_prunes_through_a_barrel_under_verbatim_module_syntax() {
+    let r = build_owned(&verbatim_barrel_project());
+    let got = selected_for(&r, "src/x.ts", SelectionTask::default());
+    assert!(got.contains("src/reader.ts"), "selected: {got:?}");
+    assert!(got.contains("src/reader.test.ts"), "selected: {got:?}");
+    assert!(!got.contains("src/type_user.ts"), "selected: {got:?}");
+    assert!(!got.contains("src/type_user.test.ts"), "selected: {got:?}");
+}
+
+#[test]
+fn type_only_selection_test_task_reads_every_export_of_a_kept_inline_import() {
+    let r = build_owned(&verbatim_barrel_project());
+    let got = selected_for(&r, "src/x.ts", SelectionTask::Test);
+    assert!(got.contains("src/reader.test.ts"), "selected: {got:?}");
+    assert!(got.contains("src/type_user.ts"), "selected: {got:?}");
+    assert!(got.contains("src/type_user.test.ts"), "selected: {got:?}");
+}
