@@ -252,7 +252,7 @@ Both follow the standard envelope. The `data` field contains plugin-specific con
 |--------|----------------|-------------------|----------------|--------------------|-----------  |
 | `jest` | `JestMockCollector`, `JestConfigCollector` | — | `JestConfigReducer` | — | none (future) |
 | `vitest` | `VitestConfigCollector`, `VitestMockCollector`, `VitestInSourceCollector` | `VitestAliasReducer` | `VitestConfigReducer` | — | none (future) |
-| `bun` | `BunConfigCollector`, `BunMockCollector` | — | `BunConfigReducer` | — | none (future) |
+| `bun` | `BunConfigCollector` | — | `BunConfigReducer` | — | none (future) |
 | `rust` | `RustCfgCollector`, `RustTestDetector`, `RustMacroUseCollector`, `RustVisibilityCollector` | `RustReducer` | — | `RustTestFilterEnricher` | none (future) |
 | `php` | `PhpExportCollector` | `PhpReducer` | — | — | none (future) |
 | `kotlin` | — | `KotlinReducer` | — | — | none (future) |

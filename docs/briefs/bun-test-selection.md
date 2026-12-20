@@ -19,7 +19,6 @@ Bun's config file (`bunfig.toml`) is flat TOML with a small `[test]` section con
 Same pattern as Jest and Vitest — independent, parallel modules with no shared framework:
 
 - `BunConfigCollector`: fact collector for `bunfig.toml`, produces `"bun_config"` annotation
-- `BunMockCollector`: fact collector that gives no import action for `mock.module()` calls
 - `BunConfigReducer`: graph reducer that wires test→config edges, resolves preloads
 
 Collectors and reducers are always registered. The collector's file filter restricts to `bunfig.toml`. The reducer is a no-op when no `"bun_config"` annotations exist. Zero cost for non-bun projects.
@@ -80,7 +79,7 @@ This makes preload ordering irrelevant — non-test dependencies always get thei
 
 ### 7. Mock handling
 
-Bun's `mock.module(specifier, factory)` (from `bun:test`) replaces a module at runtime. A static import of that module still resolves in TypeScript, so the `BunMockCollector` gives no import action and the edge stays. A collector adds edges and never removes one.
+Bun's `mock.module(specifier, factory)` (from `bun:test`) replaces a module at runtime. A static import of that module still resolves in TypeScript, so no collector reads `mock.module()` and the edge stays. A collector adds edges and never removes one. The Bun `mock-detection` feature stays accepted in `soll.toml` and has no effect.
 
 `mock.restore()` is ignored for static analysis — it's a runtime cleanup call (typically in `afterEach`/`afterAll`), not a declaration of intent. The mock is in effect during test execution.
 
@@ -111,14 +110,6 @@ struct BunTestConfig {
     path_ignore_patterns: Vec<String>,
 }
 ```
-
-### BunMockCollector (facts crate)
-
-- **File filter:** None (runs on all TS/JS files)
-- **Detection:** none; `mock.module(specifier, factory)` changes no edge
-- **Output:** empty; no import action and no annotation
-- **Languages:** TypeScript, JavaScript, TSX, JSX
-- **AST requirement:** None
 
 ### BunConfigReducer (graph crate)
 

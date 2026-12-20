@@ -1,13 +1,12 @@
 //! Built-in Bun plugin.
 //!
-//! Wraps `BunConfigCollector`, `BunMockCollector`, and `BunConfigReducer`
+//! Wraps `BunConfigCollector` and `BunConfigReducer`
 //! behind the [`Plugin`] trait so they can be registered, configured, and
 //! feature-toggled through the plugin system.
 
 use std::collections::HashSet;
 
 use soll_facts::custom::bun_config::BunConfigCollector;
-use soll_facts::custom::bun_mock::BunMockCollector;
 use soll_facts::custom::traits::FactCollector;
 use soll_graph::reducer::builtins::bun_config::BunConfigReducer;
 use soll_graph::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
@@ -16,13 +15,14 @@ use crate::traits::{Plugin, PluginFeature, ReducerPhase};
 
 /// Bun framework plugin.
 ///
-/// Contributes mock-detection (adds no edge and removes no edge for
-/// `mock.module`) and config-resolution (wires `bunfig.toml` into the
-/// import graph so config changes invalidate the right tests).
+/// Contributes config-resolution (wires `bunfig.toml` into the import graph
+/// so config changes invalidate the right tests) and the inert
+/// mock-detection feature.
 ///
-/// Both features are enabled by default. Disabling "mock-detection" removes
-/// `BunMockCollector`; disabling "config-resolution" removes both
-/// `BunConfigCollector` and `BunConfigReducer`.
+/// Both features are enabled by default. The "mock-detection" feature stays
+/// declared so a `soll.toml` that names it keeps loading. It has no effect:
+/// `mock.module` never adds or removes an edge. Disabling "config-resolution"
+/// removes both `BunConfigCollector` and `BunConfigReducer`.
 #[derive(Debug)]
 pub struct BunPlugin;
 
@@ -35,7 +35,7 @@ impl Plugin for BunPlugin {
         vec![
             PluginFeature {
                 name: "mock-detection".to_string(),
-                description: "Keep the static edge of a module that mock.module names".to_string(),
+                description: "Accepted for existing soll.toml files; has no effect".to_string(),
                 default_enabled: true,
             },
             PluginFeature {
@@ -50,9 +50,6 @@ impl Plugin for BunPlugin {
         let mut collectors: Vec<Box<dyn FactCollector>> = Vec::new();
         if enabled.contains("config-resolution") {
             collectors.push(Box::new(BunConfigCollector::new()));
-        }
-        if enabled.contains("mock-detection") {
-            collectors.push(Box::new(BunMockCollector::new()));
         }
         collectors
     }

@@ -63,9 +63,6 @@ pub mod rust_visibility;
 /// `BunConfigCollector` — extracts Bun test configuration from `bunfig.toml` files.
 pub mod bun_config;
 
-/// `BunMockCollector` — gives no import action for Bun `mock.module()` calls.
-pub mod bun_mock;
-
 /// `ViteConfigCollector` — marks `vite.config.*` source files with a `'vite_config'` annotation.
 pub mod vite_config;
 
