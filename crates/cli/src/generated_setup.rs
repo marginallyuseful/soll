@@ -208,7 +208,6 @@ fn unresolved_outputs(
     ignore_rules: &IgnoreRules,
 ) -> Vec<UnresolvedOutput> {
     let interner = &build.result.interner;
-    let mut workspace_bases: HashMap<&str, Option<String>> = HashMap::new();
     let mut outputs = Vec::new();
     for edge in build
         .result
@@ -222,14 +221,9 @@ fn unresolved_outputs(
         let base = if is_relative_specifier(specifier) {
             resolve_relative_base(specifier, from_file)
         } else {
-            workspace_bases
-                .entry(specifier)
-                .or_insert_with(|| {
-                    workspace_output_bases(specifier, &build.topology, root, vfs, |_| true)
-                        .into_iter()
-                        .next()
-                })
-                .clone()
+            workspace_output_bases(specifier, &build.topology, root, vfs, |_| true)
+                .into_iter()
+                .next()
         };
         let Some(base) = base else {
             continue;
