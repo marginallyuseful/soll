@@ -3,7 +3,7 @@
  * Compares the `soll affected pytest` selection with the pytest ground truth of each Python corpus.
  * Each mutation runs in a fresh git repository with the corpus as HEAD~1 and the mutation as HEAD.
  * Judges each mutation by the CI command of the plugin README: a failing file is missed when the printed args of its entry deselect it, or when CI starts no run for it.
- * Exits 1 when a mutation without a gap marker has a missed file, in any corpus.
+ * Exits 1 when a mutation without a gap marker has a missed file, or when a mutation gives an error, in any corpus.
  * The report of each corpus has the counts, each miss and the median share of the test files that the CI command runs.
  *
  * Usage:
@@ -19,6 +19,7 @@ import {
   applyEdit,
   copyTracked,
   gitEnv,
+  growOversizedModule,
   loadMutations,
   selectMutations,
   type Expected,
@@ -110,16 +111,21 @@ function relativeTo(file: string, rootdir: string): string {
   return rootdir === REPOSITORY_ROOT ? file : file.slice(rootdir.length + 1);
 }
 
+function deselects(prefix: string, file: string): boolean {
+  const path = prefix.replace(/::$/, "").replace(/\/$/, "");
+  return file === path || file.startsWith(`${path}/`);
+}
+
 /**
  * Tell whether the CI command of the plugin README runs the items of a file.
  * CI starts the run of the entry with the nearest root, only when it runs all or lists a test file.
- * That run collects the full initial paths and skips only the files that its `--deselect` prefixes name.
+ * That run collects the full initial paths and skips the files that its `--deselect` prefixes name, as a file or as a directory.
  */
 export function isRun(file: string, selection: Selection): boolean {
   if (selection.runAll) return true;
   const entry = nearestEntry(file, selection);
   if (!entry || !startsRun(entry)) return false;
-  return entry.runAll || !entry.deselected.includes(`${relativeTo(file, entry.rootdir)}::`);
+  return entry.runAll || !entry.deselected.some((prefix) => deselects(prefix, relativeTo(file, entry.rootdir)));
 }
 
 function listedFiles(selection: Selection): string[] {
@@ -188,6 +194,8 @@ export function summarize(corpus: string, judgements: Judgement[], testFileCount
     lines.push(`error ${j.id}: ${j.error}`);
   for (const j of judgements.filter((j) => j.gap !== undefined))
     lines.push(`gap ${j.id} (${j.gap}): missed=${list(j.missed)} selected=${list(j.selected)}`);
+  for (const j of judgements.filter((j) => j.gap !== undefined && j.missed.length === 0))
+    lines.push(`stale ${j.id} (${j.gap}): soll selects each failing file, so the marker is out of date`);
   for (const j of judgements.filter((j) => j.status === "control"))
     lines.push(`control ${j.id}: selected ${j.selectedCount}/${testFileCount}`);
   for (const j of judgements)
@@ -212,9 +220,10 @@ function commitAll(repo: string, message: string): void {
   git(repo, ["commit", "-q", "-m", message]);
 }
 
-/** Copy `source` to `repo`, commit it, apply the mutation and commit again, so that HEAD~1 is the corpus. */
-export function prepareRepository(source: string, repo: string, m: Mutation): void {
+/** Copy `source` to `repo`, grow the oversized module of the main corpus, commit, apply the mutation and commit again, so that HEAD~1 is the corpus. */
+export function prepareRepository(source: string, repo: string, m: Mutation, fixture: Fixture): void {
   cpSync(source, repo, { recursive: true });
+  if (fixture.runsPath === null) growOversizedModule(repo);
   git(repo, ["init", "-q"]);
   commitAll(repo, "corpus");
   applyEdit(repo, m);
@@ -242,13 +251,13 @@ export function mutationsOfCorpus(fixture: Fixture, only: string[] | null): Muta
   return own?.length === 0 ? [] : selectMutations(all, own);
 }
 
-function checkOne(soll: string, source: string, m: Mutation, expected: Expected): Judgement {
+function checkOne(soll: string, fixture: Fixture, source: string, m: Mutation, expected: Expected): Judgement {
   const truth = expected.mutations[m.id];
   const tmp = mkdtempSync(join(tmpdir(), "soll-check-"));
   try {
     if (!truth) throw new Error("expected.json has no result for this mutation");
     const repo = join(tmp, "repo");
-    prepareRepository(source, repo, m);
+    prepareRepository(source, repo, m, fixture);
     return judge(m, truth, runSoll(soll, repo), expected.baseline_test_files);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -280,7 +289,7 @@ function checkCorpus(soll: string, fixture: Fixture, only: string[] | null): Jud
     const source = join(snapshot, "repo");
     copyTracked(fixture.repo, source);
     const judgements = mutations.map((m, i) => {
-      const judgement = checkOne(soll, source, m, expected);
+      const judgement = checkOne(soll, fixture, source, m, expected);
       console.error(`${fixture.name} [${i + 1}/${mutations.length}] ${m.id}: ${judgement.status}`);
       return judgement;
     });

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { FIXTURES, type Mutation, type MutationResult } from "../python-ground-truth";
+import { dirname, join } from "node:path";
+import { FIXTURES, OVERSIZED_MODULE, type Mutation, type MutationResult } from "../python-ground-truth";
 import * as check from "../python-soll-check";
 
 const ALL_TEST_FILES = [
@@ -41,6 +41,10 @@ function project(rootdir: string, testFiles: string[], extra: { runAll?: boolean
     testFiles,
     args: ["-c", "pytest.ini", "--rootdir", ".", ...deselect],
   };
+}
+
+function printed(args: string[], testFiles = ["tests/test_a.py"]): check.Selection {
+  return check.readSelection(envelope({ runAll: false, projects: [{ rootdir: ".", runAll: false, testFiles, args }] }));
 }
 
 function selection(projects: ReturnType<typeof project>[], runAll = false): check.Selection {
@@ -120,6 +124,22 @@ describe("isRun: the command that CI runs", () => {
     const read = selection([project(".", ["tests/test_a.py"]), project("pkg", [], { deselect: ["tests/test_p.py"] })]);
     expect(check.isRun("pkg/tests/test_p.py", read)).toBe(false);
     expect(check.isRun("tests/test_a.py", read)).toBe(true);
+  });
+
+  test("skips a file that a deselect names with or without the trailing separator", () => {
+    expect(check.isRun("tests/test_b.py", printed(["--deselect", "tests/test_b.py::"]))).toBe(false);
+    expect(check.isRun("tests/test_b.py", printed(["--deselect", "tests/test_b.py"]))).toBe(false);
+    expect(check.isRun("tests/test_a.py", printed(["--deselect", "tests/test_b.py"]))).toBe(true);
+  });
+
+  test("skips each file below a deselected directory", () => {
+    for (const prefix of ["tests/sub", "tests/sub/", "tests/sub::"]) {
+      const read = printed(["--deselect", prefix]);
+      expect(check.isRun("tests/sub/test_c.py", read)).toBe(false);
+      expect(check.isRun("tests/sub/deep/test_d.py", read)).toBe(false);
+      expect(check.isRun("tests/subtle/test_e.py", read)).toBe(true);
+      expect(check.isRun("tests/test_a.py", read)).toBe(true);
+    }
   });
 
   test("runs each file of an entry that runs all", () => {
@@ -244,20 +264,100 @@ describe("summarize", () => {
   });
 
   test("fails the run on a miss or an error and not on a gap", () => {
+    const error: check.Judgement = { id: "e", status: "error", failing: [], selected: [], missed: [], selectedCount: 0, share: 0, error: "boom" };
+    const withoutMiss = judgements.filter((j) => j.status !== "miss");
     expect(check.hasFailure(judgements)).toBe(true);
-    expect(check.hasFailure(judgements.filter((j) => j.status !== "miss"))).toBe(false);
+    expect(check.hasFailure(withoutMiss)).toBe(false);
+    expect(check.hasFailure([...withoutMiss, error])).toBe(true);
+  });
+
+  test("reports a gap that soll now catches as a stale marker and does not fail the run", () => {
+    const caught: check.Judgement = { id: "g", status: "gap", failing: ["t4"], selected: ["t4"], missed: [], selectedCount: 1, share: 0.25, gap: "test-order" };
+    const lines = check.summarize("main", [caught, judgements[2]], 4);
+    expect(lines.filter((line) => line.startsWith("stale "))).toEqual([
+      "stale g (test-order): soll selects each failing file, so the marker is out of date",
+    ]);
+    expect(lines[0]).toContain("gap=2");
+    expect(check.hasFailure([caught])).toBe(false);
   });
 });
 
 describe("prepareRepository", () => {
-  test("commits the corpus and the mutation as two commits", () => {
+  const [main, config] = FIXTURES;
+
+  function sourceWith(files: Record<string, string>): string {
     const source = mkdtempSync(join(tmpdir(), "soll-check-src-"));
-    writeFileSync(join(source, "a.py"), "x = 1\n");
-    const repo = join(mkdtempSync(join(tmpdir(), "soll-check-dst-")), "repo");
-    check.prepareRepository(source, repo, mutation({ file: "a.py", find: "x = 1", replace: "x = 2" }));
+    for (const [rel, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(source, rel)), { recursive: true });
+      writeFileSync(join(source, rel), text);
+    }
+    return source;
+  }
+
+  function destination(): string {
+    return join(mkdtempSync(join(tmpdir(), "soll-check-dst-")), "repo");
+  }
+
+  function sizeAt(repo: string, revision: string, file: string): number {
+    const run = Bun.spawnSync(["git", "cat-file", "-s", `${revision}:${file}`], { cwd: repo });
+    return Number(run.stdout.toString());
+  }
+
+  test("commits the corpus and the mutation as two commits", () => {
+    const source = sourceWith({ "a.py": "x = 1\n", [OVERSIZED_MODULE]: "" });
+    const repo = destination();
+    check.prepareRepository(source, repo, mutation({ file: "a.py", find: "x = 1", replace: "x = 2" }), main);
     expect(readFileSync(join(repo, "a.py"), "utf8")).toBe("x = 2\n");
     const diff = Bun.spawnSync(["git", "diff", "--name-only", "HEAD~1", "HEAD"], { cwd: repo });
     expect(diff.stdout.toString().trim()).toBe("a.py");
+  });
+
+  test("grows the oversized module of the main corpus in both commits", () => {
+    const source = sourceWith({ "a.py": "x = 1\n", [OVERSIZED_MODULE]: "BIG = 1\n" });
+    const repo = destination();
+    check.prepareRepository(source, repo, mutation({ file: "a.py", find: "x = 1", replace: "x = 2" }), main);
+    const twoMiB = 2 * 1024 * 1024;
+    expect(statSync(join(repo, OVERSIZED_MODULE)).size).toBeGreaterThan(twoMiB);
+    expect(sizeAt(repo, "HEAD~1", OVERSIZED_MODULE)).toBeGreaterThan(twoMiB);
+    expect(sizeAt(repo, "HEAD", OVERSIZED_MODULE)).toBeGreaterThan(twoMiB);
+  });
+
+  test("grows the oversized module before it applies a mutation of that module", () => {
+    const source = sourceWith({ [OVERSIZED_MODULE]: "BIG = 1\n" });
+    const repo = destination();
+    check.prepareRepository(source, repo, mutation({ file: OVERSIZED_MODULE, find: "BIG = 1", replace: "BIG = 2" }), main);
+    expect(readFileSync(join(repo, OVERSIZED_MODULE), "utf8").startsWith("BIG = 2\n")).toBe(true);
+    expect(sizeAt(repo, "HEAD", OVERSIZED_MODULE)).toBeGreaterThan(2 * 1024 * 1024);
+  });
+
+  test("leaves a corpus with runs unchanged", () => {
+    const source = sourceWith({ "a.py": "x = 1\n" });
+    const repo = destination();
+    check.prepareRepository(source, repo, mutation({ file: "a.py", find: "x = 1", replace: "x = 2" }), config);
+    expect(statSync(join(repo, "a.py")).size).toBe(6);
+  });
+
+  test("ignores a host GIT_INDEX_FILE", () => {
+    const hostRepo = mkdtempSync(join(tmpdir(), "soll-check-host-"));
+    writeFileSync(join(hostRepo, "host.py"), "h = 1\n");
+    Bun.spawnSync(["git", "init", "-q"], { cwd: hostRepo });
+    Bun.spawnSync(["git", "add", "host.py"], { cwd: hostRepo });
+    const hostIndex = join(hostRepo, "host.index");
+    copyFileSync(join(hostRepo, ".git", "index"), hostIndex);
+    const before = readFileSync(hostIndex);
+    const saved = process.env.GIT_INDEX_FILE;
+    process.env.GIT_INDEX_FILE = hostIndex;
+    try {
+      const source = sourceWith({ "a.py": "x = 1\n", [OVERSIZED_MODULE]: "" });
+      const repo = destination();
+      check.prepareRepository(source, repo, mutation({ file: "a.py", find: "x = 1", replace: "x = 2" }), main);
+      const listing = Bun.spawnSync(["git", "ls-files"], { cwd: repo, env: { ...process.env, GIT_INDEX_FILE: undefined } });
+      expect(listing.stdout.toString()).toContain("a.py");
+      expect(readFileSync(hostIndex).equals(before)).toBe(true);
+    } finally {
+      if (saved === undefined) delete process.env.GIT_INDEX_FILE;
+      else process.env.GIT_INDEX_FILE = saved;
+    }
   });
 });
 
