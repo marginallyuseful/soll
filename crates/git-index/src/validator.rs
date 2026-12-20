@@ -17,12 +17,14 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use bstr::BString;
 use rustc_hash::FxHashSet;
 
 use crate::blob_oid::file_has_blob_oid;
 use crate::parse::{GitIndex, IndexEntry, IndexStat};
+use crate::racy_record::{filesystem_clock, stamp_of, FileStamp, RacyRecord, Tick};
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
@@ -173,11 +175,16 @@ impl CacheValidator {
 
 pub struct WorkingTreeScan {
     matches: Vec<bool>,
+    hashed: usize,
 }
 
 impl WorkingTreeScan {
     pub fn all_match(&self) -> bool {
         self.matches.iter().all(|matches| *matches)
+    }
+
+    pub fn hashed_entries(&self) -> usize {
+        self.hashed
     }
 
     pub fn mismatched_paths<'a>(
@@ -193,46 +200,163 @@ impl WorkingTreeScan {
     }
 }
 
+struct EntryCheck {
+    matches: bool,
+    hashed: bool,
+    verified: Option<FileStamp>,
+}
+
+impl EntryCheck {
+    const MISMATCH: EntryCheck = EntryCheck {
+        matches: false,
+        hashed: false,
+        verified: None,
+    };
+    const CLEAN: EntryCheck = EntryCheck {
+        matches: true,
+        hashed: false,
+        verified: None,
+    };
+}
+
+struct Recording<'a> {
+    dir: &'a Path,
+    known: RacyRecord,
+    clock: OnceLock<Option<Tick>>,
+}
+
+impl Recording<'_> {
+    fn clock(&self) -> Option<Tick> {
+        *self.clock.get_or_init(|| filesystem_clock(self.dir))
+    }
+}
+
 pub fn scan_working_tree(index: &GitIndex, root: &Path) -> WorkingTreeScan {
+    scan_entries(index, root, None).0
+}
+
+pub fn scan_working_tree_recorded(
+    index: &GitIndex,
+    root: &Path,
+    record_dir: &Path,
+) -> WorkingTreeScan {
+    let Some(known) = RacyRecord::load(record_dir, index) else {
+        return scan_working_tree(index, root);
+    };
+    let recording = Recording {
+        dir: record_dir,
+        known,
+        clock: OnceLock::new(),
+    };
+    let (scan, checks) = scan_entries(index, root, Some(&recording));
+    let newly_verified = checks
+        .iter()
+        .any(|check| check.hashed && check.verified.is_some());
+    if newly_verified {
+        if let Some(mut record) = RacyRecord::for_index(index) {
+            for (entry, check) in index.entries().iter().zip(&checks) {
+                if let Some(stamp) = check.verified {
+                    record.insert(entry.path.clone(), stamp, entry.oid);
+                }
+            }
+            record.save(record_dir);
+        }
+    }
+    scan
+}
+
+fn scan_entries(
+    index: &GitIndex,
+    root: &Path,
+    recording: Option<&Recording<'_>>,
+) -> (WorkingTreeScan, Vec<EntryCheck>) {
     let entries = index.entries();
     if entries.is_empty() {
-        return WorkingTreeScan {
-            matches: Vec::new(),
-        };
+        return (
+            WorkingTreeScan {
+                matches: Vec::new(),
+                hashed: 0,
+            },
+            Vec::new(),
+        );
     }
     let threads = std::thread::available_parallelism()
         .map_or(1, |n| n.get())
         .min(8);
     let chunk = entries.len().div_ceil(threads);
-    let matches = std::thread::scope(|scope| {
+    let checks = std::thread::scope(|scope| {
         let handles: Vec<_> = entries
             .chunks(chunk)
             .map(|part| {
                 scope.spawn(move || {
                     part.iter()
-                        .map(|entry| entry_matches_working_tree(index, entry, root))
-                        .collect::<Vec<bool>>()
+                        .map(|entry| check_entry(index, entry, root, recording))
+                        .collect::<Vec<EntryCheck>>()
                 })
             })
             .collect();
         handles
             .into_iter()
             .flat_map(|handle| handle.join().unwrap_or_default())
-            .collect::<Vec<bool>>()
+            .collect::<Vec<EntryCheck>>()
     });
-    if matches.len() != entries.len() {
-        return WorkingTreeScan {
-            matches: vec![false; entries.len()],
-        };
+    if checks.len() != entries.len() {
+        return (
+            WorkingTreeScan {
+                matches: vec![false; entries.len()],
+                hashed: 0,
+            },
+            Vec::new(),
+        );
     }
-    WorkingTreeScan { matches }
+    let scan = WorkingTreeScan {
+        matches: checks.iter().map(|check| check.matches).collect(),
+        hashed: checks.iter().filter(|check| check.hashed).count(),
+    };
+    (scan, checks)
 }
 
-fn entry_matches_working_tree(index: &GitIndex, entry: &IndexEntry, root: &Path) -> bool {
+fn check_entry(
+    index: &GitIndex,
+    entry: &IndexEntry,
+    root: &Path,
+    recording: Option<&Recording<'_>>,
+) -> EntryCheck {
     let rel = String::from_utf8_lossy(entry.path.as_slice());
     let path = root.join(rel.as_ref());
-    std::fs::symlink_metadata(&path).is_ok_and(|meta| {
-        entry.stat.matches(&meta)
-            && (!index.is_racy(&entry.stat) || file_has_blob_oid(&path, &entry.oid))
-    })
+    let Ok(meta) = std::fs::symlink_metadata(&path) else {
+        return EntryCheck::MISMATCH;
+    };
+    if !entry.stat.matches(&meta) {
+        return EntryCheck::MISMATCH;
+    }
+    if !index.is_racy(&entry.stat) {
+        return EntryCheck::CLEAN;
+    }
+    let Some(recording) = recording else {
+        return EntryCheck {
+            matches: file_has_blob_oid(&path, &entry.oid),
+            hashed: true,
+            verified: None,
+        };
+    };
+    let stamp = stamp_of(&meta);
+    if recording.known.is_verified(&entry.path, &stamp, &entry.oid) {
+        return EntryCheck {
+            matches: true,
+            hashed: false,
+            verified: Some(stamp),
+        };
+    }
+    let clock = recording.clock();
+    let matches = file_has_blob_oid(&path, &entry.oid);
+    let unchanged_while_hashing =
+        std::fs::symlink_metadata(&path).is_ok_and(|after| stamp_of(&after) == stamp);
+    let older_than_clock = clock.is_some_and(|tick| stamp.is_older_than(tick));
+    EntryCheck {
+        matches,
+        hashed: true,
+        verified: (matches && unchanged_while_hashing && older_than_clock && false)
+            .then_some(stamp),
+    }
 }

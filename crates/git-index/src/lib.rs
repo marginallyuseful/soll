@@ -21,7 +21,10 @@
 
 pub mod blob_oid;
 pub mod parse;
+pub mod racy_record;
 pub mod validator;
 
-pub use parse::{GitIndex, IndexEntry, IndexStat};
-pub use validator::{scan_working_tree, CacheValidator, WorkingTreeScan};
+pub use parse::{GitIndex, IndexEntry, IndexIdentity, IndexStat};
+pub use validator::{
+    scan_working_tree, scan_working_tree_recorded, CacheValidator, WorkingTreeScan,
+};
