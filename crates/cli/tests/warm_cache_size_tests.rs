@@ -8,6 +8,8 @@ use soll_store::types::GraphCacheFile;
 use tempfile::TempDir;
 
 const LITERAL_KEY: &str = "test_input_literals";
+const PATH_ARGUMENT_KEY: &str = "test_path_argument_literals";
+const READER_TEST: &str = "packages/p00/test/reads.test.ts";
 const MAX_GRAPH_ANNOTATION_BYTES: usize = 1024;
 const EDITED_TEST: &str = "packages/p00/test/t0.test.ts";
 const EDITED_LITERAL: &str = "../fixtures/data-0.json";
@@ -272,6 +274,40 @@ fn warm_graph_cache_has_no_test_input_literals() {
                 node.path,
                 annotation.value.len(),
                 annotation.key
+            );
+        }
+    }
+}
+
+#[test]
+fn warm_graph_cache_has_no_test_path_argument_literals() {
+    let repository = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let root = repository.path();
+    write_repository(root, &SMALL);
+    write(
+        root,
+        READER_TEST,
+        "import { readdirSync } from \"node:fs\";\n\nreaddirSync(\"../fixtures\");\n",
+    );
+    git(root, &["init", "--quiet"]);
+    git(root, &["add", "--all"]);
+    git(root, &["commit", "--quiet", "-m", "fixture"]);
+    affected(root, DATA_FIXTURE, &[]);
+    assert!(affected(root, DATA_FIXTURE, &[]).graph_cache_hit());
+    let graph = cached_graph(root);
+    assert!(
+        graph
+            .edges
+            .iter()
+            .any(|edge| graph.strings[edge.to_idx as usize] == EXTRA_FIXTURE),
+        "the reducer wired the directory edge, so the control ran"
+    );
+    for node in &graph.nodes {
+        for annotation in &node.annotations {
+            assert_ne!(
+                annotation.key, PATH_ARGUMENT_KEY,
+                "{} carries {PATH_ARGUMENT_KEY} in the graph cache",
+                node.path
             );
         }
     }
