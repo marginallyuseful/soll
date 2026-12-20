@@ -423,6 +423,18 @@ impl ImportElision {
     }
 }
 
+/// Returns whether the compiler keeps `import { type A } from "./x"` as a
+/// side-effect import for `from_file`.
+///
+/// The check reads the nearest `tsconfig.json` above `from_file` through
+/// `parse_tsconfig_chain`, so it shares the `extends` walk and the depth limit
+/// of the path aliases. It returns `true` for `verbatimModuleSyntax`,
+/// `preserveValueImports` and `importsNotUsedAsValues` set to `preserve` or
+/// `error`. It also returns `true` when the settings cannot be read: a config
+/// that does not parse, an `extends` that names a package, an array or a file
+/// that is missing, and a solution-style config that has `references` and no
+/// `compilerOptions`. Keeping the edge keeps the selection sound. It returns
+/// `false` when no `tsconfig.json` exists.
 pub fn keeps_inline_type_imports(from_file: &Path, vfs: &dyn Vfs) -> bool {
     let mut dir = from_file.parent().map(Path::to_path_buf);
     while let Some(current) = dir {

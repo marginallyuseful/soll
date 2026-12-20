@@ -18,6 +18,23 @@ use soll_core::{FileId, SymbolId};
 use crate::reducer::builtins::barrel_classifier::BARREL;
 use crate::types::{EdgeKind, FileEdge, ImportGraph};
 
+/// The task that a selection is for. The task decides which edges the
+/// affected-set computation follows.
+///
+/// `Typecheck` follows every edge. A type check reads the type-only imports,
+/// so it is the default and gives the selection of the callers that pass no
+/// task.
+///
+/// `Test` skips an edge that is explicitly type-only. A test runner erases
+/// such an import, so the test never loads the imported module through it.
+/// An edge is explicitly type-only when the source has the `type` keyword on
+/// the whole statement (`import type`, `export type`, `export type * from`)
+/// or on every specifier (`import { type A, type B } from "./x"`). A tsconfig
+/// that keeps the inline form (`verbatimModuleSyntax`, `preserveValueImports`,
+/// `importsNotUsedAsValues`, or a config that soll cannot read) makes the
+/// compiler keep the import as a side effect. Its edge is `EdgeKind::SideEffect`
+/// and `Test` treats it as reading every export. An import that is only used
+/// as a type but has no `type` keyword stays a runtime edge for both tasks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SelectionTask {
     Test,
@@ -40,6 +57,11 @@ impl std::str::FromStr for SelectionTask {
 }
 
 impl SelectionTask {
+    /// Returns whether the affected-set computation follows `edge` for this
+    /// task.
+    ///
+    /// `Typecheck` follows every edge. `Test` follows an edge only when the
+    /// compiler does not erase it, that is when `is_type_only` is not set.
     pub fn follows(self, edge: &FileEdge) -> bool {
         match self {
             SelectionTask::Typecheck => true,
@@ -152,6 +174,8 @@ impl AffectedSet {
     /// reached named edges changes the names on those edges, and a file is
     /// processed again each time its value grows. An importer joins the set
     /// only when its edge reads a changed name or carries no name.
+    ///
+    /// The `task` decides which edges the worklist follows, see [`SelectionTask`].
     ///
     /// Symbol-level filtering through barrels assumes that a re-exported module has no top-level side effects.
     pub fn compute(changed: &[FileId], graph: &ImportGraph, task: SelectionTask) -> Self {
