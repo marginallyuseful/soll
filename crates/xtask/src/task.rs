@@ -154,7 +154,10 @@ fn cmd_demote(
         "plan_path": final_path,
         "reason": reason,
     });
-    println!("{}", serde_json::to_string_pretty(&confirmation).unwrap());
+    println!(
+        "{}",
+        soll_core::json::to_string_pretty(&confirmation).unwrap()
+    );
     Ok(())
 }
 
@@ -185,7 +188,7 @@ fn cmd_list(info: &PlanInfo, status_filter: Option<&str>) -> Result<(), String> 
         "location": info.location,
         "tasks": summaries,
     });
-    println!("{}", serde_json::to_string_pretty(&output).unwrap());
+    println!("{}", soll_core::json::to_string_pretty(&output).unwrap());
     Ok(())
 }
 
@@ -198,7 +201,7 @@ fn cmd_show(path: &Path, id: &str) -> Result<(), String> {
 
     println!(
         "{}",
-        serde_json::to_string_pretty(&file.tasks[idx]).unwrap()
+        soll_core::json::to_string_pretty(&file.tasks[idx]).unwrap()
     );
     Ok(())
 }
@@ -226,7 +229,10 @@ fn cmd_start(path: &Path, id: &str) -> Result<(), String> {
         "title": file.tasks[idx].title,
         "started_at": file.tasks[idx].started_at,
     });
-    println!("{}", serde_json::to_string_pretty(&confirmation).unwrap());
+    println!(
+        "{}",
+        soll_core::json::to_string_pretty(&confirmation).unwrap()
+    );
     Ok(())
 }
 
@@ -263,7 +269,10 @@ fn cmd_done(workspace_root: &Path, path: &Path, id: &str) -> Result<(), String> 
     };
 
     let confirmation = build_done_confirmation(&file.tasks[idx], archived, &untested_plans);
-    println!("{}", serde_json::to_string_pretty(&confirmation).unwrap());
+    println!(
+        "{}",
+        soll_core::json::to_string_pretty(&confirmation).unwrap()
+    );
     Ok(())
 }
 
@@ -337,13 +346,13 @@ fn find_next_task(info: &PlanInfo) -> Result<Option<task_model::Task>, String> {
 fn cmd_next(info: &PlanInfo) -> Result<(), String> {
     match find_next_task(info)? {
         Some(task) => {
-            println!("{}", serde_json::to_string_pretty(&task).unwrap());
+            println!("{}", soll_core::json::to_string_pretty(&task).unwrap());
         }
         None => {
             let archived = info.location == PlanLocation::Done;
             println!(
                 "{}",
-                serde_json::to_string_pretty(&serde_json::json!({
+                soll_core::json::to_string_pretty(&serde_json::json!({
                     "plan": info.name,
                     "task": null,
                     "message": if archived {

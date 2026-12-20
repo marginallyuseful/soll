@@ -224,7 +224,7 @@ pub fn load(path: &Path) -> Result<TasksFile, String> {
 
 pub fn save(path: &Path, file: &TasksFile) -> Result<(), String> {
     let json =
-        serde_json::to_string_pretty(file).map_err(|e| format!("failed to serialize: {e}"))?;
+        soll_core::json::to_string_pretty(file).map_err(|e| format!("failed to serialize: {e}"))?;
 
     // Write to temp file then rename for atomicity.
     let dir = path.parent().ok_or("invalid path")?;
