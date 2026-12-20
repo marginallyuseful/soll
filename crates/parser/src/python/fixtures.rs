@@ -723,7 +723,8 @@ fn calls_beyond_known_paths<'t>(
             }) || analysis.has_temporary_receiver(callee, &chain);
             let arguments_fit = !Args::of(node, analysis.source)
                 .values()
-                .any(|argument| analysis.has_repository_path(argument, &chain));
+                .any(|argument| analysis.has_repository_path(argument, &chain))
+                && !analysis.writes_a_path_text(node, &chain);
             match analysis.is_allowed_method_call(callee) && receiver_fits && arguments_fit {
                 true => continue,
                 false => return true,

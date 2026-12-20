@@ -18,6 +18,7 @@ mod paths;
 mod resources;
 mod syntax;
 mod values;
+mod writes;
 
 use std::collections::{BTreeMap, HashSet};
 

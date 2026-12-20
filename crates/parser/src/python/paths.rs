@@ -194,6 +194,9 @@ impl<'t> Analysis<'t> {
             "string" | "concatenated_string" => self
                 .const_string(node, chain, depth + 1)
                 .map_or(PathEval::Unknown, |literal| literal_path(&literal)),
+            "binary_operator" if self.operator_is(node, "+") => self
+                .const_string(node, chain, depth + 1)
+                .map_or(PathEval::Unknown, |literal| literal_path(&literal)),
             "identifier" => self.eval_name(node, chain, depth),
             "attribute" => self.eval_attribute(node, chain, depth),
             "subscript" => self.eval_parents(node, chain, depth),

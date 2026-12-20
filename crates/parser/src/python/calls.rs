@@ -609,19 +609,19 @@ impl<'t> Extractor<'_, 't> {
         args: &Args<'t>,
         chain: &[ScopeRef<'t>],
     ) {
-        let Some(receiver) = function.child_by_field_name("object") else {
-            return;
-        };
+        let receiver = function.child_by_field_name("object");
         let is_write = matches!(
             self.method_name(function).as_deref(),
             Some("write_text" | "write_bytes")
         );
-        if is_write
-            && self.analysis.eval_path(receiver, chain, 0) == PathEval::External
+        let writes_a_repository_path = is_write
+            && receiver.is_some_and(|receiver| {
+                self.analysis.eval_path(receiver, chain, 0) == PathEval::External
+            })
             && args
                 .values()
-                .any(|argument| self.analysis.has_repository_path(argument, chain))
-        {
+                .any(|argument| self.analysis.has_repository_path(argument, chain));
+        if writes_a_repository_path || self.analysis.writes_a_path_text(call, chain) {
             self.push_site(
                 call,
                 PythonSiteKind::ReaderUnresolved,
