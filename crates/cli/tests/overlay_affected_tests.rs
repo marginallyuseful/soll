@@ -126,6 +126,10 @@ fn changed_args<'a>(changed: &'a [String], task: &'a str) -> Vec<&'a str> {
 }
 
 fn committed_repository_with_a_warm_cache() -> TempDir {
+    committed_repository_with_files_and_a_warm_cache(&[])
+}
+
+fn committed_repository_with_files_and_a_warm_cache(extra: &[(&str, &str)]) -> TempDir {
     let repository = TempDir::new().unwrap();
     let root = repository.path();
     git(root, &["init", "--initial-branch=main"]);
@@ -142,7 +146,7 @@ fn committed_repository_with_a_warm_cache() -> TempDir {
         "package.json",
         r#"{ "name": "fixture", "private": true }"#,
     );
-    for (path, content) in SOURCES {
+    for (path, content) in SOURCES.iter().chain(extra) {
         write_file(root, path, content);
     }
     git(root, &["add", "-A"]);
@@ -312,6 +316,100 @@ fn a_dirty_config_file_keeps_the_full_rebuild() {
     assert_eq!(overlay, fresh);
 }
 
+const PRESET_FIXTURE: &[(&str, &str)] = &[
+    (
+        "jest.config.ts",
+        "module.exports = { preset: './tooling/base' };\n",
+    ),
+    (
+        "tooling/base.ts",
+        "module.exports = { testMatch: ['**/never.spec.ts'] };\n",
+    ),
+    (
+        "tooling/checks/unit.test.ts",
+        "test('unit', () => expect(1).toBe(1));\n",
+    ),
+];
+
+#[test]
+fn a_dirty_preset_file_with_an_unusual_name_keeps_the_full_rebuild() {
+    let repository = committed_repository_with_files_and_a_warm_cache(PRESET_FIXTURE);
+    let root = repository.path();
+    write_file(
+        root,
+        "tooling/base.ts",
+        "module.exports = { testMatch: ['**/*.test.ts'] };\n",
+    );
+    let changed = vec!["tooling/base.ts".to_string()];
+
+    let (overlay, rebuild_us, fresh) = overlay_and_fresh(root, &changed, "test");
+
+    assert!(fresh.contains("tooling/checks/unit.test.ts"));
+    assert_eq!(overlay, fresh);
+    assert!(rebuild_us > 0);
+}
+
+#[test]
+fn the_overlay_fallback_names_a_preset_file_with_an_unusual_name() {
+    let repository = committed_repository_with_files_and_a_warm_cache(PRESET_FIXTURE);
+    let root = repository.path();
+    write_file(
+        root,
+        "tooling/base.ts",
+        "module.exports = { testMatch: ['**/*.test.ts'] };\n",
+    );
+
+    let envelope = affected_envelope(root, &["--changed", "tooling/base.ts"]);
+
+    assert_eq!(fallback_of(&envelope).as_deref(), Some("config-input"));
+}
+
+const RESOLVE_TOML: &str =
+    "[resolve]\nfile-relative = true\nworkspaces = true\npackage-manager = false\n";
+
+fn fallback_with_plugin_config(plugin_toml: &str) -> (Option<String>, u64) {
+    let soll_toml = format!("{RESOLVE_TOML}\n{plugin_toml}");
+    let repository =
+        committed_repository_with_files_and_a_warm_cache(&[("soll.toml", soll_toml.as_str())]);
+    let root = repository.path();
+    write_file(
+        root,
+        "src/app/lazy-target.ts",
+        &format!("{}\n", read_file(root, "src/app/lazy-target.ts")),
+    );
+
+    let envelope = affected_envelope(root, &["--changed", "src/app/lazy-target.ts"]);
+
+    (fallback_of(&envelope), rebuild_phase_us(&envelope))
+}
+
+#[test]
+fn a_generated_plugin_with_files_keeps_the_full_rebuild() {
+    let (fallback, rebuild_us) =
+        fallback_with_plugin_config("[plugins.generated]\nfiles = [\"dist/*.js\"]\n");
+
+    assert_eq!(fallback.as_deref(), Some("generated-plugin"));
+    assert!(rebuild_us > 0);
+}
+
+#[test]
+fn a_generated_sources_rule_keeps_the_full_rebuild() {
+    let (fallback, rebuild_us) = fallback_with_plugin_config(
+        "[plugins.generated-sources]\nrules = [\n  { output = \"src/gen/{path}.ts\", sources = [\"schema/{path}.json\"] },\n]\n",
+    );
+
+    assert_eq!(fallback.as_deref(), Some("generated-plugin"));
+    assert!(rebuild_us > 0);
+}
+
+#[test]
+fn a_generated_plugin_without_files_takes_the_overlay() {
+    let (fallback, rebuild_us) = fallback_with_plugin_config("[plugins.generated]\nfiles = []\n");
+
+    assert_eq!(fallback, None);
+    assert_eq!(rebuild_us, 0);
+}
+
 #[test]
 fn a_dirty_soll_toml_keeps_the_full_rebuild() {
     let repository = committed_repository_with_a_warm_cache();
@@ -460,6 +558,24 @@ fn the_overlay_fallback_names_a_dirty_path_outside_changed() {
 
 #[test]
 fn the_overlay_fallback_names_a_config_input() {
+    let repository = committed_repository_with_files_and_a_warm_cache(&[(
+        "vitest.config.ts",
+        "export default { test: { include: ['src/**/*.test.ts'] } };\n",
+    )]);
+    let root = repository.path();
+    write_file(
+        root,
+        "vitest.config.ts",
+        "export default { test: { include: ['src/**/*.spec.ts'] } };\n",
+    );
+
+    let envelope = affected_envelope(root, &["--changed", "vitest.config.ts"]);
+
+    assert_eq!(fallback_of(&envelope).as_deref(), Some("config-input"));
+}
+
+#[test]
+fn the_overlay_fallback_names_a_dirty_manifest_as_not_a_source_edit() {
     let repository = committed_repository_with_a_warm_cache();
     let root = repository.path();
     write_file(
@@ -470,7 +586,7 @@ fn the_overlay_fallback_names_a_config_input() {
 
     let envelope = affected_envelope(root, &["--changed", "package.json"]);
 
-    assert_eq!(fallback_of(&envelope).as_deref(), Some("config-input"));
+    assert_eq!(fallback_of(&envelope).as_deref(), Some("not-source-edit"));
 }
 
 #[test]
