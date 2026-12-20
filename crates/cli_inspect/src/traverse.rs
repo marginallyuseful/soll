@@ -89,21 +89,22 @@ pub fn traverse_with_depth(
     })?;
 
     let root_id = root_node.file_id;
-    let mut visited: HashSet<FileId> = HashSet::new();
     let mut collected_edges: Vec<CollectedEdge> = Vec::new();
-
-    visited.insert(root_id);
 
     let mut walk = Walk {
         result,
         root,
         structural_filter,
         max_depth,
-        visited: &mut visited,
         collected_edges: &mut collected_edges,
+        seen_edges: HashSet::new(),
     };
     let imports = bfs_direction(root_id, &mut walk, Direction::Forward);
     let importers = bfs_direction(root_id, &mut walk, Direction::Reverse);
+
+    let mut visited: HashSet<FileId> = HashSet::new();
+    visited.insert(root_id);
+    visited.extend(imports.iter().chain(&importers).copied());
 
     // Build node list from visited set.
     let nodes: Vec<(String, FileId)> = visited
@@ -128,24 +129,30 @@ enum Direction {
     Reverse,
 }
 
+type EdgeKey = (FileId, FileId, String, Option<String>, Vec<String>);
+
 /// Shared state of the two BFS passes.
+///
+/// Each pass expands its own set of files. The passes share only the edge
+/// list, which holds each edge once.
 struct Walk<'a> {
     result: &'a GraphBuildResult,
     root: &'a Path,
     structural_filter: &'a StructuralFilter,
     max_depth: Option<usize>,
-    visited: &'a mut HashSet<FileId>,
     collected_edges: &'a mut Vec<CollectedEdge>,
+    seen_edges: HashSet<EdgeKey>,
 }
 
 /// Runs BFS in one direction, collecting newly discovered nodes and edges.
 ///
-/// Returns the files that the direction reached, in discovery order. A file
-/// that both directions reach appears in both results.
+/// Returns the files that the direction reached, in discovery order, without
+/// `start`. A file that both directions reach appears in both results.
 fn bfs_direction(start: FileId, walk: &mut Walk<'_>, direction: Direction) -> Vec<FileId> {
     let result = walk.result;
     let mut reached: Vec<FileId> = Vec::new();
-    let mut reached_set: HashSet<FileId> = HashSet::new();
+    let mut expanded: HashSet<FileId> = HashSet::new();
+    expanded.insert(start);
     let mut queue: VecDeque<(FileId, usize)> = VecDeque::new();
     queue.push_back((start, 0));
 
@@ -171,10 +178,12 @@ fn bfs_direction(start: FileId, walk: &mut Walk<'_>, direction: Direction) -> Ve
             };
 
             // Collect edge metadata.
-            let from_path = resolve_path(from_id, result, walk.root);
-            let to_path = resolve_path(to_id, result, walk.root);
             let kind_str = edge_kind_str(edge.kind, edge.is_type_only).to_string();
-            let symbols = edge
+            let raw_specifier = edge
+                .raw_specifier
+                .map(|ms| ms.resolve(&result.interner).to_string());
+
+            let symbols: Vec<String> = edge
                 .symbol_flow
                 .as_ref()
                 .map(|f| {
@@ -184,26 +193,30 @@ fn bfs_direction(start: FileId, walk: &mut Walk<'_>, direction: Direction) -> Ve
                         .collect()
                 })
                 .unwrap_or_default();
-            let raw_specifier = edge
-                .raw_specifier
-                .map(|ms| ms.resolve(&result.interner).to_string());
 
-            walk.collected_edges.push((
+            if walk.seen_edges.insert((
                 from_id,
-                from_path,
-                to_path,
-                kind_str,
-                edge.is_type_only,
-                symbols,
-                raw_specifier,
-            ));
+                to_id,
+                kind_str.clone(),
+                raw_specifier.clone(),
+                symbols.clone(),
+            )) {
+                let from_path = resolve_path(from_id, result, walk.root);
+                let to_path = resolve_path(to_id, result, walk.root);
 
-            if neighbor != start && reached_set.insert(neighbor) {
-                reached.push(neighbor);
+                walk.collected_edges.push((
+                    from_id,
+                    from_path,
+                    to_path,
+                    kind_str,
+                    edge.is_type_only,
+                    symbols,
+                    raw_specifier,
+                ));
             }
 
-            // Enqueue neighbor if not yet visited.
-            if walk.visited.insert(neighbor) {
+            if expanded.insert(neighbor) {
+                reached.push(neighbor);
                 queue.push_back((neighbor, depth + 1));
             }
         }
