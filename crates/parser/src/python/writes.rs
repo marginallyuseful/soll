@@ -180,7 +180,7 @@ impl<'t> Analysis<'t> {
         depth: usize,
     ) -> Option<Vec<Node<'t>>> {
         if depth > MAX_DEPTH {
-            return None;
+            return Some(Vec::new());
         }
         let callee = unwrap_parentheses(callee);
         match callee.kind() {
@@ -220,7 +220,7 @@ impl<'t> Analysis<'t> {
 
     fn is_temporary(&self, node: Node<'t>, chain: &[ScopeRef<'t>], depth: usize) -> bool {
         if depth > MAX_DEPTH {
-            return false;
+            return true;
         }
         let node = unwrap_parentheses(node);
         match node.kind() {
@@ -354,7 +354,7 @@ impl<'t> Analysis<'t> {
         visited: &mut HashSet<usize>,
     ) -> bool {
         if depth > MAX_DEPTH {
-            return false;
+            return true;
         }
         let node = unwrap_parentheses(node);
         if self.eval_path(node, chain, 0) == PathEval::External {
@@ -370,7 +370,7 @@ impl<'t> Analysis<'t> {
             "identifier" => self.is_path_derived_name(node, chain, depth, visited),
             "string" | "concatenated_string" | "interpolation" => named_children(node)
                 .into_iter()
-                .any(|part| derived(Some(part), visited)),
+                .any(|part| self.is_path_derived(part, chain, depth, visited)),
             "binary_operator" if self.operator_is(node, "/") => {
                 let (left, right) = (
                     node.child_by_field_name("left"),
@@ -419,7 +419,7 @@ impl<'t> Analysis<'t> {
         };
         let scope = &chain[..=found_at];
         bindings.iter().any(|binding| match binding {
-            Binding::Assign(value) | Binding::With(value) => {
+            Binding::Assign(value) | Binding::With(value) | Binding::Default(value) => {
                 visited.insert(value.id())
                     && self.is_path_derived(*value, scope, depth + 1, visited)
             }
