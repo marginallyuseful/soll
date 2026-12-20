@@ -241,3 +241,56 @@ fn jni_bazel_changes_is_an_empty_list_without_a_bazel_file() {
         );
     }
 }
+
+fn affected_tests_bazel_changes_json_of(
+    root: &Path,
+    changed: &str,
+    for_task: bool,
+) -> serde_json::Value {
+    let root_str = root.to_string_lossy().to_string();
+    let files: Vec<String> = ["pkg/BUILD.bazel", "pkg/a.ts", "other/c.ts", "MODULE.bazel"]
+        .iter()
+        .map(|f| root.join(f).to_string_lossy().to_string())
+        .collect();
+    let (scope, _result) = SollJni::build(&root_str, &files, &OsFs).expect("the graph builds");
+    let changed = [changed.to_string()];
+    let tests = ["pkg/a.ts".to_string()];
+    let result = if for_task {
+        scope
+            .get_affected_tests_for_task(&changed, &tests, "test")
+            .unwrap()
+    } else {
+        scope.get_affected_tests(&changed, &tests)
+    };
+    serde_json::to_value(&result).unwrap()["bazelChanges"].clone()
+}
+
+#[test]
+fn jni_affected_tests_lists_a_changed_build_file_in_bazel_changes() {
+    let dir = init_bazel_repo();
+    let root = dir.path();
+    fs::write(root.join("pkg/BUILD.bazel"), "# changed\n").unwrap();
+
+    for for_task in [false, true] {
+        assert_eq!(
+            affected_tests_bazel_changes_json_of(root, "pkg/BUILD.bazel", for_task),
+            serde_json::json!([{ "path": "pkg/BUILD.bazel", "kind": "build", "package": "pkg" }]),
+            "for_task {for_task}"
+        );
+    }
+}
+
+#[test]
+fn jni_affected_tests_bazel_changes_is_an_empty_list_without_a_bazel_file() {
+    let dir = init_bazel_repo();
+    let root = dir.path();
+    fs::write(root.join("pkg/a.ts"), "export const a = 2;\n").unwrap();
+
+    for for_task in [false, true] {
+        assert_eq!(
+            affected_tests_bazel_changes_json_of(root, "pkg/a.ts", for_task),
+            serde_json::json!([]),
+            "for_task {for_task}"
+        );
+    }
+}
