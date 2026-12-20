@@ -613,7 +613,7 @@ mod tests {
     fn resolve_manifest_changes_package_json_deopts_to_package_scope() {
         let changed = vec![std::path::PathBuf::from("packages/foo/package.json")];
         let read_base = |_: &Path| Some("{}".to_string());
-        let read_current = |_: &Path| Some("{}".to_string());
+        let read_current = |_: &Path| Some("{\"main\":\"index.js\"}".to_string());
         let resolution = resolve_manifest_changes(&changed, &read_base, &read_current);
         assert_eq!(resolution.deopts.len(), 1);
         assert_eq!(

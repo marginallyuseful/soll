@@ -148,10 +148,10 @@ fn f1_lockfile_deopt_package_json_edit_deopts_to_package_scope_non_empty() {
     let dir = init_monorepo();
     let root = dir.path();
 
-    // Edit a dependency field in packages/foo/package.json, uncommitted.
+    // Edit a resolution field in packages/foo/package.json, uncommitted.
     std::fs::write(
         root.join("packages/foo/package.json"),
-        "{\"name\":\"foo\",\"dependencies\":{\"lodash\":\"4.17.21\"}}\n",
+        "{\"name\":\"foo\",\"dependencies\":{\"lodash\":\"4.17.20\"},\"main\":\"index.ts\"}\n",
     )
     .unwrap();
 
@@ -163,7 +163,7 @@ fn f1_lockfile_deopt_package_json_edit_deopts_to_package_scope_non_empty() {
 
     assert!(
         !paths.is_empty(),
-        "package.json dependency edit must never prune to an empty affected set"
+        "package.json resolution-field edit must never prune to an empty affected set"
     );
     assert!(
         paths.iter().any(|p| p == "packages/foo/index.ts"),
@@ -208,7 +208,7 @@ fn f1_lockfile_deopt_surfaces_deopt_record_in_json_envelope() {
 
     std::fs::write(
         root.join("packages/foo/package.json"),
-        "{\"name\":\"foo\",\"dependencies\":{\"lodash\":\"4.17.21\"}}\n",
+        "{\"name\":\"foo\",\"dependencies\":{\"lodash\":\"4.17.20\"},\"main\":\"index.ts\"}\n",
     )
     .unwrap();
 
@@ -372,10 +372,10 @@ fn f1_lockfile_deopt_base_mode_package_json_edit_deopts_to_correct_package_scope
     // from the branch to avoid git ref ambiguity).
     git(root, &["tag", "baseline"]);
 
-    // Edit packages/foo/package.json dependency field and commit it.
+    // Edit a resolution field of packages/foo/package.json and commit it.
     std::fs::write(
         root.join("packages/foo/package.json"),
-        "{\"name\":\"foo\",\"dependencies\":{\"lodash\":\"4.17.21\"}}\n",
+        "{\"name\":\"foo\",\"dependencies\":{\"lodash\":\"4.17.20\"},\"main\":\"index.ts\"}\n",
     )
     .unwrap();
     git(root, &["add", "."]);
@@ -403,7 +403,7 @@ fn f1_lockfile_deopt_base_mode_package_json_edit_deopts_to_correct_package_scope
     // Verify the affected set is scoped to packages/foo (not empty, not over-selected).
     assert!(
         !paths.is_empty(),
-        "package.json dependency edit must never prune to an empty affected set"
+        "package.json resolution-field edit must never prune to an empty affected set"
     );
     assert!(
         paths.iter().any(|p| p == "packages/foo/index.ts"),
