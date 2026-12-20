@@ -30,7 +30,8 @@ pub fn decode_annotations(annotations: &Annotations) -> HashMap<String, serde_js
         let Some(tag) = TypeTag::from_u8(tag_byte) else {
             continue;
         };
-        if let Some(val) = deserialize_by_tag(tag, payload) {
+        if let Some(mut val) = deserialize_by_tag(tag, payload) {
+            val.sort_all_objects();
             map.insert(entry.key.clone(), val);
         }
     }
