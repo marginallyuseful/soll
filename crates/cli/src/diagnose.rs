@@ -129,7 +129,7 @@ pub fn generate_toml_recommendation(result: &DiagnoseResult) -> String {
     // Collect evidence comments per provision.
     let mut evidence: HashMap<&str, Vec<String>> = HashMap::new();
 
-    for (reducer_name, count) in &result.reducer_wins {
+    for (reducer_name, count) in sorted_wins(&result.reducer_wins) {
         if *count == 0 {
             continue;
         }
@@ -199,9 +199,8 @@ pub fn generate_toml_recommendation(result: &DiagnoseResult) -> String {
             let detected = result.detected_plugins.contains(plugin_name);
             if detected {
                 // Collect evidence: which reducers from this plugin contributed.
-                let evidence: Vec<String> = result
-                    .reducer_wins
-                    .iter()
+                let evidence: Vec<String> = sorted_wins(&result.reducer_wins)
+                    .into_iter()
                     .filter(|(name, count)| {
                         **count > 0 && reducer_to_plugin(name) == Some(plugin_name)
                     })
@@ -217,6 +216,12 @@ pub fn generate_toml_recommendation(result: &DiagnoseResult) -> String {
     }
 
     lines.join("\n")
+}
+
+fn sorted_wins(wins: &HashMap<String, usize>) -> Vec<(&String, &usize)> {
+    let mut sorted: Vec<(&String, &usize)> = wins.iter().collect();
+    sorted.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    sorted
 }
 
 /// Emits a single provision line with optional evidence comments.

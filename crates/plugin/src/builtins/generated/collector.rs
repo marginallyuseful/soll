@@ -243,7 +243,7 @@ impl soll_graph::reducer::traits::GraphReducer for GeneratedEdgeReducer {
         // Collect generated file nodes and their header annotations.
         let generated_nodes: Vec<(soll_core::FileId, Vec<String>)> = ctx
             .graph
-            .nodes()
+            .nodes_by_path()
             .filter(|node| self.config.matches(node.path.as_str()))
             .filter_map(|node| {
                 let header: GeneratedHeaderAnnotation = node.annotations.get(&GENERATED_HEADER)?;

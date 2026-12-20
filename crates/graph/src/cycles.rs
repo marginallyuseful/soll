@@ -36,7 +36,7 @@ pub fn detect_cycles(graph: &ImportGraph) -> Vec<Cycle> {
         sccs: Vec::new(),
     };
 
-    for node in graph.nodes() {
+    for node in graph.nodes_by_path() {
         if !state.indices.contains_key(&node.file_id) {
             strongconnect(graph, node.file_id, &mut state);
         }

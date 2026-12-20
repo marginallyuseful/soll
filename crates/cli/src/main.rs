@@ -915,7 +915,8 @@ fn run_check(args: CheckArgs) -> Result<(), i32> {
     // Create an affected set containing ALL nodes in the graph. The check
     // command examines every generated file, not just those reachable from
     // a set of changed files.
-    let all_file_ids: Vec<soll_core::FileId> = graph.nodes().map(|node| node.file_id).collect();
+    let all_file_ids: Vec<soll_core::FileId> =
+        graph.nodes_by_path().map(|node| node.file_id).collect();
     let affected = AffectedSet::compute(&all_file_ids, graph, SelectionTask::default());
 
     // Run the plugin's affected projection.
@@ -1604,7 +1605,7 @@ fn run_config_generated_status(
 
     // Find generated files by matching config patterns against graph nodes.
     let generated_files: Vec<(&str, Option<GeneratedHeaderAnnotation>)> = graph
-        .nodes()
+        .nodes_by_path()
         .filter(|node| generated_config.matches(node.path.as_str()))
         .map(|node| {
             let header: Option<GeneratedHeaderAnnotation> = node.annotations.get(&GENERATED_HEADER);
@@ -1752,7 +1753,7 @@ fn run_config_generated_write(
     // Find generated files by matching config patterns against graph nodes.
     // Optionally filter to a single file via --file.
     let generated_files: Vec<(String, Option<GeneratedHeaderAnnotation>)> = graph
-        .nodes()
+        .nodes_by_path()
         .filter(|node| generated_config.matches(node.path.as_str()))
         .filter(|node| {
             if let Some(ref file_filter) = args.file {

@@ -432,7 +432,7 @@ impl SollInner {
     pub fn get_files(&self) -> Vec<String> {
         self.result
             .graph
-            .nodes()
+            .nodes_by_path()
             .map(|n| n.path.as_str().to_owned())
             .collect()
     }
@@ -463,7 +463,7 @@ impl SollInner {
         // A file is a test file if it has an edge TO a config node.
         self.result
             .graph
-            .nodes()
+            .nodes_by_path()
             .filter(|n| {
                 !config_ids.contains(&n.file_id)
                     && self

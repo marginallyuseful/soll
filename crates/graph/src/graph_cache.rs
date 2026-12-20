@@ -52,10 +52,8 @@ pub fn graph_to_cached(graph: &ImportGraph, interner: &Interner) -> GraphCacheFi
         .map(|(idx, (_, file_id))| (*file_id, idx as u32))
         .collect();
 
-    let mut sorted_nodes: Vec<_> = graph.nodes().collect();
-    sorted_nodes.sort_unstable_by(|a, b| a.path.as_str().cmp(b.path.as_str()));
-    let nodes: Vec<CachedGraphNode> = sorted_nodes
-        .into_iter()
+    let nodes: Vec<CachedGraphNode> = graph
+        .nodes_by_path()
         .map(|node| {
             let file_id_idx = id_to_idx[&node.file_id];
             let annotations = node
