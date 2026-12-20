@@ -34,6 +34,8 @@ All functions live on `dev.marginallyuseful.soll.Soll` in Java:
 | `getAffectedFilesForTask(changedFilesJson, task)` | Changed paths + `"test"` or `"typecheck"` | JSON array of affected files |
 | `getAffectedTestsForTask(changedFilesJson, testFilesJson, task)` | Changed files, test file list, `"test"` | JSON array of affected test files, selected with the `"test"` task. Any other task gives `{ "error": ... }` |
 
+The affected-files result has a `bazelChanges` list of `{ path, kind, package }`, one entry for each changed Bazel file. The list is the same for every task. It is empty when no Bazel file changed.
+
 Call `buildGraph` once. The graph is held in a global instance. Subsequent `getAffected*` calls query it.
 
 ## How to develop

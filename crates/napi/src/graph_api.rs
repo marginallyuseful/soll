@@ -46,7 +46,7 @@ use soll_store::traits::BlobCache;
 use soll_store::types::CachedAnnotation;
 
 use crate::conversions::{
-    diagnostics_to_js, JsAffectedFile, JsAffectedResult, JsAnnotation, JsGraphResult,
+    diagnostics_to_js, JsAffectedFile, JsAffectedResult, JsAnnotation, JsBazelChange, JsGraphResult,
 };
 
 /// Input for graph construction, used by both the napi wrapper and tests.
@@ -293,8 +293,18 @@ impl SollInner {
             })
             .collect();
 
+        let root_relative_changed: Vec<PathBuf> = changed_files
+            .iter()
+            .map(|p| PathBuf::from(to_root_relative(p, &self.root)))
+            .collect();
+        let changes = soll_lockfile::manifest::bazel_changes(&root_relative_changed, &|dir| {
+            soll_lockfile::manifest::is_bazel_package_dir(&self.root, dir)
+        });
+        let bazel_changes = changes.iter().map(JsBazelChange::from).collect();
+
         JsAffectedResult {
             affected_files,
+            bazel_changes,
             diagnostics: diagnostics_to_js(&self.result.diagnostics),
         }
     }

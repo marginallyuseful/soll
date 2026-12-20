@@ -51,7 +51,7 @@ object Soll {
      * Must be called after [buildGraph].
      *
      * @param changedFilesJson JSON array of changed file paths (root-relative).
-     * @return JSON string with `{ affectedFiles: [{ path, annotations }] }`.
+     * @return JSON string with `{ affectedFiles: [{ path, annotations }], bazelChanges: [{ path, kind, package }] }`.
      */
     @JvmStatic
     external fun getAffectedFiles(changedFilesJson: String): String

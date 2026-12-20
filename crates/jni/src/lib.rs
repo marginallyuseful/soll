@@ -76,12 +76,40 @@ pub struct JniAffectedFile {
     pub annotations: serde_json::Value,
 }
 
+/// JSON-serializable changed Bazel file returned to JVM consumers.
+///
+/// Has the shape of `bazelChanges` in the CLI output.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JniBazelChange {
+    /// The repo-relative path of the changed file.
+    pub path: String,
+    /// `"build"`, `"workspace"` or `"macro"`.
+    pub kind: &'static str,
+    /// The Bazel package directory relative to the repository root, without
+    /// a leading `//` and without a trailing `/`. Empty for the root.
+    pub package: String,
+}
+
+impl From<&soll_lockfile::manifest::BazelChange> for JniBazelChange {
+    fn from(change: &soll_lockfile::manifest::BazelChange) -> Self {
+        JniBazelChange {
+            path: change.path.clone(),
+            kind: change.kind.as_str(),
+            package: change.package.clone(),
+        }
+    }
+}
+
 /// JSON-serializable affected-set result returned to JVM consumers.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JniAffectedResult {
     /// All affected files (changed + transitive dependents).
     pub affected_files: Vec<JniAffectedFile>,
+    /// The Bazel files among the changed files, sorted by path. Empty when
+    /// no Bazel file changed. Filled for every task.
+    pub bazel_changes: Vec<JniBazelChange>,
 }
 
 /// JSON-serializable affected-tests result returned to JVM consumers.
@@ -196,7 +224,10 @@ impl SollJni {
             })
             .collect();
 
-        JniAffectedResult { affected_files }
+        JniAffectedResult {
+            affected_files,
+            bazel_changes: self.bazel_changes(changed_files),
+        }
     }
 
     /// Returns test files that are in the affected set.
@@ -243,6 +274,17 @@ impl SollJni {
                 "getAffectedTestsForTask selects tests with the `test` task only, got `{task_name}`"
             )),
         }
+    }
+
+    fn bazel_changes(&self, changed_files: &[String]) -> Vec<JniBazelChange> {
+        let root_relative: Vec<PathBuf> = changed_files
+            .iter()
+            .map(|p| PathBuf::from(to_root_relative(p, &self.root)))
+            .collect();
+        let changes = soll_lockfile::manifest::bazel_changes(&root_relative, &|dir| {
+            soll_lockfile::manifest::is_bazel_package_dir(&self.root, dir)
+        });
+        changes.iter().map(JniBazelChange::from).collect()
     }
 
     /// Computes the affected set from changed file paths.
