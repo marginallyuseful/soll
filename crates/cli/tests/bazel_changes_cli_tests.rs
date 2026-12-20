@@ -20,6 +20,10 @@ fn git(root: &Path, args: &[&str]) {
 }
 
 fn bazel_repo() -> TempDir {
+    bazel_repo_with(&[])
+}
+
+fn bazel_repo_with(extra: &[(&str, &str)]) -> TempDir {
     let dir = TempDir::new().expect("create temp dir");
     let root = dir.path();
     git(root, &["init", "--initial-branch=main"]);
@@ -38,7 +42,10 @@ fn bazel_repo() -> TempDir {
         ("macros.bzl", "def macro():\n    pass\n"),
         ("MODULE.bazel.lock", "{}\n"),
         (".bazelrc", "build --jobs=2\n"),
-    ] {
+    ]
+    .into_iter()
+    .chain(extra.iter().copied())
+    {
         let file = root.join(path);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, content).unwrap();
@@ -66,6 +73,26 @@ fn affected(root: &Path, task: Option<&str>, changed: &[&str]) -> Value {
         String::from_utf8_lossy(&output.stderr)
     );
     serde_json::from_slice(&output.stdout).expect("stdout is JSON")
+}
+
+fn inspect_edge(root: &Path, file: &str, specifier: &str) -> (String, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(["inspect", file])
+        .current_dir(root)
+        .output()
+        .expect("spawn soll binary");
+    let envelope: Value = serde_json::from_slice(&output.stdout).expect("stdout is JSON");
+    let edges: Vec<&Value> = envelope["data"]["edges"]
+        .as_array()
+        .expect("edges array")
+        .iter()
+        .filter(|edge| edge["rawSpecifier"] == specifier)
+        .collect();
+    assert_eq!(edges.len(), 1, "one edge for {specifier}: {envelope}");
+    (
+        edges[0]["to"].as_str().expect("edge target").to_string(),
+        edges[0]["kind"].as_str().expect("edge kind").to_string(),
+    )
 }
 
 fn shown(envelope: &Value) -> Value {
@@ -375,4 +402,45 @@ fn bazel_changes_is_an_empty_list_without_a_bazel_file() {
             shown(&envelope)
         );
     }
+}
+
+const BUILD_READER: (&str, &str) = (
+    "pkg/src/build.test.ts",
+    "import build from '../BUILD.bazel?raw';\nbuild;\n",
+);
+
+#[test]
+fn bazel_changes_test_task_build_file_selects_the_test_with_an_edge_to_it() {
+    let repo = bazel_repo_with(&[BUILD_READER]);
+    assert_eq!(
+        inspect_edge(repo.path(), "pkg/src/build.test.ts", "../BUILD.bazel?raw"),
+        ("pkg/BUILD.bazel".to_string(), "Resolved".to_string())
+    );
+    let control = affected(repo.path(), Some("test"), &["pkg/src/a.ts"]);
+    assert_eq!(
+        selected_tests(&control),
+        BTreeSet::from(["pkg/src/a.test.ts".to_string()]),
+        "{}",
+        shown(&control)
+    );
+
+    let envelope = affected(repo.path(), Some("test"), &["pkg/BUILD.bazel"]);
+    assert_eq!(
+        selected_tests(&envelope),
+        BTreeSet::from(["pkg/src/build.test.ts".to_string()]),
+        "{}",
+        shown(&envelope)
+    );
+    assert_eq!(
+        deopt_paths(&envelope),
+        Vec::<String>::new(),
+        "{}",
+        shown(&envelope)
+    );
+    assert_eq!(
+        envelope["data"]["bazelChanges"],
+        json!([{ "path": "pkg/BUILD.bazel", "kind": "build", "package": "pkg" }]),
+        "{}",
+        shown(&envelope)
+    );
 }
