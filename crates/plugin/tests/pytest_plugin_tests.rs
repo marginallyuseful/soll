@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use soll_core::config::SollConfig;
 use soll_core::{FileId, MemoryFs, WorkspaceTopology};
 use soll_facts::types::FactsMap;
-use soll_graph::affected::AffectedSet;
+use soll_graph::affected::{AffectedSet, SelectionTask};
 use soll_graph::compose::compose_pipeline;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
@@ -129,7 +129,11 @@ fn reports(result: &GraphBuildResult) -> Vec<(String, String)> {
 }
 
 fn affected_tests(result: &GraphBuildResult, changed: &str) -> Vec<String> {
-    let affected = AffectedSet::compute(&[file_id(result, changed)], &result.graph);
+    let affected = AffectedSet::compute(
+        &[file_id(result, changed)],
+        &result.graph,
+        SelectionTask::Typecheck,
+    );
     let mut tests: Vec<String> = result
         .graph
         .nodes()
@@ -149,7 +153,7 @@ fn projection(result: &GraphBuildResult, changed: &[&str]) -> Value {
         .filter(|id| result.graph.node(*id).is_some())
         .collect();
     let changed_paths: Vec<String> = changed.iter().map(|path| path.to_string()).collect();
-    let affected = AffectedSet::compute(&changed_ids, &result.graph);
+    let affected = AffectedSet::compute(&changed_ids, &result.graph, SelectionTask::Typecheck);
     let facts = FactsMap::new();
     let ctx = ProjectionContext {
         graph: &result.graph,
