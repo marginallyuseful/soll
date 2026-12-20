@@ -278,7 +278,7 @@ A fixture can come from the test module, a `conftest.py` in the chain, a plugin,
 
 #### Projection
 
-`soll affected pytest` gives one entry for each pytest run. A run uses at most one config. Its rootdir is the directory of that config. These runs exist:
+`soll affected pytest` gives one entry for each pytest run, in the array `data.projects`. A run uses at most one config. Its rootdir is the directory of that config. These runs exist:
 
 - one run for each config that governs its directory;
 - a default run at the repository root. It exists only when the repository root has no config. It uses the default settings. It exists also when nested configs exist, and in a repository without a config file. A repository with no config and no test file has no entry for the default run.
@@ -309,7 +309,7 @@ Each entry has these fields:
 | `args`      | The pytest arguments of the run, relative to `cwd`. They have no path argument (see below).                                                                                                                                                                                                                                        |
 | `reasons`   | The reasons for `runAll`. Each reason has a `kind` and a `path`: `unparsedConfig`, `deletedFile`, `manifestChanged`, `unreadEntryPoints`, `entryPointsChanged`, `afterDeselectHook`, `testFilesOutsideRootdir` or `doctestFileUnread`. The reason `checkerPlugin` has a `kind` and an `option` (see "Reasons for `runAll`" below). |
 
-The output also has a top-level `runAll`. It is `true` when an entry has `runAll`.
+The entries are in the array `projects` under `data`. The output also has a top-level `runAll` next to `projects`. It is `true` when an entry has `runAll`.
 
 The output also has a `warnings` array next to `errors`. An unknown long `addopts` option goes into `warnings`, not into `errors`, because it does not change the selection. An unknown short option gives no diagnostic. So `--strict` does not fail on it. The other diagnostics stay in `errors`.
 
@@ -415,24 +415,37 @@ The ground-truth corpus has mutations for these gaps. The mutation check measure
 
 #### File reads (decision D2)
 
+- The reader calls are these main forms:
+  - `open` and `io.open`;
+  - `os.open`;
+  - `read_text` and `read_bytes` on a path;
+  - `open`, `glob`, `rglob`, `iterdir` and `walk` on a path;
+  - `glob.glob`, `glob.iglob`, `os.listdir`, `os.scandir` and `os.walk`;
+  - `shutil.copy`, `shutil.copy2`, `shutil.copyfile`, `shutil.copytree` and `shutil.unpack_archive`;
+  - `gzip.open`, `bz2.open`, `lzma.open`, `codecs.open`, `tarfile.open`, `zipfile.ZipFile` and `Image.open`;
+  - `numpy.load` and `pandas.read_csv`;
+  - `importlib.resources.as_file`.
+
+  The full list is `reader_call`, `directory_scan_call` and `OPENER_FUNCTIONS` in `crates/parser/src/python/calls.rs`. These methods give a record or a site only when soll can show that the receiver is a path (limit L17).
+
 - soll turns an evaluable path into a file or directory edge. Evaluable means a string literal (soll decodes the Python escapes), or a path built from a literal or from `__file__` with `os.path.join`, `os.path.dirname`, `Path`, `/`, `.parent`, `.resolve()` or `.joinpath()`. A name assigned once to one of these is evaluable. So is a tuple target of such a value, and the return value of a helper function of the same file (two calls deep).
 - A concatenation of string literals in a part of a path join evaluates as a literal. An f-string with only literal parts also evaluates as a literal.
 - A directory edge to a directory with more than 16 files (`DIRECTORY_EDGE_LIMIT`) becomes the annotation `python.directory_dependencies` (tag 31) of the reading file. It replaces one edge for each file. For each non-empty change, the CLI adds each file that reads a directory above an affected file or above a changed path that exists and has no node. A deleted path adds no reader. It gets `deletedFile` instead. It also adds the files that reach such a reader. It repeats this step until it finds no new reader.
-- A reader site of the Param class can have a prefix: the constant directory that the path of the helper starts with. soll reads the prefix from a join, an f-string, a concatenation and a `+` chain (`crates/parser/src/python/paths.rs`). Examples: `os.path.join(FIXTURES, name)`, `f"{FIXTURES}/{name}"`, `"tests/fixtures/" + name` and `DATA + "/" + name`. The rules are:
+- A Param site of a reader call or of a program word can have a prefix: the constant directory that the path of the helper starts with. soll reads the prefix from a join, an f-string, a concatenation and a `+` chain (`crates/parser/src/python/paths.rs`). Examples: `os.path.join(FIXTURES, name)`, `f"{FIXTURES}/{name}"`, `"tests/fixtures/" + name` and `DATA + "/" + name`. The rules are:
   - a first expression that evaluates to a repository path is the base;
   - constant text extends the base;
   - the prefix is the part in front of the last `/` before the first piece that does not evaluate;
   - with no evaluable part in front of the first parameter, the site has no prefix;
   - a text part with an escape stops the read.
 
-  For each prefix that is a repository directory, the graph adds a directory dependency of the helper. So a change below the prefix directory selects the readers of the helper. One prefix form gives a wrong directory (limit L12).
+  For each prefix that is a repository directory, the graph adds a directory dependency of the helper. The prefix of a Param site adds the directory dependency for a reader site and for a program word. So a change below the prefix directory selects the files that reach the helper. One prefix form gives a wrong directory (limit L12).
 
 - A typed parameter (`x: T`, `*args: T`, `**kwargs: T` and a typed default) is a parameter like the untyped form. An annotation does not change a class or a record.
 - A path value has an absolute flag. `os.path.abspath`, `os.path.realpath`, `resolve()`, `absolute()`, `Path.cwd()` and `os.getcwd()` set the flag. `Path.cwd()` and `os.getcwd()` give the working directory anchor. `os.path.normpath` keeps the value as it is.
 - The path evaluator stops at a nesting depth of 24 (`MAX_DEPTH` in `paths.rs` and `writes.rs`). The name and value evaluators stop at a depth of 64 (`values.rs` and `derivation.rs`). Above the limit, a path is Unknown, a derivation is Opaque and a name has no value. So the expression keeps its site. In `writes.rs`, a write target at the cut counts as temporary, so soll checks the written text. A text at the cut counts as path text and gives a site. The path-like check, the `files()` check and the string-shape check answer yes at the cut.
 - soll re-anchors a value only when the value is proven relative. This applies to a join base, the `cwd=` keyword and a shell `cd`. A proven relative value has the working directory anchor and no absolute flag.
 - A path below `tmp_path`, `tmp_path_factory`, `tmpdir`, `tmpdir_factory` or a `tempfile` function is not a repository read. It gives no record and no site. This holds also when the path passes through a tuple target, a helper return value or a `with` target. A copy from a repository file into such a path keeps the record of the source. `symlink_to` and `hardlink_to` give a read record of their argument.
-- The built-in temporary names apply only to a parameter of a fixture or of a test function that pytest can collect. A helper parameter named `tmp_path` gives the Param class of the helper. A parameter with a default in a collected test or a fixture has the value of its default, because pytest does not fill it.
+- The built-in temporary names apply only to a parameter of a fixture or of a test function in a file named `test_*.py` or `*_test.py`. The function name starts with `test`. The function is at module level or in a class named `Test*`. soll does not read `python_files`, `python_functions` or `python_classes` here. In another collected file, such a parameter gives the Param class. A helper parameter named `tmp_path` gives the Param class of the helper. A parameter with a default in a collected test or a fixture has the value of its default, because pytest does not fill it.
 - A free name `tmp_path`, `tmpdir`, `tmp_path_factory` or `tmpdir_factory` with no binding in the file is Unknown. Example: `tmp_path` from `from helpers import *`. So a path below it gives a site.
 - A function or method on a temporary value keeps the value temporary only when it is on a fixed list:
   - `str`, `os.fspath`, `os.path.dirname`, `os.path.abspath`, `os.path.realpath` and `os.path.normpath`;
@@ -498,7 +511,7 @@ The ground-truth corpus has mutations for these gaps. The mutation check measure
 
 - A module namespace write in a `conftest.py` or a test module sets the computed fixture names flag. The flag also comes from a computed fixture name, from a `parametrize` call with names that soll cannot read and from an undecorated `fixture(...)` call. The writes are these: a reference to `vars`, `locals` or `globals` (also an alias), a `__dict__` attribute, `setattr(sys.modules[...], ...)`, a star import and a module-level `exec` or `eval`.
 
-- In another file, such as production code that no pytest run collects, a reader call with an unresolved path gives no report and no taint.
+- In another file, such as production code, a reader call with an unresolved path gives no report. It taints the file only when a pytest run collects the file or when the file defines a fixture.
 - A file that only a custom `python_files` pattern collects gets no class 2 literal edges. These edges come only from the three file names above.
 - The examples of a doctest follow the same rules as the code of their file (see "Doctest examples"). An unresolved read in a doctest text file is a class 4 site. It taints the file and gives a report.
 - Reads with an unresolved path in production code are a documented gap. The mutation check shows this gap.
@@ -528,7 +541,7 @@ After another program, literal or computed, soll also finds an interpreter at an
 - A computed program word whose path ends in an interpreter name counts as that interpreter. The name is `py`, `python` or `pypy`. `python` and `pypy` take an optional version of digits and dots, for example `python3.12`. `py` takes no version.
 - In an argv list, `sys.executable` counts as an interpreter. An expression that evaluates to a repository path whose relative path ends in an interpreter name also counts as an interpreter, as for a shell word. Example: in `[ROOT / ".venv/bin/python", "tools/gen.py"]`, `tools/gen.py` is the script and gives a record. An expression outside the repository is not an interpreter, also when it ends in an interpreter name (limit L10).
 - `shutil.which` with a literal argument is that literal.
-- A computed program word gives a site. It has the Param class only in two cases. The parameter is the whole word, also inside `str`, `os.fspath` or `Path`. Or the word has a literal directory prefix before the parameter. Then the site has the Param class with that prefix, also with text after the parameter. This applies to an argv list. Example: `f"bin/{name}.sh"` and `f"bin/x{name}"` as list items. A parameter without a prefix inside a longer word gives an Unbounded site. Example: `f"{name}.sh"`. In an argv list, a parameter after a repository path prefix keeps the Param class. In a command string (`shell=True`), the shell word rule below applies. So `subprocess.run(f"bin/{name}.sh", shell=True)` gives an Unbounded site.
+- A computed program word gives a site. It has the Param class only in two cases. The parameter is the whole word, also inside `str`, `os.fspath` or `Path`. Or the word has a literal directory prefix before the parameter. Then the site has the Param class with that prefix, also with text after the parameter. This applies to an argv list. Example: `f"bin/{name}.sh"` and `f"bin/x{name}"` as list items. The prefix of a Param site adds the directory dependency for a reader site and for a program word. A parameter without a prefix inside a longer word gives an Unbounded site. Example: `f"{name}.sh"`. In an argv list, a parameter after a repository path prefix keeps the Param class. In a command string (`shell=True`), the shell word rule below applies. So `subprocess.run(f"bin/{name}.sh", shell=True)` gives an Unbounded site.
 - A join of a parameter and a relative literal (`str(p / "a")`, `os.path.join(p, "a")`, `f"{p}/a"`) gives an unbounded site. Limit (issue #189, see "Known limits"): the Param class would need a record at each caller, and three forms give no record there. The forms are a default argument, a caller in a module that is not a test module and an f-string argument with a repository path. The parser has no call graph.
 
 **Data arguments** (an owner decision of 2026-12-19). For a literal program that is no shell and no interpreter, each data argument is a reader argument. The data arguments are the words after the program and before the first interpreter word. A data word with an interpreter name ends the data arguments. Example: `["tox", "-e", "py"]`.
@@ -538,7 +551,7 @@ After another program, literal or computed, soll also finds an interpreter at an
 - A literal or a working-directory value that names the working directory, the directory of the file or one of their ancestors gives no record (L7). Examples: `.`, `..` and `Path.cwd()`.
 - A computed value anchored at `__file__` or at a module gives a subprocess record. This also applies to a value that names such a directory, for example `os.path.dirname(__file__)`. The record is of that directory.
 - A computed value below a temporary directory gives no record.
-- A computed value that does not evaluate gives a site. In an argv list, the site is a reader site and follows D2: outside a test file, it gives no report and no taint. In a test file, it is a class 4 site, or class 2 for a parameter. In test code, a read through a parameter taints the file. A narrower rule (taint only when the parameter is not a temporary fixture) is issue 206. In a shell word, it is a subprocess site with class 2 for a parameter, else class 4. A parameter inside a longer word gives class 4 (see the shell word rule below). A class 4 site gives a report and taints its file.
+- A computed value that does not evaluate gives a site. In an argv list, the site is a reader site and follows D2: outside a test file, it gives no report. It taints the file only when a pytest run collects the file or when the file defines a fixture. In a test file, it is a class 4 site, or class 2 for a parameter. In test code, a read through a parameter taints the file. A narrower rule (taint only when the parameter is not a temporary fixture) is issue 206. In a shell word, it is a subprocess site with class 2 for a parameter, else class 4. A parameter inside a longer word gives class 4 (see the shell word rule below). A class 4 site gives a report and taints its file.
 - A redirection target is a read for every program. This covers shells and interpreters.
 
 **Argv lists built in steps.** soll reads these forms word by word:
@@ -580,6 +593,8 @@ A file that uses the whole budget gets Unknown or Opaque for the names that rema
 #### File size
 
 soll parses Python files up to 2 MiB, as for JS and TS. The limit is 100 KiB when a fact collector claims the file. A file above the limit gets the fact `python.oversized` and taints its file, because soll does not know its imports. It gets the `OversizedFile` report only when no fact collector claims the file. A doctest text file (`.txt`, `.rst` or `.md`) above the limit with the text `>>>` anywhere in the file gets the same fact. The report rule is the same.
+
+A `.py` file or a doctest text file with `>>>` that is not valid UTF-8 gets the opaque Python fact. It taints its file and gives `IO_ERROR`. A doctest text file above the limit gets the `OversizedFile` report instead.
 
 Replaced rules of section 4:
 
@@ -663,7 +678,7 @@ These rules let soll select fewer tests. Each rule has a gain, a cost, a check a
 
 #### C6. Each first-party package directory has an `__init__.py`
 
-- **Gain:** one resolution candidate instead of one per root, and an exact pytest basedir.
+- **Gain:** an exact pytest basedir. A name in two roots still gets an edge to each root (section 2).
 - **Cost:** empty files. Test module names can change.
 - **Check:** ruff INP001.
 - **Baseline:** ruff per-file ignores.
@@ -829,6 +844,7 @@ The owner decided that a form that only a constructed input reaches is a named l
 - **L12. The prefix of a parameter path** (see "File reads"). One form gives a wrong prefix: a prefix that starts with a name of the file directory and has more text before the next `/`, for example `f"{HERE}x/{name}"`. Effect: the directory dependency can name another directory, and a change of a data file can miss the test.
 - **L13. A path constant that another module defines** (see "File reads"). Example: `from helpers import TOOL` with `TOOL = Path(__file__).parent.parent / "scripts" / "zqtool.py"` in `tests/helpers.py`, then `script.write_text(f"python3 {TOOL}\n")`. The walk treats an imported name as harmless. Effect: a test that runs the written script can be missed. The fix needs a rule for imported values, and it adds sites in public repositories. So it is a limit of the class 2 gap family (issue #181).
 - **L14. A bare directory word in a data argument** (see "Data arguments"). A word without a slash or a dot is not read as a path. Example: `["ls", "data"]` in a helper module, with a change of `data/f.txt`. Effect: the word gives no record, and a test that depends on that file can be missed. `["ls", "./data"]` gives the record.
+- **L17. A path method on an object that soll cannot show to be a path** (see "File reads"). The methods are `open`, `glob`, `rglob`, `iterdir` and `walk`. Example: `DATA.open()` with `DATA` imported from `tests/helpers.py`. Effect: the call gives no record and no site, so a test that reads a file this way can be missed. The forms with `read_text` and `read_bytes` always give a record. This limit belongs to the class 2 gap family (issue #181) and to L13.
 
 These limits are also named in the text:
 
