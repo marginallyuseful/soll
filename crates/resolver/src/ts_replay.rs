@@ -8,13 +8,44 @@ use oxc_resolver::{
 };
 use soll_core::workspace::WorkspaceTopology;
 
+/// The result of one replayed TypeScript resolution.
+///
+/// `NotFound` means TypeScript finds no file. `Error` means the replay could
+/// not run, for example because of a malformed `package.json`. The two differ
+/// so that a broken manifest is reported and does not look like a missing
+/// package.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReplayOutcome {
+    /// A file inside the repository, outside `node_modules`.
     File(PathBuf),
+    /// A file below a `node_modules` directory or outside the repository.
     NodeModules,
+    /// TypeScript resolves the specifier to no file.
     NotFound,
+    /// The replay failed with the given reason.
+    Error(String),
 }
 
+fn is_nothing_found(error: &ResolveError) -> bool {
+    matches!(
+        error,
+        ResolveError::NotFound(_)
+            | ResolveError::MatchedAliasNotFound(..)
+            | ResolveError::Ignored(_)
+            | ResolveError::ExtensionAlias(..)
+            | ResolveError::PackagePathNotExported { .. }
+            | ResolveError::PackageImportNotDefined(..)
+    )
+}
+
+/// Replays `ts.resolveModuleName` for a repository with `oxc_resolver`.
+///
+/// The resolver uses bundler resolution (`resolve_dts`) and reads the
+/// effective `tsconfig.json` of each importing file: `extends`, `paths`,
+/// `baseUrl` and `customConditions`. Workspace packages resolve through a
+/// [`WorkspaceOverlayFs`], so a checkout without installed links behaves like
+/// one with links. One instance serves a whole build and caches the parsed
+/// configuration files.
 pub struct TsReplay {
     resolver: ResolverGeneric<WorkspaceOverlayFs>,
     root: PathBuf,
@@ -28,6 +59,19 @@ impl std::fmt::Debug for TsReplay {
     }
 }
 
+/// A file system that shows workspace packages as `node_modules` links.
+///
+/// A package manager links each workspace package into `node_modules`. A
+/// checkout that has not run an install has no links, and TypeScript would
+/// fail to resolve workspace imports there. The overlay adds the links in
+/// memory and leaves the disk unchanged. The rules:
+///
+/// - `node_modules/<name>` is a symlink to the package directory when that
+///   directory exists. A package whose directory is missing gets no link.
+/// - `node_modules` and the scope directory of a scoped package exist as
+///   directories when no real directory is there.
+/// - A path below a link reads from the package directory when the real path
+///   does not exist.
 struct WorkspaceOverlayFs {
     os: FileSystemOs,
     modules_dir: PathBuf,
@@ -170,6 +214,9 @@ impl FileSystem for WorkspaceOverlayFs {
 }
 
 impl TsReplay {
+    /// Builds a replay for the repository at `root`.
+    ///
+    /// Returns `None` when `root` cannot be resolved to a canonical path.
     pub fn new(root: &Path, topology: &WorkspaceTopology) -> Option<Self> {
         let root = root.canonicalize().ok()?;
         let options = ResolveOptions {
@@ -191,14 +238,19 @@ impl TsReplay {
         &self.root
     }
 
+    /// Resolves `specifier` as TypeScript resolves it for `from_file`.
+    ///
+    /// A relative `from_file` is taken relative to the repository root.
     pub fn resolve(&self, from_file: &Path, specifier: &str) -> ReplayOutcome {
         let from = if from_file.is_absolute() {
             from_file.to_path_buf()
         } else {
             self.root.join(from_file)
         };
-        let Ok(resolution) = self.resolver.resolve_dts(&from, specifier) else {
-            return ReplayOutcome::NotFound;
+        let resolution = match self.resolver.resolve_dts(&from, specifier) {
+            Ok(resolution) => resolution,
+            Err(error) if is_nothing_found(&error) => return ReplayOutcome::NotFound,
+            Err(error) => return ReplayOutcome::Error(error.to_string()),
         };
         let path = resolution.path().to_path_buf();
         let in_repo = path.strip_prefix(&self.root).is_ok_and(|rest| {
@@ -211,5 +263,191 @@ impl TsReplay {
         } else {
             ReplayOutcome::NodeModules
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soll_core::workspace::WorkspacePackage;
+    use tempfile::TempDir;
+
+    fn write(root: &Path, relative: &str, content: &str) {
+        let path = root.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+
+    fn package(root: &Path, name: &str, dir: &str) -> WorkspacePackage {
+        WorkspacePackage {
+            name: name.to_owned(),
+            path: root.join(dir),
+            main_entry: None,
+            source_entry: None,
+        }
+    }
+
+    fn overlay(root: &Path, packages: Vec<WorkspacePackage>) -> WorkspaceOverlayFs {
+        let root = root.canonicalize().unwrap();
+        WorkspaceOverlayFs::new(&root, &WorkspaceTopology::new(root.clone(), packages))
+    }
+
+    fn workspace() -> TempDir {
+        let dir = TempDir::new().unwrap();
+        write(dir.path(), "packages/lib/package.json", r#"{"name":"lib"}"#);
+        write(
+            dir.path(),
+            "packages/scoped/package.json",
+            r#"{"name":"@demo/scoped"}"#,
+        );
+        write(
+            dir.path(),
+            "packages/scoped/src/index.ts",
+            "export const a = 1;\n",
+        );
+        dir
+    }
+
+    #[test]
+    fn overlay_links_a_workspace_package_into_node_modules() {
+        let dir = workspace();
+        let root = dir.path().canonicalize().unwrap();
+        let fs = overlay(&root, vec![package(&root, "lib", "packages/lib")]);
+
+        let link = root.join("node_modules/lib");
+        assert!(fs.symlink_metadata(&link).unwrap().is_symlink());
+        assert!(fs.metadata(&link).unwrap().is_dir());
+        assert_eq!(fs.read_link(&link).unwrap(), root.join("packages/lib"));
+        assert_eq!(
+            fs.read_to_string(&link.join("package.json")).unwrap(),
+            r#"{"name":"lib"}"#
+        );
+    }
+
+    #[test]
+    fn overlay_creates_the_scope_directory_of_a_scoped_package() {
+        let dir = workspace();
+        let root = dir.path().canonicalize().unwrap();
+        let fs = overlay(
+            &root,
+            vec![package(&root, "@demo/scoped", "packages/scoped")],
+        );
+
+        assert!(fs.metadata(&root.join("node_modules")).unwrap().is_dir());
+        assert!(fs
+            .metadata(&root.join("node_modules/@demo"))
+            .unwrap()
+            .is_dir());
+        assert!(!fs
+            .symlink_metadata(&root.join("node_modules/@demo"))
+            .unwrap()
+            .is_symlink());
+        assert!(fs
+            .metadata(&root.join("node_modules/@demo/scoped/src/index.ts"))
+            .unwrap()
+            .is_file());
+    }
+
+    #[test]
+    fn overlay_has_no_link_for_a_package_whose_directory_is_missing() {
+        let dir = workspace();
+        let root = dir.path().canonicalize().unwrap();
+        let fs = overlay(&root, vec![package(&root, "gone", "packages/gone")]);
+
+        let link = root.join("node_modules/gone");
+        assert_eq!(
+            fs.metadata(&link).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        assert_eq!(
+            fs.read_to_string(&link.join("package.json"))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::NotFound
+        );
+    }
+
+    fn replay(dir: &TempDir, packages: Vec<WorkspacePackage>) -> TsReplay {
+        let root = dir.path().canonicalize().unwrap();
+        TsReplay::new(&root, &WorkspaceTopology::new(root.clone(), packages)).unwrap()
+    }
+
+    #[test]
+    fn resolve_returns_the_file_of_a_relative_import() {
+        let dir = workspace();
+        write(dir.path(), "src/a.ts", "import './b';\n");
+        write(dir.path(), "src/b.ts", "export const b = 1;\n");
+        let replay = replay(&dir, Vec::new());
+
+        assert_eq!(
+            replay.resolve(Path::new("src/a.ts"), "./b"),
+            ReplayOutcome::File(replay.root().join("src/b.ts"))
+        );
+    }
+
+    #[test]
+    fn resolve_returns_a_workspace_package_file_through_the_overlay() {
+        let dir = workspace();
+        write(dir.path(), "src/a.ts", "import '@demo/scoped';\n");
+        write(
+            dir.path(),
+            "packages/scoped/package.json",
+            r#"{"name":"@demo/scoped","types":"./src/index.ts"}"#,
+        );
+        let root = dir.path().canonicalize().unwrap();
+        let replay = replay(
+            &dir,
+            vec![package(&root, "@demo/scoped", "packages/scoped")],
+        );
+
+        assert_eq!(
+            replay.resolve(Path::new("src/a.ts"), "@demo/scoped"),
+            ReplayOutcome::File(root.join("packages/scoped/src/index.ts"))
+        );
+    }
+
+    #[test]
+    fn resolve_returns_node_modules_for_an_installed_package() {
+        let dir = workspace();
+        write(dir.path(), "src/a.ts", "import 'dep';\n");
+        write(
+            dir.path(),
+            "node_modules/dep/package.json",
+            r#"{"name":"dep","types":"index.d.ts"}"#,
+        );
+        write(dir.path(), "node_modules/dep/index.d.ts", "export {};\n");
+        let replay = replay(&dir, Vec::new());
+
+        assert_eq!(
+            replay.resolve(Path::new("src/a.ts"), "dep"),
+            ReplayOutcome::NodeModules
+        );
+    }
+
+    #[test]
+    fn resolve_returns_not_found_for_a_missing_file() {
+        let dir = workspace();
+        write(dir.path(), "src/a.ts", "import './missing';\n");
+        let replay = replay(&dir, Vec::new());
+
+        assert_eq!(
+            replay.resolve(Path::new("src/a.ts"), "./missing"),
+            ReplayOutcome::NotFound
+        );
+        assert_eq!(
+            replay.resolve(Path::new("src/a.ts"), "not-installed"),
+            ReplayOutcome::NotFound
+        );
+    }
+
+    #[test]
+    fn resolve_returns_error_for_a_malformed_package_json() {
+        let dir = workspace();
+        write(dir.path(), "src/package.json", "{\"name\":");
+        write(dir.path(), "src/a.ts", "import 'dep';\n");
+        let replay = replay(&dir, Vec::new());
+
+        let outcome = replay.resolve(Path::new("src/a.ts"), "dep");
+        assert!(matches!(outcome, ReplayOutcome::Error(_)), "{outcome:?}");
     }
 }

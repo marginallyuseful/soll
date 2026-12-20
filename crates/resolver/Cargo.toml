@@ -27,4 +27,5 @@ xxhash-rust = { version = "0.8", features = ["xxh3"] }
 oxc_resolver = "=11.25.0"
 
 [dev-dependencies]
+tempfile = "3"
 postcard = { version = "1", features = ["alloc"] }

@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::sync::OnceLock;
 
+use soll_core::error::{Diagnostic, ErrorCode};
 use soll_core::path::RootRelativePath;
 use soll_core::FileId;
 use soll_resolver::ts_replay::{ReplayOutcome, TsReplay};
@@ -58,6 +59,7 @@ impl SpecifierReducer for TsReplayReducer {
             ReplayOutcome::NodeModules | ReplayOutcome::NotFound if relative => {
                 SpecifierResolution::Skip
             }
+            ReplayOutcome::Error(_) if relative => SpecifierResolution::Skip,
             ReplayOutcome::File(path) => {
                 match RootRelativePath::from_absolute(&path, replay.root()) {
                     Some(rel) => SpecifierResolution::Resolved {
@@ -65,6 +67,22 @@ impl SpecifierReducer for TsReplayReducer {
                     },
                     None => SpecifierResolution::Unresolved,
                 }
+            }
+            ReplayOutcome::Error(reason) => {
+                let from = RootRelativePath::from_absolute(from_file, ctx.root).map_or_else(
+                    || from_file.display().to_string(),
+                    |p| p.as_str().to_owned(),
+                );
+                ctx.diagnostics.push(
+                    Diagnostic::new(
+                        ErrorCode::MalformedPackageJson,
+                        format!(
+                            "TypeScript resolution of '{specifier}' from '{from}' failed: {reason}"
+                        ),
+                    )
+                    .with_file(from),
+                );
+                SpecifierResolution::Unresolved
             }
             ReplayOutcome::NodeModules => SpecifierResolution::External {
                 package_name: bare_package_name(specifier).to_string(),
