@@ -1,214 +1,5 @@
 {
   "$schema": "../tasks.schema.json",
-  "tasks": [
-    {
-      "id": "REM-001",
-      "title": "Move GraphBuildResult to facts_pipeline.rs",
-      "status": "done",
-      "depends_on": [],
-      "objective": "Move GraphBuildResult from build.rs to facts_pipeline.rs so it survives the deletion of build.rs. Keep it re-exported from graph lib.rs for backward compat.",
-      "context_files": [
-        "crates/graph/src/build.rs",
-        "crates/graph/src/facts_pipeline.rs",
-        "crates/graph/src/lib.rs"
-      ],
-      "interface_contract": "// Move GraphBuildResult struct from build.rs to facts_pipeline.rs\n// Update lib.rs to re-export from facts_pipeline instead of build\npub use facts_pipeline::{FactsPipelineBuilder, GraphBuildResult};",
-      "test_file": "crates/graph/tests/facts_pipeline_tests.rs",
-      "test_filter": "test(facts_pipeline)",
-      "verify_command": "cargo xtask verify --filter facts_pipeline",
-      "deliverables": [
-        "crates/graph/src/facts_pipeline.rs",
-        "crates/graph/src/lib.rs"
-      ],
-      "smart": {
-        "specific": "Moves GraphBuildResult struct definition from build.rs to facts_pipeline.rs. Updates lib.rs re-export path.",
-        "measurable": "cargo xtask verify exits 0.",
-        "actionable": "Yes — mechanical move of a struct definition.",
-        "relevant": "Must happen before build.rs can be deleted. Consumers (napi, integration-tests) depend on GraphBuildResult.",
-        "timebound": "Yes — single struct move, one session."
-      },
-      "started_at": "2026-04-01T15:17:28.820867Z",
-      "completed_at": "2026-04-01T15:17:29.242811Z"
-    },
-    {
-      "id": "REM-002",
-      "title": "Consolidate ContentHash to facts crate",
-      "status": "done",
-      "depends_on": [],
-      "objective": "Remove ContentHash definition from graph/types.rs. Re-export soll_facts::types::ContentHash from the graph crate for backward compatibility.",
-      "context_files": [
-        "crates/graph/src/types.rs",
-        "crates/facts/src/types.rs",
-        "crates/graph/src/lib.rs",
-        "crates/graph/src/hash.rs"
-      ],
-      "interface_contract": "// In graph/src/types.rs: remove ContentHash struct\n// In graph/src/lib.rs: pub use soll_facts::types::ContentHash;\n// Delete graph/src/hash.rs (hash_graph_files uses graph ContentHash)",
-      "test_file": "crates/graph/tests/types_tests.rs",
-      "test_filter": "test(types)",
-      "verify_command": "cargo xtask verify --filter types",
-      "deliverables": [
-        "crates/graph/src/types.rs",
-        "crates/graph/src/lib.rs"
-      ],
-      "smart": {
-        "specific": "Removes duplicate ContentHash from graph crate, re-exports from facts. Deletes hash.rs and hash_tests.rs.",
-        "measurable": "cargo xtask verify exits 0.",
-        "actionable": "Yes — remove struct, add re-export, update test imports.",
-        "relevant": "Eliminates the duplicate ContentHash. Facts crate is now the single source of truth.",
-        "timebound": "Yes — one session."
-      },
-      "started_at": "2026-04-01T15:17:29.706933Z",
-      "completed_at": "2026-04-01T15:17:30.193362Z"
-    },
-    {
-      "id": "REM-003",
-      "title": "Migrate napi to FactsPipelineBuilder",
-      "status": "done",
-      "depends_on": [
-        "REM-001"
-      ],
-      "objective": "Replace GraphBuilder usage in crates/napi/src/graph_api.rs with FactsPipelineBuilder. The napi code already has root and topology — just change the builder call.",
-      "context_files": [
-        "crates/napi/src/graph_api.rs",
-        "crates/graph/src/facts_pipeline.rs"
-      ],
-      "interface_contract": "// In graph_api.rs line 55, replace:\n//   GraphBuilder::new().build(&files, &resolver, vfs)\n// With:\n//   FactsPipelineBuilder::new().build(&files, Path::new(&input.root), &topology, vfs)\n// Remove TypeScriptResolver import. Remove soll_resolver dependency if unused elsewhere.",
-      "test_file": "crates/napi/src/graph_api.rs",
-      "test_filter": "test(graph_api)",
-      "verify_command": "cargo xtask verify",
-      "deliverables": [
-        "crates/napi/src/graph_api.rs"
-      ],
-      "smart": {
-        "specific": "Changes one function call in graph_api.rs from old to new builder.",
-        "measurable": "cargo xtask verify exits 0.",
-        "actionable": "Yes — topology is already constructed on line 51. Just swap the builder.",
-        "relevant": "Removes the last production dependency on GraphBuilder.",
-        "timebound": "Yes — one line change, one session."
-      },
-      "started_at": "2026-04-01T15:17:30.813616Z",
-      "completed_at": "2026-04-01T15:17:31.260846Z"
-    },
-    {
-      "id": "REM-004",
-      "title": "Migrate integration-tests to FactsPipelineBuilder",
-      "status": "done",
-      "depends_on": [
-        "REM-001"
-      ],
-      "objective": "Replace GraphBuilder usage in crates/integration-tests/src/suite.rs with FactsPipelineBuilder. Needs to pass root and topology instead of resolver.",
-      "context_files": [
-        "crates/integration-tests/src/suite.rs",
-        "crates/graph/src/facts_pipeline.rs"
-      ],
-      "interface_contract": "// In suite.rs build_repo_graph(), replace:\n//   GraphBuilder::new().build(&files, &resolver, &vfs)\n// With:\n//   FactsPipelineBuilder::new().build(&files, &fixture.root, &topology, &vfs)\n// topology is already on line 50. Keep resolver for tsconfig if needed, or remove.",
-      "test_file": "crates/integration-tests/src/suite.rs",
-      "test_filter": "test(suite)",
-      "verify_command": "cargo xtask verify",
-      "deliverables": [
-        "crates/integration-tests/src/suite.rs"
-      ],
-      "smart": {
-        "specific": "Changes build_repo_graph() to use FactsPipelineBuilder instead of GraphBuilder.",
-        "measurable": "cargo xtask verify exits 0.",
-        "actionable": "Yes — topology is on line 50, root is fixture.root. Swap the builder call.",
-        "relevant": "Removes the last integration-test dependency on GraphBuilder.",
-        "timebound": "Yes — one function change, one session."
-      },
-      "started_at": "2026-04-01T15:17:33.197770Z",
-      "completed_at": "2026-04-01T15:17:45.167602Z"
-    },
-    {
-      "id": "REM-005",
-      "title": "Delete old GraphBuilder and hash modules",
-      "status": "done",
-      "depends_on": [
-        "REM-003",
-        "REM-004"
-      ],
-      "objective": "Delete crates/graph/src/build.rs and crates/graph/src/hash.rs. Remove their module declarations from lib.rs. No callers should remain.",
-      "context_files": [
-        "crates/graph/src/lib.rs",
-        "crates/graph/src/build.rs",
-        "crates/graph/src/hash.rs"
-      ],
-      "interface_contract": "// Delete: crates/graph/src/build.rs\n// Delete: crates/graph/src/hash.rs\n// In lib.rs: remove 'pub mod build;' and 'pub mod hash;'\n// Remove GraphBuilder from re-exports",
-      "test_file": "crates/graph/tests/facts_pipeline_tests.rs",
-      "test_filter": "test(facts_pipeline)",
-      "verify_command": "cargo xtask verify",
-      "deliverables": [
-        "crates/graph/src/lib.rs"
-      ],
-      "smart": {
-        "specific": "Deletes build.rs and hash.rs. Removes module declarations from lib.rs.",
-        "measurable": "cargo xtask verify exits 0. grep -r 'GraphBuilder' crates/ returns no hits.",
-        "actionable": "Yes — after REM-003/004 migrate callers, these files have zero dependents.",
-        "relevant": "Core deletion step. Removes ~400 lines of dead code.",
-        "timebound": "Yes — file deletion + lib.rs edit, one session."
-      },
-      "started_at": "2026-04-01T15:17:47.002506Z",
-      "completed_at": "2026-04-01T15:17:47.501095Z"
-    },
-    {
-      "id": "REM-006",
-      "title": "Delete old builder and equivalence test files",
-      "status": "done",
-      "depends_on": [
-        "REM-005"
-      ],
-      "objective": "Delete test files that test the old builder or compare old vs new: build_tests.rs, hash_tests.rs, relative_import_graph_tests.rs, equivalence_tests.rs, equivalence_proptest.rs, scaffold_tests.rs.",
-      "context_files": [
-        "crates/graph/tests/build_tests.rs",
-        "crates/graph/tests/hash_tests.rs",
-        "crates/graph/tests/equivalence_tests.rs",
-        "crates/graph/tests/equivalence_proptest.rs"
-      ],
-      "interface_contract": "// Delete:\n// - crates/graph/tests/build_tests.rs\n// - crates/graph/tests/hash_tests.rs\n// - crates/graph/tests/relative_import_graph_tests.rs\n// - crates/graph/tests/equivalence_tests.rs\n// - crates/graph/tests/equivalence_proptest.rs\n// - crates/graph/tests/scaffold_tests.rs (if it only references old types)",
-      "test_file": "crates/graph/tests/facts_pipeline_tests.rs",
-      "test_filter": "test(facts_pipeline)",
-      "verify_command": "cargo xtask verify",
-      "deliverables": [],
-      "smart": {
-        "specific": "Deletes 6 test files that tested the old builder or compared old vs new.",
-        "measurable": "cargo xtask verify exits 0. Test count drops by ~30-40 tests.",
-        "actionable": "Yes — straightforward file deletion after source is removed.",
-        "relevant": "Removes dead test code that would fail to compile after REM-005.",
-        "timebound": "Yes — file deletion only, one session."
-      },
-      "started_at": "2026-04-01T15:17:48.004055Z",
-      "completed_at": "2026-04-01T15:17:48.486750Z"
-    },
-    {
-      "id": "REM-007",
-      "title": "Remove unused resolver dependency from graph crate",
-      "status": "done",
-      "depends_on": [
-        "REM-005"
-      ],
-      "objective": "Check if soll-resolver is still needed as a direct dependency of soll-graph after GraphBuilder removal. If only used by the old builder, remove it from Cargo.toml. The new pipeline uses resolver indirectly through the reducer builtins.",
-      "context_files": [
-        "crates/graph/Cargo.toml",
-        "crates/graph/src/reducer/builtins/extension_probe.rs",
-        "crates/graph/src/reducer/builtins/workspace.rs"
-      ],
-      "interface_contract": "// Check: grep for soll_resolver usage in crates/graph/src/\n// If only used by builtins (which import from soll_resolver), keep it.\n// If unused outside of deleted build.rs, remove from Cargo.toml.\n// Also remove soll-parser direct dep if only used by old build.rs.",
-      "test_file": "crates/graph/tests/facts_pipeline_tests.rs",
-      "test_filter": "test(facts_pipeline)",
-      "verify_command": "cargo xtask verify",
-      "deliverables": [
-        "crates/graph/Cargo.toml"
-      ],
-      "smart": {
-        "specific": "Audits and removes unused dependencies from graph crate's Cargo.toml.",
-        "measurable": "cargo xtask verify exits 0.",
-        "actionable": "Yes — grep for imports, remove unused deps.",
-        "relevant": "Cleans up the dependency graph after old code removal.",
-        "timebound": "Yes — dependency audit, one session."
-      },
-      "started_at": "2026-04-01T15:17:49.051489Z",
-      "completed_at": "2026-04-01T15:17:49.718651Z"
-    }
-  ],
   "phases": [
     {
       "id": 0,
@@ -240,6 +31,215 @@
       "task_ids": [
         "REM-007"
       ]
+    }
+  ],
+  "tasks": [
+    {
+      "completed_at": "2026-04-01T15:17:29.242811Z",
+      "context_files": [
+        "crates/graph/src/build.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/graph/src/lib.rs"
+      ],
+      "deliverables": [
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/graph/src/lib.rs"
+      ],
+      "depends_on": [],
+      "id": "REM-001",
+      "interface_contract": "// Move GraphBuildResult struct from build.rs to facts_pipeline.rs\n// Update lib.rs to re-export from facts_pipeline instead of build\npub use facts_pipeline::{FactsPipelineBuilder, GraphBuildResult};",
+      "objective": "Move GraphBuildResult from build.rs to facts_pipeline.rs so it survives the deletion of build.rs. Keep it re-exported from graph lib.rs for backward compat.",
+      "smart": {
+        "actionable": "Yes — mechanical move of a struct definition.",
+        "measurable": "cargo xtask verify exits 0.",
+        "relevant": "Must happen before build.rs can be deleted. Consumers (napi, integration-tests) depend on GraphBuildResult.",
+        "specific": "Moves GraphBuildResult struct definition from build.rs to facts_pipeline.rs. Updates lib.rs re-export path.",
+        "timebound": "Yes — single struct move, one session."
+      },
+      "started_at": "2026-04-01T15:17:28.820867Z",
+      "status": "done",
+      "test_file": "crates/graph/tests/facts_pipeline_tests.rs",
+      "test_filter": "test(facts_pipeline)",
+      "title": "Move GraphBuildResult to facts_pipeline.rs",
+      "verify_command": "cargo xtask verify --filter facts_pipeline"
+    },
+    {
+      "completed_at": "2026-04-01T15:17:30.193362Z",
+      "context_files": [
+        "crates/graph/src/types.rs",
+        "crates/facts/src/types.rs",
+        "crates/graph/src/lib.rs",
+        "crates/graph/src/hash.rs"
+      ],
+      "deliverables": [
+        "crates/graph/src/types.rs",
+        "crates/graph/src/lib.rs"
+      ],
+      "depends_on": [],
+      "id": "REM-002",
+      "interface_contract": "// In graph/src/types.rs: remove ContentHash struct\n// In graph/src/lib.rs: pub use soll_facts::types::ContentHash;\n// Delete graph/src/hash.rs (hash_graph_files uses graph ContentHash)",
+      "objective": "Remove ContentHash definition from graph/types.rs. Re-export soll_facts::types::ContentHash from the graph crate for backward compatibility.",
+      "smart": {
+        "actionable": "Yes — remove struct, add re-export, update test imports.",
+        "measurable": "cargo xtask verify exits 0.",
+        "relevant": "Eliminates the duplicate ContentHash. Facts crate is now the single source of truth.",
+        "specific": "Removes duplicate ContentHash from graph crate, re-exports from facts. Deletes hash.rs and hash_tests.rs.",
+        "timebound": "Yes — one session."
+      },
+      "started_at": "2026-04-01T15:17:29.706933Z",
+      "status": "done",
+      "test_file": "crates/graph/tests/types_tests.rs",
+      "test_filter": "test(types)",
+      "title": "Consolidate ContentHash to facts crate",
+      "verify_command": "cargo xtask verify --filter types"
+    },
+    {
+      "completed_at": "2026-04-01T15:17:31.260846Z",
+      "context_files": [
+        "crates/napi/src/graph_api.rs",
+        "crates/graph/src/facts_pipeline.rs"
+      ],
+      "deliverables": [
+        "crates/napi/src/graph_api.rs"
+      ],
+      "depends_on": [
+        "REM-001"
+      ],
+      "id": "REM-003",
+      "interface_contract": "// In graph_api.rs line 55, replace:\n//   GraphBuilder::new().build(&files, &resolver, vfs)\n// With:\n//   FactsPipelineBuilder::new().build(&files, Path::new(&input.root), &topology, vfs)\n// Remove TypeScriptResolver import. Remove soll_resolver dependency if unused elsewhere.",
+      "objective": "Replace GraphBuilder usage in crates/napi/src/graph_api.rs with FactsPipelineBuilder. The napi code already has root and topology — just change the builder call.",
+      "smart": {
+        "actionable": "Yes — topology is already constructed on line 51. Just swap the builder.",
+        "measurable": "cargo xtask verify exits 0.",
+        "relevant": "Removes the last production dependency on GraphBuilder.",
+        "specific": "Changes one function call in graph_api.rs from old to new builder.",
+        "timebound": "Yes — one line change, one session."
+      },
+      "started_at": "2026-04-01T15:17:30.813616Z",
+      "status": "done",
+      "test_file": "crates/napi/src/graph_api.rs",
+      "test_filter": "test(graph_api)",
+      "title": "Migrate napi to FactsPipelineBuilder",
+      "verify_command": "cargo xtask verify"
+    },
+    {
+      "completed_at": "2026-04-01T15:17:45.167602Z",
+      "context_files": [
+        "crates/integration-tests/src/suite.rs",
+        "crates/graph/src/facts_pipeline.rs"
+      ],
+      "deliverables": [
+        "crates/integration-tests/src/suite.rs"
+      ],
+      "depends_on": [
+        "REM-001"
+      ],
+      "id": "REM-004",
+      "interface_contract": "// In suite.rs build_repo_graph(), replace:\n//   GraphBuilder::new().build(&files, &resolver, &vfs)\n// With:\n//   FactsPipelineBuilder::new().build(&files, &fixture.root, &topology, &vfs)\n// topology is already on line 50. Keep resolver for tsconfig if needed, or remove.",
+      "objective": "Replace GraphBuilder usage in crates/integration-tests/src/suite.rs with FactsPipelineBuilder. Needs to pass root and topology instead of resolver.",
+      "smart": {
+        "actionable": "Yes — topology is on line 50, root is fixture.root. Swap the builder call.",
+        "measurable": "cargo xtask verify exits 0.",
+        "relevant": "Removes the last integration-test dependency on GraphBuilder.",
+        "specific": "Changes build_repo_graph() to use FactsPipelineBuilder instead of GraphBuilder.",
+        "timebound": "Yes — one function change, one session."
+      },
+      "started_at": "2026-04-01T15:17:33.197770Z",
+      "status": "done",
+      "test_file": "crates/integration-tests/src/suite.rs",
+      "test_filter": "test(suite)",
+      "title": "Migrate integration-tests to FactsPipelineBuilder",
+      "verify_command": "cargo xtask verify"
+    },
+    {
+      "completed_at": "2026-04-01T15:17:47.501095Z",
+      "context_files": [
+        "crates/graph/src/lib.rs",
+        "crates/graph/src/build.rs",
+        "crates/graph/src/hash.rs"
+      ],
+      "deliverables": [
+        "crates/graph/src/lib.rs"
+      ],
+      "depends_on": [
+        "REM-003",
+        "REM-004"
+      ],
+      "id": "REM-005",
+      "interface_contract": "// Delete: crates/graph/src/build.rs\n// Delete: crates/graph/src/hash.rs\n// In lib.rs: remove 'pub mod build;' and 'pub mod hash;'\n// Remove GraphBuilder from re-exports",
+      "objective": "Delete crates/graph/src/build.rs and crates/graph/src/hash.rs. Remove their module declarations from lib.rs. No callers should remain.",
+      "smart": {
+        "actionable": "Yes — after REM-003/004 migrate callers, these files have zero dependents.",
+        "measurable": "cargo xtask verify exits 0. grep -r 'GraphBuilder' crates/ returns no hits.",
+        "relevant": "Core deletion step. Removes ~400 lines of dead code.",
+        "specific": "Deletes build.rs and hash.rs. Removes module declarations from lib.rs.",
+        "timebound": "Yes — file deletion + lib.rs edit, one session."
+      },
+      "started_at": "2026-04-01T15:17:47.002506Z",
+      "status": "done",
+      "test_file": "crates/graph/tests/facts_pipeline_tests.rs",
+      "test_filter": "test(facts_pipeline)",
+      "title": "Delete old GraphBuilder and hash modules",
+      "verify_command": "cargo xtask verify"
+    },
+    {
+      "completed_at": "2026-04-01T15:17:48.486750Z",
+      "context_files": [
+        "crates/graph/tests/build_tests.rs",
+        "crates/graph/tests/hash_tests.rs",
+        "crates/graph/tests/equivalence_tests.rs",
+        "crates/graph/tests/equivalence_proptest.rs"
+      ],
+      "deliverables": [],
+      "depends_on": [
+        "REM-005"
+      ],
+      "id": "REM-006",
+      "interface_contract": "// Delete:\n// - crates/graph/tests/build_tests.rs\n// - crates/graph/tests/hash_tests.rs\n// - crates/graph/tests/relative_import_graph_tests.rs\n// - crates/graph/tests/equivalence_tests.rs\n// - crates/graph/tests/equivalence_proptest.rs\n// - crates/graph/tests/scaffold_tests.rs (if it only references old types)",
+      "objective": "Delete test files that test the old builder or compare old vs new: build_tests.rs, hash_tests.rs, relative_import_graph_tests.rs, equivalence_tests.rs, equivalence_proptest.rs, scaffold_tests.rs.",
+      "smart": {
+        "actionable": "Yes — straightforward file deletion after source is removed.",
+        "measurable": "cargo xtask verify exits 0. Test count drops by ~30-40 tests.",
+        "relevant": "Removes dead test code that would fail to compile after REM-005.",
+        "specific": "Deletes 6 test files that tested the old builder or compared old vs new.",
+        "timebound": "Yes — file deletion only, one session."
+      },
+      "started_at": "2026-04-01T15:17:48.004055Z",
+      "status": "done",
+      "test_file": "crates/graph/tests/facts_pipeline_tests.rs",
+      "test_filter": "test(facts_pipeline)",
+      "title": "Delete old builder and equivalence test files",
+      "verify_command": "cargo xtask verify"
+    },
+    {
+      "completed_at": "2026-04-01T15:17:49.718651Z",
+      "context_files": [
+        "crates/graph/Cargo.toml",
+        "crates/graph/src/reducer/builtins/extension_probe.rs",
+        "crates/graph/src/reducer/builtins/workspace.rs"
+      ],
+      "deliverables": [
+        "crates/graph/Cargo.toml"
+      ],
+      "depends_on": [
+        "REM-005"
+      ],
+      "id": "REM-007",
+      "interface_contract": "// Check: grep for soll_resolver usage in crates/graph/src/\n// If only used by builtins (which import from soll_resolver), keep it.\n// If unused outside of deleted build.rs, remove from Cargo.toml.\n// Also remove soll-parser direct dep if only used by old build.rs.",
+      "objective": "Check if soll-resolver is still needed as a direct dependency of soll-graph after GraphBuilder removal. If only used by the old builder, remove it from Cargo.toml. The new pipeline uses resolver indirectly through the reducer builtins.",
+      "smart": {
+        "actionable": "Yes — grep for imports, remove unused deps.",
+        "measurable": "cargo xtask verify exits 0.",
+        "relevant": "Cleans up the dependency graph after old code removal.",
+        "specific": "Audits and removes unused dependencies from graph crate's Cargo.toml.",
+        "timebound": "Yes — dependency audit, one session."
+      },
+      "started_at": "2026-04-01T15:17:49.051489Z",
+      "status": "done",
+      "test_file": "crates/graph/tests/facts_pipeline_tests.rs",
+      "test_filter": "test(facts_pipeline)",
+      "title": "Remove unused resolver dependency from graph crate",
+      "verify_command": "cargo xtask verify"
     }
   ]
 }

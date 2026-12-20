@@ -1,295 +1,5 @@
 {
   "$schema": "../tasks.schema.json",
-  "tasks": [
-    {
-      "id": "PARSER-001",
-      "title": "Define parser IR types",
-      "status": "done",
-      "depends_on": [
-        "CORE-005"
-      ],
-      "objective": "Define the intermediate representation types that the parser produces: ImportRecord, ExportRecord, DynamicImportRecord, TestCaseRecord, and ParsedFile. These types are consumed by the resolver and graph crates.",
-      "context_files": [
-        "docs/briefs/03-full-loop-jest.md",
-        "docs/tech-strategy.md",
-        "crates/core/src/ids.rs",
-        "crates/core/src/interner.rs",
-        "crates/core/src/error.rs"
-      ],
-      "interface_contract": "#[derive(Debug, Clone, PartialEq, Eq)]\npub struct ImportedName {\n    pub local: SymbolId,\n    pub imported: SymbolId,\n}\n\n#[derive(Debug, Clone, PartialEq, Eq)]\npub struct ImportRecord {\n    pub specifier: ModuleSpecifier,\n    pub names: Vec<ImportedName>,\n    pub default: Option<SymbolId>,\n    pub namespace: Option<SymbolId>,\n    pub is_type_only: bool,\n    pub is_side_effect: bool,\n    pub span: Span,\n}\n\n#[derive(Debug, Clone, PartialEq, Eq)]\npub enum ExportKind {\n    Named,\n    Default,\n    ReExportNamed { source: ModuleSpecifier },\n    ReExportWildcard { source: ModuleSpecifier },\n}\n\n#[derive(Debug, Clone, PartialEq, Eq)]\npub struct ExportedName {\n    pub local: SymbolId,\n    pub exported: SymbolId,\n}\n\n#[derive(Debug, Clone, PartialEq, Eq)]\npub struct ExportRecord {\n    pub kind: ExportKind,\n    pub names: Vec<ExportedName>,\n    pub is_type_only: bool,\n    pub span: Span,\n}\n\n#[derive(Debug, Clone, PartialEq, Eq)]\npub struct DynamicImportRecord {\n    pub specifier: ModuleSpecifier,\n    pub span: Span,\n}\n\n#[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub enum TestCaseKind {\n    Describe,\n    It,\n    Test,\n}\n\n#[derive(Debug, Clone, PartialEq, Eq)]\npub struct TestCaseRecord {\n    pub kind: TestCaseKind,\n    pub name: String,\n    pub symbols_used: Vec<SymbolId>,\n    pub span: Span,\n}\n\n#[derive(Debug)]\npub struct ParsedFile {\n    pub file_id: FileId,\n    pub imports: Vec<ImportRecord>,\n    pub exports: Vec<ExportRecord>,\n    pub dynamic_imports: Vec<DynamicImportRecord>,\n    pub test_cases: Vec<TestCaseRecord>,\n}",
-      "test_file": "crates/parser/tests/types_tests.rs",
-      "test_filter": "test(parser_types)",
-      "verify_command": "cargo xtask verify --filter parser_types",
-      "deliverables": [
-        "crates/parser/src/types.rs",
-        "crates/parser/tests/types_tests.rs"
-      ],
-      "smart": {
-        "specific": "Produces crates/parser/src/types.rs with ImportRecord, ImportedName, ExportRecord, ExportKind, ExportedName, DynamicImportRecord, TestCaseKind, TestCaseRecord, and ParsedFile.",
-        "measurable": "cargo xtask verify --filter parser_types exits 0.",
-        "actionable": "Yes — all type definitions specified in interface_contract; depends only on core types.",
-        "relevant": "All parser extraction tasks (PARSER-003 through PARSER-009) produce these types. Resolver and graph consume them.",
-        "timebound": "Yes — pure type definitions, completable in one agent session."
-      },
-      "started_at": "2026-03-27T05:22:04.237685Z",
-      "completed_at": "2026-03-27T05:22:59.415429Z"
-    },
-    {
-      "id": "PARSER-002",
-      "title": "Scaffold parser crate with tree-sitter",
-      "status": "done",
-      "depends_on": [
-        "PARSER-001"
-      ],
-      "objective": "Set up the parser crate with Cargo.toml (tree-sitter + tree-sitter-typescript dependencies), lib.rs, and the typescript.rs module with the top-level parse_typescript function signature that returns ParsedFile.",
-      "context_files": [
-        "docs/briefs/03-full-loop-jest.md",
-        "docs/tech-strategy.md",
-        "crates/parser/src/types.rs",
-        "Cargo.toml"
-      ],
-      "interface_contract": "// crates/parser/src/lib.rs\npub mod types;\npub mod typescript;\n\npub use types::*;\npub use typescript::parse_typescript;\n\n// crates/parser/src/typescript.rs\npub fn parse_typescript(\n    source: &str,\n    file_id: FileId,\n    interner: &mut Interner,\n    diagnostics: &mut DiagnosticBag,\n) -> ParsedFile { ... }\n\n// Initially returns empty ParsedFile — extraction logic added in subsequent tasks.",
-      "test_file": "crates/parser/tests/scaffold_tests.rs",
-      "test_filter": "test(parser_scaffold)",
-      "verify_command": "cargo xtask verify --filter parser_scaffold",
-      "deliverables": [
-        "crates/parser/Cargo.toml",
-        "crates/parser/src/lib.rs",
-        "crates/parser/src/typescript.rs",
-        "crates/parser/tests/scaffold_tests.rs"
-      ],
-      "smart": {
-        "specific": "Produces parser Cargo.toml with tree-sitter deps, lib.rs with module declarations, typescript.rs with parse_typescript stub returning empty ParsedFile.",
-        "measurable": "cargo xtask verify --filter parser_scaffold exits 0.",
-        "actionable": "Yes — scaffold task with specified structure; tree-sitter-typescript crate is a known dependency.",
-        "relevant": "All import/export extraction tasks (PARSER-003 through PARSER-009) build on this scaffold.",
-        "timebound": "Yes — scaffold only, completable in one agent session."
-      },
-      "started_at": "2026-03-27T05:23:02.564393Z",
-      "completed_at": "2026-03-27T05:23:28.913383Z"
-    },
-    {
-      "id": "PARSER-003",
-      "title": "Extract named, default, and namespace imports",
-      "status": "done",
-      "depends_on": [
-        "PARSER-002"
-      ],
-      "objective": "Implement tree-sitter query extraction for named imports (import { a, b } from 'x'), default imports (import x from 'y'), and namespace imports (import * as x from 'y'). These are the most common import forms in the target repo.",
-      "context_files": [
-        "docs/briefs/03-full-loop-jest.md",
-        "crates/parser/src/types.rs",
-        "crates/parser/src/typescript.rs"
-      ],
-      "interface_contract": "// Within parse_typescript, extract:\n// 1. import { a, b as c } from 'specifier' → ImportRecord { names: [ImportedName { local: c, imported: b }], ... }\n// 2. import x from 'specifier' → ImportRecord { default: Some(x), ... }\n// 3. import * as ns from 'specifier' → ImportRecord { namespace: Some(ns), ... }\n// 4. Combined: import x, { a } from 'specifier' → single ImportRecord with both default and names\n// All forms populate specifier via interner.intern()",
-      "test_file": "crates/parser/tests/import_tests.rs",
-      "test_filter": "test(named_import) | test(default_import) | test(namespace_import) | test(combined_import)",
-      "verify_command": "cargo xtask verify --filter 'test(named_import) | test(default_import) | test(namespace_import) | test(combined_import)'",
-      "deliverables": [
-        "crates/parser/src/typescript.rs",
-        "crates/parser/tests/import_tests.rs"
-      ],
-      "smart": {
-        "specific": "Adds tree-sitter queries to typescript.rs that extract named, default, and namespace imports into ImportRecord structs.",
-        "measurable": "cargo xtask verify --filter 'test(named_import) | test(default_import) | test(namespace_import) | test(combined_import)' exits 0.",
-        "actionable": "Yes — tree-sitter TypeScript grammar is well-documented; import statement nodes have predictable structure.",
-        "relevant": "Import extraction is the primary input to the resolver (RESOLVER-007) and graph builder (GRAPH-003).",
-        "timebound": "Yes — focused on three import forms, completable in one agent session."
-      },
-      "notes": "Test cases P1-P5 from the brief provide real-world examples from the target repo.",
-      "started_at": "2026-03-27T05:23:32.858074Z",
-      "completed_at": "2026-03-27T05:25:17.709091Z"
-    },
-    {
-      "id": "PARSER-004",
-      "title": "Extract side-effect and dynamic imports",
-      "status": "done",
-      "depends_on": [
-        "PARSER-003"
-      ],
-      "objective": "Add extraction for side-effect imports (import 'specifier') and dynamic imports with literal specifiers (import('specifier')). Side-effect imports create file-level edges. Dynamic imports with non-literal arguments are skipped.",
-      "context_files": [
-        "crates/parser/src/types.rs",
-        "crates/parser/src/typescript.rs",
-        "crates/parser/tests/import_tests.rs"
-      ],
-      "interface_contract": "// Within parse_typescript, additionally extract:\n// 1. import 'specifier' → ImportRecord { is_side_effect: true, names: [], default: None, namespace: None, ... }\n// 2. import('specifier') where specifier is a string literal → DynamicImportRecord { specifier, span }\n// 3. import(variable) → skipped (no DynamicImportRecord emitted), optional diagnostic",
-      "test_file": "crates/parser/tests/import_tests.rs",
-      "test_filter": "test(side_effect_import) | test(dynamic_import)",
-      "verify_command": "cargo xtask verify --filter 'test(side_effect_import) | test(dynamic_import)'",
-      "deliverables": [
-        "crates/parser/src/typescript.rs",
-        "crates/parser/tests/import_tests.rs"
-      ],
-      "smart": {
-        "specific": "Adds side-effect import and dynamic import extraction to typescript.rs, producing ImportRecord (side-effect) and DynamicImportRecord types.",
-        "measurable": "cargo xtask verify --filter 'test(side_effect_import) | test(dynamic_import)' exits 0.",
-        "actionable": "Yes — builds on existing import extraction infrastructure from PARSER-003.",
-        "relevant": "Side-effect imports create file-level graph edges. Dynamic imports extend the affected set.",
-        "timebound": "Yes — two additional import forms, completable in one agent session."
-      },
-      "started_at": "2026-03-27T05:25:22.400192Z",
-      "completed_at": "2026-03-27T05:26:33.975039Z"
-    },
-    {
-      "id": "PARSER-005",
-      "title": "Extract type-only imports",
-      "status": "done",
-      "depends_on": [
-        "PARSER-003"
-      ],
-      "objective": "Add extraction for type-only imports (import type { T } from 'x') and inline type imports (import { type T, value } from 'x'). Type-only imports are flagged with is_type_only but still tracked for graph edges.",
-      "context_files": [
-        "crates/parser/src/types.rs",
-        "crates/parser/src/typescript.rs",
-        "crates/parser/tests/import_tests.rs"
-      ],
-      "interface_contract": "// Within parse_typescript, additionally extract:\n// 1. import type { T } from 'x' → ImportRecord { is_type_only: true, names: [T], ... }\n// 2. import { type T, value } from 'x' → ImportRecord { is_type_only: false, names: [T (type), value], ... }\n//    Note: inline type specifiers on individual names require per-name type flag.\n//    For simplicity, track the statement-level is_type_only flag. Inline type imports\n//    still create edges (conservative approach — no false negatives).",
-      "test_file": "crates/parser/tests/import_tests.rs",
-      "test_filter": "test(type_only_import)",
-      "verify_command": "cargo xtask verify --filter 'test(type_only_import)'",
-      "deliverables": [
-        "crates/parser/src/typescript.rs",
-        "crates/parser/tests/import_tests.rs"
-      ],
-      "smart": {
-        "specific": "Adds type-only import extraction to typescript.rs, setting is_type_only flag on ImportRecord.",
-        "measurable": "cargo xtask verify --filter 'test(type_only_import)' exits 0.",
-        "actionable": "Yes — extends existing import extraction; tree-sitter has distinct node types for type imports.",
-        "relevant": "Type-only imports still create graph edges (conservative). Needed for complete affected-set computation.",
-        "timebound": "Yes — single import variant, completable in one agent session."
-      },
-      "started_at": "2026-03-27T05:26:34.234581Z",
-      "completed_at": "2026-03-27T05:27:25.464284Z"
-    },
-    {
-      "id": "PARSER-006",
-      "title": "Extract named and default exports",
-      "status": "done",
-      "depends_on": [
-        "PARSER-002"
-      ],
-      "objective": "Implement extraction for named exports (export { a, b }), inline named exports (export const x = ...), and default exports (export default ...). These are needed for barrel re-export resolution and symbol-granularity test selection.",
-      "context_files": [
-        "crates/parser/src/types.rs",
-        "crates/parser/src/typescript.rs"
-      ],
-      "interface_contract": "// Within parse_typescript, extract:\n// 1. export { a, b as c } → ExportRecord { kind: Named, names: [ExportedName { local: a, exported: a }, ExportedName { local: b, exported: c }] }\n// 2. export const x = ... → ExportRecord { kind: Named, names: [ExportedName { local: x, exported: x }] }\n// 3. export function f() {} → ExportRecord { kind: Named, names: [ExportedName { local: f, exported: f }] }\n// 4. export default expr → ExportRecord { kind: Default, names: [] }\n// 5. export default function f() {} → ExportRecord { kind: Default, names: [ExportedName { local: f, exported: 'default' }] }\n// 6. export type { T } → ExportRecord { kind: Named, is_type_only: true, ... }",
-      "test_file": "crates/parser/tests/export_tests.rs",
-      "test_filter": "test(named_export) | test(default_export) | test(inline_export)",
-      "verify_command": "cargo xtask verify --filter 'test(named_export) | test(default_export) | test(inline_export)'",
-      "deliverables": [
-        "crates/parser/src/typescript.rs",
-        "crates/parser/tests/export_tests.rs"
-      ],
-      "smart": {
-        "specific": "Adds named, inline, and default export extraction to typescript.rs, producing ExportRecord with Named and Default kinds.",
-        "measurable": "cargo xtask verify --filter 'test(named_export) | test(default_export) | test(inline_export)' exits 0.",
-        "actionable": "Yes — tree-sitter has distinct export statement and export declaration nodes.",
-        "relevant": "Export records are consumed by barrel resolution (PARSER-007, RESOLVER-008) and symbol-granularity graph analysis (GRAPH-006).",
-        "timebound": "Yes — focused on export forms, completable in one agent session."
-      },
-      "started_at": "2026-03-27T05:27:25.717384Z",
-      "completed_at": "2026-03-27T05:30:03.111749Z"
-    },
-    {
-      "id": "PARSER-007",
-      "title": "Extract re-exports (wildcard and named)",
-      "status": "done",
-      "depends_on": [
-        "PARSER-006"
-      ],
-      "objective": "Add extraction for wildcard re-exports (export * from 'x') and named re-exports (export { a, b } from 'x'). These are critical for barrel file resolution in the target repo's libs/*/src/index.ts pattern.",
-      "context_files": [
-        "docs/briefs/03-full-loop-jest.md",
-        "crates/parser/src/types.rs",
-        "crates/parser/src/typescript.rs",
-        "crates/parser/tests/export_tests.rs"
-      ],
-      "interface_contract": "// Within parse_typescript, additionally extract:\n// 1. export * from 'x' → ExportRecord { kind: ReExportWildcard { source: 'x' }, names: [] }\n// 2. export { a, b } from 'x' → ExportRecord { kind: ReExportNamed { source: 'x' }, names: [ExportedName { local: a, exported: a }] }\n// 3. export * as ns from 'x' → ExportRecord { kind: ReExportNamed { source: 'x' }, names: [ExportedName { local: '*', exported: ns }] }\n// 4. export type { T } from 'x' → ExportRecord { kind: ReExportNamed { source: 'x' }, is_type_only: true, ... }",
-      "test_file": "crates/parser/tests/export_tests.rs",
-      "test_filter": "test(wildcard_reexport) | test(named_reexport)",
-      "verify_command": "cargo xtask verify --filter 'test(wildcard_reexport) | test(named_reexport)'",
-      "deliverables": [
-        "crates/parser/src/typescript.rs",
-        "crates/parser/tests/export_tests.rs"
-      ],
-      "smart": {
-        "specific": "Adds wildcard and named re-export extraction to typescript.rs, producing ExportRecord with ReExportWildcard and ReExportNamed kinds.",
-        "measurable": "cargo xtask verify --filter 'test(wildcard_reexport) | test(named_reexport)' exits 0.",
-        "actionable": "Yes — extends export extraction from PARSER-006; re-export nodes are distinct in tree-sitter.",
-        "relevant": "Re-exports are consumed by BarrelResolver (RESOLVER-008) and are critical for the target repo's barrel file pattern (test cases P6, P7).",
-        "timebound": "Yes — two additional export forms, completable in one agent session."
-      },
-      "notes": "Target repo uses export * from './module' extensively in libs/*/src/index.ts barrel files.",
-      "started_at": "2026-03-27T05:30:03.357192Z",
-      "completed_at": "2026-03-27T05:30:54.952597Z"
-    },
-    {
-      "id": "PARSER-008",
-      "title": "Handle non-TS imports and malformed files",
-      "status": "done",
-      "depends_on": [
-        "PARSER-003"
-      ],
-      "objective": "Handle imports of non-TypeScript files (CSS, JSON, images) by creating file-level edges without symbol extraction. Handle malformed/unparseable files by emitting diagnostics and returning a partial ParsedFile rather than failing.",
-      "context_files": [
-        "crates/parser/src/types.rs",
-        "crates/parser/src/typescript.rs",
-        "crates/core/src/error.rs"
-      ],
-      "interface_contract": "// Non-TS imports: import './styles.css' or import data from './data.json'\n// → ImportRecord with is_side_effect: true (file-level edge only)\n// Detection: specifier ends with .css, .json, .svg, .png, .jpg, .gif, .ico, .woff, .woff2, .ttf, .eot\n\n// Malformed files: tree-sitter returns ERROR nodes\n// → Emit Diagnostic { code: ParseError, file, span, message } for each ERROR node\n// → Still extract whatever valid imports/exports exist in the file\n// → Return ParsedFile with partial results (never panic or return Err)",
-      "test_file": "crates/parser/tests/edge_case_tests.rs",
-      "test_filter": "test(non_ts_import) | test(malformed_file)",
-      "verify_command": "cargo xtask verify --filter 'test(non_ts_import) | test(malformed_file)'",
-      "deliverables": [
-        "crates/parser/src/typescript.rs",
-        "crates/parser/tests/edge_case_tests.rs"
-      ],
-      "smart": {
-        "specific": "Adds non-TS import handling (file-level edges) and malformed file recovery (partial results + diagnostics) to typescript.rs.",
-        "measurable": "cargo xtask verify --filter 'test(non_ts_import) | test(malformed_file)' exits 0.",
-        "actionable": "Yes — non-TS detection is extension-based; malformed handling uses tree-sitter ERROR nodes.",
-        "relevant": "Robustness requirement: the pipeline must not crash on bad files. The target repo may have edge cases.",
-        "timebound": "Yes — two edge case handlers, completable in one agent session."
-      },
-      "started_at": "2026-03-27T05:30:55.197269Z",
-      "completed_at": "2026-03-27T05:31:52.603266Z"
-    },
-    {
-      "id": "PARSER-009",
-      "title": "Extract test case blocks with symbol usage",
-      "status": "done",
-      "depends_on": [
-        "PARSER-003",
-        "PARSER-006"
-      ],
-      "objective": "Extract describe/it/test blocks with their string names and the imported symbols they reference. This enables symbol-granularity test selection: only run test cases that use symbols from affected files.",
-      "context_files": [
-        "docs/briefs/03-full-loop-jest.md",
-        "crates/parser/src/types.rs",
-        "crates/parser/src/typescript.rs"
-      ],
-      "interface_contract": "// Within parse_typescript, extract test case blocks:\n// 1. describe('name', () => { ... }) → TestCaseRecord { kind: Describe, name: 'name', symbols_used: [...] }\n// 2. it('name', () => { ... }) → TestCaseRecord { kind: It, name: 'name', symbols_used: [...] }\n// 3. test('name', () => { ... }) → TestCaseRecord { kind: Test, name: 'name', symbols_used: [...] }\n//\n// Symbol usage detection (lexical / conservative):\n// - Collect all imported symbol names from the file's ImportRecords\n// - For each test case block, scan identifiers within the block's tree-sitter subtree\n// - If an identifier matches an imported symbol name, add that SymbolId to symbols_used\n// - This is conservative: no false negatives (may over-report usage)\n//\n// Nesting: describe blocks contain inner it/test blocks. Each block independently\n// tracks its own symbols_used. Parent describe symbols are NOT auto-inherited by children.",
-      "test_file": "crates/parser/tests/test_case_tests.rs",
-      "test_filter": "test(test_case)",
-      "verify_command": "cargo xtask verify --filter 'test(test_case)'",
-      "deliverables": [
-        "crates/parser/src/typescript.rs",
-        "crates/parser/tests/test_case_tests.rs"
-      ],
-      "smart": {
-        "specific": "Adds test case block extraction to typescript.rs, producing TestCaseRecord with kind, name, and symbols_used populated by lexical identifier matching against imports.",
-        "measurable": "cargo xtask verify --filter 'test(test_case)' exits 0.",
-        "actionable": "Yes — test case function calls (describe/it/test) have predictable tree-sitter structure; symbol matching is identifier-based.",
-        "relevant": "Test case records are consumed by GRAPH-006 (affected test cases) and NAPI-007 (symbol-granularity Jest mode). Enables test cases J6-J10.",
-        "timebound": "Yes — one extraction type with lexical matching, completable in one agent session."
-      },
-      "notes": "Symbol usage is lexical (identifier name matching), not semantic. This is conservative — no false negatives but possible false positives.",
-      "started_at": "2026-03-27T05:31:52.855752Z",
-      "completed_at": "2026-03-27T05:37:13.816906Z"
-    }
-  ],
   "phases": [
     {
       "id": 0,
@@ -323,6 +33,296 @@
         "PARSER-008",
         "PARSER-009"
       ]
+    }
+  ],
+  "tasks": [
+    {
+      "completed_at": "2026-03-27T05:22:59.415429Z",
+      "context_files": [
+        "docs/briefs/03-full-loop-jest.md",
+        "docs/tech-strategy.md",
+        "crates/core/src/ids.rs",
+        "crates/core/src/interner.rs",
+        "crates/core/src/error.rs"
+      ],
+      "deliverables": [
+        "crates/parser/src/types.rs",
+        "crates/parser/tests/types_tests.rs"
+      ],
+      "depends_on": [
+        "CORE-005"
+      ],
+      "id": "PARSER-001",
+      "interface_contract": "#[derive(Debug, Clone, PartialEq, Eq)]\npub struct ImportedName {\n    pub local: SymbolId,\n    pub imported: SymbolId,\n}\n\n#[derive(Debug, Clone, PartialEq, Eq)]\npub struct ImportRecord {\n    pub specifier: ModuleSpecifier,\n    pub names: Vec<ImportedName>,\n    pub default: Option<SymbolId>,\n    pub namespace: Option<SymbolId>,\n    pub is_type_only: bool,\n    pub is_side_effect: bool,\n    pub span: Span,\n}\n\n#[derive(Debug, Clone, PartialEq, Eq)]\npub enum ExportKind {\n    Named,\n    Default,\n    ReExportNamed { source: ModuleSpecifier },\n    ReExportWildcard { source: ModuleSpecifier },\n}\n\n#[derive(Debug, Clone, PartialEq, Eq)]\npub struct ExportedName {\n    pub local: SymbolId,\n    pub exported: SymbolId,\n}\n\n#[derive(Debug, Clone, PartialEq, Eq)]\npub struct ExportRecord {\n    pub kind: ExportKind,\n    pub names: Vec<ExportedName>,\n    pub is_type_only: bool,\n    pub span: Span,\n}\n\n#[derive(Debug, Clone, PartialEq, Eq)]\npub struct DynamicImportRecord {\n    pub specifier: ModuleSpecifier,\n    pub span: Span,\n}\n\n#[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub enum TestCaseKind {\n    Describe,\n    It,\n    Test,\n}\n\n#[derive(Debug, Clone, PartialEq, Eq)]\npub struct TestCaseRecord {\n    pub kind: TestCaseKind,\n    pub name: String,\n    pub symbols_used: Vec<SymbolId>,\n    pub span: Span,\n}\n\n#[derive(Debug)]\npub struct ParsedFile {\n    pub file_id: FileId,\n    pub imports: Vec<ImportRecord>,\n    pub exports: Vec<ExportRecord>,\n    pub dynamic_imports: Vec<DynamicImportRecord>,\n    pub test_cases: Vec<TestCaseRecord>,\n}",
+      "objective": "Define the intermediate representation types that the parser produces: ImportRecord, ExportRecord, DynamicImportRecord, TestCaseRecord, and ParsedFile. These types are consumed by the resolver and graph crates.",
+      "smart": {
+        "actionable": "Yes — all type definitions specified in interface_contract; depends only on core types.",
+        "measurable": "cargo xtask verify --filter parser_types exits 0.",
+        "relevant": "All parser extraction tasks (PARSER-003 through PARSER-009) produce these types. Resolver and graph consume them.",
+        "specific": "Produces crates/parser/src/types.rs with ImportRecord, ImportedName, ExportRecord, ExportKind, ExportedName, DynamicImportRecord, TestCaseKind, TestCaseRecord, and ParsedFile.",
+        "timebound": "Yes — pure type definitions, completable in one agent session."
+      },
+      "started_at": "2026-03-27T05:22:04.237685Z",
+      "status": "done",
+      "test_file": "crates/parser/tests/types_tests.rs",
+      "test_filter": "test(parser_types)",
+      "title": "Define parser IR types",
+      "verify_command": "cargo xtask verify --filter parser_types"
+    },
+    {
+      "completed_at": "2026-03-27T05:23:28.913383Z",
+      "context_files": [
+        "docs/briefs/03-full-loop-jest.md",
+        "docs/tech-strategy.md",
+        "crates/parser/src/types.rs",
+        "Cargo.toml"
+      ],
+      "deliverables": [
+        "crates/parser/Cargo.toml",
+        "crates/parser/src/lib.rs",
+        "crates/parser/src/typescript.rs",
+        "crates/parser/tests/scaffold_tests.rs"
+      ],
+      "depends_on": [
+        "PARSER-001"
+      ],
+      "id": "PARSER-002",
+      "interface_contract": "// crates/parser/src/lib.rs\npub mod types;\npub mod typescript;\n\npub use types::*;\npub use typescript::parse_typescript;\n\n// crates/parser/src/typescript.rs\npub fn parse_typescript(\n    source: &str,\n    file_id: FileId,\n    interner: &mut Interner,\n    diagnostics: &mut DiagnosticBag,\n) -> ParsedFile { ... }\n\n// Initially returns empty ParsedFile — extraction logic added in subsequent tasks.",
+      "objective": "Set up the parser crate with Cargo.toml (tree-sitter + tree-sitter-typescript dependencies), lib.rs, and the typescript.rs module with the top-level parse_typescript function signature that returns ParsedFile.",
+      "smart": {
+        "actionable": "Yes — scaffold task with specified structure; tree-sitter-typescript crate is a known dependency.",
+        "measurable": "cargo xtask verify --filter parser_scaffold exits 0.",
+        "relevant": "All import/export extraction tasks (PARSER-003 through PARSER-009) build on this scaffold.",
+        "specific": "Produces parser Cargo.toml with tree-sitter deps, lib.rs with module declarations, typescript.rs with parse_typescript stub returning empty ParsedFile.",
+        "timebound": "Yes — scaffold only, completable in one agent session."
+      },
+      "started_at": "2026-03-27T05:23:02.564393Z",
+      "status": "done",
+      "test_file": "crates/parser/tests/scaffold_tests.rs",
+      "test_filter": "test(parser_scaffold)",
+      "title": "Scaffold parser crate with tree-sitter",
+      "verify_command": "cargo xtask verify --filter parser_scaffold"
+    },
+    {
+      "completed_at": "2026-03-27T05:25:17.709091Z",
+      "context_files": [
+        "docs/briefs/03-full-loop-jest.md",
+        "crates/parser/src/types.rs",
+        "crates/parser/src/typescript.rs"
+      ],
+      "deliverables": [
+        "crates/parser/src/typescript.rs",
+        "crates/parser/tests/import_tests.rs"
+      ],
+      "depends_on": [
+        "PARSER-002"
+      ],
+      "id": "PARSER-003",
+      "interface_contract": "// Within parse_typescript, extract:\n// 1. import { a, b as c } from 'specifier' → ImportRecord { names: [ImportedName { local: c, imported: b }], ... }\n// 2. import x from 'specifier' → ImportRecord { default: Some(x), ... }\n// 3. import * as ns from 'specifier' → ImportRecord { namespace: Some(ns), ... }\n// 4. Combined: import x, { a } from 'specifier' → single ImportRecord with both default and names\n// All forms populate specifier via interner.intern()",
+      "notes": "Test cases P1-P5 from the brief provide real-world examples from the target repo.",
+      "objective": "Implement tree-sitter query extraction for named imports (import { a, b } from 'x'), default imports (import x from 'y'), and namespace imports (import * as x from 'y'). These are the most common import forms in the target repo.",
+      "smart": {
+        "actionable": "Yes — tree-sitter TypeScript grammar is well-documented; import statement nodes have predictable structure.",
+        "measurable": "cargo xtask verify --filter 'test(named_import) | test(default_import) | test(namespace_import) | test(combined_import)' exits 0.",
+        "relevant": "Import extraction is the primary input to the resolver (RESOLVER-007) and graph builder (GRAPH-003).",
+        "specific": "Adds tree-sitter queries to typescript.rs that extract named, default, and namespace imports into ImportRecord structs.",
+        "timebound": "Yes — focused on three import forms, completable in one agent session."
+      },
+      "started_at": "2026-03-27T05:23:32.858074Z",
+      "status": "done",
+      "test_file": "crates/parser/tests/import_tests.rs",
+      "test_filter": "test(named_import) | test(default_import) | test(namespace_import) | test(combined_import)",
+      "title": "Extract named, default, and namespace imports",
+      "verify_command": "cargo xtask verify --filter 'test(named_import) | test(default_import) | test(namespace_import) | test(combined_import)'"
+    },
+    {
+      "completed_at": "2026-03-27T05:26:33.975039Z",
+      "context_files": [
+        "crates/parser/src/types.rs",
+        "crates/parser/src/typescript.rs",
+        "crates/parser/tests/import_tests.rs"
+      ],
+      "deliverables": [
+        "crates/parser/src/typescript.rs",
+        "crates/parser/tests/import_tests.rs"
+      ],
+      "depends_on": [
+        "PARSER-003"
+      ],
+      "id": "PARSER-004",
+      "interface_contract": "// Within parse_typescript, additionally extract:\n// 1. import 'specifier' → ImportRecord { is_side_effect: true, names: [], default: None, namespace: None, ... }\n// 2. import('specifier') where specifier is a string literal → DynamicImportRecord { specifier, span }\n// 3. import(variable) → skipped (no DynamicImportRecord emitted), optional diagnostic",
+      "objective": "Add extraction for side-effect imports (import 'specifier') and dynamic imports with literal specifiers (import('specifier')). Side-effect imports create file-level edges. Dynamic imports with non-literal arguments are skipped.",
+      "smart": {
+        "actionable": "Yes — builds on existing import extraction infrastructure from PARSER-003.",
+        "measurable": "cargo xtask verify --filter 'test(side_effect_import) | test(dynamic_import)' exits 0.",
+        "relevant": "Side-effect imports create file-level graph edges. Dynamic imports extend the affected set.",
+        "specific": "Adds side-effect import and dynamic import extraction to typescript.rs, producing ImportRecord (side-effect) and DynamicImportRecord types.",
+        "timebound": "Yes — two additional import forms, completable in one agent session."
+      },
+      "started_at": "2026-03-27T05:25:22.400192Z",
+      "status": "done",
+      "test_file": "crates/parser/tests/import_tests.rs",
+      "test_filter": "test(side_effect_import) | test(dynamic_import)",
+      "title": "Extract side-effect and dynamic imports",
+      "verify_command": "cargo xtask verify --filter 'test(side_effect_import) | test(dynamic_import)'"
+    },
+    {
+      "completed_at": "2026-03-27T05:27:25.464284Z",
+      "context_files": [
+        "crates/parser/src/types.rs",
+        "crates/parser/src/typescript.rs",
+        "crates/parser/tests/import_tests.rs"
+      ],
+      "deliverables": [
+        "crates/parser/src/typescript.rs",
+        "crates/parser/tests/import_tests.rs"
+      ],
+      "depends_on": [
+        "PARSER-003"
+      ],
+      "id": "PARSER-005",
+      "interface_contract": "// Within parse_typescript, additionally extract:\n// 1. import type { T } from 'x' → ImportRecord { is_type_only: true, names: [T], ... }\n// 2. import { type T, value } from 'x' → ImportRecord { is_type_only: false, names: [T (type), value], ... }\n//    Note: inline type specifiers on individual names require per-name type flag.\n//    For simplicity, track the statement-level is_type_only flag. Inline type imports\n//    still create edges (conservative approach — no false negatives).",
+      "objective": "Add extraction for type-only imports (import type { T } from 'x') and inline type imports (import { type T, value } from 'x'). Type-only imports are flagged with is_type_only but still tracked for graph edges.",
+      "smart": {
+        "actionable": "Yes — extends existing import extraction; tree-sitter has distinct node types for type imports.",
+        "measurable": "cargo xtask verify --filter 'test(type_only_import)' exits 0.",
+        "relevant": "Type-only imports still create graph edges (conservative). Needed for complete affected-set computation.",
+        "specific": "Adds type-only import extraction to typescript.rs, setting is_type_only flag on ImportRecord.",
+        "timebound": "Yes — single import variant, completable in one agent session."
+      },
+      "started_at": "2026-03-27T05:26:34.234581Z",
+      "status": "done",
+      "test_file": "crates/parser/tests/import_tests.rs",
+      "test_filter": "test(type_only_import)",
+      "title": "Extract type-only imports",
+      "verify_command": "cargo xtask verify --filter 'test(type_only_import)'"
+    },
+    {
+      "completed_at": "2026-03-27T05:30:03.111749Z",
+      "context_files": [
+        "crates/parser/src/types.rs",
+        "crates/parser/src/typescript.rs"
+      ],
+      "deliverables": [
+        "crates/parser/src/typescript.rs",
+        "crates/parser/tests/export_tests.rs"
+      ],
+      "depends_on": [
+        "PARSER-002"
+      ],
+      "id": "PARSER-006",
+      "interface_contract": "// Within parse_typescript, extract:\n// 1. export { a, b as c } → ExportRecord { kind: Named, names: [ExportedName { local: a, exported: a }, ExportedName { local: b, exported: c }] }\n// 2. export const x = ... → ExportRecord { kind: Named, names: [ExportedName { local: x, exported: x }] }\n// 3. export function f() {} → ExportRecord { kind: Named, names: [ExportedName { local: f, exported: f }] }\n// 4. export default expr → ExportRecord { kind: Default, names: [] }\n// 5. export default function f() {} → ExportRecord { kind: Default, names: [ExportedName { local: f, exported: 'default' }] }\n// 6. export type { T } → ExportRecord { kind: Named, is_type_only: true, ... }",
+      "objective": "Implement extraction for named exports (export { a, b }), inline named exports (export const x = ...), and default exports (export default ...). These are needed for barrel re-export resolution and symbol-granularity test selection.",
+      "smart": {
+        "actionable": "Yes — tree-sitter has distinct export statement and export declaration nodes.",
+        "measurable": "cargo xtask verify --filter 'test(named_export) | test(default_export) | test(inline_export)' exits 0.",
+        "relevant": "Export records are consumed by barrel resolution (PARSER-007, RESOLVER-008) and symbol-granularity graph analysis (GRAPH-006).",
+        "specific": "Adds named, inline, and default export extraction to typescript.rs, producing ExportRecord with Named and Default kinds.",
+        "timebound": "Yes — focused on export forms, completable in one agent session."
+      },
+      "started_at": "2026-03-27T05:27:25.717384Z",
+      "status": "done",
+      "test_file": "crates/parser/tests/export_tests.rs",
+      "test_filter": "test(named_export) | test(default_export) | test(inline_export)",
+      "title": "Extract named and default exports",
+      "verify_command": "cargo xtask verify --filter 'test(named_export) | test(default_export) | test(inline_export)'"
+    },
+    {
+      "completed_at": "2026-03-27T05:30:54.952597Z",
+      "context_files": [
+        "docs/briefs/03-full-loop-jest.md",
+        "crates/parser/src/types.rs",
+        "crates/parser/src/typescript.rs",
+        "crates/parser/tests/export_tests.rs"
+      ],
+      "deliverables": [
+        "crates/parser/src/typescript.rs",
+        "crates/parser/tests/export_tests.rs"
+      ],
+      "depends_on": [
+        "PARSER-006"
+      ],
+      "id": "PARSER-007",
+      "interface_contract": "// Within parse_typescript, additionally extract:\n// 1. export * from 'x' → ExportRecord { kind: ReExportWildcard { source: 'x' }, names: [] }\n// 2. export { a, b } from 'x' → ExportRecord { kind: ReExportNamed { source: 'x' }, names: [ExportedName { local: a, exported: a }] }\n// 3. export * as ns from 'x' → ExportRecord { kind: ReExportNamed { source: 'x' }, names: [ExportedName { local: '*', exported: ns }] }\n// 4. export type { T } from 'x' → ExportRecord { kind: ReExportNamed { source: 'x' }, is_type_only: true, ... }",
+      "notes": "Target repo uses export * from './module' extensively in libs/*/src/index.ts barrel files.",
+      "objective": "Add extraction for wildcard re-exports (export * from 'x') and named re-exports (export { a, b } from 'x'). These are critical for barrel file resolution in the target repo's libs/*/src/index.ts pattern.",
+      "smart": {
+        "actionable": "Yes — extends export extraction from PARSER-006; re-export nodes are distinct in tree-sitter.",
+        "measurable": "cargo xtask verify --filter 'test(wildcard_reexport) | test(named_reexport)' exits 0.",
+        "relevant": "Re-exports are consumed by BarrelResolver (RESOLVER-008) and are critical for the target repo's barrel file pattern (test cases P6, P7).",
+        "specific": "Adds wildcard and named re-export extraction to typescript.rs, producing ExportRecord with ReExportWildcard and ReExportNamed kinds.",
+        "timebound": "Yes — two additional export forms, completable in one agent session."
+      },
+      "started_at": "2026-03-27T05:30:03.357192Z",
+      "status": "done",
+      "test_file": "crates/parser/tests/export_tests.rs",
+      "test_filter": "test(wildcard_reexport) | test(named_reexport)",
+      "title": "Extract re-exports (wildcard and named)",
+      "verify_command": "cargo xtask verify --filter 'test(wildcard_reexport) | test(named_reexport)'"
+    },
+    {
+      "completed_at": "2026-03-27T05:31:52.603266Z",
+      "context_files": [
+        "crates/parser/src/types.rs",
+        "crates/parser/src/typescript.rs",
+        "crates/core/src/error.rs"
+      ],
+      "deliverables": [
+        "crates/parser/src/typescript.rs",
+        "crates/parser/tests/edge_case_tests.rs"
+      ],
+      "depends_on": [
+        "PARSER-003"
+      ],
+      "id": "PARSER-008",
+      "interface_contract": "// Non-TS imports: import './styles.css' or import data from './data.json'\n// → ImportRecord with is_side_effect: true (file-level edge only)\n// Detection: specifier ends with .css, .json, .svg, .png, .jpg, .gif, .ico, .woff, .woff2, .ttf, .eot\n\n// Malformed files: tree-sitter returns ERROR nodes\n// → Emit Diagnostic { code: ParseError, file, span, message } for each ERROR node\n// → Still extract whatever valid imports/exports exist in the file\n// → Return ParsedFile with partial results (never panic or return Err)",
+      "objective": "Handle imports of non-TypeScript files (CSS, JSON, images) by creating file-level edges without symbol extraction. Handle malformed/unparseable files by emitting diagnostics and returning a partial ParsedFile rather than failing.",
+      "smart": {
+        "actionable": "Yes — non-TS detection is extension-based; malformed handling uses tree-sitter ERROR nodes.",
+        "measurable": "cargo xtask verify --filter 'test(non_ts_import) | test(malformed_file)' exits 0.",
+        "relevant": "Robustness requirement: the pipeline must not crash on bad files. The target repo may have edge cases.",
+        "specific": "Adds non-TS import handling (file-level edges) and malformed file recovery (partial results + diagnostics) to typescript.rs.",
+        "timebound": "Yes — two edge case handlers, completable in one agent session."
+      },
+      "started_at": "2026-03-27T05:30:55.197269Z",
+      "status": "done",
+      "test_file": "crates/parser/tests/edge_case_tests.rs",
+      "test_filter": "test(non_ts_import) | test(malformed_file)",
+      "title": "Handle non-TS imports and malformed files",
+      "verify_command": "cargo xtask verify --filter 'test(non_ts_import) | test(malformed_file)'"
+    },
+    {
+      "completed_at": "2026-03-27T05:37:13.816906Z",
+      "context_files": [
+        "docs/briefs/03-full-loop-jest.md",
+        "crates/parser/src/types.rs",
+        "crates/parser/src/typescript.rs"
+      ],
+      "deliverables": [
+        "crates/parser/src/typescript.rs",
+        "crates/parser/tests/test_case_tests.rs"
+      ],
+      "depends_on": [
+        "PARSER-003",
+        "PARSER-006"
+      ],
+      "id": "PARSER-009",
+      "interface_contract": "// Within parse_typescript, extract test case blocks:\n// 1. describe('name', () => { ... }) → TestCaseRecord { kind: Describe, name: 'name', symbols_used: [...] }\n// 2. it('name', () => { ... }) → TestCaseRecord { kind: It, name: 'name', symbols_used: [...] }\n// 3. test('name', () => { ... }) → TestCaseRecord { kind: Test, name: 'name', symbols_used: [...] }\n//\n// Symbol usage detection (lexical / conservative):\n// - Collect all imported symbol names from the file's ImportRecords\n// - For each test case block, scan identifiers within the block's tree-sitter subtree\n// - If an identifier matches an imported symbol name, add that SymbolId to symbols_used\n// - This is conservative: no false negatives (may over-report usage)\n//\n// Nesting: describe blocks contain inner it/test blocks. Each block independently\n// tracks its own symbols_used. Parent describe symbols are NOT auto-inherited by children.",
+      "notes": "Symbol usage is lexical (identifier name matching), not semantic. This is conservative — no false negatives but possible false positives.",
+      "objective": "Extract describe/it/test blocks with their string names and the imported symbols they reference. This enables symbol-granularity test selection: only run test cases that use symbols from affected files.",
+      "smart": {
+        "actionable": "Yes — test case function calls (describe/it/test) have predictable tree-sitter structure; symbol matching is identifier-based.",
+        "measurable": "cargo xtask verify --filter 'test(test_case)' exits 0.",
+        "relevant": "Test case records are consumed by GRAPH-006 (affected test cases) and NAPI-007 (symbol-granularity Jest mode). Enables test cases J6-J10.",
+        "specific": "Adds test case block extraction to typescript.rs, producing TestCaseRecord with kind, name, and symbols_used populated by lexical identifier matching against imports.",
+        "timebound": "Yes — one extraction type with lexical matching, completable in one agent session."
+      },
+      "started_at": "2026-03-27T05:31:52.855752Z",
+      "status": "done",
+      "test_file": "crates/parser/tests/test_case_tests.rs",
+      "test_filter": "test(test_case)",
+      "title": "Extract test case blocks with symbol usage",
+      "verify_command": "cargo xtask verify --filter 'test(test_case)'"
     }
   ]
 }

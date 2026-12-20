@@ -16,7 +16,7 @@ pub mod traits;
 /// Registry that owns and composes [`traits::FactCollector`] instances.
 pub mod registry;
 
-/// `JestMockCollector` — detects `jest.mock('./path')` call patterns.
+/// `JestMockCollector` — detects `jest.requireActual('./path')` call patterns.
 pub mod jest_mock;
 
 /// `VitestMockCollector` — detects `vi.mock('./path')` and related Vitest call patterns.
@@ -62,9 +62,6 @@ pub mod rust_visibility;
 
 /// `BunConfigCollector` — extracts Bun test configuration from `bunfig.toml` files.
 pub mod bun_config;
-
-/// `BunMockCollector` — detects `mock.module()` calls from Bun's test runner.
-pub mod bun_mock;
 
 /// `ViteConfigCollector` — marks `vite.config.*` source files with a `'vite_config'` annotation.
 pub mod vite_config;

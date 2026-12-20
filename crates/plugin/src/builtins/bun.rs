@@ -1,13 +1,12 @@
 //! Built-in Bun plugin.
 //!
-//! Wraps `BunConfigCollector`, `BunMockCollector`, and `BunConfigReducer`
+//! Wraps `BunConfigCollector` and `BunConfigReducer`
 //! behind the [`Plugin`] trait so they can be registered, configured, and
 //! feature-toggled through the plugin system.
 
 use std::collections::HashSet;
 
 use soll_facts::custom::bun_config::BunConfigCollector;
-use soll_facts::custom::bun_mock::BunMockCollector;
 use soll_facts::custom::traits::FactCollector;
 use soll_graph::reducer::builtins::bun_config::BunConfigReducer;
 use soll_graph::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
@@ -16,13 +15,14 @@ use crate::traits::{Plugin, PluginFeature, ReducerPhase};
 
 /// Bun framework plugin.
 ///
-/// Contributes mock-detection (severs/preserves edges based on `mock.module` /
-/// Bun mock patterns) and config-resolution (wires `bunfig.toml` into the
-/// import graph so config changes invalidate the right tests).
+/// Contributes config-resolution (wires `bunfig.toml` into the import graph
+/// so config changes invalidate the right tests) and the inert
+/// mock-detection feature.
 ///
-/// Both features are enabled by default. Disabling "mock-detection" removes
-/// `BunMockCollector`; disabling "config-resolution" removes both
-/// `BunConfigCollector` and `BunConfigReducer`.
+/// Both features are enabled by default. The "mock-detection" feature stays
+/// declared so a `soll.toml` that names it keeps loading. It has no effect:
+/// `mock.module` never adds or removes an edge. Disabling "config-resolution"
+/// removes both `BunConfigCollector` and `BunConfigReducer`.
 #[derive(Debug)]
 pub struct BunPlugin;
 
@@ -35,7 +35,7 @@ impl Plugin for BunPlugin {
         vec![
             PluginFeature {
                 name: "mock-detection".to_string(),
-                description: "Detect Bun mock.module calls".to_string(),
+                description: "Accepted for existing soll.toml files; has no effect".to_string(),
                 default_enabled: true,
             },
             PluginFeature {
@@ -50,9 +50,6 @@ impl Plugin for BunPlugin {
         let mut collectors: Vec<Box<dyn FactCollector>> = Vec::new();
         if enabled.contains("config-resolution") {
             collectors.push(Box::new(BunConfigCollector::new()));
-        }
-        if enabled.contains("mock-detection") {
-            collectors.push(Box::new(BunMockCollector::new()));
         }
         collectors
     }
@@ -111,30 +108,34 @@ mod tests {
             .map(|s| s.to_string())
             .collect();
 
-        assert_eq!(BunPlugin.fact_collectors(&enabled).len(), 2);
+        assert_eq!(BunPlugin.fact_collectors(&enabled).len(), 1);
         assert_eq!(BunPlugin.specifier_reducers(&enabled).len(), 0);
         assert_eq!(BunPlugin.graph_reducers(&enabled).len(), 1);
         assert_eq!(BunPlugin.enrichment_reducers(&enabled).len(), 0);
     }
 
     #[test]
-    fn disabling_mock_detection_excludes_mock_collector() {
-        let enabled: HashSet<String> = ["config-resolution"]
+    fn mock_detection_adds_no_collector() {
+        let with: HashSet<String> = ["mock-detection", "config-resolution"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let without: HashSet<String> = ["config-resolution"]
             .iter()
             .map(|s| s.to_string())
             .collect();
 
-        // Only BunConfigCollector remains.
-        assert_eq!(BunPlugin.fact_collectors(&enabled).len(), 1);
+        assert_eq!(
+            BunPlugin.fact_collectors(&with).len(),
+            BunPlugin.fact_collectors(&without).len()
+        );
     }
 
     #[test]
     fn disabling_config_resolution_excludes_config_collector_and_reducer() {
         let enabled: HashSet<String> = ["mock-detection"].iter().map(|s| s.to_string()).collect();
 
-        // Only BunMockCollector remains.
-        assert_eq!(BunPlugin.fact_collectors(&enabled).len(), 1);
-        // No graph reducers.
+        assert_eq!(BunPlugin.fact_collectors(&enabled).len(), 0);
         assert_eq!(BunPlugin.graph_reducers(&enabled).len(), 0);
     }
 }

@@ -1,306 +1,5 @@
 {
   "$schema": "../tasks.schema.json",
-  "tasks": [
-    {
-      "id": "LPARSE-001",
-      "title": "Define Token types and Lexer struct",
-      "status": "done",
-      "depends_on": [],
-      "objective": "Define the TokenKind enum (~22 variants), Token struct (kind + span), and Lexer struct skeleton. This establishes the type foundation for all subsequent lexer and parser work.",
-      "context_files": [
-        "docs/brief-lightweight-ts-import-parser.md",
-        "crates/parser/src/types.rs",
-        "crates/core/src/lib.rs"
-      ],
-      "interface_contract": "// crates/parser/src/token.rs\n\n/// The kind of token produced by the lexer.\n#[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub enum TokenKind {\n    // Keywords\n    Import,\n    Export,\n    From,\n    As,\n    Default,\n    Type,\n    Const,\n    Let,\n    Var,\n    Function,\n    Class,\n    Interface,\n    Enum,\n    // Literals\n    StringLiteral,\n    Ident,\n    // Punctuation\n    Star,\n    Comma,\n    Semicolon,\n    LBrace,\n    RBrace,\n    LParen,\n    RParen,\n    At,\n    Dot,\n    Eq,\n    // Control\n    EOF,\n}\n\n/// A token with its kind and byte-offset span into the source.\n#[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub struct Token {\n    pub kind: TokenKind,\n    pub span: Span,\n}\n\n/// Lexer that tokenises TypeScript/TSX source into a stream of tokens.\n/// Tracks brace depth for skip-to-next-import/export functionality.\npub struct Lexer<'a> {\n    source: &'a [u8],\n    pos: usize,\n    brace_depth: u32,\n}\n\nimpl<'a> Lexer<'a> {\n    pub fn new(source: &'a str) -> Self;\n    /// Advance to the next token.\n    pub fn next_token(&mut self) -> Token;\n    /// Peek at the next token without consuming it.\n    pub fn peek(&mut self) -> Token;\n    /// Current brace nesting depth (0 = top level).\n    pub fn brace_depth(&self) -> u32;\n    /// Skip forward until the next top-level (brace_depth==0) Import or Export token, or EOF.\n    pub fn skip_to_next_top_level_import_export(&mut self) -> Token;\n    /// Return the source text for a given span.\n    pub fn span_text(&self, span: Span) -> &'a str;\n}",
-      "test_file": "crates/parser/tests/lexer_tests.rs",
-      "test_filter": "test(lexer_token_types)",
-      "verify_command": "cargo xtask verify --filter lexer_token_types",
-      "deliverables": [
-        "crates/parser/src/token.rs",
-        "crates/parser/src/lib.rs",
-        "crates/parser/tests/lexer_tests.rs"
-      ],
-      "smart": {
-        "specific": "Creates token.rs with TokenKind (22 variants), Token struct, and Lexer struct with new/next_token/peek/brace_depth/skip_to_next_top_level_import_export/span_text methods. Adds pub mod token to lib.rs.",
-        "measurable": "cargo xtask verify --filter lexer_token_types exits 0. Tests: construct each TokenKind variant, Token with span, Lexer::new compiles.",
-        "actionable": "Yes — pure type definitions and struct skeleton with stub implementations.",
-        "relevant": "LPARSE-002 (lexer impl) builds on these types. All parser tasks consume Token.",
-        "timebound": "Yes — type definitions only, completable in one agent session."
-      },
-      "started_at": "2026-04-09T06:43:22.092759Z",
-      "completed_at": "2026-04-09T06:50:12.566296Z"
-    },
-    {
-      "id": "LPARSE-002",
-      "title": "Implement core lexer tokenization",
-      "status": "done",
-      "depends_on": [
-        "LPARSE-001"
-      ],
-      "objective": "Implement the Lexer to tokenise TypeScript source into tokens. Must handle: identifiers/keywords, string literals (single/double quoted with escapes), template literal skipping, line/block comment skipping, all punctuation tokens, and EOF. The lexer is the foundation for all parsing.",
-      "context_files": [
-        "docs/brief-lightweight-ts-import-parser.md",
-        "crates/parser/src/token.rs",
-        "crates/core/src/lib.rs"
-      ],
-      "interface_contract": "// Implement Lexer::next_token() and Lexer::peek() fully.\n//\n// Lexer behavior:\n// - Whitespace (space, tab, \\r, \\n) is skipped between tokens\n// - Line comments (// to EOL) are skipped\n// - Block comments (/* ... */) are skipped\n// - Identifiers: [a-zA-Z_$][a-zA-Z0-9_$]* → check keyword table → TokenKind\n// - String literals: '...' or \"...\" with \\\\ and \\' / \\\" escape handling\n//   The span includes the quotes. span_text() returns the raw span including quotes.\n//   The parser is responsible for stripping quotes to get the specifier value.\n// - Template literals: `...` skipped as a single opaque token (not yielded).\n//   Handle \\` escapes and ${...} nesting (template depth counter).\n//   Template literals are only encountered during skip mode — they are not\n//   valid in import/export specifier position.\n// - Punctuation: * , ; { } ( ) @ . = → corresponding TokenKind\n// - { increments brace_depth, } decrements brace_depth\n// - EOF at end of input\n// - Any unrecognized byte: skip it and continue (best-effort)\n//\n// Keyword table (identifier text → TokenKind):\n//   import→Import, export→Export, from→From, as→As, default→Default,\n//   type→Type, const→Const, let→Let, var→Var, function→Function,\n//   class→Class, interface→Interface, enum→Enum\n//   All other identifiers → Ident",
-      "test_file": "crates/parser/tests/lexer_tests.rs",
-      "test_filter": "test(lexer_core)",
-      "verify_command": "cargo xtask verify --filter lexer_core",
-      "deliverables": [
-        "crates/parser/src/token.rs",
-        "crates/parser/tests/lexer_tests.rs"
-      ],
-      "smart": {
-        "specific": "Implements next_token/peek/span_text/brace_depth on Lexer. Handles identifiers, keywords, strings, comments, template literals, punctuation, brace depth tracking.",
-        "measurable": "cargo xtask verify --filter lexer_core exits 0. Tests: tokenize import statement, tokenize export with braces, string literal spans, comment skipping, template literal skipping, brace depth tracking, keyword vs identifier distinction, escape sequences in strings.",
-        "actionable": "Yes — lexer design is specified in the brief. Token set is defined by LPARSE-001.",
-        "relevant": "LPARSE-003 (skip mode) and LPARSE-004 (import parser) depend on correct tokenization.",
-        "timebound": "Yes — single-file lexer implementation, completable in one agent session."
-      },
-      "started_at": "2026-04-09T06:50:19.802431Z",
-      "completed_at": "2026-04-09T06:56:20.120418Z"
-    },
-    {
-      "id": "LPARSE-003",
-      "title": "Implement skip-to-next-import/export with regex literal handling",
-      "status": "done",
-      "depends_on": [
-        "LPARSE-002"
-      ],
-      "objective": "Implement Lexer::skip_to_next_top_level_import_export() which scans forward consuming tokens until it finds an Import or Export token at brace_depth==0, or EOF. Must correctly handle regex literals (/ as regex vs division) to avoid miscounting braces inside regex patterns.",
-      "context_files": [
-        "docs/brief-lightweight-ts-import-parser.md",
-        "crates/parser/src/token.rs"
-      ],
-      "interface_contract": "// Implement skip_to_next_top_level_import_export():\n//\n// Loop calling next_token() until:\n//   (a) token.kind == Import or Export, AND brace_depth == 0 → return that token\n//   (b) token.kind == EOF → return EOF token\n//\n// Regex literal handling (during skip):\n// When encountering '/' and the previous token was NOT one of:\n//   RParen, RBrace ('}' outside string), Ident, StringLiteral\n// then '/' starts a regex literal. Consume until unescaped '/',\n// then consume optional flags [gimsuy]. Do NOT yield a token —\n// just skip the regex. This prevents '{' inside /regex{2}/ from\n// incrementing brace_depth.\n//\n// When '/' follows RParen, Ident, StringLiteral, or similar →\n// it is division. Skip the single '/' and continue.\n//\n// The method must track previous_token_kind internally for this\n// disambiguation.",
-      "test_file": "crates/parser/tests/lexer_tests.rs",
-      "test_filter": "test(lexer_skip)",
-      "verify_command": "cargo xtask verify --filter lexer_skip",
-      "deliverables": [
-        "crates/parser/src/token.rs",
-        "crates/parser/tests/lexer_tests.rs"
-      ],
-      "smart": {
-        "specific": "Implements skip_to_next_top_level_import_export with regex/division disambiguation. Adds previous_token_kind tracking to Lexer.",
-        "measurable": "cargo xtask verify --filter lexer_skip exits 0. Tests: skip over function body to next export, skip over nested braces, skip over regex containing braces (/a{2}/), skip over division operator, skip to EOF when no more imports/exports, skip over string containing 'import' keyword.",
-        "actionable": "Yes — skip algorithm and regex heuristic are specified in the brief and interface contract.",
-        "relevant": "LPARSE-005 and LPARSE-006 (export parsers) use skip to advance past declaration bodies.",
-        "timebound": "Yes — single method implementation, completable in one agent session."
-      },
-      "started_at": "2026-04-09T06:56:24.863386Z",
-      "completed_at": "2026-04-09T07:24:54.029608Z"
-    },
-    {
-      "id": "LPARSE-004",
-      "title": "Implement import statement parser",
-      "status": "done",
-      "depends_on": [
-        "LPARSE-002"
-      ],
-      "objective": "Implement parsing of all static import forms: side-effect, default, named, namespace, combined default+named, combined default+namespace, type-only imports. Must produce ImportRecord values identical to the current OXC-based parser.",
-      "context_files": [
-        "docs/brief-lightweight-ts-import-parser.md",
-        "crates/parser/src/token.rs",
-        "crates/parser/src/types.rs",
-        "crates/parser/tests/import_tests.rs"
-      ],
-      "interface_contract": "// crates/parser/src/ts_parser.rs\n\nuse crate::token::{Lexer, Token, TokenKind};\nuse crate::types::{ImportRecord, ExportRecord, ParsedFile};\nuse soll_core::{DiagnosticBag, FileId, Interner};\n\n/// Parses a TypeScript/TSX source string into a [`ParsedFile`].\n///\n/// Uses a lightweight custom lexer+parser that only handles static\n/// import/export statements. Does NOT extract dynamic imports —\n/// `parsed.dynamic_imports` is always empty.\npub fn parse_typescript(\n    source: &str,\n    file_id: FileId,\n    is_tsx: bool,\n    is_dts: bool,\n    interner: &mut Interner,\n    diagnostics: &mut DiagnosticBag,\n) -> ParsedFile;\n\n// Internal (not pub):\n// fn parse_import(lexer: &mut Lexer, interner: &mut Interner, diagnostics: &mut DiagnosticBag) -> Option<ImportRecord>\n//\n// Called when the current token is Import. Parses:\n//   import 'specifier'                              → side-effect\n//   import defaultName from 'specifier'              → default\n//   import { a, b as c } from 'specifier'            → named\n//   import * as ns from 'specifier'                  → namespace\n//   import defaultName, { a } from 'specifier'       → combined default+named\n//   import defaultName, * as ns from 'specifier'     → combined default+namespace\n//   import type { Foo } from 'specifier'             → type-only (any of the above)\n//   import type defaultName from 'specifier'         → type-only default\n//\n// After consuming 'from', expects StringLiteral for the specifier.\n// Strips quotes from span_text to get the raw specifier string.\n// Pushes Diagnostic on unexpected tokens and returns None.",
-      "test_file": "crates/parser/tests/import_parser_tests.rs",
-      "test_filter": "test(import_parser)",
-      "verify_command": "cargo xtask verify --filter import_parser",
-      "deliverables": [
-        "crates/parser/src/ts_parser.rs",
-        "crates/parser/src/lib.rs",
-        "crates/parser/tests/import_parser_tests.rs"
-      ],
-      "smart": {
-        "specific": "Creates ts_parser.rs with parse_typescript (stub exports, full imports) and parse_import. New test file import_parser_tests.rs mirrors import_tests.rs cases but calls ts_parser::parse_typescript. dynamic_import tests are adapted to assert empty.",
-        "measurable": "cargo xtask verify --filter import_parser exits 0. Tests cover: side-effect, default, named (single/multiple/alias), namespace, combined, type-only, relative paths, scoped packages, multiple statements.",
-        "actionable": "Yes — import grammar is fully specified in the brief. Token types from LPARSE-001, lexer from LPARSE-002.",
-        "relevant": "LPARSE-005/006 add export parsing to the same parse_typescript function.",
-        "timebound": "Yes — import parsing is the simpler half, completable in one agent session."
-      },
-      "started_at": "2026-04-09T06:56:25.317402Z",
-      "completed_at": "2026-04-09T07:24:54.516621Z"
-    },
-    {
-      "id": "LPARSE-005",
-      "title": "Implement export clause and re-export parser",
-      "status": "done",
-      "depends_on": [
-        "LPARSE-003",
-        "LPARSE-004"
-      ],
-      "objective": "Implement parsing of export clauses and re-exports: export { a, b }, export { a as b }, export { type Foo, bar } (per-specifier type), export type { Foo }, export { a } from 'mod', export * from 'mod', export * as ns from 'mod', and type-only variants. Must produce ExportRecord values identical to the current OXC-based parser.",
-      "context_files": [
-        "docs/brief-lightweight-ts-import-parser.md",
-        "crates/parser/src/ts_parser.rs",
-        "crates/parser/src/token.rs",
-        "crates/parser/src/types.rs",
-        "crates/parser/tests/export_tests.rs"
-      ],
-      "interface_contract": "// Add to crates/parser/src/ts_parser.rs:\n//\n// fn parse_export(lexer: &mut Lexer, interner: &mut Interner, diagnostics: &mut DiagnosticBag) -> Option<ExportRecord>\n//\n// Called when current token is Export. Peeks next token to determine form:\n//\n// Export + LBrace → export clause, possibly re-export if followed by From+StringLiteral\n//   Parse { specifier, specifier, ... } where each specifier is:\n//     [type] localName [as exportedName]\n//   If followed by 'from' StringLiteral → ExportKind::ReExportNamed\n//   Else → ExportKind::Named\n//\n// Export + Star → wildcard or namespace re-export\n//   Star + From + StringLiteral → ExportKind::ReExportWildcard\n//   Star + As + Ident + From + StringLiteral → ExportKind::ReExportNamespace\n//\n// Export + Type + LBrace → type-only export clause (is_type_only=true)\n// Export + Type + Star → type-only wildcard/namespace re-export\n//\n// For all other Export + X forms, delegate to parse_export_declaration (LPARSE-006).\n//\n// Per-specifier type modifier:\n//   Inside { ... }, if token is Type followed by Ident (not followed by comma/rbrace\n//   which would mean 'type' is the export name itself), mark that specifier as type-only.\n//   Note: per-specifier type info is not in ExportedName today — this is informational\n//   for the parser but the current types treat the whole ExportRecord as type_only or not.\n//   Match OXC behavior: per-specifier type is silently accepted but only statement-level\n//   type-only is recorded in is_type_only.",
-      "test_file": "crates/parser/tests/export_parser_tests.rs",
-      "test_filter": "test(export_clause_parser)",
-      "verify_command": "cargo xtask verify --filter export_clause_parser",
-      "deliverables": [
-        "crates/parser/src/ts_parser.rs",
-        "crates/parser/tests/export_parser_tests.rs"
-      ],
-      "smart": {
-        "specific": "Adds parse_export to ts_parser.rs handling clause and re-export forms. New test file export_parser_tests.rs covers named export list, alias, re-export named/wildcard/namespace, type-only variants, per-specifier type modifier.",
-        "measurable": "cargo xtask verify --filter export_clause_parser exits 0. Tests mirror export_tests.rs cases for clause/re-export forms.",
-        "actionable": "Yes — export clause grammar is specified in the brief. Token types and lexer are done. parse_typescript shell exists from LPARSE-004.",
-        "relevant": "LPARSE-006 handles the remaining export forms (declarations). Together they complete export parsing.",
-        "timebound": "Yes — clause/re-export parsing is a bounded grammar, completable in one agent session."
-      },
-      "started_at": "2026-04-09T07:25:13.543349Z",
-      "completed_at": "2026-04-09T07:52:53.114065Z"
-    },
-    {
-      "id": "LPARSE-006",
-      "title": "Implement export declaration, default export, and type disambiguation",
-      "status": "done",
-      "depends_on": [
-        "LPARSE-005"
-      ],
-      "objective": "Implement parsing of inline export declarations (export const/let/var/function/class/interface/type/enum) and default exports (export default). Extract the declared name, then skip to the next top-level import/export or EOF. Handle the type keyword disambiguation: export type Name = ... (type alias) vs export type { ... } (already handled) vs export const type = ... (identifier named 'type').",
-      "context_files": [
-        "docs/brief-lightweight-ts-import-parser.md",
-        "crates/parser/src/ts_parser.rs",
-        "crates/parser/src/token.rs",
-        "crates/parser/src/types.rs",
-        "crates/parser/tests/export_tests.rs"
-      ],
-      "interface_contract": "// Add to crates/parser/src/ts_parser.rs:\n//\n// fn parse_export_declaration(lexer: &mut Lexer, interner: &mut Interner, diagnostics: &mut DiagnosticBag) -> Option<ExportRecord>\n//\n// Handles the forms delegated from parse_export when the next token after Export is:\n//\n// Default → ExportKind::Default\n//   Default + Function + Ident → names=[ExportedName{local=name, exported=\"default\"}], skip to next\n//   Default + Class + Ident → names=[ExportedName{local=name, exported=\"default\"}], skip to next\n//   Default + Function (no name) → names=[], skip to next\n//   Default + Class (no name) → names=[], skip to next\n//   Default + <anything else> → names=[], skip to next (expression)\n//\n// Const|Let|Var → ExportKind::Named\n//   Consume keyword, expect Ident → names=[ExportedName{local=name, exported=name}]\n//   Skip to next import/export or EOF (skips initializer)\n//\n// Function → ExportKind::Named\n//   Consume Function, expect Ident → names=[{local=name, exported=name}], skip body\n//\n// Class → ExportKind::Named\n//   Consume Class, expect Ident → names=[{local=name, exported=name}], skip body\n//\n// Interface → ExportKind::Named\n//   Consume Interface, expect Ident → names=[{local=name, exported=name}], skip body\n//\n// Enum → ExportKind::Named\n//   Consume Enum, expect Ident → names=[{local=name, exported=name}], skip body\n//\n// Type disambiguation (when parse_export sees Export + Type):\n//   Type + LBrace → already handled in LPARSE-005 (type-only clause)\n//   Type + Star → already handled in LPARSE-005 (type-only wildcard)\n//   Type + Ident + Eq → type alias: ExportKind::Named, names=[{local=name, exported=name}], is_type_only=true, skip to next\n//   Type + Ident + <other> → 'type' is being used as a variable name (rare), treat as const-like\n//\n// After extracting the name, call lexer.skip_to_next_top_level_import_export()\n// to advance past the body/initializer.",
-      "test_file": "crates/parser/tests/export_parser_tests.rs",
-      "test_filter": "test(export_decl_parser)",
-      "verify_command": "cargo xtask verify --filter export_decl_parser",
-      "deliverables": [
-        "crates/parser/src/ts_parser.rs",
-        "crates/parser/tests/export_parser_tests.rs"
-      ],
-      "smart": {
-        "specific": "Adds parse_export_declaration to ts_parser.rs. Handles export const/let/var/function/class/interface/type/enum and export default. Implements type keyword disambiguation with 2-token lookahead.",
-        "measurable": "cargo xtask verify --filter export_decl_parser exits 0. Tests: inline const/function/class/interface/type-alias/enum, default expression/function/class (named and anonymous), type disambiguation (export type Foo vs export const type).",
-        "actionable": "Yes — all forms specified in brief and interface contract. skip_to_next_top_level_import_export from LPARSE-003 handles body skipping.",
-        "relevant": "Completes export parsing. LPARSE-007 adds decorator/hashbang handling.",
-        "timebound": "Yes — bounded set of declaration forms, completable in one agent session."
-      },
-      "started_at": "2026-04-09T07:52:53.622712Z",
-      "completed_at": "2026-04-09T07:52:54.057706Z"
-    },
-    {
-      "id": "LPARSE-007",
-      "title": "Implement decorator skipping, hashbang, and error recovery",
-      "status": "done",
-      "depends_on": [
-        "LPARSE-006"
-      ],
-      "objective": "Handle decorators before export statements (@decorator export class ...), hashbang lines (#!/usr/bin/env node), and error recovery (skip to next top-level import/export on unexpected tokens). This completes the parser's handling of all edge cases.",
-      "context_files": [
-        "docs/brief-lightweight-ts-import-parser.md",
-        "crates/parser/src/ts_parser.rs",
-        "crates/parser/src/token.rs",
-        "crates/parser/tests/edge_case_tests.rs"
-      ],
-      "interface_contract": "// Modify parse_typescript in crates/parser/src/ts_parser.rs:\n//\n// Hashbang:\n//   If source starts with '#!' (bytes [0x23, 0x21]), skip to end of first line\n//   before beginning lexer tokenization. The lexer starts after the hashbang line.\n//\n// Decorator handling in the main parse loop:\n//   When current token is At (@) at brace_depth==0:\n//     1. Consume '@'\n//     2. Expect Ident → consume identifier chain (Ident + Dot + Ident + ...)\n//     3. If LParen → consume balanced parentheses (count depth)\n//     4. After decorator consumed, expect Export (or another @)\n//     5. If Export → proceed to parse_export as normal\n//     6. If not Export → skip to next top-level import/export\n//\n// Error recovery:\n//   In parse_import and parse_export, on unexpected token:\n//     1. Push Diagnostic with ErrorCode::ParseError and current span\n//     2. Call lexer.skip_to_next_top_level_import_export()\n//     3. Return None\n//   In the main loop, if top-level token is not Import/Export/At/EOF:\n//     Call lexer.skip_to_next_top_level_import_export() and continue",
-      "test_file": "crates/parser/tests/edge_case_parser_tests.rs",
-      "test_filter": "test(parser_edge_cases)",
-      "verify_command": "cargo xtask verify --filter parser_edge_cases",
-      "deliverables": [
-        "crates/parser/src/ts_parser.rs",
-        "crates/parser/tests/edge_case_parser_tests.rs"
-      ],
-      "smart": {
-        "specific": "Adds hashbang handling, decorator skipping (@ident.chain(args)), and error recovery to ts_parser.rs. New test file covers these edge cases.",
-        "measurable": "cargo xtask verify --filter parser_edge_cases exits 0. Tests: hashbang before imports, @decorator export class, @decorator(args) export default class, nested @decorators, malformed import recovers to next statement, empty file, garbage-only file, non-TS imports (CSS/JSON/SVG specifiers).",
-        "actionable": "Yes — decorator skip is balanced-paren counting. Hashbang is a 2-byte check. Error recovery uses existing skip method.",
-        "relevant": "Completes the parser. LPARSE-008 wires it in as the production parser.",
-        "timebound": "Yes — bounded edge case handling, completable in one agent session."
-      },
-      "started_at": "2026-04-09T07:52:59.391522Z",
-      "completed_at": "2026-04-09T07:58:25.117964Z"
-    },
-    {
-      "id": "LPARSE-008",
-      "title": "Replace OXC parser with custom parser, remove OXC deps from parser crate",
-      "status": "done",
-      "depends_on": [
-        "LPARSE-007"
-      ],
-      "objective": "Replace the OXC-based parse_typescript in crates/parser/src/typescript.rs with the custom implementation from ts_parser.rs. Remove all oxc_* dependencies from the parser crate's Cargo.toml. Delete typescript.rs. Update lib.rs to export from ts_parser. Ensure all existing parser tests pass (adapting dynamic import tests to expect empty results).",
-      "context_files": [
-        "crates/parser/src/lib.rs",
-        "crates/parser/src/typescript.rs",
-        "crates/parser/src/ts_parser.rs",
-        "crates/parser/Cargo.toml",
-        "crates/parser/tests/import_tests.rs",
-        "crates/parser/tests/export_tests.rs",
-        "crates/parser/tests/tsx_tests.rs",
-        "crates/parser/tests/edge_case_tests.rs",
-        "crates/parser/tests/scaffold_tests.rs",
-        "crates/parser/tests/types_tests.rs",
-        "crates/facts/src/extract.rs"
-      ],
-      "interface_contract": "// 1. crates/parser/src/lib.rs changes:\n//   - Remove: pub mod typescript;\n//   - Remove: pub use typescript::parse_typescript;\n//   - Add: pub mod ts_parser;\n//   - Add: pub use ts_parser::parse_typescript;\n//   - Keep: pub mod types; pub use types::*;\n//   - Keep: pub mod token; (already added in LPARSE-001)\n//\n// 2. crates/parser/Cargo.toml:\n//   - Remove: oxc_allocator, oxc_ast, oxc_diagnostics, oxc_parser, oxc_span\n//   - Keep: soll-core\n//\n// 3. Delete: crates/parser/src/typescript.rs\n//\n// 4. Existing test adaptations:\n//   - import_tests.rs: dynamic_import tests → assert dynamic_imports is empty\n//   - tsx_tests.rs: tsx_dynamic_import_in_jsx_file → assert dynamic_imports is empty\n//   - scaffold_tests.rs: parser_scaffold_oxc_parses_typescript → remove or rename\n//   - All other tests must pass unchanged (same ImportRecord/ExportRecord output)\n//\n// 5. No changes to crates/facts/ — it has its own oxc deps for collectors",
-      "test_file": "crates/parser/tests/import_tests.rs",
-      "test_filter": "test(package(soll-parser))",
-      "verify_command": "cargo xtask verify",
-      "deliverables": [
-        "crates/parser/src/lib.rs",
-        "crates/parser/Cargo.toml",
-        "crates/parser/tests/import_tests.rs",
-        "crates/parser/tests/export_tests.rs",
-        "crates/parser/tests/tsx_tests.rs",
-        "crates/parser/tests/edge_case_tests.rs",
-        "crates/parser/tests/scaffold_tests.rs"
-      ],
-      "smart": {
-        "specific": "Deletes typescript.rs, removes 5 oxc deps from Cargo.toml, updates lib.rs exports, adapts 3-4 tests for no dynamic imports. Full cargo xtask verify must pass.",
-        "measurable": "cargo xtask verify exits 0 (full pipeline: fmt, clippy, nextest). Zero oxc deps in cargo tree -p soll-parser.",
-        "actionable": "Yes — mechanical substitution. All new parser code is done. Test adaptations are specified.",
-        "relevant": "LPARSE-009 benchmarks the result. This is the point of no return for the switch.",
-        "timebound": "Yes — wiring and cleanup, completable in one agent session."
-      },
-      "started_at": "2026-04-09T07:58:30.970787Z",
-      "completed_at": "2026-04-09T08:13:28.604893Z"
-    },
-    {
-      "id": "LPARSE-009",
-      "title": "Add benchmark harness and validate decision gate",
-      "status": "done",
-      "depends_on": [
-        "LPARSE-008"
-      ],
-      "objective": "Create a criterion benchmark harness that measures parse throughput on the swr and jest OSS corpora. Measure and record: files/sec, cold compile time, binary size contribution, dependency count. Compare against the decision gate criteria in the brief.",
-      "context_files": [
-        "docs/brief-lightweight-ts-import-parser.md",
-        "crates/parser/Cargo.toml",
-        "crates/parser/src/ts_parser.rs",
-        "crates/parser/src/lib.rs"
-      ],
-      "interface_contract": "// 1. crates/parser/Cargo.toml additions:\n//   [dev-dependencies]\n//   criterion = { version = \"0.5\", features = [\"html_reports\"] }\n//\n//   [[bench]]\n//   name = \"parse_bench\"\n//   harness = false\n//\n// 2. crates/parser/benches/parse_bench.rs:\n//   use criterion::{criterion_group, criterion_main, Criterion, Throughput};\n//   use soll_core::{DiagnosticBag, FileId, InternId, Interner};\n//   use soll_parser::parse_typescript;\n//   use std::path::Path;\n//\n//   fn collect_ts_files(dir: &Path) -> Vec<(String, bool, bool)> { ... }\n//   // Reads all .ts/.tsx/.d.ts files, returns (source, is_tsx, is_dts)\n//\n//   fn bench_parse_corpus(c: &mut Criterion, name: &str, dir: &Path) {\n//       let files = collect_ts_files(dir);\n//       let total_bytes: usize = files.iter().map(|(s, _, _)| s.len()).sum();\n//       let mut group = c.benchmark_group(name);\n//       group.throughput(Throughput::Bytes(total_bytes as u64));\n//       group.bench_function(\"all_files\", |b| {\n//           b.iter(|| {\n//               let mut interner = Interner::new();\n//               let mut diags = DiagnosticBag::new();\n//               for (i, (source, tsx, dts)) in files.iter().enumerate() {\n//                   parse_typescript(source, FileId::new(InternId(i as u32)), *tsx, *dts, &mut interner, &mut diags);\n//               }\n//           });\n//       });\n//       group.finish();\n//   }\n//\n//   fn benches(c: &mut Criterion) {\n//       let swr = Path::new(\"../../packages/jest/tests/.oss-cache/swr\");\n//       let jest = Path::new(\"../../packages/jest/tests/.oss-cache/jest\");\n//       if swr.exists() { bench_parse_corpus(c, \"swr\", swr); }\n//       if jest.exists() { bench_parse_corpus(c, \"jest\", jest); }\n//   }\n//\n//   criterion_group!(parse_benches, benches);\n//   criterion_main!(parse_benches);",
-      "test_file": "crates/parser/benches/parse_bench.rs",
-      "test_filter": "test(package(soll-parser))",
-      "verify_command": "cargo xtask verify",
-      "deliverables": [
-        "crates/parser/Cargo.toml",
-        "crates/parser/benches/parse_bench.rs"
-      ],
-      "smart": {
-        "specific": "Creates benches/parse_bench.rs with criterion benchmarks for swr and jest corpora. Adds criterion dev-dependency and bench target to Cargo.toml.",
-        "measurable": "cargo bench -p soll-parser runs without error. cargo xtask verify exits 0. Benchmark results printed to stdout.",
-        "actionable": "Yes — criterion setup is standard. OSS repos are available in .oss-cache. Benchmark structure is specified.",
-        "relevant": "Provides the data to evaluate the decision gate from the brief. Final task in the plan.",
-        "timebound": "Yes — benchmark harness is boilerplate, completable in one agent session."
-      },
-      "started_at": "2026-04-09T08:13:33.240894Z",
-      "completed_at": "2026-04-09T08:14:48.802479Z"
-    }
-  ],
   "phases": [
     {
       "id": 1,
@@ -328,6 +27,307 @@
         "LPARSE-008",
         "LPARSE-009"
       ]
+    }
+  ],
+  "tasks": [
+    {
+      "completed_at": "2026-04-09T06:50:12.566296Z",
+      "context_files": [
+        "docs/brief-lightweight-ts-import-parser.md",
+        "crates/parser/src/types.rs",
+        "crates/core/src/lib.rs"
+      ],
+      "deliverables": [
+        "crates/parser/src/token.rs",
+        "crates/parser/src/lib.rs",
+        "crates/parser/tests/lexer_tests.rs"
+      ],
+      "depends_on": [],
+      "id": "LPARSE-001",
+      "interface_contract": "// crates/parser/src/token.rs\n\n/// The kind of token produced by the lexer.\n#[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub enum TokenKind {\n    // Keywords\n    Import,\n    Export,\n    From,\n    As,\n    Default,\n    Type,\n    Const,\n    Let,\n    Var,\n    Function,\n    Class,\n    Interface,\n    Enum,\n    // Literals\n    StringLiteral,\n    Ident,\n    // Punctuation\n    Star,\n    Comma,\n    Semicolon,\n    LBrace,\n    RBrace,\n    LParen,\n    RParen,\n    At,\n    Dot,\n    Eq,\n    // Control\n    EOF,\n}\n\n/// A token with its kind and byte-offset span into the source.\n#[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub struct Token {\n    pub kind: TokenKind,\n    pub span: Span,\n}\n\n/// Lexer that tokenises TypeScript/TSX source into a stream of tokens.\n/// Tracks brace depth for skip-to-next-import/export functionality.\npub struct Lexer<'a> {\n    source: &'a [u8],\n    pos: usize,\n    brace_depth: u32,\n}\n\nimpl<'a> Lexer<'a> {\n    pub fn new(source: &'a str) -> Self;\n    /// Advance to the next token.\n    pub fn next_token(&mut self) -> Token;\n    /// Peek at the next token without consuming it.\n    pub fn peek(&mut self) -> Token;\n    /// Current brace nesting depth (0 = top level).\n    pub fn brace_depth(&self) -> u32;\n    /// Skip forward until the next top-level (brace_depth==0) Import or Export token, or EOF.\n    pub fn skip_to_next_top_level_import_export(&mut self) -> Token;\n    /// Return the source text for a given span.\n    pub fn span_text(&self, span: Span) -> &'a str;\n}",
+      "objective": "Define the TokenKind enum (~22 variants), Token struct (kind + span), and Lexer struct skeleton. This establishes the type foundation for all subsequent lexer and parser work.",
+      "smart": {
+        "actionable": "Yes — pure type definitions and struct skeleton with stub implementations.",
+        "measurable": "cargo xtask verify --filter lexer_token_types exits 0. Tests: construct each TokenKind variant, Token with span, Lexer::new compiles.",
+        "relevant": "LPARSE-002 (lexer impl) builds on these types. All parser tasks consume Token.",
+        "specific": "Creates token.rs with TokenKind (22 variants), Token struct, and Lexer struct with new/next_token/peek/brace_depth/skip_to_next_top_level_import_export/span_text methods. Adds pub mod token to lib.rs.",
+        "timebound": "Yes — type definitions only, completable in one agent session."
+      },
+      "started_at": "2026-04-09T06:43:22.092759Z",
+      "status": "done",
+      "test_file": "crates/parser/tests/lexer_tests.rs",
+      "test_filter": "test(lexer_token_types)",
+      "title": "Define Token types and Lexer struct",
+      "verify_command": "cargo xtask verify --filter lexer_token_types"
+    },
+    {
+      "completed_at": "2026-04-09T06:56:20.120418Z",
+      "context_files": [
+        "docs/brief-lightweight-ts-import-parser.md",
+        "crates/parser/src/token.rs",
+        "crates/core/src/lib.rs"
+      ],
+      "deliverables": [
+        "crates/parser/src/token.rs",
+        "crates/parser/tests/lexer_tests.rs"
+      ],
+      "depends_on": [
+        "LPARSE-001"
+      ],
+      "id": "LPARSE-002",
+      "interface_contract": "// Implement Lexer::next_token() and Lexer::peek() fully.\n//\n// Lexer behavior:\n// - Whitespace (space, tab, \\r, \\n) is skipped between tokens\n// - Line comments (// to EOL) are skipped\n// - Block comments (/* ... */) are skipped\n// - Identifiers: [a-zA-Z_$][a-zA-Z0-9_$]* → check keyword table → TokenKind\n// - String literals: '...' or \"...\" with \\\\ and \\' / \\\" escape handling\n//   The span includes the quotes. span_text() returns the raw span including quotes.\n//   The parser is responsible for stripping quotes to get the specifier value.\n// - Template literals: `...` skipped as a single opaque token (not yielded).\n//   Handle \\` escapes and ${...} nesting (template depth counter).\n//   Template literals are only encountered during skip mode — they are not\n//   valid in import/export specifier position.\n// - Punctuation: * , ; { } ( ) @ . = → corresponding TokenKind\n// - { increments brace_depth, } decrements brace_depth\n// - EOF at end of input\n// - Any unrecognized byte: skip it and continue (best-effort)\n//\n// Keyword table (identifier text → TokenKind):\n//   import→Import, export→Export, from→From, as→As, default→Default,\n//   type→Type, const→Const, let→Let, var→Var, function→Function,\n//   class→Class, interface→Interface, enum→Enum\n//   All other identifiers → Ident",
+      "objective": "Implement the Lexer to tokenise TypeScript source into tokens. Must handle: identifiers/keywords, string literals (single/double quoted with escapes), template literal skipping, line/block comment skipping, all punctuation tokens, and EOF. The lexer is the foundation for all parsing.",
+      "smart": {
+        "actionable": "Yes — lexer design is specified in the brief. Token set is defined by LPARSE-001.",
+        "measurable": "cargo xtask verify --filter lexer_core exits 0. Tests: tokenize import statement, tokenize export with braces, string literal spans, comment skipping, template literal skipping, brace depth tracking, keyword vs identifier distinction, escape sequences in strings.",
+        "relevant": "LPARSE-003 (skip mode) and LPARSE-004 (import parser) depend on correct tokenization.",
+        "specific": "Implements next_token/peek/span_text/brace_depth on Lexer. Handles identifiers, keywords, strings, comments, template literals, punctuation, brace depth tracking.",
+        "timebound": "Yes — single-file lexer implementation, completable in one agent session."
+      },
+      "started_at": "2026-04-09T06:50:19.802431Z",
+      "status": "done",
+      "test_file": "crates/parser/tests/lexer_tests.rs",
+      "test_filter": "test(lexer_core)",
+      "title": "Implement core lexer tokenization",
+      "verify_command": "cargo xtask verify --filter lexer_core"
+    },
+    {
+      "completed_at": "2026-04-09T07:24:54.029608Z",
+      "context_files": [
+        "docs/brief-lightweight-ts-import-parser.md",
+        "crates/parser/src/token.rs"
+      ],
+      "deliverables": [
+        "crates/parser/src/token.rs",
+        "crates/parser/tests/lexer_tests.rs"
+      ],
+      "depends_on": [
+        "LPARSE-002"
+      ],
+      "id": "LPARSE-003",
+      "interface_contract": "// Implement skip_to_next_top_level_import_export():\n//\n// Loop calling next_token() until:\n//   (a) token.kind == Import or Export, AND brace_depth == 0 → return that token\n//   (b) token.kind == EOF → return EOF token\n//\n// Regex literal handling (during skip):\n// When encountering '/' and the previous token was NOT one of:\n//   RParen, RBrace ('}' outside string), Ident, StringLiteral\n// then '/' starts a regex literal. Consume until unescaped '/',\n// then consume optional flags [gimsuy]. Do NOT yield a token —\n// just skip the regex. This prevents '{' inside /regex{2}/ from\n// incrementing brace_depth.\n//\n// When '/' follows RParen, Ident, StringLiteral, or similar →\n// it is division. Skip the single '/' and continue.\n//\n// The method must track previous_token_kind internally for this\n// disambiguation.",
+      "objective": "Implement Lexer::skip_to_next_top_level_import_export() which scans forward consuming tokens until it finds an Import or Export token at brace_depth==0, or EOF. Must correctly handle regex literals (/ as regex vs division) to avoid miscounting braces inside regex patterns.",
+      "smart": {
+        "actionable": "Yes — skip algorithm and regex heuristic are specified in the brief and interface contract.",
+        "measurable": "cargo xtask verify --filter lexer_skip exits 0. Tests: skip over function body to next export, skip over nested braces, skip over regex containing braces (/a{2}/), skip over division operator, skip to EOF when no more imports/exports, skip over string containing 'import' keyword.",
+        "relevant": "LPARSE-005 and LPARSE-006 (export parsers) use skip to advance past declaration bodies.",
+        "specific": "Implements skip_to_next_top_level_import_export with regex/division disambiguation. Adds previous_token_kind tracking to Lexer.",
+        "timebound": "Yes — single method implementation, completable in one agent session."
+      },
+      "started_at": "2026-04-09T06:56:24.863386Z",
+      "status": "done",
+      "test_file": "crates/parser/tests/lexer_tests.rs",
+      "test_filter": "test(lexer_skip)",
+      "title": "Implement skip-to-next-import/export with regex literal handling",
+      "verify_command": "cargo xtask verify --filter lexer_skip"
+    },
+    {
+      "completed_at": "2026-04-09T07:24:54.516621Z",
+      "context_files": [
+        "docs/brief-lightweight-ts-import-parser.md",
+        "crates/parser/src/token.rs",
+        "crates/parser/src/types.rs",
+        "crates/parser/tests/import_tests.rs"
+      ],
+      "deliverables": [
+        "crates/parser/src/ts_parser.rs",
+        "crates/parser/src/lib.rs",
+        "crates/parser/tests/import_parser_tests.rs"
+      ],
+      "depends_on": [
+        "LPARSE-002"
+      ],
+      "id": "LPARSE-004",
+      "interface_contract": "// crates/parser/src/ts_parser.rs\n\nuse crate::token::{Lexer, Token, TokenKind};\nuse crate::types::{ImportRecord, ExportRecord, ParsedFile};\nuse soll_core::{DiagnosticBag, FileId, Interner};\n\n/// Parses a TypeScript/TSX source string into a [`ParsedFile`].\n///\n/// Uses a lightweight custom lexer+parser that only handles static\n/// import/export statements. Does NOT extract dynamic imports —\n/// `parsed.dynamic_imports` is always empty.\npub fn parse_typescript(\n    source: &str,\n    file_id: FileId,\n    is_tsx: bool,\n    is_dts: bool,\n    interner: &mut Interner,\n    diagnostics: &mut DiagnosticBag,\n) -> ParsedFile;\n\n// Internal (not pub):\n// fn parse_import(lexer: &mut Lexer, interner: &mut Interner, diagnostics: &mut DiagnosticBag) -> Option<ImportRecord>\n//\n// Called when the current token is Import. Parses:\n//   import 'specifier'                              → side-effect\n//   import defaultName from 'specifier'              → default\n//   import { a, b as c } from 'specifier'            → named\n//   import * as ns from 'specifier'                  → namespace\n//   import defaultName, { a } from 'specifier'       → combined default+named\n//   import defaultName, * as ns from 'specifier'     → combined default+namespace\n//   import type { Foo } from 'specifier'             → type-only (any of the above)\n//   import type defaultName from 'specifier'         → type-only default\n//\n// After consuming 'from', expects StringLiteral for the specifier.\n// Strips quotes from span_text to get the raw specifier string.\n// Pushes Diagnostic on unexpected tokens and returns None.",
+      "objective": "Implement parsing of all static import forms: side-effect, default, named, namespace, combined default+named, combined default+namespace, type-only imports. Must produce ImportRecord values identical to the current OXC-based parser.",
+      "smart": {
+        "actionable": "Yes — import grammar is fully specified in the brief. Token types from LPARSE-001, lexer from LPARSE-002.",
+        "measurable": "cargo xtask verify --filter import_parser exits 0. Tests cover: side-effect, default, named (single/multiple/alias), namespace, combined, type-only, relative paths, scoped packages, multiple statements.",
+        "relevant": "LPARSE-005/006 add export parsing to the same parse_typescript function.",
+        "specific": "Creates ts_parser.rs with parse_typescript (stub exports, full imports) and parse_import. New test file import_parser_tests.rs mirrors import_tests.rs cases but calls ts_parser::parse_typescript. dynamic_import tests are adapted to assert empty.",
+        "timebound": "Yes — import parsing is the simpler half, completable in one agent session."
+      },
+      "started_at": "2026-04-09T06:56:25.317402Z",
+      "status": "done",
+      "test_file": "crates/parser/tests/import_parser_tests.rs",
+      "test_filter": "test(import_parser)",
+      "title": "Implement import statement parser",
+      "verify_command": "cargo xtask verify --filter import_parser"
+    },
+    {
+      "completed_at": "2026-04-09T07:52:53.114065Z",
+      "context_files": [
+        "docs/brief-lightweight-ts-import-parser.md",
+        "crates/parser/src/ts_parser.rs",
+        "crates/parser/src/token.rs",
+        "crates/parser/src/types.rs",
+        "crates/parser/tests/export_tests.rs"
+      ],
+      "deliverables": [
+        "crates/parser/src/ts_parser.rs",
+        "crates/parser/tests/export_parser_tests.rs"
+      ],
+      "depends_on": [
+        "LPARSE-003",
+        "LPARSE-004"
+      ],
+      "id": "LPARSE-005",
+      "interface_contract": "// Add to crates/parser/src/ts_parser.rs:\n//\n// fn parse_export(lexer: &mut Lexer, interner: &mut Interner, diagnostics: &mut DiagnosticBag) -> Option<ExportRecord>\n//\n// Called when current token is Export. Peeks next token to determine form:\n//\n// Export + LBrace → export clause, possibly re-export if followed by From+StringLiteral\n//   Parse { specifier, specifier, ... } where each specifier is:\n//     [type] localName [as exportedName]\n//   If followed by 'from' StringLiteral → ExportKind::ReExportNamed\n//   Else → ExportKind::Named\n//\n// Export + Star → wildcard or namespace re-export\n//   Star + From + StringLiteral → ExportKind::ReExportWildcard\n//   Star + As + Ident + From + StringLiteral → ExportKind::ReExportNamespace\n//\n// Export + Type + LBrace → type-only export clause (is_type_only=true)\n// Export + Type + Star → type-only wildcard/namespace re-export\n//\n// For all other Export + X forms, delegate to parse_export_declaration (LPARSE-006).\n//\n// Per-specifier type modifier:\n//   Inside { ... }, if token is Type followed by Ident (not followed by comma/rbrace\n//   which would mean 'type' is the export name itself), mark that specifier as type-only.\n//   Note: per-specifier type info is not in ExportedName today — this is informational\n//   for the parser but the current types treat the whole ExportRecord as type_only or not.\n//   Match OXC behavior: per-specifier type is silently accepted but only statement-level\n//   type-only is recorded in is_type_only.",
+      "objective": "Implement parsing of export clauses and re-exports: export { a, b }, export { a as b }, export { type Foo, bar } (per-specifier type), export type { Foo }, export { a } from 'mod', export * from 'mod', export * as ns from 'mod', and type-only variants. Must produce ExportRecord values identical to the current OXC-based parser.",
+      "smart": {
+        "actionable": "Yes — export clause grammar is specified in the brief. Token types and lexer are done. parse_typescript shell exists from LPARSE-004.",
+        "measurable": "cargo xtask verify --filter export_clause_parser exits 0. Tests mirror export_tests.rs cases for clause/re-export forms.",
+        "relevant": "LPARSE-006 handles the remaining export forms (declarations). Together they complete export parsing.",
+        "specific": "Adds parse_export to ts_parser.rs handling clause and re-export forms. New test file export_parser_tests.rs covers named export list, alias, re-export named/wildcard/namespace, type-only variants, per-specifier type modifier.",
+        "timebound": "Yes — clause/re-export parsing is a bounded grammar, completable in one agent session."
+      },
+      "started_at": "2026-04-09T07:25:13.543349Z",
+      "status": "done",
+      "test_file": "crates/parser/tests/export_parser_tests.rs",
+      "test_filter": "test(export_clause_parser)",
+      "title": "Implement export clause and re-export parser",
+      "verify_command": "cargo xtask verify --filter export_clause_parser"
+    },
+    {
+      "completed_at": "2026-04-09T07:52:54.057706Z",
+      "context_files": [
+        "docs/brief-lightweight-ts-import-parser.md",
+        "crates/parser/src/ts_parser.rs",
+        "crates/parser/src/token.rs",
+        "crates/parser/src/types.rs",
+        "crates/parser/tests/export_tests.rs"
+      ],
+      "deliverables": [
+        "crates/parser/src/ts_parser.rs",
+        "crates/parser/tests/export_parser_tests.rs"
+      ],
+      "depends_on": [
+        "LPARSE-005"
+      ],
+      "id": "LPARSE-006",
+      "interface_contract": "// Add to crates/parser/src/ts_parser.rs:\n//\n// fn parse_export_declaration(lexer: &mut Lexer, interner: &mut Interner, diagnostics: &mut DiagnosticBag) -> Option<ExportRecord>\n//\n// Handles the forms delegated from parse_export when the next token after Export is:\n//\n// Default → ExportKind::Default\n//   Default + Function + Ident → names=[ExportedName{local=name, exported=\"default\"}], skip to next\n//   Default + Class + Ident → names=[ExportedName{local=name, exported=\"default\"}], skip to next\n//   Default + Function (no name) → names=[], skip to next\n//   Default + Class (no name) → names=[], skip to next\n//   Default + <anything else> → names=[], skip to next (expression)\n//\n// Const|Let|Var → ExportKind::Named\n//   Consume keyword, expect Ident → names=[ExportedName{local=name, exported=name}]\n//   Skip to next import/export or EOF (skips initializer)\n//\n// Function → ExportKind::Named\n//   Consume Function, expect Ident → names=[{local=name, exported=name}], skip body\n//\n// Class → ExportKind::Named\n//   Consume Class, expect Ident → names=[{local=name, exported=name}], skip body\n//\n// Interface → ExportKind::Named\n//   Consume Interface, expect Ident → names=[{local=name, exported=name}], skip body\n//\n// Enum → ExportKind::Named\n//   Consume Enum, expect Ident → names=[{local=name, exported=name}], skip body\n//\n// Type disambiguation (when parse_export sees Export + Type):\n//   Type + LBrace → already handled in LPARSE-005 (type-only clause)\n//   Type + Star → already handled in LPARSE-005 (type-only wildcard)\n//   Type + Ident + Eq → type alias: ExportKind::Named, names=[{local=name, exported=name}], is_type_only=true, skip to next\n//   Type + Ident + <other> → 'type' is being used as a variable name (rare), treat as const-like\n//\n// After extracting the name, call lexer.skip_to_next_top_level_import_export()\n// to advance past the body/initializer.",
+      "objective": "Implement parsing of inline export declarations (export const/let/var/function/class/interface/type/enum) and default exports (export default). Extract the declared name, then skip to the next top-level import/export or EOF. Handle the type keyword disambiguation: export type Name = ... (type alias) vs export type { ... } (already handled) vs export const type = ... (identifier named 'type').",
+      "smart": {
+        "actionable": "Yes — all forms specified in brief and interface contract. skip_to_next_top_level_import_export from LPARSE-003 handles body skipping.",
+        "measurable": "cargo xtask verify --filter export_decl_parser exits 0. Tests: inline const/function/class/interface/type-alias/enum, default expression/function/class (named and anonymous), type disambiguation (export type Foo vs export const type).",
+        "relevant": "Completes export parsing. LPARSE-007 adds decorator/hashbang handling.",
+        "specific": "Adds parse_export_declaration to ts_parser.rs. Handles export const/let/var/function/class/interface/type/enum and export default. Implements type keyword disambiguation with 2-token lookahead.",
+        "timebound": "Yes — bounded set of declaration forms, completable in one agent session."
+      },
+      "started_at": "2026-04-09T07:52:53.622712Z",
+      "status": "done",
+      "test_file": "crates/parser/tests/export_parser_tests.rs",
+      "test_filter": "test(export_decl_parser)",
+      "title": "Implement export declaration, default export, and type disambiguation",
+      "verify_command": "cargo xtask verify --filter export_decl_parser"
+    },
+    {
+      "completed_at": "2026-04-09T07:58:25.117964Z",
+      "context_files": [
+        "docs/brief-lightweight-ts-import-parser.md",
+        "crates/parser/src/ts_parser.rs",
+        "crates/parser/src/token.rs",
+        "crates/parser/tests/edge_case_tests.rs"
+      ],
+      "deliverables": [
+        "crates/parser/src/ts_parser.rs",
+        "crates/parser/tests/edge_case_parser_tests.rs"
+      ],
+      "depends_on": [
+        "LPARSE-006"
+      ],
+      "id": "LPARSE-007",
+      "interface_contract": "// Modify parse_typescript in crates/parser/src/ts_parser.rs:\n//\n// Hashbang:\n//   If source starts with '#!' (bytes [0x23, 0x21]), skip to end of first line\n//   before beginning lexer tokenization. The lexer starts after the hashbang line.\n//\n// Decorator handling in the main parse loop:\n//   When current token is At (@) at brace_depth==0:\n//     1. Consume '@'\n//     2. Expect Ident → consume identifier chain (Ident + Dot + Ident + ...)\n//     3. If LParen → consume balanced parentheses (count depth)\n//     4. After decorator consumed, expect Export (or another @)\n//     5. If Export → proceed to parse_export as normal\n//     6. If not Export → skip to next top-level import/export\n//\n// Error recovery:\n//   In parse_import and parse_export, on unexpected token:\n//     1. Push Diagnostic with ErrorCode::ParseError and current span\n//     2. Call lexer.skip_to_next_top_level_import_export()\n//     3. Return None\n//   In the main loop, if top-level token is not Import/Export/At/EOF:\n//     Call lexer.skip_to_next_top_level_import_export() and continue",
+      "objective": "Handle decorators before export statements (@decorator export class ...), hashbang lines (#!/usr/bin/env node), and error recovery (skip to next top-level import/export on unexpected tokens). This completes the parser's handling of all edge cases.",
+      "smart": {
+        "actionable": "Yes — decorator skip is balanced-paren counting. Hashbang is a 2-byte check. Error recovery uses existing skip method.",
+        "measurable": "cargo xtask verify --filter parser_edge_cases exits 0. Tests: hashbang before imports, @decorator export class, @decorator(args) export default class, nested @decorators, malformed import recovers to next statement, empty file, garbage-only file, non-TS imports (CSS/JSON/SVG specifiers).",
+        "relevant": "Completes the parser. LPARSE-008 wires it in as the production parser.",
+        "specific": "Adds hashbang handling, decorator skipping (@ident.chain(args)), and error recovery to ts_parser.rs. New test file covers these edge cases.",
+        "timebound": "Yes — bounded edge case handling, completable in one agent session."
+      },
+      "started_at": "2026-04-09T07:52:59.391522Z",
+      "status": "done",
+      "test_file": "crates/parser/tests/edge_case_parser_tests.rs",
+      "test_filter": "test(parser_edge_cases)",
+      "title": "Implement decorator skipping, hashbang, and error recovery",
+      "verify_command": "cargo xtask verify --filter parser_edge_cases"
+    },
+    {
+      "completed_at": "2026-04-09T08:13:28.604893Z",
+      "context_files": [
+        "crates/parser/src/lib.rs",
+        "crates/parser/src/typescript.rs",
+        "crates/parser/src/ts_parser.rs",
+        "crates/parser/Cargo.toml",
+        "crates/parser/tests/import_tests.rs",
+        "crates/parser/tests/export_tests.rs",
+        "crates/parser/tests/tsx_tests.rs",
+        "crates/parser/tests/edge_case_tests.rs",
+        "crates/parser/tests/scaffold_tests.rs",
+        "crates/parser/tests/types_tests.rs",
+        "crates/facts/src/extract.rs"
+      ],
+      "deliverables": [
+        "crates/parser/src/lib.rs",
+        "crates/parser/Cargo.toml",
+        "crates/parser/tests/import_tests.rs",
+        "crates/parser/tests/export_tests.rs",
+        "crates/parser/tests/tsx_tests.rs",
+        "crates/parser/tests/edge_case_tests.rs",
+        "crates/parser/tests/scaffold_tests.rs"
+      ],
+      "depends_on": [
+        "LPARSE-007"
+      ],
+      "id": "LPARSE-008",
+      "interface_contract": "// 1. crates/parser/src/lib.rs changes:\n//   - Remove: pub mod typescript;\n//   - Remove: pub use typescript::parse_typescript;\n//   - Add: pub mod ts_parser;\n//   - Add: pub use ts_parser::parse_typescript;\n//   - Keep: pub mod types; pub use types::*;\n//   - Keep: pub mod token; (already added in LPARSE-001)\n//\n// 2. crates/parser/Cargo.toml:\n//   - Remove: oxc_allocator, oxc_ast, oxc_diagnostics, oxc_parser, oxc_span\n//   - Keep: soll-core\n//\n// 3. Delete: crates/parser/src/typescript.rs\n//\n// 4. Existing test adaptations:\n//   - import_tests.rs: dynamic_import tests → assert dynamic_imports is empty\n//   - tsx_tests.rs: tsx_dynamic_import_in_jsx_file → assert dynamic_imports is empty\n//   - scaffold_tests.rs: parser_scaffold_oxc_parses_typescript → remove or rename\n//   - All other tests must pass unchanged (same ImportRecord/ExportRecord output)\n//\n// 5. No changes to crates/facts/ — it has its own oxc deps for collectors",
+      "objective": "Replace the OXC-based parse_typescript in crates/parser/src/typescript.rs with the custom implementation from ts_parser.rs. Remove all oxc_* dependencies from the parser crate's Cargo.toml. Delete typescript.rs. Update lib.rs to export from ts_parser. Ensure all existing parser tests pass (adapting dynamic import tests to expect empty results).",
+      "smart": {
+        "actionable": "Yes — mechanical substitution. All new parser code is done. Test adaptations are specified.",
+        "measurable": "cargo xtask verify exits 0 (full pipeline: fmt, clippy, nextest). Zero oxc deps in cargo tree -p soll-parser.",
+        "relevant": "LPARSE-009 benchmarks the result. This is the point of no return for the switch.",
+        "specific": "Deletes typescript.rs, removes 5 oxc deps from Cargo.toml, updates lib.rs exports, adapts 3-4 tests for no dynamic imports. Full cargo xtask verify must pass.",
+        "timebound": "Yes — wiring and cleanup, completable in one agent session."
+      },
+      "started_at": "2026-04-09T07:58:30.970787Z",
+      "status": "done",
+      "test_file": "crates/parser/tests/import_tests.rs",
+      "test_filter": "test(package(soll-parser))",
+      "title": "Replace OXC parser with custom parser, remove OXC deps from parser crate",
+      "verify_command": "cargo xtask verify"
+    },
+    {
+      "completed_at": "2026-04-09T08:14:48.802479Z",
+      "context_files": [
+        "docs/brief-lightweight-ts-import-parser.md",
+        "crates/parser/Cargo.toml",
+        "crates/parser/src/ts_parser.rs",
+        "crates/parser/src/lib.rs"
+      ],
+      "deliverables": [
+        "crates/parser/Cargo.toml",
+        "crates/parser/benches/parse_bench.rs"
+      ],
+      "depends_on": [
+        "LPARSE-008"
+      ],
+      "id": "LPARSE-009",
+      "interface_contract": "// 1. crates/parser/Cargo.toml additions:\n//   [dev-dependencies]\n//   criterion = { version = \"0.5\", features = [\"html_reports\"] }\n//\n//   [[bench]]\n//   name = \"parse_bench\"\n//   harness = false\n//\n// 2. crates/parser/benches/parse_bench.rs:\n//   use criterion::{criterion_group, criterion_main, Criterion, Throughput};\n//   use soll_core::{DiagnosticBag, FileId, InternId, Interner};\n//   use soll_parser::parse_typescript;\n//   use std::path::Path;\n//\n//   fn collect_ts_files(dir: &Path) -> Vec<(String, bool, bool)> { ... }\n//   // Reads all .ts/.tsx/.d.ts files, returns (source, is_tsx, is_dts)\n//\n//   fn bench_parse_corpus(c: &mut Criterion, name: &str, dir: &Path) {\n//       let files = collect_ts_files(dir);\n//       let total_bytes: usize = files.iter().map(|(s, _, _)| s.len()).sum();\n//       let mut group = c.benchmark_group(name);\n//       group.throughput(Throughput::Bytes(total_bytes as u64));\n//       group.bench_function(\"all_files\", |b| {\n//           b.iter(|| {\n//               let mut interner = Interner::new();\n//               let mut diags = DiagnosticBag::new();\n//               for (i, (source, tsx, dts)) in files.iter().enumerate() {\n//                   parse_typescript(source, FileId::new(InternId(i as u32)), *tsx, *dts, &mut interner, &mut diags);\n//               }\n//           });\n//       });\n//       group.finish();\n//   }\n//\n//   fn benches(c: &mut Criterion) {\n//       let swr = Path::new(\"../../packages/jest/tests/.oss-cache/swr\");\n//       let jest = Path::new(\"../../packages/jest/tests/.oss-cache/jest\");\n//       if swr.exists() { bench_parse_corpus(c, \"swr\", swr); }\n//       if jest.exists() { bench_parse_corpus(c, \"jest\", jest); }\n//   }\n//\n//   criterion_group!(parse_benches, benches);\n//   criterion_main!(parse_benches);",
+      "objective": "Create a criterion benchmark harness that measures parse throughput on the swr and jest OSS corpora. Measure and record: files/sec, cold compile time, binary size contribution, dependency count. Compare against the decision gate criteria in the brief.",
+      "smart": {
+        "actionable": "Yes — criterion setup is standard. OSS repos are available in .oss-cache. Benchmark structure is specified.",
+        "measurable": "cargo bench -p soll-parser runs without error. cargo xtask verify exits 0. Benchmark results printed to stdout.",
+        "relevant": "Provides the data to evaluate the decision gate from the brief. Final task in the plan.",
+        "specific": "Creates benches/parse_bench.rs with criterion benchmarks for swr and jest corpora. Adds criterion dev-dependency and bench target to Cargo.toml.",
+        "timebound": "Yes — benchmark harness is boilerplate, completable in one agent session."
+      },
+      "started_at": "2026-04-09T08:13:33.240894Z",
+      "status": "done",
+      "test_file": "crates/parser/benches/parse_bench.rs",
+      "test_filter": "test(package(soll-parser))",
+      "title": "Add benchmark harness and validate decision gate",
+      "verify_command": "cargo xtask verify"
     }
   ]
 }

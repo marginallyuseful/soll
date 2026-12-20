@@ -3,7 +3,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const CANONICAL_MODULE: &str = "crates/core/src/json.rs";
-const EXEMPT_CRATES: [&str; 1] = ["xtask"];
 
 fn rust_sources(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).unwrap() {
@@ -149,8 +148,7 @@ fn no_production_code_loops_over_a_serde_json_map() {
     let mut sources = Vec::new();
     for entry in fs::read_dir(workspace.join("crates")).unwrap() {
         let krate = entry.unwrap().path();
-        let name = krate.file_name().unwrap().to_string_lossy().into_owned();
-        if EXEMPT_CRATES.contains(&name.as_str()) || !krate.join("src").is_dir() {
+        if !krate.join("src").is_dir() {
             continue;
         }
         rust_sources(&krate.join("src"), &mut sources);

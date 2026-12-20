@@ -1,158 +1,5 @@
 {
   "$schema": "../tasks.schema.json",
-  "tasks": [
-    {
-      "id": "PARSER-010",
-      "title": "Add ReExportNamespace variant and parser tests (RED)",
-      "status": "done",
-      "depends_on": [],
-      "objective": "Add ExportKind::ReExportNamespace variant to the parser types and write failing tests that assert `export * as Foo from './module'` produces a ReExportNamespace record. Tests must fail (RED) because the parser doesn't detect namespace_export nodes yet.",
-      "context_files": [
-        "crates/parser/src/types.rs",
-        "crates/parser/src/typescript.rs",
-        "crates/parser/tests/export_tests.rs"
-      ],
-      "interface_contract": "Add to ExportKind enum in types.rs:\n```rust\n/// `export * as Foo from './mod'` — namespace re-export binding.\nReExportNamespace { source: ModuleSpecifier, namespace: SymbolId },\n```\nAdd 3 tests in export_tests.rs: `namespace_reexport`, `namespace_reexport_type_only`, `namespace_reexport_multiple`. Update build.rs match arm to add `ExportKind::ReExportNamespace { source, .. }` alongside existing ReExportNamed/ReExportWildcard arms so the code compiles.",
-      "test_file": "crates/parser/tests/export_tests.rs",
-      "test_filter": "namespace_reexport",
-      "verify_command": "cargo run -p xtask -- verify --filter namespace_reexport",
-      "deliverables": [
-        "crates/parser/src/types.rs",
-        "crates/parser/tests/export_tests.rs",
-        "crates/graph/src/build.rs"
-      ],
-      "smart": {
-        "specific": "Adds ReExportNamespace variant to ExportKind. Writes 3 tests in export_tests.rs. Updates build.rs match arm for compilation.",
-        "measurable": "Tests compile but fail (RED). cargo run -p xtask -- verify --filter namespace_reexport shows test failures.",
-        "actionable": "Yes — context_files contain the enum, test file, and match arm to update.",
-        "relevant": "Provides the type and tests consumed by PARSER-011 (implementation).",
-        "timebound": "Yes — enum variant addition, 3 tests, one match arm update."
-      },
-      "notes": "The tests should follow the existing export_tests.rs patterns (use parse() helper, filter by ExportKind variant, assert source and namespace via .resolve(&interner)). RED task: tests are expected to fail.",
-      "started_at": "2026-03-30T05:12:00.068163Z",
-      "completed_at": "2026-03-30T07:22:59.575516Z"
-    },
-    {
-      "id": "PARSER-011",
-      "title": "Implement namespace re-export parsing (GREEN)",
-      "status": "done",
-      "depends_on": [
-        "PARSER-010"
-      ],
-      "objective": "Modify extract_reexport() in typescript.rs to detect namespace_export child nodes before the has_wildcard check. Extract the namespace identifier and source specifier, return ExportKind::ReExportNamespace. All namespace_reexport tests pass (GREEN).",
-      "context_files": [
-        "crates/parser/src/types.rs",
-        "crates/parser/src/typescript.rs",
-        "crates/parser/tests/export_tests.rs",
-        "crates/graph/src/build.rs"
-      ],
-      "interface_contract": "In extract_reexport() (typescript.rs line ~358-399), before the `has_wildcard` check, detect `namespace_export` child node:\n```rust\nlet ns_export = children.iter().find(|c| c.kind() == \"namespace_export\");\nif let Some(ns_node) = ns_export {\n    let mut inner = ns_node.walk();\n    let ns_name = ns_node.children(&mut inner)\n        .find(|c| c.kind() == \"identifier\")\n        .map(|c| &source[c.byte_range()]);\n    if let Some(name) = ns_name {\n        return Some(ExportRecord {\n            kind: ExportKind::ReExportNamespace {\n                source: source_specifier,\n                namespace: SymbolId::new(interner.intern(name)),\n            },\n            names: vec![],\n            is_type_only,\n            span,\n        });\n    }\n}\n```\nNote: verify that find_import_source() finds the string literal on the export_statement node (it should, as the source string is a sibling of namespace_export at the export_statement level).",
-      "test_file": "crates/parser/tests/export_tests.rs",
-      "test_filter": "namespace_reexport",
-      "verify_command": "cargo run -p xtask -- verify --filter namespace_reexport",
-      "deliverables": [
-        "crates/parser/src/typescript.rs"
-      ],
-      "smart": {
-        "specific": "Modifies extract_reexport() to detect namespace_export nodes and return ReExportNamespace records.",
-        "measurable": "cargo run -p xtask -- verify --filter namespace_reexport exits 0 (all 3 tests GREEN).",
-        "actionable": "Yes — the tree-sitter node kind is namespace_export, implementation pattern mirrors existing wildcard detection.",
-        "relevant": "Fixes Bug 3 (~500 missing edges in effect-ts oracle). Consumed by ORACLE-001.",
-        "timebound": "Yes — single function modification."
-      },
-      "started_at": "2026-03-30T07:23:04.673049Z",
-      "completed_at": "2026-03-30T07:23:49.368878Z"
-    },
-    {
-      "id": "RESOLVER-009",
-      "title": "Add wildcard export pattern tests (RED)",
-      "status": "done",
-      "depends_on": [],
-      "objective": "Write failing tests in package_json_tests.rs for resolve_export() and resolve_export_types_only() with wildcard pattern keys (`./*`: `./src/*.ts`). Tests must fail (RED) because pattern matching is not implemented.",
-      "context_files": [
-        "crates/resolver/src/types.rs",
-        "crates/resolver/tests/package_json_tests.rs"
-      ],
-      "interface_contract": "Add 7 tests to package_json_tests.rs:\n1. `package_json_resolve_export_wildcard_simple` — `\"./*\": \"./src/*.ts\"` with `./Chat` → `./src/Chat.ts`\n2. `package_json_resolve_export_wildcard_nested` — `\"./features/*\": \"./src/features/*.ts\"` with `./features/auth` → `./src/features/auth.ts`\n3. `package_json_resolve_export_exact_beats_wildcard` — exact key `./utils` preferred over `./*` pattern\n4. `package_json_resolve_export_wildcard_conditional` — `\"./*\": { \"types\": \"./src/*.ts\", \"import\": \"./dist/*.mjs\" }` with `./Chat` → `./src/Chat.ts`\n5. `package_json_resolve_export_wildcard_no_match` — `\"./features/*\"` doesn't match `./other/thing`\n6. `package_json_resolve_export_types_only_wildcard` — resolve_export_types_only() with wildcard pattern\n7. `package_json_resolve_export_wildcard_null_exclusion` — `\"./internal/*\": null` returns None",
-      "test_file": "crates/resolver/tests/package_json_tests.rs",
-      "test_filter": "package_json_resolve_export_wildcard",
-      "verify_command": "cargo run -p xtask -- verify --filter package_json_resolve_export_wildcard",
-      "deliverables": [
-        "crates/resolver/tests/package_json_tests.rs"
-      ],
-      "smart": {
-        "specific": "Writes 7 wildcard export pattern tests in package_json_tests.rs following existing test patterns (tempdir, write JSON, PackageJson::from_path, assert).",
-        "measurable": "Tests compile but fail (RED). cargo run -p xtask -- verify --filter package_json_resolve_export_wildcard shows test failures.",
-        "actionable": "Yes — test patterns are established in existing package_json_tests.rs.",
-        "relevant": "Provides the test spec consumed by RESOLVER-010 (implementation).",
-        "timebound": "Yes — 7 test functions following established patterns."
-      },
-      "notes": "RED task: tests are expected to fail. The null exclusion test needs ExportsField to handle null JSON values — check if parse_exports_field already handles null (it maps unknown values to empty string, which may need adjustment).",
-      "started_at": "2026-03-30T07:24:23.899528Z",
-      "completed_at": "2026-03-30T07:25:14.577987Z"
-    },
-    {
-      "id": "RESOLVER-010",
-      "title": "Implement wildcard export pattern matching (GREEN)",
-      "status": "done",
-      "depends_on": [
-        "RESOLVER-009"
-      ],
-      "objective": "Add match_exports_pattern() and substitute_pattern() helpers to types.rs. Change resolve_exports_value() and resolve_exports_types_only() to return Option<String> instead of Option<&str>. After exact key lookup fails, try pattern keys sorted by specificity (longest key first). All wildcard tests pass (GREEN).",
-      "context_files": [
-        "crates/resolver/src/types.rs",
-        "crates/resolver/tests/package_json_tests.rs"
-      ],
-      "interface_contract": "Add to types.rs:\n```rust\nfn match_exports_pattern<'a>(pattern_key: &str, subpath: &'a str) -> Option<&'a str>\nfn substitute_pattern(value: &str, matched: &str) -> String\n```\nChange signatures:\n- `resolve_exports_value()`: `Option<&str>` → `Option<String>`\n- `resolve_to_string()`: `Option<&str>` → `Option<String>`\n- `resolve_exports_types_only()`: `Option<&str>` → `Option<String>`\n- `resolve_types_condition()`: `Option<&str>` → `Option<String>`\n\nUpdate callers: `entry_point()` returns `Option<String>` (was `Option<&str>`), `source_entry_point()` returns `Option<String>` (was `Option<&str>`). Remove `.map(String::from)` from `resolve_export()` and `resolve_export_types_only()` since the inner functions now return String.\n\nIn resolve_exports_value() Map arm, after exact key lookup, try pattern keys:\n```rust\nlet mut patterns: Vec<_> = map.keys().filter(|k| k.contains('*')).collect();\npatterns.sort_by(|a, b| b.len().cmp(&a.len()));\nfor pattern_key in patterns {\n    if let Some(matched) = match_exports_pattern(pattern_key, subpath) {\n        if let Some(entry) = map.get(pattern_key.as_str()) {\n            if let Some(value) = resolve_to_string(entry) {\n                return Some(substitute_pattern(&value, matched));\n            }\n        }\n    }\n}\n```\nSame pattern in resolve_exports_types_only() Map arm.",
-      "test_file": "crates/resolver/tests/package_json_tests.rs",
-      "test_filter": "package_json_resolve_export_wildcard",
-      "verify_command": "cargo run -p xtask -- verify --filter package_json_resolve_export_wildcard",
-      "deliverables": [
-        "crates/resolver/src/types.rs"
-      ],
-      "smart": {
-        "specific": "Adds match_exports_pattern(), substitute_pattern() helpers. Changes 4 function return types to Option<String>. Updates callers entry_point() and source_entry_point(). Adds pattern fallback in Map arms.",
-        "measurable": "cargo run -p xtask -- verify --filter package_json_resolve_export_wildcard exits 0 (all 7 tests GREEN).",
-        "actionable": "Yes — all affected functions and callers are in types.rs. The return type change ripples to entry_point()/source_entry_point() public API.",
-        "relevant": "Fixes Bug 4 (~1600 missing edges in effect-ts oracle). Consumed by ORACLE-001.",
-        "timebound": "Yes — helper functions + return type changes + pattern fallback logic."
-      },
-      "notes": "The entry_point() and source_entry_point() return type change from Option<&str> to Option<String> is a public API change. Check all callers in the resolver and graph crates to ensure they compile. The ExportsField::Null variant may be needed for null exclusion patterns — if parse_exports_field maps null to empty string, the null exclusion test may need parse_exports_field to be updated to handle serde_json::Value::Null.",
-      "started_at": "2026-03-30T07:25:17.700946Z",
-      "completed_at": "2026-03-30T07:41:13.436690Z"
-    },
-    {
-      "id": "ORACLE-001",
-      "title": "Full verification and oracle report update",
-      "status": "done",
-      "depends_on": [
-        "PARSER-011",
-        "RESOLVER-010"
-      ],
-      "objective": "Run cargo xtask verify to confirm all tests pass. Re-run oracle on effect-ts and radix-ui repos. Update docs/reports/2026-03-29-oracle.md with new edge counts.",
-      "context_files": [
-        "docs/reports/2026-03-29-oracle.md",
-        "crates/xtask/src/check_repo.rs"
-      ],
-      "interface_contract": "No code changes. Run `cargo xtask verify`. Run oracle against effect-ts and radix-ui. Update the oracle report with new missing/extra edge counts.",
-      "test_file": "docs/reports/2026-03-29-oracle.md",
-      "test_filter": "N/A",
-      "verify_command": "cargo run -p xtask -- verify",
-      "deliverables": [
-        "docs/reports/2026-03-29-oracle.md"
-      ],
-      "smart": {
-        "specific": "Runs full verify pipeline and oracle comparison. Updates oracle report markdown.",
-        "measurable": "cargo xtask verify exits 0. Oracle report reflects new edge counts.",
-        "actionable": "Yes — run existing commands and update report.",
-        "relevant": "Validates that Bug 3 and Bug 4 fixes reduce missing edges as expected.",
-        "timebound": "Yes — oracle runs take minutes, report update is straightforward."
-      },
-      "notes": "Expect significant reduction from 2114 missing edges in effect-ts. Radix-ui should remain at 0 missing.",
-      "started_at": "2026-03-30T07:41:20.351198Z",
-      "completed_at": "2026-03-30T07:43:26.159470Z"
-    }
-  ],
   "phases": [
     {
       "id": 1,
@@ -176,6 +23,159 @@
       "task_ids": [
         "ORACLE-001"
       ]
+    }
+  ],
+  "tasks": [
+    {
+      "completed_at": "2026-03-30T07:22:59.575516Z",
+      "context_files": [
+        "crates/parser/src/types.rs",
+        "crates/parser/src/typescript.rs",
+        "crates/parser/tests/export_tests.rs"
+      ],
+      "deliverables": [
+        "crates/parser/src/types.rs",
+        "crates/parser/tests/export_tests.rs",
+        "crates/graph/src/build.rs"
+      ],
+      "depends_on": [],
+      "id": "PARSER-010",
+      "interface_contract": "Add to ExportKind enum in types.rs:\n```rust\n/// `export * as Foo from './mod'` — namespace re-export binding.\nReExportNamespace { source: ModuleSpecifier, namespace: SymbolId },\n```\nAdd 3 tests in export_tests.rs: `namespace_reexport`, `namespace_reexport_type_only`, `namespace_reexport_multiple`. Update build.rs match arm to add `ExportKind::ReExportNamespace { source, .. }` alongside existing ReExportNamed/ReExportWildcard arms so the code compiles.",
+      "notes": "The tests should follow the existing export_tests.rs patterns (use parse() helper, filter by ExportKind variant, assert source and namespace via .resolve(&interner)). RED task: tests are expected to fail.",
+      "objective": "Add ExportKind::ReExportNamespace variant to the parser types and write failing tests that assert `export * as Foo from './module'` produces a ReExportNamespace record. Tests must fail (RED) because the parser doesn't detect namespace_export nodes yet.",
+      "smart": {
+        "actionable": "Yes — context_files contain the enum, test file, and match arm to update.",
+        "measurable": "Tests compile but fail (RED). cargo run -p xtask -- verify --filter namespace_reexport shows test failures.",
+        "relevant": "Provides the type and tests consumed by PARSER-011 (implementation).",
+        "specific": "Adds ReExportNamespace variant to ExportKind. Writes 3 tests in export_tests.rs. Updates build.rs match arm for compilation.",
+        "timebound": "Yes — enum variant addition, 3 tests, one match arm update."
+      },
+      "started_at": "2026-03-30T05:12:00.068163Z",
+      "status": "done",
+      "test_file": "crates/parser/tests/export_tests.rs",
+      "test_filter": "namespace_reexport",
+      "title": "Add ReExportNamespace variant and parser tests (RED)",
+      "verify_command": "cargo run -p xtask -- verify --filter namespace_reexport"
+    },
+    {
+      "completed_at": "2026-03-30T07:23:49.368878Z",
+      "context_files": [
+        "crates/parser/src/types.rs",
+        "crates/parser/src/typescript.rs",
+        "crates/parser/tests/export_tests.rs",
+        "crates/graph/src/build.rs"
+      ],
+      "deliverables": [
+        "crates/parser/src/typescript.rs"
+      ],
+      "depends_on": [
+        "PARSER-010"
+      ],
+      "id": "PARSER-011",
+      "interface_contract": "In extract_reexport() (typescript.rs line ~358-399), before the `has_wildcard` check, detect `namespace_export` child node:\n```rust\nlet ns_export = children.iter().find(|c| c.kind() == \"namespace_export\");\nif let Some(ns_node) = ns_export {\n    let mut inner = ns_node.walk();\n    let ns_name = ns_node.children(&mut inner)\n        .find(|c| c.kind() == \"identifier\")\n        .map(|c| &source[c.byte_range()]);\n    if let Some(name) = ns_name {\n        return Some(ExportRecord {\n            kind: ExportKind::ReExportNamespace {\n                source: source_specifier,\n                namespace: SymbolId::new(interner.intern(name)),\n            },\n            names: vec![],\n            is_type_only,\n            span,\n        });\n    }\n}\n```\nNote: verify that find_import_source() finds the string literal on the export_statement node (it should, as the source string is a sibling of namespace_export at the export_statement level).",
+      "objective": "Modify extract_reexport() in typescript.rs to detect namespace_export child nodes before the has_wildcard check. Extract the namespace identifier and source specifier, return ExportKind::ReExportNamespace. All namespace_reexport tests pass (GREEN).",
+      "smart": {
+        "actionable": "Yes — the tree-sitter node kind is namespace_export, implementation pattern mirrors existing wildcard detection.",
+        "measurable": "cargo run -p xtask -- verify --filter namespace_reexport exits 0 (all 3 tests GREEN).",
+        "relevant": "Fixes Bug 3 (~500 missing edges in effect-ts oracle). Consumed by ORACLE-001.",
+        "specific": "Modifies extract_reexport() to detect namespace_export nodes and return ReExportNamespace records.",
+        "timebound": "Yes — single function modification."
+      },
+      "started_at": "2026-03-30T07:23:04.673049Z",
+      "status": "done",
+      "test_file": "crates/parser/tests/export_tests.rs",
+      "test_filter": "namespace_reexport",
+      "title": "Implement namespace re-export parsing (GREEN)",
+      "verify_command": "cargo run -p xtask -- verify --filter namespace_reexport"
+    },
+    {
+      "completed_at": "2026-03-30T07:25:14.577987Z",
+      "context_files": [
+        "crates/resolver/src/types.rs",
+        "crates/resolver/tests/package_json_tests.rs"
+      ],
+      "deliverables": [
+        "crates/resolver/tests/package_json_tests.rs"
+      ],
+      "depends_on": [],
+      "id": "RESOLVER-009",
+      "interface_contract": "Add 7 tests to package_json_tests.rs:\n1. `package_json_resolve_export_wildcard_simple` — `\"./*\": \"./src/*.ts\"` with `./Chat` → `./src/Chat.ts`\n2. `package_json_resolve_export_wildcard_nested` — `\"./features/*\": \"./src/features/*.ts\"` with `./features/auth` → `./src/features/auth.ts`\n3. `package_json_resolve_export_exact_beats_wildcard` — exact key `./utils` preferred over `./*` pattern\n4. `package_json_resolve_export_wildcard_conditional` — `\"./*\": { \"types\": \"./src/*.ts\", \"import\": \"./dist/*.mjs\" }` with `./Chat` → `./src/Chat.ts`\n5. `package_json_resolve_export_wildcard_no_match` — `\"./features/*\"` doesn't match `./other/thing`\n6. `package_json_resolve_export_types_only_wildcard` — resolve_export_types_only() with wildcard pattern\n7. `package_json_resolve_export_wildcard_null_exclusion` — `\"./internal/*\": null` returns None",
+      "notes": "RED task: tests are expected to fail. The null exclusion test needs ExportsField to handle null JSON values — check if parse_exports_field already handles null (it maps unknown values to empty string, which may need adjustment).",
+      "objective": "Write failing tests in package_json_tests.rs for resolve_export() and resolve_export_types_only() with wildcard pattern keys (`./*`: `./src/*.ts`). Tests must fail (RED) because pattern matching is not implemented.",
+      "smart": {
+        "actionable": "Yes — test patterns are established in existing package_json_tests.rs.",
+        "measurable": "Tests compile but fail (RED). cargo run -p xtask -- verify --filter package_json_resolve_export_wildcard shows test failures.",
+        "relevant": "Provides the test spec consumed by RESOLVER-010 (implementation).",
+        "specific": "Writes 7 wildcard export pattern tests in package_json_tests.rs following existing test patterns (tempdir, write JSON, PackageJson::from_path, assert).",
+        "timebound": "Yes — 7 test functions following established patterns."
+      },
+      "started_at": "2026-03-30T07:24:23.899528Z",
+      "status": "done",
+      "test_file": "crates/resolver/tests/package_json_tests.rs",
+      "test_filter": "package_json_resolve_export_wildcard",
+      "title": "Add wildcard export pattern tests (RED)",
+      "verify_command": "cargo run -p xtask -- verify --filter package_json_resolve_export_wildcard"
+    },
+    {
+      "completed_at": "2026-03-30T07:41:13.436690Z",
+      "context_files": [
+        "crates/resolver/src/types.rs",
+        "crates/resolver/tests/package_json_tests.rs"
+      ],
+      "deliverables": [
+        "crates/resolver/src/types.rs"
+      ],
+      "depends_on": [
+        "RESOLVER-009"
+      ],
+      "id": "RESOLVER-010",
+      "interface_contract": "Add to types.rs:\n```rust\nfn match_exports_pattern<'a>(pattern_key: &str, subpath: &'a str) -> Option<&'a str>\nfn substitute_pattern(value: &str, matched: &str) -> String\n```\nChange signatures:\n- `resolve_exports_value()`: `Option<&str>` → `Option<String>`\n- `resolve_to_string()`: `Option<&str>` → `Option<String>`\n- `resolve_exports_types_only()`: `Option<&str>` → `Option<String>`\n- `resolve_types_condition()`: `Option<&str>` → `Option<String>`\n\nUpdate callers: `entry_point()` returns `Option<String>` (was `Option<&str>`), `source_entry_point()` returns `Option<String>` (was `Option<&str>`). Remove `.map(String::from)` from `resolve_export()` and `resolve_export_types_only()` since the inner functions now return String.\n\nIn resolve_exports_value() Map arm, after exact key lookup, try pattern keys:\n```rust\nlet mut patterns: Vec<_> = map.keys().filter(|k| k.contains('*')).collect();\npatterns.sort_by(|a, b| b.len().cmp(&a.len()));\nfor pattern_key in patterns {\n    if let Some(matched) = match_exports_pattern(pattern_key, subpath) {\n        if let Some(entry) = map.get(pattern_key.as_str()) {\n            if let Some(value) = resolve_to_string(entry) {\n                return Some(substitute_pattern(&value, matched));\n            }\n        }\n    }\n}\n```\nSame pattern in resolve_exports_types_only() Map arm.",
+      "notes": "The entry_point() and source_entry_point() return type change from Option<&str> to Option<String> is a public API change. Check all callers in the resolver and graph crates to ensure they compile. The ExportsField::Null variant may be needed for null exclusion patterns — if parse_exports_field maps null to empty string, the null exclusion test may need parse_exports_field to be updated to handle serde_json::Value::Null.",
+      "objective": "Add match_exports_pattern() and substitute_pattern() helpers to types.rs. Change resolve_exports_value() and resolve_exports_types_only() to return Option<String> instead of Option<&str>. After exact key lookup fails, try pattern keys sorted by specificity (longest key first). All wildcard tests pass (GREEN).",
+      "smart": {
+        "actionable": "Yes — all affected functions and callers are in types.rs. The return type change ripples to entry_point()/source_entry_point() public API.",
+        "measurable": "cargo run -p xtask -- verify --filter package_json_resolve_export_wildcard exits 0 (all 7 tests GREEN).",
+        "relevant": "Fixes Bug 4 (~1600 missing edges in effect-ts oracle). Consumed by ORACLE-001.",
+        "specific": "Adds match_exports_pattern(), substitute_pattern() helpers. Changes 4 function return types to Option<String>. Updates callers entry_point() and source_entry_point(). Adds pattern fallback in Map arms.",
+        "timebound": "Yes — helper functions + return type changes + pattern fallback logic."
+      },
+      "started_at": "2026-03-30T07:25:17.700946Z",
+      "status": "done",
+      "test_file": "crates/resolver/tests/package_json_tests.rs",
+      "test_filter": "package_json_resolve_export_wildcard",
+      "title": "Implement wildcard export pattern matching (GREEN)",
+      "verify_command": "cargo run -p xtask -- verify --filter package_json_resolve_export_wildcard"
+    },
+    {
+      "completed_at": "2026-03-30T07:43:26.159470Z",
+      "context_files": [
+        "docs/reports/2026-03-29-oracle.md",
+        "crates/xtask/src/check_repo.rs"
+      ],
+      "deliverables": [
+        "docs/reports/2026-03-29-oracle.md"
+      ],
+      "depends_on": [
+        "PARSER-011",
+        "RESOLVER-010"
+      ],
+      "id": "ORACLE-001",
+      "interface_contract": "No code changes. Run `cargo xtask verify`. Run oracle against effect-ts and radix-ui. Update the oracle report with new missing/extra edge counts.",
+      "notes": "Expect significant reduction from 2114 missing edges in effect-ts. Radix-ui should remain at 0 missing.",
+      "objective": "Run cargo xtask verify to confirm all tests pass. Re-run oracle on effect-ts and radix-ui repos. Update docs/reports/2026-03-29-oracle.md with new edge counts.",
+      "smart": {
+        "actionable": "Yes — run existing commands and update report.",
+        "measurable": "cargo xtask verify exits 0. Oracle report reflects new edge counts.",
+        "relevant": "Validates that Bug 3 and Bug 4 fixes reduce missing edges as expected.",
+        "specific": "Runs full verify pipeline and oracle comparison. Updates oracle report markdown.",
+        "timebound": "Yes — oracle runs take minutes, report update is straightforward."
+      },
+      "started_at": "2026-03-30T07:41:20.351198Z",
+      "status": "done",
+      "test_file": "docs/reports/2026-03-29-oracle.md",
+      "test_filter": "N/A",
+      "title": "Full verification and oracle report update",
+      "verify_command": "cargo run -p xtask -- verify"
     }
   ]
 }

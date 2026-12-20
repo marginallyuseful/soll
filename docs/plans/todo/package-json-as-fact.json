@@ -1,21 +1,69 @@
 {
   "$schema": "../tasks.schema.json",
   "phases": [
-    { "id": 0, "name": "Foundation: PackageJson in core", "task_ids": ["PJF-001", "PJF-002"] },
-    { "id": 1, "name": "New fields", "task_ids": ["PJF-003", "PJF-004"] },
-    { "id": 2, "name": "Tree-walk primitive", "task_ids": ["PJF-005"] },
-    { "id": 3, "name": "Annotation + collector", "task_ids": ["PJF-006", "PJF-007", "PJF-008"] },
-    { "id": 4, "name": "Typed helpers", "task_ids": ["PJF-009"] },
-    { "id": 5, "name": "Consumer migration", "task_ids": ["PJF-010", "PJF-011", "PJF-012", "PJF-013", "PJF-014", "PJF-015"] },
-    { "id": 6, "name": "Cleanup", "task_ids": ["PJF-016", "PJF-017", "PJF-018"] }
+    {
+      "id": 0,
+      "name": "Foundation: PackageJson in core",
+      "task_ids": [
+        "PJF-001",
+        "PJF-002"
+      ]
+    },
+    {
+      "id": 1,
+      "name": "New fields",
+      "task_ids": [
+        "PJF-003",
+        "PJF-004"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Tree-walk primitive",
+      "task_ids": [
+        "PJF-005"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Annotation + collector",
+      "task_ids": [
+        "PJF-006",
+        "PJF-007",
+        "PJF-008"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "Typed helpers",
+      "task_ids": [
+        "PJF-009"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "Consumer migration",
+      "task_ids": [
+        "PJF-010",
+        "PJF-011",
+        "PJF-012",
+        "PJF-013",
+        "PJF-014",
+        "PJF-015"
+      ]
+    },
+    {
+      "id": 6,
+      "name": "Cleanup",
+      "task_ids": [
+        "PJF-016",
+        "PJF-017",
+        "PJF-018"
+      ]
+    }
   ],
   "tasks": [
     {
-      "id": "PJF-001",
-      "title": "Move PackageJson to crates/core/src/package_json.rs",
-      "status": "pending",
-      "depends_on": [],
-      "objective": "Relocate PackageJson, ExportsField, and the parse helpers from crates/resolver/src/types.rs to a new crates/core/src/package_json.rs module. Add a transitional pub use in crates/resolver/src/types.rs so existing callers still compile. No behaviour change.",
       "context_files": [
         "docs/superpowers/specs/2026-05-30-package-json-as-fact-design.md",
         "crates/resolver/src/types.rs",
@@ -24,170 +72,181 @@
         "crates/core/Cargo.toml",
         "crates/resolver/Cargo.toml"
       ],
-      "interface_contract": "// New module crates/core/src/package_json.rs exports PackageJson, ExportsField, and parse helpers verbatim from crates/resolver/src/types.rs. Module declared via pub mod package_json; in crates/core/src/lib.rs.\n//\n// crates/resolver/src/types.rs retains:\n//   pub use soll_core::package_json::{PackageJson, ExportsField};\n// All other types in resolver/types.rs (Resolve, ResolvedModule, etc.) stay in place.\n//\n// PackageJson keeps its current signature:\n//   pub struct PackageJson { name, main, types, exports, imports, dependencies, dev_dependencies }\n//   impl PackageJson {\n//     pub fn from_path(path: &Path, vfs: &dyn Vfs) -> Result<Self, Diagnostic>;\n//     pub fn entry_point(&self) -> Option<String>;\n//     // all existing inherent methods unchanged\n//   }\n//   pub enum ExportsField { String(String), Map(HashMap<String, ExportsField>), Array(Vec<ExportsField>), Null }\n//   fn parse_exports_field(value: &serde_json::Value) -> ExportsField;\n//   fn parse_string_map(value: Option<&serde_json::Value>) -> HashMap<String, String>;",
-      "test_file": "crates/core/tests/package_json_tests.rs",
-      "test_filter": "package_json_tests",
-      "verify_command": "cargo xtask verify --filter package_json",
       "deliverables": [
         "crates/core/src/package_json.rs",
         "crates/core/src/lib.rs",
         "crates/core/tests/package_json_tests.rs",
         "crates/resolver/src/types.rs"
       ],
+      "depends_on": [],
+      "id": "PJF-001",
+      "interface_contract": "// New module crates/core/src/package_json.rs exports PackageJson, ExportsField, and parse helpers verbatim from crates/resolver/src/types.rs. Module declared via pub mod package_json; in crates/core/src/lib.rs.\n//\n// crates/resolver/src/types.rs retains:\n//   pub use soll_core::package_json::{PackageJson, ExportsField};\n// All other types in resolver/types.rs (Resolve, ResolvedModule, etc.) stay in place.\n//\n// PackageJson keeps its current signature:\n//   pub struct PackageJson { name, main, types, exports, imports, dependencies, dev_dependencies }\n//   impl PackageJson {\n//     pub fn from_path(path: &Path, vfs: &dyn Vfs) -> Result<Self, Diagnostic>;\n//     pub fn entry_point(&self) -> Option<String>;\n//     // all existing inherent methods unchanged\n//   }\n//   pub enum ExportsField { String(String), Map(HashMap<String, ExportsField>), Array(Vec<ExportsField>), Null }\n//   fn parse_exports_field(value: &serde_json::Value) -> ExportsField;\n//   fn parse_string_map(value: Option<&serde_json::Value>) -> HashMap<String, String>;",
+      "objective": "Relocate PackageJson, ExportsField, and the parse helpers from crates/resolver/src/types.rs to a new crates/core/src/package_json.rs module. Add a transitional pub use in crates/resolver/src/types.rs so existing callers still compile. No behaviour change.",
       "smart": {
-        "specific": "Creates crates/core/src/package_json.rs containing PackageJson + ExportsField + parse_exports_field + parse_string_map moved verbatim from crates/resolver/src/types.rs. Adds pub mod package_json to crates/core/src/lib.rs. Leaves pub use soll_core::package_json::{PackageJson, ExportsField} in crates/resolver/src/types.rs so existing resolver callers keep compiling.",
-        "measurable": "cargo xtask verify --filter package_json exits 0. Tests assert PackageJson::from_path parses a fixture manifest correctly with all existing fields. cargo build -p soll-core succeeds; cargo build -p soll-resolver succeeds.",
         "actionable": "Yes — every line of code being moved is in crates/resolver/src/types.rs lines 44-460. Destination module is empty.",
+        "measurable": "cargo xtask verify --filter package_json exits 0. Tests assert PackageJson::from_path parses a fixture manifest correctly with all existing fields. cargo build -p soll-core succeeds; cargo build -p soll-resolver succeeds.",
         "relevant": "Every subsequent task assumes PackageJson lives in core (PJF-003, PJF-004 add fields; PJF-007 imports it from a collector that depends on core not resolver).",
+        "specific": "Creates crates/core/src/package_json.rs containing PackageJson + ExportsField + parse_exports_field + parse_string_map moved verbatim from crates/resolver/src/types.rs. Adds pub mod package_json to crates/core/src/lib.rs. Leaves pub use soll_core::package_json::{PackageJson, ExportsField} in crates/resolver/src/types.rs so existing resolver callers keep compiling.",
         "timebound": "Yes — pure relocation plus shim re-export, single agent session."
-      }
+      },
+      "status": "pending",
+      "test_file": "crates/core/tests/package_json_tests.rs",
+      "test_filter": "package_json_tests",
+      "title": "Move PackageJson to crates/core/src/package_json.rs",
+      "verify_command": "cargo xtask verify --filter package_json"
     },
     {
-      "id": "PJF-002",
-      "title": "Add PackageJson::from_json_value constructor",
-      "status": "pending",
-      "depends_on": ["PJF-001"],
-      "objective": "Add a pure constructor PackageJson::from_json_value(&serde_json::Value) -> Self that parses a pre-parsed JSON document into PackageJson with no I/O and no diagnostics. This is the constructor the fact collector (PJF-007) and the lockfile composite hasher (PJF-015) will use.",
       "context_files": [
         "docs/superpowers/specs/2026-05-30-package-json-as-fact-design.md",
         "crates/core/src/package_json.rs",
         "crates/core/tests/package_json_tests.rs"
       ],
-      "interface_contract": "impl PackageJson {\n    /// Parse from a pre-parsed JSON document. No I/O, no diagnostics.\n    /// Missing or unrecognised fields produce `None` / empty defaults.\n    pub fn from_json_value(value: &serde_json::Value) -> Self {\n        let name = value.get(\"name\").and_then(|v| v.as_str()).map(String::from);\n        let main = value.get(\"main\").and_then(|v| v.as_str()).map(String::from);\n        let types = value\n            .get(\"types\")\n            .or_else(|| value.get(\"typings\"))\n            .and_then(|v| v.as_str())\n            .map(String::from);\n        let exports = value.get(\"exports\").map(parse_exports_field);\n        let imports = value.get(\"imports\").map(parse_exports_field);\n        let dependencies = parse_string_map(value.get(\"dependencies\"));\n        let dev_dependencies = parse_string_map(value.get(\"devDependencies\"));\n        Self { name, main, types, exports, imports, dependencies, dev_dependencies }\n    }\n}\n// PackageJson::from_path is refactored to read+parse to serde_json::Value and delegate to from_json_value.",
-      "test_file": "crates/core/tests/package_json_tests.rs",
-      "test_filter": "package_json_tests::from_json_value",
-      "verify_command": "cargo xtask verify --filter package_json_tests::from_json_value",
       "deliverables": [
         "crates/core/src/package_json.rs",
         "crates/core/tests/package_json_tests.rs"
       ],
+      "depends_on": [
+        "PJF-001"
+      ],
+      "id": "PJF-002",
+      "interface_contract": "impl PackageJson {\n    /// Parse from a pre-parsed JSON document. No I/O, no diagnostics.\n    /// Missing or unrecognised fields produce `None` / empty defaults.\n    pub fn from_json_value(value: &serde_json::Value) -> Self {\n        let name = value.get(\"name\").and_then(|v| v.as_str()).map(String::from);\n        let main = value.get(\"main\").and_then(|v| v.as_str()).map(String::from);\n        let types = value\n            .get(\"types\")\n            .or_else(|| value.get(\"typings\"))\n            .and_then(|v| v.as_str())\n            .map(String::from);\n        let exports = value.get(\"exports\").map(parse_exports_field);\n        let imports = value.get(\"imports\").map(parse_exports_field);\n        let dependencies = parse_string_map(value.get(\"dependencies\"));\n        let dev_dependencies = parse_string_map(value.get(\"devDependencies\"));\n        Self { name, main, types, exports, imports, dependencies, dev_dependencies }\n    }\n}\n// PackageJson::from_path is refactored to read+parse to serde_json::Value and delegate to from_json_value.",
+      "objective": "Add a pure constructor PackageJson::from_json_value(&serde_json::Value) -> Self that parses a pre-parsed JSON document into PackageJson with no I/O and no diagnostics. This is the constructor the fact collector (PJF-007) and the lockfile composite hasher (PJF-015) will use.",
       "smart": {
-        "specific": "Adds impl PackageJson { pub fn from_json_value(value: &serde_json::Value) -> Self } in crates/core/src/package_json.rs. Refactors from_path to delegate to from_json_value after reading+parsing. Adds tests covering: empty object → all-None struct; populated object with every field → each field parsed; unknown top-level keys ignored.",
-        "measurable": "cargo xtask verify --filter package_json_tests::from_json_value exits 0. At least 3 tests pass: empty_value, all_fields, ignores_unknown_keys.",
         "actionable": "Yes — interface_contract is the exact body; existing from_path logic provides the field-by-field extraction recipe.",
+        "measurable": "cargo xtask verify --filter package_json_tests::from_json_value exits 0. At least 3 tests pass: empty_value, all_fields, ignores_unknown_keys.",
         "relevant": "PJF-007 (collector) calls from_json_value after AstContext::Json provides the parsed Value. PJF-015 (lockfile) calls it synchronously.",
+        "specific": "Adds impl PackageJson { pub fn from_json_value(value: &serde_json::Value) -> Self } in crates/core/src/package_json.rs. Refactors from_path to delegate to from_json_value after reading+parsing. Adds tests covering: empty object → all-None struct; populated object with every field → each field parsed; unknown top-level keys ignored.",
         "timebound": "Yes — single function + 3 tests, single agent session."
-      }
+      },
+      "status": "pending",
+      "test_file": "crates/core/tests/package_json_tests.rs",
+      "test_filter": "package_json_tests::from_json_value",
+      "title": "Add PackageJson::from_json_value constructor",
+      "verify_command": "cargo xtask verify --filter package_json_tests::from_json_value"
     },
     {
-      "id": "PJF-003",
-      "title": "Add Workspaces enum and workspaces field to PackageJson",
-      "status": "pending",
-      "depends_on": ["PJF-002"],
-      "objective": "Add a Workspaces enum covering the npm array form and Yarn object form, plus a workspaces: Option<Workspaces> field on PackageJson. Extend from_json_value to populate it. This enables PJF-010 (workspace discovery) to read workspaces from PackageJson instead of re-parsing JSON.",
       "context_files": [
         "docs/superpowers/specs/2026-05-30-package-json-as-fact-design.md",
         "crates/core/src/package_json.rs",
         "crates/core/tests/package_json_tests.rs",
         "crates/resolver/src/package_json_discovery.rs"
       ],
-      "interface_contract": "// In crates/core/src/package_json.rs\n#[derive(Debug, Clone, PartialEq, Eq)]\npub enum Workspaces {\n    /// `\"workspaces\": [\"packages/*\", \"apps/*\"]`\n    Array(Vec<String>),\n    /// `\"workspaces\": { \"packages\": [\"packages/*\"] }` (Yarn form)\n    Object { packages: Vec<String> },\n}\n\nimpl Workspaces {\n    /// Returns the workspace glob patterns regardless of declared form.\n    pub fn patterns(&self) -> &[String] {\n        match self {\n            Workspaces::Array(p) | Workspaces::Object { packages: p } => p,\n        }\n    }\n}\n\npub struct PackageJson {\n    // ... existing fields ...\n    pub workspaces: Option<Workspaces>,\n}\n\nimpl PackageJson {\n    // from_json_value extended:\n    // let workspaces = value.get(\"workspaces\").and_then(parse_workspaces);\n}\n\nfn parse_workspaces(value: &serde_json::Value) -> Option<Workspaces> {\n    if let Some(arr) = value.as_array() {\n        let patterns: Vec<String> = arr.iter().filter_map(|v| v.as_str().map(String::from)).collect();\n        return Some(Workspaces::Array(patterns));\n    }\n    if let Some(obj) = value.as_object() {\n        if let Some(pkgs) = obj.get(\"packages\").and_then(|v| v.as_array()) {\n            let patterns: Vec<String> = pkgs.iter().filter_map(|v| v.as_str().map(String::from)).collect();\n            return Some(Workspaces::Object { packages: patterns });\n        }\n    }\n    None\n}",
-      "test_file": "crates/core/tests/package_json_tests.rs",
-      "test_filter": "package_json_tests::workspaces",
-      "verify_command": "cargo xtask verify --filter package_json_tests::workspaces",
       "deliverables": [
         "crates/core/src/package_json.rs",
         "crates/core/tests/package_json_tests.rs"
       ],
+      "depends_on": [
+        "PJF-002"
+      ],
+      "id": "PJF-003",
+      "interface_contract": "// In crates/core/src/package_json.rs\n#[derive(Debug, Clone, PartialEq, Eq)]\npub enum Workspaces {\n    /// `\"workspaces\": [\"packages/*\", \"apps/*\"]`\n    Array(Vec<String>),\n    /// `\"workspaces\": { \"packages\": [\"packages/*\"] }` (Yarn form)\n    Object { packages: Vec<String> },\n}\n\nimpl Workspaces {\n    /// Returns the workspace glob patterns regardless of declared form.\n    pub fn patterns(&self) -> &[String] {\n        match self {\n            Workspaces::Array(p) | Workspaces::Object { packages: p } => p,\n        }\n    }\n}\n\npub struct PackageJson {\n    // ... existing fields ...\n    pub workspaces: Option<Workspaces>,\n}\n\nimpl PackageJson {\n    // from_json_value extended:\n    // let workspaces = value.get(\"workspaces\").and_then(parse_workspaces);\n}\n\nfn parse_workspaces(value: &serde_json::Value) -> Option<Workspaces> {\n    if let Some(arr) = value.as_array() {\n        let patterns: Vec<String> = arr.iter().filter_map(|v| v.as_str().map(String::from)).collect();\n        return Some(Workspaces::Array(patterns));\n    }\n    if let Some(obj) = value.as_object() {\n        if let Some(pkgs) = obj.get(\"packages\").and_then(|v| v.as_array()) {\n            let patterns: Vec<String> = pkgs.iter().filter_map(|v| v.as_str().map(String::from)).collect();\n            return Some(Workspaces::Object { packages: patterns });\n        }\n    }\n    None\n}",
+      "objective": "Add a Workspaces enum covering the npm array form and Yarn object form, plus a workspaces: Option<Workspaces> field on PackageJson. Extend from_json_value to populate it. This enables PJF-010 (workspace discovery) to read workspaces from PackageJson instead of re-parsing JSON.",
       "smart": {
-        "specific": "Adds Workspaces enum and parse_workspaces fn in crates/core/src/package_json.rs. Adds workspaces field to PackageJson. Extends from_json_value to populate it. Adds tests for: missing field → None; array form → Workspaces::Array; Yarn object form → Workspaces::Object; mismatched object (no `packages` key) → None.",
-        "measurable": "cargo xtask verify --filter package_json_tests::workspaces exits 0 with all four cases asserted.",
         "actionable": "Yes — interface_contract gives the full enum, parse fn, and from_json_value extension verbatim. Existing extract_workspace_patterns in crates/resolver/src/package_json_discovery.rs lines 142-170 is the behavioural reference.",
+        "measurable": "cargo xtask verify --filter package_json_tests::workspaces exits 0 with all four cases asserted.",
         "relevant": "PJF-010 reads pkg.workspaces instead of re-parsing JSON. PJF-005 walks via interner regardless, but the workspace pattern lives here.",
+        "specific": "Adds Workspaces enum and parse_workspaces fn in crates/core/src/package_json.rs. Adds workspaces field to PackageJson. Extends from_json_value to populate it. Adds tests for: missing field → None; array form → Workspaces::Array; Yarn object form → Workspaces::Object; mismatched object (no `packages` key) → None.",
         "timebound": "Yes — enum + helper fn + field + tests, single agent session."
-      }
+      },
+      "status": "pending",
+      "test_file": "crates/core/tests/package_json_tests.rs",
+      "test_filter": "package_json_tests::workspaces",
+      "title": "Add Workspaces enum and workspaces field to PackageJson",
+      "verify_command": "cargo xtask verify --filter package_json_tests::workspaces"
     },
     {
-      "id": "PJF-004",
-      "title": "Add peer_dependencies field to PackageJson",
-      "status": "pending",
-      "depends_on": ["PJF-002"],
-      "objective": "Add a peer_dependencies: HashMap<String, String> field on PackageJson, populated from the JSON peerDependencies field. This enables PJF-015 (lockfile composite hasher) to read peer deps from the unified PackageJson instead of plucking the field off raw JSON.",
       "context_files": [
         "docs/superpowers/specs/2026-05-30-package-json-as-fact-design.md",
         "crates/core/src/package_json.rs",
         "crates/core/tests/package_json_tests.rs",
         "crates/lockfile/src/composite.rs"
       ],
-      "interface_contract": "pub struct PackageJson {\n    // ... existing fields ...\n    pub peer_dependencies: HashMap<String, String>,\n}\n\nimpl PackageJson {\n    // from_json_value extended:\n    // let peer_dependencies = parse_string_map(value.get(\"peerDependencies\"));\n}",
-      "test_file": "crates/core/tests/package_json_tests.rs",
-      "test_filter": "package_json_tests::peer_dependencies",
-      "verify_command": "cargo xtask verify --filter package_json_tests::peer_dependencies",
       "deliverables": [
         "crates/core/src/package_json.rs",
         "crates/core/tests/package_json_tests.rs"
       ],
+      "depends_on": [
+        "PJF-002"
+      ],
+      "id": "PJF-004",
+      "interface_contract": "pub struct PackageJson {\n    // ... existing fields ...\n    pub peer_dependencies: HashMap<String, String>,\n}\n\nimpl PackageJson {\n    // from_json_value extended:\n    // let peer_dependencies = parse_string_map(value.get(\"peerDependencies\"));\n}",
+      "objective": "Add a peer_dependencies: HashMap<String, String> field on PackageJson, populated from the JSON peerDependencies field. This enables PJF-015 (lockfile composite hasher) to read peer deps from the unified PackageJson instead of plucking the field off raw JSON.",
       "smart": {
-        "specific": "Adds peer_dependencies field on PackageJson struct. Extends from_json_value to populate it via parse_string_map. Adds 2 tests: missing field → empty map; populated → expected entries.",
-        "measurable": "cargo xtask verify --filter package_json_tests::peer_dependencies exits 0 with both cases asserted.",
         "actionable": "Yes — one field, one line in from_json_value, two tests. The parse_string_map helper already exists from PJF-001.",
+        "measurable": "cargo xtask verify --filter package_json_tests::peer_dependencies exits 0 with both cases asserted.",
         "relevant": "PJF-015 reads pkg.peer_dependencies in the lockfile composite hasher.",
+        "specific": "Adds peer_dependencies field on PackageJson struct. Extends from_json_value to populate it via parse_string_map. Adds 2 tests: missing field → empty map; populated → expected entries.",
         "timebound": "Yes — single agent session."
-      }
+      },
+      "status": "pending",
+      "test_file": "crates/core/tests/package_json_tests.rs",
+      "test_filter": "package_json_tests::peer_dependencies",
+      "title": "Add peer_dependencies field to PackageJson",
+      "verify_command": "cargo xtask verify --filter package_json_tests::peer_dependencies"
     },
     {
-      "id": "PJF-005",
-      "title": "Add path::nearest_ancestor_file primitive",
-      "status": "pending",
-      "depends_on": ["PJF-001"],
-      "objective": "Add a generic primitive path::nearest_ancestor_file(interner, start, filename) -> Option<FileId> in crates/core/src/path.rs that walks up from a starting path and returns the first interned FileId for `<ancestor>/<filename>`. Reusable across package.json, tsconfig.json, bunfig.toml, etc. The Interner stays a pure string interner.",
       "context_files": [
         "docs/superpowers/specs/2026-05-30-package-json-as-fact-design.md",
         "crates/core/src/path.rs",
         "crates/core/src/interner.rs",
         "crates/core/src/ids.rs"
       ],
-      "interface_contract": "// In crates/core/src/path.rs\nuse crate::{interner::Interner, ids::FileId};\nuse std::path::Path;\n\n/// Walks up from `start`, probing `<ancestor>/<filename>` in the interner.\n/// Returns the FileId of the first match, or None if no ancestor contains\n/// the named file. The interner's keyspace is the set of discovered workspace\n/// files; an absent path means the named file does not exist in this branch.\n///\n/// `start` may itself be the file path or a directory; in either case the walk\n/// begins at `start`'s parent and ascends to the root.\npub fn nearest_ancestor_file(\n    interner: &Interner,\n    start: &Path,\n    filename: &str,\n) -> Option<FileId> {\n    let start_dir = if start.is_dir() { start } else { start.parent()? };\n    for ancestor in start_dir.ancestors() {\n        let candidate = ancestor.join(filename);\n        let candidate_str = candidate.to_str()?;\n        if let Some(intern_id) = interner.lookup(candidate_str) {\n            return Some(FileId::new(intern_id));\n        }\n    }\n    None\n}",
-      "test_file": "crates/core/tests/path_tests.rs",
-      "test_filter": "path_tests::nearest_ancestor_file",
-      "verify_command": "cargo xtask verify --filter path_tests::nearest_ancestor_file",
       "deliverables": [
         "crates/core/src/path.rs",
         "crates/core/tests/path_tests.rs"
       ],
+      "depends_on": [
+        "PJF-001"
+      ],
+      "id": "PJF-005",
+      "interface_contract": "// In crates/core/src/path.rs\nuse crate::{interner::Interner, ids::FileId};\nuse std::path::Path;\n\n/// Walks up from `start`, probing `<ancestor>/<filename>` in the interner.\n/// Returns the FileId of the first match, or None if no ancestor contains\n/// the named file. The interner's keyspace is the set of discovered workspace\n/// files; an absent path means the named file does not exist in this branch.\n///\n/// `start` may itself be the file path or a directory; in either case the walk\n/// begins at `start`'s parent and ascends to the root.\npub fn nearest_ancestor_file(\n    interner: &Interner,\n    start: &Path,\n    filename: &str,\n) -> Option<FileId> {\n    let start_dir = if start.is_dir() { start } else { start.parent()? };\n    for ancestor in start_dir.ancestors() {\n        let candidate = ancestor.join(filename);\n        let candidate_str = candidate.to_str()?;\n        if let Some(intern_id) = interner.lookup(candidate_str) {\n            return Some(FileId::new(intern_id));\n        }\n    }\n    None\n}",
+      "objective": "Add a generic primitive path::nearest_ancestor_file(interner, start, filename) -> Option<FileId> in crates/core/src/path.rs that walks up from a starting path and returns the first interned FileId for `<ancestor>/<filename>`. Reusable across package.json, tsconfig.json, bunfig.toml, etc. The Interner stays a pure string interner.",
       "smart": {
-        "specific": "Adds nearest_ancestor_file fn in crates/core/src/path.rs. Adds tests covering: file in same directory as start (1 hop); file 2 levels up; absent file (returns None); start path is a directory; multiple manifests on path (returns nearest = deepest match first).",
-        "measurable": "cargo xtask verify --filter path_tests::nearest_ancestor_file exits 0 with at least 5 cases passing.",
         "actionable": "Yes — full function body in interface_contract; Interner::lookup already exists; FileId construction is documented.",
+        "measurable": "cargo xtask verify --filter path_tests::nearest_ancestor_file exits 0 with at least 5 cases passing.",
         "relevant": "PJF-009 builds nearest_package_json on top. PJF-013 deletes PackageImportsReducer's bespoke ancestor walk in favour of this primitive.",
+        "specific": "Adds nearest_ancestor_file fn in crates/core/src/path.rs. Adds tests covering: file in same directory as start (1 hop); file 2 levels up; absent file (returns None); start path is a directory; multiple manifests on path (returns nearest = deepest match first).",
         "timebound": "Yes — single function + tests, single agent session."
-      }
+      },
+      "status": "pending",
+      "test_file": "crates/core/tests/path_tests.rs",
+      "test_filter": "path_tests::nearest_ancestor_file",
+      "title": "Add path::nearest_ancestor_file primitive",
+      "verify_command": "cargo xtask verify --filter path_tests::nearest_ancestor_file"
     },
     {
-      "id": "PJF-006",
-      "title": "Register TypeTag::PackageJson and PACKAGE_JSON_KEY",
-      "status": "pending",
-      "depends_on": ["PJF-003", "PJF-004"],
-      "objective": "Add a TypeTag::PackageJson variant to the annotations registry in crates/core/src/annotations.rs and define PACKAGE_JSON_KEY: AnnotationKey<PackageJson> as a public constant. This is the typed slot the collector (PJF-007) writes to and consumers (PJF-009) read from.",
       "context_files": [
         "docs/superpowers/specs/2026-05-30-package-json-as-fact-design.md",
         "crates/core/src/annotations.rs",
         "crates/core/src/package_json.rs",
         "crates/facts/src/custom/bun_config.rs"
       ],
-      "interface_contract": "// In crates/core/src/annotations.rs\npub enum TypeTag {\n    // ... existing 22 variants ...\n    PackageJson,  // new — assign the next free discriminant (23)\n}\n// Extend the byte-to-variant conversion in TypeTag::from_byte (or equivalent)\n// to include the new variant.\n\n// In crates/core/src/package_json.rs\nuse soll_core::annotations::{AnnotationKey, TypeTag};\npub const PACKAGE_JSON_KEY: AnnotationKey<PackageJson> =\n    AnnotationKey::new(\"package_json\", TypeTag::PackageJson);\n\n// PackageJson must implement Serialize + DeserializeOwned (derive on the struct and on Workspaces) so it can be stored/retrieved via the annotations API.\n#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]\npub struct PackageJson { /* fields */ }\n\n#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]\npub enum Workspaces { /* variants */ }",
-      "test_file": "crates/core/tests/package_json_tests.rs",
-      "test_filter": "package_json_tests::annotation_roundtrip",
-      "verify_command": "cargo xtask verify --filter package_json_tests::annotation_roundtrip",
       "deliverables": [
         "crates/core/src/annotations.rs",
         "crates/core/src/package_json.rs",
         "crates/core/tests/package_json_tests.rs"
       ],
+      "depends_on": [
+        "PJF-003",
+        "PJF-004"
+      ],
+      "id": "PJF-006",
+      "interface_contract": "// In crates/core/src/annotations.rs\npub enum TypeTag {\n    // ... existing 22 variants ...\n    PackageJson,  // new — assign the next free discriminant (23)\n}\n// Extend the byte-to-variant conversion in TypeTag::from_byte (or equivalent)\n// to include the new variant.\n\n// In crates/core/src/package_json.rs\nuse soll_core::annotations::{AnnotationKey, TypeTag};\npub const PACKAGE_JSON_KEY: AnnotationKey<PackageJson> =\n    AnnotationKey::new(\"package_json\", TypeTag::PackageJson);\n\n// PackageJson must implement Serialize + DeserializeOwned (derive on the struct and on Workspaces) so it can be stored/retrieved via the annotations API.\n#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]\npub struct PackageJson { /* fields */ }\n\n#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]\npub enum Workspaces { /* variants */ }",
+      "objective": "Add a TypeTag::PackageJson variant to the annotations registry in crates/core/src/annotations.rs and define PACKAGE_JSON_KEY: AnnotationKey<PackageJson> as a public constant. This is the typed slot the collector (PJF-007) writes to and consumers (PJF-009) read from.",
       "smart": {
-        "specific": "Adds TypeTag::PackageJson variant + byte-to-variant arm in crates/core/src/annotations.rs. Adds PACKAGE_JSON_KEY public const in crates/core/src/package_json.rs. Adds Serialize + Deserialize derives on PackageJson and Workspaces. Adds an annotation_roundtrip test: construct a PackageJson, insert via AnnotationBag::set, retrieve via get, assert equality.",
-        "measurable": "cargo xtask verify --filter package_json_tests::annotation_roundtrip exits 0.",
         "actionable": "Yes — pattern is identical to TypeTag::BunConfig + BUN_CONFIG_KEY in crates/facts/src/custom/bun_config.rs (and TypeTag enum has 22 existing precedents).",
+        "measurable": "cargo xtask verify --filter package_json_tests::annotation_roundtrip exits 0.",
         "relevant": "PJF-007 (collector) sets the annotation under this key. PJF-009 (helpers) reads it.",
+        "specific": "Adds TypeTag::PackageJson variant + byte-to-variant arm in crates/core/src/annotations.rs. Adds PACKAGE_JSON_KEY public const in crates/core/src/package_json.rs. Adds Serialize + Deserialize derives on PackageJson and Workspaces. Adds an annotation_roundtrip test: construct a PackageJson, insert via AnnotationBag::set, retrieve via get, assert equality.",
         "timebound": "Yes — one variant, one const, derives, one test. Single agent session."
-      }
+      },
+      "status": "pending",
+      "test_file": "crates/core/tests/package_json_tests.rs",
+      "test_filter": "package_json_tests::annotation_roundtrip",
+      "title": "Register TypeTag::PackageJson and PACKAGE_JSON_KEY",
+      "verify_command": "cargo xtask verify --filter package_json_tests::annotation_roundtrip"
     },
     {
-      "id": "PJF-007",
-      "title": "Implement PackageJsonCollector",
-      "status": "pending",
-      "depends_on": ["PJF-002", "PJF-006"],
-      "objective": "Implement PackageJsonCollector in crates/facts/src/custom/package_json.rs following the established data-file collector pattern (modelled on BunConfigCollector). It declares a data_file_filter of `**/package.json`, matches on AstContext::Json, calls PackageJson::from_json_value, and writes the result under PACKAGE_JSON_KEY.",
       "context_files": [
         "docs/superpowers/specs/2026-05-30-package-json-as-fact-design.md",
         "crates/facts/src/custom/bun_config.rs",
@@ -195,167 +254,182 @@
         "crates/facts/tests/bun_config_collector_tests.rs",
         "crates/core/src/package_json.rs"
       ],
-      "interface_contract": "// crates/facts/src/custom/package_json.rs\nuse soll_core::package_json::{PackageJson, PACKAGE_JSON_KEY};\nuse crate::custom::traits::{\n    AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector, FileFilter,\n};\n\npub struct PackageJsonCollector {\n    data_file_filter: FileFilter,\n}\n\nimpl PackageJsonCollector {\n    pub fn new() -> Self {\n        Self {\n            data_file_filter: FileFilter::Glob(vec![\"**/package.json\".to_owned()]),\n        }\n    }\n}\n\nimpl Default for PackageJsonCollector {\n    fn default() -> Self { Self::new() }\n}\n\nimpl FactCollector for PackageJsonCollector {\n    fn name(&self) -> &str { \"package_json\" }\n    fn ast_requirement(&self) -> AstRequirement { AstRequirement::None } // data-file collectors don't need an AST\n    fn data_file_filter(&self) -> Option<&FileFilter> { Some(&self.data_file_filter) }\n\n    fn collect(\n        &self,\n        _ctx: &CollectorContext,\n        ast: &AstContext<'_>,\n        _diagnostics: &mut soll_core::DiagnosticBag,\n    ) -> CollectorOutput {\n        let value = match ast {\n            AstContext::Json { value } => value,\n            _ => return CollectorOutput::default(),\n        };\n        let pkg = PackageJson::from_json_value(value);\n        let mut output = CollectorOutput::default();\n        output.annotations.set(&PACKAGE_JSON_KEY, &pkg);\n        output\n    }\n}\n\n// Also register the new module in crates/facts/src/custom/mod.rs:\n// pub mod package_json;",
-      "test_file": "crates/facts/tests/package_json_collector_tests.rs",
-      "test_filter": "package_json_collector_tests",
-      "verify_command": "cargo xtask verify --filter package_json_collector_tests",
       "deliverables": [
         "crates/facts/src/custom/package_json.rs",
         "crates/facts/src/custom/mod.rs",
         "crates/facts/tests/package_json_collector_tests.rs"
       ],
+      "depends_on": [
+        "PJF-002",
+        "PJF-006"
+      ],
+      "id": "PJF-007",
+      "interface_contract": "// crates/facts/src/custom/package_json.rs\nuse soll_core::package_json::{PackageJson, PACKAGE_JSON_KEY};\nuse crate::custom::traits::{\n    AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector, FileFilter,\n};\n\npub struct PackageJsonCollector {\n    data_file_filter: FileFilter,\n}\n\nimpl PackageJsonCollector {\n    pub fn new() -> Self {\n        Self {\n            data_file_filter: FileFilter::Glob(vec![\"**/package.json\".to_owned()]),\n        }\n    }\n}\n\nimpl Default for PackageJsonCollector {\n    fn default() -> Self { Self::new() }\n}\n\nimpl FactCollector for PackageJsonCollector {\n    fn name(&self) -> &str { \"package_json\" }\n    fn ast_requirement(&self) -> AstRequirement { AstRequirement::None } // data-file collectors don't need an AST\n    fn data_file_filter(&self) -> Option<&FileFilter> { Some(&self.data_file_filter) }\n\n    fn collect(\n        &self,\n        _ctx: &CollectorContext,\n        ast: &AstContext<'_>,\n        _diagnostics: &mut soll_core::DiagnosticBag,\n    ) -> CollectorOutput {\n        let value = match ast {\n            AstContext::Json { value } => value,\n            _ => return CollectorOutput::default(),\n        };\n        let pkg = PackageJson::from_json_value(value);\n        let mut output = CollectorOutput::default();\n        output.annotations.set(&PACKAGE_JSON_KEY, &pkg);\n        output\n    }\n}\n\n// Also register the new module in crates/facts/src/custom/mod.rs:\n// pub mod package_json;",
+      "objective": "Implement PackageJsonCollector in crates/facts/src/custom/package_json.rs following the established data-file collector pattern (modelled on BunConfigCollector). It declares a data_file_filter of `**/package.json`, matches on AstContext::Json, calls PackageJson::from_json_value, and writes the result under PACKAGE_JSON_KEY.",
       "smart": {
-        "specific": "Creates crates/facts/src/custom/package_json.rs implementing PackageJsonCollector exactly as specified. Adds `pub mod package_json;` to crates/facts/src/custom/mod.rs. Creates crates/facts/tests/package_json_collector_tests.rs modelled on bun_config_collector_tests.rs with at least 3 tests: (1) collector matches **/package.json; (2) given AstContext::Json with all fields, the output annotation round-trips to the expected PackageJson; (3) given a non-Json AstContext (e.g. None or TypeScript), the collector returns CollectorOutput::default().",
-        "measurable": "cargo xtask verify --filter package_json_collector_tests exits 0 with all three tests passing.",
         "actionable": "Yes — interface_contract gives the full collector; bun_config.rs (lines 1-200) is the line-for-line template; PJF-002 and PJF-006 establish from_json_value and PACKAGE_JSON_KEY.",
+        "measurable": "cargo xtask verify --filter package_json_collector_tests exits 0 with all three tests passing.",
         "relevant": "PJF-008 conditionally registers this collector. Every consumer migration (PJF-010..014) consumes the annotation it writes.",
+        "specific": "Creates crates/facts/src/custom/package_json.rs implementing PackageJsonCollector exactly as specified. Adds `pub mod package_json;` to crates/facts/src/custom/mod.rs. Creates crates/facts/tests/package_json_collector_tests.rs modelled on bun_config_collector_tests.rs with at least 3 tests: (1) collector matches **/package.json; (2) given AstContext::Json with all fields, the output annotation round-trips to the expected PackageJson; (3) given a non-Json AstContext (e.g. None or TypeScript), the collector returns CollectorOutput::default().",
         "timebound": "Yes — one struct + 4 trait methods + 3 tests, single agent session."
-      }
+      },
+      "status": "pending",
+      "test_file": "crates/facts/tests/package_json_collector_tests.rs",
+      "test_filter": "package_json_collector_tests",
+      "title": "Implement PackageJsonCollector",
+      "verify_command": "cargo xtask verify --filter package_json_collector_tests"
     },
     {
-      "id": "PJF-008",
-      "title": "Conditional registration: needs_package_json predicate",
-      "status": "pending",
-      "depends_on": ["PJF-007"],
-      "objective": "Add a needs_package_json(config) predicate and wire it into FactCollectorRegistry::with_defaults so PackageJsonCollector registers only when at least one active consumer provision needs PackageJson (workspaces, package-manager, package-imports). core_only configs do not register the collector and incur zero per-manifest work.",
       "context_files": [
         "docs/superpowers/specs/2026-05-30-package-json-as-fact-design.md",
         "crates/facts/src/custom/registry.rs",
         "crates/core/src/config.rs"
       ],
-      "interface_contract": "// In crates/core/src/config.rs (or a new helper module if preferred)\nimpl SollConfig {\n    /// Returns true when at least one consumer of the PackageJson fact is active.\n    pub fn needs_package_json(&self) -> bool {\n        self.resolve.workspaces\n            || self.resolve.package_manager\n            || self.resolve.package_imports\n    }\n}\n// Note: provision fields are still `bool` at this point — the tri-state lands\n// in the follow-up spec. Once tri-state arrives, this predicate switches to\n// `.is_active()` calls; the call site doesn't change.\n\n// In crates/facts/src/custom/registry.rs\nimpl FactCollectorRegistry {\n    /// Returns a registry with all default collectors AND the package.json\n    /// collector when config-driven consumers require it.\n    pub fn with_defaults_for(config: &SollConfig) -> Self {\n        let mut reg = Self::with_defaults();\n        if config.needs_package_json() {\n            reg = reg.add(Box::new(PackageJsonCollector::new()));\n        }\n        reg\n    }\n}\n// with_defaults() itself does NOT register PackageJsonCollector unconditionally;\n// it stays as the no-config-context default. with_defaults_for is the new\n// config-aware entry point that callers (CLI, integration tests) use.",
-      "test_file": "crates/facts/tests/registry_tests.rs",
-      "test_filter": "registry_tests::package_json_conditional",
-      "verify_command": "cargo xtask verify --filter registry_tests::package_json_conditional",
       "deliverables": [
         "crates/core/src/config.rs",
         "crates/facts/src/custom/registry.rs",
         "crates/facts/tests/registry_tests.rs"
       ],
+      "depends_on": [
+        "PJF-007"
+      ],
+      "id": "PJF-008",
+      "interface_contract": "// In crates/core/src/config.rs (or a new helper module if preferred)\nimpl SollConfig {\n    /// Returns true when at least one consumer of the PackageJson fact is active.\n    pub fn needs_package_json(&self) -> bool {\n        self.resolve.workspaces\n            || self.resolve.package_manager\n            || self.resolve.package_imports\n    }\n}\n// Note: provision fields are still `bool` at this point — the tri-state lands\n// in the follow-up spec. Once tri-state arrives, this predicate switches to\n// `.is_active()` calls; the call site doesn't change.\n\n// In crates/facts/src/custom/registry.rs\nimpl FactCollectorRegistry {\n    /// Returns a registry with all default collectors AND the package.json\n    /// collector when config-driven consumers require it.\n    pub fn with_defaults_for(config: &SollConfig) -> Self {\n        let mut reg = Self::with_defaults();\n        if config.needs_package_json() {\n            reg = reg.add(Box::new(PackageJsonCollector::new()));\n        }\n        reg\n    }\n}\n// with_defaults() itself does NOT register PackageJsonCollector unconditionally;\n// it stays as the no-config-context default. with_defaults_for is the new\n// config-aware entry point that callers (CLI, integration tests) use.",
+      "objective": "Add a needs_package_json(config) predicate and wire it into FactCollectorRegistry::with_defaults so PackageJsonCollector registers only when at least one active consumer provision needs PackageJson (workspaces, package-manager, package-imports). core_only configs do not register the collector and incur zero per-manifest work.",
       "smart": {
-        "specific": "Adds SollConfig::needs_package_json on the config struct. Adds FactCollectorRegistry::with_defaults_for(config). Updates the CLI's registry construction (crates/cli/src/graph_builder.rs or equivalent — confirmed during implementation) to call with_defaults_for. Adds 3 tests: (1) core_only config → collector absent; (2) workspaces enabled → collector present; (3) only package-imports enabled → collector present.",
-        "measurable": "cargo xtask verify --filter registry_tests::package_json_conditional exits 0 with all three cases.",
         "actionable": "Yes — predicate is 3-line; registry method is a one-line conditional add; CLI integration point is the existing graph_builder helper. Existing collectors like jest_mock/dynamic_require already have similar config-driven wiring as reference.",
+        "measurable": "cargo xtask verify --filter registry_tests::package_json_conditional exits 0 with all three cases.",
         "relevant": "Without conditional registration, core_only runs would pay per-manifest parse cost. Subsequent tasks (PJF-010..014) read from FactsMap, which is empty when the collector didn't run — so the activation predicate must correctly catch every consumer in this spec's scope.",
+        "specific": "Adds SollConfig::needs_package_json on the config struct. Adds FactCollectorRegistry::with_defaults_for(config). Updates the CLI's registry construction (crates/cli/src/graph_builder.rs or equivalent — confirmed during implementation) to call with_defaults_for. Adds 3 tests: (1) core_only config → collector absent; (2) workspaces enabled → collector present; (3) only package-imports enabled → collector present.",
         "timebound": "Yes — three small additions + three tests, single agent session."
-      }
+      },
+      "status": "pending",
+      "test_file": "crates/facts/tests/registry_tests.rs",
+      "test_filter": "registry_tests::package_json_conditional",
+      "title": "Conditional registration: needs_package_json predicate",
+      "verify_command": "cargo xtask verify --filter registry_tests::package_json_conditional"
     },
     {
-      "id": "PJF-009",
-      "title": "Add package_json_for + nearest_package_json helpers",
-      "status": "pending",
-      "depends_on": ["PJF-005", "PJF-006"],
-      "objective": "Add two typed helpers next to PackageJson: package_json_for(facts, id) for direct lookup by manifest FileId, and nearest_package_json(facts, interner, start) that composes nearest_ancestor_file + package_json_for so consumers don't repeat the boilerplate.",
       "context_files": [
         "docs/superpowers/specs/2026-05-30-package-json-as-fact-design.md",
         "crates/core/src/package_json.rs",
         "crates/core/src/path.rs",
         "crates/facts/src/types.rs"
       ],
-      "interface_contract": "// In crates/core/src/package_json.rs\nuse crate::{interner::Interner, ids::FileId, path::nearest_ancestor_file};\nuse soll_facts::types::FactsMap;\nuse std::path::Path;\n\n// IMPORTANT: AnnotationBag::get<T> in crates/core/src/annotations.rs has signature\n//   pub fn get<T: DeserializeOwned>(&self, key: &AnnotationKey<T>) -> Option<T>\n// It returns Option<T> by VALUE (deserialised from the stored bytes), not Option<&T>.\n// So these helpers return owned PackageJson, not borrowed.\n//\n// Performance note: each call deserialises. PackageImportsReducer (PJF-013) calls\n// nearest_package_json once per # import, walking ancestors. Per-call cost is the\n// postcard deserialise of one PackageJson. This is faster than the current\n// serde_json::from_str path it replaces, but it is NOT a cached Arc<PackageJson>\n// like the old PackageJsonCache. If profiling later shows this is a hot path,\n// an L1 in-memory deserialise cache is a separate follow-up; out of scope here.\n\n/// Lookup by manifest FileId. Deserialises on every call.\npub fn package_json_for(facts: &FactsMap, id: FileId) -> Option<PackageJson> {\n    facts.get(id).and_then(|f| f.annotations.get(&PACKAGE_JSON_KEY))\n}\n\n/// Walk up from `start` to find the nearest `package.json` fact.\npub fn nearest_package_json(\n    facts: &FactsMap,\n    interner: &Interner,\n    start: &Path,\n) -> Option<PackageJson> {\n    let id = nearest_ancestor_file(interner, start, \"package.json\")?;\n    package_json_for(facts, id)\n}",
-      "test_file": "crates/core/tests/package_json_tests.rs",
-      "test_filter": "package_json_tests::helpers",
-      "verify_command": "cargo xtask verify --filter package_json_tests::helpers",
       "deliverables": [
         "crates/core/src/package_json.rs",
         "crates/core/tests/package_json_tests.rs"
       ],
+      "depends_on": [
+        "PJF-005",
+        "PJF-006"
+      ],
+      "id": "PJF-009",
+      "interface_contract": "// In crates/core/src/package_json.rs\nuse crate::{interner::Interner, ids::FileId, path::nearest_ancestor_file};\nuse soll_facts::types::FactsMap;\nuse std::path::Path;\n\n// IMPORTANT: AnnotationBag::get<T> in crates/core/src/annotations.rs has signature\n//   pub fn get<T: DeserializeOwned>(&self, key: &AnnotationKey<T>) -> Option<T>\n// It returns Option<T> by VALUE (deserialised from the stored bytes), not Option<&T>.\n// So these helpers return owned PackageJson, not borrowed.\n//\n// Performance note: each call deserialises. PackageImportsReducer (PJF-013) calls\n// nearest_package_json once per # import, walking ancestors. Per-call cost is the\n// postcard deserialise of one PackageJson. This is faster than the current\n// serde_json::from_str path it replaces, but it is NOT a cached Arc<PackageJson>\n// like the old PackageJsonCache. If profiling later shows this is a hot path,\n// an L1 in-memory deserialise cache is a separate follow-up; out of scope here.\n\n/// Lookup by manifest FileId. Deserialises on every call.\npub fn package_json_for(facts: &FactsMap, id: FileId) -> Option<PackageJson> {\n    facts.get(id).and_then(|f| f.annotations.get(&PACKAGE_JSON_KEY))\n}\n\n/// Walk up from `start` to find the nearest `package.json` fact.\npub fn nearest_package_json(\n    facts: &FactsMap,\n    interner: &Interner,\n    start: &Path,\n) -> Option<PackageJson> {\n    let id = nearest_ancestor_file(interner, start, \"package.json\")?;\n    package_json_for(facts, id)\n}",
+      "objective": "Add two typed helpers next to PackageJson: package_json_for(facts, id) for direct lookup by manifest FileId, and nearest_package_json(facts, interner, start) that composes nearest_ancestor_file + package_json_for so consumers don't repeat the boilerplate.",
       "smart": {
-        "specific": "Adds package_json_for + nearest_package_json fns in crates/core/src/package_json.rs returning Option<PackageJson> (owned, matching AnnotationBag::get's DeserializeOwned signature). Adds tests with a fixture FactsMap containing a manifest fact: (1) package_json_for hits; (2) package_json_for misses for an absent id; (3) nearest_package_json finds a manifest 1 hop up; (4) nearest_package_json finds a manifest 2 hops up; (5) nearest_package_json returns None when no manifest exists in any ancestor.",
-        "measurable": "cargo xtask verify --filter package_json_tests::helpers exits 0 with all 5 cases.",
         "actionable": "Yes — the helpers compose existing primitives. The one ambiguity (annotation return type) is explicitly flagged in the interface_contract.",
+        "measurable": "cargo xtask verify --filter package_json_tests::helpers exits 0 with all 5 cases.",
         "relevant": "PJF-010..014 call these helpers instead of open-coding the FactsMap traversal.",
+        "specific": "Adds package_json_for + nearest_package_json fns in crates/core/src/package_json.rs returning Option<PackageJson> (owned, matching AnnotationBag::get's DeserializeOwned signature). Adds tests with a fixture FactsMap containing a manifest fact: (1) package_json_for hits; (2) package_json_for misses for an absent id; (3) nearest_package_json finds a manifest 1 hop up; (4) nearest_package_json finds a manifest 2 hops up; (5) nearest_package_json returns None when no manifest exists in any ancestor.",
         "timebound": "Yes — two helpers + 5 tests, single agent session."
-      }
+      },
+      "status": "pending",
+      "test_file": "crates/core/tests/package_json_tests.rs",
+      "test_filter": "package_json_tests::helpers",
+      "title": "Add package_json_for + nearest_package_json helpers",
+      "verify_command": "cargo xtask verify --filter package_json_tests::helpers"
     },
     {
-      "id": "PJF-010",
-      "title": "Migrate package_json_discovery.rs to FactsMap",
-      "status": "pending",
-      "depends_on": ["PJF-003", "PJF-009"],
-      "objective": "Rewrite PackageJsonWorkspaceDiscovery::discover in crates/resolver/src/package_json_discovery.rs to read pkg.workspaces from the FactsMap via package_json_for. Delete the ad-hoc vfs.read_to_string + serde_json::from_str block and the extract_workspace_patterns helper.",
       "context_files": [
         "docs/superpowers/specs/2026-05-30-package-json-as-fact-design.md",
         "crates/resolver/src/package_json_discovery.rs",
         "crates/resolver/tests/composite_discovery_tests.rs",
         "crates/core/src/package_json.rs"
       ],
-      "interface_contract": "// crates/resolver/src/package_json_discovery.rs\n// The `discover` method signature gains a FactsMap + Interner parameter\n// (or accepts a richer context type — exact shape decided by the existing\n// WorkspaceDiscovery trait; threading the new params through the call site\n// is part of this task).\n//\n// New body of discover() — pseudocode:\n//   1. Look up root/package.json's FileId via interner.\n//   2. Read PackageJson via package_json_for(facts, id).\n//   3. Extract pkg.workspaces; if None → WorkspaceDiscoveryFailed (no workspaces field).\n//   4. Call expand_workspace_globs with pkg.workspaces.patterns().\n//\n// Deletions:\n//   - extract_workspace_patterns fn (lines 142-170 — replaced by pkg.workspaces).\n//   - vfs.read_to_string + serde_json::from_str block in discover() (lines 85-110).\n//   - ErrorCode::WorkspaceDiscoveryFailed diagnostic arms for \"failed to read\" and \"invalid JSON\" — these become impossible because the facts pipeline surfaces parse errors uniformly.",
-      "test_file": "crates/resolver/tests/composite_discovery_tests.rs",
-      "test_filter": "composite_discovery_tests",
-      "verify_command": "cargo xtask verify --filter composite_discovery",
       "deliverables": [
         "crates/resolver/src/package_json_discovery.rs",
         "crates/resolver/tests/composite_discovery_tests.rs"
       ],
+      "depends_on": [
+        "PJF-003",
+        "PJF-009"
+      ],
+      "id": "PJF-010",
+      "interface_contract": "// crates/resolver/src/package_json_discovery.rs\n// The `discover` method signature gains a FactsMap + Interner parameter\n// (or accepts a richer context type — exact shape decided by the existing\n// WorkspaceDiscovery trait; threading the new params through the call site\n// is part of this task).\n//\n// New body of discover() — pseudocode:\n//   1. Look up root/package.json's FileId via interner.\n//   2. Read PackageJson via package_json_for(facts, id).\n//   3. Extract pkg.workspaces; if None → WorkspaceDiscoveryFailed (no workspaces field).\n//   4. Call expand_workspace_globs with pkg.workspaces.patterns().\n//\n// Deletions:\n//   - extract_workspace_patterns fn (lines 142-170 — replaced by pkg.workspaces).\n//   - vfs.read_to_string + serde_json::from_str block in discover() (lines 85-110).\n//   - ErrorCode::WorkspaceDiscoveryFailed diagnostic arms for \"failed to read\" and \"invalid JSON\" — these become impossible because the facts pipeline surfaces parse errors uniformly.",
+      "objective": "Rewrite PackageJsonWorkspaceDiscovery::discover in crates/resolver/src/package_json_discovery.rs to read pkg.workspaces from the FactsMap via package_json_for. Delete the ad-hoc vfs.read_to_string + serde_json::from_str block and the extract_workspace_patterns helper.",
       "smart": {
-        "specific": "Rewrites discover() in package_json_discovery.rs to read from FactsMap. Deletes extract_workspace_patterns (~28 LOC) and the I/O+parse block (~25 LOC). Adjusts callers in crates/resolver/src/composite_discovery.rs to pass FactsMap + Interner. Updates existing composite_discovery_tests.rs fixtures to populate the FactsMap with workspace-root PackageJson annotations before calling discover.",
-        "measurable": "cargo xtask verify --filter composite_discovery exits 0. All previously-passing workspace discovery tests still pass. Existing extract_workspace_patterns + ad-hoc parse are gone (grep returns zero hits in crates/resolver/src/package_json_discovery.rs for `extract_workspace_patterns` and for `serde_json::from_str`).",
         "actionable": "Yes — the new shape is documented; the deletions are line-specific; existing tests provide the behavioural envelope. WorkspaceDiscovery trait changes are localised to one or two implementors.",
+        "measurable": "cargo xtask verify --filter composite_discovery exits 0. All previously-passing workspace discovery tests still pass. Existing extract_workspace_patterns + ad-hoc parse are gone (grep returns zero hits in crates/resolver/src/package_json_discovery.rs for `extract_workspace_patterns` and for `serde_json::from_str`).",
         "relevant": "Largest single migration in this spec; removes the most-cited example of \"ad-hoc PackageJson parsing\". PJF-018 may further collapse the file if it shrinks to a single function.",
+        "specific": "Rewrites discover() in package_json_discovery.rs to read from FactsMap. Deletes extract_workspace_patterns (~28 LOC) and the I/O+parse block (~25 LOC). Adjusts callers in crates/resolver/src/composite_discovery.rs to pass FactsMap + Interner. Updates existing composite_discovery_tests.rs fixtures to populate the FactsMap with workspace-root PackageJson annotations before calling discover.",
         "timebound": "Yes, but on the heavier side — single agent session, possibly 90+ minutes."
-      }
+      },
+      "status": "pending",
+      "test_file": "crates/resolver/tests/composite_discovery_tests.rs",
+      "test_filter": "composite_discovery_tests",
+      "title": "Migrate package_json_discovery.rs to FactsMap",
+      "verify_command": "cargo xtask verify --filter composite_discovery"
     },
     {
-      "id": "PJF-011",
-      "title": "Migrate workspace_util.rs to FactsMap",
-      "status": "pending",
-      "depends_on": ["PJF-009"],
-      "objective": "Rewrite the parallel rayon block in crates/resolver/src/workspace_util.rs that calls PackageJson::from_path on each candidate workspace directory. Instead, look up each candidate's package.json via the interner and read its PackageJson from FactsMap.",
       "context_files": [
         "docs/superpowers/specs/2026-05-30-package-json-as-fact-design.md",
         "crates/resolver/src/workspace_util.rs",
         "crates/core/src/package_json.rs"
       ],
-      "interface_contract": "// crates/resolver/src/workspace_util.rs lines 170-200 currently:\n//   filtered_candidates.par_iter()\n//     .filter_map(|entry| {\n//         let pkg_json_path = entry.join(\"package.json\");\n//         let pkg = PackageJson::from_path(&pkg_json_path, vfs).ok()?;\n//         ...\n//     })\n//\n// Becomes:\n//   filtered_candidates.par_iter()\n//     .filter_map(|entry| {\n//         let pkg_json_path = entry.join(\"package.json\");\n//         let id = FileId::new(interner.lookup(pkg_json_path.to_str()?)?);\n//         let pkg = package_json_for(facts, id)?;\n//         ...\n//     })\n//\n// expand_workspace_globs signature grows: it takes &FactsMap + &Interner.\n// The callers (PJF-010's package_json_discovery) propagate them.",
-      "test_file": "crates/resolver/tests/workspace_subpath_source_tests.rs",
-      "test_filter": "workspace_subpath_source_tests",
-      "verify_command": "cargo xtask verify --filter workspace_subpath_source",
       "deliverables": [
         "crates/resolver/src/workspace_util.rs",
         "crates/resolver/tests/workspace_subpath_source_tests.rs"
       ],
+      "depends_on": [
+        "PJF-009"
+      ],
+      "id": "PJF-011",
+      "interface_contract": "// crates/resolver/src/workspace_util.rs lines 170-200 currently:\n//   filtered_candidates.par_iter()\n//     .filter_map(|entry| {\n//         let pkg_json_path = entry.join(\"package.json\");\n//         let pkg = PackageJson::from_path(&pkg_json_path, vfs).ok()?;\n//         ...\n//     })\n//\n// Becomes:\n//   filtered_candidates.par_iter()\n//     .filter_map(|entry| {\n//         let pkg_json_path = entry.join(\"package.json\");\n//         let id = FileId::new(interner.lookup(pkg_json_path.to_str()?)?);\n//         let pkg = package_json_for(facts, id)?;\n//         ...\n//     })\n//\n// expand_workspace_globs signature grows: it takes &FactsMap + &Interner.\n// The callers (PJF-010's package_json_discovery) propagate them.",
+      "objective": "Rewrite the parallel rayon block in crates/resolver/src/workspace_util.rs that calls PackageJson::from_path on each candidate workspace directory. Instead, look up each candidate's package.json via the interner and read its PackageJson from FactsMap.",
       "smart": {
-        "specific": "Replaces PackageJson::from_path call in workspace_util.rs lines ~170-200 with package_json_for(facts, id). Threads &FactsMap + &Interner through expand_workspace_globs signature. Updates affected tests to populate FactsMap.",
-        "measurable": "cargo xtask verify --filter workspace_subpath_source exits 0. grep for `PackageJson::from_path` in crates/resolver/src/workspace_util.rs returns zero hits.",
         "actionable": "Yes — the diff is mechanical; the new function signatures are documented; the FactsMap was already threaded through to discover() in PJF-010 so it's reachable here.",
+        "measurable": "cargo xtask verify --filter workspace_subpath_source exits 0. grep for `PackageJson::from_path` in crates/resolver/src/workspace_util.rs returns zero hits.",
         "relevant": "Second-largest consumer. After this lands, workspace_util has no I/O for manifest reads.",
+        "specific": "Replaces PackageJson::from_path call in workspace_util.rs lines ~170-200 with package_json_for(facts, id). Threads &FactsMap + &Interner through expand_workspace_globs signature. Updates affected tests to populate FactsMap.",
         "timebound": "Yes — single agent session."
-      }
+      },
+      "status": "pending",
+      "test_file": "crates/resolver/tests/workspace_subpath_source_tests.rs",
+      "test_filter": "workspace_subpath_source_tests",
+      "title": "Migrate workspace_util.rs to FactsMap",
+      "verify_command": "cargo xtask verify --filter workspace_subpath_source"
     },
     {
-      "id": "PJF-012",
-      "title": "Migrate typescript.rs exports lookup to FactsMap",
-      "status": "pending",
-      "depends_on": ["PJF-009"],
-      "objective": "In crates/resolver/src/typescript.rs, replace the PackageJson::from_path call used for the exports map subpath resolution with a FactsMap lookup via package_json_for.",
       "context_files": [
         "docs/superpowers/specs/2026-05-30-package-json-as-fact-design.md",
         "crates/resolver/src/typescript.rs",
         "crates/resolver/tests/package_json_tests.rs"
       ],
-      "interface_contract": "// crates/resolver/src/typescript.rs lines 250-280 currently:\n//   let pkg_json_path = pkg.path.join(\"package.json\");\n//   if let Ok(pkg_json) = PackageJson::from_path(&pkg_json_path, vfs) { ... }\n//\n// Becomes:\n//   let pkg_json_path = pkg.path.join(\"package.json\");\n//   if let Some(id) = pkg_json_path.to_str().and_then(|s| interner.lookup(s)).map(FileId::new) {\n//     if let Some(pkg_json) = package_json_for(facts, id) { ... }\n//   }\n//\n// The enclosing fn signature grows: + facts: &FactsMap, + interner: &Interner.\n// The callers (TypeScript resolver entry points) already have these in their\n// resolution context — the propagation is straightforward.",
-      "test_file": "crates/resolver/tests/condition_priority_tests.rs",
-      "test_filter": "condition_priority_tests",
-      "verify_command": "cargo xtask verify --filter condition_priority",
       "deliverables": [
         "crates/resolver/src/typescript.rs",
         "crates/resolver/tests/condition_priority_tests.rs"
       ],
+      "depends_on": [
+        "PJF-009"
+      ],
+      "id": "PJF-012",
+      "interface_contract": "// crates/resolver/src/typescript.rs lines 250-280 currently:\n//   let pkg_json_path = pkg.path.join(\"package.json\");\n//   if let Ok(pkg_json) = PackageJson::from_path(&pkg_json_path, vfs) { ... }\n//\n// Becomes:\n//   let pkg_json_path = pkg.path.join(\"package.json\");\n//   if let Some(id) = pkg_json_path.to_str().and_then(|s| interner.lookup(s)).map(FileId::new) {\n//     if let Some(pkg_json) = package_json_for(facts, id) { ... }\n//   }\n//\n// The enclosing fn signature grows: + facts: &FactsMap, + interner: &Interner.\n// The callers (TypeScript resolver entry points) already have these in their\n// resolution context — the propagation is straightforward.",
+      "objective": "In crates/resolver/src/typescript.rs, replace the PackageJson::from_path call used for the exports map subpath resolution with a FactsMap lookup via package_json_for.",
       "smart": {
-        "specific": "Replaces the PackageJson::from_path call in typescript.rs lines ~250-280 with package_json_for via FactsMap + Interner. Threads &FactsMap + &Interner through the enclosing fn signature and updates callers.",
-        "measurable": "cargo xtask verify --filter condition_priority exits 0. grep for `PackageJson::from_path` in crates/resolver/src/typescript.rs returns zero hits.",
         "actionable": "Yes — single call site, mechanical change.",
+        "measurable": "cargo xtask verify --filter condition_priority exits 0. grep for `PackageJson::from_path` in crates/resolver/src/typescript.rs returns zero hits.",
         "relevant": "Removes one of the three remaining from_path call sites before PJF-016 deletes the method.",
+        "specific": "Replaces the PackageJson::from_path call in typescript.rs lines ~250-280 with package_json_for via FactsMap + Interner. Threads &FactsMap + &Interner through the enclosing fn signature and updates callers.",
         "timebound": "Yes — single agent session."
-      }
+      },
+      "status": "pending",
+      "test_file": "crates/resolver/tests/condition_priority_tests.rs",
+      "test_filter": "condition_priority_tests",
+      "title": "Migrate typescript.rs exports lookup to FactsMap",
+      "verify_command": "cargo xtask verify --filter condition_priority"
     },
     {
-      "id": "PJF-013",
-      "title": "Migrate package_imports reducer, delete PackageJsonCache",
-      "status": "pending",
-      "depends_on": ["PJF-005", "PJF-009"],
-      "objective": "Rewrite PackageImportsReducer in crates/graph/src/reducer/builtins/package_imports.rs to use nearest_package_json instead of its bespoke ancestor walk + per-directory HashMap cache. Delete the PackageJsonCache type and all reducer_cache plumbing for it.",
       "context_files": [
         "docs/superpowers/specs/2026-05-30-package-json-as-fact-design.md",
         "crates/graph/src/reducer/builtins/package_imports.rs",
@@ -363,108 +437,121 @@
         "crates/core/src/package_json.rs",
         "crates/core/src/path.rs"
       ],
-      "interface_contract": "// crates/graph/src/reducer/builtins/package_imports.rs\n// Deletions:\n//   - type PackageJsonCache = HashMap<PathBuf, Option<Arc<PackageJson>>>;  (line 31)\n//   - All ctx.reducer_cache.get::<PackageJsonCache>() / insert pairs (~30 LOC inside resolve_with_cache)\n//   - resolve_with_cache helper itself — collapses into resolve\n//   - Bespoke `for ancestor in dir.ancestors()` walk\n//\n// New resolve body (pseudocode):\n//   fn resolve(&self, specifier: &ModuleSpecifier, abs_from: &Path, ctx: &ResolverContext) -> Resolution {\n//       // Only handle # specifiers; bail otherwise as today.\n//       let spec_str = ...;\n//       if !spec_str.starts_with('#') || spec_str.starts_with(\"#/\") {\n//           return Resolution::Skip;\n//       }\n//       let Some(pkg) = nearest_package_json(ctx.facts, ctx.interner, abs_from) else {\n//           return Resolution::Unresolved;\n//       };\n//       // Existing exports/imports resolution logic against `pkg`, unchanged.\n//       ...\n//   }\n//\n// The cache_scope() method on PackageImportsReducer becomes unused. Either:\n//   (a) keep it returning a sentinel CacheScope value if the trait requires it; OR\n//   (b) move the trait method to a default impl returning None and delete the\n//       override here. PJF-017 finalises this decision based on the trait's\n//       other implementors.",
-      "test_file": "crates/graph/tests/package_imports_reducer_tests.rs",
-      "test_filter": "package_imports_reducer_tests",
-      "verify_command": "cargo xtask verify --filter package_imports_reducer",
       "deliverables": [
         "crates/graph/src/reducer/builtins/package_imports.rs",
         "crates/graph/tests/package_imports_reducer_tests.rs"
       ],
+      "depends_on": [
+        "PJF-005",
+        "PJF-009"
+      ],
+      "id": "PJF-013",
+      "interface_contract": "// crates/graph/src/reducer/builtins/package_imports.rs\n// Deletions:\n//   - type PackageJsonCache = HashMap<PathBuf, Option<Arc<PackageJson>>>;  (line 31)\n//   - All ctx.reducer_cache.get::<PackageJsonCache>() / insert pairs (~30 LOC inside resolve_with_cache)\n//   - resolve_with_cache helper itself — collapses into resolve\n//   - Bespoke `for ancestor in dir.ancestors()` walk\n//\n// New resolve body (pseudocode):\n//   fn resolve(&self, specifier: &ModuleSpecifier, abs_from: &Path, ctx: &ResolverContext) -> Resolution {\n//       // Only handle # specifiers; bail otherwise as today.\n//       let spec_str = ...;\n//       if !spec_str.starts_with('#') || spec_str.starts_with(\"#/\") {\n//           return Resolution::Skip;\n//       }\n//       let Some(pkg) = nearest_package_json(ctx.facts, ctx.interner, abs_from) else {\n//           return Resolution::Unresolved;\n//       };\n//       // Existing exports/imports resolution logic against `pkg`, unchanged.\n//       ...\n//   }\n//\n// The cache_scope() method on PackageImportsReducer becomes unused. Either:\n//   (a) keep it returning a sentinel CacheScope value if the trait requires it; OR\n//   (b) move the trait method to a default impl returning None and delete the\n//       override here. PJF-017 finalises this decision based on the trait's\n//       other implementors.",
+      "objective": "Rewrite PackageImportsReducer in crates/graph/src/reducer/builtins/package_imports.rs to use nearest_package_json instead of its bespoke ancestor walk + per-directory HashMap cache. Delete the PackageJsonCache type and all reducer_cache plumbing for it.",
       "smart": {
-        "specific": "Deletes PackageJsonCache type and all clone-and-write plumbing. Collapses resolve_with_cache into resolve. Replaces bespoke ancestor walk with a single nearest_package_json call. Updates existing reducer tests to populate FactsMap with PackageJson annotations for the fixture manifests.",
-        "measurable": "cargo xtask verify --filter package_imports_reducer exits 0. grep for `PackageJsonCache` in crates/graph/src/reducer/builtins/package_imports.rs returns zero hits. grep for `for ancestor in` returns zero hits in the same file.",
         "actionable": "Yes — the new resolve body is small and documented; PJF-005 + PJF-009 land the primitives; the test fixtures already exercise the # specifier resolution paths that need to stay green.",
+        "measurable": "cargo xtask verify --filter package_imports_reducer exits 0. grep for `PackageJsonCache` in crates/graph/src/reducer/builtins/package_imports.rs returns zero hits. grep for `for ancestor in` returns zero hits in the same file.",
         "relevant": "Highest-deletion task in the plan (~80 LOC removed). Closes the gap between this reducer and the unified caching model. Sets up PJF-017 to clean up cache_scope().",
+        "specific": "Deletes PackageJsonCache type and all clone-and-write plumbing. Collapses resolve_with_cache into resolve. Replaces bespoke ancestor walk with a single nearest_package_json call. Updates existing reducer tests to populate FactsMap with PackageJson annotations for the fixture manifests.",
         "timebound": "Yes — single agent session, slightly heavier than average."
-      }
+      },
+      "status": "pending",
+      "test_file": "crates/graph/tests/package_imports_reducer_tests.rs",
+      "test_filter": "package_imports_reducer_tests",
+      "title": "Migrate package_imports reducer, delete PackageJsonCache",
+      "verify_command": "cargo xtask verify --filter package_imports_reducer"
     },
     {
-      "id": "PJF-014",
-      "title": "Migrate package_manager reducer to FactsMap",
-      "status": "pending",
-      "depends_on": ["PJF-009"],
-      "objective": "Replace any PackageJson::from_path calls in crates/graph/src/reducer/builtins/package_manager.rs with FactsMap reads. The reducer's CachedLockfileEntry index stays; only the per-resolution manifest reads change.",
       "context_files": [
         "docs/superpowers/specs/2026-05-30-package-json-as-fact-design.md",
         "crates/graph/src/reducer/builtins/package_manager.rs",
         "crates/graph/tests/package_imports_reducer_tests.rs",
         "crates/core/src/package_json.rs"
       ],
-      "interface_contract": "// Any `PackageJson::from_path(...)` call in package_manager.rs (verified during\n// implementation via `rg PackageJson::from_path crates/graph/src/reducer/builtins/package_manager.rs`)\n// is replaced by the appropriate package_json_for(facts, id) or\n// nearest_package_json(facts, interner, start) call.\n//\n// CachedLockfileEntry stays — it's lockfile-shaped, not manifest-shaped, and\n// is out of scope for this work.",
-      "test_file": "crates/graph/tests/package_imports_reducer_tests.rs",
-      "test_filter": "package_manager",
-      "verify_command": "cargo xtask verify --filter package_manager",
       "deliverables": [
         "crates/graph/src/reducer/builtins/package_manager.rs"
       ],
+      "depends_on": [
+        "PJF-009"
+      ],
+      "id": "PJF-014",
+      "interface_contract": "// Any `PackageJson::from_path(...)` call in package_manager.rs (verified during\n// implementation via `rg PackageJson::from_path crates/graph/src/reducer/builtins/package_manager.rs`)\n// is replaced by the appropriate package_json_for(facts, id) or\n// nearest_package_json(facts, interner, start) call.\n//\n// CachedLockfileEntry stays — it's lockfile-shaped, not manifest-shaped, and\n// is out of scope for this work.",
+      "objective": "Replace any PackageJson::from_path calls in crates/graph/src/reducer/builtins/package_manager.rs with FactsMap reads. The reducer's CachedLockfileEntry index stays; only the per-resolution manifest reads change.",
       "smart": {
-        "specific": "Replaces every PackageJson::from_path call site in package_manager.rs with FactsMap-based reads. The number of call sites is small (≤3, to be confirmed during implementation via rg).",
-        "measurable": "cargo xtask verify --filter package_manager exits 0. `rg 'PackageJson::from_path' crates/graph/src/reducer/builtins/package_manager.rs` returns zero hits.",
         "actionable": "Yes — call sites identified by grep; pattern matches PJF-012 and PJF-013.",
+        "measurable": "cargo xtask verify --filter package_manager exits 0. `rg 'PackageJson::from_path' crates/graph/src/reducer/builtins/package_manager.rs` returns zero hits.",
         "relevant": "Removes a remaining production caller of from_path; PJF-016 deletes the method.",
+        "specific": "Replaces every PackageJson::from_path call site in package_manager.rs with FactsMap-based reads. The number of call sites is small (≤3, to be confirmed during implementation via rg).",
         "timebound": "Yes — single agent session."
-      }
+      },
+      "status": "pending",
+      "test_file": "crates/graph/tests/package_imports_reducer_tests.rs",
+      "test_filter": "package_manager",
+      "title": "Migrate package_manager reducer to FactsMap",
+      "verify_command": "cargo xtask verify --filter package_manager"
     },
     {
-      "id": "PJF-015",
-      "title": "Migrate lockfile/composite.rs to PackageJson::from_json_value",
-      "status": "pending",
-      "depends_on": ["PJF-004"],
-      "objective": "Rewrite the node_modules manifest read in crates/lockfile/src/composite.rs to use PackageJson::from_json_value synchronously. Delete the bespoke peer_dependencies field plucking. This call site stays synchronous (not facts-cached) because node_modules manifests are out of workspace scope.",
       "context_files": [
         "docs/superpowers/specs/2026-05-30-package-json-as-fact-design.md",
         "crates/lockfile/src/composite.rs",
         "crates/lockfile/tests/parser_dispatch_tests.rs",
         "crates/core/src/package_json.rs"
       ],
-      "interface_contract": "// crates/lockfile/src/composite.rs lines ~120-160 currently:\n//   let manifest: serde_json::Value = match serde_json::from_str(&content) { ... };\n//   let peer_deps = match manifest.get(\"peerDependencies\").and_then(|v| v.as_object()) { ... };\n//   for (peer_name, _) in peer_deps { ... }\n//\n// Becomes:\n//   let manifest: serde_json::Value = match serde_json::from_str(&content) { ... };\n//   let pkg = PackageJson::from_json_value(&manifest);\n//   for peer_name in pkg.peer_dependencies.keys() { ... }\n//\n// `crates/lockfile/Cargo.toml` already depends on soll-core. PackageJson is\n// reachable as soll_core::package_json::PackageJson.",
-      "test_file": "crates/lockfile/tests/parser_dispatch_tests.rs",
-      "test_filter": "composite",
-      "verify_command": "cargo xtask verify --filter composite",
       "deliverables": [
         "crates/lockfile/src/composite.rs",
         "crates/lockfile/tests/parser_dispatch_tests.rs"
       ],
+      "depends_on": [
+        "PJF-004"
+      ],
+      "id": "PJF-015",
+      "interface_contract": "// crates/lockfile/src/composite.rs lines ~120-160 currently:\n//   let manifest: serde_json::Value = match serde_json::from_str(&content) { ... };\n//   let peer_deps = match manifest.get(\"peerDependencies\").and_then(|v| v.as_object()) { ... };\n//   for (peer_name, _) in peer_deps { ... }\n//\n// Becomes:\n//   let manifest: serde_json::Value = match serde_json::from_str(&content) { ... };\n//   let pkg = PackageJson::from_json_value(&manifest);\n//   for peer_name in pkg.peer_dependencies.keys() { ... }\n//\n// `crates/lockfile/Cargo.toml` already depends on soll-core. PackageJson is\n// reachable as soll_core::package_json::PackageJson.",
+      "objective": "Rewrite the node_modules manifest read in crates/lockfile/src/composite.rs to use PackageJson::from_json_value synchronously. Delete the bespoke peer_dependencies field plucking. This call site stays synchronous (not facts-cached) because node_modules manifests are out of workspace scope.",
       "smart": {
-        "specific": "Replaces the manifest.get(\"peerDependencies\") block in composite.rs with PackageJson::from_json_value + pkg.peer_dependencies iteration. Deletes the bespoke field plucking.",
-        "measurable": "cargo xtask verify --filter composite exits 0. `rg 'manifest.get..peerDependencies' crates/lockfile/src/composite.rs` returns zero hits.",
         "actionable": "Yes — diff is mechanical; PJF-004 provides the field.",
+        "measurable": "cargo xtask verify --filter composite exits 0. `rg 'manifest.get..peerDependencies' crates/lockfile/src/composite.rs` returns zero hits.",
         "relevant": "Removes the third and last ad-hoc parser. After this, every production read of package.json fields goes through PackageJson::from_json_value, with workspace manifests additionally cached via the collector.",
+        "specific": "Replaces the manifest.get(\"peerDependencies\") block in composite.rs with PackageJson::from_json_value + pkg.peer_dependencies iteration. Deletes the bespoke field plucking.",
         "timebound": "Yes — single agent session."
-      }
+      },
+      "status": "pending",
+      "test_file": "crates/lockfile/tests/parser_dispatch_tests.rs",
+      "test_filter": "composite",
+      "title": "Migrate lockfile/composite.rs to PackageJson::from_json_value",
+      "verify_command": "cargo xtask verify --filter composite"
     },
     {
-      "id": "PJF-016",
-      "title": "Delete PackageJson::from_path",
-      "status": "pending",
-      "depends_on": ["PJF-010", "PJF-011", "PJF-012", "PJF-013", "PJF-014"],
-      "objective": "Remove PackageJson::from_path from crates/core/src/package_json.rs. Verify via repository-wide grep that no production callers remain. Tests that construct PackageJson directly use from_json_value (with serde_json::json!) instead.",
       "context_files": [
         "docs/superpowers/specs/2026-05-30-package-json-as-fact-design.md",
         "crates/core/src/package_json.rs"
       ],
-      "interface_contract": "// Delete the pub fn from_path(...) method on PackageJson in\n// crates/core/src/package_json.rs.\n//\n// `rg 'PackageJson::from_path' crates/` must return zero hits in non-test code\n// (and ideally zero hits anywhere — any remaining test caller should be\n// rewritten to PackageJson::from_json_value(&serde_json::json!({...}))).",
-      "test_file": "crates/core/tests/package_json_tests.rs",
-      "test_filter": "package_json_tests",
-      "verify_command": "cargo xtask verify",
       "deliverables": [
         "crates/core/src/package_json.rs"
       ],
+      "depends_on": [
+        "PJF-010",
+        "PJF-011",
+        "PJF-012",
+        "PJF-013",
+        "PJF-014"
+      ],
+      "id": "PJF-016",
+      "interface_contract": "// Delete the pub fn from_path(...) method on PackageJson in\n// crates/core/src/package_json.rs.\n//\n// `rg 'PackageJson::from_path' crates/` must return zero hits in non-test code\n// (and ideally zero hits anywhere — any remaining test caller should be\n// rewritten to PackageJson::from_json_value(&serde_json::json!({...}))).",
+      "objective": "Remove PackageJson::from_path from crates/core/src/package_json.rs. Verify via repository-wide grep that no production callers remain. Tests that construct PackageJson directly use from_json_value (with serde_json::json!) instead.",
       "smart": {
-        "specific": "Deletes the from_path method. Rewrites any remaining test callers to use from_json_value with serde_json::json! literals.",
-        "measurable": "cargo xtask verify exits 0 (full suite, not filtered, to catch any latent caller). `rg 'PackageJson::from_path' crates/ docs/` returns zero hits.",
         "actionable": "Yes — the method removal is one block; remaining callers are localised by the previous tasks.",
+        "measurable": "cargo xtask verify exits 0 (full suite, not filtered, to catch any latent caller). `rg 'PackageJson::from_path' crates/ docs/` returns zero hits.",
         "relevant": "Closes the unification: there is now exactly one constructor path for PackageJson (from_json_value), one cache (facts via PackageJsonCollector), and one synchronous fallback (lockfile composite hasher, also via from_json_value).",
+        "specific": "Deletes the from_path method. Rewrites any remaining test callers to use from_json_value with serde_json::json! literals.",
         "timebound": "Yes — single agent session."
-      }
+      },
+      "status": "pending",
+      "test_file": "crates/core/tests/package_json_tests.rs",
+      "test_filter": "package_json_tests",
+      "title": "Delete PackageJson::from_path",
+      "verify_command": "cargo xtask verify"
     },
     {
-      "id": "PJF-017",
-      "title": "Clean up PackageImportsReducer::cache_scope",
-      "status": "pending",
-      "depends_on": ["PJF-013"],
-      "objective": "Following PJF-013, PackageImportsReducer no longer needs cache_scope() because the per-directory PackageJsonCache is gone. Either provide a default impl on the trait that returns None and delete the override, or have the reducer return a sentinel — whichever fits the trait's other implementors.",
       "context_files": [
         "docs/superpowers/specs/2026-05-30-package-json-as-fact-design.md",
         "crates/graph/src/reducer/types.rs",
@@ -472,51 +559,61 @@
         "crates/graph/src/reducer/builtins/vitest_alias.rs",
         "crates/graph/src/reducer/builtins/package_manager.rs"
       ],
-      "interface_contract": "// Read crates/graph/src/reducer/types.rs to learn the current trait signature\n// for cache_scope() and how it's used (likely to scope CacheScope to a slot\n// in ReducerCache). Look at the three implementors that DO need it\n// (vitest_alias, package_manager, and possibly others) and decide between:\n//\n// (a) Default impl on the trait: `fn cache_scope(&self) -> Option<CacheScope> { None }`.\n//     PackageImportsReducer's override is removed. Existing implementors keep\n//     their overrides.\n//\n// (b) PackageImportsReducer returns a sentinel (e.g. CacheScope::None) if no\n//     such variant exists today, add one.\n//\n// Choose whichever minimises the change to the trait's existing implementors\n// and document the reasoning in a code comment next to the deletion site.",
-      "test_file": "crates/graph/tests/package_imports_reducer_tests.rs",
-      "test_filter": "package_imports_reducer_tests",
-      "verify_command": "cargo xtask verify --filter reducer",
       "deliverables": [
         "crates/graph/src/reducer/types.rs",
         "crates/graph/src/reducer/builtins/package_imports.rs"
       ],
+      "depends_on": [
+        "PJF-013"
+      ],
+      "id": "PJF-017",
+      "interface_contract": "// Read crates/graph/src/reducer/types.rs to learn the current trait signature\n// for cache_scope() and how it's used (likely to scope CacheScope to a slot\n// in ReducerCache). Look at the three implementors that DO need it\n// (vitest_alias, package_manager, and possibly others) and decide between:\n//\n// (a) Default impl on the trait: `fn cache_scope(&self) -> Option<CacheScope> { None }`.\n//     PackageImportsReducer's override is removed. Existing implementors keep\n//     their overrides.\n//\n// (b) PackageImportsReducer returns a sentinel (e.g. CacheScope::None) if no\n//     such variant exists today, add one.\n//\n// Choose whichever minimises the change to the trait's existing implementors\n// and document the reasoning in a code comment next to the deletion site.",
+      "objective": "Following PJF-013, PackageImportsReducer no longer needs cache_scope() because the per-directory PackageJsonCache is gone. Either provide a default impl on the trait that returns None and delete the override, or have the reducer return a sentinel — whichever fits the trait's other implementors.",
       "smart": {
-        "specific": "Removes cache_scope() from PackageImportsReducer's impl block (either by deleting the override and adding a default on the trait, or by returning a sentinel). The other reducers' overrides are unchanged.",
-        "measurable": "cargo xtask verify --filter reducer exits 0. PackageImportsReducer's impl block contains no cache_scope() method.",
         "actionable": "Yes — the trait shape is small and the implementor count is bounded; the decision rule is in the interface_contract.",
+        "measurable": "cargo xtask verify --filter reducer exits 0. PackageImportsReducer's impl block contains no cache_scope() method.",
         "relevant": "Final tidy after PJF-013. The reducer's API surface is now smaller and more consistent with reducers that have no cache.",
+        "specific": "Removes cache_scope() from PackageImportsReducer's impl block (either by deleting the override and adding a default on the trait, or by returning a sentinel). The other reducers' overrides are unchanged.",
         "timebound": "Yes — single agent session."
-      }
+      },
+      "status": "pending",
+      "test_file": "crates/graph/tests/package_imports_reducer_tests.rs",
+      "test_filter": "package_imports_reducer_tests",
+      "title": "Clean up PackageImportsReducer::cache_scope",
+      "verify_command": "cargo xtask verify --filter reducer"
     },
     {
-      "id": "PJF-018",
-      "title": "Final cleanup: shrink package_json_discovery.rs and prune dead diagnostic codes",
-      "status": "pending",
-      "depends_on": ["PJF-010", "PJF-016"],
-      "objective": "After PJF-010 deleted ~50 LOC from crates/resolver/src/package_json_discovery.rs, decide whether the file collapses to a single function in workspace_util.rs. Additionally, remove ErrorCode::MalformedPackageJson (no remaining emitter) and narrow ErrorCode::WorkspaceDiscoveryFailed semantics to \"the workspaces field is missing or malformed-shaped\" only.",
       "context_files": [
         "docs/superpowers/specs/2026-05-30-package-json-as-fact-design.md",
         "crates/resolver/src/package_json_discovery.rs",
         "crates/resolver/src/workspace_util.rs",
         "crates/core/src/error.rs"
       ],
-      "interface_contract": "// Two independent sub-tasks:\n//\n// 1. package_json_discovery.rs collapse:\n//    Inspect the post-PJF-010 contents. If PackageJsonWorkspaceDiscovery is\n//    just a thin struct around a discover() body that's effectively one\n//    function, fold it into a top-level fn in workspace_util.rs and delete\n//    package_json_discovery.rs. Update callers. If the struct still earns\n//    its keep (e.g. it carries state like known_files / file_set), leave it.\n//\n// 2. Dead diagnostic codes:\n//    rg 'ErrorCode::MalformedPackageJson' crates/ — confirm no remaining\n//    emitters. If zero, delete the variant from crates/core/src/error.rs and\n//    any rendering code that names it.\n//    Update docs for ErrorCode::WorkspaceDiscoveryFailed to reflect its narrower\n//    semantics (no longer fires for \"failed to read\" or \"invalid JSON\").",
-      "test_file": "crates/core/tests/error_tests.rs",
-      "test_filter": "error_tests",
-      "verify_command": "cargo xtask verify",
       "deliverables": [
         "crates/resolver/src/package_json_discovery.rs",
         "crates/resolver/src/workspace_util.rs",
         "crates/core/src/error.rs",
         "crates/core/tests/error_tests.rs"
       ],
+      "depends_on": [
+        "PJF-010",
+        "PJF-016"
+      ],
+      "id": "PJF-018",
+      "interface_contract": "// Two independent sub-tasks:\n//\n// 1. package_json_discovery.rs collapse:\n//    Inspect the post-PJF-010 contents. If PackageJsonWorkspaceDiscovery is\n//    just a thin struct around a discover() body that's effectively one\n//    function, fold it into a top-level fn in workspace_util.rs and delete\n//    package_json_discovery.rs. Update callers. If the struct still earns\n//    its keep (e.g. it carries state like known_files / file_set), leave it.\n//\n// 2. Dead diagnostic codes:\n//    rg 'ErrorCode::MalformedPackageJson' crates/ — confirm no remaining\n//    emitters. If zero, delete the variant from crates/core/src/error.rs and\n//    any rendering code that names it.\n//    Update docs for ErrorCode::WorkspaceDiscoveryFailed to reflect its narrower\n//    semantics (no longer fires for \"failed to read\" or \"invalid JSON\").",
+      "objective": "After PJF-010 deleted ~50 LOC from crates/resolver/src/package_json_discovery.rs, decide whether the file collapses to a single function in workspace_util.rs. Additionally, remove ErrorCode::MalformedPackageJson (no remaining emitter) and narrow ErrorCode::WorkspaceDiscoveryFailed semantics to \"the workspaces field is missing or malformed-shaped\" only.",
       "smart": {
-        "specific": "Decides on the discovery-file collapse based on remaining contents and executes. Removes ErrorCode::MalformedPackageJson if zero emitters remain.",
-        "measurable": "cargo xtask verify exits 0 (full suite). `rg 'ErrorCode::MalformedPackageJson' crates/` returns zero hits.",
         "actionable": "Yes — both sub-tasks have concrete decision rules and bounded scope.",
+        "measurable": "cargo xtask verify exits 0 (full suite). `rg 'ErrorCode::MalformedPackageJson' crates/` returns zero hits.",
         "relevant": "Final polish. Spec acceptance criteria call out the diagnostic-code narrowing and the file-collapse evaluation explicitly.",
+        "specific": "Decides on the discovery-file collapse based on remaining contents and executes. Removes ErrorCode::MalformedPackageJson if zero emitters remain.",
         "timebound": "Yes — single agent session."
-      }
+      },
+      "status": "pending",
+      "test_file": "crates/core/tests/error_tests.rs",
+      "test_filter": "error_tests",
+      "title": "Final cleanup: shrink package_json_discovery.rs and prune dead diagnostic codes",
+      "verify_command": "cargo xtask verify"
     }
   ]
 }

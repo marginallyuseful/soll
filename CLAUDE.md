@@ -78,11 +78,13 @@ If you commit outside an agent session, run `cargo fmt` and `bun run format` you
 
 Marked **[enforced]** = wired into a tool that fails the build. **[guidance]** = preference, not enforced; reviewers may flag.
 
+- **[enforced]** Write JSON with `soll_core::json` (`to_string`, `to_string_pretty`) and iterate a `serde_json::Map` with `soll_core::json::sorted_entries`, so that each JSON output has sorted keys. `clippy.toml` (`disallowed-methods`) and `crates/core/tests/json_map_loop_scan_tests.rs` reject the raw `serde_json` calls and map loops.
 - **[enforced]** No `TODO`/`FIXME`/`HACK`/`XXX` comments. Blocked at the agent's tool layer (Claude hook + pi extension) and by `clippy::todo` / `clippy::unimplemented` denials in CI.
 - **[enforced]** No clones on `Copy` types and no provably-redundant `.clone()` calls. `clippy::clone_on_copy` and `clippy::redundant_clone` denied workspace-wide.
 - **[enforced]** Test code follows the same lints as production code: CI runs `cargo clippy --workspace --all-targets -- -D warnings`. Allow a lint only on the smallest item that needs it.
 - **[enforced]** TDD via `tdd-guard` (see TDD and formatting section).
 - **[enforced]** Formatting via oxfmt / rustfmt on save (see TDD and formatting section).
+- **[enforced]** A fact collector adds import edges. It never removes or redirects a static import edge, because a lost edge drops a test from the selection. `ImportAction` has only `Add`, and the exhaustive match in `crates/facts/tests/import_action_tests.rs` stops compiling when a variant is added.
 - **[enforced]** Hook parity between `.claude/hooks.json` and `.pi/extensions/hooks.ts` (CI: `check-agent-parity`).
 - **[enforced]** `crates/cli/build.rs` and `crates/napi/build.rs` compute `SOLL_SOURCE_HASH` with the same code and emit `rerun-if-changed` for the `crates/` directory, not for a list of files or directories, so that the first file of a new directory also re-runs them. After a change to either file, run `bun scripts/check-source-hash-rebuild.ts`. The check-crates job runs it when either file changes.
 - **[enforced]** Plan schema conformance (CI: `check-plans`; see `docs/plans/tasks.schema.json`).
@@ -94,6 +96,7 @@ Marked **[enforced]** = wired into a tool that fails the build. **[guidance]** =
 - **[guidance]** Every crate and package must have a README.md.
 - **[guidance]** Rust: avoid `.clone()` more broadly than the lints catch — prefer borrowing, references, and lifetimes.
 - **[guidance]** Avoid bare `unwrap()`/`expect()` outside test code unless an invariant comment justifies it.
+- **[guidance]** Widen the overlay only with a case in `crates/cli/tests/overlay_affected_tests.rs`. The preconditions are in [docs/context/overlay.md](docs/context/overlay.md).
 - **[guidance]** Use `bun scripts/{glob,grep,ls,head,tail}.ts` over raw `find`/`grep`/`ls`/`head`/`tail` in code-gen scripts.
 - **[guidance]** Use `cargo xtask verify` (or `cargo nextest-soll`) over raw `cargo nextest run`.
 - **[enforced]** When stored facts, graph cache data or annotation tags change, bump `CACHE_SCHEMA_VERSION` in `crates/store/src/types.rs`. In the same commit, update `PINNED_SCHEMA_VERSION` and the golden strings in `crates/store/tests/cache_schema_pin_tests.rs`. The pin test fails in CI until both change. The Python payload shapes of tags 26 to 31 are pinned in `crates/facts/tests/python_annotation_shape_tests.rs`.

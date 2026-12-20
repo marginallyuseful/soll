@@ -92,7 +92,7 @@ fn cmd_list(workspace_root: &Path) -> Result<(), String> {
         "todo": todo,
         "done": done,
     });
-    println!("{}", serde_json::to_string_pretty(&output).unwrap());
+    println!("{}", soll_core::json::to_string_pretty(&output).unwrap());
     Ok(())
 }
 
@@ -112,8 +112,8 @@ fn cmd_create(workspace_root: &Path, name: &str) -> Result<(), String> {
         "phases": []
     });
 
-    let json =
-        serde_json::to_string_pretty(&content).map_err(|e| format!("failed to serialize: {e}"))?;
+    let json = soll_core::json::to_string_pretty(&content)
+        .map_err(|e| format!("failed to serialize: {e}"))?;
 
     // Atomic write via temp file
     let tmp = todo_dir.join(format!(".{name}.tmp.json"));
@@ -125,7 +125,7 @@ fn cmd_create(workspace_root: &Path, name: &str) -> Result<(), String> {
         "name": name,
         "path": plan_path.display().to_string(),
     });
-    println!("{}", serde_json::to_string_pretty(&output).unwrap());
+    println!("{}", soll_core::json::to_string_pretty(&output).unwrap());
     Ok(())
 }
 
@@ -198,7 +198,7 @@ fn cmd_migrate(workspace_root: &Path) -> Result<(), String> {
         "action": "migrated",
         "moves": moves,
     });
-    println!("{}", serde_json::to_string_pretty(&output).unwrap());
+    println!("{}", soll_core::json::to_string_pretty(&output).unwrap());
     Ok(())
 }
 

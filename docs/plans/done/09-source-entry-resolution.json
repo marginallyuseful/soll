@@ -1,160 +1,5 @@
 {
   "$schema": "../tasks.schema.json",
-  "tasks": [
-    {
-      "id": "SER-001",
-      "title": "Parse types/typings fields in PackageJson",
-      "status": "done",
-      "depends_on": [],
-      "objective": "Add a `types` field to `PackageJson` struct, parse both \"types\" and \"typings\" keys from package.json (preferring \"types\"), and add a `source_entry_point()` method that returns types when present.",
-      "context_files": [
-        "crates/resolver/src/types.rs",
-        "docs/briefs/09-source-entry-resolution.md"
-      ],
-      "interface_contract": "PackageJson gains `pub types: Option<String>`. `from_path()` reads \"types\" and \"typings\" (preferring \"types\"). New method `pub fn source_entry_point(&self) -> Option<&str>` returns types when present, falls back to exports[\".\"][\"types\"] condition, then None.",
-      "test_file": "crates/resolver/tests/source_entry_tests.rs",
-      "test_filter": "source_entry",
-      "verify_command": "cargo run -p xtask -- verify --filter source_entry",
-      "deliverables": [
-        "crates/resolver/src/types.rs",
-        "crates/resolver/tests/source_entry_tests.rs"
-      ],
-      "smart": {
-        "specific": "Adds `pub types: Option<String>` to PackageJson, parses types/typings, adds `source_entry_point()` method.",
-        "measurable": "cargo run -p xtask -- verify --filter source_entry exits 0.",
-        "actionable": "Yes — context_files contain full implementation details.",
-        "relevant": "Consumed by SER-003 (WorkspacePackage source_entry) and SER-004 (pnpm discovery).",
-        "timebound": "Yes — single struct field + method addition."
-      },
-      "started_at": "2026-03-29T09:14:22.915838Z",
-      "completed_at": "2026-03-29T09:19:01.225125Z"
-    },
-    {
-      "id": "SER-002",
-      "title": "Add types condition to exports resolution",
-      "status": "done",
-      "depends_on": [
-        "SER-001"
-      ],
-      "objective": "Include \"types\" in CONDITION_PRIORITY before \"import\" so that conditional exports with a types condition resolve to the source entry.",
-      "context_files": [
-        "crates/resolver/src/types.rs",
-        "docs/briefs/09-source-entry-resolution.md"
-      ],
-      "interface_contract": "CONDITION_PRIORITY becomes [\"types\", \"import\", \"default\"]. source_entry_point() uses a separate resolution path that checks the types condition in exports.",
-      "test_file": "crates/resolver/tests/source_entry_tests.rs",
-      "test_filter": "source_entry",
-      "verify_command": "cargo run -p xtask -- verify --filter source_entry",
-      "deliverables": [
-        "crates/resolver/src/types.rs"
-      ],
-      "smart": {
-        "specific": "Updates CONDITION_PRIORITY to include \"types\" first. source_entry_point() resolves exports[\".\"][\"types\"] condition.",
-        "measurable": "cargo run -p xtask -- verify --filter source_entry exits 0.",
-        "actionable": "Yes — single constant change + method update.",
-        "relevant": "Consumed by SER-004 (pnpm discovery populates source_entry from source_entry_point).",
-        "timebound": "Yes — one constant + method logic update."
-      },
-      "notes": "Adding types to CONDITION_PRIORITY changes resolve_export() behavior too — this is intentional for source resolution but entry_point() tests must still pass.",
-      "started_at": "2026-03-29T09:19:08.695308Z",
-      "completed_at": "2026-03-29T09:19:09.013487Z"
-    },
-    {
-      "id": "SER-003",
-      "title": "Add source_entry to WorkspacePackage",
-      "status": "done",
-      "depends_on": [],
-      "objective": "Add a `source_entry: Option<String>` field to WorkspacePackage so workspace packages can carry a source-preferred entry point alongside the existing main_entry.",
-      "context_files": [
-        "crates/core/src/workspace.rs",
-        "crates/resolver/tests/workspace_protocol_tests.rs",
-        "crates/resolver/tests/pnpm_discovery_tests.rs",
-        "docs/briefs/09-source-entry-resolution.md"
-      ],
-      "interface_contract": "WorkspacePackage gains `pub source_entry: Option<String>`. All existing construction sites updated to include `source_entry: None`.",
-      "test_file": "crates/resolver/tests/source_entry_tests.rs",
-      "test_filter": "source_entry",
-      "verify_command": "cargo run -p xtask -- verify",
-      "deliverables": [
-        "crates/core/src/workspace.rs",
-        "crates/resolver/tests/workspace_protocol_tests.rs",
-        "crates/resolver/tests/pnpm_discovery_tests.rs"
-      ],
-      "smart": {
-        "specific": "Adds source_entry field to WorkspacePackage, updates all existing constructors.",
-        "measurable": "cargo run -p xtask -- verify exits 0 (all existing tests pass).",
-        "actionable": "Yes — struct field addition + mechanical constructor updates.",
-        "relevant": "Required by SER-004 (discovery populates source_entry) and SER-005 (resolver prefers source_entry).",
-        "timebound": "Yes — one field + constructor fixups."
-      },
-      "started_at": "2026-03-29T09:19:09.364282Z",
-      "completed_at": "2026-03-29T09:19:09.705933Z"
-    },
-    {
-      "id": "SER-004",
-      "title": "Populate source_entry in pnpm discovery",
-      "status": "done",
-      "depends_on": [
-        "SER-001",
-        "SER-002",
-        "SER-003"
-      ],
-      "objective": "Populate source_entry during pnpm workspace discovery using PackageJson::source_entry_point(), with source probing fallback for src/index.ts and src/index.tsx.",
-      "context_files": [
-        "crates/resolver/src/pnpm_discovery.rs",
-        "crates/resolver/src/types.rs",
-        "crates/core/src/workspace.rs",
-        "docs/briefs/09-source-entry-resolution.md"
-      ],
-      "interface_contract": "PnpmWorkspaceDiscovery populates source_entry from PackageJson::source_entry_point(). When source_entry_point() returns None, probes for src/index.ts then src/index.tsx relative to package root. When no source found, source_entry is None.",
-      "test_file": "crates/resolver/tests/source_entry_tests.rs",
-      "test_filter": "source_entry",
-      "verify_command": "cargo run -p xtask -- verify --filter source_entry",
-      "deliverables": [
-        "crates/resolver/src/pnpm_discovery.rs"
-      ],
-      "smart": {
-        "specific": "Discovery reads types/typings from package.json via source_entry_point(), probes src/index.ts and src/index.tsx as fallback.",
-        "measurable": "cargo run -p xtask -- verify --filter source_entry exits 0.",
-        "actionable": "Yes — extends discovery loop with source_entry_point() call + probe fallback.",
-        "relevant": "Consumed by SER-005 (resolver uses source_entry for resolution).",
-        "timebound": "Yes — small discovery loop extension."
-      },
-      "started_at": "2026-03-29T09:19:10.013103Z",
-      "completed_at": "2026-03-29T09:19:10.327210Z"
-    },
-    {
-      "id": "SER-005",
-      "title": "Prefer source_entry in workspace package resolution",
-      "status": "done",
-      "depends_on": [
-        "SER-003",
-        "SER-004"
-      ],
-      "objective": "Update resolve_workspace_package() to prefer source_entry over main_entry when available.",
-      "context_files": [
-        "crates/resolver/src/typescript.rs",
-        "crates/core/src/workspace.rs",
-        "docs/briefs/09-source-entry-resolution.md"
-      ],
-      "interface_contract": "resolve_workspace_package() returns pkg.path.join(source_entry) when source_entry is Some, falls back to pkg.path.join(main_entry), then pkg.path.",
-      "test_file": "crates/resolver/tests/source_entry_tests.rs",
-      "test_filter": "source_entry",
-      "verify_command": "cargo run -p xtask -- verify",
-      "deliverables": [
-        "crates/resolver/src/typescript.rs"
-      ],
-      "smart": {
-        "specific": "resolve_workspace_package() checks source_entry first, then main_entry, then package dir.",
-        "measurable": "cargo run -p xtask -- verify exits 0 (all tests pass including source_entry tests).",
-        "actionable": "Yes — single function logic change.",
-        "relevant": "End goal — workspace imports now resolve to source files.",
-        "timebound": "Yes — one function update."
-      },
-      "started_at": "2026-03-29T09:19:10.650048Z",
-      "completed_at": "2026-03-29T09:19:10.981259Z"
-    }
-  ],
   "phases": [
     {
       "id": 0,
@@ -172,6 +17,161 @@
         "SER-004",
         "SER-005"
       ]
+    }
+  ],
+  "tasks": [
+    {
+      "completed_at": "2026-03-29T09:19:01.225125Z",
+      "context_files": [
+        "crates/resolver/src/types.rs",
+        "docs/briefs/09-source-entry-resolution.md"
+      ],
+      "deliverables": [
+        "crates/resolver/src/types.rs",
+        "crates/resolver/tests/source_entry_tests.rs"
+      ],
+      "depends_on": [],
+      "id": "SER-001",
+      "interface_contract": "PackageJson gains `pub types: Option<String>`. `from_path()` reads \"types\" and \"typings\" (preferring \"types\"). New method `pub fn source_entry_point(&self) -> Option<&str>` returns types when present, falls back to exports[\".\"][\"types\"] condition, then None.",
+      "objective": "Add a `types` field to `PackageJson` struct, parse both \"types\" and \"typings\" keys from package.json (preferring \"types\"), and add a `source_entry_point()` method that returns types when present.",
+      "smart": {
+        "actionable": "Yes — context_files contain full implementation details.",
+        "measurable": "cargo run -p xtask -- verify --filter source_entry exits 0.",
+        "relevant": "Consumed by SER-003 (WorkspacePackage source_entry) and SER-004 (pnpm discovery).",
+        "specific": "Adds `pub types: Option<String>` to PackageJson, parses types/typings, adds `source_entry_point()` method.",
+        "timebound": "Yes — single struct field + method addition."
+      },
+      "started_at": "2026-03-29T09:14:22.915838Z",
+      "status": "done",
+      "test_file": "crates/resolver/tests/source_entry_tests.rs",
+      "test_filter": "source_entry",
+      "title": "Parse types/typings fields in PackageJson",
+      "verify_command": "cargo run -p xtask -- verify --filter source_entry"
+    },
+    {
+      "completed_at": "2026-03-29T09:19:09.013487Z",
+      "context_files": [
+        "crates/resolver/src/types.rs",
+        "docs/briefs/09-source-entry-resolution.md"
+      ],
+      "deliverables": [
+        "crates/resolver/src/types.rs"
+      ],
+      "depends_on": [
+        "SER-001"
+      ],
+      "id": "SER-002",
+      "interface_contract": "CONDITION_PRIORITY becomes [\"types\", \"import\", \"default\"]. source_entry_point() uses a separate resolution path that checks the types condition in exports.",
+      "notes": "Adding types to CONDITION_PRIORITY changes resolve_export() behavior too — this is intentional for source resolution but entry_point() tests must still pass.",
+      "objective": "Include \"types\" in CONDITION_PRIORITY before \"import\" so that conditional exports with a types condition resolve to the source entry.",
+      "smart": {
+        "actionable": "Yes — single constant change + method update.",
+        "measurable": "cargo run -p xtask -- verify --filter source_entry exits 0.",
+        "relevant": "Consumed by SER-004 (pnpm discovery populates source_entry from source_entry_point).",
+        "specific": "Updates CONDITION_PRIORITY to include \"types\" first. source_entry_point() resolves exports[\".\"][\"types\"] condition.",
+        "timebound": "Yes — one constant + method logic update."
+      },
+      "started_at": "2026-03-29T09:19:08.695308Z",
+      "status": "done",
+      "test_file": "crates/resolver/tests/source_entry_tests.rs",
+      "test_filter": "source_entry",
+      "title": "Add types condition to exports resolution",
+      "verify_command": "cargo run -p xtask -- verify --filter source_entry"
+    },
+    {
+      "completed_at": "2026-03-29T09:19:09.705933Z",
+      "context_files": [
+        "crates/core/src/workspace.rs",
+        "crates/resolver/tests/workspace_protocol_tests.rs",
+        "crates/resolver/tests/pnpm_discovery_tests.rs",
+        "docs/briefs/09-source-entry-resolution.md"
+      ],
+      "deliverables": [
+        "crates/core/src/workspace.rs",
+        "crates/resolver/tests/workspace_protocol_tests.rs",
+        "crates/resolver/tests/pnpm_discovery_tests.rs"
+      ],
+      "depends_on": [],
+      "id": "SER-003",
+      "interface_contract": "WorkspacePackage gains `pub source_entry: Option<String>`. All existing construction sites updated to include `source_entry: None`.",
+      "objective": "Add a `source_entry: Option<String>` field to WorkspacePackage so workspace packages can carry a source-preferred entry point alongside the existing main_entry.",
+      "smart": {
+        "actionable": "Yes — struct field addition + mechanical constructor updates.",
+        "measurable": "cargo run -p xtask -- verify exits 0 (all existing tests pass).",
+        "relevant": "Required by SER-004 (discovery populates source_entry) and SER-005 (resolver prefers source_entry).",
+        "specific": "Adds source_entry field to WorkspacePackage, updates all existing constructors.",
+        "timebound": "Yes — one field + constructor fixups."
+      },
+      "started_at": "2026-03-29T09:19:09.364282Z",
+      "status": "done",
+      "test_file": "crates/resolver/tests/source_entry_tests.rs",
+      "test_filter": "source_entry",
+      "title": "Add source_entry to WorkspacePackage",
+      "verify_command": "cargo run -p xtask -- verify"
+    },
+    {
+      "completed_at": "2026-03-29T09:19:10.327210Z",
+      "context_files": [
+        "crates/resolver/src/pnpm_discovery.rs",
+        "crates/resolver/src/types.rs",
+        "crates/core/src/workspace.rs",
+        "docs/briefs/09-source-entry-resolution.md"
+      ],
+      "deliverables": [
+        "crates/resolver/src/pnpm_discovery.rs"
+      ],
+      "depends_on": [
+        "SER-001",
+        "SER-002",
+        "SER-003"
+      ],
+      "id": "SER-004",
+      "interface_contract": "PnpmWorkspaceDiscovery populates source_entry from PackageJson::source_entry_point(). When source_entry_point() returns None, probes for src/index.ts then src/index.tsx relative to package root. When no source found, source_entry is None.",
+      "objective": "Populate source_entry during pnpm workspace discovery using PackageJson::source_entry_point(), with source probing fallback for src/index.ts and src/index.tsx.",
+      "smart": {
+        "actionable": "Yes — extends discovery loop with source_entry_point() call + probe fallback.",
+        "measurable": "cargo run -p xtask -- verify --filter source_entry exits 0.",
+        "relevant": "Consumed by SER-005 (resolver uses source_entry for resolution).",
+        "specific": "Discovery reads types/typings from package.json via source_entry_point(), probes src/index.ts and src/index.tsx as fallback.",
+        "timebound": "Yes — small discovery loop extension."
+      },
+      "started_at": "2026-03-29T09:19:10.013103Z",
+      "status": "done",
+      "test_file": "crates/resolver/tests/source_entry_tests.rs",
+      "test_filter": "source_entry",
+      "title": "Populate source_entry in pnpm discovery",
+      "verify_command": "cargo run -p xtask -- verify --filter source_entry"
+    },
+    {
+      "completed_at": "2026-03-29T09:19:10.981259Z",
+      "context_files": [
+        "crates/resolver/src/typescript.rs",
+        "crates/core/src/workspace.rs",
+        "docs/briefs/09-source-entry-resolution.md"
+      ],
+      "deliverables": [
+        "crates/resolver/src/typescript.rs"
+      ],
+      "depends_on": [
+        "SER-003",
+        "SER-004"
+      ],
+      "id": "SER-005",
+      "interface_contract": "resolve_workspace_package() returns pkg.path.join(source_entry) when source_entry is Some, falls back to pkg.path.join(main_entry), then pkg.path.",
+      "objective": "Update resolve_workspace_package() to prefer source_entry over main_entry when available.",
+      "smart": {
+        "actionable": "Yes — single function logic change.",
+        "measurable": "cargo run -p xtask -- verify exits 0 (all tests pass including source_entry tests).",
+        "relevant": "End goal — workspace imports now resolve to source files.",
+        "specific": "resolve_workspace_package() checks source_entry first, then main_entry, then package dir.",
+        "timebound": "Yes — one function update."
+      },
+      "started_at": "2026-03-29T09:19:10.650048Z",
+      "status": "done",
+      "test_file": "crates/resolver/tests/source_entry_tests.rs",
+      "test_filter": "source_entry",
+      "title": "Prefer source_entry in workspace package resolution",
+      "verify_command": "cargo run -p xtask -- verify"
     }
   ]
 }

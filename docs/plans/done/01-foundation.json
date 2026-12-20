@@ -1,167 +1,5 @@
 {
   "$schema": "../tasks.schema.json",
-  "tasks": [
-    {
-      "id": "CORE-001",
-      "title": "Define error codes and diagnostic types",
-      "status": "done",
-      "depends_on": [],
-      "objective": "Create error infrastructure with source-located diagnostics so that all downstream crates can report parse/resolve/graph errors with file path, span, code, message, and help text. DiagnosticBag collects errors without halting the pipeline.",
-      "context_files": [
-        "docs/briefs/03-full-loop-jest.md",
-        "docs/concept.md",
-        "docs/tech-strategy.md",
-        "crates/core/Cargo.toml"
-      ],
-      "interface_contract": "pub struct Span { pub start: u32, pub end: u32 }\n\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\npub enum ErrorCode {\n    ParseError,\n    UnresolvedImport,\n    CycleDetected,\n    MalformedPackageJson,\n    WorkspaceDiscoveryFailed,\n    IoError,\n}\n\npub struct Diagnostic {\n    pub code: ErrorCode,\n    pub message: String,\n    pub file: Option<String>,\n    pub span: Option<Span>,\n    pub help: Option<String>,\n}\n\nimpl Diagnostic {\n    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self;\n    pub fn with_file(self, file: impl Into<String>) -> Self;\n    pub fn with_span(self, span: Span) -> Self;\n    pub fn with_help(self, help: impl Into<String>) -> Self;\n}\n\n#[derive(Default)]\npub struct DiagnosticBag {\n    diagnostics: Vec<Diagnostic>,\n}\n\nimpl DiagnosticBag {\n    pub fn new() -> Self;\n    pub fn push(&mut self, diag: Diagnostic);\n    pub fn extend(&mut self, other: DiagnosticBag);\n    pub fn diagnostics(&self) -> &[Diagnostic];\n    pub fn has_errors(&self) -> bool;\n    pub fn len(&self) -> usize;\n    pub fn is_empty(&self) -> bool;\n    pub fn into_diagnostics(self) -> Vec<Diagnostic>;\n}",
-      "test_file": "crates/core/tests/error_tests.rs",
-      "test_filter": "test(error)",
-      "verify_command": "cargo xtask verify --filter error",
-      "deliverables": [
-        "crates/core/src/error.rs",
-        "crates/core/tests/error_tests.rs"
-      ],
-      "smart": {
-        "specific": "Produces crates/core/src/error.rs with Span, ErrorCode, Diagnostic, and DiagnosticBag types with all listed methods.",
-        "measurable": "cargo xtask verify --filter error exits 0 with all error tests passing.",
-        "actionable": "Yes — interface_contract specifies all types and signatures; context_files provide design rationale.",
-        "relevant": "Every downstream crate (parser, resolver, graph) depends on DiagnosticBag for error reporting.",
-        "timebound": "Yes — single file with straightforward types, completable in one agent session."
-      },
-      "started_at": "2026-03-26T16:11:03.033011Z",
-      "completed_at": "2026-03-26T16:11:50.550575Z"
-    },
-    {
-      "id": "CORE-002",
-      "title": "Define string interner",
-      "status": "done",
-      "depends_on": [],
-      "objective": "Create a per-session string interner that maps file paths, specifiers, and symbol names to u32 IDs. The interner is created once per graph build and passed as &mut — no global state.",
-      "context_files": [
-        "docs/briefs/03-full-loop-jest.md",
-        "docs/concept.md",
-        "docs/tech-strategy.md",
-        "crates/core/Cargo.toml"
-      ],
-      "interface_contract": "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\npub struct InternId(pub u32);\n\n#[derive(Default)]\npub struct Interner {\n    map: HashMap<String, InternId>,\n    strings: Vec<String>,\n}\n\nimpl Interner {\n    pub fn new() -> Self;\n    pub fn intern(&mut self, s: &str) -> InternId;\n    pub fn resolve(&self, id: InternId) -> &str;\n    pub fn len(&self) -> usize;\n    pub fn is_empty(&self) -> bool;\n}\n\npub trait InternerExt {\n    fn intern_path(&mut self, path: &std::path::Path) -> InternId;\n}\n\nimpl InternerExt for Interner { ... }",
-      "test_file": "crates/core/tests/interner_tests.rs",
-      "test_filter": "test(interner)",
-      "verify_command": "cargo xtask verify --filter interner",
-      "deliverables": [
-        "crates/core/src/interner.rs",
-        "crates/core/tests/interner_tests.rs"
-      ],
-      "smart": {
-        "specific": "Produces crates/core/src/interner.rs with InternId, Interner, and InternerExt trait.",
-        "measurable": "cargo xtask verify --filter interner exits 0 with all interner tests passing.",
-        "actionable": "Yes — complete signatures provided, standard interner pattern.",
-        "relevant": "Parser, resolver, and graph all intern strings for O(1) comparison. CORE-003 depends on InternId.",
-        "timebound": "Yes — single file, well-known pattern, completable in one agent session."
-      },
-      "started_at": "2026-03-26T16:11:54.707891Z",
-      "completed_at": "2026-03-27T05:18:45.485452Z"
-    },
-    {
-      "id": "CORE-003",
-      "title": "Define FileId, SymbolId, ModuleSpecifier",
-      "status": "done",
-      "depends_on": [
-        "CORE-002"
-      ],
-      "objective": "Define the core ID types that wrap InternId to provide type-safe handles for files, symbols, and module specifiers throughout the pipeline.",
-      "context_files": [
-        "docs/briefs/03-full-loop-jest.md",
-        "docs/tech-strategy.md",
-        "crates/core/src/interner.rs"
-      ],
-      "interface_contract": "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\npub struct FileId(pub InternId);\n\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\npub struct SymbolId(pub InternId);\n\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\npub struct ModuleSpecifier(pub InternId);\n\nimpl FileId {\n    pub fn new(id: InternId) -> Self;\n    pub fn resolve<'a>(&self, interner: &'a Interner) -> &'a str;\n}\n\nimpl SymbolId {\n    pub fn new(id: InternId) -> Self;\n    pub fn resolve<'a>(&self, interner: &'a Interner) -> &'a str;\n}\n\nimpl ModuleSpecifier {\n    pub fn new(id: InternId) -> Self;\n    pub fn resolve<'a>(&self, interner: &'a Interner) -> &'a str;\n}",
-      "test_file": "crates/core/tests/ids_tests.rs",
-      "test_filter": "test(ids)",
-      "verify_command": "cargo xtask verify --filter ids",
-      "deliverables": [
-        "crates/core/src/ids.rs",
-        "crates/core/tests/ids_tests.rs"
-      ],
-      "smart": {
-        "specific": "Produces crates/core/src/ids.rs with FileId, SymbolId, ModuleSpecifier newtype wrappers over InternId.",
-        "measurable": "cargo xtask verify --filter ids exits 0 with all ID type tests passing.",
-        "actionable": "Yes — depends only on interner.rs which is a prior deliverable; all signatures specified.",
-        "relevant": "FileId is used by parser (ParsedFile), resolver (ResolvedModule), and graph (FileNode). SymbolId used by parser and graph for symbol-granularity.",
-        "timebound": "Yes — three simple newtype wrappers, completable in one agent session."
-      },
-      "started_at": "2026-03-27T05:18:49.637208Z",
-      "completed_at": "2026-03-27T05:19:40.727214Z"
-    },
-    {
-      "id": "CORE-004",
-      "title": "Define workspace discovery types and trait",
-      "status": "done",
-      "depends_on": [
-        "CORE-003"
-      ],
-      "objective": "Define the WorkspaceDiscovery trait and associated types so that pnpm (and later npm/yarn) workspace backends can be plugged in without changing consumers. WorkspaceTopology pre-indexes packages by name for O(1) lookup.",
-      "context_files": [
-        "docs/briefs/03-full-loop-jest.md",
-        "docs/tech-strategy.md",
-        "crates/core/src/ids.rs",
-        "crates/core/src/error.rs"
-      ],
-      "interface_contract": "#[derive(Debug, Clone)]\npub struct WorkspacePackage {\n    pub name: String,\n    pub path: std::path::PathBuf,\n    pub main_entry: Option<String>,\n}\n\n#[derive(Debug)]\npub struct WorkspaceTopology {\n    pub root: std::path::PathBuf,\n    packages: Vec<WorkspacePackage>,\n    by_name: std::collections::HashMap<String, usize>,\n}\n\nimpl WorkspaceTopology {\n    pub fn new(root: std::path::PathBuf, packages: Vec<WorkspacePackage>) -> Self;\n    pub fn packages(&self) -> &[WorkspacePackage];\n    pub fn find_by_name(&self, name: &str) -> Option<&WorkspacePackage>;\n    pub fn root(&self) -> &std::path::Path;\n    pub fn len(&self) -> usize;\n    pub fn is_empty(&self) -> bool;\n}\n\npub trait WorkspaceDiscovery {\n    fn discover(&self, root: &std::path::Path) -> Result<WorkspaceTopology, crate::error::DiagnosticBag>;\n}",
-      "test_file": "crates/core/tests/workspace_tests.rs",
-      "test_filter": "test(workspace)",
-      "verify_command": "cargo xtask verify --filter workspace",
-      "deliverables": [
-        "crates/core/src/workspace.rs",
-        "crates/core/tests/workspace_tests.rs"
-      ],
-      "smart": {
-        "specific": "Produces crates/core/src/workspace.rs with WorkspacePackage, WorkspaceTopology (O(1) by_name lookup), and WorkspaceDiscovery trait.",
-        "measurable": "cargo xtask verify --filter workspace exits 0 with all workspace tests passing.",
-        "actionable": "Yes — all types and trait signatures specified; depends only on prior core deliverables.",
-        "relevant": "Resolver crate (RESOLVER-005) implements PnpmWorkspaceDiscovery against this trait. Graph crate uses WorkspaceTopology for package boundary awareness.",
-        "timebound": "Yes — one file with struct, impl, and trait, completable in one agent session."
-      },
-      "started_at": "2026-03-27T05:19:44.091457Z",
-      "completed_at": "2026-03-27T05:20:42.466578Z"
-    },
-    {
-      "id": "CORE-005",
-      "title": "Wire core lib.rs and Cargo.toml",
-      "status": "done",
-      "depends_on": [
-        "CORE-001",
-        "CORE-002",
-        "CORE-003",
-        "CORE-004"
-      ],
-      "objective": "Wire all core modules into lib.rs with public re-exports and ensure Cargo.toml has all necessary dependencies. Verify the full core crate compiles and all tests pass.",
-      "context_files": [
-        "crates/core/src/error.rs",
-        "crates/core/src/interner.rs",
-        "crates/core/src/ids.rs",
-        "crates/core/src/workspace.rs",
-        "crates/core/Cargo.toml"
-      ],
-      "interface_contract": "// crates/core/src/lib.rs\npub mod error;\npub mod interner;\npub mod ids;\npub mod workspace;\n\n// Re-exports for convenience\npub use error::{Diagnostic, DiagnosticBag, ErrorCode, Span};\npub use interner::{InternId, Interner, InternerExt};\npub use ids::{FileId, ModuleSpecifier, SymbolId};\npub use workspace::{WorkspaceDiscovery, WorkspacePackage, WorkspaceTopology};",
-      "test_file": "crates/core/tests/integration_test.rs",
-      "test_filter": "package(soll-core)",
-      "verify_command": "cargo xtask verify --filter package(soll-core)",
-      "deliverables": [
-        "crates/core/src/lib.rs",
-        "crates/core/Cargo.toml",
-        "crates/core/tests/integration_test.rs"
-      ],
-      "smart": {
-        "specific": "Produces lib.rs with all module declarations and re-exports; updates Cargo.toml with any needed dependencies; adds integration test verifying re-exports work.",
-        "measurable": "cargo xtask verify --filter package(soll-core) exits 0 — all core tests pass including integration.",
-        "actionable": "Yes — all source modules are prior deliverables; this task only wires them together.",
-        "relevant": "CORE-005 is the gateway dependency for all three downstream crates (parser, resolver, graph).",
-        "timebound": "Yes — wiring task only, completable in one agent session."
-      },
-      "started_at": "2026-03-27T05:20:46.617700Z",
-      "completed_at": "2026-03-27T05:21:43.097993Z"
-    }
-  ],
   "phases": [
     {
       "id": 0,
@@ -185,6 +23,168 @@
       "task_ids": [
         "CORE-005"
       ]
+    }
+  ],
+  "tasks": [
+    {
+      "completed_at": "2026-03-26T16:11:50.550575Z",
+      "context_files": [
+        "docs/briefs/03-full-loop-jest.md",
+        "docs/concept.md",
+        "docs/tech-strategy.md",
+        "crates/core/Cargo.toml"
+      ],
+      "deliverables": [
+        "crates/core/src/error.rs",
+        "crates/core/tests/error_tests.rs"
+      ],
+      "depends_on": [],
+      "id": "CORE-001",
+      "interface_contract": "pub struct Span { pub start: u32, pub end: u32 }\n\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\npub enum ErrorCode {\n    ParseError,\n    UnresolvedImport,\n    CycleDetected,\n    MalformedPackageJson,\n    WorkspaceDiscoveryFailed,\n    IoError,\n}\n\npub struct Diagnostic {\n    pub code: ErrorCode,\n    pub message: String,\n    pub file: Option<String>,\n    pub span: Option<Span>,\n    pub help: Option<String>,\n}\n\nimpl Diagnostic {\n    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self;\n    pub fn with_file(self, file: impl Into<String>) -> Self;\n    pub fn with_span(self, span: Span) -> Self;\n    pub fn with_help(self, help: impl Into<String>) -> Self;\n}\n\n#[derive(Default)]\npub struct DiagnosticBag {\n    diagnostics: Vec<Diagnostic>,\n}\n\nimpl DiagnosticBag {\n    pub fn new() -> Self;\n    pub fn push(&mut self, diag: Diagnostic);\n    pub fn extend(&mut self, other: DiagnosticBag);\n    pub fn diagnostics(&self) -> &[Diagnostic];\n    pub fn has_errors(&self) -> bool;\n    pub fn len(&self) -> usize;\n    pub fn is_empty(&self) -> bool;\n    pub fn into_diagnostics(self) -> Vec<Diagnostic>;\n}",
+      "objective": "Create error infrastructure with source-located diagnostics so that all downstream crates can report parse/resolve/graph errors with file path, span, code, message, and help text. DiagnosticBag collects errors without halting the pipeline.",
+      "smart": {
+        "actionable": "Yes — interface_contract specifies all types and signatures; context_files provide design rationale.",
+        "measurable": "cargo xtask verify --filter error exits 0 with all error tests passing.",
+        "relevant": "Every downstream crate (parser, resolver, graph) depends on DiagnosticBag for error reporting.",
+        "specific": "Produces crates/core/src/error.rs with Span, ErrorCode, Diagnostic, and DiagnosticBag types with all listed methods.",
+        "timebound": "Yes — single file with straightforward types, completable in one agent session."
+      },
+      "started_at": "2026-03-26T16:11:03.033011Z",
+      "status": "done",
+      "test_file": "crates/core/tests/error_tests.rs",
+      "test_filter": "test(error)",
+      "title": "Define error codes and diagnostic types",
+      "verify_command": "cargo xtask verify --filter error"
+    },
+    {
+      "completed_at": "2026-03-27T05:18:45.485452Z",
+      "context_files": [
+        "docs/briefs/03-full-loop-jest.md",
+        "docs/concept.md",
+        "docs/tech-strategy.md",
+        "crates/core/Cargo.toml"
+      ],
+      "deliverables": [
+        "crates/core/src/interner.rs",
+        "crates/core/tests/interner_tests.rs"
+      ],
+      "depends_on": [],
+      "id": "CORE-002",
+      "interface_contract": "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\npub struct InternId(pub u32);\n\n#[derive(Default)]\npub struct Interner {\n    map: HashMap<String, InternId>,\n    strings: Vec<String>,\n}\n\nimpl Interner {\n    pub fn new() -> Self;\n    pub fn intern(&mut self, s: &str) -> InternId;\n    pub fn resolve(&self, id: InternId) -> &str;\n    pub fn len(&self) -> usize;\n    pub fn is_empty(&self) -> bool;\n}\n\npub trait InternerExt {\n    fn intern_path(&mut self, path: &std::path::Path) -> InternId;\n}\n\nimpl InternerExt for Interner { ... }",
+      "objective": "Create a per-session string interner that maps file paths, specifiers, and symbol names to u32 IDs. The interner is created once per graph build and passed as &mut — no global state.",
+      "smart": {
+        "actionable": "Yes — complete signatures provided, standard interner pattern.",
+        "measurable": "cargo xtask verify --filter interner exits 0 with all interner tests passing.",
+        "relevant": "Parser, resolver, and graph all intern strings for O(1) comparison. CORE-003 depends on InternId.",
+        "specific": "Produces crates/core/src/interner.rs with InternId, Interner, and InternerExt trait.",
+        "timebound": "Yes — single file, well-known pattern, completable in one agent session."
+      },
+      "started_at": "2026-03-26T16:11:54.707891Z",
+      "status": "done",
+      "test_file": "crates/core/tests/interner_tests.rs",
+      "test_filter": "test(interner)",
+      "title": "Define string interner",
+      "verify_command": "cargo xtask verify --filter interner"
+    },
+    {
+      "completed_at": "2026-03-27T05:19:40.727214Z",
+      "context_files": [
+        "docs/briefs/03-full-loop-jest.md",
+        "docs/tech-strategy.md",
+        "crates/core/src/interner.rs"
+      ],
+      "deliverables": [
+        "crates/core/src/ids.rs",
+        "crates/core/tests/ids_tests.rs"
+      ],
+      "depends_on": [
+        "CORE-002"
+      ],
+      "id": "CORE-003",
+      "interface_contract": "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\npub struct FileId(pub InternId);\n\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\npub struct SymbolId(pub InternId);\n\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\npub struct ModuleSpecifier(pub InternId);\n\nimpl FileId {\n    pub fn new(id: InternId) -> Self;\n    pub fn resolve<'a>(&self, interner: &'a Interner) -> &'a str;\n}\n\nimpl SymbolId {\n    pub fn new(id: InternId) -> Self;\n    pub fn resolve<'a>(&self, interner: &'a Interner) -> &'a str;\n}\n\nimpl ModuleSpecifier {\n    pub fn new(id: InternId) -> Self;\n    pub fn resolve<'a>(&self, interner: &'a Interner) -> &'a str;\n}",
+      "objective": "Define the core ID types that wrap InternId to provide type-safe handles for files, symbols, and module specifiers throughout the pipeline.",
+      "smart": {
+        "actionable": "Yes — depends only on interner.rs which is a prior deliverable; all signatures specified.",
+        "measurable": "cargo xtask verify --filter ids exits 0 with all ID type tests passing.",
+        "relevant": "FileId is used by parser (ParsedFile), resolver (ResolvedModule), and graph (FileNode). SymbolId used by parser and graph for symbol-granularity.",
+        "specific": "Produces crates/core/src/ids.rs with FileId, SymbolId, ModuleSpecifier newtype wrappers over InternId.",
+        "timebound": "Yes — three simple newtype wrappers, completable in one agent session."
+      },
+      "started_at": "2026-03-27T05:18:49.637208Z",
+      "status": "done",
+      "test_file": "crates/core/tests/ids_tests.rs",
+      "test_filter": "test(ids)",
+      "title": "Define FileId, SymbolId, ModuleSpecifier",
+      "verify_command": "cargo xtask verify --filter ids"
+    },
+    {
+      "completed_at": "2026-03-27T05:20:42.466578Z",
+      "context_files": [
+        "docs/briefs/03-full-loop-jest.md",
+        "docs/tech-strategy.md",
+        "crates/core/src/ids.rs",
+        "crates/core/src/error.rs"
+      ],
+      "deliverables": [
+        "crates/core/src/workspace.rs",
+        "crates/core/tests/workspace_tests.rs"
+      ],
+      "depends_on": [
+        "CORE-003"
+      ],
+      "id": "CORE-004",
+      "interface_contract": "#[derive(Debug, Clone)]\npub struct WorkspacePackage {\n    pub name: String,\n    pub path: std::path::PathBuf,\n    pub main_entry: Option<String>,\n}\n\n#[derive(Debug)]\npub struct WorkspaceTopology {\n    pub root: std::path::PathBuf,\n    packages: Vec<WorkspacePackage>,\n    by_name: std::collections::HashMap<String, usize>,\n}\n\nimpl WorkspaceTopology {\n    pub fn new(root: std::path::PathBuf, packages: Vec<WorkspacePackage>) -> Self;\n    pub fn packages(&self) -> &[WorkspacePackage];\n    pub fn find_by_name(&self, name: &str) -> Option<&WorkspacePackage>;\n    pub fn root(&self) -> &std::path::Path;\n    pub fn len(&self) -> usize;\n    pub fn is_empty(&self) -> bool;\n}\n\npub trait WorkspaceDiscovery {\n    fn discover(&self, root: &std::path::Path) -> Result<WorkspaceTopology, crate::error::DiagnosticBag>;\n}",
+      "objective": "Define the WorkspaceDiscovery trait and associated types so that pnpm (and later npm/yarn) workspace backends can be plugged in without changing consumers. WorkspaceTopology pre-indexes packages by name for O(1) lookup.",
+      "smart": {
+        "actionable": "Yes — all types and trait signatures specified; depends only on prior core deliverables.",
+        "measurable": "cargo xtask verify --filter workspace exits 0 with all workspace tests passing.",
+        "relevant": "Resolver crate (RESOLVER-005) implements PnpmWorkspaceDiscovery against this trait. Graph crate uses WorkspaceTopology for package boundary awareness.",
+        "specific": "Produces crates/core/src/workspace.rs with WorkspacePackage, WorkspaceTopology (O(1) by_name lookup), and WorkspaceDiscovery trait.",
+        "timebound": "Yes — one file with struct, impl, and trait, completable in one agent session."
+      },
+      "started_at": "2026-03-27T05:19:44.091457Z",
+      "status": "done",
+      "test_file": "crates/core/tests/workspace_tests.rs",
+      "test_filter": "test(workspace)",
+      "title": "Define workspace discovery types and trait",
+      "verify_command": "cargo xtask verify --filter workspace"
+    },
+    {
+      "completed_at": "2026-03-27T05:21:43.097993Z",
+      "context_files": [
+        "crates/core/src/error.rs",
+        "crates/core/src/interner.rs",
+        "crates/core/src/ids.rs",
+        "crates/core/src/workspace.rs",
+        "crates/core/Cargo.toml"
+      ],
+      "deliverables": [
+        "crates/core/src/lib.rs",
+        "crates/core/Cargo.toml",
+        "crates/core/tests/integration_test.rs"
+      ],
+      "depends_on": [
+        "CORE-001",
+        "CORE-002",
+        "CORE-003",
+        "CORE-004"
+      ],
+      "id": "CORE-005",
+      "interface_contract": "// crates/core/src/lib.rs\npub mod error;\npub mod interner;\npub mod ids;\npub mod workspace;\n\n// Re-exports for convenience\npub use error::{Diagnostic, DiagnosticBag, ErrorCode, Span};\npub use interner::{InternId, Interner, InternerExt};\npub use ids::{FileId, ModuleSpecifier, SymbolId};\npub use workspace::{WorkspaceDiscovery, WorkspacePackage, WorkspaceTopology};",
+      "objective": "Wire all core modules into lib.rs with public re-exports and ensure Cargo.toml has all necessary dependencies. Verify the full core crate compiles and all tests pass.",
+      "smart": {
+        "actionable": "Yes — all source modules are prior deliverables; this task only wires them together.",
+        "measurable": "cargo xtask verify --filter package(soll-core) exits 0 — all core tests pass including integration.",
+        "relevant": "CORE-005 is the gateway dependency for all three downstream crates (parser, resolver, graph).",
+        "specific": "Produces lib.rs with all module declarations and re-exports; updates Cargo.toml with any needed dependencies; adds integration test verifying re-exports work.",
+        "timebound": "Yes — wiring task only, completable in one agent session."
+      },
+      "started_at": "2026-03-27T05:20:46.617700Z",
+      "status": "done",
+      "test_file": "crates/core/tests/integration_test.rs",
+      "test_filter": "package(soll-core)",
+      "title": "Wire core lib.rs and Cargo.toml",
+      "verify_command": "cargo xtask verify --filter package(soll-core)"
     }
   ]
 }

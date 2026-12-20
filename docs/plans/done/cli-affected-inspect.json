@@ -1,217 +1,5 @@
 {
   "$schema": "../tasks.schema.json",
-  "tasks": [
-    {
-      "id": "CLI-001",
-      "title": "Define CLI output envelope types",
-      "status": "done",
-      "depends_on": [],
-      "objective": "Define CliResponse<T>, CliError, and Timing as serde-serialisable types in crates/cli/src/output.rs. These types are the prerequisite for every command: all output goes through CliResponse so the JSON envelope is consistent across affected, inspect, and future commands.",
-      "context_files": [
-        "docs/brief-cli-affected-inspect.md",
-        "docs/tech-strategy.md",
-        "crates/cli/Cargo.toml"
-      ],
-      "interface_contract": "// crates/cli/src/output.rs\nuse serde::Serialize;\n\n/// Structured error entry in the JSON envelope. Follows the source-located\n/// diagnostic format from tech-strategy.md.\n#[derive(Debug, Serialize)]\n#[serde(rename_all = \"camelCase\")]\npub struct CliError {\n    pub code: String,\n    pub message: String,\n    #[serde(skip_serializing_if = \"Option::is_none\")]\n    pub file: Option<String>,\n    #[serde(skip_serializing_if = \"Option::is_none\")]\n    pub line: Option<u32>,\n    #[serde(skip_serializing_if = \"Option::is_none\")]\n    pub column: Option<u32>,\n    #[serde(skip_serializing_if = \"Option::is_none\")]\n    pub help: Option<String>,\n}\n\n/// Performance breakdown for profiling.\n#[derive(Debug, Serialize, Default)]\n#[serde(rename_all = \"camelCase\")]\npub struct Timing {\n    pub total_ms: u64,\n    pub parse_ms: u64,\n    pub resolve_ms: u64,\n    pub graph_ms: u64,\n}\n\n/// Top-level JSON envelope returned by every CLI command.\n///\n/// `ok` is true when the command produced a usable result (even if\n/// `errors` is non-empty — partial success). `ok` is false only on\n/// hard failures where `data` cannot be produced.\n#[derive(Debug, Serialize)]\n#[serde(rename_all = \"camelCase\")]\npub struct CliResponse<T: Serialize> {\n    pub ok: bool,\n    pub data: Option<T>,\n    pub errors: Vec<CliError>,\n    pub timing: Timing,\n}\n\nimpl<T: Serialize> CliResponse<T> {\n    /// Successful response with data and optional soft errors.\n    pub fn ok(data: T, errors: Vec<CliError>, timing: Timing) -> Self;\n    /// Hard-failure response with no data.\n    pub fn err(errors: Vec<CliError>) -> Self;\n    /// Serialise and print to stdout as JSON.\n    pub fn print(&self);\n}\n\n// Cargo.toml additions:\n// serde = { version = \"1\", features = [\"derive\"] }",
-      "test_file": "crates/cli/tests/output_tests.rs",
-      "test_filter": "test(cli_output)",
-      "verify_command": "cargo xtask verify --filter cli_output",
-      "deliverables": [
-        "crates/cli/src/output.rs",
-        "crates/cli/Cargo.toml",
-        "crates/cli/tests/output_tests.rs"
-      ],
-      "smart": {
-        "specific": "Produces crates/cli/src/output.rs with CliResponse<T>, CliError, Timing; adds serde to Cargo.toml.",
-        "measurable": "cargo xtask verify --filter cli_output exits 0.",
-        "actionable": "Yes — all types and serde attributes fully specified; no design decisions left.",
-        "relevant": "CLI-003, CLI-004, CLI-005, CLI-006 all emit their output through CliResponse.",
-        "timebound": "Yes — pure type definitions with serde derives, completable in one session."
-      },
-      "started_at": "2026-04-02T08:05:06.850743Z",
-      "completed_at": "2026-04-02T08:52:53.457753Z"
-    },
-    {
-      "id": "CLI-002",
-      "title": "Extract discover_topology free function; fix napi empty topology",
-      "status": "done",
-      "depends_on": [],
-      "objective": "Add a discover_topology(root, vfs) free function to crates/resolver/src/composite_discovery.rs that wraps CompositeWorkspaceDiscovery and never returns an error. Update crates/napi/src/graph_api.rs to call it instead of WorkspaceTopology::new(root, vec![]) — fixing the known empty-topology limitation for the napi layer.",
-      "context_files": [
-        "docs/brief-cli-affected-inspect.md",
-        "crates/resolver/src/composite_discovery.rs",
-        "crates/core/src/workspace.rs",
-        "crates/core/src/vfs.rs",
-        "crates/napi/src/graph_api.rs"
-      ],
-      "interface_contract": "// Addition to crates/resolver/src/composite_discovery.rs\n\n/// Runs composite workspace discovery rooted at `root` using `vfs` for all\n/// filesystem access. Returns an empty topology when discovery fails or finds\n/// no packages — never returns an error.\n///\n/// Call sites in the CLI and napi layer use this function as the single\n/// source of truth for topology construction. Do not call\n/// WorkspaceTopology::new(root, vec![]) at call sites.\npub fn discover_topology(root: &Path, vfs: &dyn Vfs) -> WorkspaceTopology {\n    CompositeWorkspaceDiscovery::new()\n        .discover(root, vfs)\n        .unwrap_or_else(|_| WorkspaceTopology::new(root.to_path_buf(), Vec::new()))\n}\n\n// crates/napi/src/graph_api.rs — change in build_graph_inner:\n// Before: let topology = WorkspaceTopology::new(root.clone(), vec![]);\n// After:  let topology = soll_resolver::composite_discovery::discover_topology(&root, vfs);",
-      "test_file": "crates/resolver/tests/composite_discovery_tests.rs",
-      "test_filter": "test(composite_discovery)",
-      "verify_command": "cargo xtask verify --filter composite_discovery",
-      "deliverables": [
-        "crates/resolver/src/composite_discovery.rs",
-        "crates/napi/src/graph_api.rs",
-        "crates/resolver/tests/composite_discovery_tests.rs"
-      ],
-      "smart": {
-        "specific": "Adds discover_topology to composite_discovery.rs; patches one line in graph_api.rs.",
-        "measurable": "cargo xtask verify --filter composite_discovery exits 0; existing napi tests still pass.",
-        "actionable": "Yes — exact function signature and napi change-site specified.",
-        "relevant": "CLI-003 calls discover_topology; napi fix removes the empty-topology known limitation.",
-        "timebound": "Yes — one new function and one line change, completable in one session."
-      },
-      "notes": "Fixes the known limitation documented in MEMORY.md: @soll/native used empty workspace topology, preventing cross-package bare-specifier resolution.",
-      "started_at": "2026-04-02T08:05:07.170418Z",
-      "completed_at": "2026-04-02T08:52:53.822130Z"
-    },
-    {
-      "id": "CLI-003",
-      "title": "Implement build_graph helper",
-      "status": "done",
-      "depends_on": [
-        "CLI-001",
-        "CLI-002"
-      ],
-      "objective": "Implement the shared build_graph(root, files_override, base_ref, vfs) function in crates/cli/src/graph_builder.rs. This is the single entry point for both affected and inspect — it runs discovery, topology construction, and the full FactsPipelineBuilder pipeline, returning a GraphInput with the result and timing breakdown.",
-      "context_files": [
-        "docs/brief-cli-affected-inspect.md",
-        "crates/cli/src/main.rs",
-        "crates/cli/src/output.rs",
-        "crates/cli/Cargo.toml",
-        "crates/graph/src/facts_pipeline.rs",
-        "crates/graph/src/lib.rs",
-        "crates/discovery/src/lib.rs",
-        "crates/resolver/src/composite_discovery.rs",
-        "crates/core/src/vfs.rs"
-      ],
-      "interface_contract": "// crates/cli/src/graph_builder.rs\nuse std::path::{Path, PathBuf};\nuse soll_core::vfs::Vfs;\nuse soll_discovery::types::SourceSnapshot;\nuse soll_graph::facts_pipeline::GraphBuildResult;\n\n/// Output of graph construction: the built graph, the discovery snapshot\n/// (all_files + changed_files), the workspace root, and per-phase timing.\npub struct GraphInput {\n    /// The fully constructed import graph with parsed files and diagnostics.\n    pub result: GraphBuildResult,\n    /// Absolute path to the workspace root.\n    pub root: PathBuf,\n    /// Discovery snapshot: all discovered files + changed files from git diff.\n    pub snapshot: SourceSnapshot,\n    /// Per-phase timing for the JSON envelope.\n    pub timing: GraphTiming,\n}\n\n/// Per-phase timing breakdown (milliseconds).\npub struct GraphTiming {\n    pub total_ms: u64,\n    pub parse_ms: u64,\n    pub resolve_ms: u64,\n    pub graph_ms: u64,\n}\n\n/// Builds the import graph from the workspace root.\n///\n/// When `files_override` is Some, those files are used directly and git\n/// discovery is skipped. When `base_ref` is Some, the discovery layer\n/// computes changed files via `git diff <base_ref>...HEAD`.\n/// The `vfs` parameter controls all filesystem access — pass `&OsFs` in\n/// production, `&MemoryFs` in tests.\npub fn build_graph(\n    root: &Path,\n    files_override: Option<Vec<PathBuf>>,\n    base_ref: Option<&str>,\n    vfs: &dyn Vfs,\n) -> Result<GraphInput, String>;\n\n// Cargo.toml additions for cli:\n// soll-resolver = { path = \"../resolver\" }\n// serde = { version = \"1\", features = [\"derive\"] }  (already added in CLI-001)",
-      "test_file": "crates/cli/tests/graph_builder_tests.rs",
-      "test_filter": "test(cli_graph_builder)",
-      "verify_command": "cargo xtask verify --filter cli_graph_builder",
-      "deliverables": [
-        "crates/cli/src/graph_builder.rs",
-        "crates/cli/Cargo.toml",
-        "crates/cli/tests/graph_builder_tests.rs"
-      ],
-      "smart": {
-        "specific": "Produces graph_builder.rs with GraphInput, GraphTiming, and build_graph; adds soll-resolver dep to Cargo.toml.",
-        "measurable": "cargo xtask verify --filter cli_graph_builder exits 0.",
-        "actionable": "Yes — full function signature and struct layout specified; uses MemoryFs for test isolation.",
-        "relevant": "CLI-004 (affected) and CLI-006 (inspect) both call build_graph as their sole graph-construction entry point.",
-        "timebound": "Yes — one file, one function, completable in one session."
-      },
-      "started_at": "2026-04-02T08:52:58.361144Z",
-      "completed_at": "2026-04-02T09:04:17.933067Z"
-    },
-    {
-      "id": "CLI-004",
-      "title": "Complete affected command with graph build and JSON envelope",
-      "status": "done",
-      "depends_on": [
-        "CLI-003"
-      ],
-      "objective": "Replace the stub output in the affected command with real graph construction (via build_graph) and affected-set computation (via AffectedSet::compute_with_deps). Emit results using CliResponse<AffectedData> following the JSON envelope contract. Add --strict flag for exit-1-on-errors behaviour.",
-      "context_files": [
-        "docs/brief-cli-affected-inspect.md",
-        "crates/cli/src/main.rs",
-        "crates/cli/src/graph_builder.rs",
-        "crates/cli/src/output.rs",
-        "crates/graph/src/affected.rs",
-        "crates/graph/src/lib.rs",
-        "crates/graph/src/types.rs"
-      ],
-      "interface_contract": "// crates/cli/src/main.rs — AffectedArgs additions\n#[derive(Args, Debug)]\nstruct AffectedArgs {\n    // ... existing flags unchanged ...\n    /// Exit 1 if the errors array is non-empty (default: exit 0 on soft errors).\n    #[arg(long)]\n    strict: bool,\n    // --explain and --explain-depth are added in CLI-005\n}\n\n// crates/cli/src/main.rs — AffectedData output type\n#[derive(Serialize)]\n#[serde(rename_all = \"camelCase\")]\npub struct AffectedData {\n    /// All affected file paths (changed + transitive dependents), git-root-relative.\n    pub files: Vec<String>,\n    /// Subset of files that are test files.\n    pub test_files: Vec<String>,\n    /// Files that were directly changed (seed set).\n    pub changed_files: Vec<String>,\n    /// External packages that changed (from lockfile diff).\n    pub changed_packages: Vec<String>,\n    /// Total number of nodes in the import graph.\n    pub node_count: usize,\n    /// Total number of edges in the import graph.\n    pub edge_count: usize,\n}\n\n// Exit codes:\n// 0 — graph built; affected set computed; errors (if any) in envelope\n// 0 — graph built; affected set empty\n// 1 — hard failure (graph could not be built)\n// 1 — soft errors present AND --strict flag set",
-      "test_file": "crates/cli/tests/affected_cli_tests.rs",
-      "test_filter": "test(affected_cli)",
-      "verify_command": "cargo xtask verify --filter affected_cli",
-      "deliverables": [
-        "crates/cli/src/main.rs",
-        "crates/cli/tests/affected_cli_tests.rs"
-      ],
-      "smart": {
-        "specific": "Modifies main.rs: run_affected calls build_graph + AffectedSet + CliResponse; adds AffectedData type; adds --strict flag.",
-        "measurable": "cargo xtask verify --filter affected_cli exits 0; tests cover normal, empty, strict, and hard-failure scenarios.",
-        "actionable": "Yes — all integration points specified; test fixtures are in-repo fixture files.",
-        "relevant": "CLI-005 (--explain) extends this command; CLI-006 (inspect) is parallel.",
-        "timebound": "Yes — wiring existing crates together, no new algorithms, completable in one session."
-      },
-      "notes": "Tests invoke the binary via std::process::Command against fixture workspaces in crates/cli/tests/fixtures/. Fixture: a small set of .ts files with known import relationships (a.ts imports b.ts; b.test.ts imports b.ts).",
-      "started_at": "2026-04-02T09:04:23.023520Z",
-      "completed_at": "2026-04-02T09:38:33.448637Z"
-    },
-    {
-      "id": "CLI-005",
-      "title": "Implement affected --explain with full chain and --explain-depth",
-      "status": "done",
-      "depends_on": [
-        "CLI-004"
-      ],
-      "objective": "Implement explain-aware BFS in crates/cli/src/explain.rs that records the full import chain from each changed seed to every affected file. Add --explain and --explain-depth <n> flags to the affected command, switching the files array to annotated AffectedFileEntry objects with reason and via fields.",
-      "context_files": [
-        "docs/brief-cli-affected-inspect.md",
-        "crates/cli/src/main.rs",
-        "crates/cli/src/output.rs",
-        "crates/graph/src/affected.rs",
-        "crates/graph/src/types.rs",
-        "crates/core/src/ids.rs"
-      ],
-      "interface_contract": "// crates/cli/src/explain.rs\nuse std::collections::HashMap;\nuse soll_core::FileId;\nuse soll_graph::types::ImportGraph;\nuse serde::Serialize;\n\n/// The reason a file appears in the affected set.\n#[derive(Debug, Serialize)]\n#[serde(rename_all = \"camelCase\", tag = \"reason\")]\npub enum AffectedReason {\n    /// File is directly in the changed set.\n    Changed,\n    /// File transitively imports one or more changed files.\n    /// `via` is the ordered chain from the changed seed to this file's\n    /// immediate importer (full shortest path, git-root-relative).\n    Imports { via: Vec<String> },\n    /// File imports a changed external package.\n    Package { via: Vec<String> },\n}\n\n/// A single entry in the explained affected set.\n#[derive(Debug, Serialize)]\npub struct AffectedFileEntry {\n    pub path: String,\n    #[serde(flatten)]\n    pub reason: AffectedReason,\n}\n\n/// Runs an explain-aware BFS over the reverse import graph.\n///\n/// Returns one AffectedFileEntry per affected file. The `via` chain in each\n/// entry is the full shortest path from the changed seed; when `depth` is\n/// Some(n), `via` is truncated to the last n entries (closest n hops).\npub fn explain_affected(\n    changed_file_ids: &[FileId],\n    changed_packages: &std::collections::HashSet<String>,\n    graph: &ImportGraph,\n    interner: &soll_core::Interner,\n    depth: Option<usize>,\n) -> Vec<AffectedFileEntry>;\n\n// crates/cli/src/main.rs — additions to AffectedArgs:\n// #[arg(long)]\n// explain: bool,\n// #[arg(long, requires = \"explain\")]\n// explain_depth: Option<usize>,\n\n// When --explain is set, data.files is Vec<AffectedFileEntry> (serialised via serde).\n// When --explain is not set, data.files is Vec<String> (unchanged from CLI-004).\n// Use serde_json::Value or a dedicated enum to handle the two shapes:\n//\n// #[derive(Serialize)]\n// #[serde(untagged)]\n// pub enum AffectedFiles {\n//     Simple(Vec<String>),\n//     Explained(Vec<AffectedFileEntry>),\n// }",
-      "test_file": "crates/cli/tests/explain_tests.rs",
-      "test_filter": "test(affected_explain)",
-      "verify_command": "cargo xtask verify --filter affected_explain",
-      "deliverables": [
-        "crates/cli/src/explain.rs",
-        "crates/cli/src/main.rs",
-        "crates/cli/tests/explain_tests.rs"
-      ],
-      "smart": {
-        "specific": "Produces explain.rs with explain_affected BFS; modifies main.rs to add --explain/--explain-depth and AffectedFiles enum.",
-        "measurable": "cargo xtask verify --filter affected_explain exits 0; tests cover one-hop, two-hop, package-triggered, and depth-capped scenarios.",
-        "actionable": "Yes — BFS algorithm fully specified; via chain is shortest path recorded on first visit.",
-        "relevant": "Completes the affected command; no other task depends on this.",
-        "timebound": "Yes — self-contained BFS in one new file, completable in one session."
-      },
-      "notes": "The explain BFS is separate from AffectedSet::compute to avoid modifying the shared graph crate for CLI-only behaviour. BFS records HashMap<FileId, Vec<FileId>> — each entry is the full path from seed to predecessor; first-visit wins (shortest path). For package-triggered files, the via entry is the package name string.",
-      "started_at": "2026-04-02T09:38:39.870205Z",
-      "completed_at": "2026-04-02T09:55:49.949453Z"
-    },
-    {
-      "id": "CLI-006",
-      "title": "Implement inspect command",
-      "status": "done",
-      "depends_on": [
-        "CLI-003"
-      ],
-      "objective": "Add the soll inspect <file> subcommand to the CLI. It builds the full import graph, looks up the given file node, and returns its forward (imports) and reverse (importedBy) edges with kind and resolved symbol names, wrapped in the JSON envelope.",
-      "context_files": [
-        "docs/brief-cli-affected-inspect.md",
-        "crates/cli/src/main.rs",
-        "crates/cli/src/graph_builder.rs",
-        "crates/cli/src/output.rs",
-        "crates/graph/src/types.rs",
-        "crates/graph/src/lib.rs",
-        "crates/core/src/ids.rs"
-      ],
-      "interface_contract": "// crates/cli/src/main.rs — new subcommand variant\nenum Command {\n    Affected(AffectedArgs),\n    Inspect(InspectArgs),\n}\n\n#[derive(Args, Debug)]\nstruct InspectArgs {\n    /// Git-root-relative path to the file to inspect.\n    file: PathBuf,\n    /// Exit 1 if the errors array is non-empty.\n    #[arg(long)]\n    strict: bool,\n}\n\n// Output type\n#[derive(Serialize)]\n#[serde(rename_all = \"camelCase\")]\npub struct InspectData {\n    pub path: String,\n    pub is_test_file: bool,\n    pub imports: Vec<InspectEdge>,\n    pub imported_by: Vec<InspectEdge>,\n}\n\n#[derive(Serialize)]\n#[serde(rename_all = \"camelCase\")]\npub struct InspectEdge {\n    pub path: String,\n    pub kind: String,          // EdgeKind display: \"Resolved\"|\"Unresolved\"|\"TypeOnly\"|\"Dynamic\"|\"SideEffect\"\n    pub symbols: Vec<String>,  // resolved symbol names via Interner; empty for file-level edges\n}\n\n// Error code when file is absent from graph:\n// CliError { code: \"FILE_NOT_FOUND\", ... } — always exit 1 regardless of --strict",
-      "test_file": "crates/cli/tests/inspect_cli_tests.rs",
-      "test_filter": "test(inspect_cli)",
-      "verify_command": "cargo xtask verify --filter inspect_cli",
-      "deliverables": [
-        "crates/cli/src/main.rs",
-        "crates/cli/tests/inspect_cli_tests.rs"
-      ],
-      "smart": {
-        "specific": "Adds Inspect subcommand variant, InspectArgs, InspectData, and InspectEdge to main.rs; adds run_inspect function.",
-        "measurable": "cargo xtask verify --filter inspect_cli exits 0; tests cover known-imports, importedBy, symbol names, type-only edge, unknown file, and strict mode.",
-        "actionable": "Yes — full type signatures and error code specified; uses same fixture workspace as CLI-004.",
-        "relevant": "Completes the two commands in scope; no other task depends on this.",
-        "timebound": "Yes — graph lookup with existing APIs, no new algorithms, completable in one session."
-      },
-      "notes": "CLI-006 and CLI-005 both depend on CLI-003 only — they can be implemented in parallel. Shares the fixture workspace from CLI-004 tests.",
-      "started_at": "2026-04-02T09:04:23.389058Z",
-      "completed_at": "2026-04-02T09:38:33.912470Z"
-    }
-  ],
   "phases": [
     {
       "id": 1,
@@ -236,6 +24,218 @@
         "CLI-005",
         "CLI-006"
       ]
+    }
+  ],
+  "tasks": [
+    {
+      "completed_at": "2026-04-02T08:52:53.457753Z",
+      "context_files": [
+        "docs/brief-cli-affected-inspect.md",
+        "docs/tech-strategy.md",
+        "crates/cli/Cargo.toml"
+      ],
+      "deliverables": [
+        "crates/cli/src/output.rs",
+        "crates/cli/Cargo.toml",
+        "crates/cli/tests/output_tests.rs"
+      ],
+      "depends_on": [],
+      "id": "CLI-001",
+      "interface_contract": "// crates/cli/src/output.rs\nuse serde::Serialize;\n\n/// Structured error entry in the JSON envelope. Follows the source-located\n/// diagnostic format from tech-strategy.md.\n#[derive(Debug, Serialize)]\n#[serde(rename_all = \"camelCase\")]\npub struct CliError {\n    pub code: String,\n    pub message: String,\n    #[serde(skip_serializing_if = \"Option::is_none\")]\n    pub file: Option<String>,\n    #[serde(skip_serializing_if = \"Option::is_none\")]\n    pub line: Option<u32>,\n    #[serde(skip_serializing_if = \"Option::is_none\")]\n    pub column: Option<u32>,\n    #[serde(skip_serializing_if = \"Option::is_none\")]\n    pub help: Option<String>,\n}\n\n/// Performance breakdown for profiling.\n#[derive(Debug, Serialize, Default)]\n#[serde(rename_all = \"camelCase\")]\npub struct Timing {\n    pub total_ms: u64,\n    pub parse_ms: u64,\n    pub resolve_ms: u64,\n    pub graph_ms: u64,\n}\n\n/// Top-level JSON envelope returned by every CLI command.\n///\n/// `ok` is true when the command produced a usable result (even if\n/// `errors` is non-empty — partial success). `ok` is false only on\n/// hard failures where `data` cannot be produced.\n#[derive(Debug, Serialize)]\n#[serde(rename_all = \"camelCase\")]\npub struct CliResponse<T: Serialize> {\n    pub ok: bool,\n    pub data: Option<T>,\n    pub errors: Vec<CliError>,\n    pub timing: Timing,\n}\n\nimpl<T: Serialize> CliResponse<T> {\n    /// Successful response with data and optional soft errors.\n    pub fn ok(data: T, errors: Vec<CliError>, timing: Timing) -> Self;\n    /// Hard-failure response with no data.\n    pub fn err(errors: Vec<CliError>) -> Self;\n    /// Serialise and print to stdout as JSON.\n    pub fn print(&self);\n}\n\n// Cargo.toml additions:\n// serde = { version = \"1\", features = [\"derive\"] }",
+      "objective": "Define CliResponse<T>, CliError, and Timing as serde-serialisable types in crates/cli/src/output.rs. These types are the prerequisite for every command: all output goes through CliResponse so the JSON envelope is consistent across affected, inspect, and future commands.",
+      "smart": {
+        "actionable": "Yes — all types and serde attributes fully specified; no design decisions left.",
+        "measurable": "cargo xtask verify --filter cli_output exits 0.",
+        "relevant": "CLI-003, CLI-004, CLI-005, CLI-006 all emit their output through CliResponse.",
+        "specific": "Produces crates/cli/src/output.rs with CliResponse<T>, CliError, Timing; adds serde to Cargo.toml.",
+        "timebound": "Yes — pure type definitions with serde derives, completable in one session."
+      },
+      "started_at": "2026-04-02T08:05:06.850743Z",
+      "status": "done",
+      "test_file": "crates/cli/tests/output_tests.rs",
+      "test_filter": "test(cli_output)",
+      "title": "Define CLI output envelope types",
+      "verify_command": "cargo xtask verify --filter cli_output"
+    },
+    {
+      "completed_at": "2026-04-02T08:52:53.822130Z",
+      "context_files": [
+        "docs/brief-cli-affected-inspect.md",
+        "crates/resolver/src/composite_discovery.rs",
+        "crates/core/src/workspace.rs",
+        "crates/core/src/vfs.rs",
+        "crates/napi/src/graph_api.rs"
+      ],
+      "deliverables": [
+        "crates/resolver/src/composite_discovery.rs",
+        "crates/napi/src/graph_api.rs",
+        "crates/resolver/tests/composite_discovery_tests.rs"
+      ],
+      "depends_on": [],
+      "id": "CLI-002",
+      "interface_contract": "// Addition to crates/resolver/src/composite_discovery.rs\n\n/// Runs composite workspace discovery rooted at `root` using `vfs` for all\n/// filesystem access. Returns an empty topology when discovery fails or finds\n/// no packages — never returns an error.\n///\n/// Call sites in the CLI and napi layer use this function as the single\n/// source of truth for topology construction. Do not call\n/// WorkspaceTopology::new(root, vec![]) at call sites.\npub fn discover_topology(root: &Path, vfs: &dyn Vfs) -> WorkspaceTopology {\n    CompositeWorkspaceDiscovery::new()\n        .discover(root, vfs)\n        .unwrap_or_else(|_| WorkspaceTopology::new(root.to_path_buf(), Vec::new()))\n}\n\n// crates/napi/src/graph_api.rs — change in build_graph_inner:\n// Before: let topology = WorkspaceTopology::new(root.clone(), vec![]);\n// After:  let topology = soll_resolver::composite_discovery::discover_topology(&root, vfs);",
+      "notes": "Fixes the known limitation documented in MEMORY.md: @soll/native used empty workspace topology, preventing cross-package bare-specifier resolution.",
+      "objective": "Add a discover_topology(root, vfs) free function to crates/resolver/src/composite_discovery.rs that wraps CompositeWorkspaceDiscovery and never returns an error. Update crates/napi/src/graph_api.rs to call it instead of WorkspaceTopology::new(root, vec![]) — fixing the known empty-topology limitation for the napi layer.",
+      "smart": {
+        "actionable": "Yes — exact function signature and napi change-site specified.",
+        "measurable": "cargo xtask verify --filter composite_discovery exits 0; existing napi tests still pass.",
+        "relevant": "CLI-003 calls discover_topology; napi fix removes the empty-topology known limitation.",
+        "specific": "Adds discover_topology to composite_discovery.rs; patches one line in graph_api.rs.",
+        "timebound": "Yes — one new function and one line change, completable in one session."
+      },
+      "started_at": "2026-04-02T08:05:07.170418Z",
+      "status": "done",
+      "test_file": "crates/resolver/tests/composite_discovery_tests.rs",
+      "test_filter": "test(composite_discovery)",
+      "title": "Extract discover_topology free function; fix napi empty topology",
+      "verify_command": "cargo xtask verify --filter composite_discovery"
+    },
+    {
+      "completed_at": "2026-04-02T09:04:17.933067Z",
+      "context_files": [
+        "docs/brief-cli-affected-inspect.md",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/output.rs",
+        "crates/cli/Cargo.toml",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/graph/src/lib.rs",
+        "crates/discovery/src/lib.rs",
+        "crates/resolver/src/composite_discovery.rs",
+        "crates/core/src/vfs.rs"
+      ],
+      "deliverables": [
+        "crates/cli/src/graph_builder.rs",
+        "crates/cli/Cargo.toml",
+        "crates/cli/tests/graph_builder_tests.rs"
+      ],
+      "depends_on": [
+        "CLI-001",
+        "CLI-002"
+      ],
+      "id": "CLI-003",
+      "interface_contract": "// crates/cli/src/graph_builder.rs\nuse std::path::{Path, PathBuf};\nuse soll_core::vfs::Vfs;\nuse soll_discovery::types::SourceSnapshot;\nuse soll_graph::facts_pipeline::GraphBuildResult;\n\n/// Output of graph construction: the built graph, the discovery snapshot\n/// (all_files + changed_files), the workspace root, and per-phase timing.\npub struct GraphInput {\n    /// The fully constructed import graph with parsed files and diagnostics.\n    pub result: GraphBuildResult,\n    /// Absolute path to the workspace root.\n    pub root: PathBuf,\n    /// Discovery snapshot: all discovered files + changed files from git diff.\n    pub snapshot: SourceSnapshot,\n    /// Per-phase timing for the JSON envelope.\n    pub timing: GraphTiming,\n}\n\n/// Per-phase timing breakdown (milliseconds).\npub struct GraphTiming {\n    pub total_ms: u64,\n    pub parse_ms: u64,\n    pub resolve_ms: u64,\n    pub graph_ms: u64,\n}\n\n/// Builds the import graph from the workspace root.\n///\n/// When `files_override` is Some, those files are used directly and git\n/// discovery is skipped. When `base_ref` is Some, the discovery layer\n/// computes changed files via `git diff <base_ref>...HEAD`.\n/// The `vfs` parameter controls all filesystem access — pass `&OsFs` in\n/// production, `&MemoryFs` in tests.\npub fn build_graph(\n    root: &Path,\n    files_override: Option<Vec<PathBuf>>,\n    base_ref: Option<&str>,\n    vfs: &dyn Vfs,\n) -> Result<GraphInput, String>;\n\n// Cargo.toml additions for cli:\n// soll-resolver = { path = \"../resolver\" }\n// serde = { version = \"1\", features = [\"derive\"] }  (already added in CLI-001)",
+      "objective": "Implement the shared build_graph(root, files_override, base_ref, vfs) function in crates/cli/src/graph_builder.rs. This is the single entry point for both affected and inspect — it runs discovery, topology construction, and the full FactsPipelineBuilder pipeline, returning a GraphInput with the result and timing breakdown.",
+      "smart": {
+        "actionable": "Yes — full function signature and struct layout specified; uses MemoryFs for test isolation.",
+        "measurable": "cargo xtask verify --filter cli_graph_builder exits 0.",
+        "relevant": "CLI-004 (affected) and CLI-006 (inspect) both call build_graph as their sole graph-construction entry point.",
+        "specific": "Produces graph_builder.rs with GraphInput, GraphTiming, and build_graph; adds soll-resolver dep to Cargo.toml.",
+        "timebound": "Yes — one file, one function, completable in one session."
+      },
+      "started_at": "2026-04-02T08:52:58.361144Z",
+      "status": "done",
+      "test_file": "crates/cli/tests/graph_builder_tests.rs",
+      "test_filter": "test(cli_graph_builder)",
+      "title": "Implement build_graph helper",
+      "verify_command": "cargo xtask verify --filter cli_graph_builder"
+    },
+    {
+      "completed_at": "2026-04-02T09:38:33.448637Z",
+      "context_files": [
+        "docs/brief-cli-affected-inspect.md",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/cli/src/output.rs",
+        "crates/graph/src/affected.rs",
+        "crates/graph/src/lib.rs",
+        "crates/graph/src/types.rs"
+      ],
+      "deliverables": [
+        "crates/cli/src/main.rs",
+        "crates/cli/tests/affected_cli_tests.rs"
+      ],
+      "depends_on": [
+        "CLI-003"
+      ],
+      "id": "CLI-004",
+      "interface_contract": "// crates/cli/src/main.rs — AffectedArgs additions\n#[derive(Args, Debug)]\nstruct AffectedArgs {\n    // ... existing flags unchanged ...\n    /// Exit 1 if the errors array is non-empty (default: exit 0 on soft errors).\n    #[arg(long)]\n    strict: bool,\n    // --explain and --explain-depth are added in CLI-005\n}\n\n// crates/cli/src/main.rs — AffectedData output type\n#[derive(Serialize)]\n#[serde(rename_all = \"camelCase\")]\npub struct AffectedData {\n    /// All affected file paths (changed + transitive dependents), git-root-relative.\n    pub files: Vec<String>,\n    /// Subset of files that are test files.\n    pub test_files: Vec<String>,\n    /// Files that were directly changed (seed set).\n    pub changed_files: Vec<String>,\n    /// External packages that changed (from lockfile diff).\n    pub changed_packages: Vec<String>,\n    /// Total number of nodes in the import graph.\n    pub node_count: usize,\n    /// Total number of edges in the import graph.\n    pub edge_count: usize,\n}\n\n// Exit codes:\n// 0 — graph built; affected set computed; errors (if any) in envelope\n// 0 — graph built; affected set empty\n// 1 — hard failure (graph could not be built)\n// 1 — soft errors present AND --strict flag set",
+      "notes": "Tests invoke the binary via std::process::Command against fixture workspaces in crates/cli/tests/fixtures/. Fixture: a small set of .ts files with known import relationships (a.ts imports b.ts; b.test.ts imports b.ts).",
+      "objective": "Replace the stub output in the affected command with real graph construction (via build_graph) and affected-set computation (via AffectedSet::compute_with_deps). Emit results using CliResponse<AffectedData> following the JSON envelope contract. Add --strict flag for exit-1-on-errors behaviour.",
+      "smart": {
+        "actionable": "Yes — all integration points specified; test fixtures are in-repo fixture files.",
+        "measurable": "cargo xtask verify --filter affected_cli exits 0; tests cover normal, empty, strict, and hard-failure scenarios.",
+        "relevant": "CLI-005 (--explain) extends this command; CLI-006 (inspect) is parallel.",
+        "specific": "Modifies main.rs: run_affected calls build_graph + AffectedSet + CliResponse; adds AffectedData type; adds --strict flag.",
+        "timebound": "Yes — wiring existing crates together, no new algorithms, completable in one session."
+      },
+      "started_at": "2026-04-02T09:04:23.023520Z",
+      "status": "done",
+      "test_file": "crates/cli/tests/affected_cli_tests.rs",
+      "test_filter": "test(affected_cli)",
+      "title": "Complete affected command with graph build and JSON envelope",
+      "verify_command": "cargo xtask verify --filter affected_cli"
+    },
+    {
+      "completed_at": "2026-04-02T09:55:49.949453Z",
+      "context_files": [
+        "docs/brief-cli-affected-inspect.md",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/output.rs",
+        "crates/graph/src/affected.rs",
+        "crates/graph/src/types.rs",
+        "crates/core/src/ids.rs"
+      ],
+      "deliverables": [
+        "crates/cli/src/explain.rs",
+        "crates/cli/src/main.rs",
+        "crates/cli/tests/explain_tests.rs"
+      ],
+      "depends_on": [
+        "CLI-004"
+      ],
+      "id": "CLI-005",
+      "interface_contract": "// crates/cli/src/explain.rs\nuse std::collections::HashMap;\nuse soll_core::FileId;\nuse soll_graph::types::ImportGraph;\nuse serde::Serialize;\n\n/// The reason a file appears in the affected set.\n#[derive(Debug, Serialize)]\n#[serde(rename_all = \"camelCase\", tag = \"reason\")]\npub enum AffectedReason {\n    /// File is directly in the changed set.\n    Changed,\n    /// File transitively imports one or more changed files.\n    /// `via` is the ordered chain from the changed seed to this file's\n    /// immediate importer (full shortest path, git-root-relative).\n    Imports { via: Vec<String> },\n    /// File imports a changed external package.\n    Package { via: Vec<String> },\n}\n\n/// A single entry in the explained affected set.\n#[derive(Debug, Serialize)]\npub struct AffectedFileEntry {\n    pub path: String,\n    #[serde(flatten)]\n    pub reason: AffectedReason,\n}\n\n/// Runs an explain-aware BFS over the reverse import graph.\n///\n/// Returns one AffectedFileEntry per affected file. The `via` chain in each\n/// entry is the full shortest path from the changed seed; when `depth` is\n/// Some(n), `via` is truncated to the last n entries (closest n hops).\npub fn explain_affected(\n    changed_file_ids: &[FileId],\n    changed_packages: &std::collections::HashSet<String>,\n    graph: &ImportGraph,\n    interner: &soll_core::Interner,\n    depth: Option<usize>,\n) -> Vec<AffectedFileEntry>;\n\n// crates/cli/src/main.rs — additions to AffectedArgs:\n// #[arg(long)]\n// explain: bool,\n// #[arg(long, requires = \"explain\")]\n// explain_depth: Option<usize>,\n\n// When --explain is set, data.files is Vec<AffectedFileEntry> (serialised via serde).\n// When --explain is not set, data.files is Vec<String> (unchanged from CLI-004).\n// Use serde_json::Value or a dedicated enum to handle the two shapes:\n//\n// #[derive(Serialize)]\n// #[serde(untagged)]\n// pub enum AffectedFiles {\n//     Simple(Vec<String>),\n//     Explained(Vec<AffectedFileEntry>),\n// }",
+      "notes": "The explain BFS is separate from AffectedSet::compute to avoid modifying the shared graph crate for CLI-only behaviour. BFS records HashMap<FileId, Vec<FileId>> — each entry is the full path from seed to predecessor; first-visit wins (shortest path). For package-triggered files, the via entry is the package name string.",
+      "objective": "Implement explain-aware BFS in crates/cli/src/explain.rs that records the full import chain from each changed seed to every affected file. Add --explain and --explain-depth <n> flags to the affected command, switching the files array to annotated AffectedFileEntry objects with reason and via fields.",
+      "smart": {
+        "actionable": "Yes — BFS algorithm fully specified; via chain is shortest path recorded on first visit.",
+        "measurable": "cargo xtask verify --filter affected_explain exits 0; tests cover one-hop, two-hop, package-triggered, and depth-capped scenarios.",
+        "relevant": "Completes the affected command; no other task depends on this.",
+        "specific": "Produces explain.rs with explain_affected BFS; modifies main.rs to add --explain/--explain-depth and AffectedFiles enum.",
+        "timebound": "Yes — self-contained BFS in one new file, completable in one session."
+      },
+      "started_at": "2026-04-02T09:38:39.870205Z",
+      "status": "done",
+      "test_file": "crates/cli/tests/explain_tests.rs",
+      "test_filter": "test(affected_explain)",
+      "title": "Implement affected --explain with full chain and --explain-depth",
+      "verify_command": "cargo xtask verify --filter affected_explain"
+    },
+    {
+      "completed_at": "2026-04-02T09:38:33.912470Z",
+      "context_files": [
+        "docs/brief-cli-affected-inspect.md",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/cli/src/output.rs",
+        "crates/graph/src/types.rs",
+        "crates/graph/src/lib.rs",
+        "crates/core/src/ids.rs"
+      ],
+      "deliverables": [
+        "crates/cli/src/main.rs",
+        "crates/cli/tests/inspect_cli_tests.rs"
+      ],
+      "depends_on": [
+        "CLI-003"
+      ],
+      "id": "CLI-006",
+      "interface_contract": "// crates/cli/src/main.rs — new subcommand variant\nenum Command {\n    Affected(AffectedArgs),\n    Inspect(InspectArgs),\n}\n\n#[derive(Args, Debug)]\nstruct InspectArgs {\n    /// Git-root-relative path to the file to inspect.\n    file: PathBuf,\n    /// Exit 1 if the errors array is non-empty.\n    #[arg(long)]\n    strict: bool,\n}\n\n// Output type\n#[derive(Serialize)]\n#[serde(rename_all = \"camelCase\")]\npub struct InspectData {\n    pub path: String,\n    pub is_test_file: bool,\n    pub imports: Vec<InspectEdge>,\n    pub imported_by: Vec<InspectEdge>,\n}\n\n#[derive(Serialize)]\n#[serde(rename_all = \"camelCase\")]\npub struct InspectEdge {\n    pub path: String,\n    pub kind: String,          // EdgeKind display: \"Resolved\"|\"Unresolved\"|\"TypeOnly\"|\"Dynamic\"|\"SideEffect\"\n    pub symbols: Vec<String>,  // resolved symbol names via Interner; empty for file-level edges\n}\n\n// Error code when file is absent from graph:\n// CliError { code: \"FILE_NOT_FOUND\", ... } — always exit 1 regardless of --strict",
+      "notes": "CLI-006 and CLI-005 both depend on CLI-003 only — they can be implemented in parallel. Shares the fixture workspace from CLI-004 tests.",
+      "objective": "Add the soll inspect <file> subcommand to the CLI. It builds the full import graph, looks up the given file node, and returns its forward (imports) and reverse (importedBy) edges with kind and resolved symbol names, wrapped in the JSON envelope.",
+      "smart": {
+        "actionable": "Yes — full type signatures and error code specified; uses same fixture workspace as CLI-004.",
+        "measurable": "cargo xtask verify --filter inspect_cli exits 0; tests cover known-imports, importedBy, symbol names, type-only edge, unknown file, and strict mode.",
+        "relevant": "Completes the two commands in scope; no other task depends on this.",
+        "specific": "Adds Inspect subcommand variant, InspectArgs, InspectData, and InspectEdge to main.rs; adds run_inspect function.",
+        "timebound": "Yes — graph lookup with existing APIs, no new algorithms, completable in one session."
+      },
+      "started_at": "2026-04-02T09:04:23.389058Z",
+      "status": "done",
+      "test_file": "crates/cli/tests/inspect_cli_tests.rs",
+      "test_filter": "test(inspect_cli)",
+      "title": "Implement inspect command",
+      "verify_command": "cargo xtask verify --filter inspect_cli"
     }
   ]
 }

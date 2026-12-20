@@ -533,7 +533,7 @@ fn run_json(args: VerifyArgs) -> Result<(), String> {
 
     let envelope =
         VerifyEnvelope::from_parts(all_outcomes, all_skipped, started.elapsed().as_millis());
-    let json = serde_json::to_string_pretty(&envelope)
+    let json = soll_core::json::to_string_pretty(&envelope)
         .map_err(|e| format!("failed to serialize verify envelope: {e}"))?;
     println!("{json}");
 

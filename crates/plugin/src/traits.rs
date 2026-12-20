@@ -105,6 +105,16 @@ pub trait Plugin: Send + Sync + std::fmt::Debug {
     fn features(&self) -> Vec<PluginFeature> {
         vec![]
     }
+
+    /// Returns `true` when the plugin, as configured, lets the graph edges of
+    /// a file depend on the content of another file.
+    ///
+    /// The cached graph of HEAD cannot answer for an edited file when such a
+    /// plugin is active, for example a plugin that derives the edges of a
+    /// generated output from its sources. The default is `false`.
+    fn reads_other_files(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

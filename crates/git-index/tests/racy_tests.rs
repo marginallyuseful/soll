@@ -237,3 +237,64 @@ fn an_entry_in_the_second_of_the_index_file_is_hashed_and_found_dirty() {
     assert!(!scan_working_tree(&state.index, state.dir.path()).all_match());
     assert!(!is_unchanged_by_the_validator(&state));
 }
+
+fn smudged_entry(
+    dir: &std::path::Path,
+    content: &[u8],
+    recorded: &[u8],
+    mtime_sec: u64,
+) -> GitIndex {
+    std::fs::write(dir.join("a.rs"), content).unwrap();
+    set_modified(&dir.join("a.rs"), seconds(mtime_sec + 500));
+    GitIndex::from_entries(vec![IndexEntry {
+        path: bstr::BString::from("a.rs"),
+        oid: blob_oid(recorded),
+        stat: IndexStat {
+            mtime_sec: mtime_sec as u32,
+            mtime_nsec: 0,
+            size: 0,
+        },
+    }])
+}
+
+#[test]
+fn an_entry_that_git_smudged_to_size_zero_matches_when_the_content_is_the_recorded_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = smudged_entry(dir.path(), b"old", b"old", 1_000);
+    assert!(scan_working_tree(&index, dir.path()).all_match());
+}
+
+#[test]
+fn an_entry_that_git_smudged_to_size_zero_does_not_match_other_content() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = smudged_entry(dir.path(), b"new", b"old", 1_000);
+    assert!(!scan_working_tree(&index, dir.path()).all_match());
+}
+
+#[test]
+fn an_entry_with_another_mtime_matches_when_the_content_is_the_recorded_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = tracked_file(dir.path(), b"old", b"old", 1_000);
+    set_modified(&dir.path().join("a.rs"), seconds(2_000));
+    assert!(scan_working_tree(&index, dir.path()).all_match());
+}
+
+#[test]
+fn an_entry_with_another_mtime_does_not_match_other_content_of_the_same_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = tracked_file(dir.path(), b"old", b"old", 1_000);
+    std::fs::write(dir.path().join("a.rs"), b"new").unwrap();
+    set_modified(&dir.path().join("a.rs"), seconds(2_000));
+    assert!(!scan_working_tree(&index, dir.path()).all_match());
+}
+
+#[test]
+fn an_entry_with_another_size_does_not_match_and_is_not_hashed() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = tracked_file(dir.path(), b"old", b"old", 1_000);
+    std::fs::write(dir.path().join("a.rs"), b"older").unwrap();
+    set_modified(&dir.path().join("a.rs"), seconds(1_000));
+    let scan = scan_working_tree(&index, dir.path());
+    assert!(!scan.all_match());
+    assert_eq!(scan.hashed_entries(), 0);
+}

@@ -134,6 +134,10 @@ impl FactCollector for PlaywrightConfigCollector {
         AstRequirement::None
     }
 
+    fn writes_cross_file_annotations(&self) -> &[&'static str] {
+        &[PLAYWRIGHT_CONFIG_KEY.name, PLAYWRIGHT_SETUP_KEY.name]
+    }
+
     /// Restricts processing to Playwright config and setup/teardown files.
     ///
     /// When this filter matches a file, [`collect`] is called to determine

@@ -63,7 +63,7 @@ mod ast_context {
     fn collector_with_typescript_ast_context_produces_output() {
         use soll_facts::custom::jest_mock::JestMockCollector;
 
-        let source = "jest.mock('./foo');";
+        let source = "jest.requireActual('./foo');";
         let allocator = Allocator::default();
         let ret = Parser::new(&allocator, source, SourceType::ts()).parse();
 
@@ -97,7 +97,7 @@ mod ast_context {
 
         assert!(
             !output.import_actions.is_empty(),
-            "JestMockCollector should detect jest.mock calls"
+            "JestMockCollector should detect jest.requireActual calls"
         );
     }
 }

@@ -1,330 +1,5 @@
 {
   "$schema": "../tasks.schema.json",
-  "tasks": [
-    {
-      "id": "SHADOW-001",
-      "title": "Shared types and test-result parsing",
-      "status": "done",
-      "depends_on": [],
-      "objective": "Define the shared TypeScript types for the shadow harness and a pure parser that turns a test runner's JUnit XML or node:test TAP output into a normalized TestResult[]. This is the trust-critical input layer: every downstream number derives from these parsed results.",
-      "context_files": [
-        "docs/briefs/soundness-shadow-validation.md",
-        "scripts/affected.ts",
-        "scripts/__tests__/check-ci-preview-tap.test.ts",
-        "package.json"
-      ],
-      "interface_contract": "// scripts/shadow/types.ts\nexport type TestStatus = \"pass\" | \"fail\" | \"skip\";\nexport interface TestResult { id: string; status: TestStatus; file?: string; }\nexport type GroundTruthSource = \"replay\" | \"red-ci\";\nexport type MissTag = \"resolver-gap\" | \"missing-deopt\" | \"untagged\";\nexport interface ChangeRecord {\n  repo: string;\n  changeId: string;        // commit sha or PR number\n  source: GroundTruthSource;\n  selected: string[];      // test FILE paths soll selected (sorted, deduped)\n  flips: string[];         // ground-truth change-induced test FILE paths (sorted, deduped)\n  totalTests: number;      // total test FILES\n  sound: boolean;          // every flip is in selected\n  misses: string[];        // flips not in selected\n  prunedFraction: number;  // (totalTests - selected.length) / totalTests\n}\n\n// scripts/shadow/results.ts\n// parseJUnit: read <testsuite>/<testcase> nodes; id = `${classname}#${name}` (classname omitted -> just name);\n//   status = fail if child <failure> or <error>, skip if <skipped>, else pass.\n//   file attribution: each <testcase> inherits the file of its enclosing <testsuite> --\n//     the testsuite `file` attribute (mocha-junit-reporter, absolute path) if present,\n//     else the testsuite `name` attribute (vitest sets name = repo-relative file path).\n//     Stored raw on TestResult.file (relativization happens in the replay driver).\n// parseTap: parse node:test/mocha TAP14; id = test description; status from `ok`/`not ok`/`# SKIP`.\n//   TAP carries no file info, so TestResult.file is undefined for TAP.\nexport function parseJUnit(xml: string): TestResult[];\nexport function parseTap(tap: string): TestResult[];",
-      "test_file": "scripts/shadow/__tests__/results.test.ts",
-      "test_filter": "scripts/shadow/__tests__/results.test.ts",
-      "verify_command": "bun test scripts/shadow/__tests__/results.test.ts",
-      "deliverables": [
-        "scripts/shadow/types.ts",
-        "scripts/shadow/results.ts",
-        "scripts/shadow/__tests__/results.test.ts"
-      ],
-      "smart": {
-        "specific": "scripts/shadow/types.ts (exact types above) + scripts/shadow/results.ts exporting parseJUnit and parseTap.",
-        "measurable": "bun test scripts/shadow/__tests__/results.test.ts exits 0: a JUnit fixture with one pass, one <failure>, one <skipped>, and a classname+name case parses to the expected TestResult[]; a TAP fixture with ok/not ok/# SKIP parses correctly.",
-        "actionable": "Self-contained: parser logic plus inline fixture strings; no external repo needed.",
-        "relevant": "TestResult and ChangeRecord are consumed by SHADOW-002, 003, 004, 008.",
-        "timebound": "Yes - single session."
-      },
-      "started_at": "2026-06-26T20:44:18.715719Z",
-      "completed_at": "2026-06-26T20:48:11.635286Z"
-    },
-    {
-      "id": "SHADOW-002",
-      "title": "Flip-set computation",
-      "status": "done",
-      "depends_on": [
-        "SHADOW-001"
-      ],
-      "objective": "Implement the pure ground-truth function: given base and head test results for one change, return the set of test ids whose outcome flipped (pass<->fail) or that newly fail in head. This is the empirical 'true failure' set the soundness claim is checked against.",
-      "context_files": [
-        "docs/briefs/soundness-shadow-validation.md",
-        "scripts/shadow/types.ts",
-        "scripts/shadow/results.ts"
-      ],
-      "interface_contract": "// scripts/shadow/flip.ts\n// A flip is any test id where:\n//   - status differs between base and head (pass<->fail, pass<->skip counts only if head is fail), OR\n//   - present in head as fail but absent in base (newly added failing test).\n// Skips are never flips on their own. Returns sorted, deduped ids.\nimport type { TestResult } from \"./types.ts\";\nexport function computeFlips(base: TestResult[], head: TestResult[]): string[];",
-      "test_file": "scripts/shadow/__tests__/flip.test.ts",
-      "test_filter": "scripts/shadow/__tests__/flip.test.ts",
-      "verify_command": "bun test scripts/shadow/__tests__/flip.test.ts",
-      "deliverables": [
-        "scripts/shadow/flip.ts",
-        "scripts/shadow/__tests__/flip.test.ts"
-      ],
-      "smart": {
-        "specific": "scripts/shadow/flip.ts exporting computeFlips with the flip definition above.",
-        "measurable": "bun test scripts/shadow/__tests__/flip.test.ts exits 0: covers pass->fail (flip), fail->pass (flip), unchanged pass (no flip), skip->skip (no flip), head-only fail (flip), and pass->skip (no flip).",
-        "actionable": "Pure function over two TestResult[]; fixtures inline.",
-        "relevant": "Flip set is consumed by the comparator (SHADOW-003) and the replay driver (SHADOW-008).",
-        "timebound": "Yes - single session."
-      },
-      "started_at": "2026-06-26T20:57:54.796277Z",
-      "completed_at": "2026-06-26T21:06:25.835110Z"
-    },
-    {
-      "id": "SHADOW-003",
-      "title": "Selection comparator",
-      "status": "done",
-      "depends_on": [
-        "SHADOW-001"
-      ],
-      "objective": "Implement the pure comparator that decides, for one change, whether soll was sound (selected superset of the flip set), which flips it missed, and the pruning fraction. This is the single function whose correctness the soundness number depends on.",
-      "context_files": [
-        "docs/briefs/soundness-shadow-validation.md",
-        "scripts/shadow/types.ts"
-      ],
-      "interface_contract": "// scripts/shadow/compare.ts\n// sound = flips.every(f => selectedSet.has(f))\n// misses = flips not in selected (sorted, deduped)\n// prunedFraction = totalTests === 0 ? 0 : (totalTests - selected.length) / totalTests\n// Throws if selected.length > totalTests (invariant violation).\nexport interface CompareInput { selected: string[]; flips: string[]; totalTests: number; }\nexport interface CompareResult { sound: boolean; misses: string[]; prunedFraction: number; }\nexport function compareSelection(input: CompareInput): CompareResult;",
-      "test_file": "scripts/shadow/__tests__/compare.test.ts",
-      "test_filter": "scripts/shadow/__tests__/compare.test.ts",
-      "verify_command": "bun test scripts/shadow/__tests__/compare.test.ts",
-      "deliverables": [
-        "scripts/shadow/compare.ts",
-        "scripts/shadow/__tests__/compare.test.ts"
-      ],
-      "smart": {
-        "specific": "scripts/shadow/compare.ts exporting compareSelection with CompareInput/CompareResult.",
-        "measurable": "bun test exits 0: sound case (selected superset, sound=true, misses=[]), underselect case (a flip missing -> sound=false, misses lists it), full-selection (prunedFraction=0), pruning math (50/200 -> 0.75), and the selected>total invariant throw.",
-        "actionable": "Pure function; fixtures inline.",
-        "relevant": "Consumed by replay driver (SHADOW-008) to build each ChangeRecord.",
-        "timebound": "Yes - single session."
-      },
-      "started_at": "2026-06-26T21:09:36.405229Z",
-      "completed_at": "2026-06-26T21:11:09.270603Z"
-    },
-    {
-      "id": "SHADOW-004",
-      "title": "Report aggregation and validation",
-      "status": "done",
-      "depends_on": [
-        "SHADOW-001",
-        "SHADOW-003"
-      ],
-      "objective": "Implement the pure aggregator that rolls many ChangeRecords plus per-change miss tags into the final Report (the two headline numbers + per-repo pruning distribution + tagged misses), and a validator that enforces the brief's bar: zero untagged misses and both headline numbers present.",
-      "context_files": [
-        "docs/briefs/soundness-shadow-validation.md",
-        "scripts/shadow/types.ts",
-        "scripts/shadow/compare.ts"
-      ],
-      "interface_contract": "// scripts/shadow/aggregate.ts\nimport type { ChangeRecord, MissTag } from \"./types.ts\";\nexport interface RepoMeta { repo: string; messy: boolean; }\nexport interface TaggedMiss { repo: string; changeId: string; testIds: string[]; tag: MissTag; }\nexport interface RepoPruning { repo: string; messy: boolean; median: number; n: number; }\nexport interface Report {\n  totalMisses: number;              // count of records with sound === false\n  misses: TaggedMiss[];\n  medianPruningMessy: number;       // median prunedFraction over messy repos only\n  perRepoPruning: RepoPruning[];    // median prunedFraction per repo\n}\n// tags: map from `${repo}:${changeId}` to MissTag; absent or \"untagged\" => untagged.\nexport function aggregate(records: ChangeRecord[], repos: RepoMeta[], tags: Record<string, MissTag>): Report;\n// validateReport returns human-readable problems; empty array means the report meets the bar.\n// Problems: any miss with tag \"untagged\"; medianPruningMessy is NaN (no messy data); perRepoPruning empty.\nexport function validateReport(report: Report): string[];",
-      "test_file": "scripts/shadow/__tests__/aggregate.test.ts",
-      "test_filter": "scripts/shadow/__tests__/aggregate.test.ts",
-      "verify_command": "bun test scripts/shadow/__tests__/aggregate.test.ts",
-      "deliverables": [
-        "scripts/shadow/aggregate.ts",
-        "scripts/shadow/__tests__/aggregate.test.ts"
-      ],
-      "smart": {
-        "specific": "scripts/shadow/aggregate.ts exporting aggregate, validateReport, and the Report/RepoMeta/TaggedMiss/RepoPruning types.",
-        "measurable": "bun test exits 0: median computed over messy repos only (clean-repo pruning excluded from medianPruningMessy but present in perRepoPruning), a sound record contributes no miss, an unsound record with a tag becomes a TaggedMiss, and validateReport returns a non-empty problem list when any miss is untagged or no messy data exists.",
-        "actionable": "Pure functions over arrays; fixtures inline.",
-        "relevant": "Consumed by the report command (SHADOW-010) and its verify gate.",
-        "timebound": "Yes - single session."
-      },
-      "started_at": "2026-06-26T21:16:34.480839Z",
-      "completed_at": "2026-06-26T21:19:13.158560Z"
-    },
-    {
-      "id": "SHADOW-005",
-      "title": "Soll selection adapter",
-      "status": "done",
-      "depends_on": [
-        "SHADOW-001"
-      ],
-      "objective": "Wrap `soll affected --changed <files> --json` and map its affected-file set onto the repo's test files, yielding the selected test-id set for a change. Factor out a pure mapper so the affected->tests mapping is unit-tested independently of the subprocess.",
-      "context_files": [
-        "docs/briefs/soundness-shadow-validation.md",
-        "scripts/affected.ts",
-        "scripts/shadow/types.ts"
-      ],
-      "interface_contract": "// scripts/shadow/select.ts\n// soll envelope: { ok: boolean, data: { files: { path: string }[], ... }, errors?: unknown[] }\n// mapAffectedToTests: intersect affected file paths with the repo's known test files;\n//   the selected test id for a test file is its repo-relative path (matches replay's test-file id scheme).\nexport function mapAffectedToTests(affectedPaths: string[], testFiles: string[]): string[];\n// selectTests: run soll, parse envelope, call mapAffectedToTests. sollBin defaults to \"soll\" (PATH) or env SOLL_BIN.\nexport async function selectTests(args: {\n  repoRoot: string;\n  changedFiles: string[];\n  testFiles: string[];\n  sollBin?: string;\n}): Promise<string[]>;",
-      "test_file": "scripts/shadow/__tests__/select.test.ts",
-      "test_filter": "scripts/shadow/__tests__/select.test.ts",
-      "verify_command": "bun test scripts/shadow/__tests__/select.test.ts",
-      "deliverables": [
-        "scripts/shadow/select.ts",
-        "scripts/shadow/__tests__/select.test.ts"
-      ],
-      "smart": {
-        "specific": "scripts/shadow/select.ts exporting mapAffectedToTests (pure) and selectTests (subprocess wrapper).",
-        "measurable": "bun test exits 0: mapAffectedToTests intersects a fixture affected-path list with a fixture testFiles list, returning only paths that are test files, sorted/deduped; non-test affected paths are dropped.",
-        "actionable": "Pure mapper tested directly; the subprocess path is exercised in SHADOW-008's integration test, not here.",
-        "relevant": "selectTests is called by the replay driver (SHADOW-008).",
-        "timebound": "Yes - single session."
-      },
-      "started_at": "2026-06-26T21:23:32.455057Z",
-      "completed_at": "2026-06-26T21:25:04.020320Z"
-    },
-    {
-      "id": "SHADOW-006",
-      "title": "Red-CI commit miner",
-      "status": "done",
-      "depends_on": [
-        "SHADOW-001"
-      ],
-      "objective": "Implement the pure filter that turns a list of GitHub Actions workflow runs (as returned by `gh run list --json`) into red candidates that failed on a test job specifically, extracting the head commit sha so the replay driver can reproduce and read the failing tests locally.",
-      "context_files": [
-        "docs/briefs/soundness-shadow-validation.md",
-        "scripts/shadow/types.ts"
-      ],
-      "interface_contract": "// scripts/shadow/mine-red.ts\nexport interface GhRun {\n  databaseId: number;\n  headSha: string;\n  conclusion: string;        // \"failure\" | \"success\" | ...\n  workflowName: string;\n  displayTitle: string;\n}\nexport interface RedCandidate { runId: number; headSha: string; workflow: string; }\n// selectRedCandidates: keep runs with conclusion === \"failure\" whose workflowName matches a test/CI pattern\n//   (case-insensitive /test|ci|check|unit|e2e/), deduped by headSha (first occurrence wins). Sorted by headSha.\nexport function selectRedCandidates(runs: GhRun[]): RedCandidate[];",
-      "test_file": "scripts/shadow/__tests__/mine-red.test.ts",
-      "test_filter": "scripts/shadow/__tests__/mine-red.test.ts",
-      "verify_command": "bun test scripts/shadow/__tests__/mine-red.test.ts",
-      "deliverables": [
-        "scripts/shadow/mine-red.ts",
-        "scripts/shadow/__tests__/mine-red.test.ts"
-      ],
-      "smart": {
-        "specific": "scripts/shadow/mine-red.ts exporting GhRun, RedCandidate, selectRedCandidates.",
-        "measurable": "bun test exits 0: a fixture run list yields only failure-conclusion test/ci-workflow runs, drops successful and non-test (e.g. 'deploy', 'lint-docs') runs, and dedupes two failures on the same headSha to one candidate.",
-        "actionable": "Pure filter over fixture JSON; the live `gh run list` call is operator-driven in SHADOW-009.",
-        "relevant": "RedCandidate head shas seed the red-ci ground-truth source consumed by SHADOW-009.",
-        "timebound": "Yes - single session."
-      },
-      "started_at": "2026-06-26T21:36:54.591740Z",
-      "completed_at": "2026-06-26T21:39:42.274334Z"
-    },
-    {
-      "id": "SHADOW-007",
-      "title": "Curated repo registry",
-      "status": "done",
-      "depends_on": [
-        "SHADOW-001"
-      ],
-      "objective": "Encode the 5 curated OSS monorepos as a typed registry (name, url, pinned commit, messy flag, suite command, junit/test-file globs, ground-truth sources), and a guard test asserting the brief's corpus constraints (>=5 repos, >=3 messy, every repo pinned to a concrete commit).",
-      "context_files": [
-        "docs/briefs/soundness-shadow-validation.md",
-        "crates/integration-tests/src/repos.rs",
-        "scripts/shadow/types.ts"
-      ],
-      "interface_contract": "// scripts/shadow/repos.ts\nimport type { GroundTruthSource } from \"./types.ts\";\nexport interface RepoConfig {\n  name: string;\n  url: string;\n  commit: string;            // pinned 40-char sha\n  messy: boolean;\n  reportFormat: \"junit\" | \"tap\"; // which parser the replay driver uses on the suite output\n  suiteCommand: string;      // shell command run at repo root that writes the report to reportGlob\n  reportGlob: string;        // glob locating the JUnit XML or TAP report the suite produces\n  testFileGlob: string;      // glob enumerating repo-relative test files\n  sources: GroundTruthSource[];\n}\nexport const REPOS: RepoConfig[];",
-      "test_file": "scripts/shadow/__tests__/repos.test.ts",
-      "test_filter": "scripts/shadow/__tests__/repos.test.ts",
-      "verify_command": "bun test scripts/shadow/__tests__/repos.test.ts",
-      "deliverables": [
-        "scripts/shadow/repos.ts",
-        "scripts/shadow/__tests__/repos.test.ts"
-      ],
-      "smart": {
-        "specific": "scripts/shadow/repos.ts exporting RepoConfig and a REPOS array of 5 curated, reproducibility-vetted repos.",
-        "measurable": "bun test exits 0: REPOS has >=5 entries, >=3 with messy===true, every commit matches /^[0-9a-f]{40}$/, every name is unique, and every entry lists >=1 ground-truth source.",
-        "actionable": "Final repo list is chosen by the operator during a reproducibility pre-screen (clone + run suite once); the task encodes the vetted result. Candidate pool from the brief (NestJS apps, TypeORM consumers, Angular/Nx workspaces, Effect-TS).",
-        "relevant": "REPOS drives the experiment runner (SHADOW-008/009).",
-        "timebound": "Yes - single session once the pre-screen list is known."
-      },
-      "started_at": "2026-06-27T19:12:31.224588Z",
-      "completed_at": "2026-06-27T19:15:56.628828Z"
-    },
-    {
-      "id": "SHADOW-008",
-      "title": "Replay driver and shadow CLI",
-      "status": "done",
-      "depends_on": [
-        "SHADOW-002",
-        "SHADOW-003",
-        "SHADOW-005",
-        "SHADOW-007"
-      ],
-      "objective": "Wire the pure pieces into a replay driver that, for one change, checks out base and head, runs the suite at each, parses results, computes the flip set, runs soll selection on the diff, and emits a ChangeRecord; plus a CLI entrypoint that runs a repo and writes its records to docs/validation/results/<repo>.json. Integration-tested against a throwaway git fixture so the orchestration wiring is verified without the live OSS corpus.",
-      "context_files": [
-        "docs/briefs/soundness-shadow-validation.md",
-        "scripts/shadow/flip.ts",
-        "scripts/shadow/compare.ts",
-        "scripts/shadow/select.ts",
-        "scripts/shadow/repos.ts",
-        "scripts/shadow/results.ts"
-      ],
-      "interface_contract": "// scripts/shadow/replay.ts\nimport type { ChangeRecord } from \"./types.ts\";\nimport type { RepoConfig } from \"./repos.ts\";\n// The harness compares at TEST-FILE granularity. replayChange:\n//   1. checkout baseRef, runSuite -> parse report (parseJUnit | parseTap by repo.reportFormat) -> TestResult[].\n//   2. reduce to file level: group by repo-relative file (strip repoRoot prefix from TestResult.file);\n//      a file's status = \"fail\" if any case in it failed, else \"pass\" if any passed, else \"skip\".\n//   3. repeat for headRef.\n//   4. computeFlips(baseFiles, headFiles) over FILE-id TestResults -> flipped file paths.\n//   5. enumerate testFiles via repo.testFileGlob (repo-relative); changed files via `git diff --name-only baseRef headRef`.\n//   6. selected = selectTests({ repoRoot, changedFiles, testFiles }); compareSelection({selected, flips, totalTests: testFiles.length}).\n//   runSuite is injectable for tests: (cwd, command) => { report: string } (raw JUnit XML or TAP text).\n//   Default runSuite: git checkout the ref, spawn repo.suiteCommand in repoRoot, read the file matching repo.reportGlob.\nexport interface ReplayDeps {\n  runSuite: (cwd: string, command: string) => { report: string };\n  sollBin?: string;\n}\nexport async function replayChange(\n  repo: RepoConfig,\n  repoRoot: string,\n  baseRef: string,\n  headRef: string,\n  deps?: ReplayDeps,\n): Promise<ChangeRecord>;\n\n// scripts/shadow.ts (CLI)\n// `bun scripts/shadow.ts run --repo <name> --repo-root <path> --changes <changes.json>` -> writes docs/validation/results/<name>.json (ChangeRecord[])\n//    changes.json: Array<{ changeId: string; base: string; head: string; source: \"replay\" | \"red-ci\" }>\n// `bun scripts/shadow.ts check-results` -> exits non-zero unless every REPOS entry has a valid results file\n// `bun scripts/shadow.ts report` -> reads all results, aggregates, writes docs/validation/report.json + soundness-shadow-report.md\n// `bun scripts/shadow.ts check-report` -> runs validateReport over docs/validation/report.json; exits non-zero on problems",
-      "test_file": "scripts/shadow/__tests__/replay.test.ts",
-      "test_filter": "scripts/shadow/__tests__/replay.test.ts",
-      "verify_command": "bun test scripts/shadow/__tests__/replay.test.ts",
-      "deliverables": [
-        "scripts/shadow/replay.ts",
-        "scripts/shadow.ts",
-        "scripts/shadow/__tests__/replay.test.ts"
-      ],
-      "smart": {
-        "specific": "scripts/shadow/replay.ts (replayChange with injectable suite runner) and scripts/shadow.ts (run/check-results/report/check-report subcommands).",
-        "measurable": "bun test exits 0: the test git-inits a temp repo with a base commit and a head commit that flips one test, injects a runSuite stub returning the matching JUnit per ref, stubs soll selection via SOLL_BIN pointing at a fake that prints a known affected envelope, and asserts the resulting ChangeRecord has the expected flips, selected, sound, and prunedFraction.",
-        "actionable": "Driver composes already-tested pure functions; the only new logic is git/process orchestration, covered by the temp-repo integration test.",
-        "relevant": "The CLI is the operator's entrypoint for SHADOW-009 and SHADOW-010.",
-        "timebound": "Yes - single session."
-      },
-      "started_at": "2026-06-27T20:01:30.866363Z",
-      "completed_at": "2026-06-28T05:48:22.976537Z"
-    },
-    {
-      "id": "SHADOW-009",
-      "title": "Execute the shadow experiment across the corpus",
-      "status": "done",
-      "depends_on": [
-        "SHADOW-006",
-        "SHADOW-008"
-      ],
-      "objective": "Operator task: run the harness across all 5 repos using both ground-truth sources - differential replay over a ~50-100 change sample per repo (flake-quarantined) and locally-reproducible red-CI commits mined via gh - producing docs/validation/results/<repo>.json for every repo. Deliverable is the raw record corpus, not code.",
-      "context_files": [
-        "docs/briefs/soundness-shadow-validation.md",
-        "scripts/shadow.ts",
-        "scripts/shadow/repos.ts",
-        "scripts/shadow/mine-red.ts"
-      ],
-      "interface_contract": "// No new source. Operator procedure per repo:\n// 1. Clone + pin (RepoConfig.commit); establish a green baseline and quarantine flaky tests via N repeated suite runs.\n// 2. Sample ~50-100 changes across history for the replay source.\n// 3. For red-ci: `gh run list --repo <url> --json databaseId,headSha,conclusion,workflowName,displayTitle`\n//    -> selectRedCandidates -> keep only locally-reproducible failing-test commits.\n// 4. `bun scripts/shadow.ts run --repo <name>` for each source; results land in docs/validation/results/<name>.json.\n// Output contract: one ChangeRecord[] file per repo, validated by `bun scripts/shadow.ts check-results`.",
-      "test_file": "scripts/shadow/__tests__/replay.test.ts",
-      "test_filter": "scripts/shadow/__tests__/replay.test.ts",
-      "verify_command": "bun scripts/shadow.ts check-results",
-      "deliverables": [
-        "docs/validation/results/.gitkeep",
-        "docs/validation/results"
-      ],
-      "smart": {
-        "specific": "docs/validation/results/<repo>.json (a ChangeRecord[]) for every entry in REPOS, covering both replay and reproducible red-ci changes.",
-        "measurable": "`bun scripts/shadow.ts check-results` exits 0: a valid, schema-conformant results file exists for every REPOS entry.",
-        "actionable": "Operator-driven and long-running (two full suite runs per replayed change + per-repo environment setup); requires network and the built soll binary. Not automatable in a single agent session.",
-        "relevant": "The record corpus is the sole input to the final report (SHADOW-010).",
-        "timebound": "No - multi-session operator work; this is the experiment itself, gated by check-results."
-      },
-      "notes": "Operator/experiment task: not single-session and not unit-testable by nature. Verify gate is artifact validity (check-results), not a test suite. The test_file/test_filter fields point at the harness integration test the run depends on, since the schema requires them.",
-      "started_at": "2026-07-01T18:10:45.595793Z",
-      "completed_at": "2026-07-01T18:10:46.235772Z"
-    },
-    {
-      "id": "SHADOW-010",
-      "title": "Tag misses and write the validation report",
-      "status": "done",
-      "depends_on": [
-        "SHADOW-004",
-        "SHADOW-009"
-      ],
-      "objective": "Produce the two headline numbers and the writeup: aggregate the record corpus into docs/validation/report.json + soundness-shadow-report.md, root-cause-tag every underselection miss as resolver-gap or missing-deopt, and enforce the brief's bar (zero untagged misses, both numbers present) via the report validator.",
-      "context_files": [
-        "docs/briefs/soundness-shadow-validation.md",
-        "scripts/shadow/aggregate.ts",
-        "scripts/shadow.ts",
-        "docs/validation/results"
-      ],
-      "interface_contract": "// No new harness source beyond a tags input file the operator authors:\n//   docs/validation/miss-tags.json : Record<\"<repo>:<changeId>\", MissTag>\n// `bun scripts/shadow.ts report` reads results + miss-tags.json, calls aggregate, writes:\n//   - docs/validation/report.json (Report)\n//   - docs/validation/soundness-shadow-report.md (corpus, methodology, flake handling,\n//     number (a) total misses with per-miss root cause, number (b) median pruning on messy\n//     repos + per-repo distribution, and an honest verdict on both claims).\n// `bun scripts/shadow.ts check-report` runs validateReport and exits non-zero on any problem.",
-      "test_file": "scripts/shadow/__tests__/aggregate.test.ts",
-      "test_filter": "scripts/shadow/__tests__/aggregate.test.ts",
-      "verify_command": "bun scripts/shadow.ts check-report",
-      "deliverables": [
-        "docs/validation/report.json",
-        "docs/validation/soundness-shadow-report.md",
-        "docs/validation/miss-tags.json"
-      ],
-      "smart": {
-        "specific": "docs/validation/report.json, docs/validation/soundness-shadow-report.md, and the operator-authored docs/validation/miss-tags.json.",
-        "measurable": "`bun scripts/shadow.ts check-report` exits 0: validateReport reports no problems - every miss is tagged resolver-gap or missing-deopt, medianPruningMessy is a real number, and perRepoPruning is non-empty.",
-        "actionable": "Aggregation and validation are SHADOW-004 code; the operator authors miss-tags.json by root-causing each miss against the resolver, and writes the narrative sections of the markdown.",
-        "relevant": "Terminal deliverable: the two numbers and the verdict the brief exists to produce.",
-        "timebound": "Yes once SHADOW-009 corpus exists - single session for tagging + writeup."
-      },
-      "notes": "Each miss is classified per the brief's strict-zero bar: resolver-gap (fix resolution) or missing-deopt (should have conservatively over-selected and warned the user). Fixes are out of scope - they are follow-up work scoped from this tagged list.",
-      "started_at": "2026-07-01T18:11:10.297969Z",
-      "completed_at": "2026-07-01T18:12:46.472846Z"
-    }
-  ],
   "phases": [
     {
       "id": 1,
@@ -359,6 +34,331 @@
         "SHADOW-009",
         "SHADOW-010"
       ]
+    }
+  ],
+  "tasks": [
+    {
+      "completed_at": "2026-06-26T20:48:11.635286Z",
+      "context_files": [
+        "docs/briefs/soundness-shadow-validation.md",
+        "scripts/affected.ts",
+        "scripts/__tests__/check-ci-preview-tap.test.ts",
+        "package.json"
+      ],
+      "deliverables": [
+        "scripts/shadow/types.ts",
+        "scripts/shadow/results.ts",
+        "scripts/shadow/__tests__/results.test.ts"
+      ],
+      "depends_on": [],
+      "id": "SHADOW-001",
+      "interface_contract": "// scripts/shadow/types.ts\nexport type TestStatus = \"pass\" | \"fail\" | \"skip\";\nexport interface TestResult { id: string; status: TestStatus; file?: string; }\nexport type GroundTruthSource = \"replay\" | \"red-ci\";\nexport type MissTag = \"resolver-gap\" | \"missing-deopt\" | \"untagged\";\nexport interface ChangeRecord {\n  repo: string;\n  changeId: string;        // commit sha or PR number\n  source: GroundTruthSource;\n  selected: string[];      // test FILE paths soll selected (sorted, deduped)\n  flips: string[];         // ground-truth change-induced test FILE paths (sorted, deduped)\n  totalTests: number;      // total test FILES\n  sound: boolean;          // every flip is in selected\n  misses: string[];        // flips not in selected\n  prunedFraction: number;  // (totalTests - selected.length) / totalTests\n}\n\n// scripts/shadow/results.ts\n// parseJUnit: read <testsuite>/<testcase> nodes; id = `${classname}#${name}` (classname omitted -> just name);\n//   status = fail if child <failure> or <error>, skip if <skipped>, else pass.\n//   file attribution: each <testcase> inherits the file of its enclosing <testsuite> --\n//     the testsuite `file` attribute (mocha-junit-reporter, absolute path) if present,\n//     else the testsuite `name` attribute (vitest sets name = repo-relative file path).\n//     Stored raw on TestResult.file (relativization happens in the replay driver).\n// parseTap: parse node:test/mocha TAP14; id = test description; status from `ok`/`not ok`/`# SKIP`.\n//   TAP carries no file info, so TestResult.file is undefined for TAP.\nexport function parseJUnit(xml: string): TestResult[];\nexport function parseTap(tap: string): TestResult[];",
+      "objective": "Define the shared TypeScript types for the shadow harness and a pure parser that turns a test runner's JUnit XML or node:test TAP output into a normalized TestResult[]. This is the trust-critical input layer: every downstream number derives from these parsed results.",
+      "smart": {
+        "actionable": "Self-contained: parser logic plus inline fixture strings; no external repo needed.",
+        "measurable": "bun test scripts/shadow/__tests__/results.test.ts exits 0: a JUnit fixture with one pass, one <failure>, one <skipped>, and a classname+name case parses to the expected TestResult[]; a TAP fixture with ok/not ok/# SKIP parses correctly.",
+        "relevant": "TestResult and ChangeRecord are consumed by SHADOW-002, 003, 004, 008.",
+        "specific": "scripts/shadow/types.ts (exact types above) + scripts/shadow/results.ts exporting parseJUnit and parseTap.",
+        "timebound": "Yes - single session."
+      },
+      "started_at": "2026-06-26T20:44:18.715719Z",
+      "status": "done",
+      "test_file": "scripts/shadow/__tests__/results.test.ts",
+      "test_filter": "scripts/shadow/__tests__/results.test.ts",
+      "title": "Shared types and test-result parsing",
+      "verify_command": "bun test scripts/shadow/__tests__/results.test.ts"
+    },
+    {
+      "completed_at": "2026-06-26T21:06:25.835110Z",
+      "context_files": [
+        "docs/briefs/soundness-shadow-validation.md",
+        "scripts/shadow/types.ts",
+        "scripts/shadow/results.ts"
+      ],
+      "deliverables": [
+        "scripts/shadow/flip.ts",
+        "scripts/shadow/__tests__/flip.test.ts"
+      ],
+      "depends_on": [
+        "SHADOW-001"
+      ],
+      "id": "SHADOW-002",
+      "interface_contract": "// scripts/shadow/flip.ts\n// A flip is any test id where:\n//   - status differs between base and head (pass<->fail, pass<->skip counts only if head is fail), OR\n//   - present in head as fail but absent in base (newly added failing test).\n// Skips are never flips on their own. Returns sorted, deduped ids.\nimport type { TestResult } from \"./types.ts\";\nexport function computeFlips(base: TestResult[], head: TestResult[]): string[];",
+      "objective": "Implement the pure ground-truth function: given base and head test results for one change, return the set of test ids whose outcome flipped (pass<->fail) or that newly fail in head. This is the empirical 'true failure' set the soundness claim is checked against.",
+      "smart": {
+        "actionable": "Pure function over two TestResult[]; fixtures inline.",
+        "measurable": "bun test scripts/shadow/__tests__/flip.test.ts exits 0: covers pass->fail (flip), fail->pass (flip), unchanged pass (no flip), skip->skip (no flip), head-only fail (flip), and pass->skip (no flip).",
+        "relevant": "Flip set is consumed by the comparator (SHADOW-003) and the replay driver (SHADOW-008).",
+        "specific": "scripts/shadow/flip.ts exporting computeFlips with the flip definition above.",
+        "timebound": "Yes - single session."
+      },
+      "started_at": "2026-06-26T20:57:54.796277Z",
+      "status": "done",
+      "test_file": "scripts/shadow/__tests__/flip.test.ts",
+      "test_filter": "scripts/shadow/__tests__/flip.test.ts",
+      "title": "Flip-set computation",
+      "verify_command": "bun test scripts/shadow/__tests__/flip.test.ts"
+    },
+    {
+      "completed_at": "2026-06-26T21:11:09.270603Z",
+      "context_files": [
+        "docs/briefs/soundness-shadow-validation.md",
+        "scripts/shadow/types.ts"
+      ],
+      "deliverables": [
+        "scripts/shadow/compare.ts",
+        "scripts/shadow/__tests__/compare.test.ts"
+      ],
+      "depends_on": [
+        "SHADOW-001"
+      ],
+      "id": "SHADOW-003",
+      "interface_contract": "// scripts/shadow/compare.ts\n// sound = flips.every(f => selectedSet.has(f))\n// misses = flips not in selected (sorted, deduped)\n// prunedFraction = totalTests === 0 ? 0 : (totalTests - selected.length) / totalTests\n// Throws if selected.length > totalTests (invariant violation).\nexport interface CompareInput { selected: string[]; flips: string[]; totalTests: number; }\nexport interface CompareResult { sound: boolean; misses: string[]; prunedFraction: number; }\nexport function compareSelection(input: CompareInput): CompareResult;",
+      "objective": "Implement the pure comparator that decides, for one change, whether soll was sound (selected superset of the flip set), which flips it missed, and the pruning fraction. This is the single function whose correctness the soundness number depends on.",
+      "smart": {
+        "actionable": "Pure function; fixtures inline.",
+        "measurable": "bun test exits 0: sound case (selected superset, sound=true, misses=[]), underselect case (a flip missing -> sound=false, misses lists it), full-selection (prunedFraction=0), pruning math (50/200 -> 0.75), and the selected>total invariant throw.",
+        "relevant": "Consumed by replay driver (SHADOW-008) to build each ChangeRecord.",
+        "specific": "scripts/shadow/compare.ts exporting compareSelection with CompareInput/CompareResult.",
+        "timebound": "Yes - single session."
+      },
+      "started_at": "2026-06-26T21:09:36.405229Z",
+      "status": "done",
+      "test_file": "scripts/shadow/__tests__/compare.test.ts",
+      "test_filter": "scripts/shadow/__tests__/compare.test.ts",
+      "title": "Selection comparator",
+      "verify_command": "bun test scripts/shadow/__tests__/compare.test.ts"
+    },
+    {
+      "completed_at": "2026-06-26T21:19:13.158560Z",
+      "context_files": [
+        "docs/briefs/soundness-shadow-validation.md",
+        "scripts/shadow/types.ts",
+        "scripts/shadow/compare.ts"
+      ],
+      "deliverables": [
+        "scripts/shadow/aggregate.ts",
+        "scripts/shadow/__tests__/aggregate.test.ts"
+      ],
+      "depends_on": [
+        "SHADOW-001",
+        "SHADOW-003"
+      ],
+      "id": "SHADOW-004",
+      "interface_contract": "// scripts/shadow/aggregate.ts\nimport type { ChangeRecord, MissTag } from \"./types.ts\";\nexport interface RepoMeta { repo: string; messy: boolean; }\nexport interface TaggedMiss { repo: string; changeId: string; testIds: string[]; tag: MissTag; }\nexport interface RepoPruning { repo: string; messy: boolean; median: number; n: number; }\nexport interface Report {\n  totalMisses: number;              // count of records with sound === false\n  misses: TaggedMiss[];\n  medianPruningMessy: number;       // median prunedFraction over messy repos only\n  perRepoPruning: RepoPruning[];    // median prunedFraction per repo\n}\n// tags: map from `${repo}:${changeId}` to MissTag; absent or \"untagged\" => untagged.\nexport function aggregate(records: ChangeRecord[], repos: RepoMeta[], tags: Record<string, MissTag>): Report;\n// validateReport returns human-readable problems; empty array means the report meets the bar.\n// Problems: any miss with tag \"untagged\"; medianPruningMessy is NaN (no messy data); perRepoPruning empty.\nexport function validateReport(report: Report): string[];",
+      "objective": "Implement the pure aggregator that rolls many ChangeRecords plus per-change miss tags into the final Report (the two headline numbers + per-repo pruning distribution + tagged misses), and a validator that enforces the brief's bar: zero untagged misses and both headline numbers present.",
+      "smart": {
+        "actionable": "Pure functions over arrays; fixtures inline.",
+        "measurable": "bun test exits 0: median computed over messy repos only (clean-repo pruning excluded from medianPruningMessy but present in perRepoPruning), a sound record contributes no miss, an unsound record with a tag becomes a TaggedMiss, and validateReport returns a non-empty problem list when any miss is untagged or no messy data exists.",
+        "relevant": "Consumed by the report command (SHADOW-010) and its verify gate.",
+        "specific": "scripts/shadow/aggregate.ts exporting aggregate, validateReport, and the Report/RepoMeta/TaggedMiss/RepoPruning types.",
+        "timebound": "Yes - single session."
+      },
+      "started_at": "2026-06-26T21:16:34.480839Z",
+      "status": "done",
+      "test_file": "scripts/shadow/__tests__/aggregate.test.ts",
+      "test_filter": "scripts/shadow/__tests__/aggregate.test.ts",
+      "title": "Report aggregation and validation",
+      "verify_command": "bun test scripts/shadow/__tests__/aggregate.test.ts"
+    },
+    {
+      "completed_at": "2026-06-26T21:25:04.020320Z",
+      "context_files": [
+        "docs/briefs/soundness-shadow-validation.md",
+        "scripts/affected.ts",
+        "scripts/shadow/types.ts"
+      ],
+      "deliverables": [
+        "scripts/shadow/select.ts",
+        "scripts/shadow/__tests__/select.test.ts"
+      ],
+      "depends_on": [
+        "SHADOW-001"
+      ],
+      "id": "SHADOW-005",
+      "interface_contract": "// scripts/shadow/select.ts\n// soll envelope: { ok: boolean, data: { files: { path: string }[], ... }, errors?: unknown[] }\n// mapAffectedToTests: intersect affected file paths with the repo's known test files;\n//   the selected test id for a test file is its repo-relative path (matches replay's test-file id scheme).\nexport function mapAffectedToTests(affectedPaths: string[], testFiles: string[]): string[];\n// selectTests: run soll, parse envelope, call mapAffectedToTests. sollBin defaults to \"soll\" (PATH) or env SOLL_BIN.\nexport async function selectTests(args: {\n  repoRoot: string;\n  changedFiles: string[];\n  testFiles: string[];\n  sollBin?: string;\n}): Promise<string[]>;",
+      "objective": "Wrap `soll affected --changed <files> --json` and map its affected-file set onto the repo's test files, yielding the selected test-id set for a change. Factor out a pure mapper so the affected->tests mapping is unit-tested independently of the subprocess.",
+      "smart": {
+        "actionable": "Pure mapper tested directly; the subprocess path is exercised in SHADOW-008's integration test, not here.",
+        "measurable": "bun test exits 0: mapAffectedToTests intersects a fixture affected-path list with a fixture testFiles list, returning only paths that are test files, sorted/deduped; non-test affected paths are dropped.",
+        "relevant": "selectTests is called by the replay driver (SHADOW-008).",
+        "specific": "scripts/shadow/select.ts exporting mapAffectedToTests (pure) and selectTests (subprocess wrapper).",
+        "timebound": "Yes - single session."
+      },
+      "started_at": "2026-06-26T21:23:32.455057Z",
+      "status": "done",
+      "test_file": "scripts/shadow/__tests__/select.test.ts",
+      "test_filter": "scripts/shadow/__tests__/select.test.ts",
+      "title": "Soll selection adapter",
+      "verify_command": "bun test scripts/shadow/__tests__/select.test.ts"
+    },
+    {
+      "completed_at": "2026-06-26T21:39:42.274334Z",
+      "context_files": [
+        "docs/briefs/soundness-shadow-validation.md",
+        "scripts/shadow/types.ts"
+      ],
+      "deliverables": [
+        "scripts/shadow/mine-red.ts",
+        "scripts/shadow/__tests__/mine-red.test.ts"
+      ],
+      "depends_on": [
+        "SHADOW-001"
+      ],
+      "id": "SHADOW-006",
+      "interface_contract": "// scripts/shadow/mine-red.ts\nexport interface GhRun {\n  databaseId: number;\n  headSha: string;\n  conclusion: string;        // \"failure\" | \"success\" | ...\n  workflowName: string;\n  displayTitle: string;\n}\nexport interface RedCandidate { runId: number; headSha: string; workflow: string; }\n// selectRedCandidates: keep runs with conclusion === \"failure\" whose workflowName matches a test/CI pattern\n//   (case-insensitive /test|ci|check|unit|e2e/), deduped by headSha (first occurrence wins). Sorted by headSha.\nexport function selectRedCandidates(runs: GhRun[]): RedCandidate[];",
+      "objective": "Implement the pure filter that turns a list of GitHub Actions workflow runs (as returned by `gh run list --json`) into red candidates that failed on a test job specifically, extracting the head commit sha so the replay driver can reproduce and read the failing tests locally.",
+      "smart": {
+        "actionable": "Pure filter over fixture JSON; the live `gh run list` call is operator-driven in SHADOW-009.",
+        "measurable": "bun test exits 0: a fixture run list yields only failure-conclusion test/ci-workflow runs, drops successful and non-test (e.g. 'deploy', 'lint-docs') runs, and dedupes two failures on the same headSha to one candidate.",
+        "relevant": "RedCandidate head shas seed the red-ci ground-truth source consumed by SHADOW-009.",
+        "specific": "scripts/shadow/mine-red.ts exporting GhRun, RedCandidate, selectRedCandidates.",
+        "timebound": "Yes - single session."
+      },
+      "started_at": "2026-06-26T21:36:54.591740Z",
+      "status": "done",
+      "test_file": "scripts/shadow/__tests__/mine-red.test.ts",
+      "test_filter": "scripts/shadow/__tests__/mine-red.test.ts",
+      "title": "Red-CI commit miner",
+      "verify_command": "bun test scripts/shadow/__tests__/mine-red.test.ts"
+    },
+    {
+      "completed_at": "2026-06-27T19:15:56.628828Z",
+      "context_files": [
+        "docs/briefs/soundness-shadow-validation.md",
+        "crates/integration-tests/src/repos.rs",
+        "scripts/shadow/types.ts"
+      ],
+      "deliverables": [
+        "scripts/shadow/repos.ts",
+        "scripts/shadow/__tests__/repos.test.ts"
+      ],
+      "depends_on": [
+        "SHADOW-001"
+      ],
+      "id": "SHADOW-007",
+      "interface_contract": "// scripts/shadow/repos.ts\nimport type { GroundTruthSource } from \"./types.ts\";\nexport interface RepoConfig {\n  name: string;\n  url: string;\n  commit: string;            // pinned 40-char sha\n  messy: boolean;\n  reportFormat: \"junit\" | \"tap\"; // which parser the replay driver uses on the suite output\n  suiteCommand: string;      // shell command run at repo root that writes the report to reportGlob\n  reportGlob: string;        // glob locating the JUnit XML or TAP report the suite produces\n  testFileGlob: string;      // glob enumerating repo-relative test files\n  sources: GroundTruthSource[];\n}\nexport const REPOS: RepoConfig[];",
+      "objective": "Encode the 5 curated OSS monorepos as a typed registry (name, url, pinned commit, messy flag, suite command, junit/test-file globs, ground-truth sources), and a guard test asserting the brief's corpus constraints (>=5 repos, >=3 messy, every repo pinned to a concrete commit).",
+      "smart": {
+        "actionable": "Final repo list is chosen by the operator during a reproducibility pre-screen (clone + run suite once); the task encodes the vetted result. Candidate pool from the brief (NestJS apps, TypeORM consumers, Angular/Nx workspaces, Effect-TS).",
+        "measurable": "bun test exits 0: REPOS has >=5 entries, >=3 with messy===true, every commit matches /^[0-9a-f]{40}$/, every name is unique, and every entry lists >=1 ground-truth source.",
+        "relevant": "REPOS drives the experiment runner (SHADOW-008/009).",
+        "specific": "scripts/shadow/repos.ts exporting RepoConfig and a REPOS array of 5 curated, reproducibility-vetted repos.",
+        "timebound": "Yes - single session once the pre-screen list is known."
+      },
+      "started_at": "2026-06-27T19:12:31.224588Z",
+      "status": "done",
+      "test_file": "scripts/shadow/__tests__/repos.test.ts",
+      "test_filter": "scripts/shadow/__tests__/repos.test.ts",
+      "title": "Curated repo registry",
+      "verify_command": "bun test scripts/shadow/__tests__/repos.test.ts"
+    },
+    {
+      "completed_at": "2026-06-28T05:48:22.976537Z",
+      "context_files": [
+        "docs/briefs/soundness-shadow-validation.md",
+        "scripts/shadow/flip.ts",
+        "scripts/shadow/compare.ts",
+        "scripts/shadow/select.ts",
+        "scripts/shadow/repos.ts",
+        "scripts/shadow/results.ts"
+      ],
+      "deliverables": [
+        "scripts/shadow/replay.ts",
+        "scripts/shadow.ts",
+        "scripts/shadow/__tests__/replay.test.ts"
+      ],
+      "depends_on": [
+        "SHADOW-002",
+        "SHADOW-003",
+        "SHADOW-005",
+        "SHADOW-007"
+      ],
+      "id": "SHADOW-008",
+      "interface_contract": "// scripts/shadow/replay.ts\nimport type { ChangeRecord } from \"./types.ts\";\nimport type { RepoConfig } from \"./repos.ts\";\n// The harness compares at TEST-FILE granularity. replayChange:\n//   1. checkout baseRef, runSuite -> parse report (parseJUnit | parseTap by repo.reportFormat) -> TestResult[].\n//   2. reduce to file level: group by repo-relative file (strip repoRoot prefix from TestResult.file);\n//      a file's status = \"fail\" if any case in it failed, else \"pass\" if any passed, else \"skip\".\n//   3. repeat for headRef.\n//   4. computeFlips(baseFiles, headFiles) over FILE-id TestResults -> flipped file paths.\n//   5. enumerate testFiles via repo.testFileGlob (repo-relative); changed files via `git diff --name-only baseRef headRef`.\n//   6. selected = selectTests({ repoRoot, changedFiles, testFiles }); compareSelection({selected, flips, totalTests: testFiles.length}).\n//   runSuite is injectable for tests: (cwd, command) => { report: string } (raw JUnit XML or TAP text).\n//   Default runSuite: git checkout the ref, spawn repo.suiteCommand in repoRoot, read the file matching repo.reportGlob.\nexport interface ReplayDeps {\n  runSuite: (cwd: string, command: string) => { report: string };\n  sollBin?: string;\n}\nexport async function replayChange(\n  repo: RepoConfig,\n  repoRoot: string,\n  baseRef: string,\n  headRef: string,\n  deps?: ReplayDeps,\n): Promise<ChangeRecord>;\n\n// scripts/shadow.ts (CLI)\n// `bun scripts/shadow.ts run --repo <name> --repo-root <path> --changes <changes.json>` -> writes docs/validation/results/<name>.json (ChangeRecord[])\n//    changes.json: Array<{ changeId: string; base: string; head: string; source: \"replay\" | \"red-ci\" }>\n// `bun scripts/shadow.ts check-results` -> exits non-zero unless every REPOS entry has a valid results file\n// `bun scripts/shadow.ts report` -> reads all results, aggregates, writes docs/validation/report.json + soundness-shadow-report.md\n// `bun scripts/shadow.ts check-report` -> runs validateReport over docs/validation/report.json; exits non-zero on problems",
+      "objective": "Wire the pure pieces into a replay driver that, for one change, checks out base and head, runs the suite at each, parses results, computes the flip set, runs soll selection on the diff, and emits a ChangeRecord; plus a CLI entrypoint that runs a repo and writes its records to docs/validation/results/<repo>.json. Integration-tested against a throwaway git fixture so the orchestration wiring is verified without the live OSS corpus.",
+      "smart": {
+        "actionable": "Driver composes already-tested pure functions; the only new logic is git/process orchestration, covered by the temp-repo integration test.",
+        "measurable": "bun test exits 0: the test git-inits a temp repo with a base commit and a head commit that flips one test, injects a runSuite stub returning the matching JUnit per ref, stubs soll selection via SOLL_BIN pointing at a fake that prints a known affected envelope, and asserts the resulting ChangeRecord has the expected flips, selected, sound, and prunedFraction.",
+        "relevant": "The CLI is the operator's entrypoint for SHADOW-009 and SHADOW-010.",
+        "specific": "scripts/shadow/replay.ts (replayChange with injectable suite runner) and scripts/shadow.ts (run/check-results/report/check-report subcommands).",
+        "timebound": "Yes - single session."
+      },
+      "started_at": "2026-06-27T20:01:30.866363Z",
+      "status": "done",
+      "test_file": "scripts/shadow/__tests__/replay.test.ts",
+      "test_filter": "scripts/shadow/__tests__/replay.test.ts",
+      "title": "Replay driver and shadow CLI",
+      "verify_command": "bun test scripts/shadow/__tests__/replay.test.ts"
+    },
+    {
+      "completed_at": "2026-07-01T18:10:46.235772Z",
+      "context_files": [
+        "docs/briefs/soundness-shadow-validation.md",
+        "scripts/shadow.ts",
+        "scripts/shadow/repos.ts",
+        "scripts/shadow/mine-red.ts"
+      ],
+      "deliverables": [
+        "docs/validation/results/.gitkeep",
+        "docs/validation/results"
+      ],
+      "depends_on": [
+        "SHADOW-006",
+        "SHADOW-008"
+      ],
+      "id": "SHADOW-009",
+      "interface_contract": "// No new source. Operator procedure per repo:\n// 1. Clone + pin (RepoConfig.commit); establish a green baseline and quarantine flaky tests via N repeated suite runs.\n// 2. Sample ~50-100 changes across history for the replay source.\n// 3. For red-ci: `gh run list --repo <url> --json databaseId,headSha,conclusion,workflowName,displayTitle`\n//    -> selectRedCandidates -> keep only locally-reproducible failing-test commits.\n// 4. `bun scripts/shadow.ts run --repo <name>` for each source; results land in docs/validation/results/<name>.json.\n// Output contract: one ChangeRecord[] file per repo, validated by `bun scripts/shadow.ts check-results`.",
+      "notes": "Operator/experiment task: not single-session and not unit-testable by nature. Verify gate is artifact validity (check-results), not a test suite. The test_file/test_filter fields point at the harness integration test the run depends on, since the schema requires them.",
+      "objective": "Operator task: run the harness across all 5 repos using both ground-truth sources - differential replay over a ~50-100 change sample per repo (flake-quarantined) and locally-reproducible red-CI commits mined via gh - producing docs/validation/results/<repo>.json for every repo. Deliverable is the raw record corpus, not code.",
+      "smart": {
+        "actionable": "Operator-driven and long-running (two full suite runs per replayed change + per-repo environment setup); requires network and the built soll binary. Not automatable in a single agent session.",
+        "measurable": "`bun scripts/shadow.ts check-results` exits 0: a valid, schema-conformant results file exists for every REPOS entry.",
+        "relevant": "The record corpus is the sole input to the final report (SHADOW-010).",
+        "specific": "docs/validation/results/<repo>.json (a ChangeRecord[]) for every entry in REPOS, covering both replay and reproducible red-ci changes.",
+        "timebound": "No - multi-session operator work; this is the experiment itself, gated by check-results."
+      },
+      "started_at": "2026-07-01T18:10:45.595793Z",
+      "status": "done",
+      "test_file": "scripts/shadow/__tests__/replay.test.ts",
+      "test_filter": "scripts/shadow/__tests__/replay.test.ts",
+      "title": "Execute the shadow experiment across the corpus",
+      "verify_command": "bun scripts/shadow.ts check-results"
+    },
+    {
+      "completed_at": "2026-07-01T18:12:46.472846Z",
+      "context_files": [
+        "docs/briefs/soundness-shadow-validation.md",
+        "scripts/shadow/aggregate.ts",
+        "scripts/shadow.ts",
+        "docs/validation/results"
+      ],
+      "deliverables": [
+        "docs/validation/report.json",
+        "docs/validation/soundness-shadow-report.md",
+        "docs/validation/miss-tags.json"
+      ],
+      "depends_on": [
+        "SHADOW-004",
+        "SHADOW-009"
+      ],
+      "id": "SHADOW-010",
+      "interface_contract": "// No new harness source beyond a tags input file the operator authors:\n//   docs/validation/miss-tags.json : Record<\"<repo>:<changeId>\", MissTag>\n// `bun scripts/shadow.ts report` reads results + miss-tags.json, calls aggregate, writes:\n//   - docs/validation/report.json (Report)\n//   - docs/validation/soundness-shadow-report.md (corpus, methodology, flake handling,\n//     number (a) total misses with per-miss root cause, number (b) median pruning on messy\n//     repos + per-repo distribution, and an honest verdict on both claims).\n// `bun scripts/shadow.ts check-report` runs validateReport and exits non-zero on any problem.",
+      "notes": "Each miss is classified per the brief's strict-zero bar: resolver-gap (fix resolution) or missing-deopt (should have conservatively over-selected and warned the user). Fixes are out of scope - they are follow-up work scoped from this tagged list.",
+      "objective": "Produce the two headline numbers and the writeup: aggregate the record corpus into docs/validation/report.json + soundness-shadow-report.md, root-cause-tag every underselection miss as resolver-gap or missing-deopt, and enforce the brief's bar (zero untagged misses, both numbers present) via the report validator.",
+      "smart": {
+        "actionable": "Aggregation and validation are SHADOW-004 code; the operator authors miss-tags.json by root-causing each miss against the resolver, and writes the narrative sections of the markdown.",
+        "measurable": "`bun scripts/shadow.ts check-report` exits 0: validateReport reports no problems - every miss is tagged resolver-gap or missing-deopt, medianPruningMessy is a real number, and perRepoPruning is non-empty.",
+        "relevant": "Terminal deliverable: the two numbers and the verdict the brief exists to produce.",
+        "specific": "docs/validation/report.json, docs/validation/soundness-shadow-report.md, and the operator-authored docs/validation/miss-tags.json.",
+        "timebound": "Yes once SHADOW-009 corpus exists - single session for tagging + writeup."
+      },
+      "started_at": "2026-07-01T18:11:10.297969Z",
+      "status": "done",
+      "test_file": "scripts/shadow/__tests__/aggregate.test.ts",
+      "test_filter": "scripts/shadow/__tests__/aggregate.test.ts",
+      "title": "Tag misses and write the validation report",
+      "verify_command": "bun scripts/shadow.ts check-report"
     }
   ]
 }

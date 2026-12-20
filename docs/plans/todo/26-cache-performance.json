@@ -1,452 +1,5 @@
 {
   "$schema": "../tasks.schema.json",
-  "tasks": [
-    {
-      "id": "CACHE-001",
-      "title": "Add CacheValidator::has_oid_changes()",
-      "status": "pending",
-      "depends_on": [],
-      "objective": "Add a fast O(1) method to CacheValidator that checks whether any file's git OID differs from the stored snapshot, enabling graph cache gating without computing the full changed_file_set.",
-      "context_files": [
-        "crates/git-index/src/validator.rs",
-        "crates/git-index/tests/validator_tests.rs",
-        "docs/briefs/26-cache-performance.md"
-      ],
-      "interface_contract": "impl CacheValidator { pub fn has_oid_changes(&self) -> bool { !self.changed_oids.is_empty() } }",
-      "test_file": "crates/git-index/tests/validator_tests.rs",
-      "test_filter": "validator_tests::has_oid_changes",
-      "verify_command": "cargo xtask verify --filter validator_tests::has_oid_changes",
-      "deliverables": [
-        "crates/git-index/src/validator.rs",
-        "crates/git-index/tests/validator_tests.rs"
-      ],
-      "smart": {
-        "specific": "Add pub fn has_oid_changes(&self) -> bool to CacheValidator in crates/git-index/src/validator.rs. Returns !self.changed_oids.is_empty().",
-        "measurable": "cargo xtask verify --filter validator_tests::has_oid_changes exits 0",
-        "actionable": "Yes — single method addition to an existing struct, all context in validator.rs",
-        "relevant": "Used by CACHE-011 (O(1) graph cache gating) and CACHE-012 (skip graph write)",
-        "timebound": "Yes — single agent session"
-      }
-    },
-    {
-      "id": "CACHE-002",
-      "title": "Make Interner::from_parts pub + add ConcurrentInterner::from_interner",
-      "status": "done",
-      "depends_on": [],
-      "objective": "Make Interner::from_parts public so the cache layer can construct an interner from a persisted string table. Add ConcurrentInterner::from_interner() to seed the parallel extraction phase from a loaded interner. Add Interner::into_parts() for the reverse direction.",
-      "context_files": [
-        "crates/core/src/interner.rs",
-        "crates/core/src/concurrent_interner.rs",
-        "crates/core/tests/interner_tests.rs",
-        "docs/briefs/26-cache-performance.md"
-      ],
-      "interface_contract": "impl Interner { pub fn from_parts(map: FxHashMap<String, InternId>, strings: Vec<String>) -> Self; pub fn into_parts(self) -> (FxHashMap<String, InternId>, Vec<String>); } impl ConcurrentInterner { pub fn from_interner(interner: Interner) -> Self; }",
-      "test_file": "crates/core/tests/interner_tests.rs",
-      "test_filter": "interner_tests::from_parts_is_publicly_accessible",
-      "verify_command": "cargo xtask verify --filter interner_tests",
-      "deliverables": [
-        "crates/core/src/interner.rs",
-        "crates/core/src/concurrent_interner.rs",
-        "crates/core/tests/interner_tests.rs"
-      ],
-      "smart": {
-        "specific": "Change from_parts visibility from pub(crate) to pub. Add into_parts() on Interner. Add from_interner() on ConcurrentInterner that seeds DashMap + AtomicU32 from existing Interner.",
-        "measurable": "cargo xtask verify --filter interner_tests exits 0",
-        "actionable": "Yes — visibility change + two new methods, all context in interner.rs and concurrent_interner.rs",
-        "relevant": "Used by CACHE-005 (cache format v2 load) and CACHE-006 (pipeline seeding)",
-        "timebound": "Yes — single agent session"
-      },
-      "started_at": "2026-04-10T21:10:13.816521Z",
-      "completed_at": "2026-04-10T21:10:14.325094Z"
-    },
-    {
-      "id": "CACHE-003",
-      "title": "Serde on WorkspaceTopology + TopologyDependent scope variant",
-      "status": "pending",
-      "depends_on": [],
-      "objective": "Add Serialize/Deserialize derives to WorkspaceTopology and WorkspacePackage for topology cache persistence. Add CacheScope::TopologyDependent variant and its CachedCacheScope mirror for resolution cache scoping.",
-      "context_files": [
-        "crates/core/src/workspace.rs",
-        "crates/graph/src/reducer/types.rs",
-        "crates/store/src/types.rs",
-        "crates/cli/src/graph_builder.rs",
-        "docs/briefs/26-cache-performance.md"
-      ],
-      "interface_contract": "#[derive(Serialize, Deserialize)] pub struct WorkspaceTopology { ... } #[derive(Serialize, Deserialize)] pub struct WorkspacePackage { ... } pub enum CacheScope { FileLocal, TopologyDependent, Global } pub enum CachedCacheScope { Core, FileLocal, TopologyDependent, Global }",
-      "test_file": "crates/core/tests/workspace_tests.rs",
-      "test_filter": "workspace_tests::workspace_topology_serde",
-      "verify_command": "cargo xtask verify --filter workspace_topology_serde",
-      "deliverables": [
-        "crates/core/src/workspace.rs",
-        "crates/graph/src/reducer/types.rs",
-        "crates/store/src/types.rs",
-        "crates/cli/src/graph_builder.rs",
-        "crates/core/tests/workspace_tests.rs",
-        "crates/store/tests/types_tests.rs"
-      ],
-      "smart": {
-        "specific": "Add serde derives to WorkspaceTopology + WorkspacePackage. Add TopologyDependent variant to CacheScope and CachedCacheScope. Update CacheScope→CachedCacheScope conversion in build_resolution_cache_entries.",
-        "measurable": "cargo xtask verify --filter workspace_topology_serde exits 0",
-        "actionable": "Yes — derive additions and enum variant addition with context files listed",
-        "relevant": "Used by CACHE-009 (topology cache) and CACHE-010 (TopologyDependent invalidation)",
-        "timebound": "Yes — single agent session"
-      }
-    },
-    {
-      "id": "CACHE-004",
-      "title": "Compact cache entry types",
-      "status": "pending",
-      "depends_on": [],
-      "objective": "Define CompactCachedFileFact and related types that mirror the existing Cached* types but use u32 string-table indices instead of String fields, enabling the persisted-interner optimization.",
-      "context_files": [
-        "crates/store/src/types.rs",
-        "docs/briefs/26-cache-performance.md"
-      ],
-      "interface_contract": "#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct CompactCachedFileFact { pub path: u32, pub content_hash: [u8; 8], pub category: CachedFileCategory, pub imports: Vec<CompactCachedImportRecord>, pub exports: Vec<CompactCachedExportRecord>, pub dynamic_imports: Vec<CompactCachedDynamicImportRecord>, pub annotations: Vec<CompactCachedAnnotation>, pub collector_fingerprint: [u8; 8] }",
-      "test_file": "crates/store/tests/compact_types_tests.rs",
-      "test_filter": "compact_types_tests",
-      "verify_command": "cargo xtask verify --filter compact_types_tests",
-      "deliverables": [
-        "crates/store/src/types.rs",
-        "crates/store/tests/compact_types_tests.rs"
-      ],
-      "smart": {
-        "specific": "Add CompactCachedFileFact, CompactCachedImportRecord, CompactCachedExportRecord, CompactCachedExportKind, CompactCachedDynamicImportRecord, CompactCachedImportedName, CompactCachedExportedName, CompactCachedAnnotation to crates/store/src/types.rs. All use u32 instead of String.",
-        "measurable": "cargo xtask verify --filter compact_types_tests exits 0",
-        "actionable": "Yes — type definitions mirroring existing Cached* types, all in one file",
-        "relevant": "Used by CACHE-005 (cache format v2) for on-disk serialization",
-        "timebound": "Yes — single agent session"
-      }
-    },
-    {
-      "id": "CACHE-005",
-      "title": "Cache format v2 — string table + compact entries",
-      "status": "pending",
-      "depends_on": [
-        "CACHE-002",
-        "CACHE-004"
-      ],
-      "objective": "Implement cache format v2 in FlatFileCache: on flush, write the interner's string table followed by compact entries (u32 indices). On load, reconstruct the Interner from the string table so cached facts have valid InternIds without re-interning. Add take_interner() to FactsCache trait.",
-      "context_files": [
-        "crates/store/src/flat_file.rs",
-        "crates/store/src/traits.rs",
-        "crates/store/src/types.rs",
-        "crates/store/src/memory.rs",
-        "crates/core/src/interner.rs",
-        "docs/briefs/26-cache-performance.md"
-      ],
-      "interface_contract": "trait FactsCache { fn take_interner(&self) -> Option<Interner>; ... } const CACHE_FILE_VERSION: u32 = 2; // On-disk: [8B magic][4B version=2][postcard: string_count][postcard: strings][postcard: schema_version][postcard: head_rev][postcard: entry_count][per entry: CompactCachedFileFact]",
-      "test_file": "crates/store/tests/flat_file_v2_tests.rs",
-      "test_filter": "flat_file_v2_tests",
-      "verify_command": "cargo xtask verify --filter flat_file_v2_tests",
-      "deliverables": [
-        "crates/store/src/flat_file.rs",
-        "crates/store/src/traits.rs",
-        "crates/store/src/memory.rs",
-        "crates/store/src/types.rs",
-        "crates/store/tests/flat_file_v2_tests.rs"
-      ],
-      "smart": {
-        "specific": "Bump CACHE_FILE_VERSION to 2. Implement v2 load (read string table → Interner via from_parts, read compact entries) and v2 flush (write interner string table + compact entries). Add take_interner() to FactsCache trait + FlatFileCache + MemoryCache. v1 files trigger clean cold start.",
-        "measurable": "cargo xtask verify --filter flat_file_v2_tests exits 0",
-        "actionable": "Yes — FlatFileCache load/flush rewrite with all types defined in CACHE-004",
-        "relevant": "Core enabler for CACHE-006 (pipeline integration) — eliminates per-string interning on cache load",
-        "timebound": "Yes — single agent session"
-      },
-      "notes": "This is the highest-impact single task (~520ms savings). The v2 format must be backwards-incompatible: v1 files are rejected and trigger a cold start. Existing tests for flat_file must continue to pass with the new format."
-    },
-    {
-      "id": "CACHE-006",
-      "title": "Pipeline integration — eliminate from_cached interning",
-      "status": "pending",
-      "depends_on": [
-        "CACHE-005"
-      ],
-      "objective": "Wire the loaded interner from the cache through the facts pipeline. Seed ConcurrentInterner from the loaded interner. In the merge phase, use lookup-then-intern for cached facts instead of full re-interning, eliminating ~520ms of overhead.",
-      "context_files": [
-        "crates/facts/src/cache_convert.rs",
-        "crates/facts/src/collection.rs",
-        "crates/graph/src/facts_pipeline.rs",
-        "crates/core/src/concurrent_interner.rs",
-        "docs/briefs/26-cache-performance.md"
-      ],
-      "interface_contract": "pub fn from_cached_with_interner(cached: &CachedFileFact, interner: &mut Interner) -> FileFact; impl FactsPipelineBuilder { pub fn with_base_interner(self, interner: Interner) -> Self; }",
-      "test_file": "crates/facts/tests/persisted_interner_tests.rs",
-      "test_filter": "persisted_interner_tests",
-      "verify_command": "cargo xtask verify --filter persisted_interner_tests",
-      "deliverables": [
-        "crates/facts/src/cache_convert.rs",
-        "crates/facts/src/collection.rs",
-        "crates/graph/src/facts_pipeline.rs",
-        "crates/facts/tests/persisted_interner_tests.rs"
-      ],
-      "smart": {
-        "specific": "Add from_cached_with_interner in cache_convert.rs (uses lookup then fallback intern). Add with_base_interner to FactsPipelineBuilder. In build(), call cache.take_interner() and pass to ConcurrentInterner::from_interner(). In merge phase, use from_cached_with_interner for Cached payloads.",
-        "measurable": "cargo xtask verify --filter persisted_interner_tests exits 0",
-        "actionable": "Yes — all files listed, interfaces from CACHE-002 and CACHE-005 available",
-        "relevant": "Delivers the ~520ms savings from the persisted interner optimization (brief §1)",
-        "timebound": "Yes — single agent session"
-      }
-    },
-    {
-      "id": "CACHE-007",
-      "title": "Order-independent file set hash",
-      "status": "pending",
-      "depends_on": [],
-      "objective": "Implement a fast O(n) order-independent hash of a file set using XOR of per-path xxh3 hashes. Replaces the O(n log n) sorted-then-hashed approach used in invalidation keys.",
-      "context_files": [
-        "crates/cli/src/graph_builder.rs",
-        "docs/briefs/26-cache-performance.md"
-      ],
-      "interface_contract": "pub fn order_independent_hash(file_set: &FxHashSet<String>) -> [u8; 8]; // XOR of xxh3_64(path) for each path",
-      "test_file": "crates/cli/tests/file_set_hash_tests.rs",
-      "test_filter": "file_set_hash_tests",
-      "verify_command": "cargo xtask verify --filter file_set_hash_tests",
-      "deliverables": [
-        "crates/cli/src/file_set_hash.rs",
-        "crates/cli/tests/file_set_hash_tests.rs"
-      ],
-      "smart": {
-        "specific": "Create crates/cli/src/file_set_hash.rs with pub fn order_independent_hash. Register module in lib.rs/mod.rs.",
-        "measurable": "cargo xtask verify --filter file_set_hash_tests exits 0",
-        "actionable": "Yes — standalone utility function with no dependencies on other tasks",
-        "relevant": "Used by CACHE-008 (ext-index invalidation), CACHE-009 (topology invalidation), and CACHE-013 (inv_key replacement)",
-        "timebound": "Yes — single agent session"
-      }
-    },
-    {
-      "id": "CACHE-008",
-      "title": "Cached extension index",
-      "status": "pending",
-      "depends_on": [
-        "CACHE-007"
-      ],
-      "objective": "Persist the ExtensionIndex to .soll/cache.ext-index with an order-independent file-set hash as invalidation key. On cache hit, skip the ~59ms rebuild. Add types, trait methods, and wire into graph_builder.",
-      "context_files": [
-        "crates/store/src/types.rs",
-        "crates/store/src/traits.rs",
-        "crates/store/src/flat_file.rs",
-        "crates/store/src/memory.rs",
-        "crates/cli/src/graph_builder.rs",
-        "crates/resolver/src/extension_probing.rs",
-        "docs/briefs/26-cache-performance.md"
-      ],
-      "interface_contract": "#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct ExtensionIndexCacheFile { pub invalidation_key: [u8; 8], pub entries: Vec<(String, String)> } trait FactsCache { fn load_extension_index_cache(&self) -> Option<ExtensionIndexCacheFile>; fn store_extension_index_cache(&self, cache: &ExtensionIndexCacheFile); }",
-      "test_file": "crates/cli/tests/ext_index_cache_tests.rs",
-      "test_filter": "ext_index_cache_tests",
-      "verify_command": "cargo xtask verify --filter ext_index_cache_tests",
-      "deliverables": [
-        "crates/store/src/types.rs",
-        "crates/store/src/traits.rs",
-        "crates/store/src/flat_file.rs",
-        "crates/store/src/memory.rs",
-        "crates/cli/src/graph_builder.rs",
-        "crates/cli/tests/ext_index_cache_tests.rs"
-      ],
-      "smart": {
-        "specific": "Add ExtensionIndexCacheFile type. Add load/store methods to FactsCache trait + FlatFileCache + MemoryCache. Wire into graph_builder: compute order_independent_hash, check cache, rebuild on miss.",
-        "measurable": "cargo xtask verify --filter ext_index_cache_tests exits 0",
-        "actionable": "Yes — follows the same pattern as resolution/graph cache persistence from brief 25",
-        "relevant": "Saves ~59ms on file-set-unchanged runs (brief §2)",
-        "timebound": "Yes — single agent session"
-      }
-    },
-    {
-      "id": "CACHE-009",
-      "title": "Cached topology",
-      "status": "pending",
-      "depends_on": [
-        "CACHE-003",
-        "CACHE-007"
-      ],
-      "objective": "Persist WorkspaceTopology to .soll/cache.topology with an invalidation key covering the file set hash and package.json content hashes. On cache hit, skip the ~107ms topology discovery.",
-      "context_files": [
-        "crates/store/src/types.rs",
-        "crates/store/src/traits.rs",
-        "crates/store/src/flat_file.rs",
-        "crates/store/src/memory.rs",
-        "crates/cli/src/graph_builder.rs",
-        "crates/core/src/workspace.rs",
-        "crates/resolver/src/composite_discovery.rs",
-        "docs/briefs/26-cache-performance.md"
-      ],
-      "interface_contract": "#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct TopologyCacheFile { pub invalidation_key: [u8; 8], pub topology: WorkspaceTopology } trait FactsCache { fn load_topology_cache(&self) -> Option<TopologyCacheFile>; fn store_topology_cache(&self, cache: &TopologyCacheFile); }",
-      "test_file": "crates/cli/tests/topology_cache_tests.rs",
-      "test_filter": "topology_cache_tests",
-      "verify_command": "cargo xtask verify --filter topology_cache_tests",
-      "deliverables": [
-        "crates/store/src/types.rs",
-        "crates/store/src/traits.rs",
-        "crates/store/src/flat_file.rs",
-        "crates/store/src/memory.rs",
-        "crates/cli/src/graph_builder.rs",
-        "crates/cli/tests/topology_cache_tests.rs"
-      ],
-      "smart": {
-        "specific": "Add TopologyCacheFile type (depends on WorkspaceTopology serde from CACHE-003). Add load/store methods to FactsCache + impls. Wire into graph_builder: compute topo_inv_key = xxh3(file_set_hash + sorted pkg json hashes), check cache, discover on miss.",
-        "measurable": "cargo xtask verify --filter topology_cache_tests exits 0",
-        "actionable": "Yes — follows same cache persistence pattern, serde derives from CACHE-003",
-        "relevant": "Saves ~107ms on topology-unchanged runs (brief §3). Also needed by CACHE-010 for topology-change detection.",
-        "timebound": "Yes — single agent session"
-      },
-      "notes": "The invalidation key must include both the file set hash (which package.json files exist) and the content hashes of all package.json files (workspace declarations, exports maps, main fields)."
-    },
-    {
-      "id": "CACHE-010",
-      "title": "TopologyDependent reducer assignments + invalidation logic",
-      "status": "pending",
-      "depends_on": [
-        "CACHE-003",
-        "CACHE-009"
-      ],
-      "objective": "Override cache_scope() to TopologyDependent on Workspace, TsconfigPaths, and PackageManager reducers. Update load_and_invalidate_resolution_cache to keep TopologyDependent entries when topology is unchanged but discard them when topology changes.",
-      "context_files": [
-        "crates/graph/src/reducer/builtins/workspace.rs",
-        "crates/graph/src/reducer/builtins/tsconfig_paths.rs",
-        "crates/graph/src/reducer/builtins/package_manager.rs",
-        "crates/graph/src/reducer/types.rs",
-        "crates/cli/src/graph_builder.rs",
-        "docs/briefs/26-cache-performance.md"
-      ],
-      "interface_contract": "impl SpecifierReducer for WorkspaceReducer { fn cache_scope(&self) -> CacheScope { CacheScope::TopologyDependent } } // Same for TsconfigPathsReducer and PackageManagerReducer. fn load_and_invalidate_resolution_cache(cache, inv_key, changed, topology_changed: bool) -> Option<Vec<ResolutionCacheEntry>>",
-      "test_file": "crates/cli/tests/topology_dependent_tests.rs",
-      "test_filter": "topology_dependent_tests",
-      "verify_command": "cargo xtask verify --filter topology_dependent_tests",
-      "deliverables": [
-        "crates/graph/src/reducer/builtins/workspace.rs",
-        "crates/graph/src/reducer/builtins/tsconfig_paths.rs",
-        "crates/graph/src/reducer/builtins/package_manager.rs",
-        "crates/cli/src/graph_builder.rs",
-        "crates/cli/tests/topology_dependent_tests.rs"
-      ],
-      "smart": {
-        "specific": "Override cache_scope() on 3 reducers. Add topology_changed param to load_and_invalidate_resolution_cache. TopologyDependent entries survive when !topology_changed, discarded otherwise.",
-        "measurable": "cargo xtask verify --filter topology_dependent_tests exits 0",
-        "actionable": "Yes — three one-line overrides + one function signature change with updated filter logic",
-        "relevant": "Saves ~72ms by keeping Workspace reducer results across source-only changes (brief §4)",
-        "timebound": "Yes — single agent session"
-      },
-      "notes": "topology_changed is derived from whether the topology cache invalidation key matches (from CACHE-009)."
-    },
-    {
-      "id": "CACHE-011",
-      "title": "O(1) graph cache gating via has_oid_changes()",
-      "status": "pending",
-      "depends_on": [
-        "CACHE-001"
-      ],
-      "objective": "Replace the full changed_file_set computation (which stats 70K files) with a fast has_oid_changes() check to determine graph cache eligibility. Defer changed_file_set to resolution cache invalidation only when needed.",
-      "context_files": [
-        "crates/cli/src/graph_builder.rs",
-        "crates/git-index/src/validator.rs",
-        "docs/briefs/26-cache-performance.md"
-      ],
-      "interface_contract": "In build_graph_with_mode: let has_changes = cache_validator.as_ref().map_or(true, |v| v.has_oid_changes()); // Graph cache eligible when !has_changes. changed_file_set computed lazily only for resolution cache invalidation.",
-      "test_file": "crates/cli/tests/graph_builder_tests.rs",
-      "test_filter": "graph_builder_tests::graph_cache_hit_skips_changed_file_set",
-      "verify_command": "cargo xtask verify --filter graph_builder_tests::graph_cache_hit_skips",
-      "deliverables": [
-        "crates/cli/src/graph_builder.rs",
-        "crates/cli/tests/graph_builder_tests.rs"
-      ],
-      "smart": {
-        "specific": "Refactor graph cache gating in build_graph_with_mode to use has_oid_changes() instead of changed_file_set(). Lazy-compute changed_file_set only for resolution cache invalidation path.",
-        "measurable": "cargo xtask verify --filter graph_builder_tests::graph_cache_hit_skips exits 0",
-        "actionable": "Yes — refactor of existing code in graph_builder.rs, has_oid_changes from CACHE-001",
-        "relevant": "Saves ~233ms on the graph cache miss path by deferring stat calls (brief §5a)",
-        "timebound": "Yes — single agent session"
-      }
-    },
-    {
-      "id": "CACHE-012",
-      "title": "Skip graph cache write on dirty trees",
-      "status": "pending",
-      "depends_on": [
-        "CACHE-001"
-      ],
-      "objective": "When has_oid_changes() is true, skip graph_to_cached and store_graph_cache. The graph cache is all-or-nothing — dirty tree means it would be invalidated next run anyway. Resolution cache is always persisted.",
-      "context_files": [
-        "crates/cli/src/graph_builder.rs",
-        "docs/briefs/26-cache-performance.md"
-      ],
-      "interface_contract": "In cache flush section: if !cache_validator.as_ref().map_or(false, |v| v.has_oid_changes()) { store_graph_cache(...); }",
-      "test_file": "crates/cli/tests/graph_builder_tests.rs",
-      "test_filter": "graph_builder_tests::skip_graph_cache_write",
-      "verify_command": "cargo xtask verify --filter graph_builder_tests::skip_graph_cache_write",
-      "deliverables": [
-        "crates/cli/src/graph_builder.rs",
-        "crates/cli/tests/graph_builder_tests.rs"
-      ],
-      "smart": {
-        "specific": "Gate graph_to_cached + store_graph_cache on !has_oid_changes(). Resolution cache write remains unconditional.",
-        "measurable": "cargo xtask verify --filter graph_builder_tests::skip_graph_cache_write exits 0",
-        "actionable": "Yes — conditional guard around two existing function calls",
-        "relevant": "Saves ~135ms (graph_store + partial disk_flush) on dirty-tree runs (brief §5b)",
-        "timebound": "Yes — single agent session"
-      }
-    },
-    {
-      "id": "CACHE-013",
-      "title": "Replace sorted hash with order-independent hash in invalidation keys",
-      "status": "pending",
-      "depends_on": [
-        "CACHE-007"
-      ],
-      "objective": "Replace the O(n log n) sorted-then-hashed approach in resolution_invalidation_key and graph_invalidation_key with the O(n) order_independent_hash, saving ~15ms.",
-      "context_files": [
-        "crates/cli/src/graph_builder.rs",
-        "crates/cli/src/file_set_hash.rs",
-        "docs/briefs/26-cache-performance.md"
-      ],
-      "interface_contract": "fn resolution_invalidation_key(file_set, config) -> [u8; 8] { let file_hash = order_independent_hash(file_set); xxh3_64(&[file_hash, config.content_hash()].concat()) } // Same pattern for graph_invalidation_key",
-      "test_file": "crates/cli/tests/file_set_hash_tests.rs",
-      "test_filter": "file_set_hash_tests::inv_key_is_order_independent",
-      "verify_command": "cargo xtask verify --filter file_set_hash_tests",
-      "deliverables": [
-        "crates/cli/src/graph_builder.rs",
-        "crates/cli/tests/file_set_hash_tests.rs"
-      ],
-      "smart": {
-        "specific": "Replace sorted Vec + concatenation in resolution_invalidation_key and graph_invalidation_key with order_independent_hash call. Add tests verifying order-independence.",
-        "measurable": "cargo xtask verify --filter file_set_hash_tests exits 0",
-        "actionable": "Yes — straightforward replacement of sort+hash with order_independent_hash",
-        "relevant": "Saves ~15ms per invalidation key computation (brief §5c)",
-        "timebound": "Yes — single agent session"
-      },
-      "notes": "This changes the invalidation key values — all existing caches will cold-start on first run after this change. This is acceptable because the cache version bump in CACHE-005 already forces a cold start."
-    },
-    {
-      "id": "CACHE-014",
-      "title": "Background thread cache flush",
-      "status": "pending",
-      "depends_on": [
-        "CACHE-011",
-        "CACHE-012"
-      ],
-      "objective": "Move the cache flush (OID snapshot, resolution cache, graph cache, facts cache) to a background std::thread::spawn so it does not block the critical path. Return GraphInput immediately after building the graph.",
-      "context_files": [
-        "crates/cli/src/graph_builder.rs",
-        "crates/store/src/traits.rs",
-        "docs/briefs/26-cache-performance.md"
-      ],
-      "interface_contract": "In build_graph_with_mode: std::thread::spawn(move || { c.store_oid_snapshot(&pairs); c.store_resolution_cache(&res_cache); if !skip_graph { c.store_graph_cache(&graph_cache); } c.flush(head_rev.as_deref()); });",
-      "test_file": "crates/cli/tests/background_flush_tests.rs",
-      "test_filter": "background_flush_tests",
-      "verify_command": "cargo xtask verify --filter background_flush_tests",
-      "deliverables": [
-        "crates/cli/src/graph_builder.rs",
-        "crates/cli/tests/background_flush_tests.rs"
-      ],
-      "smart": {
-        "specific": "Replace synchronous cache flush in build_graph_with_mode with std::thread::spawn. Thread takes ownership of Arc<dyn FactsCache>, serialized data, and head_rev. Ensure GitIndex/SourceSnapshot fields are cloneable or wrapped in Arc.",
-        "measurable": "cargo xtask verify --filter background_flush_tests exits 0",
-        "actionable": "Yes — move existing flush logic into thread::spawn closure with owned data",
-        "relevant": "Removes ~153ms from the critical path on every run (brief §6)",
-        "timebound": "Yes — single agent session"
-      },
-      "notes": "If the process exits before flush completes, next run starts cold — acceptable since caching is best-effort. The serialization of graph_to_cached still happens on the main thread (CPU-bound work), only the I/O is deferred."
-    }
-  ],
   "phases": [
     {
       "id": 0,
@@ -497,6 +50,453 @@
       "task_ids": [
         "CACHE-014"
       ]
+    }
+  ],
+  "tasks": [
+    {
+      "context_files": [
+        "crates/git-index/src/validator.rs",
+        "crates/git-index/tests/validator_tests.rs",
+        "docs/briefs/26-cache-performance.md"
+      ],
+      "deliverables": [
+        "crates/git-index/src/validator.rs",
+        "crates/git-index/tests/validator_tests.rs"
+      ],
+      "depends_on": [],
+      "id": "CACHE-001",
+      "interface_contract": "impl CacheValidator { pub fn has_oid_changes(&self) -> bool { !self.changed_oids.is_empty() } }",
+      "objective": "Add a fast O(1) method to CacheValidator that checks whether any file's git OID differs from the stored snapshot, enabling graph cache gating without computing the full changed_file_set.",
+      "smart": {
+        "actionable": "Yes — single method addition to an existing struct, all context in validator.rs",
+        "measurable": "cargo xtask verify --filter validator_tests::has_oid_changes exits 0",
+        "relevant": "Used by CACHE-011 (O(1) graph cache gating) and CACHE-012 (skip graph write)",
+        "specific": "Add pub fn has_oid_changes(&self) -> bool to CacheValidator in crates/git-index/src/validator.rs. Returns !self.changed_oids.is_empty().",
+        "timebound": "Yes — single agent session"
+      },
+      "status": "pending",
+      "test_file": "crates/git-index/tests/validator_tests.rs",
+      "test_filter": "validator_tests::has_oid_changes",
+      "title": "Add CacheValidator::has_oid_changes()",
+      "verify_command": "cargo xtask verify --filter validator_tests::has_oid_changes"
+    },
+    {
+      "completed_at": "2026-04-10T21:10:14.325094Z",
+      "context_files": [
+        "crates/core/src/interner.rs",
+        "crates/core/src/concurrent_interner.rs",
+        "crates/core/tests/interner_tests.rs",
+        "docs/briefs/26-cache-performance.md"
+      ],
+      "deliverables": [
+        "crates/core/src/interner.rs",
+        "crates/core/src/concurrent_interner.rs",
+        "crates/core/tests/interner_tests.rs"
+      ],
+      "depends_on": [],
+      "id": "CACHE-002",
+      "interface_contract": "impl Interner { pub fn from_parts(map: FxHashMap<String, InternId>, strings: Vec<String>) -> Self; pub fn into_parts(self) -> (FxHashMap<String, InternId>, Vec<String>); } impl ConcurrentInterner { pub fn from_interner(interner: Interner) -> Self; }",
+      "objective": "Make Interner::from_parts public so the cache layer can construct an interner from a persisted string table. Add ConcurrentInterner::from_interner() to seed the parallel extraction phase from a loaded interner. Add Interner::into_parts() for the reverse direction.",
+      "smart": {
+        "actionable": "Yes — visibility change + two new methods, all context in interner.rs and concurrent_interner.rs",
+        "measurable": "cargo xtask verify --filter interner_tests exits 0",
+        "relevant": "Used by CACHE-005 (cache format v2 load) and CACHE-006 (pipeline seeding)",
+        "specific": "Change from_parts visibility from pub(crate) to pub. Add into_parts() on Interner. Add from_interner() on ConcurrentInterner that seeds DashMap + AtomicU32 from existing Interner.",
+        "timebound": "Yes — single agent session"
+      },
+      "started_at": "2026-04-10T21:10:13.816521Z",
+      "status": "done",
+      "test_file": "crates/core/tests/interner_tests.rs",
+      "test_filter": "interner_tests::from_parts_is_publicly_accessible",
+      "title": "Make Interner::from_parts pub + add ConcurrentInterner::from_interner",
+      "verify_command": "cargo xtask verify --filter interner_tests"
+    },
+    {
+      "context_files": [
+        "crates/core/src/workspace.rs",
+        "crates/graph/src/reducer/types.rs",
+        "crates/store/src/types.rs",
+        "crates/cli/src/graph_builder.rs",
+        "docs/briefs/26-cache-performance.md"
+      ],
+      "deliverables": [
+        "crates/core/src/workspace.rs",
+        "crates/graph/src/reducer/types.rs",
+        "crates/store/src/types.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/core/tests/workspace_tests.rs",
+        "crates/store/tests/types_tests.rs"
+      ],
+      "depends_on": [],
+      "id": "CACHE-003",
+      "interface_contract": "#[derive(Serialize, Deserialize)] pub struct WorkspaceTopology { ... } #[derive(Serialize, Deserialize)] pub struct WorkspacePackage { ... } pub enum CacheScope { FileLocal, TopologyDependent, Global } pub enum CachedCacheScope { Core, FileLocal, TopologyDependent, Global }",
+      "objective": "Add Serialize/Deserialize derives to WorkspaceTopology and WorkspacePackage for topology cache persistence. Add CacheScope::TopologyDependent variant and its CachedCacheScope mirror for resolution cache scoping.",
+      "smart": {
+        "actionable": "Yes — derive additions and enum variant addition with context files listed",
+        "measurable": "cargo xtask verify --filter workspace_topology_serde exits 0",
+        "relevant": "Used by CACHE-009 (topology cache) and CACHE-010 (TopologyDependent invalidation)",
+        "specific": "Add serde derives to WorkspaceTopology + WorkspacePackage. Add TopologyDependent variant to CacheScope and CachedCacheScope. Update CacheScope→CachedCacheScope conversion in build_resolution_cache_entries.",
+        "timebound": "Yes — single agent session"
+      },
+      "status": "pending",
+      "test_file": "crates/core/tests/workspace_tests.rs",
+      "test_filter": "workspace_tests::workspace_topology_serde",
+      "title": "Serde on WorkspaceTopology + TopologyDependent scope variant",
+      "verify_command": "cargo xtask verify --filter workspace_topology_serde"
+    },
+    {
+      "context_files": [
+        "crates/store/src/types.rs",
+        "docs/briefs/26-cache-performance.md"
+      ],
+      "deliverables": [
+        "crates/store/src/types.rs",
+        "crates/store/tests/compact_types_tests.rs"
+      ],
+      "depends_on": [],
+      "id": "CACHE-004",
+      "interface_contract": "#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct CompactCachedFileFact { pub path: u32, pub content_hash: [u8; 8], pub category: CachedFileCategory, pub imports: Vec<CompactCachedImportRecord>, pub exports: Vec<CompactCachedExportRecord>, pub dynamic_imports: Vec<CompactCachedDynamicImportRecord>, pub annotations: Vec<CompactCachedAnnotation>, pub collector_fingerprint: [u8; 8] }",
+      "objective": "Define CompactCachedFileFact and related types that mirror the existing Cached* types but use u32 string-table indices instead of String fields, enabling the persisted-interner optimization.",
+      "smart": {
+        "actionable": "Yes — type definitions mirroring existing Cached* types, all in one file",
+        "measurable": "cargo xtask verify --filter compact_types_tests exits 0",
+        "relevant": "Used by CACHE-005 (cache format v2) for on-disk serialization",
+        "specific": "Add CompactCachedFileFact, CompactCachedImportRecord, CompactCachedExportRecord, CompactCachedExportKind, CompactCachedDynamicImportRecord, CompactCachedImportedName, CompactCachedExportedName, CompactCachedAnnotation to crates/store/src/types.rs. All use u32 instead of String.",
+        "timebound": "Yes — single agent session"
+      },
+      "status": "pending",
+      "test_file": "crates/store/tests/compact_types_tests.rs",
+      "test_filter": "compact_types_tests",
+      "title": "Compact cache entry types",
+      "verify_command": "cargo xtask verify --filter compact_types_tests"
+    },
+    {
+      "context_files": [
+        "crates/store/src/flat_file.rs",
+        "crates/store/src/traits.rs",
+        "crates/store/src/types.rs",
+        "crates/store/src/memory.rs",
+        "crates/core/src/interner.rs",
+        "docs/briefs/26-cache-performance.md"
+      ],
+      "deliverables": [
+        "crates/store/src/flat_file.rs",
+        "crates/store/src/traits.rs",
+        "crates/store/src/memory.rs",
+        "crates/store/src/types.rs",
+        "crates/store/tests/flat_file_v2_tests.rs"
+      ],
+      "depends_on": [
+        "CACHE-002",
+        "CACHE-004"
+      ],
+      "id": "CACHE-005",
+      "interface_contract": "trait FactsCache { fn take_interner(&self) -> Option<Interner>; ... } const CACHE_FILE_VERSION: u32 = 2; // On-disk: [8B magic][4B version=2][postcard: string_count][postcard: strings][postcard: schema_version][postcard: head_rev][postcard: entry_count][per entry: CompactCachedFileFact]",
+      "notes": "This is the highest-impact single task (~520ms savings). The v2 format must be backwards-incompatible: v1 files are rejected and trigger a cold start. Existing tests for flat_file must continue to pass with the new format.",
+      "objective": "Implement cache format v2 in FlatFileCache: on flush, write the interner's string table followed by compact entries (u32 indices). On load, reconstruct the Interner from the string table so cached facts have valid InternIds without re-interning. Add take_interner() to FactsCache trait.",
+      "smart": {
+        "actionable": "Yes — FlatFileCache load/flush rewrite with all types defined in CACHE-004",
+        "measurable": "cargo xtask verify --filter flat_file_v2_tests exits 0",
+        "relevant": "Core enabler for CACHE-006 (pipeline integration) — eliminates per-string interning on cache load",
+        "specific": "Bump CACHE_FILE_VERSION to 2. Implement v2 load (read string table → Interner via from_parts, read compact entries) and v2 flush (write interner string table + compact entries). Add take_interner() to FactsCache trait + FlatFileCache + MemoryCache. v1 files trigger clean cold start.",
+        "timebound": "Yes — single agent session"
+      },
+      "status": "pending",
+      "test_file": "crates/store/tests/flat_file_v2_tests.rs",
+      "test_filter": "flat_file_v2_tests",
+      "title": "Cache format v2 — string table + compact entries",
+      "verify_command": "cargo xtask verify --filter flat_file_v2_tests"
+    },
+    {
+      "context_files": [
+        "crates/facts/src/cache_convert.rs",
+        "crates/facts/src/collection.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/core/src/concurrent_interner.rs",
+        "docs/briefs/26-cache-performance.md"
+      ],
+      "deliverables": [
+        "crates/facts/src/cache_convert.rs",
+        "crates/facts/src/collection.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/facts/tests/persisted_interner_tests.rs"
+      ],
+      "depends_on": [
+        "CACHE-005"
+      ],
+      "id": "CACHE-006",
+      "interface_contract": "pub fn from_cached_with_interner(cached: &CachedFileFact, interner: &mut Interner) -> FileFact; impl FactsPipelineBuilder { pub fn with_base_interner(self, interner: Interner) -> Self; }",
+      "objective": "Wire the loaded interner from the cache through the facts pipeline. Seed ConcurrentInterner from the loaded interner. In the merge phase, use lookup-then-intern for cached facts instead of full re-interning, eliminating ~520ms of overhead.",
+      "smart": {
+        "actionable": "Yes — all files listed, interfaces from CACHE-002 and CACHE-005 available",
+        "measurable": "cargo xtask verify --filter persisted_interner_tests exits 0",
+        "relevant": "Delivers the ~520ms savings from the persisted interner optimization (brief §1)",
+        "specific": "Add from_cached_with_interner in cache_convert.rs (uses lookup then fallback intern). Add with_base_interner to FactsPipelineBuilder. In build(), call cache.take_interner() and pass to ConcurrentInterner::from_interner(). In merge phase, use from_cached_with_interner for Cached payloads.",
+        "timebound": "Yes — single agent session"
+      },
+      "status": "pending",
+      "test_file": "crates/facts/tests/persisted_interner_tests.rs",
+      "test_filter": "persisted_interner_tests",
+      "title": "Pipeline integration — eliminate from_cached interning",
+      "verify_command": "cargo xtask verify --filter persisted_interner_tests"
+    },
+    {
+      "context_files": [
+        "crates/cli/src/graph_builder.rs",
+        "docs/briefs/26-cache-performance.md"
+      ],
+      "deliverables": [
+        "crates/cli/src/file_set_hash.rs",
+        "crates/cli/tests/file_set_hash_tests.rs"
+      ],
+      "depends_on": [],
+      "id": "CACHE-007",
+      "interface_contract": "pub fn order_independent_hash(file_set: &FxHashSet<String>) -> [u8; 8]; // XOR of xxh3_64(path) for each path",
+      "objective": "Implement a fast O(n) order-independent hash of a file set using XOR of per-path xxh3 hashes. Replaces the O(n log n) sorted-then-hashed approach used in invalidation keys.",
+      "smart": {
+        "actionable": "Yes — standalone utility function with no dependencies on other tasks",
+        "measurable": "cargo xtask verify --filter file_set_hash_tests exits 0",
+        "relevant": "Used by CACHE-008 (ext-index invalidation), CACHE-009 (topology invalidation), and CACHE-013 (inv_key replacement)",
+        "specific": "Create crates/cli/src/file_set_hash.rs with pub fn order_independent_hash. Register module in lib.rs/mod.rs.",
+        "timebound": "Yes — single agent session"
+      },
+      "status": "pending",
+      "test_file": "crates/cli/tests/file_set_hash_tests.rs",
+      "test_filter": "file_set_hash_tests",
+      "title": "Order-independent file set hash",
+      "verify_command": "cargo xtask verify --filter file_set_hash_tests"
+    },
+    {
+      "context_files": [
+        "crates/store/src/types.rs",
+        "crates/store/src/traits.rs",
+        "crates/store/src/flat_file.rs",
+        "crates/store/src/memory.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/resolver/src/extension_probing.rs",
+        "docs/briefs/26-cache-performance.md"
+      ],
+      "deliverables": [
+        "crates/store/src/types.rs",
+        "crates/store/src/traits.rs",
+        "crates/store/src/flat_file.rs",
+        "crates/store/src/memory.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/cli/tests/ext_index_cache_tests.rs"
+      ],
+      "depends_on": [
+        "CACHE-007"
+      ],
+      "id": "CACHE-008",
+      "interface_contract": "#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct ExtensionIndexCacheFile { pub invalidation_key: [u8; 8], pub entries: Vec<(String, String)> } trait FactsCache { fn load_extension_index_cache(&self) -> Option<ExtensionIndexCacheFile>; fn store_extension_index_cache(&self, cache: &ExtensionIndexCacheFile); }",
+      "objective": "Persist the ExtensionIndex to .soll/cache.ext-index with an order-independent file-set hash as invalidation key. On cache hit, skip the ~59ms rebuild. Add types, trait methods, and wire into graph_builder.",
+      "smart": {
+        "actionable": "Yes — follows the same pattern as resolution/graph cache persistence from brief 25",
+        "measurable": "cargo xtask verify --filter ext_index_cache_tests exits 0",
+        "relevant": "Saves ~59ms on file-set-unchanged runs (brief §2)",
+        "specific": "Add ExtensionIndexCacheFile type. Add load/store methods to FactsCache trait + FlatFileCache + MemoryCache. Wire into graph_builder: compute order_independent_hash, check cache, rebuild on miss.",
+        "timebound": "Yes — single agent session"
+      },
+      "status": "pending",
+      "test_file": "crates/cli/tests/ext_index_cache_tests.rs",
+      "test_filter": "ext_index_cache_tests",
+      "title": "Cached extension index",
+      "verify_command": "cargo xtask verify --filter ext_index_cache_tests"
+    },
+    {
+      "context_files": [
+        "crates/store/src/types.rs",
+        "crates/store/src/traits.rs",
+        "crates/store/src/flat_file.rs",
+        "crates/store/src/memory.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/core/src/workspace.rs",
+        "crates/resolver/src/composite_discovery.rs",
+        "docs/briefs/26-cache-performance.md"
+      ],
+      "deliverables": [
+        "crates/store/src/types.rs",
+        "crates/store/src/traits.rs",
+        "crates/store/src/flat_file.rs",
+        "crates/store/src/memory.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/cli/tests/topology_cache_tests.rs"
+      ],
+      "depends_on": [
+        "CACHE-003",
+        "CACHE-007"
+      ],
+      "id": "CACHE-009",
+      "interface_contract": "#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct TopologyCacheFile { pub invalidation_key: [u8; 8], pub topology: WorkspaceTopology } trait FactsCache { fn load_topology_cache(&self) -> Option<TopologyCacheFile>; fn store_topology_cache(&self, cache: &TopologyCacheFile); }",
+      "notes": "The invalidation key must include both the file set hash (which package.json files exist) and the content hashes of all package.json files (workspace declarations, exports maps, main fields).",
+      "objective": "Persist WorkspaceTopology to .soll/cache.topology with an invalidation key covering the file set hash and package.json content hashes. On cache hit, skip the ~107ms topology discovery.",
+      "smart": {
+        "actionable": "Yes — follows same cache persistence pattern, serde derives from CACHE-003",
+        "measurable": "cargo xtask verify --filter topology_cache_tests exits 0",
+        "relevant": "Saves ~107ms on topology-unchanged runs (brief §3). Also needed by CACHE-010 for topology-change detection.",
+        "specific": "Add TopologyCacheFile type (depends on WorkspaceTopology serde from CACHE-003). Add load/store methods to FactsCache + impls. Wire into graph_builder: compute topo_inv_key = xxh3(file_set_hash + sorted pkg json hashes), check cache, discover on miss.",
+        "timebound": "Yes — single agent session"
+      },
+      "status": "pending",
+      "test_file": "crates/cli/tests/topology_cache_tests.rs",
+      "test_filter": "topology_cache_tests",
+      "title": "Cached topology",
+      "verify_command": "cargo xtask verify --filter topology_cache_tests"
+    },
+    {
+      "context_files": [
+        "crates/graph/src/reducer/builtins/workspace.rs",
+        "crates/graph/src/reducer/builtins/tsconfig_paths.rs",
+        "crates/graph/src/reducer/builtins/package_manager.rs",
+        "crates/graph/src/reducer/types.rs",
+        "crates/cli/src/graph_builder.rs",
+        "docs/briefs/26-cache-performance.md"
+      ],
+      "deliverables": [
+        "crates/graph/src/reducer/builtins/workspace.rs",
+        "crates/graph/src/reducer/builtins/tsconfig_paths.rs",
+        "crates/graph/src/reducer/builtins/package_manager.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/cli/tests/topology_dependent_tests.rs"
+      ],
+      "depends_on": [
+        "CACHE-003",
+        "CACHE-009"
+      ],
+      "id": "CACHE-010",
+      "interface_contract": "impl SpecifierReducer for WorkspaceReducer { fn cache_scope(&self) -> CacheScope { CacheScope::TopologyDependent } } // Same for TsconfigPathsReducer and PackageManagerReducer. fn load_and_invalidate_resolution_cache(cache, inv_key, changed, topology_changed: bool) -> Option<Vec<ResolutionCacheEntry>>",
+      "notes": "topology_changed is derived from whether the topology cache invalidation key matches (from CACHE-009).",
+      "objective": "Override cache_scope() to TopologyDependent on Workspace, TsconfigPaths, and PackageManager reducers. Update load_and_invalidate_resolution_cache to keep TopologyDependent entries when topology is unchanged but discard them when topology changes.",
+      "smart": {
+        "actionable": "Yes — three one-line overrides + one function signature change with updated filter logic",
+        "measurable": "cargo xtask verify --filter topology_dependent_tests exits 0",
+        "relevant": "Saves ~72ms by keeping Workspace reducer results across source-only changes (brief §4)",
+        "specific": "Override cache_scope() on 3 reducers. Add topology_changed param to load_and_invalidate_resolution_cache. TopologyDependent entries survive when !topology_changed, discarded otherwise.",
+        "timebound": "Yes — single agent session"
+      },
+      "status": "pending",
+      "test_file": "crates/cli/tests/topology_dependent_tests.rs",
+      "test_filter": "topology_dependent_tests",
+      "title": "TopologyDependent reducer assignments + invalidation logic",
+      "verify_command": "cargo xtask verify --filter topology_dependent_tests"
+    },
+    {
+      "context_files": [
+        "crates/cli/src/graph_builder.rs",
+        "crates/git-index/src/validator.rs",
+        "docs/briefs/26-cache-performance.md"
+      ],
+      "deliverables": [
+        "crates/cli/src/graph_builder.rs",
+        "crates/cli/tests/graph_builder_tests.rs"
+      ],
+      "depends_on": [
+        "CACHE-001"
+      ],
+      "id": "CACHE-011",
+      "interface_contract": "In build_graph_with_mode: let has_changes = cache_validator.as_ref().map_or(true, |v| v.has_oid_changes()); // Graph cache eligible when !has_changes. changed_file_set computed lazily only for resolution cache invalidation.",
+      "objective": "Replace the full changed_file_set computation (which stats 70K files) with a fast has_oid_changes() check to determine graph cache eligibility. Defer changed_file_set to resolution cache invalidation only when needed.",
+      "smart": {
+        "actionable": "Yes — refactor of existing code in graph_builder.rs, has_oid_changes from CACHE-001",
+        "measurable": "cargo xtask verify --filter graph_builder_tests::graph_cache_hit_skips exits 0",
+        "relevant": "Saves ~233ms on the graph cache miss path by deferring stat calls (brief §5a)",
+        "specific": "Refactor graph cache gating in build_graph_with_mode to use has_oid_changes() instead of changed_file_set(). Lazy-compute changed_file_set only for resolution cache invalidation path.",
+        "timebound": "Yes — single agent session"
+      },
+      "status": "pending",
+      "test_file": "crates/cli/tests/graph_builder_tests.rs",
+      "test_filter": "graph_builder_tests::graph_cache_hit_skips_changed_file_set",
+      "title": "O(1) graph cache gating via has_oid_changes()",
+      "verify_command": "cargo xtask verify --filter graph_builder_tests::graph_cache_hit_skips"
+    },
+    {
+      "context_files": [
+        "crates/cli/src/graph_builder.rs",
+        "docs/briefs/26-cache-performance.md"
+      ],
+      "deliverables": [
+        "crates/cli/src/graph_builder.rs",
+        "crates/cli/tests/graph_builder_tests.rs"
+      ],
+      "depends_on": [
+        "CACHE-001"
+      ],
+      "id": "CACHE-012",
+      "interface_contract": "In cache flush section: if !cache_validator.as_ref().map_or(false, |v| v.has_oid_changes()) { store_graph_cache(...); }",
+      "objective": "When has_oid_changes() is true, skip graph_to_cached and store_graph_cache. The graph cache is all-or-nothing — dirty tree means it would be invalidated next run anyway. Resolution cache is always persisted.",
+      "smart": {
+        "actionable": "Yes — conditional guard around two existing function calls",
+        "measurable": "cargo xtask verify --filter graph_builder_tests::skip_graph_cache_write exits 0",
+        "relevant": "Saves ~135ms (graph_store + partial disk_flush) on dirty-tree runs (brief §5b)",
+        "specific": "Gate graph_to_cached + store_graph_cache on !has_oid_changes(). Resolution cache write remains unconditional.",
+        "timebound": "Yes — single agent session"
+      },
+      "status": "pending",
+      "test_file": "crates/cli/tests/graph_builder_tests.rs",
+      "test_filter": "graph_builder_tests::skip_graph_cache_write",
+      "title": "Skip graph cache write on dirty trees",
+      "verify_command": "cargo xtask verify --filter graph_builder_tests::skip_graph_cache_write"
+    },
+    {
+      "context_files": [
+        "crates/cli/src/graph_builder.rs",
+        "crates/cli/src/file_set_hash.rs",
+        "docs/briefs/26-cache-performance.md"
+      ],
+      "deliverables": [
+        "crates/cli/src/graph_builder.rs",
+        "crates/cli/tests/file_set_hash_tests.rs"
+      ],
+      "depends_on": [
+        "CACHE-007"
+      ],
+      "id": "CACHE-013",
+      "interface_contract": "fn resolution_invalidation_key(file_set, config) -> [u8; 8] { let file_hash = order_independent_hash(file_set); xxh3_64(&[file_hash, config.content_hash()].concat()) } // Same pattern for graph_invalidation_key",
+      "notes": "This changes the invalidation key values — all existing caches will cold-start on first run after this change. This is acceptable because the cache version bump in CACHE-005 already forces a cold start.",
+      "objective": "Replace the O(n log n) sorted-then-hashed approach in resolution_invalidation_key and graph_invalidation_key with the O(n) order_independent_hash, saving ~15ms.",
+      "smart": {
+        "actionable": "Yes — straightforward replacement of sort+hash with order_independent_hash",
+        "measurable": "cargo xtask verify --filter file_set_hash_tests exits 0",
+        "relevant": "Saves ~15ms per invalidation key computation (brief §5c)",
+        "specific": "Replace sorted Vec + concatenation in resolution_invalidation_key and graph_invalidation_key with order_independent_hash call. Add tests verifying order-independence.",
+        "timebound": "Yes — single agent session"
+      },
+      "status": "pending",
+      "test_file": "crates/cli/tests/file_set_hash_tests.rs",
+      "test_filter": "file_set_hash_tests::inv_key_is_order_independent",
+      "title": "Replace sorted hash with order-independent hash in invalidation keys",
+      "verify_command": "cargo xtask verify --filter file_set_hash_tests"
+    },
+    {
+      "context_files": [
+        "crates/cli/src/graph_builder.rs",
+        "crates/store/src/traits.rs",
+        "docs/briefs/26-cache-performance.md"
+      ],
+      "deliverables": [
+        "crates/cli/src/graph_builder.rs",
+        "crates/cli/tests/background_flush_tests.rs"
+      ],
+      "depends_on": [
+        "CACHE-011",
+        "CACHE-012"
+      ],
+      "id": "CACHE-014",
+      "interface_contract": "In build_graph_with_mode: std::thread::spawn(move || { c.store_oid_snapshot(&pairs); c.store_resolution_cache(&res_cache); if !skip_graph { c.store_graph_cache(&graph_cache); } c.flush(head_rev.as_deref()); });",
+      "notes": "If the process exits before flush completes, next run starts cold — acceptable since caching is best-effort. The serialization of graph_to_cached still happens on the main thread (CPU-bound work), only the I/O is deferred.",
+      "objective": "Move the cache flush (OID snapshot, resolution cache, graph cache, facts cache) to a background std::thread::spawn so it does not block the critical path. Return GraphInput immediately after building the graph.",
+      "smart": {
+        "actionable": "Yes — move existing flush logic into thread::spawn closure with owned data",
+        "measurable": "cargo xtask verify --filter background_flush_tests exits 0",
+        "relevant": "Removes ~153ms from the critical path on every run (brief §6)",
+        "specific": "Replace synchronous cache flush in build_graph_with_mode with std::thread::spawn. Thread takes ownership of Arc<dyn FactsCache>, serialized data, and head_rev. Ensure GitIndex/SourceSnapshot fields are cloneable or wrapped in Arc.",
+        "timebound": "Yes — single agent session"
+      },
+      "status": "pending",
+      "test_file": "crates/cli/tests/background_flush_tests.rs",
+      "test_filter": "background_flush_tests",
+      "title": "Background thread cache flush",
+      "verify_command": "cargo xtask verify --filter background_flush_tests"
     }
   ]
 }

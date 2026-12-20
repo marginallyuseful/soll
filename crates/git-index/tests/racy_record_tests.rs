@@ -229,3 +229,65 @@ fn an_entry_with_a_matching_record_is_clean_without_the_content() {
     let scan = scan_working_tree_recorded(&index, repo.root(), repo.record_dir());
     assert_eq!((scan.all_match(), scan.hashed_entries()), (true, 0));
 }
+
+fn touch(path: &Path, seconds_ago: u64) -> SystemTime {
+    let time = SystemTime::now() - Duration::from_secs(seconds_ago);
+    set_modified(path, time);
+    time
+}
+
+#[test]
+fn a_touched_entry_with_the_recorded_content_is_clean() {
+    let repo = repo_with_racy_files(3, an_hour_ago());
+    assert_eq!(repo.scan(), (true, 3));
+    touch(&repo.file("f1.rs"), 1800);
+    assert_eq!(repo.scan(), (true, 1));
+}
+
+#[test]
+fn a_touched_entry_is_hashed_once_while_its_stamp_stays() {
+    let repo = repo_with_racy_files(3, an_hour_ago());
+    assert_eq!(repo.scan(), (true, 3));
+    touch(&repo.file("f1.rs"), 1800);
+    assert_eq!(repo.scan(), (true, 1));
+    assert_eq!(repo.scan(), (true, 0));
+    assert_eq!(repo.scan(), (true, 0));
+}
+
+#[test]
+fn a_touched_entry_with_other_content_of_the_same_size_is_dirty() {
+    let repo = repo_with_racy_files(3, an_hour_ago());
+    assert_eq!(repo.scan(), (true, 3));
+    let edited = repo.file("f1.rs");
+    let mut content = std::fs::read(&edited).unwrap();
+    content[3] = b'g';
+    std::fs::write(&edited, &content).unwrap();
+    touch(&edited, 1800);
+    assert_eq!(repo.scan(), (false, 1));
+}
+
+#[test]
+fn an_entry_with_another_size_is_dirty_without_hashing() {
+    let repo = repo_with_racy_files(3, an_hour_ago());
+    assert_eq!(repo.scan(), (true, 3));
+    let edited = repo.file("f1.rs");
+    let mut content = std::fs::read(&edited).unwrap();
+    content.extend_from_slice(b"// more\n");
+    std::fs::write(&edited, &content).unwrap();
+    assert_eq!(repo.scan(), (false, 0));
+}
+
+#[test]
+fn a_touched_entry_that_is_edited_in_place_afterwards_is_dirty() {
+    let repo = repo_with_racy_files(2, an_hour_ago());
+    let edited = repo.file("f0.rs");
+    assert_eq!(repo.scan(), (true, 2));
+    let touched = touch(&edited, 1800);
+    assert_eq!(repo.scan(), (true, 1));
+    assert_eq!(repo.scan(), (true, 0));
+    let mut content = std::fs::read(&edited).unwrap();
+    content[3] = b'g';
+    std::fs::write(&edited, &content).unwrap();
+    set_modified(&edited, touched);
+    assert_eq!(repo.scan(), (false, 1));
+}

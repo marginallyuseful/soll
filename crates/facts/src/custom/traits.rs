@@ -302,6 +302,22 @@ pub trait FactCollector: std::fmt::Debug + Send + Sync {
         None
     }
 
+    /// Names of the annotation keys that this collector writes and that depend
+    /// on other files.
+    ///
+    /// An uncommitted edit of a file with one of these annotations cannot reuse
+    /// the cached graph, because the annotation reads other files, such as the
+    /// configuration of a test runner. The default is an empty slice. A
+    /// collector that writes such an annotation must return its key names.
+    /// [`FactCollectorRegistry::cross_file_annotation_keys`] joins the names of
+    /// all registered collectors.
+    ///
+    /// [`FactCollectorRegistry::cross_file_annotation_keys`]:
+    ///     crate::custom::registry::FactCollectorRegistry::cross_file_annotation_keys
+    fn writes_cross_file_annotations(&self) -> &[&'static str] {
+        &[]
+    }
+
     /// Extract facts from a single file's parsed AST.
     ///
     /// Receives read-only context containing the oxc `Program` AST, source
@@ -362,9 +378,9 @@ pub struct CollectorContext<'a> {
 
 /// What a collector wants to do with a given module specifier.
 ///
-/// Used as the value in [`CollectorOutput::import_actions`] to express
-/// whether a specifier should be added as an extra dependency or removed
-/// from the file's static imports before edges are created.
+/// Used as the value in [`CollectorOutput::import_actions`]. A collector adds
+/// edges and cannot remove or redirect a static import that TypeScript
+/// resolves, so this enum has no removal variant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImportAction {
     /// Add an extra dependency edge for this specifier.
@@ -377,21 +393,12 @@ pub enum ImportAction {
         /// Source span of the call expression that triggered this action.
         span: Span,
     },
-
-    /// Remove any static import matching this specifier before edge creation.
-    ///
-    /// Used when a test framework mocks a module, severing the real
-    /// dependency. The pipeline subtracts these from `ParsedFile.imports`
-    /// so edges are never created for mocked specifiers.
-    Remove,
 }
 
 /// Output produced by a single collector invocation for one file.
 ///
 /// The pipeline merges all collectors' outputs by combining `import_actions`
-/// maps (with [`ImportAction::Remove`] taking precedence over
-/// [`ImportAction::Add`] when the same specifier appears in multiple
-/// collectors) and merging annotation bags. An empty `CollectorOutput`
+/// maps and merging annotation bags. An empty `CollectorOutput`
 /// is valid and common — a collector returns it when its pattern is not
 /// present in the file.
 #[derive(Debug, Default)]
@@ -399,9 +406,8 @@ pub struct CollectorOutput {
     /// Per-specifier actions discovered by this collector.
     ///
     /// Each entry maps a module specifier to an [`ImportAction`] that tells
-    /// the pipeline how to modify the file's import list before edges are
-    /// created. [`ImportAction::Add`] appends a dynamic import;
-    /// [`ImportAction::Remove`] subtracts a static import.
+    /// the pipeline how to extend the file's import list before edges are
+    /// created. [`ImportAction::Add`] appends a dynamic import.
     pub import_actions: HashMap<ModuleSpecifier, ImportAction>,
     /// Typed key-value metadata contributed by this collector.
     ///

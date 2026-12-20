@@ -120,6 +120,10 @@ impl FactCollector for TsconfigDepCollector {
         AstRequirement::None
     }
 
+    fn writes_cross_file_annotations(&self) -> &[&'static str] {
+        &[TSCONFIG_DEP_KEY.name, TSCONFIG_EXTENDS_KEY.name]
+    }
+
     /// No source file filter — this collector only handles data files.
     fn file_filter(&self) -> Option<&FileFilter> {
         None

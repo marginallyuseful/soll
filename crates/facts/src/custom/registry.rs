@@ -5,11 +5,11 @@
 //! calls or by calling [`with_defaults`](FactCollectorRegistry::with_defaults)
 //! to register the fourteen built-in collectors at once.
 
+use rustc_hash::FxHashSet;
 use soll_core::{category::Language, RootRelativePath};
 
 use crate::custom::{
     bun_config::BunConfigCollector,
-    bun_mock::BunMockCollector,
     css_pipeline::CssPipelineCollector,
     dynamic_require::DynamicRequireCollector,
     jest_config::JestConfigCollector,
@@ -85,24 +85,23 @@ impl FactCollectorRegistry {
     /// Registers the built-in collectors and returns `self` for chaining.
     ///
     /// Adds the following collectors in order:
-    /// 1. [`JestMockCollector`] — detects `jest.mock()` calls
+    /// 1. [`JestMockCollector`] — detects `jest.requireActual()` calls
     /// 2. [`JestConfigCollector`] — extracts Jest configuration from `jest.config.*` files
     /// 3. [`VitestConfigCollector`] — extracts Vitest configuration from `vitest.config.*` and `vitest.workspace.*` files
     /// 4. [`VitestMockCollector`] — detects `vi.mock()` and related Vitest calls
     /// 5. [`VitestInSourceCollector`] — detects `import.meta.vitest` and `@vitest-environment`
     /// 6. [`BunConfigCollector`] — extracts Bun configuration from `bunfig.toml` files
-    /// 7. [`BunMockCollector`] — detects `mock.module()` calls in Bun test files
-    /// 8. [`ViteConfigCollector`] — marks `vite.config.*` files with a `'vite_config'` annotation
-    /// 9. [`CssPipelineCollector`] — marks `postcss.config.*` and `tailwind.config.*` files with a `'css_pipeline_config'` annotation
-    /// 10. [`PlaywrightConfigCollector`] — marks `playwright.config.*` files with `'playwright_config'` and setup/teardown files with `'playwright_setup'`
-    /// 11. [`TsconfigDepCollector`] — marks `tsconfig*.json` files and records `extends` path
-    /// 12. [`DynamicRequireCollector`] — detects `require()` calls
-    /// 13. [`ReactLazyCollector`] — detects `import()` expressions
-    /// 14. [`PhpExportCollector`] — extracts PHP top-level declarations
-    /// 15. [`RustCfgCollector`] — propagates `#[cfg(test)]` to block-level imports
-    /// 16. [`RustTestDetector`] — detects `#[cfg(test)] mod` blocks and `#[test]` functions
-    /// 17. [`RustMacroUseCollector`] — detects `#[macro_use]` on mod and extern crate items
-    /// 18. [`RustVisibilityCollector`] — extracts visibility modifiers from nested module bodies
+    /// 7. [`ViteConfigCollector`] — marks `vite.config.*` files with a `'vite_config'` annotation
+    /// 8. [`CssPipelineCollector`] — marks `postcss.config.*` and `tailwind.config.*` files with a `'css_pipeline_config'` annotation
+    /// 9. [`PlaywrightConfigCollector`] — marks `playwright.config.*` files with `'playwright_config'` and setup/teardown files with `'playwright_setup'`
+    /// 10. [`TsconfigDepCollector`] — marks `tsconfig*.json` files and records `extends` path
+    /// 11. [`DynamicRequireCollector`] — detects `require()` calls
+    /// 12. [`ReactLazyCollector`] — detects `import()` expressions
+    /// 13. [`PhpExportCollector`] — extracts PHP top-level declarations
+    /// 14. [`RustCfgCollector`] — propagates `#[cfg(test)]` to block-level imports
+    /// 15. [`RustTestDetector`] — detects `#[cfg(test)] mod` blocks and `#[test]` functions
+    /// 16. [`RustMacroUseCollector`] — detects `#[macro_use]` on mod and extern crate items
+    /// 17. [`RustVisibilityCollector`] — extracts visibility modifiers from nested module bodies
     ///
     /// This is the recommended setup for the CLI and full-featured adapters.
     pub fn with_defaults(self) -> Self {
@@ -112,7 +111,6 @@ impl FactCollectorRegistry {
             .add(VitestMockCollector::new())
             .add(VitestInSourceCollector::new())
             .add(BunConfigCollector::new())
-            .add(BunMockCollector::new())
             .add(ViteConfigCollector::new())
             .add(CssPipelineCollector::new())
             .add(PlaywrightConfigCollector::new())
@@ -213,6 +211,42 @@ impl FactCollectorRegistry {
         self.collectors
             .iter()
             .any(|c| c.oversized_file_filter().is_some_and(|f| f.matches(path)))
+    }
+
+    /// Returns `true` when a registered collector names `path` in one of its
+    /// glob filters.
+    ///
+    /// The check covers [`file_filter`], [`data_file_filter`] and
+    /// [`oversized_file_filter`]. A collector without a filter does not claim
+    /// a path, even though it runs on every file of its languages. A caller
+    /// uses the answer to find the files that a collector reads for a reason
+    /// other than their imports, such as a config file.
+    ///
+    /// [`file_filter`]: crate::custom::traits::FactCollector::file_filter
+    /// [`data_file_filter`]: crate::custom::traits::FactCollector::data_file_filter
+    /// [`oversized_file_filter`]: crate::custom::traits::FactCollector::oversized_file_filter
+    pub fn claims_path(&self, path: &RootRelativePath) -> bool {
+        self.collectors.iter().any(|c| {
+            [
+                c.file_filter(),
+                c.data_file_filter(),
+                c.oversized_file_filter(),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|filter| filter.matches(path))
+        })
+    }
+
+    /// Returns the annotation key names that the registered collectors declare
+    /// through [`writes_cross_file_annotations`].
+    ///
+    /// [`writes_cross_file_annotations`]: crate::custom::traits::FactCollector::writes_cross_file_annotations
+    pub fn cross_file_annotation_keys(&self) -> FxHashSet<&'static str> {
+        self.collectors
+            .iter()
+            .flat_map(|c| c.writes_cross_file_annotations().iter().copied())
+            .collect()
     }
 
     /// Computes an 8-byte fingerprint of the active collector set.

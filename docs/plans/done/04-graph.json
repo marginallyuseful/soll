@@ -1,272 +1,5 @@
 {
   "$schema": "../tasks.schema.json",
-  "tasks": [
-    {
-      "id": "GRAPH-001",
-      "title": "Define graph node and edge types",
-      "status": "done",
-      "depends_on": [
-        "CORE-005"
-      ],
-      "objective": "Define the graph data structures: FileNode, FileEdge, ImportGraph with forward (imports) and reverse (imported_by) indices. ImportGraph is the central data structure consumed by cycle detection, affected-set computation, and the napi layer.",
-      "context_files": [
-        "docs/briefs/03-full-loop-jest.md",
-        "docs/tech-strategy.md",
-        "crates/core/src/ids.rs",
-        "crates/core/src/error.rs"
-      ],
-      "interface_contract": "#[derive(Debug, Clone)]\npub struct FileNode {\n    pub file_id: FileId,\n    pub path: std::path::PathBuf,\n    pub is_test_file: bool,\n}\n\n#[derive(Debug, Clone)]\npub struct FileEdge {\n    pub from: FileId,\n    pub to: FileId,\n    pub symbols: Vec<SymbolId>,\n    pub is_type_only: bool,\n}\n\n#[derive(Debug, Default)]\npub struct ImportGraph {\n    nodes: std::collections::HashMap<FileId, FileNode>,\n    imports: std::collections::HashMap<FileId, Vec<FileEdge>>,\n    imported_by: std::collections::HashMap<FileId, Vec<FileEdge>>,\n}\n\nimpl ImportGraph {\n    pub fn new() -> Self;\n    pub fn add_node(&mut self, node: FileNode);\n    pub fn add_edge(&mut self, edge: FileEdge);\n    pub fn node(&self, id: FileId) -> Option<&FileNode>;\n    pub fn imports(&self, id: FileId) -> &[FileEdge];\n    pub fn imported_by(&self, id: FileId) -> &[FileEdge];\n    pub fn nodes(&self) -> impl Iterator<Item = &FileNode>;\n    pub fn node_count(&self) -> usize;\n    pub fn edge_count(&self) -> usize;\n}\n\n#[derive(Debug, Clone, PartialEq, Eq, Hash)]\npub struct ContentHash(pub [u8; 32]);\n\nimpl ContentHash {\n    pub fn from_bytes(data: &[u8]) -> Self;\n}",
-      "test_file": "crates/graph/tests/types_tests.rs",
-      "test_filter": "test(graph_types)",
-      "verify_command": "cargo xtask verify --filter graph_types",
-      "deliverables": [
-        "crates/graph/src/types.rs",
-        "crates/graph/tests/types_tests.rs"
-      ],
-      "smart": {
-        "specific": "Produces crates/graph/src/types.rs with FileNode, FileEdge, ImportGraph (dual-index), and ContentHash types.",
-        "measurable": "cargo xtask verify --filter graph_types exits 0.",
-        "actionable": "Yes — all types specified; dual-index is a standard adjacency list pattern.",
-        "relevant": "ImportGraph is the central data structure for GRAPH-003 through GRAPH-008 and the napi layer.",
-        "timebound": "Yes — type definitions with standard HashMap-based graph, completable in one agent session."
-      },
-      "started_at": "2026-03-27T06:32:09.678300Z",
-      "completed_at": "2026-03-27T06:35:55.571244Z"
-    },
-    {
-      "id": "GRAPH-002",
-      "title": "Scaffold graph crate",
-      "status": "done",
-      "depends_on": [
-        "GRAPH-001"
-      ],
-      "objective": "Set up the graph crate with Cargo.toml, lib.rs with module declarations, and stub files for all graph modules.",
-      "context_files": [
-        "docs/tech-strategy.md",
-        "crates/graph/src/types.rs",
-        "Cargo.toml"
-      ],
-      "interface_contract": "// crates/graph/src/lib.rs\npub mod types;\npub mod build;\npub mod cycles;\npub mod affected;\npub mod hash;\n\npub use types::*;\npub use build::GraphBuilder;\npub use affected::{AffectedSet, AffectedTestCase};",
-      "test_file": "crates/graph/tests/scaffold_tests.rs",
-      "test_filter": "test(graph_scaffold)",
-      "verify_command": "cargo xtask verify --filter graph_scaffold",
-      "deliverables": [
-        "crates/graph/Cargo.toml",
-        "crates/graph/src/lib.rs",
-        "crates/graph/src/build.rs",
-        "crates/graph/src/cycles.rs",
-        "crates/graph/src/affected.rs",
-        "crates/graph/src/hash.rs",
-        "crates/graph/tests/scaffold_tests.rs"
-      ],
-      "smart": {
-        "specific": "Produces graph Cargo.toml with soll-core/parser/resolver deps, lib.rs with module declarations, and stub files.",
-        "measurable": "cargo xtask verify --filter graph_scaffold exits 0.",
-        "actionable": "Yes — scaffold task with specified module structure.",
-        "relevant": "All graph implementation tasks (GRAPH-003 through GRAPH-008) build on this scaffold.",
-        "timebound": "Yes — scaffold only, completable in one agent session."
-      },
-      "started_at": "2026-03-27T06:36:24.197554Z",
-      "completed_at": "2026-03-27T06:37:44.127456Z"
-    },
-    {
-      "id": "GRAPH-003",
-      "title": "Implement GraphBuilder",
-      "status": "done",
-      "depends_on": [
-        "GRAPH-002",
-        "PARSER-007",
-        "RESOLVER-007"
-      ],
-      "objective": "Implement GraphBuilder that takes a set of source files, parses them all, resolves imports, and constructs the ImportGraph with both forward and reverse edges. This is the main entry point for graph construction.",
-      "context_files": [
-        "docs/briefs/03-full-loop-jest.md",
-        "crates/graph/src/types.rs",
-        "crates/parser/src/types.rs",
-        "crates/parser/src/lib.rs",
-        "crates/resolver/src/types.rs",
-        "crates/resolver/src/typescript.rs"
-      ],
-      "interface_contract": "// crates/graph/src/build.rs\n\npub struct GraphBuilder {\n    interner: Interner,\n    diagnostics: DiagnosticBag,\n}\n\nimpl GraphBuilder {\n    pub fn new() -> Self;\n\n    /// Build the import graph from a set of file paths.\n    /// 1. Parse all files with the parser\n    /// 2. Resolve all imports with the resolver\n    /// 3. Construct ImportGraph with forward + reverse edges\n    /// 4. Detect test files by pattern (*.test.ts, *.spec.ts)\n    pub fn build(\n        mut self,\n        files: &[std::path::PathBuf],\n        resolver: &impl Resolve,\n    ) -> GraphBuildResult;\n}\n\npub struct GraphBuildResult {\n    pub graph: ImportGraph,\n    pub parsed_files: std::collections::HashMap<FileId, ParsedFile>,\n    pub diagnostics: DiagnosticBag,\n    pub interner: Interner,\n}",
-      "test_file": "crates/graph/tests/build_tests.rs",
-      "test_filter": "test(graph_build)",
-      "verify_command": "cargo xtask verify --filter graph_build",
-      "deliverables": [
-        "crates/graph/src/build.rs",
-        "crates/graph/tests/build_tests.rs"
-      ],
-      "smart": {
-        "specific": "Produces build.rs with GraphBuilder that parses files, resolves imports, and constructs ImportGraph with dual indices.",
-        "measurable": "cargo xtask verify --filter graph_build exits 0.",
-        "actionable": "Yes — composes parser and resolver (prior deliverables); graph construction is addNode/addEdge iteration.",
-        "relevant": "GraphBuilder is the main entry point consumed by affected-set (GRAPH-005) and napi (NAPI-003). Test cases G8, G9, G10.",
-        "timebound": "Yes — composition of existing components with file I/O, completable in one agent session."
-      },
-      "notes": "Test files are detected by pattern: *.test.ts, *.spec.ts, or files under __tests__/ directories.",
-      "started_at": "2026-03-27T06:37:52.962284Z",
-      "completed_at": "2026-03-27T06:41:28.017953Z"
-    },
-    {
-      "id": "GRAPH-004",
-      "title": "Implement cycle detection",
-      "status": "done",
-      "depends_on": [
-        "GRAPH-003"
-      ],
-      "objective": "Implement cycle detection that finds all cycles in the import graph and reports them as diagnostics with full path information. Cycles are valid (TypeScript allows them) but should be reported for awareness.",
-      "context_files": [
-        "crates/graph/src/types.rs",
-        "crates/graph/src/build.rs",
-        "crates/core/src/error.rs"
-      ],
-      "interface_contract": "// crates/graph/src/cycles.rs\n\n#[derive(Debug, Clone)]\npub struct Cycle {\n    pub path: Vec<FileId>,\n}\n\n/// Detect all cycles in the import graph using Tarjan's or DFS-based algorithm.\n/// Returns a list of cycles, each represented as a path of FileIds.\npub fn detect_cycles(graph: &ImportGraph) -> Vec<Cycle>;\n\n/// Convert detected cycles into diagnostics for reporting.\npub fn cycles_to_diagnostics(\n    cycles: &[Cycle],\n    interner: &Interner,\n) -> Vec<Diagnostic>;",
-      "test_file": "crates/graph/tests/cycle_tests.rs",
-      "test_filter": "test(cycle)",
-      "verify_command": "cargo xtask verify --filter cycle",
-      "deliverables": [
-        "crates/graph/src/cycles.rs",
-        "crates/graph/tests/cycle_tests.rs"
-      ],
-      "smart": {
-        "specific": "Produces cycles.rs with detect_cycles (DFS-based) and cycles_to_diagnostics functions.",
-        "measurable": "cargo xtask verify --filter cycle exits 0.",
-        "actionable": "Yes — standard DFS cycle detection on ImportGraph; well-known algorithm.",
-        "relevant": "Cycle detection is used by GraphBuilder for diagnostics and by property tests (GRAPH-007).",
-        "timebound": "Yes — single well-known algorithm, completable in one agent session."
-      },
-      "started_at": "2026-03-27T06:41:38.849484Z",
-      "completed_at": "2026-03-27T06:43:17.864816Z"
-    },
-    {
-      "id": "GRAPH-005",
-      "title": "Implement affected-set computation",
-      "status": "done",
-      "depends_on": [
-        "GRAPH-003"
-      ],
-      "objective": "Implement affected-set computation that takes a set of changed files and computes the full transitive closure of files that depend on them (using the reverse index). Also filters the affected set for test files.",
-      "context_files": [
-        "docs/briefs/03-full-loop-jest.md",
-        "crates/graph/src/types.rs",
-        "crates/graph/src/build.rs"
-      ],
-      "interface_contract": "// crates/graph/src/affected.rs\n\n#[derive(Debug)]\npub struct AffectedSet {\n    pub files: std::collections::HashSet<FileId>,\n    pub test_files: std::collections::HashSet<FileId>,\n}\n\nimpl AffectedSet {\n    /// Compute the affected set from a set of changed files.\n    /// Uses BFS/DFS on the reverse (imported_by) index for transitive closure.\n    pub fn compute(\n        changed: &[FileId],\n        graph: &ImportGraph,\n    ) -> Self;\n\n    /// Get all affected files (including changed files themselves).\n    pub fn all_files(&self) -> &std::collections::HashSet<FileId>;\n\n    /// Get only the affected test files.\n    pub fn test_files(&self) -> &std::collections::HashSet<FileId>;\n\n    /// Check if a specific file is affected.\n    pub fn is_affected(&self, file_id: FileId) -> bool;\n}",
-      "test_file": "crates/graph/tests/affected_tests.rs",
-      "test_filter": "test(affected_set)",
-      "verify_command": "cargo xtask verify --filter affected_set",
-      "deliverables": [
-        "crates/graph/src/affected.rs",
-        "crates/graph/tests/affected_tests.rs"
-      ],
-      "smart": {
-        "specific": "Produces affected.rs with AffectedSet::compute using reverse-index BFS, plus test file filtering.",
-        "measurable": "cargo xtask verify --filter affected_set exits 0.",
-        "actionable": "Yes — BFS on imported_by reverse index; ImportGraph provides the API. Well-known graph traversal.",
-        "relevant": "Affected-set is the core value proposition of soll. Consumed by GRAPH-006, NAPI-004. Test cases G1-G7.",
-        "timebound": "Yes — BFS traversal + set collection, completable in one agent session."
-      },
-      "started_at": "2026-03-27T06:43:28.496383Z",
-      "completed_at": "2026-03-27T06:44:51.747033Z"
-    },
-    {
-      "id": "GRAPH-006",
-      "title": "Implement affected test cases (symbol granularity)",
-      "status": "done",
-      "depends_on": [
-        "GRAPH-005",
-        "PARSER-009"
-      ],
-      "objective": "Extend affected-set computation to symbol granularity: given affected files, determine which specific test cases (describe/it/test blocks) within affected test files use symbols from the affected files. This enables running only the relevant test cases, not the entire test file.",
-      "context_files": [
-        "docs/briefs/03-full-loop-jest.md",
-        "crates/graph/src/types.rs",
-        "crates/graph/src/affected.rs",
-        "crates/parser/src/types.rs"
-      ],
-      "interface_contract": "// crates/graph/src/affected.rs (extended)\n\n#[derive(Debug, Clone)]\npub struct AffectedTestCase {\n    pub file_id: FileId,\n    pub test_name: String,\n    pub kind: TestCaseKind,\n    pub affected_symbols: Vec<SymbolId>,\n}\n\nimpl AffectedSet {\n    /// Compute affected test cases at symbol granularity.\n    /// For each affected test file, check which test cases reference symbols\n    /// that are exported by affected (non-test) files.\n    pub fn affected_test_cases(\n        &self,\n        parsed_files: &std::collections::HashMap<FileId, ParsedFile>,\n        graph: &ImportGraph,\n        interner: &Interner,\n    ) -> Vec<AffectedTestCase>;\n}",
-      "test_file": "crates/graph/tests/affected_test_case_tests.rs",
-      "test_filter": "test(affected_test_case)",
-      "verify_command": "cargo xtask verify --filter affected_test_case",
-      "deliverables": [
-        "crates/graph/src/affected.rs",
-        "crates/graph/tests/affected_test_case_tests.rs"
-      ],
-      "smart": {
-        "specific": "Extends affected.rs with AffectedTestCase type and affected_test_cases method that maps affected symbols to specific test cases.",
-        "measurable": "cargo xtask verify --filter affected_test_case exits 0.",
-        "actionable": "Yes — uses TestCaseRecord.symbols_used from parser and affected file edges from graph. Cross-reference is set intersection.",
-        "relevant": "Symbol-granularity test selection is consumed by NAPI-007 (Jest symbol mode). Test cases J6-J10.",
-        "timebound": "Yes — set intersection logic over existing data structures, completable in one agent session."
-      },
-      "notes": "Symbol matching is conservative (lexical). A test case is affected if any of its symbols_used match a symbol exported by an affected file.",
-      "started_at": "2026-03-27T06:44:59.654737Z",
-      "completed_at": "2026-03-27T06:46:31.350371Z"
-    },
-    {
-      "id": "GRAPH-007",
-      "title": "Property tests for graph invariants",
-      "status": "done",
-      "depends_on": [
-        "GRAPH-004",
-        "GRAPH-005"
-      ],
-      "objective": "Add property-based tests verifying graph invariants: DAG consistency (forward/reverse index symmetry), affected-set monotonicity (adding changed files only grows the set), and idempotency (computing affected set twice gives same result).",
-      "context_files": [
-        "docs/test-strategy.md",
-        "crates/graph/src/types.rs",
-        "crates/graph/src/cycles.rs",
-        "crates/graph/src/affected.rs"
-      ],
-      "interface_contract": "// crates/graph/tests/property_tests.rs\n// Uses proptest or quickcheck crate\n//\n// Properties to verify:\n// 1. Symmetry: for every edge (a→b) in imports, there is (b←a) in imported_by\n// 2. Monotonicity: if S ⊆ T (changed sets), then affected(S) ⊆ affected(T)\n// 3. Idempotency: affected(affected(S)) == affected(S) for seed files\n// 4. Self-inclusion: every changed file is in its own affected set\n// 5. Transitivity: if a→b→c and a changes, c is in affected set",
-      "test_file": "crates/graph/tests/property_tests.rs",
-      "test_filter": "test(property)",
-      "verify_command": "cargo xtask verify --filter property",
-      "deliverables": [
-        "crates/graph/tests/property_tests.rs"
-      ],
-      "smart": {
-        "specific": "Produces property_tests.rs with proptest-based tests for symmetry, monotonicity, idempotency, self-inclusion, and transitivity.",
-        "measurable": "cargo xtask verify --filter property exits 0.",
-        "actionable": "Yes — uses proptest crate to generate random graphs; verifies invariants on ImportGraph and AffectedSet.",
-        "relevant": "Property tests catch edge cases that unit tests miss. Validates the mathematical guarantees of the graph engine.",
-        "timebound": "Yes — well-defined properties over existing APIs, completable in one agent session."
-      },
-      "notes": "Add proptest as a dev-dependency to graph crate.",
-      "started_at": "2026-03-27T06:46:41.727792Z",
-      "completed_at": "2026-03-27T06:47:49.349360Z"
-    },
-    {
-      "id": "GRAPH-008",
-      "title": "Implement content hashing",
-      "status": "done",
-      "depends_on": [
-        "GRAPH-001"
-      ],
-      "objective": "Implement per-file content hashing using SHA-256. ContentHash is computed from file bytes and used for cache invalidation (detecting which files actually changed vs. just having different timestamps).",
-      "context_files": [
-        "docs/briefs/03-full-loop-jest.md",
-        "crates/graph/src/types.rs"
-      ],
-      "interface_contract": "// crates/graph/src/hash.rs\n\nuse sha2::{Sha256, Digest};\n\nimpl ContentHash {\n    /// Compute SHA-256 hash of file contents.\n    pub fn from_bytes(data: &[u8]) -> Self;\n\n    /// Compute hash from a file path.\n    pub fn from_file(path: &std::path::Path) -> std::io::Result<Self>;\n\n    /// Return hex string representation.\n    pub fn to_hex(&self) -> String;\n}\n\n/// Compute content hashes for all files in the graph.\npub fn hash_graph_files(\n    graph: &ImportGraph,\n    interner: &Interner,\n) -> std::collections::HashMap<FileId, ContentHash>;",
-      "test_file": "crates/graph/tests/hash_tests.rs",
-      "test_filter": "test(content_hash)",
-      "verify_command": "cargo xtask verify --filter content_hash",
-      "deliverables": [
-        "crates/graph/src/hash.rs",
-        "crates/graph/tests/hash_tests.rs"
-      ],
-      "smart": {
-        "specific": "Produces hash.rs with ContentHash SHA-256 implementation and hash_graph_files function.",
-        "measurable": "cargo xtask verify --filter content_hash exits 0.",
-        "actionable": "Yes — SHA-256 via sha2 crate, standard hashing pattern.",
-        "relevant": "Content hashing enables cache invalidation for incremental graph updates (future store integration).",
-        "timebound": "Yes — single hashing module, completable in one agent session."
-      },
-      "notes": "Add sha2 as a dependency to graph crate.",
-      "started_at": "2026-03-27T06:47:59.865796Z",
-      "completed_at": "2026-03-27T06:49:57.554145Z"
-    }
-  ],
   "phases": [
     {
       "id": 0,
@@ -305,6 +38,273 @@
         "GRAPH-007",
         "GRAPH-008"
       ]
+    }
+  ],
+  "tasks": [
+    {
+      "completed_at": "2026-03-27T06:35:55.571244Z",
+      "context_files": [
+        "docs/briefs/03-full-loop-jest.md",
+        "docs/tech-strategy.md",
+        "crates/core/src/ids.rs",
+        "crates/core/src/error.rs"
+      ],
+      "deliverables": [
+        "crates/graph/src/types.rs",
+        "crates/graph/tests/types_tests.rs"
+      ],
+      "depends_on": [
+        "CORE-005"
+      ],
+      "id": "GRAPH-001",
+      "interface_contract": "#[derive(Debug, Clone)]\npub struct FileNode {\n    pub file_id: FileId,\n    pub path: std::path::PathBuf,\n    pub is_test_file: bool,\n}\n\n#[derive(Debug, Clone)]\npub struct FileEdge {\n    pub from: FileId,\n    pub to: FileId,\n    pub symbols: Vec<SymbolId>,\n    pub is_type_only: bool,\n}\n\n#[derive(Debug, Default)]\npub struct ImportGraph {\n    nodes: std::collections::HashMap<FileId, FileNode>,\n    imports: std::collections::HashMap<FileId, Vec<FileEdge>>,\n    imported_by: std::collections::HashMap<FileId, Vec<FileEdge>>,\n}\n\nimpl ImportGraph {\n    pub fn new() -> Self;\n    pub fn add_node(&mut self, node: FileNode);\n    pub fn add_edge(&mut self, edge: FileEdge);\n    pub fn node(&self, id: FileId) -> Option<&FileNode>;\n    pub fn imports(&self, id: FileId) -> &[FileEdge];\n    pub fn imported_by(&self, id: FileId) -> &[FileEdge];\n    pub fn nodes(&self) -> impl Iterator<Item = &FileNode>;\n    pub fn node_count(&self) -> usize;\n    pub fn edge_count(&self) -> usize;\n}\n\n#[derive(Debug, Clone, PartialEq, Eq, Hash)]\npub struct ContentHash(pub [u8; 32]);\n\nimpl ContentHash {\n    pub fn from_bytes(data: &[u8]) -> Self;\n}",
+      "objective": "Define the graph data structures: FileNode, FileEdge, ImportGraph with forward (imports) and reverse (imported_by) indices. ImportGraph is the central data structure consumed by cycle detection, affected-set computation, and the napi layer.",
+      "smart": {
+        "actionable": "Yes — all types specified; dual-index is a standard adjacency list pattern.",
+        "measurable": "cargo xtask verify --filter graph_types exits 0.",
+        "relevant": "ImportGraph is the central data structure for GRAPH-003 through GRAPH-008 and the napi layer.",
+        "specific": "Produces crates/graph/src/types.rs with FileNode, FileEdge, ImportGraph (dual-index), and ContentHash types.",
+        "timebound": "Yes — type definitions with standard HashMap-based graph, completable in one agent session."
+      },
+      "started_at": "2026-03-27T06:32:09.678300Z",
+      "status": "done",
+      "test_file": "crates/graph/tests/types_tests.rs",
+      "test_filter": "test(graph_types)",
+      "title": "Define graph node and edge types",
+      "verify_command": "cargo xtask verify --filter graph_types"
+    },
+    {
+      "completed_at": "2026-03-27T06:37:44.127456Z",
+      "context_files": [
+        "docs/tech-strategy.md",
+        "crates/graph/src/types.rs",
+        "Cargo.toml"
+      ],
+      "deliverables": [
+        "crates/graph/Cargo.toml",
+        "crates/graph/src/lib.rs",
+        "crates/graph/src/build.rs",
+        "crates/graph/src/cycles.rs",
+        "crates/graph/src/affected.rs",
+        "crates/graph/src/hash.rs",
+        "crates/graph/tests/scaffold_tests.rs"
+      ],
+      "depends_on": [
+        "GRAPH-001"
+      ],
+      "id": "GRAPH-002",
+      "interface_contract": "// crates/graph/src/lib.rs\npub mod types;\npub mod build;\npub mod cycles;\npub mod affected;\npub mod hash;\n\npub use types::*;\npub use build::GraphBuilder;\npub use affected::{AffectedSet, AffectedTestCase};",
+      "objective": "Set up the graph crate with Cargo.toml, lib.rs with module declarations, and stub files for all graph modules.",
+      "smart": {
+        "actionable": "Yes — scaffold task with specified module structure.",
+        "measurable": "cargo xtask verify --filter graph_scaffold exits 0.",
+        "relevant": "All graph implementation tasks (GRAPH-003 through GRAPH-008) build on this scaffold.",
+        "specific": "Produces graph Cargo.toml with soll-core/parser/resolver deps, lib.rs with module declarations, and stub files.",
+        "timebound": "Yes — scaffold only, completable in one agent session."
+      },
+      "started_at": "2026-03-27T06:36:24.197554Z",
+      "status": "done",
+      "test_file": "crates/graph/tests/scaffold_tests.rs",
+      "test_filter": "test(graph_scaffold)",
+      "title": "Scaffold graph crate",
+      "verify_command": "cargo xtask verify --filter graph_scaffold"
+    },
+    {
+      "completed_at": "2026-03-27T06:41:28.017953Z",
+      "context_files": [
+        "docs/briefs/03-full-loop-jest.md",
+        "crates/graph/src/types.rs",
+        "crates/parser/src/types.rs",
+        "crates/parser/src/lib.rs",
+        "crates/resolver/src/types.rs",
+        "crates/resolver/src/typescript.rs"
+      ],
+      "deliverables": [
+        "crates/graph/src/build.rs",
+        "crates/graph/tests/build_tests.rs"
+      ],
+      "depends_on": [
+        "GRAPH-002",
+        "PARSER-007",
+        "RESOLVER-007"
+      ],
+      "id": "GRAPH-003",
+      "interface_contract": "// crates/graph/src/build.rs\n\npub struct GraphBuilder {\n    interner: Interner,\n    diagnostics: DiagnosticBag,\n}\n\nimpl GraphBuilder {\n    pub fn new() -> Self;\n\n    /// Build the import graph from a set of file paths.\n    /// 1. Parse all files with the parser\n    /// 2. Resolve all imports with the resolver\n    /// 3. Construct ImportGraph with forward + reverse edges\n    /// 4. Detect test files by pattern (*.test.ts, *.spec.ts)\n    pub fn build(\n        mut self,\n        files: &[std::path::PathBuf],\n        resolver: &impl Resolve,\n    ) -> GraphBuildResult;\n}\n\npub struct GraphBuildResult {\n    pub graph: ImportGraph,\n    pub parsed_files: std::collections::HashMap<FileId, ParsedFile>,\n    pub diagnostics: DiagnosticBag,\n    pub interner: Interner,\n}",
+      "notes": "Test files are detected by pattern: *.test.ts, *.spec.ts, or files under __tests__/ directories.",
+      "objective": "Implement GraphBuilder that takes a set of source files, parses them all, resolves imports, and constructs the ImportGraph with both forward and reverse edges. This is the main entry point for graph construction.",
+      "smart": {
+        "actionable": "Yes — composes parser and resolver (prior deliverables); graph construction is addNode/addEdge iteration.",
+        "measurable": "cargo xtask verify --filter graph_build exits 0.",
+        "relevant": "GraphBuilder is the main entry point consumed by affected-set (GRAPH-005) and napi (NAPI-003). Test cases G8, G9, G10.",
+        "specific": "Produces build.rs with GraphBuilder that parses files, resolves imports, and constructs ImportGraph with dual indices.",
+        "timebound": "Yes — composition of existing components with file I/O, completable in one agent session."
+      },
+      "started_at": "2026-03-27T06:37:52.962284Z",
+      "status": "done",
+      "test_file": "crates/graph/tests/build_tests.rs",
+      "test_filter": "test(graph_build)",
+      "title": "Implement GraphBuilder",
+      "verify_command": "cargo xtask verify --filter graph_build"
+    },
+    {
+      "completed_at": "2026-03-27T06:43:17.864816Z",
+      "context_files": [
+        "crates/graph/src/types.rs",
+        "crates/graph/src/build.rs",
+        "crates/core/src/error.rs"
+      ],
+      "deliverables": [
+        "crates/graph/src/cycles.rs",
+        "crates/graph/tests/cycle_tests.rs"
+      ],
+      "depends_on": [
+        "GRAPH-003"
+      ],
+      "id": "GRAPH-004",
+      "interface_contract": "// crates/graph/src/cycles.rs\n\n#[derive(Debug, Clone)]\npub struct Cycle {\n    pub path: Vec<FileId>,\n}\n\n/// Detect all cycles in the import graph using Tarjan's or DFS-based algorithm.\n/// Returns a list of cycles, each represented as a path of FileIds.\npub fn detect_cycles(graph: &ImportGraph) -> Vec<Cycle>;\n\n/// Convert detected cycles into diagnostics for reporting.\npub fn cycles_to_diagnostics(\n    cycles: &[Cycle],\n    interner: &Interner,\n) -> Vec<Diagnostic>;",
+      "objective": "Implement cycle detection that finds all cycles in the import graph and reports them as diagnostics with full path information. Cycles are valid (TypeScript allows them) but should be reported for awareness.",
+      "smart": {
+        "actionable": "Yes — standard DFS cycle detection on ImportGraph; well-known algorithm.",
+        "measurable": "cargo xtask verify --filter cycle exits 0.",
+        "relevant": "Cycle detection is used by GraphBuilder for diagnostics and by property tests (GRAPH-007).",
+        "specific": "Produces cycles.rs with detect_cycles (DFS-based) and cycles_to_diagnostics functions.",
+        "timebound": "Yes — single well-known algorithm, completable in one agent session."
+      },
+      "started_at": "2026-03-27T06:41:38.849484Z",
+      "status": "done",
+      "test_file": "crates/graph/tests/cycle_tests.rs",
+      "test_filter": "test(cycle)",
+      "title": "Implement cycle detection",
+      "verify_command": "cargo xtask verify --filter cycle"
+    },
+    {
+      "completed_at": "2026-03-27T06:44:51.747033Z",
+      "context_files": [
+        "docs/briefs/03-full-loop-jest.md",
+        "crates/graph/src/types.rs",
+        "crates/graph/src/build.rs"
+      ],
+      "deliverables": [
+        "crates/graph/src/affected.rs",
+        "crates/graph/tests/affected_tests.rs"
+      ],
+      "depends_on": [
+        "GRAPH-003"
+      ],
+      "id": "GRAPH-005",
+      "interface_contract": "// crates/graph/src/affected.rs\n\n#[derive(Debug)]\npub struct AffectedSet {\n    pub files: std::collections::HashSet<FileId>,\n    pub test_files: std::collections::HashSet<FileId>,\n}\n\nimpl AffectedSet {\n    /// Compute the affected set from a set of changed files.\n    /// Uses BFS/DFS on the reverse (imported_by) index for transitive closure.\n    pub fn compute(\n        changed: &[FileId],\n        graph: &ImportGraph,\n    ) -> Self;\n\n    /// Get all affected files (including changed files themselves).\n    pub fn all_files(&self) -> &std::collections::HashSet<FileId>;\n\n    /// Get only the affected test files.\n    pub fn test_files(&self) -> &std::collections::HashSet<FileId>;\n\n    /// Check if a specific file is affected.\n    pub fn is_affected(&self, file_id: FileId) -> bool;\n}",
+      "objective": "Implement affected-set computation that takes a set of changed files and computes the full transitive closure of files that depend on them (using the reverse index). Also filters the affected set for test files.",
+      "smart": {
+        "actionable": "Yes — BFS on imported_by reverse index; ImportGraph provides the API. Well-known graph traversal.",
+        "measurable": "cargo xtask verify --filter affected_set exits 0.",
+        "relevant": "Affected-set is the core value proposition of soll. Consumed by GRAPH-006, NAPI-004. Test cases G1-G7.",
+        "specific": "Produces affected.rs with AffectedSet::compute using reverse-index BFS, plus test file filtering.",
+        "timebound": "Yes — BFS traversal + set collection, completable in one agent session."
+      },
+      "started_at": "2026-03-27T06:43:28.496383Z",
+      "status": "done",
+      "test_file": "crates/graph/tests/affected_tests.rs",
+      "test_filter": "test(affected_set)",
+      "title": "Implement affected-set computation",
+      "verify_command": "cargo xtask verify --filter affected_set"
+    },
+    {
+      "completed_at": "2026-03-27T06:46:31.350371Z",
+      "context_files": [
+        "docs/briefs/03-full-loop-jest.md",
+        "crates/graph/src/types.rs",
+        "crates/graph/src/affected.rs",
+        "crates/parser/src/types.rs"
+      ],
+      "deliverables": [
+        "crates/graph/src/affected.rs",
+        "crates/graph/tests/affected_test_case_tests.rs"
+      ],
+      "depends_on": [
+        "GRAPH-005",
+        "PARSER-009"
+      ],
+      "id": "GRAPH-006",
+      "interface_contract": "// crates/graph/src/affected.rs (extended)\n\n#[derive(Debug, Clone)]\npub struct AffectedTestCase {\n    pub file_id: FileId,\n    pub test_name: String,\n    pub kind: TestCaseKind,\n    pub affected_symbols: Vec<SymbolId>,\n}\n\nimpl AffectedSet {\n    /// Compute affected test cases at symbol granularity.\n    /// For each affected test file, check which test cases reference symbols\n    /// that are exported by affected (non-test) files.\n    pub fn affected_test_cases(\n        &self,\n        parsed_files: &std::collections::HashMap<FileId, ParsedFile>,\n        graph: &ImportGraph,\n        interner: &Interner,\n    ) -> Vec<AffectedTestCase>;\n}",
+      "notes": "Symbol matching is conservative (lexical). A test case is affected if any of its symbols_used match a symbol exported by an affected file.",
+      "objective": "Extend affected-set computation to symbol granularity: given affected files, determine which specific test cases (describe/it/test blocks) within affected test files use symbols from the affected files. This enables running only the relevant test cases, not the entire test file.",
+      "smart": {
+        "actionable": "Yes — uses TestCaseRecord.symbols_used from parser and affected file edges from graph. Cross-reference is set intersection.",
+        "measurable": "cargo xtask verify --filter affected_test_case exits 0.",
+        "relevant": "Symbol-granularity test selection is consumed by NAPI-007 (Jest symbol mode). Test cases J6-J10.",
+        "specific": "Extends affected.rs with AffectedTestCase type and affected_test_cases method that maps affected symbols to specific test cases.",
+        "timebound": "Yes — set intersection logic over existing data structures, completable in one agent session."
+      },
+      "started_at": "2026-03-27T06:44:59.654737Z",
+      "status": "done",
+      "test_file": "crates/graph/tests/affected_test_case_tests.rs",
+      "test_filter": "test(affected_test_case)",
+      "title": "Implement affected test cases (symbol granularity)",
+      "verify_command": "cargo xtask verify --filter affected_test_case"
+    },
+    {
+      "completed_at": "2026-03-27T06:47:49.349360Z",
+      "context_files": [
+        "docs/test-strategy.md",
+        "crates/graph/src/types.rs",
+        "crates/graph/src/cycles.rs",
+        "crates/graph/src/affected.rs"
+      ],
+      "deliverables": [
+        "crates/graph/tests/property_tests.rs"
+      ],
+      "depends_on": [
+        "GRAPH-004",
+        "GRAPH-005"
+      ],
+      "id": "GRAPH-007",
+      "interface_contract": "// crates/graph/tests/property_tests.rs\n// Uses proptest or quickcheck crate\n//\n// Properties to verify:\n// 1. Symmetry: for every edge (a→b) in imports, there is (b←a) in imported_by\n// 2. Monotonicity: if S ⊆ T (changed sets), then affected(S) ⊆ affected(T)\n// 3. Idempotency: affected(affected(S)) == affected(S) for seed files\n// 4. Self-inclusion: every changed file is in its own affected set\n// 5. Transitivity: if a→b→c and a changes, c is in affected set",
+      "notes": "Add proptest as a dev-dependency to graph crate.",
+      "objective": "Add property-based tests verifying graph invariants: DAG consistency (forward/reverse index symmetry), affected-set monotonicity (adding changed files only grows the set), and idempotency (computing affected set twice gives same result).",
+      "smart": {
+        "actionable": "Yes — uses proptest crate to generate random graphs; verifies invariants on ImportGraph and AffectedSet.",
+        "measurable": "cargo xtask verify --filter property exits 0.",
+        "relevant": "Property tests catch edge cases that unit tests miss. Validates the mathematical guarantees of the graph engine.",
+        "specific": "Produces property_tests.rs with proptest-based tests for symmetry, monotonicity, idempotency, self-inclusion, and transitivity.",
+        "timebound": "Yes — well-defined properties over existing APIs, completable in one agent session."
+      },
+      "started_at": "2026-03-27T06:46:41.727792Z",
+      "status": "done",
+      "test_file": "crates/graph/tests/property_tests.rs",
+      "test_filter": "test(property)",
+      "title": "Property tests for graph invariants",
+      "verify_command": "cargo xtask verify --filter property"
+    },
+    {
+      "completed_at": "2026-03-27T06:49:57.554145Z",
+      "context_files": [
+        "docs/briefs/03-full-loop-jest.md",
+        "crates/graph/src/types.rs"
+      ],
+      "deliverables": [
+        "crates/graph/src/hash.rs",
+        "crates/graph/tests/hash_tests.rs"
+      ],
+      "depends_on": [
+        "GRAPH-001"
+      ],
+      "id": "GRAPH-008",
+      "interface_contract": "// crates/graph/src/hash.rs\n\nuse sha2::{Sha256, Digest};\n\nimpl ContentHash {\n    /// Compute SHA-256 hash of file contents.\n    pub fn from_bytes(data: &[u8]) -> Self;\n\n    /// Compute hash from a file path.\n    pub fn from_file(path: &std::path::Path) -> std::io::Result<Self>;\n\n    /// Return hex string representation.\n    pub fn to_hex(&self) -> String;\n}\n\n/// Compute content hashes for all files in the graph.\npub fn hash_graph_files(\n    graph: &ImportGraph,\n    interner: &Interner,\n) -> std::collections::HashMap<FileId, ContentHash>;",
+      "notes": "Add sha2 as a dependency to graph crate.",
+      "objective": "Implement per-file content hashing using SHA-256. ContentHash is computed from file bytes and used for cache invalidation (detecting which files actually changed vs. just having different timestamps).",
+      "smart": {
+        "actionable": "Yes — SHA-256 via sha2 crate, standard hashing pattern.",
+        "measurable": "cargo xtask verify --filter content_hash exits 0.",
+        "relevant": "Content hashing enables cache invalidation for incremental graph updates (future store integration).",
+        "specific": "Produces hash.rs with ContentHash SHA-256 implementation and hash_graph_files function.",
+        "timebound": "Yes — single hashing module, completable in one agent session."
+      },
+      "started_at": "2026-03-27T06:47:59.865796Z",
+      "status": "done",
+      "test_file": "crates/graph/tests/hash_tests.rs",
+      "test_filter": "test(content_hash)",
+      "title": "Implement content hashing",
+      "verify_command": "cargo xtask verify --filter content_hash"
     }
   ]
 }

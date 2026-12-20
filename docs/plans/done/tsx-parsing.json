@@ -1,162 +1,5 @@
 {
   "$schema": "../tasks.schema.json",
-  "tasks": [
-    {
-      "id": "TSX-001",
-      "title": "Add is_tsx parameter to parse_typescript",
-      "status": "done",
-      "depends_on": [],
-      "objective": "Add an is_tsx: bool parameter to parse_typescript that selects LANGUAGE_TSX or LANGUAGE_TYPESCRIPT. This is the core change enabling TSX support — all downstream call sites depend on it.",
-      "context_files": [
-        "docs/briefs/06-tsx-parsing.md",
-        "crates/parser/src/typescript.rs",
-        "crates/parser/src/lib.rs"
-      ],
-      "interface_contract": "// crates/parser/src/typescript.rs\npub fn parse_typescript(\n    source: &str,\n    file_id: FileId,\n    is_tsx: bool,\n    interner: &mut Interner,\n    diagnostics: &mut DiagnosticBag,\n) -> ParsedFile {\n    let mut parser = tree_sitter::Parser::new();\n    let language = if is_tsx {\n        &tree_sitter_typescript::LANGUAGE_TSX\n    } else {\n        &tree_sitter_typescript::LANGUAGE_TYPESCRIPT\n    };\n    parser.set_language(&(*language).into())\n        .expect(\"failed to load grammar\");\n    // ... rest unchanged\n}",
-      "test_file": "crates/parser/tests/tsx_tests.rs",
-      "test_filter": "test(tsx_grammar)",
-      "verify_command": "cargo xtask verify --filter tsx_grammar",
-      "deliverables": [
-        "crates/parser/src/typescript.rs"
-      ],
-      "smart": {
-        "specific": "Updates parse_typescript in crates/parser/src/typescript.rs: adds is_tsx: bool as the 3rd parameter, selects LANGUAGE_TSX when true, LANGUAGE_TYPESCRIPT when false.",
-        "measurable": "cargo xtask verify --filter tsx_grammar exits 0.",
-        "actionable": "Yes — the grammar constants are already available in tree-sitter-typescript crate; just needs a conditional branch.",
-        "relevant": "All downstream tasks (TSX-002 through TSX-005) depend on this signature change.",
-        "timebound": "Yes — single conditional branch addition, completable in one agent session."
-      },
-      "started_at": "2026-03-29T04:19:26.320922Z",
-      "completed_at": "2026-03-29T04:21:21.258618Z"
-    },
-    {
-      "id": "TSX-002",
-      "title": "Update existing parser test call sites",
-      "status": "done",
-      "depends_on": [
-        "TSX-001"
-      ],
-      "objective": "Update all existing parser test files to pass is_tsx: false to parse_typescript, restoring compilation. No assertion changes — existing behaviour must be identical.",
-      "context_files": [
-        "crates/parser/tests/import_tests.rs",
-        "crates/parser/tests/export_tests.rs",
-        "crates/parser/tests/edge_case_tests.rs",
-        "crates/parser/tests/test_case_tests.rs",
-        "crates/parser/tests/scaffold_tests.rs"
-      ],
-      "interface_contract": "// Each test file's parse() helper adds is_tsx: false:\nfn parse(source: &str) -> (ParsedFile, Interner, DiagnosticBag) {\n    let mut interner = Interner::new();\n    let mut diagnostics = DiagnosticBag::new();\n    let file_id = FileId::new(interner.intern(\"test.ts\"));\n    let parsed = parse_typescript(source, file_id, false, &mut interner, &mut diagnostics);\n    (parsed, interner, diagnostics)\n}\n\n// scaffold_tests.rs: both direct calls pass false:\nparse_typescript(\"const x = 1;\", file_id, false, &mut interner, &mut diagnostics);",
-      "test_file": "crates/parser/tests/import_tests.rs",
-      "test_filter": "test(import_|export_|edge_case_|test_case_|parser_scaffold)",
-      "verify_command": "cargo xtask verify --filter import_|export_|edge_case_|test_case_|parser_scaffold",
-      "deliverables": [
-        "crates/parser/tests/import_tests.rs",
-        "crates/parser/tests/export_tests.rs",
-        "crates/parser/tests/edge_case_tests.rs",
-        "crates/parser/tests/test_case_tests.rs",
-        "crates/parser/tests/scaffold_tests.rs"
-      ],
-      "smart": {
-        "specific": "Updates 5 test files: import_tests.rs, export_tests.rs, edge_case_tests.rs, test_case_tests.rs, scaffold_tests.rs. Each parse_typescript call gets false as the 3rd argument.",
-        "measurable": "cargo xtask verify --filter import_|export_|edge_case_|test_case_|parser_scaffold exits 0.",
-        "actionable": "Yes — mechanical change: insert false as 3rd arg at each call site. No design decisions.",
-        "relevant": "Restores all existing tests to green after TSX-001's signature change.",
-        "timebound": "Yes — mechanical find-and-update, completable in one agent session."
-      },
-      "started_at": "2026-03-29T04:21:26.222298Z",
-      "completed_at": "2026-03-29T04:21:26.539657Z"
-    },
-    {
-      "id": "TSX-003",
-      "title": "Add TSX-specific parser tests",
-      "status": "done",
-      "depends_on": [
-        "TSX-002"
-      ],
-      "objective": "Write tests proving that parse_typescript with is_tsx: true correctly parses JSX-containing source files without errors, and still extracts imports/exports accurately. Also verify that is_tsx: false produces parse errors on the same JSX input.",
-      "context_files": [
-        "crates/parser/src/typescript.rs",
-        "crates/parser/tests/import_tests.rs",
-        "crates/parser/tests/export_tests.rs"
-      ],
-      "interface_contract": "// crates/parser/tests/tsx_tests.rs\n// Helper:\nfn parse_tsx(source: &str) -> (ParsedFile, Interner, DiagnosticBag) { ... is_tsx: true ... }\nfn parse_ts(source: &str) -> (ParsedFile, Interner, DiagnosticBag) { ... is_tsx: false ... }\n\n// Tests:\n#[test] fn tsx_jsx_element_parses_without_errors() { ... }\n#[test] fn tsx_jsx_element_fails_with_ts_grammar() { ... }\n#[test] fn tsx_imports_extracted_from_jsx_file() { ... }\n#[test] fn tsx_default_export_component_extracted() { ... }\n#[test] fn tsx_named_export_component_extracted() { ... }\n#[test] fn tsx_type_imports_in_jsx_file() { ... }\n#[test] fn tsx_dynamic_import_in_jsx_file() { ... }",
-      "test_file": "crates/parser/tests/tsx_tests.rs",
-      "test_filter": "test(tsx_)",
-      "verify_command": "cargo xtask verify --filter tsx_",
-      "deliverables": [
-        "crates/parser/tests/tsx_tests.rs"
-      ],
-      "smart": {
-        "specific": "Creates crates/parser/tests/tsx_tests.rs with 7 tests covering: JSX parse success, JSX parse failure with TS grammar, import extraction, default export component, named export component, type imports, dynamic imports in JSX files.",
-        "measurable": "cargo xtask verify --filter tsx_ exits 0.",
-        "actionable": "Yes — test patterns follow existing import_tests.rs/export_tests.rs; JSX source strings are trivially constructable.",
-        "relevant": "Proves the grammar selection works end-to-end and guards against regressions.",
-        "timebound": "Yes — 7 focused tests, completable in one agent session."
-      },
-      "started_at": "2026-03-29T04:21:26.885410Z",
-      "completed_at": "2026-03-29T04:21:27.231500Z"
-    },
-    {
-      "id": "TSX-004",
-      "title": "Update graph builder to pass is_tsx",
-      "status": "done",
-      "depends_on": [
-        "TSX-001"
-      ],
-      "objective": "Update GraphBuilder::build() to derive is_tsx from the file path extension and pass it to parse_typescript. This enables the graph builder to correctly parse .tsx files when they appear in the input file list.",
-      "context_files": [
-        "crates/graph/src/build.rs",
-        "crates/parser/src/typescript.rs"
-      ],
-      "interface_contract": "// crates/graph/src/build.rs, inside GraphBuilder::build(), Phase 1 loop:\nlet is_tsx = file_path\n    .extension()\n    .is_some_and(|ext| ext == \"tsx\");\n\nlet parsed = parse_typescript(\n    &source, file_id, is_tsx, &mut self.interner, &mut self.diagnostics,\n);",
-      "test_file": "crates/graph/tests/build_tests.rs",
-      "test_filter": "test(graph_build)",
-      "verify_command": "cargo xtask verify --filter graph_build",
-      "deliverables": [
-        "crates/graph/src/build.rs"
-      ],
-      "smart": {
-        "specific": "Updates crates/graph/src/build.rs: derives is_tsx from file_path.extension() == \"tsx\" and passes it as 3rd arg to parse_typescript.",
-        "measurable": "cargo xtask verify --filter graph_build exits 0.",
-        "actionable": "Yes — single call site update with a one-line extension check.",
-        "relevant": "Required for TSX-005 (integration tests) and for end-to-end TSX support in the graph pipeline.",
-        "timebound": "Yes — two-line change, completable in one agent session."
-      },
-      "started_at": "2026-03-29T04:21:27.586410Z",
-      "completed_at": "2026-03-29T04:21:27.973487Z"
-    },
-    {
-      "id": "TSX-005",
-      "title": "Update integration test helpers for TSX files",
-      "status": "done",
-      "depends_on": [
-        "TSX-004"
-      ],
-      "objective": "Update collect_ts_files to include .tsx files and update parse_fixture_file to derive is_tsx from the file path. This completes TSX support in the integration test harness so OSS repos with .tsx files get full coverage.",
-      "context_files": [
-        "crates/integration-tests/src/suite.rs",
-        "crates/integration-tests/src/parse_helper.rs",
-        "crates/parser/src/typescript.rs"
-      ],
-      "interface_contract": "// crates/integration-tests/src/suite.rs, collect_ts_files_recursive:\nif (ext == \"ts\" || ext == \"tsx\") && !path.to_string_lossy().ends_with(\".d.ts\") {\n    out.push(path);\n}\n\n// Update RepoBuildOutput doc comment: \"All .ts and .tsx source files...\"\n\n// Update collect_ts_files doc comment: remove TSX exclusion note\n\n// crates/integration-tests/src/parse_helper.rs, parse_fixture_file:\nlet is_tsx = abs_path\n    .extension()\n    .is_some_and(|ext| ext == \"tsx\");\nlet parsed = parse_typescript(&source, file_id, is_tsx, &mut interner, &mut diagnostics);",
-      "test_file": "crates/integration-tests/tests/oss_repos.rs",
-      "test_filter": "test(trpc)",
-      "verify_command": "cargo xtask verify",
-      "deliverables": [
-        "crates/integration-tests/src/suite.rs",
-        "crates/integration-tests/src/parse_helper.rs"
-      ],
-      "smart": {
-        "specific": "Updates collect_ts_files_recursive in suite.rs to collect .tsx files. Updates parse_fixture_file in parse_helper.rs to derive is_tsx from extension. Updates doc comments to reflect .tsx inclusion.",
-        "measurable": "cargo xtask verify exits 0. Integration tests (cargo nextest run -p integration-tests --run-ignored=all -E 'test(trpc)') pass with .tsx files included.",
-        "actionable": "Yes — two call sites with the same extension-check pattern as TSX-004.",
-        "relevant": "Completes end-to-end TSX support. OSS repos with .tsx files now get parsed and tested.",
-        "timebound": "Yes — two small edits plus doc comment updates, completable in one agent session."
-      },
-      "notes": "After this task, run cargo xtask verify --post-plan to confirm full pipeline including mutation testing.",
-      "started_at": "2026-03-29T04:21:28.364188Z",
-      "completed_at": "2026-03-29T04:21:28.766592Z"
-    }
-  ],
   "phases": [
     {
       "id": 1,
@@ -180,6 +23,163 @@
         "TSX-004",
         "TSX-005"
       ]
+    }
+  ],
+  "tasks": [
+    {
+      "completed_at": "2026-03-29T04:21:21.258618Z",
+      "context_files": [
+        "docs/briefs/06-tsx-parsing.md",
+        "crates/parser/src/typescript.rs",
+        "crates/parser/src/lib.rs"
+      ],
+      "deliverables": [
+        "crates/parser/src/typescript.rs"
+      ],
+      "depends_on": [],
+      "id": "TSX-001",
+      "interface_contract": "// crates/parser/src/typescript.rs\npub fn parse_typescript(\n    source: &str,\n    file_id: FileId,\n    is_tsx: bool,\n    interner: &mut Interner,\n    diagnostics: &mut DiagnosticBag,\n) -> ParsedFile {\n    let mut parser = tree_sitter::Parser::new();\n    let language = if is_tsx {\n        &tree_sitter_typescript::LANGUAGE_TSX\n    } else {\n        &tree_sitter_typescript::LANGUAGE_TYPESCRIPT\n    };\n    parser.set_language(&(*language).into())\n        .expect(\"failed to load grammar\");\n    // ... rest unchanged\n}",
+      "objective": "Add an is_tsx: bool parameter to parse_typescript that selects LANGUAGE_TSX or LANGUAGE_TYPESCRIPT. This is the core change enabling TSX support — all downstream call sites depend on it.",
+      "smart": {
+        "actionable": "Yes — the grammar constants are already available in tree-sitter-typescript crate; just needs a conditional branch.",
+        "measurable": "cargo xtask verify --filter tsx_grammar exits 0.",
+        "relevant": "All downstream tasks (TSX-002 through TSX-005) depend on this signature change.",
+        "specific": "Updates parse_typescript in crates/parser/src/typescript.rs: adds is_tsx: bool as the 3rd parameter, selects LANGUAGE_TSX when true, LANGUAGE_TYPESCRIPT when false.",
+        "timebound": "Yes — single conditional branch addition, completable in one agent session."
+      },
+      "started_at": "2026-03-29T04:19:26.320922Z",
+      "status": "done",
+      "test_file": "crates/parser/tests/tsx_tests.rs",
+      "test_filter": "test(tsx_grammar)",
+      "title": "Add is_tsx parameter to parse_typescript",
+      "verify_command": "cargo xtask verify --filter tsx_grammar"
+    },
+    {
+      "completed_at": "2026-03-29T04:21:26.539657Z",
+      "context_files": [
+        "crates/parser/tests/import_tests.rs",
+        "crates/parser/tests/export_tests.rs",
+        "crates/parser/tests/edge_case_tests.rs",
+        "crates/parser/tests/test_case_tests.rs",
+        "crates/parser/tests/scaffold_tests.rs"
+      ],
+      "deliverables": [
+        "crates/parser/tests/import_tests.rs",
+        "crates/parser/tests/export_tests.rs",
+        "crates/parser/tests/edge_case_tests.rs",
+        "crates/parser/tests/test_case_tests.rs",
+        "crates/parser/tests/scaffold_tests.rs"
+      ],
+      "depends_on": [
+        "TSX-001"
+      ],
+      "id": "TSX-002",
+      "interface_contract": "// Each test file's parse() helper adds is_tsx: false:\nfn parse(source: &str) -> (ParsedFile, Interner, DiagnosticBag) {\n    let mut interner = Interner::new();\n    let mut diagnostics = DiagnosticBag::new();\n    let file_id = FileId::new(interner.intern(\"test.ts\"));\n    let parsed = parse_typescript(source, file_id, false, &mut interner, &mut diagnostics);\n    (parsed, interner, diagnostics)\n}\n\n// scaffold_tests.rs: both direct calls pass false:\nparse_typescript(\"const x = 1;\", file_id, false, &mut interner, &mut diagnostics);",
+      "objective": "Update all existing parser test files to pass is_tsx: false to parse_typescript, restoring compilation. No assertion changes — existing behaviour must be identical.",
+      "smart": {
+        "actionable": "Yes — mechanical change: insert false as 3rd arg at each call site. No design decisions.",
+        "measurable": "cargo xtask verify --filter import_|export_|edge_case_|test_case_|parser_scaffold exits 0.",
+        "relevant": "Restores all existing tests to green after TSX-001's signature change.",
+        "specific": "Updates 5 test files: import_tests.rs, export_tests.rs, edge_case_tests.rs, test_case_tests.rs, scaffold_tests.rs. Each parse_typescript call gets false as the 3rd argument.",
+        "timebound": "Yes — mechanical find-and-update, completable in one agent session."
+      },
+      "started_at": "2026-03-29T04:21:26.222298Z",
+      "status": "done",
+      "test_file": "crates/parser/tests/import_tests.rs",
+      "test_filter": "test(import_|export_|edge_case_|test_case_|parser_scaffold)",
+      "title": "Update existing parser test call sites",
+      "verify_command": "cargo xtask verify --filter import_|export_|edge_case_|test_case_|parser_scaffold"
+    },
+    {
+      "completed_at": "2026-03-29T04:21:27.231500Z",
+      "context_files": [
+        "crates/parser/src/typescript.rs",
+        "crates/parser/tests/import_tests.rs",
+        "crates/parser/tests/export_tests.rs"
+      ],
+      "deliverables": [
+        "crates/parser/tests/tsx_tests.rs"
+      ],
+      "depends_on": [
+        "TSX-002"
+      ],
+      "id": "TSX-003",
+      "interface_contract": "// crates/parser/tests/tsx_tests.rs\n// Helper:\nfn parse_tsx(source: &str) -> (ParsedFile, Interner, DiagnosticBag) { ... is_tsx: true ... }\nfn parse_ts(source: &str) -> (ParsedFile, Interner, DiagnosticBag) { ... is_tsx: false ... }\n\n// Tests:\n#[test] fn tsx_jsx_element_parses_without_errors() { ... }\n#[test] fn tsx_jsx_element_fails_with_ts_grammar() { ... }\n#[test] fn tsx_imports_extracted_from_jsx_file() { ... }\n#[test] fn tsx_default_export_component_extracted() { ... }\n#[test] fn tsx_named_export_component_extracted() { ... }\n#[test] fn tsx_type_imports_in_jsx_file() { ... }\n#[test] fn tsx_dynamic_import_in_jsx_file() { ... }",
+      "objective": "Write tests proving that parse_typescript with is_tsx: true correctly parses JSX-containing source files without errors, and still extracts imports/exports accurately. Also verify that is_tsx: false produces parse errors on the same JSX input.",
+      "smart": {
+        "actionable": "Yes — test patterns follow existing import_tests.rs/export_tests.rs; JSX source strings are trivially constructable.",
+        "measurable": "cargo xtask verify --filter tsx_ exits 0.",
+        "relevant": "Proves the grammar selection works end-to-end and guards against regressions.",
+        "specific": "Creates crates/parser/tests/tsx_tests.rs with 7 tests covering: JSX parse success, JSX parse failure with TS grammar, import extraction, default export component, named export component, type imports, dynamic imports in JSX files.",
+        "timebound": "Yes — 7 focused tests, completable in one agent session."
+      },
+      "started_at": "2026-03-29T04:21:26.885410Z",
+      "status": "done",
+      "test_file": "crates/parser/tests/tsx_tests.rs",
+      "test_filter": "test(tsx_)",
+      "title": "Add TSX-specific parser tests",
+      "verify_command": "cargo xtask verify --filter tsx_"
+    },
+    {
+      "completed_at": "2026-03-29T04:21:27.973487Z",
+      "context_files": [
+        "crates/graph/src/build.rs",
+        "crates/parser/src/typescript.rs"
+      ],
+      "deliverables": [
+        "crates/graph/src/build.rs"
+      ],
+      "depends_on": [
+        "TSX-001"
+      ],
+      "id": "TSX-004",
+      "interface_contract": "// crates/graph/src/build.rs, inside GraphBuilder::build(), Phase 1 loop:\nlet is_tsx = file_path\n    .extension()\n    .is_some_and(|ext| ext == \"tsx\");\n\nlet parsed = parse_typescript(\n    &source, file_id, is_tsx, &mut self.interner, &mut self.diagnostics,\n);",
+      "objective": "Update GraphBuilder::build() to derive is_tsx from the file path extension and pass it to parse_typescript. This enables the graph builder to correctly parse .tsx files when they appear in the input file list.",
+      "smart": {
+        "actionable": "Yes — single call site update with a one-line extension check.",
+        "measurable": "cargo xtask verify --filter graph_build exits 0.",
+        "relevant": "Required for TSX-005 (integration tests) and for end-to-end TSX support in the graph pipeline.",
+        "specific": "Updates crates/graph/src/build.rs: derives is_tsx from file_path.extension() == \"tsx\" and passes it as 3rd arg to parse_typescript.",
+        "timebound": "Yes — two-line change, completable in one agent session."
+      },
+      "started_at": "2026-03-29T04:21:27.586410Z",
+      "status": "done",
+      "test_file": "crates/graph/tests/build_tests.rs",
+      "test_filter": "test(graph_build)",
+      "title": "Update graph builder to pass is_tsx",
+      "verify_command": "cargo xtask verify --filter graph_build"
+    },
+    {
+      "completed_at": "2026-03-29T04:21:28.766592Z",
+      "context_files": [
+        "crates/integration-tests/src/suite.rs",
+        "crates/integration-tests/src/parse_helper.rs",
+        "crates/parser/src/typescript.rs"
+      ],
+      "deliverables": [
+        "crates/integration-tests/src/suite.rs",
+        "crates/integration-tests/src/parse_helper.rs"
+      ],
+      "depends_on": [
+        "TSX-004"
+      ],
+      "id": "TSX-005",
+      "interface_contract": "// crates/integration-tests/src/suite.rs, collect_ts_files_recursive:\nif (ext == \"ts\" || ext == \"tsx\") && !path.to_string_lossy().ends_with(\".d.ts\") {\n    out.push(path);\n}\n\n// Update RepoBuildOutput doc comment: \"All .ts and .tsx source files...\"\n\n// Update collect_ts_files doc comment: remove TSX exclusion note\n\n// crates/integration-tests/src/parse_helper.rs, parse_fixture_file:\nlet is_tsx = abs_path\n    .extension()\n    .is_some_and(|ext| ext == \"tsx\");\nlet parsed = parse_typescript(&source, file_id, is_tsx, &mut interner, &mut diagnostics);",
+      "notes": "After this task, run cargo xtask verify --post-plan to confirm full pipeline including mutation testing.",
+      "objective": "Update collect_ts_files to include .tsx files and update parse_fixture_file to derive is_tsx from the file path. This completes TSX support in the integration test harness so OSS repos with .tsx files get full coverage.",
+      "smart": {
+        "actionable": "Yes — two call sites with the same extension-check pattern as TSX-004.",
+        "measurable": "cargo xtask verify exits 0. Integration tests (cargo nextest run -p integration-tests --run-ignored=all -E 'test(trpc)') pass with .tsx files included.",
+        "relevant": "Completes end-to-end TSX support. OSS repos with .tsx files now get parsed and tested.",
+        "specific": "Updates collect_ts_files_recursive in suite.rs to collect .tsx files. Updates parse_fixture_file in parse_helper.rs to derive is_tsx from extension. Updates doc comments to reflect .tsx inclusion.",
+        "timebound": "Yes — two small edits plus doc comment updates, completable in one agent session."
+      },
+      "started_at": "2026-03-29T04:21:28.364188Z",
+      "status": "done",
+      "test_file": "crates/integration-tests/tests/oss_repos.rs",
+      "test_filter": "test(trpc)",
+      "title": "Update integration test helpers for TSX files",
+      "verify_command": "cargo xtask verify"
     }
   ]
 }
