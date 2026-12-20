@@ -184,8 +184,8 @@ pub fn measure_plugin_contribution(
 ///
 /// For every plugin in [`ALL_BUILTIN_PLUGINS`] that is not in `skip`, builds the
 /// graph with that plugin disabled and compares it with `full_graph`. The builds
-/// share `inputs` and run on the global rayon pool, at most
-/// [`MAX_CONCURRENT_PLUGIN_BUILDS`] at a time.
+/// share `inputs` and run on a rayon pool of [`MAX_CONCURRENT_PLUGIN_BUILDS`]
+/// threads. The nested parallelism of each build uses the same pool.
 /// Returns the count of graph elements per plugin name.
 pub fn measure_plugin_contributions(
     root: &Path,
@@ -199,32 +199,22 @@ pub fn measure_plugin_contributions(
         .copied()
         .filter(|plugin_name| !skip.contains(*plugin_name))
         .collect();
-    let counts = par_map_in_chunks(&plugins, MAX_CONCURRENT_PLUGIN_BUILDS, |plugin_name| {
-        measure_plugin_contribution(root, vfs, inputs, full_graph, plugin_name)
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(MAX_CONCURRENT_PLUGIN_BUILDS)
+        .build()
+        .map_err(|error| format!("cannot create the plugin build pool: {error}"))?;
+    let counts: Vec<Result<usize, String>> = pool.install(|| {
+        plugins
+            .par_iter()
+            .map(|plugin_name| {
+                measure_plugin_contribution(root, vfs, inputs, full_graph, plugin_name)
+            })
+            .collect()
     });
     plugins
         .into_iter()
         .zip(counts)
         .map(|(plugin_name, count)| Ok((plugin_name.to_owned(), count?)))
-        .collect()
-}
-
-/// Maps `items` with `map` on the global rayon pool, `width` items at a time.
-///
-/// Splits `items` into chunks of `width` and finishes each chunk before the next starts.
-/// Returns the results in the order of `items`.
-pub fn par_map_in_chunks<T, R>(
-    items: &[T],
-    width: usize,
-    map: impl Fn(&T) -> R + Sync + Send,
-) -> Vec<R>
-where
-    T: Sync,
-    R: Send,
-{
-    items
-        .chunks(width.max(1))
-        .flat_map(|chunk| chunk.par_iter().map(&map).collect::<Vec<R>>())
         .collect()
 }
 
