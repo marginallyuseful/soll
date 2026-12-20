@@ -46,7 +46,8 @@ use crate::cache_convert::{from_cached_concurrent, to_cached};
 use crate::custom::non_literal::report_non_literal_specifiers;
 use crate::custom::registry::FactCollectorRegistry;
 use crate::extract::{
-    extract_file_fact, is_non_utf8_python_fact, report_non_utf8_file, report_oversized_file,
+    extract_file_fact, extract_referenced_file_fact, is_non_utf8_python_fact, report_non_utf8_file,
+    report_oversized_file,
 };
 use crate::incomplete_parse::report_incomplete_parse;
 use crate::types::{FactsMap, FileFact};
@@ -619,7 +620,7 @@ const PRESET_PROBE_EXTENSIONS: &[&str] = &["ts", "js", "mjs", "cjs", "tsx", "jsx
 ///    no file extension, the function probes the extensions listed in
 ///    [`PRESET_PROBE_EXTENSIONS`] in order.
 /// 3. If the resolved file exists in the VFS but does **not** yet have a
-///    `"jest_config"` annotation in `facts`, it calls [`extract_file_fact`] on it
+///    `"jest_config"` annotation in `facts`, it calls [`extract_referenced_file_fact`] on it
 ///    and inserts the result into `facts`.
 /// 4. Repeats steps 1–3 until no new preset files are discovered in a pass.
 ///    A seen-set prevents re-visiting the same (config, specifier) pair, so
@@ -637,7 +638,8 @@ const PRESET_PROBE_EXTENSIONS: &[&str] = &["ts", "js", "mjs", "cjs", "tsx", "jsx
 /// - `vfs` — virtual filesystem used to probe for preset files.
 /// - `root` — workspace root for computing root-relative paths.
 /// - `registry` — fact collector registry; the same one used during `collect_facts`
-///   so that `JestConfigCollector` also runs on the newly discovered preset files.
+///   so that `JestConfigCollector` also runs on the newly discovered preset files,
+///   which are not named `jest.config.*`.
 /// - `diagnostics` — accumulator for non-fatal errors; a missing or unreadable
 ///   preset file pushes a diagnostic here.
 pub fn discover_preset_configs(
@@ -725,13 +727,16 @@ pub fn discover_preset_configs(
             // Intern the path and build the FileId so we can check the facts map.
             let file_id = FileId::from_root_relative(&rel_path, interner);
 
-            // Skip if the file is already in facts — no redundant work.
-            if facts.get(file_id).is_some() {
+            // Skip if the file already has a jest_config annotation — no redundant work.
+            if facts.get(file_id).is_some_and(|fact| {
+                fact.annotations
+                    .has(&crate::custom::jest_config::JEST_CONFIG)
+            }) {
                 continue;
             }
 
             // Extract facts for the preset file and insert into the map.
-            if let Some(fact) = extract_file_fact(
+            if let Some(fact) = extract_referenced_file_fact(
                 &abs_path,
                 root,
                 file_id,
