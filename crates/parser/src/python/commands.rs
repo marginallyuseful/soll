@@ -1040,6 +1040,7 @@ impl<'t> Extractor<'_, 't> {
         match program_interpreter {
             Some(interpreter) => {
                 self.record_program_words(call, &segment[..interpreter], cwd);
+                self.record_inherited_program_words(call, &segment[..interpreter], cwd);
                 match &segment[interpreter] {
                     Token::Word(pieces) => self.word_script(call, pieces, cwd, chain),
                     Token::Expression(program) => {
@@ -1215,6 +1216,7 @@ impl<'t> Extractor<'_, 't> {
             Some(Token::Word(pieces)) => self.word_script(call, pieces, cwd, chain),
             Some(Token::Literal(_)) => {
                 self.record_program_words(call, segment, cwd);
+                self.record_inherited_program_words(call, &segment[..1], cwd);
                 self.record_module_flags(call, segment);
                 if cd_arguments(segment).is_none() {
                     let end = self
@@ -1488,6 +1490,34 @@ impl<'t> Extractor<'_, 't> {
                 self.push_program_word(call, moved.relative_path());
             }
             self.push_path_ref(call, PythonPathKind::Subprocess, &moved);
+        }
+    }
+
+    fn record_inherited_program_words(
+        &mut self,
+        call: Node<'t>,
+        words: &[Token<'t>],
+        directory: &Directory<'t>,
+    ) {
+        if !matches!(directory, Directory::Inherited) {
+            return;
+        }
+        for token in words {
+            if let Token::Literal(word) = token {
+                if word.contains('/') && !word.starts_with('-') && !word.contains(['$', '`']) {
+                    self.inherited_program_word(call, word);
+                }
+            }
+        }
+    }
+
+    fn inherited_program_word(&mut self, call: Node<'t>, word: &str) {
+        if let PathEval::Repo(path) = literal_path(word) {
+            if let Some(path) = cwd_data_path(path, &Directory::Inherited) {
+                if !self.has_path_ref(call, &path) {
+                    self.push_path_ref(call, PythonPathKind::Subprocess, &path);
+                }
+            }
         }
     }
 
