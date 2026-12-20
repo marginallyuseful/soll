@@ -382,6 +382,50 @@ fn edit_of_a_test_file_moves_its_selection_in_every_cache_state() {
     }
 }
 
+fn overlay_fallback(run: &Run) -> Option<String> {
+    let value = run.envelope["timing"]
+        .get("overlayFallback")
+        .unwrap_or_else(|| panic!("the timing has no overlayFallback: {}", run.stdout));
+    value.as_str().map(str::to_string)
+}
+
+#[test]
+fn uncommitted_edit_of_a_test_literal_selects_the_test_in_the_overlay_run_as_in_the_uncached_run() {
+    let repository = warm_repository();
+    let root = repository.path();
+    let source = std::fs::read_to_string(root.join(EDITED_TEST)).expect("the test file");
+    write(
+        root,
+        EDITED_TEST,
+        &source.replace(EDITED_LITERAL, REPLACEMENT_LITERAL),
+    );
+
+    let overlay = affected(root, EXTRA_FIXTURE, &["--changed", EDITED_TEST]);
+    let uncached = affected(
+        root,
+        EXTRA_FIXTURE,
+        &["--changed", EDITED_TEST, "--no-cache"],
+    );
+    assert_eq!(
+        overlay_fallback(&overlay),
+        None,
+        "the warm run takes the overlay path"
+    );
+    assert!(
+        overlay.selected().contains(EDITED_TEST),
+        "{EXTRA_FIXTURE} selects the edited test: {:?}",
+        overlay.selected()
+    );
+    assert_eq!(overlay.selected(), uncached.selected());
+
+    let outside = affected(root, EXTRA_FIXTURE, &[]);
+    assert_eq!(
+        overlay_fallback(&outside).as_deref(),
+        Some("dirty-outside-changed"),
+        "the edited test is outside --changed, so the run rebuilds"
+    );
+}
+
 fn median(mut values: Vec<f64>) -> f64 {
     values.sort_by(f64::total_cmp);
     values[values.len() / 2]
