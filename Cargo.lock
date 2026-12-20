@@ -2459,6 +2459,7 @@ name = "soll-resolver"
 version = "0.1.0"
 dependencies = [
  "glob",
+ "icu_normalizer",
  "ignore",
  "postcard",
  "rayon",
