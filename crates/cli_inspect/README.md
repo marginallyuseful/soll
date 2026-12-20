@@ -27,9 +27,10 @@ use outside the CLI.
 - `max_depth` in `InspectOptions` limits the traversal to N edges in each
   direction (`soll inspect --depth N`). `None` follows the full closure.
 - `OutputFormat::Paths` selects the one-line-per-file output
-  (`soll inspect --format paths`). `paths::inspect_paths` builds the lines.
-- `paths::cap_paths` keeps at most N `import` lines and N `importer` lines
-  (`soll inspect --format paths --max N`) and counts the lines that it cuts.
+  (`soll inspect --format paths`). `paths::inspect_paths` returns the
+  `PathLists` of imports and importers, sorted by path.
+- `PathLists::cap` keeps at most N imports and N importers
+  (`soll inspect --format paths --max N`) and counts the paths that it cuts.
 
 ## Development
 

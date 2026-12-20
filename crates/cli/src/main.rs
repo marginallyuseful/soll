@@ -1440,7 +1440,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     }
 
     if paths_mode {
-        let Some(lines) = soll_cli_inspect::paths::inspect_paths(
+        let Some(mut lists) = soll_cli_inspect::paths::inspect_paths(
             &file_str,
             &cwd,
             &graph_input.result,
@@ -1450,18 +1450,20 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
             eprintln!("error: file '{file_str}' not found in the import graph");
             return Err(1);
         };
-        let capped = soll_cli_inspect::paths::cap_paths(lines, args.max.unwrap_or(usize::MAX));
+        let omitted = lists.cap(args.max.unwrap_or(usize::MAX));
         let mut out = String::new();
-        for line in &capped.lines {
-            out.push_str(line);
-            out.push('\n');
+        for path in &lists.imports {
+            out.push_str(&format!("import {path}\n"));
+        }
+        for path in &lists.importers {
+            out.push_str(&format!("importer {path}\n"));
         }
         let _ = std::io::Write::write_all(&mut std::io::stdout().lock(), out.as_bytes());
         if let Some(max) = args.max {
-            if capped.omitted_imports + capped.omitted_importers > 0 {
+            if omitted.imports + omitted.importers > 0 {
                 eprintln!(
                     "soll: {} more import(s) and {} more importer(s) not printed (--max {max})",
-                    capped.omitted_imports, capped.omitted_importers
+                    omitted.imports, omitted.importers
                 );
             }
         }

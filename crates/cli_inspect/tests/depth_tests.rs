@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use soll_cli_inspect::inspect;
 use soll_cli_inspect::output::{FilterPredicate, InspectOptions, StructuralFilter};
-use soll_cli_inspect::paths::inspect_paths;
+use soll_cli_inspect::paths::{inspect_paths, PathLists};
 use soll_cli_inspect::traverse::{traverse, traverse_with_depth};
 use soll_core::{FileId, MemoryFs, WorkspaceTopology};
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
@@ -74,9 +74,21 @@ fn sorted_node_paths(nodes: &[(String, FileId)]) -> Vec<&str> {
     paths
 }
 
+fn to_lines(lists: PathLists) -> Vec<String> {
+    lists
+        .imports
+        .into_iter()
+        .map(|p| format!("import {p}"))
+        .chain(lists.importers.into_iter().map(|p| format!("importer {p}")))
+        .collect()
+}
+
 fn lines(depth: Option<usize>, filter: &StructuralFilter) -> Vec<String> {
     let result = chain_fixture();
-    inspect_paths("src/b.ts", Path::new("/p"), &result, filter, depth).expect("file is in graph")
+    to_lines(
+        inspect_paths("src/b.ts", Path::new("/p"), &result, filter, depth)
+            .expect("file is in graph"),
+    )
 }
 
 #[test]
@@ -224,6 +236,7 @@ fn paths_list_a_mutual_import_in_both_directions() {
         &StructuralFilter::All,
         Some(1),
     )
+    .map(to_lines)
     .expect("file is in graph");
 
     assert_eq!(out, vec!["import src/y.ts", "importer src/y.ts"]);
@@ -245,6 +258,7 @@ fn paths_apply_the_structural_filter() {
     }]);
 
     let out = inspect_paths("src/m.ts", Path::new("/p"), &result, &exclude, Some(1))
+        .map(to_lines)
         .expect("file is in graph");
 
     assert_eq!(out, vec!["import src/v.ts"]);
@@ -298,6 +312,7 @@ fn paths_depth_two_expand_a_file_that_the_forward_pass_reached() {
         &StructuralFilter::All,
         Some(2),
     )
+    .map(to_lines)
     .expect("file is in graph");
 
     assert_eq!(
@@ -361,4 +376,41 @@ fn closure_keeps_each_graph_edge_of_two_imports_of_one_module() {
         .expect("a.ts is a node");
 
     assert_eq!(sub.edges.len(), result.graph.imports(a_id).count());
+}
+
+fn path_lists(imports: &[&str], importers: &[&str]) -> PathLists {
+    PathLists {
+        imports: imports.iter().map(|p| p.to_string()).collect(),
+        importers: importers.iter().map(|p| p.to_string()).collect(),
+    }
+}
+
+#[test]
+fn cap_keeps_the_first_paths_of_each_list_and_counts_the_rest() {
+    let mut paths = path_lists(&["a", "b", "c"], &["x", "y"]);
+
+    let omitted = paths.cap(2);
+
+    assert_eq!(paths, path_lists(&["a", "b"], &["x", "y"]));
+    assert_eq!((omitted.imports, omitted.importers), (1, 0));
+}
+
+#[test]
+fn cap_zero_empties_both_lists() {
+    let mut paths = path_lists(&["a", "b"], &["x"]);
+
+    let omitted = paths.cap(0);
+
+    assert_eq!(paths, path_lists(&[], &[]));
+    assert_eq!((omitted.imports, omitted.importers), (2, 1));
+}
+
+#[test]
+fn cap_above_the_list_sizes_keeps_every_path() {
+    let mut paths = path_lists(&["a"], &["x", "y"]);
+
+    let omitted = paths.cap(usize::MAX);
+
+    assert_eq!(paths, path_lists(&["a"], &["x", "y"]));
+    assert_eq!((omitted.imports, omitted.importers), (0, 0));
 }
