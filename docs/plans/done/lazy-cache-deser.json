@@ -1,38 +1,5 @@
 {
   "$schema": "../tasks.schema.json",
-  "tasks": [
-    {
-      "id": "LCACHE-001",
-      "title": "Refactor FlatFileCache::open() to stream entries directly into HashMap",
-      "status": "done",
-      "depends_on": [],
-      "objective": "Replace the two-step decode (CacheFile -> HashMap) with a streaming approach that deserializes postcard fields (schema_version, head_rev, entry count) individually and iterates entries directly into the HashMap, avoiding the intermediate Vec<CacheFileEntry> allocation.",
-      "context_files": [
-        "docs/brief-lazy-cache-deser.md",
-        "crates/store/src/flat_file.rs",
-        "crates/store/src/types.rs",
-        "crates/store/src/traits.rs",
-        "crates/store/tests/flat_file_tests.rs"
-      ],
-      "interface_contract": "fn decode_streaming(raw: &[u8], schema_version: &str) -> Option<(Option<String>, HashMap<String, CacheEntry>)> — replaces decode_file. Decodes the postcard payload by manually reading schema_version (String), head_rev (Option<String>), and entry_count (varint), then iterates entry_count times deserializing each CacheFileEntry directly into the HashMap. The on-disk format and flush logic remain unchanged. All existing FactsCache trait methods continue to work identically.",
-      "test_file": "crates/store/tests/lazy_deser_tests.rs",
-      "test_filter": "lazy_deser",
-      "verify_command": "cargo xtask verify --filter lazy_deser",
-      "deliverables": [
-        "crates/store/src/flat_file.rs"
-      ],
-      "smart": {
-        "specific": "Modify FlatFileCache::open() in crates/store/src/flat_file.rs to replace decode_file (which returns CacheFile) with a streaming decoder that reads postcard fields individually and builds HashMap<String, CacheEntry> directly without the intermediate CacheFile/Vec<CacheFileEntry>.",
-        "measurable": "cargo xtask verify --filter lazy_deser exits 0, plus all existing flat_file_tests continue to pass.",
-        "actionable": "Yes — the context files contain the full CacheFile struct layout, CacheFileEntry fields, and the postcard wire format. The postcard crate's take_from_bytes API enables incremental deserialization.",
-        "relevant": "This is the sole task in the plan. It directly addresses the Phase 1 brief goal of eliminating redundant allocations during cache open.",
-        "timebound": "Yes — single file change, focused refactor, completable in one session."
-      },
-      "notes": "Key postcard API: postcard::take_from_bytes::<T>(bytes) -> Result<(T, &[u8])> deserializes one value and returns the remaining bytes. Use this to read schema_version, head_rev, entry_count individually, then loop entry_count times calling take_from_bytes::<CacheFileEntry>.",
-      "started_at": "2026-04-04T11:08:57.348705Z",
-      "completed_at": "2026-04-04T11:14:22.920083Z"
-    }
-  ],
   "phases": [
     {
       "id": 1,
@@ -40,6 +7,39 @@
       "task_ids": [
         "LCACHE-001"
       ]
+    }
+  ],
+  "tasks": [
+    {
+      "completed_at": "2026-04-04T11:14:22.920083Z",
+      "context_files": [
+        "docs/brief-lazy-cache-deser.md",
+        "crates/store/src/flat_file.rs",
+        "crates/store/src/types.rs",
+        "crates/store/src/traits.rs",
+        "crates/store/tests/flat_file_tests.rs"
+      ],
+      "deliverables": [
+        "crates/store/src/flat_file.rs"
+      ],
+      "depends_on": [],
+      "id": "LCACHE-001",
+      "interface_contract": "fn decode_streaming(raw: &[u8], schema_version: &str) -> Option<(Option<String>, HashMap<String, CacheEntry>)> — replaces decode_file. Decodes the postcard payload by manually reading schema_version (String), head_rev (Option<String>), and entry_count (varint), then iterates entry_count times deserializing each CacheFileEntry directly into the HashMap. The on-disk format and flush logic remain unchanged. All existing FactsCache trait methods continue to work identically.",
+      "notes": "Key postcard API: postcard::take_from_bytes::<T>(bytes) -> Result<(T, &[u8])> deserializes one value and returns the remaining bytes. Use this to read schema_version, head_rev, entry_count individually, then loop entry_count times calling take_from_bytes::<CacheFileEntry>.",
+      "objective": "Replace the two-step decode (CacheFile -> HashMap) with a streaming approach that deserializes postcard fields (schema_version, head_rev, entry count) individually and iterates entries directly into the HashMap, avoiding the intermediate Vec<CacheFileEntry> allocation.",
+      "smart": {
+        "actionable": "Yes — the context files contain the full CacheFile struct layout, CacheFileEntry fields, and the postcard wire format. The postcard crate's take_from_bytes API enables incremental deserialization.",
+        "measurable": "cargo xtask verify --filter lazy_deser exits 0, plus all existing flat_file_tests continue to pass.",
+        "relevant": "This is the sole task in the plan. It directly addresses the Phase 1 brief goal of eliminating redundant allocations during cache open.",
+        "specific": "Modify FlatFileCache::open() in crates/store/src/flat_file.rs to replace decode_file (which returns CacheFile) with a streaming decoder that reads postcard fields individually and builds HashMap<String, CacheEntry> directly without the intermediate CacheFile/Vec<CacheFileEntry>.",
+        "timebound": "Yes — single file change, focused refactor, completable in one session."
+      },
+      "started_at": "2026-04-04T11:08:57.348705Z",
+      "status": "done",
+      "test_file": "crates/store/tests/lazy_deser_tests.rs",
+      "test_filter": "lazy_deser",
+      "title": "Refactor FlatFileCache::open() to stream entries directly into HashMap",
+      "verify_command": "cargo xtask verify --filter lazy_deser"
     }
   ]
 }

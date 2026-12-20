@@ -224,7 +224,7 @@ pub fn load(path: &Path) -> Result<TasksFile, String> {
 
 pub fn save(path: &Path, file: &TasksFile) -> Result<(), String> {
     let json =
-        serde_json::to_string_pretty(file).map_err(|e| format!("failed to serialize: {e}"))?;
+        soll_core::json::to_string_pretty(file).map_err(|e| format!("failed to serialize: {e}"))?;
 
     // Write to temp file then rename for atomicity.
     let dir = path.parent().ok_or("invalid path")?;
@@ -615,6 +615,97 @@ pub(crate) mod tests {
         save(&path, &file).unwrap();
         let tmp_file = tmp.path().join(".tasks.tmp.json");
         assert!(!tmp_file.exists(), "temp file should be removed after save");
+    }
+
+    fn fully_populated_file() -> TasksFile {
+        let mut first = make_task("T-001", TaskStatus::Done);
+        first.notes = Some("note".to_string());
+        first.assignee = Some("agent".to_string());
+        first.started_at = Some(Utc::now());
+        first.completed_at = Some(Utc::now());
+        let mut second = make_task("T-002", TaskStatus::Pending);
+        second.depends_on = vec!["T-001".to_string()];
+        let mut file = make_tasks_file(vec![first, second]);
+        file.phases = vec![Phase {
+            id: 1,
+            name: "Phase".to_string(),
+            task_ids: vec!["T-001".to_string(), "T-002".to_string()],
+        }];
+        file
+    }
+
+    #[test]
+    fn save_twice_writes_the_same_bytes() {
+        let file = fully_populated_file();
+        let tmp = TempDir::new().unwrap();
+        let first = tmp.path().join("first.json");
+        let second = tmp.path().join("second.json");
+
+        save(&first, &file).unwrap();
+        save(&second, &load(&first).unwrap()).unwrap();
+
+        assert_eq!(fs::read(&first).unwrap(), fs::read(&second).unwrap());
+    }
+
+    #[test]
+    fn save_writes_the_keys_of_each_object_in_sorted_order() {
+        let file = fully_populated_file();
+        let tmp = TempDir::new().unwrap();
+        let path = tmp.path().join("sorted.json");
+
+        save(&path, &file).unwrap();
+
+        let written = fs::read_to_string(&path).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&written).unwrap();
+        let canonical = format!("{}\n", soll_core::json::to_string_pretty(&parsed).unwrap());
+        assert_eq!(written, canonical);
+        let position = |key: &str| written.find(key).unwrap();
+        assert!(position("\"$schema\"") < position("\"phases\""));
+        assert!(position("\"phases\"") < position("\"tasks\""));
+    }
+
+    fn committed_plan_paths() -> Vec<PathBuf> {
+        let plans = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/plans");
+        let mut paths = Vec::new();
+        for dir in [plans.join("todo"), plans.join("done")] {
+            for entry in fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.extension().is_some_and(|ext| ext == "json") {
+                    paths.push(path);
+                }
+            }
+        }
+        paths.sort();
+        paths
+    }
+
+    #[test]
+    fn save_leaves_the_bytes_of_every_committed_plan_unchanged() {
+        let paths = committed_plan_paths();
+        assert!(!paths.is_empty(), "no plan files found in docs/plans");
+        let tmp = TempDir::new().unwrap();
+        let mut changed = Vec::new();
+        for path in &paths {
+            let name = path.file_name().unwrap();
+            let copy = tmp.path().join(name);
+            match load(path) {
+                Ok(file) => save(&copy, &file).unwrap(),
+                Err(err) => {
+                    changed.push(format!("{}: {err}", path.display()));
+                    continue;
+                }
+            }
+            if fs::read(path).unwrap() != fs::read(&copy).unwrap() {
+                changed.push(path.display().to_string());
+            }
+        }
+        assert!(
+            changed.is_empty(),
+            "save(load(file)) changes {} of {} plan files:\n{}",
+            changed.len(),
+            paths.len(),
+            changed.join("\n")
+        );
     }
 
     // -- resolve_plan --

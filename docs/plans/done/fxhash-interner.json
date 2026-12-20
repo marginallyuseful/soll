@@ -1,37 +1,5 @@
 {
   "$schema": "../tasks.schema.json",
-  "tasks": [
-    {
-      "id": "FXINT-001",
-      "title": "Switch Interner HashMap to FxHashMap and add intern_owned(String)",
-      "status": "done",
-      "depends_on": [],
-      "objective": "Replace the std HashMap in Interner with rustc-hash FxHashMap for faster hashing, and add an intern_owned(String) method that avoids the double allocation when the caller already owns a String.",
-      "context_files": [
-        "crates/core/src/interner.rs",
-        "crates/core/Cargo.toml",
-        "crates/core/src/lib.rs"
-      ],
-      "interface_contract": "pub fn intern_owned(&mut self, s: String) -> InternId — accepts an owned String, returns InternId. If already interned, drops the String and returns existing id. If new, stores the String directly without re-allocation. Internal map field changes from HashMap<String, InternId> to FxHashMap<String, InternId>.",
-      "test_file": "crates/core/tests/fxhash_interner_tests.rs",
-      "test_filter": "fxhash_interner",
-      "verify_command": "cargo xtask verify --filter fxhash_interner",
-      "deliverables": [
-        "crates/core/Cargo.toml",
-        "crates/core/src/interner.rs",
-        "crates/core/tests/fxhash_interner_tests.rs"
-      ],
-      "smart": {
-        "specific": "Modify crates/core/Cargo.toml to add rustc-hash = \"2\" dependency. Modify crates/core/src/interner.rs to replace HashMap with FxHashMap and add pub fn intern_owned(&mut self, s: String) -> InternId.",
-        "measurable": "cargo xtask verify --filter fxhash_interner exits 0",
-        "actionable": "All information is in context_files: the existing Interner impl, Cargo.toml, and the test spec.",
-        "relevant": "Directly implements the brief's two deliverables: FxHashMap switch and intern_owned method.",
-        "timebound": "Yes, single file changes in one agent session."
-      },
-      "started_at": "2026-04-04T11:06:30.239812Z",
-      "completed_at": "2026-04-04T11:09:17.277723Z"
-    }
-  ],
   "phases": [
     {
       "id": 1,
@@ -39,6 +7,38 @@
       "task_ids": [
         "FXINT-001"
       ]
+    }
+  ],
+  "tasks": [
+    {
+      "completed_at": "2026-04-04T11:09:17.277723Z",
+      "context_files": [
+        "crates/core/src/interner.rs",
+        "crates/core/Cargo.toml",
+        "crates/core/src/lib.rs"
+      ],
+      "deliverables": [
+        "crates/core/Cargo.toml",
+        "crates/core/src/interner.rs",
+        "crates/core/tests/fxhash_interner_tests.rs"
+      ],
+      "depends_on": [],
+      "id": "FXINT-001",
+      "interface_contract": "pub fn intern_owned(&mut self, s: String) -> InternId — accepts an owned String, returns InternId. If already interned, drops the String and returns existing id. If new, stores the String directly without re-allocation. Internal map field changes from HashMap<String, InternId> to FxHashMap<String, InternId>.",
+      "objective": "Replace the std HashMap in Interner with rustc-hash FxHashMap for faster hashing, and add an intern_owned(String) method that avoids the double allocation when the caller already owns a String.",
+      "smart": {
+        "actionable": "All information is in context_files: the existing Interner impl, Cargo.toml, and the test spec.",
+        "measurable": "cargo xtask verify --filter fxhash_interner exits 0",
+        "relevant": "Directly implements the brief's two deliverables: FxHashMap switch and intern_owned method.",
+        "specific": "Modify crates/core/Cargo.toml to add rustc-hash = \"2\" dependency. Modify crates/core/src/interner.rs to replace HashMap with FxHashMap and add pub fn intern_owned(&mut self, s: String) -> InternId.",
+        "timebound": "Yes, single file changes in one agent session."
+      },
+      "started_at": "2026-04-04T11:06:30.239812Z",
+      "status": "done",
+      "test_file": "crates/core/tests/fxhash_interner_tests.rs",
+      "test_filter": "fxhash_interner",
+      "title": "Switch Interner HashMap to FxHashMap and add intern_owned(String)",
+      "verify_command": "cargo xtask verify --filter fxhash_interner"
     }
   ]
 }

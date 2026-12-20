@@ -1,498 +1,5 @@
 {
   "$schema": "../tasks.schema.json",
-  "tasks": [
-    {
-      "id": "CORE-001",
-      "title": "Add Language::Kotlin variant and .kt/.kts file classification",
-      "status": "done",
-      "depends_on": [],
-      "objective": "Extend the Language enum with a Kotlin variant and update FileCategory::from_path to classify .kt and .kts files as Source(Language::Kotlin).",
-      "context_files": [
-        "docs/kotlin-jvm-design.md",
-        "crates/core/src/category.rs",
-        "crates/core/src/lib.rs"
-      ],
-      "interface_contract": "Language enum gains Kotlin variant. Language::is_kotlin() -> bool method added. FileCategory::from_path maps .kt -> Source(Kotlin), .kts -> Source(Kotlin). Language::is_typescript_family() returns false for Kotlin.",
-      "test_file": "crates/core/tests/kotlin_category_tests.rs",
-      "test_filter": "test(kotlin_category::)",
-      "verify_command": "cargo xtask verify --filter 'test(kotlin_category::)'",
-      "deliverables": [
-        "crates/core/src/category.rs",
-        "crates/core/tests/kotlin_category_tests.rs"
-      ],
-      "smart": {
-        "specific": "Adds Language::Kotlin variant, Language::is_kotlin() method, .kt/.kts mapping in FileCategory::from_path",
-        "measurable": "cargo xtask verify --filter 'test(kotlin_category::)' exits 0",
-        "actionable": "Yes — category.rs contains all types to modify, pattern is clear from existing variants",
-        "relevant": "Every subsequent Kotlin task depends on Language::Kotlin existing",
-        "timebound": "Yes — single session"
-      },
-      "started_at": "2026-04-08T20:06:15.181315Z",
-      "completed_at": "2026-04-08T20:06:15.659154Z"
-    },
-    {
-      "id": "PARSER-001",
-      "title": "Define LanguageParser trait and wrap existing TS parser",
-      "status": "done",
-      "depends_on": [],
-      "objective": "Introduce a LanguageParser trait in the parser crate and implement it for TypeScript by wrapping the existing parse_typescript function. This is a refactor — no behavior change.",
-      "context_files": [
-        "docs/kotlin-jvm-design.md",
-        "crates/parser/src/lib.rs",
-        "crates/parser/src/types.rs",
-        "crates/parser/src/typescript.rs",
-        "crates/core/src/category.rs",
-        "crates/core/src/ids.rs",
-        "crates/core/src/error.rs",
-        "crates/core/src/path.rs"
-      ],
-      "interface_contract": "pub trait LanguageParser: std::fmt::Debug + Send + Sync { fn languages(&self) -> &[Language]; fn parse(&self, source: &str, path: &RootRelativePath, file_id: FileId, interner: &mut Interner, diagnostics: &mut DiagnosticBag) -> ParsedFile; } #[derive(Debug)] pub struct TypeScriptParser; impl LanguageParser for TypeScriptParser. The existing parse_typescript function remains available as before. TypeScriptParser::parse derives is_tsx and is_dts from the file extension in path.",
-      "test_file": "crates/parser/tests/language_parser_trait_tests.rs",
-      "test_filter": "test(language_parser_trait::)",
-      "verify_command": "cargo xtask verify --filter 'test(language_parser_trait::)'",
-      "deliverables": [
-        "crates/parser/src/traits.rs",
-        "crates/parser/src/lib.rs",
-        "crates/parser/tests/language_parser_trait_tests.rs"
-      ],
-      "smart": {
-        "specific": "Creates traits.rs with LanguageParser trait and TypeScriptParser impl, updates lib.rs to export",
-        "measurable": "cargo xtask verify --filter 'test(language_parser_trait::)' exits 0",
-        "actionable": "Yes — parse_typescript signature and Language enum are in context_files",
-        "relevant": "PARSER-002 (KotlinParser) implements this trait; FACTS-001 uses it for dispatch",
-        "timebound": "Yes — single session"
-      },
-      "started_at": "2026-04-08T20:06:16.130195Z",
-      "completed_at": "2026-04-08T20:06:16.602616Z"
-    },
-    {
-      "id": "PARSER-002",
-      "title": "Implement KotlinParser with tree-sitter-kotlin",
-      "status": "done",
-      "depends_on": [
-        "CORE-001",
-        "PARSER-001"
-      ],
-      "objective": "Add tree-sitter and tree-sitter-kotlin dependencies. Implement KotlinParser that extracts import statements, package declarations from .kt files and produces ParsedFile.",
-      "context_files": [
-        "docs/kotlin-jvm-design.md",
-        "crates/parser/src/traits.rs",
-        "crates/parser/src/types.rs",
-        "crates/core/src/category.rs",
-        "crates/core/src/ids.rs",
-        "Cargo.toml"
-      ],
-      "interface_contract": "#[derive(Debug)] pub struct KotlinParser; impl LanguageParser for KotlinParser { fn languages(&self) -> &[Language] { &[Language::Kotlin] } fn parse(&self, source, path, file_id, interner, diagnostics) -> ParsedFile; } Extracts: import statements as ImportRecord (specifier = full qualified name e.g. 'com.example.UserService'), package declaration stored in annotations on ParsedFile. No export extraction for v1 — Kotlin doesn't have explicit export syntax.",
-      "test_file": "crates/parser/tests/kotlin_parser_tests.rs",
-      "test_filter": "test(kotlin_parser::)",
-      "verify_command": "cargo xtask verify --filter 'test(kotlin_parser::)'",
-      "deliverables": [
-        "crates/parser/src/kotlin.rs",
-        "crates/parser/src/lib.rs",
-        "crates/parser/Cargo.toml",
-        "crates/parser/tests/kotlin_parser_tests.rs"
-      ],
-      "smart": {
-        "specific": "Creates kotlin.rs with KotlinParser implementing LanguageParser, adds tree-sitter + tree-sitter-kotlin deps",
-        "measurable": "cargo xtask verify --filter 'test(kotlin_parser::)' exits 0",
-        "actionable": "Yes — LanguageParser trait and ParsedFile types are in context_files",
-        "relevant": "RESOLVER-001 consumes ParsedFile output; GRAPH-001 uses it for graph construction",
-        "timebound": "Yes — single session"
-      },
-      "started_at": "2026-04-08T20:27:10.444378Z",
-      "completed_at": "2026-04-08T20:27:10.955919Z"
-    },
-    {
-      "id": "FACTS-001",
-      "title": "Generalize CollectorContext with AstContext enum for multi-language support",
-      "status": "done",
-      "depends_on": [
-        "CORE-001"
-      ],
-      "objective": "Replace the oxc-specific program field in CollectorContext with an AstContext enum that supports TypeScript (oxc) and Kotlin (tree-sitter) ASTs. Update existing collectors to match on the TypeScript variant.",
-      "context_files": [
-        "docs/kotlin-jvm-design.md",
-        "crates/facts/src/custom/traits.rs",
-        "crates/facts/src/custom/mod.rs",
-        "crates/facts/src/custom/jest_mock.rs",
-        "crates/facts/src/custom/dynamic_require.rs",
-        "crates/facts/src/custom/react_lazy.rs",
-        "crates/facts/src/extract.rs",
-        "crates/core/src/category.rs"
-      ],
-      "interface_contract": "pub enum AstContext<'a> { TypeScript { program: &'a oxc_ast::ast::Program<'a>, is_tsx: bool }, Kotlin { tree: &'a tree_sitter::Tree } } CollectorContext.program field replaced with CollectorContext.ast: AstContext<'a>. CollectorContext.is_tsx field removed (moved into AstContext::TypeScript). All existing collectors updated to match AstContext::TypeScript. extract_file_fact updated to construct AstContext::TypeScript.",
-      "test_file": "crates/facts/tests/ast_context_tests.rs",
-      "test_filter": "test(ast_context::)",
-      "verify_command": "cargo xtask verify --filter 'test(ast_context::)'",
-      "deliverables": [
-        "crates/facts/src/custom/traits.rs",
-        "crates/facts/src/custom/jest_mock.rs",
-        "crates/facts/src/custom/dynamic_require.rs",
-        "crates/facts/src/custom/react_lazy.rs",
-        "crates/facts/src/extract.rs",
-        "crates/facts/tests/ast_context_tests.rs"
-      ],
-      "smart": {
-        "specific": "Introduces AstContext enum in traits.rs, updates CollectorContext, updates all existing collectors to match TypeScript variant",
-        "measurable": "cargo xtask verify --filter 'test(ast_context::)' exits 0 AND all existing tests still pass",
-        "actionable": "Yes — all collector files and traits are in context_files",
-        "relevant": "FACTS-002 (Spring route collector) uses AstContext::Kotlin variant",
-        "timebound": "Yes — single session"
-      },
-      "started_at": "2026-04-08T20:27:11.421996Z",
-      "completed_at": "2026-04-08T20:27:11.905414Z"
-    },
-    {
-      "id": "RESOLVER-001",
-      "title": "Implement convention-based KotlinResolver",
-      "status": "done",
-      "depends_on": [
-        "CORE-001",
-        "PARSER-002"
-      ],
-      "objective": "Implement the Resolve trait for Kotlin using convention-based resolution: map fully-qualified import specifiers to file paths via package-to-directory + name-to-filename convention. Return External for non-workspace packages. Return Unresolved diagnostic when convention doesn't hold.",
-      "context_files": [
-        "docs/kotlin-jvm-design.md",
-        "crates/resolver/src/types.rs",
-        "crates/resolver/src/lib.rs",
-        "crates/core/src/workspace.rs",
-        "crates/core/src/vfs.rs",
-        "crates/core/src/error.rs",
-        "crates/core/src/path.rs"
-      ],
-      "interface_contract": "#[derive(Debug)] pub struct KotlinResolver { source_roots: Vec<PathBuf>, workspace_packages: Vec<String> } impl KotlinResolver { pub fn new(source_roots: Vec<PathBuf>, workspace_packages: Vec<String>) -> Self; } impl Resolve for KotlinResolver { fn resolve(&self, specifier, from_file, interner, vfs) -> Result<ResolvedModule, Diagnostic>; } Resolution: split specifier on last dot -> (package_path, class_name). Map package_path dots to dir separators. For each source_root: check source_root/package_path/class_name.kt exists via vfs. If not found and package prefix matches a workspace package, return Unresolved. If package prefix matches no workspace package, return External.",
-      "test_file": "crates/resolver/tests/kotlin_resolver_tests.rs",
-      "test_filter": "test(kotlin_resolver::)",
-      "verify_command": "cargo xtask verify --filter 'test(kotlin_resolver::)'",
-      "deliverables": [
-        "crates/resolver/src/kotlin.rs",
-        "crates/resolver/src/lib.rs",
-        "crates/resolver/tests/kotlin_resolver_tests.rs"
-      ],
-      "smart": {
-        "specific": "Creates kotlin.rs with KotlinResolver implementing Resolve trait, updates lib.rs to export",
-        "measurable": "cargo xtask verify --filter 'test(kotlin_resolver::)' exits 0",
-        "actionable": "Yes — Resolve trait, ResolvedModule, Vfs are in context_files",
-        "relevant": "GRAPH-001 uses this resolver for Kotlin import edge creation",
-        "timebound": "Yes — single session"
-      },
-      "started_at": "2026-04-08T20:34:46.982002Z",
-      "completed_at": "2026-04-08T20:34:47.495971Z"
-    },
-    {
-      "id": "DISC-001",
-      "title": "Implement Maven workspace provider",
-      "status": "done",
-      "depends_on": [
-        "CORE-001"
-      ],
-      "objective": "Implement WorkspaceDiscovery for Maven projects by parsing pom.xml files. Extract module list, inter-module dependencies, and source roots. No JVM required — pure XML parsing in Rust.",
-      "context_files": [
-        "docs/kotlin-jvm-design.md",
-        "crates/core/src/workspace.rs",
-        "crates/core/src/vfs.rs",
-        "crates/discovery/src/lib.rs",
-        "crates/discovery/src/traits.rs",
-        "crates/discovery/src/types.rs"
-      ],
-      "interface_contract": "#[derive(Debug)] pub struct MavenWorkspaceDiscovery; impl WorkspaceDiscovery for MavenWorkspaceDiscovery { fn discover(&self, root: &Path, vfs: &dyn Vfs) -> Result<WorkspaceTopology, DiagnosticBag>; } Parses root pom.xml for <modules>. For each module: parses module/pom.xml for <groupId>, <artifactId>, <dependencies>. Source roots: conventional src/main/kotlin, src/test/kotlin (checked via vfs). WorkspacePackage.name = groupId:artifactId. Returns empty topology if no pom.xml at root.",
-      "test_file": "crates/discovery/tests/maven_discovery_tests.rs",
-      "test_filter": "test(maven_discovery::)",
-      "verify_command": "cargo xtask verify --filter 'test(maven_discovery::)'",
-      "deliverables": [
-        "crates/discovery/src/maven.rs",
-        "crates/discovery/src/lib.rs",
-        "crates/discovery/Cargo.toml",
-        "crates/discovery/tests/maven_discovery_tests.rs"
-      ],
-      "smart": {
-        "specific": "Creates maven.rs with MavenWorkspaceDiscovery implementing WorkspaceDiscovery, adds quick-xml dependency for XML parsing",
-        "measurable": "cargo xtask verify --filter 'test(maven_discovery::)' exits 0",
-        "actionable": "Yes — WorkspaceDiscovery trait and WorkspaceTopology are in context_files",
-        "relevant": "GRAPH-001 uses workspace topology for Kotlin module boundary resolution",
-        "timebound": "Yes — single session"
-      },
-      "started_at": "2026-04-08T20:27:12.375323Z",
-      "completed_at": "2026-04-08T20:27:12.845484Z"
-    },
-    {
-      "id": "GRAPH-001",
-      "title": "Wire Kotlin parser and resolver into graph pipeline",
-      "status": "done",
-      "depends_on": [
-        "PARSER-002",
-        "RESOLVER-001",
-        "FACTS-001",
-        "DISC-001"
-      ],
-      "objective": "Update the facts extraction pipeline and graph construction to handle Kotlin files: use KotlinParser for .kt files, KotlinResolver for Kotlin import edges, Maven workspace topology. Affected-set computation requires no changes (language-agnostic).",
-      "context_files": [
-        "docs/kotlin-jvm-design.md",
-        "crates/facts/src/extract.rs",
-        "crates/facts/src/collection.rs",
-        "crates/graph/src/facts_pipeline.rs",
-        "crates/graph/src/base_build.rs",
-        "crates/parser/src/traits.rs",
-        "crates/parser/src/kotlin.rs",
-        "crates/resolver/src/kotlin.rs",
-        "crates/discovery/src/maven.rs",
-        "crates/core/src/category.rs"
-      ],
-      "interface_contract": "extract_file_fact dispatches to KotlinParser for Language::Kotlin files. FactsPipelineBuilder accepts a resolver registry or language-to-resolver mapping. Graph edges for Kotlin files use KotlinResolver. No changes to ImportGraph, AffectedSet, or FileNode — these are language-agnostic.",
-      "test_file": "crates/graph/tests/kotlin_integration_tests.rs",
-      "test_filter": "test(kotlin_integration::)",
-      "verify_command": "cargo xtask verify --filter 'test(kotlin_integration::)'",
-      "deliverables": [
-        "crates/facts/src/extract.rs",
-        "crates/graph/src/facts_pipeline.rs",
-        "crates/graph/tests/kotlin_integration_tests.rs"
-      ],
-      "smart": {
-        "specific": "Updates extract.rs to dispatch Kotlin files to KotlinParser, updates facts_pipeline to use KotlinResolver for Kotlin edges",
-        "measurable": "cargo xtask verify --filter 'test(kotlin_integration::)' exits 0",
-        "actionable": "Yes — all pipeline files and Kotlin implementations are in context_files",
-        "relevant": "FACTS-002 and CLI-001 build on this working pipeline",
-        "timebound": "Yes — single session"
-      },
-      "started_at": "2026-04-09T06:52:47.760459Z",
-      "completed_at": "2026-04-09T06:52:48.598243Z"
-    },
-    {
-      "id": "FACTS-002",
-      "title": "Implement Spring route facts collector",
-      "status": "done",
-      "depends_on": [
-        "FACTS-001",
-        "PARSER-002"
-      ],
-      "objective": "Create a KotlinSpringRouteCollector that extracts @RequestMapping/@GetMapping/@PostMapping/@PutMapping/@DeleteMapping/@PatchMapping annotations from Kotlin source files and produces spring.route annotations on graph nodes.",
-      "context_files": [
-        "docs/kotlin-jvm-design.md",
-        "crates/facts/src/custom/traits.rs",
-        "crates/facts/src/custom/registry.rs",
-        "crates/facts/src/custom/mod.rs",
-        "crates/core/src/annotations.rs"
-      ],
-      "interface_contract": "#[derive(Debug)] pub struct KotlinSpringRouteCollector; impl FactCollector for KotlinSpringRouteCollector { fn name(&self) -> &str { \"KotlinSpringRoute\" } fn languages(&self) -> &[Language] { &[Language::Kotlin] } fn ast_requirement(&self) -> AstRequirement { AstRequirement::FullAst } fn collect(&self, ctx, interner, diagnostics) -> CollectorOutput; } Extraction: find @RestController/@Controller classes, extract class-level @RequestMapping path, compose with method-level @GetMapping/etc. Output: CollectorOutput with annotations containing 'spring.route' key mapping to Vec<SpringRoute> where SpringRoute { method: String, path: String }.",
-      "test_file": "crates/facts/tests/kotlin_spring_route_tests.rs",
-      "test_filter": "test(kotlin_spring_route::)",
-      "verify_command": "cargo xtask verify --filter 'test(kotlin_spring_route::)'",
-      "deliverables": [
-        "crates/facts/src/custom/kotlin_spring_route.rs",
-        "crates/facts/src/custom/mod.rs",
-        "crates/facts/tests/kotlin_spring_route_tests.rs"
-      ],
-      "smart": {
-        "specific": "Creates kotlin_spring_route.rs implementing FactCollector for Spring annotation extraction",
-        "measurable": "cargo xtask verify --filter 'test(kotlin_spring_route::)' exits 0",
-        "actionable": "Yes — FactCollector trait, AstContext::Kotlin, and Annotations API are in context_files",
-        "relevant": "Enables route annotation output in affected-set for cross-language e2e test selection",
-        "timebound": "Yes — single session"
-      },
-      "started_at": "2026-04-09T08:41:46.702646Z",
-      "completed_at": "2026-04-09T08:41:47.190052Z"
-    },
-    {
-      "id": "CLI-001",
-      "title": "Include annotations in affected-set CLI/NAPI JSON output",
-      "status": "done",
-      "depends_on": [
-        "GRAPH-001"
-      ],
-      "objective": "Update the affected-set output in both CLI and NAPI to include annotations on each affected node. Each affected file in the output should carry its node's annotations (e.g., spring.route entries).",
-      "context_files": [
-        "docs/kotlin-jvm-design.md",
-        "crates/graph/src/affected.rs",
-        "crates/graph/src/types.rs",
-        "crates/core/src/annotations.rs",
-        "crates/napi/src/conversions.rs",
-        "crates/napi/src/graph_api.rs"
-      ],
-      "interface_contract": "JsAffectedFile gains annotations: HashMap<String, serde_json::Value> field. AffectedSet output includes FileNode.annotations for each affected file. CLI JSON affected output includes annotations object per file.",
-      "test_file": "crates/napi/tests/affected_annotations_tests.rs",
-      "test_filter": "test(affected_annotations::)",
-      "verify_command": "cargo xtask verify --filter 'test(affected_annotations::)'",
-      "deliverables": [
-        "crates/napi/src/conversions.rs",
-        "crates/graph/src/affected.rs",
-        "crates/napi/tests/affected_annotations_tests.rs"
-      ],
-      "smart": {
-        "specific": "Updates AffectedSet to carry annotations, updates JsAffectedFile conversion to include annotations",
-        "measurable": "cargo xtask verify --filter 'test(affected_annotations::)' exits 0",
-        "actionable": "Yes — all relevant types are in context_files",
-        "relevant": "Enables consumers to extract spring.route annotations from affected-set output",
-        "timebound": "Yes — single session"
-      },
-      "started_at": "2026-04-09T08:41:47.653963Z",
-      "completed_at": "2026-04-09T08:41:48.103686Z"
-    },
-    {
-      "id": "DISC-002",
-      "title": "Implement Gradle workspace provider via Gradle Tooling API",
-      "status": "done",
-      "depends_on": [
-        "CORE-001"
-      ],
-      "objective": "Implement WorkspaceDiscovery for Gradle projects using the Gradle Tooling API via JNI. Extract module list, source sets, inter-module dependencies. Hard error if JVM unavailable or Tooling API fails.",
-      "context_files": [
-        "docs/kotlin-jvm-design.md",
-        "crates/core/src/workspace.rs",
-        "crates/core/src/vfs.rs",
-        "crates/discovery/src/lib.rs",
-        "crates/discovery/src/traits.rs"
-      ],
-      "interface_contract": "#[derive(Debug)] pub struct GradleWorkspaceDiscovery; impl WorkspaceDiscovery for GradleWorkspaceDiscovery { fn discover(&self, root: &Path, vfs: &dyn Vfs) -> Result<WorkspaceTopology, DiagnosticBag>; } Uses jni crate to start JVM, load Gradle Tooling API, extract GradleProject model. Maps Gradle modules to WorkspacePackage entries with source roots. Hard error if JVM not found or Gradle extraction fails. Supports Gradle 6.x-8.x.",
-      "test_file": "crates/discovery/tests/gradle_discovery_tests.rs",
-      "test_filter": "test(gradle_discovery::)",
-      "verify_command": "cargo xtask verify --filter 'test(gradle_discovery::)'",
-      "deliverables": [
-        "crates/discovery/src/gradle.rs",
-        "crates/discovery/src/lib.rs",
-        "crates/discovery/Cargo.toml",
-        "crates/discovery/tests/gradle_discovery_tests.rs"
-      ],
-      "smart": {
-        "specific": "Creates gradle.rs with GradleWorkspaceDiscovery using JNI to call Gradle Tooling API",
-        "measurable": "cargo xtask verify --filter 'test(gradle_discovery::)' exits 0",
-        "actionable": "Yes — WorkspaceDiscovery trait is in context_files, jni crate provides JVM interop",
-        "relevant": "Required for Gradle-based Kotlin projects (majority of real-world usage)",
-        "timebound": "Yes — single session"
-      },
-      "notes": "Requires JVM installed on build machine. Needs a small Java/Kotlin shim JAR for Gradle Tooling API interaction.",
-      "started_at": "2026-04-09T08:59:42.534609Z",
-      "completed_at": "2026-04-09T09:09:42.533423Z"
-    },
-    {
-      "id": "JNI-001",
-      "title": "Create crates/jni/ with JVM-to-Rust binding surface",
-      "status": "done",
-      "depends_on": [
-        "GRAPH-001"
-      ],
-      "objective": "Create the crates/jni/ crate that exposes Soll's graph and affected-set API to JVM consumers via JNI. Parallel to crates/napi/ for Node.js.",
-      "context_files": [
-        "docs/kotlin-jvm-design.md",
-        "crates/napi/src/graph_api.rs",
-        "crates/napi/src/conversions.rs",
-        "crates/graph/src/affected.rs",
-        "crates/graph/src/types.rs"
-      ],
-      "interface_contract": "JNI exports: buildGraph(env, root, options) -> JSON string, getAffectedFiles(env, graph, changedFiles) -> JSON string, getAffectedTests(env, graph, changedFiles, testFiles) -> JSON string. Return types are JSON strings for simplicity in v1. Crate depends on jni crate.",
-      "test_file": "crates/jni/tests/jni_api_tests.rs",
-      "test_filter": "test(jni_api::)",
-      "verify_command": "cargo xtask verify --filter 'test(jni_api::)'",
-      "deliverables": [
-        "crates/jni/Cargo.toml",
-        "crates/jni/src/lib.rs",
-        "crates/jni/tests/jni_api_tests.rs"
-      ],
-      "smart": {
-        "specific": "Creates crates/jni/ with JNI binding functions for buildGraph, getAffectedFiles, getAffectedTests",
-        "measurable": "cargo xtask verify --filter 'test(jni_api::)' exits 0",
-        "actionable": "Yes — napi crate provides the pattern, graph API types are in context_files",
-        "relevant": "JNI-002 (JUnit filter) consumes this API",
-        "timebound": "Yes — single session"
-      },
-      "started_at": "2026-04-09T09:38:16.009183Z",
-      "completed_at": "2026-04-09T09:43:04.270341Z"
-    },
-    {
-      "id": "JNI-002",
-      "title": "Implement JUnit PostDiscoveryFilter",
-      "status": "done",
-      "depends_on": [
-        "JNI-001"
-      ],
-      "objective": "Create a JUnit 5 PostDiscoveryFilter that calls Soll via JNI to get the affected test list, then marks unaffected tests as skipped.",
-      "context_files": [
-        "docs/kotlin-jvm-design.md",
-        "crates/jni/src/lib.rs"
-      ],
-      "interface_contract": "Kotlin class dev.marginallyuseful.soll.junit.SollTestFilter : PostDiscoveryFilter. Loads native library. Calls getAffectedTests via JNI. Tests not in affected list are excluded with reason 'Not affected by current changes'. Published as dev.marginallyuseful.soll:soll-junit artifact.",
-      "test_file": "crates/jni/tests/junit_filter_tests.rs",
-      "test_filter": "test(junit_filter::)",
-      "verify_command": "cargo xtask verify --filter 'test(junit_filter::)'",
-      "deliverables": [
-        "crates/jni/kotlin/src/main/kotlin/dev/soll/junit/SollTestFilter.kt",
-        "crates/jni/kotlin/build.gradle.kts",
-        "crates/jni/tests/junit_filter_tests.rs"
-      ],
-      "smart": {
-        "specific": "Creates Kotlin JUnit filter class and Gradle build for the soll-junit artifact",
-        "measurable": "cargo xtask verify --filter 'test(junit_filter::)' exits 0",
-        "actionable": "Yes — JNI API from JNI-001 is the interface, JUnit 5 PostDiscoveryFilter API is well-documented",
-        "relevant": "End-user integration point for Kotlin test selection in Gradle builds",
-        "timebound": "Yes — single session"
-      },
-      "started_at": "2026-04-09T09:43:14.128434Z",
-      "completed_at": "2026-04-09T09:45:21.217765Z"
-    },
-    {
-      "id": "RESOLVER-002",
-      "title": "Implement optional declaration index reducer",
-      "status": "done",
-      "depends_on": [
-        "RESOLVER-001"
-      ],
-      "objective": "Create an optional reducer that builds a (package, name) to FileId index from parsed declarations, enabling precise resolution when the single-declaration-per-file convention doesn't hold. Includes internal visibility scoping per Gradle module.",
-      "context_files": [
-        "docs/kotlin-jvm-design.md",
-        "crates/resolver/src/kotlin.rs",
-        "crates/resolver/src/types.rs",
-        "crates/graph/src/reducer.rs",
-        "crates/core/src/workspace.rs"
-      ],
-      "interface_contract": "#[derive(Debug)] pub struct KotlinDeclarationIndex { entries: HashMap<(String, String), FileId> } impl KotlinDeclarationIndex { pub fn build(facts: &FactsMap, topology: &WorkspaceTopology) -> Self; pub fn resolve(&self, package: &str, name: &str, from_module: Option<&str>) -> Option<FileId>; } Internal visibility: declarations with internal modifier are only visible within their owning module. Activated via config, not default pipeline.",
-      "test_file": "crates/resolver/tests/kotlin_index_tests.rs",
-      "test_filter": "test(kotlin_declaration_index::)",
-      "verify_command": "cargo xtask verify --filter 'test(kotlin_declaration_index::)'",
-      "deliverables": [
-        "crates/resolver/src/kotlin_index.rs",
-        "crates/resolver/src/lib.rs",
-        "crates/resolver/tests/kotlin_index_tests.rs"
-      ],
-      "smart": {
-        "specific": "Creates kotlin_index.rs with KotlinDeclarationIndex for precise resolution of non-conventional codebases",
-        "measurable": "cargo xtask verify --filter 'test(kotlin_declaration_index::)' exits 0",
-        "actionable": "Yes — KotlinResolver, FactsMap, and WorkspaceTopology are in context_files",
-        "relevant": "Fallback for codebases that violate single-declaration-per-file convention",
-        "timebound": "Yes — single session"
-      },
-      "started_at": "2026-04-09T09:09:59.852172Z",
-      "completed_at": "2026-04-09T09:15:56.755446Z"
-    },
-    {
-      "id": "TEST-001",
-      "title": "OSS integration tests against spring-petclinic",
-      "status": "done",
-      "depends_on": [
-        "GRAPH-001",
-        "FACTS-002"
-      ],
-      "objective": "Add OSS integration tests that clone spring-petclinic and validate the Kotlin parser, resolver, workspace provider, and Spring route collector against a real Spring Boot project.",
-      "context_files": [
-        "docs/kotlin-jvm-design.md",
-        "crates/graph/tests/kotlin_integration_tests.rs"
-      ],
-      "interface_contract": "Test module kotlin_oss with env var gating (SOLL_OSS=1). Clones spring-petclinic to a cache dir. Verifies: file discovery finds .kt files, parser extracts imports, resolver resolves cross-package imports, graph has correct edges, spring route annotations are extracted, affected-set for a controller change includes expected files.",
-      "test_file": "crates/integration-tests/tests/kotlin_oss_tests.rs",
-      "test_filter": "test(kotlin_oss::)",
-      "verify_command": "cargo xtask verify --filter 'test(kotlin_oss::)'",
-      "deliverables": [
-        "crates/integration-tests/tests/kotlin_oss_tests.rs"
-      ],
-      "smart": {
-        "specific": "Creates kotlin_oss_tests.rs with integration tests against spring-petclinic",
-        "measurable": "cargo xtask verify --filter 'test(kotlin_oss::)' exits 0",
-        "actionable": "Yes — pattern established by existing TS integration tests, all Kotlin components are implemented",
-        "relevant": "Validates the full Kotlin pipeline against a real-world Spring Boot project",
-        "timebound": "Yes — single session"
-      },
-      "started_at": "2026-04-09T09:16:09.836928Z",
-      "completed_at": "2026-04-09T09:22:45.458515Z"
-    }
-  ],
   "phases": [
     {
       "id": 1,
@@ -543,6 +50,499 @@
         "RESOLVER-002",
         "TEST-001"
       ]
+    }
+  ],
+  "tasks": [
+    {
+      "completed_at": "2026-04-08T20:06:15.659154Z",
+      "context_files": [
+        "docs/kotlin-jvm-design.md",
+        "crates/core/src/category.rs",
+        "crates/core/src/lib.rs"
+      ],
+      "deliverables": [
+        "crates/core/src/category.rs",
+        "crates/core/tests/kotlin_category_tests.rs"
+      ],
+      "depends_on": [],
+      "id": "CORE-001",
+      "interface_contract": "Language enum gains Kotlin variant. Language::is_kotlin() -> bool method added. FileCategory::from_path maps .kt -> Source(Kotlin), .kts -> Source(Kotlin). Language::is_typescript_family() returns false for Kotlin.",
+      "objective": "Extend the Language enum with a Kotlin variant and update FileCategory::from_path to classify .kt and .kts files as Source(Language::Kotlin).",
+      "smart": {
+        "actionable": "Yes — category.rs contains all types to modify, pattern is clear from existing variants",
+        "measurable": "cargo xtask verify --filter 'test(kotlin_category::)' exits 0",
+        "relevant": "Every subsequent Kotlin task depends on Language::Kotlin existing",
+        "specific": "Adds Language::Kotlin variant, Language::is_kotlin() method, .kt/.kts mapping in FileCategory::from_path",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-08T20:06:15.181315Z",
+      "status": "done",
+      "test_file": "crates/core/tests/kotlin_category_tests.rs",
+      "test_filter": "test(kotlin_category::)",
+      "title": "Add Language::Kotlin variant and .kt/.kts file classification",
+      "verify_command": "cargo xtask verify --filter 'test(kotlin_category::)'"
+    },
+    {
+      "completed_at": "2026-04-08T20:06:16.602616Z",
+      "context_files": [
+        "docs/kotlin-jvm-design.md",
+        "crates/parser/src/lib.rs",
+        "crates/parser/src/types.rs",
+        "crates/parser/src/typescript.rs",
+        "crates/core/src/category.rs",
+        "crates/core/src/ids.rs",
+        "crates/core/src/error.rs",
+        "crates/core/src/path.rs"
+      ],
+      "deliverables": [
+        "crates/parser/src/traits.rs",
+        "crates/parser/src/lib.rs",
+        "crates/parser/tests/language_parser_trait_tests.rs"
+      ],
+      "depends_on": [],
+      "id": "PARSER-001",
+      "interface_contract": "pub trait LanguageParser: std::fmt::Debug + Send + Sync { fn languages(&self) -> &[Language]; fn parse(&self, source: &str, path: &RootRelativePath, file_id: FileId, interner: &mut Interner, diagnostics: &mut DiagnosticBag) -> ParsedFile; } #[derive(Debug)] pub struct TypeScriptParser; impl LanguageParser for TypeScriptParser. The existing parse_typescript function remains available as before. TypeScriptParser::parse derives is_tsx and is_dts from the file extension in path.",
+      "objective": "Introduce a LanguageParser trait in the parser crate and implement it for TypeScript by wrapping the existing parse_typescript function. This is a refactor — no behavior change.",
+      "smart": {
+        "actionable": "Yes — parse_typescript signature and Language enum are in context_files",
+        "measurable": "cargo xtask verify --filter 'test(language_parser_trait::)' exits 0",
+        "relevant": "PARSER-002 (KotlinParser) implements this trait; FACTS-001 uses it for dispatch",
+        "specific": "Creates traits.rs with LanguageParser trait and TypeScriptParser impl, updates lib.rs to export",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-08T20:06:16.130195Z",
+      "status": "done",
+      "test_file": "crates/parser/tests/language_parser_trait_tests.rs",
+      "test_filter": "test(language_parser_trait::)",
+      "title": "Define LanguageParser trait and wrap existing TS parser",
+      "verify_command": "cargo xtask verify --filter 'test(language_parser_trait::)'"
+    },
+    {
+      "completed_at": "2026-04-08T20:27:10.955919Z",
+      "context_files": [
+        "docs/kotlin-jvm-design.md",
+        "crates/parser/src/traits.rs",
+        "crates/parser/src/types.rs",
+        "crates/core/src/category.rs",
+        "crates/core/src/ids.rs",
+        "Cargo.toml"
+      ],
+      "deliverables": [
+        "crates/parser/src/kotlin.rs",
+        "crates/parser/src/lib.rs",
+        "crates/parser/Cargo.toml",
+        "crates/parser/tests/kotlin_parser_tests.rs"
+      ],
+      "depends_on": [
+        "CORE-001",
+        "PARSER-001"
+      ],
+      "id": "PARSER-002",
+      "interface_contract": "#[derive(Debug)] pub struct KotlinParser; impl LanguageParser for KotlinParser { fn languages(&self) -> &[Language] { &[Language::Kotlin] } fn parse(&self, source, path, file_id, interner, diagnostics) -> ParsedFile; } Extracts: import statements as ImportRecord (specifier = full qualified name e.g. 'com.example.UserService'), package declaration stored in annotations on ParsedFile. No export extraction for v1 — Kotlin doesn't have explicit export syntax.",
+      "objective": "Add tree-sitter and tree-sitter-kotlin dependencies. Implement KotlinParser that extracts import statements, package declarations from .kt files and produces ParsedFile.",
+      "smart": {
+        "actionable": "Yes — LanguageParser trait and ParsedFile types are in context_files",
+        "measurable": "cargo xtask verify --filter 'test(kotlin_parser::)' exits 0",
+        "relevant": "RESOLVER-001 consumes ParsedFile output; GRAPH-001 uses it for graph construction",
+        "specific": "Creates kotlin.rs with KotlinParser implementing LanguageParser, adds tree-sitter + tree-sitter-kotlin deps",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-08T20:27:10.444378Z",
+      "status": "done",
+      "test_file": "crates/parser/tests/kotlin_parser_tests.rs",
+      "test_filter": "test(kotlin_parser::)",
+      "title": "Implement KotlinParser with tree-sitter-kotlin",
+      "verify_command": "cargo xtask verify --filter 'test(kotlin_parser::)'"
+    },
+    {
+      "completed_at": "2026-04-08T20:27:11.905414Z",
+      "context_files": [
+        "docs/kotlin-jvm-design.md",
+        "crates/facts/src/custom/traits.rs",
+        "crates/facts/src/custom/mod.rs",
+        "crates/facts/src/custom/jest_mock.rs",
+        "crates/facts/src/custom/dynamic_require.rs",
+        "crates/facts/src/custom/react_lazy.rs",
+        "crates/facts/src/extract.rs",
+        "crates/core/src/category.rs"
+      ],
+      "deliverables": [
+        "crates/facts/src/custom/traits.rs",
+        "crates/facts/src/custom/jest_mock.rs",
+        "crates/facts/src/custom/dynamic_require.rs",
+        "crates/facts/src/custom/react_lazy.rs",
+        "crates/facts/src/extract.rs",
+        "crates/facts/tests/ast_context_tests.rs"
+      ],
+      "depends_on": [
+        "CORE-001"
+      ],
+      "id": "FACTS-001",
+      "interface_contract": "pub enum AstContext<'a> { TypeScript { program: &'a oxc_ast::ast::Program<'a>, is_tsx: bool }, Kotlin { tree: &'a tree_sitter::Tree } } CollectorContext.program field replaced with CollectorContext.ast: AstContext<'a>. CollectorContext.is_tsx field removed (moved into AstContext::TypeScript). All existing collectors updated to match AstContext::TypeScript. extract_file_fact updated to construct AstContext::TypeScript.",
+      "objective": "Replace the oxc-specific program field in CollectorContext with an AstContext enum that supports TypeScript (oxc) and Kotlin (tree-sitter) ASTs. Update existing collectors to match on the TypeScript variant.",
+      "smart": {
+        "actionable": "Yes — all collector files and traits are in context_files",
+        "measurable": "cargo xtask verify --filter 'test(ast_context::)' exits 0 AND all existing tests still pass",
+        "relevant": "FACTS-002 (Spring route collector) uses AstContext::Kotlin variant",
+        "specific": "Introduces AstContext enum in traits.rs, updates CollectorContext, updates all existing collectors to match TypeScript variant",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-08T20:27:11.421996Z",
+      "status": "done",
+      "test_file": "crates/facts/tests/ast_context_tests.rs",
+      "test_filter": "test(ast_context::)",
+      "title": "Generalize CollectorContext with AstContext enum for multi-language support",
+      "verify_command": "cargo xtask verify --filter 'test(ast_context::)'"
+    },
+    {
+      "completed_at": "2026-04-08T20:34:47.495971Z",
+      "context_files": [
+        "docs/kotlin-jvm-design.md",
+        "crates/resolver/src/types.rs",
+        "crates/resolver/src/lib.rs",
+        "crates/core/src/workspace.rs",
+        "crates/core/src/vfs.rs",
+        "crates/core/src/error.rs",
+        "crates/core/src/path.rs"
+      ],
+      "deliverables": [
+        "crates/resolver/src/kotlin.rs",
+        "crates/resolver/src/lib.rs",
+        "crates/resolver/tests/kotlin_resolver_tests.rs"
+      ],
+      "depends_on": [
+        "CORE-001",
+        "PARSER-002"
+      ],
+      "id": "RESOLVER-001",
+      "interface_contract": "#[derive(Debug)] pub struct KotlinResolver { source_roots: Vec<PathBuf>, workspace_packages: Vec<String> } impl KotlinResolver { pub fn new(source_roots: Vec<PathBuf>, workspace_packages: Vec<String>) -> Self; } impl Resolve for KotlinResolver { fn resolve(&self, specifier, from_file, interner, vfs) -> Result<ResolvedModule, Diagnostic>; } Resolution: split specifier on last dot -> (package_path, class_name). Map package_path dots to dir separators. For each source_root: check source_root/package_path/class_name.kt exists via vfs. If not found and package prefix matches a workspace package, return Unresolved. If package prefix matches no workspace package, return External.",
+      "objective": "Implement the Resolve trait for Kotlin using convention-based resolution: map fully-qualified import specifiers to file paths via package-to-directory + name-to-filename convention. Return External for non-workspace packages. Return Unresolved diagnostic when convention doesn't hold.",
+      "smart": {
+        "actionable": "Yes — Resolve trait, ResolvedModule, Vfs are in context_files",
+        "measurable": "cargo xtask verify --filter 'test(kotlin_resolver::)' exits 0",
+        "relevant": "GRAPH-001 uses this resolver for Kotlin import edge creation",
+        "specific": "Creates kotlin.rs with KotlinResolver implementing Resolve trait, updates lib.rs to export",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-08T20:34:46.982002Z",
+      "status": "done",
+      "test_file": "crates/resolver/tests/kotlin_resolver_tests.rs",
+      "test_filter": "test(kotlin_resolver::)",
+      "title": "Implement convention-based KotlinResolver",
+      "verify_command": "cargo xtask verify --filter 'test(kotlin_resolver::)'"
+    },
+    {
+      "completed_at": "2026-04-08T20:27:12.845484Z",
+      "context_files": [
+        "docs/kotlin-jvm-design.md",
+        "crates/core/src/workspace.rs",
+        "crates/core/src/vfs.rs",
+        "crates/discovery/src/lib.rs",
+        "crates/discovery/src/traits.rs",
+        "crates/discovery/src/types.rs"
+      ],
+      "deliverables": [
+        "crates/discovery/src/maven.rs",
+        "crates/discovery/src/lib.rs",
+        "crates/discovery/Cargo.toml",
+        "crates/discovery/tests/maven_discovery_tests.rs"
+      ],
+      "depends_on": [
+        "CORE-001"
+      ],
+      "id": "DISC-001",
+      "interface_contract": "#[derive(Debug)] pub struct MavenWorkspaceDiscovery; impl WorkspaceDiscovery for MavenWorkspaceDiscovery { fn discover(&self, root: &Path, vfs: &dyn Vfs) -> Result<WorkspaceTopology, DiagnosticBag>; } Parses root pom.xml for <modules>. For each module: parses module/pom.xml for <groupId>, <artifactId>, <dependencies>. Source roots: conventional src/main/kotlin, src/test/kotlin (checked via vfs). WorkspacePackage.name = groupId:artifactId. Returns empty topology if no pom.xml at root.",
+      "objective": "Implement WorkspaceDiscovery for Maven projects by parsing pom.xml files. Extract module list, inter-module dependencies, and source roots. No JVM required — pure XML parsing in Rust.",
+      "smart": {
+        "actionable": "Yes — WorkspaceDiscovery trait and WorkspaceTopology are in context_files",
+        "measurable": "cargo xtask verify --filter 'test(maven_discovery::)' exits 0",
+        "relevant": "GRAPH-001 uses workspace topology for Kotlin module boundary resolution",
+        "specific": "Creates maven.rs with MavenWorkspaceDiscovery implementing WorkspaceDiscovery, adds quick-xml dependency for XML parsing",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-08T20:27:12.375323Z",
+      "status": "done",
+      "test_file": "crates/discovery/tests/maven_discovery_tests.rs",
+      "test_filter": "test(maven_discovery::)",
+      "title": "Implement Maven workspace provider",
+      "verify_command": "cargo xtask verify --filter 'test(maven_discovery::)'"
+    },
+    {
+      "completed_at": "2026-04-09T06:52:48.598243Z",
+      "context_files": [
+        "docs/kotlin-jvm-design.md",
+        "crates/facts/src/extract.rs",
+        "crates/facts/src/collection.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/graph/src/base_build.rs",
+        "crates/parser/src/traits.rs",
+        "crates/parser/src/kotlin.rs",
+        "crates/resolver/src/kotlin.rs",
+        "crates/discovery/src/maven.rs",
+        "crates/core/src/category.rs"
+      ],
+      "deliverables": [
+        "crates/facts/src/extract.rs",
+        "crates/graph/src/facts_pipeline.rs",
+        "crates/graph/tests/kotlin_integration_tests.rs"
+      ],
+      "depends_on": [
+        "PARSER-002",
+        "RESOLVER-001",
+        "FACTS-001",
+        "DISC-001"
+      ],
+      "id": "GRAPH-001",
+      "interface_contract": "extract_file_fact dispatches to KotlinParser for Language::Kotlin files. FactsPipelineBuilder accepts a resolver registry or language-to-resolver mapping. Graph edges for Kotlin files use KotlinResolver. No changes to ImportGraph, AffectedSet, or FileNode — these are language-agnostic.",
+      "objective": "Update the facts extraction pipeline and graph construction to handle Kotlin files: use KotlinParser for .kt files, KotlinResolver for Kotlin import edges, Maven workspace topology. Affected-set computation requires no changes (language-agnostic).",
+      "smart": {
+        "actionable": "Yes — all pipeline files and Kotlin implementations are in context_files",
+        "measurable": "cargo xtask verify --filter 'test(kotlin_integration::)' exits 0",
+        "relevant": "FACTS-002 and CLI-001 build on this working pipeline",
+        "specific": "Updates extract.rs to dispatch Kotlin files to KotlinParser, updates facts_pipeline to use KotlinResolver for Kotlin edges",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-09T06:52:47.760459Z",
+      "status": "done",
+      "test_file": "crates/graph/tests/kotlin_integration_tests.rs",
+      "test_filter": "test(kotlin_integration::)",
+      "title": "Wire Kotlin parser and resolver into graph pipeline",
+      "verify_command": "cargo xtask verify --filter 'test(kotlin_integration::)'"
+    },
+    {
+      "completed_at": "2026-04-09T08:41:47.190052Z",
+      "context_files": [
+        "docs/kotlin-jvm-design.md",
+        "crates/facts/src/custom/traits.rs",
+        "crates/facts/src/custom/registry.rs",
+        "crates/facts/src/custom/mod.rs",
+        "crates/core/src/annotations.rs"
+      ],
+      "deliverables": [
+        "crates/facts/src/custom/kotlin_spring_route.rs",
+        "crates/facts/src/custom/mod.rs",
+        "crates/facts/tests/kotlin_spring_route_tests.rs"
+      ],
+      "depends_on": [
+        "FACTS-001",
+        "PARSER-002"
+      ],
+      "id": "FACTS-002",
+      "interface_contract": "#[derive(Debug)] pub struct KotlinSpringRouteCollector; impl FactCollector for KotlinSpringRouteCollector { fn name(&self) -> &str { \"KotlinSpringRoute\" } fn languages(&self) -> &[Language] { &[Language::Kotlin] } fn ast_requirement(&self) -> AstRequirement { AstRequirement::FullAst } fn collect(&self, ctx, interner, diagnostics) -> CollectorOutput; } Extraction: find @RestController/@Controller classes, extract class-level @RequestMapping path, compose with method-level @GetMapping/etc. Output: CollectorOutput with annotations containing 'spring.route' key mapping to Vec<SpringRoute> where SpringRoute { method: String, path: String }.",
+      "objective": "Create a KotlinSpringRouteCollector that extracts @RequestMapping/@GetMapping/@PostMapping/@PutMapping/@DeleteMapping/@PatchMapping annotations from Kotlin source files and produces spring.route annotations on graph nodes.",
+      "smart": {
+        "actionable": "Yes — FactCollector trait, AstContext::Kotlin, and Annotations API are in context_files",
+        "measurable": "cargo xtask verify --filter 'test(kotlin_spring_route::)' exits 0",
+        "relevant": "Enables route annotation output in affected-set for cross-language e2e test selection",
+        "specific": "Creates kotlin_spring_route.rs implementing FactCollector for Spring annotation extraction",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-09T08:41:46.702646Z",
+      "status": "done",
+      "test_file": "crates/facts/tests/kotlin_spring_route_tests.rs",
+      "test_filter": "test(kotlin_spring_route::)",
+      "title": "Implement Spring route facts collector",
+      "verify_command": "cargo xtask verify --filter 'test(kotlin_spring_route::)'"
+    },
+    {
+      "completed_at": "2026-04-09T08:41:48.103686Z",
+      "context_files": [
+        "docs/kotlin-jvm-design.md",
+        "crates/graph/src/affected.rs",
+        "crates/graph/src/types.rs",
+        "crates/core/src/annotations.rs",
+        "crates/napi/src/conversions.rs",
+        "crates/napi/src/graph_api.rs"
+      ],
+      "deliverables": [
+        "crates/napi/src/conversions.rs",
+        "crates/graph/src/affected.rs",
+        "crates/napi/tests/affected_annotations_tests.rs"
+      ],
+      "depends_on": [
+        "GRAPH-001"
+      ],
+      "id": "CLI-001",
+      "interface_contract": "JsAffectedFile gains annotations: HashMap<String, serde_json::Value> field. AffectedSet output includes FileNode.annotations for each affected file. CLI JSON affected output includes annotations object per file.",
+      "objective": "Update the affected-set output in both CLI and NAPI to include annotations on each affected node. Each affected file in the output should carry its node's annotations (e.g., spring.route entries).",
+      "smart": {
+        "actionable": "Yes — all relevant types are in context_files",
+        "measurable": "cargo xtask verify --filter 'test(affected_annotations::)' exits 0",
+        "relevant": "Enables consumers to extract spring.route annotations from affected-set output",
+        "specific": "Updates AffectedSet to carry annotations, updates JsAffectedFile conversion to include annotations",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-09T08:41:47.653963Z",
+      "status": "done",
+      "test_file": "crates/napi/tests/affected_annotations_tests.rs",
+      "test_filter": "test(affected_annotations::)",
+      "title": "Include annotations in affected-set CLI/NAPI JSON output",
+      "verify_command": "cargo xtask verify --filter 'test(affected_annotations::)'"
+    },
+    {
+      "completed_at": "2026-04-09T09:09:42.533423Z",
+      "context_files": [
+        "docs/kotlin-jvm-design.md",
+        "crates/core/src/workspace.rs",
+        "crates/core/src/vfs.rs",
+        "crates/discovery/src/lib.rs",
+        "crates/discovery/src/traits.rs"
+      ],
+      "deliverables": [
+        "crates/discovery/src/gradle.rs",
+        "crates/discovery/src/lib.rs",
+        "crates/discovery/Cargo.toml",
+        "crates/discovery/tests/gradle_discovery_tests.rs"
+      ],
+      "depends_on": [
+        "CORE-001"
+      ],
+      "id": "DISC-002",
+      "interface_contract": "#[derive(Debug)] pub struct GradleWorkspaceDiscovery; impl WorkspaceDiscovery for GradleWorkspaceDiscovery { fn discover(&self, root: &Path, vfs: &dyn Vfs) -> Result<WorkspaceTopology, DiagnosticBag>; } Uses jni crate to start JVM, load Gradle Tooling API, extract GradleProject model. Maps Gradle modules to WorkspacePackage entries with source roots. Hard error if JVM not found or Gradle extraction fails. Supports Gradle 6.x-8.x.",
+      "notes": "Requires JVM installed on build machine. Needs a small Java/Kotlin shim JAR for Gradle Tooling API interaction.",
+      "objective": "Implement WorkspaceDiscovery for Gradle projects using the Gradle Tooling API via JNI. Extract module list, source sets, inter-module dependencies. Hard error if JVM unavailable or Tooling API fails.",
+      "smart": {
+        "actionable": "Yes — WorkspaceDiscovery trait is in context_files, jni crate provides JVM interop",
+        "measurable": "cargo xtask verify --filter 'test(gradle_discovery::)' exits 0",
+        "relevant": "Required for Gradle-based Kotlin projects (majority of real-world usage)",
+        "specific": "Creates gradle.rs with GradleWorkspaceDiscovery using JNI to call Gradle Tooling API",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-09T08:59:42.534609Z",
+      "status": "done",
+      "test_file": "crates/discovery/tests/gradle_discovery_tests.rs",
+      "test_filter": "test(gradle_discovery::)",
+      "title": "Implement Gradle workspace provider via Gradle Tooling API",
+      "verify_command": "cargo xtask verify --filter 'test(gradle_discovery::)'"
+    },
+    {
+      "completed_at": "2026-04-09T09:43:04.270341Z",
+      "context_files": [
+        "docs/kotlin-jvm-design.md",
+        "crates/napi/src/graph_api.rs",
+        "crates/napi/src/conversions.rs",
+        "crates/graph/src/affected.rs",
+        "crates/graph/src/types.rs"
+      ],
+      "deliverables": [
+        "crates/jni/Cargo.toml",
+        "crates/jni/src/lib.rs",
+        "crates/jni/tests/jni_api_tests.rs"
+      ],
+      "depends_on": [
+        "GRAPH-001"
+      ],
+      "id": "JNI-001",
+      "interface_contract": "JNI exports: buildGraph(env, root, options) -> JSON string, getAffectedFiles(env, graph, changedFiles) -> JSON string, getAffectedTests(env, graph, changedFiles, testFiles) -> JSON string. Return types are JSON strings for simplicity in v1. Crate depends on jni crate.",
+      "objective": "Create the crates/jni/ crate that exposes Soll's graph and affected-set API to JVM consumers via JNI. Parallel to crates/napi/ for Node.js.",
+      "smart": {
+        "actionable": "Yes — napi crate provides the pattern, graph API types are in context_files",
+        "measurable": "cargo xtask verify --filter 'test(jni_api::)' exits 0",
+        "relevant": "JNI-002 (JUnit filter) consumes this API",
+        "specific": "Creates crates/jni/ with JNI binding functions for buildGraph, getAffectedFiles, getAffectedTests",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-09T09:38:16.009183Z",
+      "status": "done",
+      "test_file": "crates/jni/tests/jni_api_tests.rs",
+      "test_filter": "test(jni_api::)",
+      "title": "Create crates/jni/ with JVM-to-Rust binding surface",
+      "verify_command": "cargo xtask verify --filter 'test(jni_api::)'"
+    },
+    {
+      "completed_at": "2026-04-09T09:45:21.217765Z",
+      "context_files": [
+        "docs/kotlin-jvm-design.md",
+        "crates/jni/src/lib.rs"
+      ],
+      "deliverables": [
+        "crates/jni/kotlin/src/main/kotlin/dev/soll/junit/SollTestFilter.kt",
+        "crates/jni/kotlin/build.gradle.kts",
+        "crates/jni/tests/junit_filter_tests.rs"
+      ],
+      "depends_on": [
+        "JNI-001"
+      ],
+      "id": "JNI-002",
+      "interface_contract": "Kotlin class dev.marginallyuseful.soll.junit.SollTestFilter : PostDiscoveryFilter. Loads native library. Calls getAffectedTests via JNI. Tests not in affected list are excluded with reason 'Not affected by current changes'. Published as dev.marginallyuseful.soll:soll-junit artifact.",
+      "objective": "Create a JUnit 5 PostDiscoveryFilter that calls Soll via JNI to get the affected test list, then marks unaffected tests as skipped.",
+      "smart": {
+        "actionable": "Yes — JNI API from JNI-001 is the interface, JUnit 5 PostDiscoveryFilter API is well-documented",
+        "measurable": "cargo xtask verify --filter 'test(junit_filter::)' exits 0",
+        "relevant": "End-user integration point for Kotlin test selection in Gradle builds",
+        "specific": "Creates Kotlin JUnit filter class and Gradle build for the soll-junit artifact",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-09T09:43:14.128434Z",
+      "status": "done",
+      "test_file": "crates/jni/tests/junit_filter_tests.rs",
+      "test_filter": "test(junit_filter::)",
+      "title": "Implement JUnit PostDiscoveryFilter",
+      "verify_command": "cargo xtask verify --filter 'test(junit_filter::)'"
+    },
+    {
+      "completed_at": "2026-04-09T09:15:56.755446Z",
+      "context_files": [
+        "docs/kotlin-jvm-design.md",
+        "crates/resolver/src/kotlin.rs",
+        "crates/resolver/src/types.rs",
+        "crates/graph/src/reducer.rs",
+        "crates/core/src/workspace.rs"
+      ],
+      "deliverables": [
+        "crates/resolver/src/kotlin_index.rs",
+        "crates/resolver/src/lib.rs",
+        "crates/resolver/tests/kotlin_index_tests.rs"
+      ],
+      "depends_on": [
+        "RESOLVER-001"
+      ],
+      "id": "RESOLVER-002",
+      "interface_contract": "#[derive(Debug)] pub struct KotlinDeclarationIndex { entries: HashMap<(String, String), FileId> } impl KotlinDeclarationIndex { pub fn build(facts: &FactsMap, topology: &WorkspaceTopology) -> Self; pub fn resolve(&self, package: &str, name: &str, from_module: Option<&str>) -> Option<FileId>; } Internal visibility: declarations with internal modifier are only visible within their owning module. Activated via config, not default pipeline.",
+      "objective": "Create an optional reducer that builds a (package, name) to FileId index from parsed declarations, enabling precise resolution when the single-declaration-per-file convention doesn't hold. Includes internal visibility scoping per Gradle module.",
+      "smart": {
+        "actionable": "Yes — KotlinResolver, FactsMap, and WorkspaceTopology are in context_files",
+        "measurable": "cargo xtask verify --filter 'test(kotlin_declaration_index::)' exits 0",
+        "relevant": "Fallback for codebases that violate single-declaration-per-file convention",
+        "specific": "Creates kotlin_index.rs with KotlinDeclarationIndex for precise resolution of non-conventional codebases",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-09T09:09:59.852172Z",
+      "status": "done",
+      "test_file": "crates/resolver/tests/kotlin_index_tests.rs",
+      "test_filter": "test(kotlin_declaration_index::)",
+      "title": "Implement optional declaration index reducer",
+      "verify_command": "cargo xtask verify --filter 'test(kotlin_declaration_index::)'"
+    },
+    {
+      "completed_at": "2026-04-09T09:22:45.458515Z",
+      "context_files": [
+        "docs/kotlin-jvm-design.md",
+        "crates/graph/tests/kotlin_integration_tests.rs"
+      ],
+      "deliverables": [
+        "crates/integration-tests/tests/kotlin_oss_tests.rs"
+      ],
+      "depends_on": [
+        "GRAPH-001",
+        "FACTS-002"
+      ],
+      "id": "TEST-001",
+      "interface_contract": "Test module kotlin_oss with env var gating (SOLL_OSS=1). Clones spring-petclinic to a cache dir. Verifies: file discovery finds .kt files, parser extracts imports, resolver resolves cross-package imports, graph has correct edges, spring route annotations are extracted, affected-set for a controller change includes expected files.",
+      "objective": "Add OSS integration tests that clone spring-petclinic and validate the Kotlin parser, resolver, workspace provider, and Spring route collector against a real Spring Boot project.",
+      "smart": {
+        "actionable": "Yes — pattern established by existing TS integration tests, all Kotlin components are implemented",
+        "measurable": "cargo xtask verify --filter 'test(kotlin_oss::)' exits 0",
+        "relevant": "Validates the full Kotlin pipeline against a real-world Spring Boot project",
+        "specific": "Creates kotlin_oss_tests.rs with integration tests against spring-petclinic",
+        "timebound": "Yes — single session"
+      },
+      "started_at": "2026-04-09T09:16:09.836928Z",
+      "status": "done",
+      "test_file": "crates/integration-tests/tests/kotlin_oss_tests.rs",
+      "test_filter": "test(kotlin_oss::)",
+      "title": "OSS integration tests against spring-petclinic",
+      "verify_command": "cargo xtask verify --filter 'test(kotlin_oss::)'"
     }
   ]
 }

@@ -1,147 +1,5 @@
 {
   "$schema": "../tasks.schema.json",
-  "tasks": [
-    {
-      "id": "FILEID-001",
-      "title": "Add FileId::from_root_relative canonical constructor",
-      "status": "done",
-      "depends_on": [],
-      "objective": "Add a `from_root_relative` constructor to `FileId` that takes a `&RootRelativePath` and interns it, making the path-format invariant explicit at the type level.",
-      "context_files": [
-        "crates/core/src/ids.rs",
-        "crates/core/src/path.rs",
-        "crates/core/src/interner.rs",
-        "crates/core/tests/root_relative_file_id_tests.rs"
-      ],
-      "interface_contract": "impl FileId { pub fn from_root_relative(path: &RootRelativePath, interner: &mut Interner) -> Self { Self(interner.intern(path.as_str())) } }",
-      "test_file": "crates/core/tests/root_relative_file_id_tests.rs",
-      "test_filter": "root_relative_file_id",
-      "verify_command": "cargo xtask verify --filter root_relative_file_id",
-      "deliverables": [
-        "crates/core/src/ids.rs"
-      ],
-      "smart": {
-        "specific": "Add `FileId::from_root_relative(&RootRelativePath, &mut Interner) -> FileId` in crates/core/src/ids.rs. Requires importing RootRelativePath.",
-        "measurable": "cargo xtask verify --filter root_relative_file_id exits 0",
-        "actionable": "Yes — single method addition with existing types.",
-        "relevant": "All subsequent tasks depend on this constructor to enforce the root-relative invariant.",
-        "timebound": "Yes — single method, ~5 lines."
-      },
-      "started_at": "2026-04-04T20:58:45.245357Z",
-      "completed_at": "2026-04-04T21:00:23.034032Z"
-    },
-    {
-      "id": "FILEID-002",
-      "title": "Migrate facts collection and cache_convert to root-relative FileId interning",
-      "status": "done",
-      "depends_on": [
-        "FILEID-001"
-      ],
-      "objective": "Change `collection.rs` to intern the root-relative path (not the absolute VFS path) when creating FileIds, and update `cache_convert.rs::from_cached` to use `FileId::from_root_relative`. This fixes the core mismatch between fresh-parsed and cached FileIds.",
-      "context_files": [
-        "crates/facts/src/collection.rs",
-        "crates/facts/src/cache_convert.rs",
-        "crates/facts/src/extract.rs",
-        "crates/facts/src/types.rs",
-        "crates/core/src/ids.rs",
-        "crates/core/src/path.rs",
-        "crates/facts/tests/root_relative_interning_tests.rs"
-      ],
-      "interface_contract": "In collection.rs: compute RootRelativePath before FileId, intern via FileId::from_root_relative. In cache_convert.rs: replace `FileId::new(interner.intern(&cached.path))` with `FileId::from_root_relative(&RootRelativePath::new(cached.path.clone()), interner)`.",
-      "test_file": "crates/facts/tests/root_relative_interning_tests.rs",
-      "test_filter": "root_relative_interning",
-      "verify_command": "cargo xtask verify --filter root_relative_interning",
-      "deliverables": [
-        "crates/facts/src/collection.rs",
-        "crates/facts/src/cache_convert.rs"
-      ],
-      "smart": {
-        "specific": "Two files: collection.rs line ~247 and cache_convert.rs line ~79. Both switch to FileId::from_root_relative.",
-        "measurable": "cargo xtask verify --filter root_relative_interning exits 0",
-        "actionable": "Yes — context_files contain the exact lines to change.",
-        "relevant": "Fixes the core cache/fresh mismatch. FILEID-003 depends on consistent FileId format.",
-        "timebound": "Yes — two surgical edits."
-      },
-      "notes": "collection.rs currently interns absolute path at line 247. The RootRelativePath is computed later in extract_file_fact. Need to compute it earlier or restructure the flow.",
-      "started_at": "2026-04-04T21:01:05.141179Z",
-      "completed_at": "2026-04-04T21:08:35.851979Z"
-    },
-    {
-      "id": "FILEID-003",
-      "title": "Migrate file_set, extension_index, and pipeline from_path to root-relative",
-      "status": "done",
-      "depends_on": [
-        "FILEID-002"
-      ],
-      "objective": "Change the file_set and extension_index in graph_builder.rs to contain root-relative path strings. Update the pipeline's `from_path` to use root-relative PathBuf. Update extension_probe and workspace reducers to intern root-relative FileIds.",
-      "context_files": [
-        "crates/cli/src/graph_builder.rs",
-        "crates/graph/src/reducer/pipeline.rs",
-        "crates/graph/src/reducer/builtins/extension_probe.rs",
-        "crates/graph/src/reducer/builtins/workspace.rs",
-        "crates/graph/src/reducer/types.rs",
-        "crates/core/src/path.rs",
-        "crates/resolver/src/extension_probing.rs",
-        "crates/graph/tests/root_relative_pipeline_tests.rs"
-      ],
-      "interface_contract": "graph_builder.rs: `file_set.insert(RootRelativePath::from_absolute(&normalize_path(p), root).map(|r| r.as_str().to_owned()))`. pipeline.rs: `from_path = PathBuf::from(fact.path.as_str())`. extension_probe.rs: use `FileId::from_root_relative` or `FileId::new(ctx.interner.intern(root_rel_str))` for all resolved paths. workspace.rs: strip root from resolved_path, intern root-relative.",
-      "test_file": "crates/graph/tests/root_relative_pipeline_tests.rs",
-      "test_filter": "root_relative_pipeline",
-      "verify_command": "cargo xtask verify --filter root_relative_pipeline",
-      "deliverables": [
-        "crates/cli/src/graph_builder.rs",
-        "crates/graph/src/reducer/pipeline.rs",
-        "crates/graph/src/reducer/builtins/extension_probe.rs",
-        "crates/graph/src/reducer/builtins/workspace.rs"
-      ],
-      "smart": {
-        "specific": "Four production files: graph_builder.rs (file_set construction), pipeline.rs (from_path), extension_probe.rs (FileId interning), workspace.rs (FileId interning).",
-        "measurable": "cargo xtask verify --filter root_relative_pipeline exits 0",
-        "actionable": "Yes — all call sites identified in context_files.",
-        "relevant": "Makes all graph FileIds root-relative. FILEID-004 depends on this for CLI lookup.",
-        "timebound": "Yes — mechanical changes to 4 files."
-      },
-      "notes": "The VFS fallback in extension_probe needs root prepended for file existence check, then root stripped for interning. Pipeline cache key (dir\\0specifier) must use forward-slash separator since paths are now root-relative (not OS-native).",
-      "started_at": "2026-04-04T21:09:44.784031Z",
-      "completed_at": "2026-04-04T21:13:55.793381Z"
-    },
-    {
-      "id": "FILEID-004",
-      "title": "Migrate CLI changed-file lookup and NAPI to root-relative",
-      "status": "done",
-      "depends_on": [
-        "FILEID-003"
-      ],
-      "objective": "Update the CLI's changed-file-to-FileId lookup in main.rs to convert absolute paths to root-relative before looking up in the interner. Update NAPI layer if needed. Fix any remaining test failures from the migration.",
-      "context_files": [
-        "crates/cli/src/main.rs",
-        "crates/napi/src/graph_api.rs",
-        "crates/core/src/path.rs",
-        "crates/cli/tests/affected_cli_tests.rs",
-        "crates/cli/tests/lockfile_cli_tests.rs",
-        "crates/cli/tests/explain_tests.rs",
-        "crates/integration-tests/src/parse_helper.rs"
-      ],
-      "interface_contract": "In main.rs: replace `interner.lookup(&abs.to_string_lossy())` with `RootRelativePath::from_absolute(&abs, &root).and_then(|rel| interner.lookup(rel.as_str()))`. In NAPI: same pattern where applicable.",
-      "test_file": "crates/cli/tests/affected_cli_tests.rs",
-      "test_filter": "affected_cli",
-      "verify_command": "cargo xtask verify",
-      "deliverables": [
-        "crates/cli/src/main.rs",
-        "crates/napi/src/graph_api.rs"
-      ],
-      "smart": {
-        "specific": "CLI main.rs line ~319-321 changed-file lookup. NAPI graph_api.rs lines ~105 and ~166.",
-        "measurable": "Full cargo xtask verify exits 0 (all tests pass after migration)",
-        "actionable": "Yes — exact lines identified.",
-        "relevant": "Final task — completes the migration. All FileIds now consistently root-relative.",
-        "timebound": "Yes — two files, surgical edits plus test fixups."
-      },
-      "notes": "This task also serves as the cleanup pass: run the full test suite and fix any remaining test failures caused by the absolute→root-relative migration in earlier tasks.",
-      "started_at": "2026-04-04T21:14:36.000752Z",
-      "completed_at": "2026-04-04T21:17:09.202319Z"
-    }
-  ],
   "phases": [
     {
       "id": 1,
@@ -170,6 +28,148 @@
       "task_ids": [
         "FILEID-004"
       ]
+    }
+  ],
+  "tasks": [
+    {
+      "completed_at": "2026-04-04T21:00:23.034032Z",
+      "context_files": [
+        "crates/core/src/ids.rs",
+        "crates/core/src/path.rs",
+        "crates/core/src/interner.rs",
+        "crates/core/tests/root_relative_file_id_tests.rs"
+      ],
+      "deliverables": [
+        "crates/core/src/ids.rs"
+      ],
+      "depends_on": [],
+      "id": "FILEID-001",
+      "interface_contract": "impl FileId { pub fn from_root_relative(path: &RootRelativePath, interner: &mut Interner) -> Self { Self(interner.intern(path.as_str())) } }",
+      "objective": "Add a `from_root_relative` constructor to `FileId` that takes a `&RootRelativePath` and interns it, making the path-format invariant explicit at the type level.",
+      "smart": {
+        "actionable": "Yes — single method addition with existing types.",
+        "measurable": "cargo xtask verify --filter root_relative_file_id exits 0",
+        "relevant": "All subsequent tasks depend on this constructor to enforce the root-relative invariant.",
+        "specific": "Add `FileId::from_root_relative(&RootRelativePath, &mut Interner) -> FileId` in crates/core/src/ids.rs. Requires importing RootRelativePath.",
+        "timebound": "Yes — single method, ~5 lines."
+      },
+      "started_at": "2026-04-04T20:58:45.245357Z",
+      "status": "done",
+      "test_file": "crates/core/tests/root_relative_file_id_tests.rs",
+      "test_filter": "root_relative_file_id",
+      "title": "Add FileId::from_root_relative canonical constructor",
+      "verify_command": "cargo xtask verify --filter root_relative_file_id"
+    },
+    {
+      "completed_at": "2026-04-04T21:08:35.851979Z",
+      "context_files": [
+        "crates/facts/src/collection.rs",
+        "crates/facts/src/cache_convert.rs",
+        "crates/facts/src/extract.rs",
+        "crates/facts/src/types.rs",
+        "crates/core/src/ids.rs",
+        "crates/core/src/path.rs",
+        "crates/facts/tests/root_relative_interning_tests.rs"
+      ],
+      "deliverables": [
+        "crates/facts/src/collection.rs",
+        "crates/facts/src/cache_convert.rs"
+      ],
+      "depends_on": [
+        "FILEID-001"
+      ],
+      "id": "FILEID-002",
+      "interface_contract": "In collection.rs: compute RootRelativePath before FileId, intern via FileId::from_root_relative. In cache_convert.rs: replace `FileId::new(interner.intern(&cached.path))` with `FileId::from_root_relative(&RootRelativePath::new(cached.path.clone()), interner)`.",
+      "notes": "collection.rs currently interns absolute path at line 247. The RootRelativePath is computed later in extract_file_fact. Need to compute it earlier or restructure the flow.",
+      "objective": "Change `collection.rs` to intern the root-relative path (not the absolute VFS path) when creating FileIds, and update `cache_convert.rs::from_cached` to use `FileId::from_root_relative`. This fixes the core mismatch between fresh-parsed and cached FileIds.",
+      "smart": {
+        "actionable": "Yes — context_files contain the exact lines to change.",
+        "measurable": "cargo xtask verify --filter root_relative_interning exits 0",
+        "relevant": "Fixes the core cache/fresh mismatch. FILEID-003 depends on consistent FileId format.",
+        "specific": "Two files: collection.rs line ~247 and cache_convert.rs line ~79. Both switch to FileId::from_root_relative.",
+        "timebound": "Yes — two surgical edits."
+      },
+      "started_at": "2026-04-04T21:01:05.141179Z",
+      "status": "done",
+      "test_file": "crates/facts/tests/root_relative_interning_tests.rs",
+      "test_filter": "root_relative_interning",
+      "title": "Migrate facts collection and cache_convert to root-relative FileId interning",
+      "verify_command": "cargo xtask verify --filter root_relative_interning"
+    },
+    {
+      "completed_at": "2026-04-04T21:13:55.793381Z",
+      "context_files": [
+        "crates/cli/src/graph_builder.rs",
+        "crates/graph/src/reducer/pipeline.rs",
+        "crates/graph/src/reducer/builtins/extension_probe.rs",
+        "crates/graph/src/reducer/builtins/workspace.rs",
+        "crates/graph/src/reducer/types.rs",
+        "crates/core/src/path.rs",
+        "crates/resolver/src/extension_probing.rs",
+        "crates/graph/tests/root_relative_pipeline_tests.rs"
+      ],
+      "deliverables": [
+        "crates/cli/src/graph_builder.rs",
+        "crates/graph/src/reducer/pipeline.rs",
+        "crates/graph/src/reducer/builtins/extension_probe.rs",
+        "crates/graph/src/reducer/builtins/workspace.rs"
+      ],
+      "depends_on": [
+        "FILEID-002"
+      ],
+      "id": "FILEID-003",
+      "interface_contract": "graph_builder.rs: `file_set.insert(RootRelativePath::from_absolute(&normalize_path(p), root).map(|r| r.as_str().to_owned()))`. pipeline.rs: `from_path = PathBuf::from(fact.path.as_str())`. extension_probe.rs: use `FileId::from_root_relative` or `FileId::new(ctx.interner.intern(root_rel_str))` for all resolved paths. workspace.rs: strip root from resolved_path, intern root-relative.",
+      "notes": "The VFS fallback in extension_probe needs root prepended for file existence check, then root stripped for interning. Pipeline cache key (dir\\0specifier) must use forward-slash separator since paths are now root-relative (not OS-native).",
+      "objective": "Change the file_set and extension_index in graph_builder.rs to contain root-relative path strings. Update the pipeline's `from_path` to use root-relative PathBuf. Update extension_probe and workspace reducers to intern root-relative FileIds.",
+      "smart": {
+        "actionable": "Yes — all call sites identified in context_files.",
+        "measurable": "cargo xtask verify --filter root_relative_pipeline exits 0",
+        "relevant": "Makes all graph FileIds root-relative. FILEID-004 depends on this for CLI lookup.",
+        "specific": "Four production files: graph_builder.rs (file_set construction), pipeline.rs (from_path), extension_probe.rs (FileId interning), workspace.rs (FileId interning).",
+        "timebound": "Yes — mechanical changes to 4 files."
+      },
+      "started_at": "2026-04-04T21:09:44.784031Z",
+      "status": "done",
+      "test_file": "crates/graph/tests/root_relative_pipeline_tests.rs",
+      "test_filter": "root_relative_pipeline",
+      "title": "Migrate file_set, extension_index, and pipeline from_path to root-relative",
+      "verify_command": "cargo xtask verify --filter root_relative_pipeline"
+    },
+    {
+      "completed_at": "2026-04-04T21:17:09.202319Z",
+      "context_files": [
+        "crates/cli/src/main.rs",
+        "crates/napi/src/graph_api.rs",
+        "crates/core/src/path.rs",
+        "crates/cli/tests/affected_cli_tests.rs",
+        "crates/cli/tests/lockfile_cli_tests.rs",
+        "crates/cli/tests/explain_tests.rs",
+        "crates/integration-tests/src/parse_helper.rs"
+      ],
+      "deliverables": [
+        "crates/cli/src/main.rs",
+        "crates/napi/src/graph_api.rs"
+      ],
+      "depends_on": [
+        "FILEID-003"
+      ],
+      "id": "FILEID-004",
+      "interface_contract": "In main.rs: replace `interner.lookup(&abs.to_string_lossy())` with `RootRelativePath::from_absolute(&abs, &root).and_then(|rel| interner.lookup(rel.as_str()))`. In NAPI: same pattern where applicable.",
+      "notes": "This task also serves as the cleanup pass: run the full test suite and fix any remaining test failures caused by the absolute→root-relative migration in earlier tasks.",
+      "objective": "Update the CLI's changed-file-to-FileId lookup in main.rs to convert absolute paths to root-relative before looking up in the interner. Update NAPI layer if needed. Fix any remaining test failures from the migration.",
+      "smart": {
+        "actionable": "Yes — exact lines identified.",
+        "measurable": "Full cargo xtask verify exits 0 (all tests pass after migration)",
+        "relevant": "Final task — completes the migration. All FileIds now consistently root-relative.",
+        "specific": "CLI main.rs line ~319-321 changed-file lookup. NAPI graph_api.rs lines ~105 and ~166.",
+        "timebound": "Yes — two files, surgical edits plus test fixups."
+      },
+      "started_at": "2026-04-04T21:14:36.000752Z",
+      "status": "done",
+      "test_file": "crates/cli/tests/affected_cli_tests.rs",
+      "test_filter": "affected_cli",
+      "title": "Migrate CLI changed-file lookup and NAPI to root-relative",
+      "verify_command": "cargo xtask verify"
     }
   ]
 }

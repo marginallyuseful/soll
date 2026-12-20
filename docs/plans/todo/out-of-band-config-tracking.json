@@ -1,18 +1,41 @@
 {
   "$schema": "../tasks.schema.json",
   "phases": [
-    { "id": 1, "name": "Vite Config", "task_ids": ["OOB-001", "OOB-002"] },
-    { "id": 2, "name": "Tsconfig Dependency", "task_ids": ["OOB-003", "OOB-004"] },
-    { "id": 3, "name": "CSS Pipeline", "task_ids": ["OOB-005", "OOB-006"] },
-    { "id": 4, "name": "Playwright Config", "task_ids": ["OOB-007", "OOB-008"] }
+    {
+      "id": 1,
+      "name": "Vite Config",
+      "task_ids": [
+        "OOB-001",
+        "OOB-002"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Tsconfig Dependency",
+      "task_ids": [
+        "OOB-003",
+        "OOB-004"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "CSS Pipeline",
+      "task_ids": [
+        "OOB-005",
+        "OOB-006"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "Playwright Config",
+      "task_ids": [
+        "OOB-007",
+        "OOB-008"
+      ]
+    }
   ],
   "tasks": [
     {
-      "id": "OOB-001",
-      "title": "Add ViteConfigCollector and ViteConfigPlugin",
-      "status": "pending",
-      "depends_on": [],
-      "objective": "Create a fact collector that discovers vite.config.{ts,js,mjs,mts,cjs,cts} files by filename convention and annotates them with a 'vite_config' marker. Wire it into the plugin system via a new ViteConfigPlugin.",
       "context_files": [
         "docs/briefs/out-of-band-config-tracking.md",
         "crates/facts/src/custom/bun_config.rs",
@@ -22,10 +45,6 @@
         "crates/plugin/src/traits.rs",
         "crates/graph/src/reducer/builtins/bundler.rs"
       ],
-      "interface_contract": "// crates/facts/src/custom/vite_config.rs\n\npub const VITE_CONFIG_KEY: AnnotationKey<String> = AnnotationKey::new(\"vite_config\", TypeTag::String);\npub const VITE_CONFIG_VALUE: &str = \"vite_config\";\n\n#[derive(Debug)]\npub struct ViteConfigCollector { file_filter: FileFilter }\n\nimpl ViteConfigCollector {\n    pub fn new() -> Self  // file_filter = FileFilter::Glob(vec![\"**/vite.config.*\"])\n}\n\nimpl FactCollector for ViteConfigCollector {\n    fn name(&self) -> &str { \"ViteConfig\" }\n    fn languages(&self) -> &[Language] { &[Language::TypeScript, Language::JavaScript] }\n    fn ast_requirement(&self) -> AstRequirement { AstRequirement::None }\n    fn file_filter(&self) -> Option<&FileFilter> { Some(&self.file_filter) }\n    fn collect(&self, ctx, interner, diagnostics) -> CollectorOutput\n    // Sets VITE_CONFIG_KEY annotation with value VITE_CONFIG_VALUE on matching files\n}\n\n// crates/plugin/src/builtins/vite_config.rs\n\n#[derive(Debug)]\npub struct ViteConfigPlugin;\n\nimpl Plugin for ViteConfigPlugin {\n    fn name(&self) -> &str { \"vite-config\" }\n    fn features(&self) -> Vec<PluginFeature>  // single feature: \"config-tracking\", default_enabled: true\n    fn fact_collectors(&self, enabled) -> Vec<Box<dyn FactCollector>>  // returns [ViteConfigCollector] when enabled\n    fn graph_reducers(&self, _enabled) -> Vec<Box<dyn GraphReducer>> { vec![] }  // reducer is provision-gated in compose_pipeline, not here\n}",
-      "test_file": "crates/facts/tests/vite_config_collector_tests.rs",
-      "test_filter": "test(/vite_config_collector/)",
-      "verify_command": "cargo xtask verify --filter 'test(/vite_config_collector/)'",
       "deliverables": [
         "crates/facts/src/custom/vite_config.rs",
         "crates/facts/src/custom/mod.rs",
@@ -33,24 +52,25 @@
         "crates/plugin/src/builtins/vite_config.rs",
         "crates/plugin/src/builtins/mod.rs"
       ],
+      "depends_on": [],
+      "id": "OOB-001",
+      "interface_contract": "// crates/facts/src/custom/vite_config.rs\n\npub const VITE_CONFIG_KEY: AnnotationKey<String> = AnnotationKey::new(\"vite_config\", TypeTag::String);\npub const VITE_CONFIG_VALUE: &str = \"vite_config\";\n\n#[derive(Debug)]\npub struct ViteConfigCollector { file_filter: FileFilter }\n\nimpl ViteConfigCollector {\n    pub fn new() -> Self  // file_filter = FileFilter::Glob(vec![\"**/vite.config.*\"])\n}\n\nimpl FactCollector for ViteConfigCollector {\n    fn name(&self) -> &str { \"ViteConfig\" }\n    fn languages(&self) -> &[Language] { &[Language::TypeScript, Language::JavaScript] }\n    fn ast_requirement(&self) -> AstRequirement { AstRequirement::None }\n    fn file_filter(&self) -> Option<&FileFilter> { Some(&self.file_filter) }\n    fn collect(&self, ctx, interner, diagnostics) -> CollectorOutput\n    // Sets VITE_CONFIG_KEY annotation with value VITE_CONFIG_VALUE on matching files\n}\n\n// crates/plugin/src/builtins/vite_config.rs\n\n#[derive(Debug)]\npub struct ViteConfigPlugin;\n\nimpl Plugin for ViteConfigPlugin {\n    fn name(&self) -> &str { \"vite-config\" }\n    fn features(&self) -> Vec<PluginFeature>  // single feature: \"config-tracking\", default_enabled: true\n    fn fact_collectors(&self, enabled) -> Vec<Box<dyn FactCollector>>  // returns [ViteConfigCollector] when enabled\n    fn graph_reducers(&self, _enabled) -> Vec<Box<dyn GraphReducer>> { vec![] }  // reducer is provision-gated in compose_pipeline, not here\n}",
+      "notes": "The collector uses file_filter() (not data_file_filter()) since vite.config.* are TS/JS source files. AstRequirement::None because we only set a marker annotation — no AST walking needed. The glob pattern **/vite.config.* matches vite.config.ts, vite.config.js, vite.config.mjs, vite.config.mts, vite.config.cjs, vite.config.cts. The reducer is NOT returned by the plugin — it's provision-gated directly in compose_pipeline (same pattern as BundlerReducer).",
+      "objective": "Create a fact collector that discovers vite.config.{ts,js,mjs,mts,cjs,cts} files by filename convention and annotates them with a 'vite_config' marker. Wire it into the plugin system via a new ViteConfigPlugin.",
       "smart": {
-        "specific": "New vite_config.rs collector with VITE_CONFIG_KEY/VALUE constants, ViteConfigCollector struct with file_filter glob. New ViteConfigPlugin in plugin/builtins/. Register plugin in default_plugins().",
-        "measurable": "cargo xtask verify --filter 'test(/vite_config_collector/)' exits 0",
         "actionable": "Yes — BunConfigCollector and BunPlugin provide exact patterns to follow. File filter glob is straightforward.",
+        "measurable": "cargo xtask verify --filter 'test(/vite_config_collector/)' exits 0",
         "relevant": "OOB-002 (ViteConfigReducer) reads the VITE_CONFIG_KEY annotation set by this collector.",
+        "specific": "New vite_config.rs collector with VITE_CONFIG_KEY/VALUE constants, ViteConfigCollector struct with file_filter glob. New ViteConfigPlugin in plugin/builtins/. Register plugin in default_plugins().",
         "timebound": "Yes"
       },
-      "notes": "The collector uses file_filter() (not data_file_filter()) since vite.config.* are TS/JS source files. AstRequirement::None because we only set a marker annotation — no AST walking needed. The glob pattern **/vite.config.* matches vite.config.ts, vite.config.js, vite.config.mjs, vite.config.mts, vite.config.cjs, vite.config.cts. The reducer is NOT returned by the plugin — it's provision-gated directly in compose_pipeline (same pattern as BundlerReducer).",
-      "assignee": null,
-      "started_at": null,
-      "completed_at": null
+      "status": "pending",
+      "test_file": "crates/facts/tests/vite_config_collector_tests.rs",
+      "test_filter": "test(/vite_config_collector/)",
+      "title": "Add ViteConfigCollector and ViteConfigPlugin",
+      "verify_command": "cargo xtask verify --filter 'test(/vite_config_collector/)'"
     },
     {
-      "id": "OOB-002",
-      "title": "Add ViteConfigReducer and wire into pipeline",
-      "status": "pending",
-      "depends_on": ["OOB-001"],
-      "objective": "Create a graph reducer that finds all vite_config-annotated nodes and all chunk nodes, then adds chunk→vite.config edges. Wire it into compose_pipeline after BundlerReducer, gated by analysis.bundler.",
       "context_files": [
         "docs/briefs/out-of-band-config-tracking.md",
         "crates/graph/src/reducer/builtins/bundler.rs",
@@ -61,34 +81,33 @@
         "crates/graph/tests/bundler_reducer_tests.rs",
         "crates/facts/src/custom/vite_config.rs"
       ],
-      "interface_contract": "// crates/graph/src/reducer/builtins/vite_config.rs\n\nuse crate::reducer::builtins::bundler::{CHUNK_KIND_KEY, CHUNK_KIND_VALUE};\nuse soll_facts::custom::vite_config::{VITE_CONFIG_KEY, VITE_CONFIG_VALUE};\n\n#[derive(Debug)]\npub struct ViteConfigReducer;\n\nimpl ViteConfigReducer {\n    pub fn new() -> Self { Self }\n}\n\nimpl GraphReducer for ViteConfigReducer {\n    fn name(&self) -> &str { \"ViteConfig\" }\n    fn reduce(&self, ctx: &mut ReducerContext<'_>)\n    // 1. Collect all node IDs with VITE_CONFIG_KEY == VITE_CONFIG_VALUE\n    // 2. Collect all node IDs with CHUNK_KIND_KEY == CHUNK_KIND_VALUE\n    // 3. For each (chunk, config) pair: add FileEdge { from: chunk, to: config, kind: EdgeKind::Resolved, is_type_only: false, symbol_flow: None }\n    // 4. No-op when either list is empty\n}\n\n// In compose_pipeline (crates/graph/src/compose.rs):\n// After BundlerReducer (step 9b), add:\n//   if config.analysis.bundler {\n//       p = p.add_graph_reducer(ViteConfigReducer::new());\n//   }",
-      "test_file": "crates/graph/tests/vite_config_reducer_tests.rs",
-      "test_filter": "test(/vite_config_reducer/)",
-      "verify_command": "cargo xtask verify --filter 'test(/vite_config_reducer/)'",
       "deliverables": [
         "crates/graph/src/reducer/builtins/vite_config.rs",
         "crates/graph/src/reducer/builtins/mod.rs",
         "crates/graph/src/compose.rs",
         "crates/graph/tests/vite_config_reducer_tests.rs"
       ],
+      "depends_on": [
+        "OOB-001"
+      ],
+      "id": "OOB-002",
+      "interface_contract": "// crates/graph/src/reducer/builtins/vite_config.rs\n\nuse crate::reducer::builtins::bundler::{CHUNK_KIND_KEY, CHUNK_KIND_VALUE};\nuse soll_facts::custom::vite_config::{VITE_CONFIG_KEY, VITE_CONFIG_VALUE};\n\n#[derive(Debug)]\npub struct ViteConfigReducer;\n\nimpl ViteConfigReducer {\n    pub fn new() -> Self { Self }\n}\n\nimpl GraphReducer for ViteConfigReducer {\n    fn name(&self) -> &str { \"ViteConfig\" }\n    fn reduce(&self, ctx: &mut ReducerContext<'_>)\n    // 1. Collect all node IDs with VITE_CONFIG_KEY == VITE_CONFIG_VALUE\n    // 2. Collect all node IDs with CHUNK_KIND_KEY == CHUNK_KIND_VALUE\n    // 3. For each (chunk, config) pair: add FileEdge { from: chunk, to: config, kind: EdgeKind::Resolved, is_type_only: false, symbol_flow: None }\n    // 4. No-op when either list is empty\n}\n\n// In compose_pipeline (crates/graph/src/compose.rs):\n// After BundlerReducer (step 9b), add:\n//   if config.analysis.bundler {\n//       p = p.add_graph_reducer(ViteConfigReducer::new());\n//   }",
+      "notes": "Tests should cover: (1) no chunk nodes → no-op, (2) no vite_config nodes → no-op, (3) 2 chunks + 1 vite config → 2 edges, (4) verify affected-set traversal from vite.config reaches chunks. Use tempdir + write_snapshot for chunk node setup (same as bundler_reducer_tests.rs). The vite_config node must be created separately with the VITE_CONFIG_KEY annotation since it's a source file node, not a plugin snapshot node.",
+      "objective": "Create a graph reducer that finds all vite_config-annotated nodes and all chunk nodes, then adds chunk→vite.config edges. Wire it into compose_pipeline after BundlerReducer, gated by analysis.bundler.",
       "smart": {
-        "specific": "New vite_config.rs reducer. Adds module declaration in builtins/mod.rs. Adds ViteConfigReducer::new() in compose_pipeline after BundlerReducer, gated by config.analysis.bundler.",
-        "measurable": "cargo xtask verify --filter 'test(/vite_config_reducer/)' exits 0",
         "actionable": "Yes — BundlerReducer tests show exact graph setup pattern. CHUNK_KIND_KEY and VITE_CONFIG_KEY constants are defined.",
+        "measurable": "cargo xtask verify --filter 'test(/vite_config_reducer/)' exits 0",
         "relevant": "Completes Vite config family. Affected-set BFS now traverses vite.config.ts → all chunks → all browser tests.",
+        "specific": "New vite_config.rs reducer. Adds module declaration in builtins/mod.rs. Adds ViteConfigReducer::new() in compose_pipeline after BundlerReducer, gated by config.analysis.bundler.",
         "timebound": "Yes"
       },
-      "notes": "Tests should cover: (1) no chunk nodes → no-op, (2) no vite_config nodes → no-op, (3) 2 chunks + 1 vite config → 2 edges, (4) verify affected-set traversal from vite.config reaches chunks. Use tempdir + write_snapshot for chunk node setup (same as bundler_reducer_tests.rs). The vite_config node must be created separately with the VITE_CONFIG_KEY annotation since it's a source file node, not a plugin snapshot node.",
-      "assignee": null,
-      "started_at": null,
-      "completed_at": null
+      "status": "pending",
+      "test_file": "crates/graph/tests/vite_config_reducer_tests.rs",
+      "test_filter": "test(/vite_config_reducer/)",
+      "title": "Add ViteConfigReducer and wire into pipeline",
+      "verify_command": "cargo xtask verify --filter 'test(/vite_config_reducer/)'"
     },
     {
-      "id": "OOB-003",
-      "title": "Extend TsconfigStore and add TsconfigDepCollector",
-      "status": "pending",
-      "depends_on": [],
-      "objective": "Add a tsconfig_path field to TsconfigPaths so the governing tsconfig file path is available to consumers. Create a fact collector that discovers tsconfig.json files as data files, extracts the 'extends' target (if any), and stores both a tsconfig_dep marker and the extends path as annotations.",
       "context_files": [
         "docs/briefs/out-of-band-config-tracking.md",
         "crates/resolver/src/tsconfig.rs",
@@ -97,10 +116,6 @@
         "crates/plugin/src/builtins/bun.rs",
         "crates/plugin/src/builtins/mod.rs"
       ],
-      "interface_contract": "// crates/resolver/src/tsconfig.rs — extend TsconfigPaths:\n\npub struct TsconfigPaths {\n    pub tsconfig_path: PathBuf,  // NEW: absolute path to the tsconfig.json that was parsed\n    pub base_url: PathBuf,\n    pub paths: Vec<(String, Vec<String>)>,\n}\n\n// Set tsconfig_path in parse_tsconfig_paths_inner() to the resolved tsconfig_path argument.\n// The extends-parent's tsconfig_path is its own path (already the argument to the recursive call).\n\n// crates/facts/src/custom/tsconfig_dep.rs\n\npub const TSCONFIG_DEP_KEY: AnnotationKey<String> = AnnotationKey::new(\"tsconfig_dep\", TypeTag::String);\npub const TSCONFIG_DEP_VALUE: &str = \"tsconfig_dep\";\npub const TSCONFIG_EXTENDS_KEY: AnnotationKey<String> = AnnotationKey::new(\"tsconfig_extends\", TypeTag::String);\n\n#[derive(Debug)]\npub struct TsconfigDepCollector { data_file_filter: FileFilter }\n\nimpl TsconfigDepCollector {\n    pub fn new() -> Self  // data_file_filter = FileFilter::Glob(vec![\"**/tsconfig.json\", \"**/tsconfig.*.json\"])\n}\n\nimpl FactCollector for TsconfigDepCollector {\n    fn name(&self) -> &str { \"TsconfigDep\" }\n    fn languages(&self) -> &[Language] { &[] }  // data files only, no source languages\n    fn ast_requirement(&self) -> AstRequirement { AstRequirement::None }\n    fn data_file_filter(&self) -> Option<&FileFilter> { Some(&self.data_file_filter) }\n    fn collect(&self, ctx, interner, diagnostics) -> CollectorOutput\n    // ctx.ast is AstContext::Json { value }\n    // 1. Set TSCONFIG_DEP_KEY annotation with value TSCONFIG_DEP_VALUE\n    // 2. If value[\"extends\"] is a string, set TSCONFIG_EXTENDS_KEY annotation with the extends path\n    //    (resolve relative to the tsconfig's directory, convert to root-relative)\n}\n\n// crates/plugin/src/builtins/tsconfig_dep.rs\n\n#[derive(Debug)]\npub struct TsconfigDepPlugin;\n\nimpl Plugin for TsconfigDepPlugin {\n    fn name(&self) -> &str { \"tsconfig-dep\" }\n    fn features(&self) -> Vec<PluginFeature>  // single feature: \"dependency-tracking\", default_enabled: true\n    fn fact_collectors(&self, enabled) -> Vec<Box<dyn FactCollector>>  // returns [TsconfigDepCollector] when enabled\n}",
-      "test_file": "crates/facts/tests/tsconfig_dep_collector_tests.rs",
-      "test_filter": "test(/tsconfig_dep/) | test(/tsconfig_paths_field/)",
-      "verify_command": "cargo xtask verify --filter 'test(/tsconfig_dep/) | test(/tsconfig_paths_field/)'",
       "deliverables": [
         "crates/resolver/src/tsconfig.rs",
         "crates/resolver/tests/tsconfig_parse_tests.rs",
@@ -110,24 +125,25 @@
         "crates/plugin/src/builtins/tsconfig_dep.rs",
         "crates/plugin/src/builtins/mod.rs"
       ],
+      "depends_on": [],
+      "id": "OOB-003",
+      "interface_contract": "// crates/resolver/src/tsconfig.rs — extend TsconfigPaths:\n\npub struct TsconfigPaths {\n    pub tsconfig_path: PathBuf,  // NEW: absolute path to the tsconfig.json that was parsed\n    pub base_url: PathBuf,\n    pub paths: Vec<(String, Vec<String>)>,\n}\n\n// Set tsconfig_path in parse_tsconfig_paths_inner() to the resolved tsconfig_path argument.\n// The extends-parent's tsconfig_path is its own path (already the argument to the recursive call).\n\n// crates/facts/src/custom/tsconfig_dep.rs\n\npub const TSCONFIG_DEP_KEY: AnnotationKey<String> = AnnotationKey::new(\"tsconfig_dep\", TypeTag::String);\npub const TSCONFIG_DEP_VALUE: &str = \"tsconfig_dep\";\npub const TSCONFIG_EXTENDS_KEY: AnnotationKey<String> = AnnotationKey::new(\"tsconfig_extends\", TypeTag::String);\n\n#[derive(Debug)]\npub struct TsconfigDepCollector { data_file_filter: FileFilter }\n\nimpl TsconfigDepCollector {\n    pub fn new() -> Self  // data_file_filter = FileFilter::Glob(vec![\"**/tsconfig.json\", \"**/tsconfig.*.json\"])\n}\n\nimpl FactCollector for TsconfigDepCollector {\n    fn name(&self) -> &str { \"TsconfigDep\" }\n    fn languages(&self) -> &[Language] { &[] }  // data files only, no source languages\n    fn ast_requirement(&self) -> AstRequirement { AstRequirement::None }\n    fn data_file_filter(&self) -> Option<&FileFilter> { Some(&self.data_file_filter) }\n    fn collect(&self, ctx, interner, diagnostics) -> CollectorOutput\n    // ctx.ast is AstContext::Json { value }\n    // 1. Set TSCONFIG_DEP_KEY annotation with value TSCONFIG_DEP_VALUE\n    // 2. If value[\"extends\"] is a string, set TSCONFIG_EXTENDS_KEY annotation with the extends path\n    //    (resolve relative to the tsconfig's directory, convert to root-relative)\n}\n\n// crates/plugin/src/builtins/tsconfig_dep.rs\n\n#[derive(Debug)]\npub struct TsconfigDepPlugin;\n\nimpl Plugin for TsconfigDepPlugin {\n    fn name(&self) -> &str { \"tsconfig-dep\" }\n    fn features(&self) -> Vec<PluginFeature>  // single feature: \"dependency-tracking\", default_enabled: true\n    fn fact_collectors(&self, enabled) -> Vec<Box<dyn FactCollector>>  // returns [TsconfigDepCollector] when enabled\n}",
+      "notes": "The tsconfig_path field must also be set in the tests for parse_tsconfig_paths in crates/resolver/tests/tsconfig_parse_tests.rs — update existing assertions. The extends path stored in TSCONFIG_EXTENDS_KEY should be root-relative (forward-slash normalized) since graph nodes use root-relative paths. Handle 'extends' as both string and first element of array (TS 5.0 supports array extends).",
+      "objective": "Add a tsconfig_path field to TsconfigPaths so the governing tsconfig file path is available to consumers. Create a fact collector that discovers tsconfig.json files as data files, extracts the 'extends' target (if any), and stores both a tsconfig_dep marker and the extends path as annotations.",
       "smart": {
-        "specific": "Add tsconfig_path: PathBuf field to TsconfigPaths and set it in parse_tsconfig_paths_inner. New tsconfig_dep.rs collector with data_file_filter for tsconfig.json. New TsconfigDepPlugin in plugin/builtins/. Update existing tsconfig parse tests for new field.",
-        "measurable": "cargo xtask verify --filter 'test(/tsconfig_dep/) | test(/tsconfig_paths_field/)' exits 0",
         "actionable": "Yes — BunConfigCollector shows data_file_filter JSON pattern. TsconfigPaths field addition is mechanical. Extends extraction is simple JSON field access.",
+        "measurable": "cargo xtask verify --filter 'test(/tsconfig_dep/) | test(/tsconfig_paths_field/)' exits 0",
         "relevant": "OOB-004 (TsconfigDepReducer) reads TSCONFIG_DEP_KEY annotations and uses TsconfigStore.paths_for_file() (which now exposes tsconfig_path).",
+        "specific": "Add tsconfig_path: PathBuf field to TsconfigPaths and set it in parse_tsconfig_paths_inner. New tsconfig_dep.rs collector with data_file_filter for tsconfig.json. New TsconfigDepPlugin in plugin/builtins/. Update existing tsconfig parse tests for new field.",
         "timebound": "Yes"
       },
-      "notes": "The tsconfig_path field must also be set in the tests for parse_tsconfig_paths in crates/resolver/tests/tsconfig_parse_tests.rs — update existing assertions. The extends path stored in TSCONFIG_EXTENDS_KEY should be root-relative (forward-slash normalized) since graph nodes use root-relative paths. Handle 'extends' as both string and first element of array (TS 5.0 supports array extends).",
-      "assignee": null,
-      "started_at": null,
-      "completed_at": null
+      "status": "pending",
+      "test_file": "crates/facts/tests/tsconfig_dep_collector_tests.rs",
+      "test_filter": "test(/tsconfig_dep/) | test(/tsconfig_paths_field/)",
+      "title": "Extend TsconfigStore and add TsconfigDepCollector",
+      "verify_command": "cargo xtask verify --filter 'test(/tsconfig_dep/) | test(/tsconfig_paths_field/)'"
     },
     {
-      "id": "OOB-004",
-      "title": "Add TsconfigDepReducer and wire into pipeline",
-      "status": "pending",
-      "depends_on": ["OOB-003"],
-      "objective": "Create a graph reducer that adds source_file→tsconfig.json edges (scoped per governing tsconfig) and tsconfig→extends_target edges for extends chains. Wire it into compose_pipeline after TsconfigPathsReducer, gated by resolve.tsconfig_paths.",
       "context_files": [
         "docs/briefs/out-of-band-config-tracking.md",
         "crates/graph/src/reducer/builtins/bundler.rs",
@@ -139,34 +155,33 @@
         "crates/resolver/src/tsconfig.rs",
         "crates/facts/src/custom/tsconfig_dep.rs"
       ],
-      "interface_contract": "// crates/graph/src/reducer/builtins/tsconfig_dep.rs\n\nuse soll_facts::custom::tsconfig_dep::{TSCONFIG_DEP_KEY, TSCONFIG_DEP_VALUE, TSCONFIG_EXTENDS_KEY};\nuse soll_resolver::tsconfig::TsconfigStore;\n\n#[derive(Debug)]\npub struct TsconfigDepReducer;\n\nimpl TsconfigDepReducer {\n    pub fn new() -> Self { Self }\n}\n\nimpl GraphReducer for TsconfigDepReducer {\n    fn name(&self) -> &str { \"TsconfigDep\" }\n    fn reduce(&self, ctx: &mut ReducerContext<'_>)\n    // 1. Get or create TsconfigStore from ctx.reducer_cache (same cache slot as TsconfigPathsReducer)\n    // 2. Collect all tsconfig node IDs: nodes with TSCONFIG_DEP_KEY == TSCONFIG_DEP_VALUE\n    // 3. For each source file node (NOT tsconfig nodes, NOT chunk nodes):\n    //    a. Call store.paths_for_file(absolute_path, ctx.vfs)\n    //    b. If Some(tsconfig_paths): convert tsconfig_paths.tsconfig_path to root-relative\n    //    c. Look up the tsconfig node in the graph by that root-relative path\n    //    d. If found: add FileEdge { from: source_file, to: tsconfig_node, kind: Resolved }\n    // 4. For each tsconfig node with TSCONFIG_EXTENDS_KEY annotation:\n    //    a. Read the extends target path from the annotation\n    //    b. Look up the extends target node in the graph\n    //    c. If found: add FileEdge { from: tsconfig_node, to: extends_target_node, kind: Resolved }\n}\n\n// In compose_pipeline (crates/graph/src/compose.rs):\n// After TsconfigPathsReducer (step 8), add:\n//   if config.resolve.tsconfig_paths {\n//       p = p.add_graph_reducer(TsconfigDepReducer::new());\n//   }",
-      "test_file": "crates/graph/tests/tsconfig_dep_reducer_tests.rs",
-      "test_filter": "test(/tsconfig_dep_reducer/)",
-      "verify_command": "cargo xtask verify --filter 'test(/tsconfig_dep_reducer/)'",
       "deliverables": [
         "crates/graph/src/reducer/builtins/tsconfig_dep.rs",
         "crates/graph/src/reducer/builtins/mod.rs",
         "crates/graph/src/compose.rs",
         "crates/graph/tests/tsconfig_dep_reducer_tests.rs"
       ],
+      "depends_on": [
+        "OOB-003"
+      ],
+      "id": "OOB-004",
+      "interface_contract": "// crates/graph/src/reducer/builtins/tsconfig_dep.rs\n\nuse soll_facts::custom::tsconfig_dep::{TSCONFIG_DEP_KEY, TSCONFIG_DEP_VALUE, TSCONFIG_EXTENDS_KEY};\nuse soll_resolver::tsconfig::TsconfigStore;\n\n#[derive(Debug)]\npub struct TsconfigDepReducer;\n\nimpl TsconfigDepReducer {\n    pub fn new() -> Self { Self }\n}\n\nimpl GraphReducer for TsconfigDepReducer {\n    fn name(&self) -> &str { \"TsconfigDep\" }\n    fn reduce(&self, ctx: &mut ReducerContext<'_>)\n    // 1. Get or create TsconfigStore from ctx.reducer_cache (same cache slot as TsconfigPathsReducer)\n    // 2. Collect all tsconfig node IDs: nodes with TSCONFIG_DEP_KEY == TSCONFIG_DEP_VALUE\n    // 3. For each source file node (NOT tsconfig nodes, NOT chunk nodes):\n    //    a. Call store.paths_for_file(absolute_path, ctx.vfs)\n    //    b. If Some(tsconfig_paths): convert tsconfig_paths.tsconfig_path to root-relative\n    //    c. Look up the tsconfig node in the graph by that root-relative path\n    //    d. If found: add FileEdge { from: source_file, to: tsconfig_node, kind: Resolved }\n    // 4. For each tsconfig node with TSCONFIG_EXTENDS_KEY annotation:\n    //    a. Read the extends target path from the annotation\n    //    b. Look up the extends target node in the graph\n    //    c. If found: add FileEdge { from: tsconfig_node, to: extends_target_node, kind: Resolved }\n}\n\n// In compose_pipeline (crates/graph/src/compose.rs):\n// After TsconfigPathsReducer (step 8), add:\n//   if config.resolve.tsconfig_paths {\n//       p = p.add_graph_reducer(TsconfigDepReducer::new());\n//   }",
+      "notes": "Tests should cover: (1) single tsconfig + 2 source files → 2 edges, (2) monorepo with 2 tsconfigs → each source edges to its own tsconfig (scoped), (3) extends chain: source→tsconfig.json→tsconfig.base.json, verify changing base affects sources, (4) no tsconfig nodes → no-op. Tests need a MemoryFs (or OsFs with tempdir) that contains actual tsconfig.json files for TsconfigStore to discover. The TsconfigStore must be pre-populated in the ReducerCache or the test must set up the VFS with real tsconfig.json files at the right paths.",
+      "objective": "Create a graph reducer that adds source_file→tsconfig.json edges (scoped per governing tsconfig) and tsconfig→extends_target edges for extends chains. Wire it into compose_pipeline after TsconfigPathsReducer, gated by resolve.tsconfig_paths.",
       "smart": {
-        "specific": "New tsconfig_dep.rs reducer with TsconfigStore integration. Module declaration in builtins/mod.rs. TsconfigDepReducer in compose_pipeline after TsconfigPathsReducer, gated by config.resolve.tsconfig_paths.",
-        "measurable": "cargo xtask verify --filter 'test(/tsconfig_dep_reducer/)' exits 0",
         "actionable": "Yes — TsconfigStore.paths_for_file() returns TsconfigPaths with tsconfig_path field (from OOB-003). BunConfigReducer shows edge creation pattern.",
+        "measurable": "cargo xtask verify --filter 'test(/tsconfig_dep_reducer/)' exits 0",
         "relevant": "Completes Tsconfig Dependency family. Affected-set BFS now traverses tsconfig.json → governed source files → their chunks and tests.",
+        "specific": "New tsconfig_dep.rs reducer with TsconfigStore integration. Module declaration in builtins/mod.rs. TsconfigDepReducer in compose_pipeline after TsconfigPathsReducer, gated by config.resolve.tsconfig_paths.",
         "timebound": "Yes"
       },
-      "notes": "Tests should cover: (1) single tsconfig + 2 source files → 2 edges, (2) monorepo with 2 tsconfigs → each source edges to its own tsconfig (scoped), (3) extends chain: source→tsconfig.json→tsconfig.base.json, verify changing base affects sources, (4) no tsconfig nodes → no-op. Tests need a MemoryFs (or OsFs with tempdir) that contains actual tsconfig.json files for TsconfigStore to discover. The TsconfigStore must be pre-populated in the ReducerCache or the test must set up the VFS with real tsconfig.json files at the right paths.",
-      "assignee": null,
-      "started_at": null,
-      "completed_at": null
+      "status": "pending",
+      "test_file": "crates/graph/tests/tsconfig_dep_reducer_tests.rs",
+      "test_filter": "test(/tsconfig_dep_reducer/)",
+      "title": "Add TsconfigDepReducer and wire into pipeline",
+      "verify_command": "cargo xtask verify --filter 'test(/tsconfig_dep_reducer/)'"
     },
     {
-      "id": "OOB-005",
-      "title": "Add CssPipelineCollector and CssPipelinePlugin",
-      "status": "pending",
-      "depends_on": [],
-      "objective": "Create a fact collector that discovers postcss.config.{js,cjs,mjs,ts,cts,mts} and tailwind.config.{js,cjs,mjs,ts,cts,mts} files by filename convention and annotates them with a 'css_pipeline_config' marker. Wire it into the plugin system via a new CssPipelinePlugin.",
       "context_files": [
         "docs/briefs/out-of-band-config-tracking.md",
         "crates/facts/src/custom/vite_config.rs",
@@ -174,10 +189,6 @@
         "crates/plugin/src/builtins/vite_config.rs",
         "crates/plugin/src/builtins/mod.rs"
       ],
-      "interface_contract": "// crates/facts/src/custom/css_pipeline.rs\n\npub const CSS_PIPELINE_CONFIG_KEY: AnnotationKey<String> = AnnotationKey::new(\"css_pipeline_config\", TypeTag::String);\npub const CSS_PIPELINE_CONFIG_VALUE: &str = \"css_pipeline_config\";\n\n#[derive(Debug)]\npub struct CssPipelineCollector { file_filter: FileFilter }\n\nimpl CssPipelineCollector {\n    pub fn new() -> Self  // file_filter = FileFilter::Glob(vec![\"**/postcss.config.*\", \"**/tailwind.config.*\"])\n}\n\nimpl FactCollector for CssPipelineCollector {\n    fn name(&self) -> &str { \"CssPipeline\" }\n    fn languages(&self) -> &[Language] { &[Language::TypeScript, Language::JavaScript] }\n    fn ast_requirement(&self) -> AstRequirement { AstRequirement::None }\n    fn file_filter(&self) -> Option<&FileFilter> { Some(&self.file_filter) }\n    fn collect(&self, ctx, interner, diagnostics) -> CollectorOutput\n    // Sets CSS_PIPELINE_CONFIG_KEY annotation with value CSS_PIPELINE_CONFIG_VALUE on matching files\n}\n\n// crates/plugin/src/builtins/css_pipeline.rs\n\n#[derive(Debug)]\npub struct CssPipelinePlugin;\n\nimpl Plugin for CssPipelinePlugin {\n    fn name(&self) -> &str { \"css-pipeline\" }\n    fn features(&self) -> Vec<PluginFeature>  // single feature: \"config-tracking\", default_enabled: true\n    fn fact_collectors(&self, enabled) -> Vec<Box<dyn FactCollector>>  // returns [CssPipelineCollector] when enabled\n}",
-      "test_file": "crates/facts/tests/css_pipeline_collector_tests.rs",
-      "test_filter": "test(/css_pipeline_collector/)",
-      "verify_command": "cargo xtask verify --filter 'test(/css_pipeline_collector/)'",
       "deliverables": [
         "crates/facts/src/custom/css_pipeline.rs",
         "crates/facts/src/custom/mod.rs",
@@ -185,24 +196,25 @@
         "crates/plugin/src/builtins/css_pipeline.rs",
         "crates/plugin/src/builtins/mod.rs"
       ],
+      "depends_on": [],
+      "id": "OOB-005",
+      "interface_contract": "// crates/facts/src/custom/css_pipeline.rs\n\npub const CSS_PIPELINE_CONFIG_KEY: AnnotationKey<String> = AnnotationKey::new(\"css_pipeline_config\", TypeTag::String);\npub const CSS_PIPELINE_CONFIG_VALUE: &str = \"css_pipeline_config\";\n\n#[derive(Debug)]\npub struct CssPipelineCollector { file_filter: FileFilter }\n\nimpl CssPipelineCollector {\n    pub fn new() -> Self  // file_filter = FileFilter::Glob(vec![\"**/postcss.config.*\", \"**/tailwind.config.*\"])\n}\n\nimpl FactCollector for CssPipelineCollector {\n    fn name(&self) -> &str { \"CssPipeline\" }\n    fn languages(&self) -> &[Language] { &[Language::TypeScript, Language::JavaScript] }\n    fn ast_requirement(&self) -> AstRequirement { AstRequirement::None }\n    fn file_filter(&self) -> Option<&FileFilter> { Some(&self.file_filter) }\n    fn collect(&self, ctx, interner, diagnostics) -> CollectorOutput\n    // Sets CSS_PIPELINE_CONFIG_KEY annotation with value CSS_PIPELINE_CONFIG_VALUE on matching files\n}\n\n// crates/plugin/src/builtins/css_pipeline.rs\n\n#[derive(Debug)]\npub struct CssPipelinePlugin;\n\nimpl Plugin for CssPipelinePlugin {\n    fn name(&self) -> &str { \"css-pipeline\" }\n    fn features(&self) -> Vec<PluginFeature>  // single feature: \"config-tracking\", default_enabled: true\n    fn fact_collectors(&self, enabled) -> Vec<Box<dyn FactCollector>>  // returns [CssPipelineCollector] when enabled\n}",
+      "notes": "If OOB-001 is already done, use vite_config.rs as a direct template — the structure is identical, only the glob pattern and annotation key differ.",
+      "objective": "Create a fact collector that discovers postcss.config.{js,cjs,mjs,ts,cts,mts} and tailwind.config.{js,cjs,mjs,ts,cts,mts} files by filename convention and annotates them with a 'css_pipeline_config' marker. Wire it into the plugin system via a new CssPipelinePlugin.",
       "smart": {
-        "specific": "New css_pipeline.rs collector with CSS_PIPELINE_CONFIG_KEY/VALUE constants. New CssPipelinePlugin in plugin/builtins/. Register plugin in default_plugins(). Glob matches both postcss.config.* and tailwind.config.* files.",
-        "measurable": "cargo xtask verify --filter 'test(/css_pipeline_collector/)' exits 0",
         "actionable": "Yes — structurally identical to OOB-001 (ViteConfigCollector) with different glob patterns and annotation key name.",
+        "measurable": "cargo xtask verify --filter 'test(/css_pipeline_collector/)' exits 0",
         "relevant": "OOB-006 (CssPipelineReducer) reads the CSS_PIPELINE_CONFIG_KEY annotation set by this collector.",
+        "specific": "New css_pipeline.rs collector with CSS_PIPELINE_CONFIG_KEY/VALUE constants. New CssPipelinePlugin in plugin/builtins/. Register plugin in default_plugins(). Glob matches both postcss.config.* and tailwind.config.* files.",
         "timebound": "Yes"
       },
-      "notes": "If OOB-001 is already done, use vite_config.rs as a direct template — the structure is identical, only the glob pattern and annotation key differ.",
-      "assignee": null,
-      "started_at": null,
-      "completed_at": null
+      "status": "pending",
+      "test_file": "crates/facts/tests/css_pipeline_collector_tests.rs",
+      "test_filter": "test(/css_pipeline_collector/)",
+      "title": "Add CssPipelineCollector and CssPipelinePlugin",
+      "verify_command": "cargo xtask verify --filter 'test(/css_pipeline_collector/)'"
     },
     {
-      "id": "OOB-006",
-      "title": "Add CssPipelineReducer and wire into pipeline",
-      "status": "pending",
-      "depends_on": ["OOB-002", "OOB-005"],
-      "objective": "Create a graph reducer that finds all css_pipeline_config-annotated nodes and all chunk nodes, then adds chunk→css_config edges. Wire it into compose_pipeline after ViteConfigReducer, gated by analysis.bundler.",
       "context_files": [
         "docs/briefs/out-of-band-config-tracking.md",
         "crates/graph/src/reducer/builtins/vite_config.rs",
@@ -210,34 +222,34 @@
         "crates/graph/src/compose.rs",
         "crates/facts/src/custom/css_pipeline.rs"
       ],
-      "interface_contract": "// crates/graph/src/reducer/builtins/css_pipeline.rs\n\nuse crate::reducer::builtins::bundler::{CHUNK_KIND_KEY, CHUNK_KIND_VALUE};\nuse soll_facts::custom::css_pipeline::{CSS_PIPELINE_CONFIG_KEY, CSS_PIPELINE_CONFIG_VALUE};\n\n#[derive(Debug)]\npub struct CssPipelineReducer;\n\nimpl CssPipelineReducer {\n    pub fn new() -> Self { Self }\n}\n\nimpl GraphReducer for CssPipelineReducer {\n    fn name(&self) -> &str { \"CssPipeline\" }\n    fn reduce(&self, ctx: &mut ReducerContext<'_>)\n    // Same algorithm as ViteConfigReducer but uses CSS_PIPELINE_CONFIG_KEY/VALUE:\n    // 1. Collect all node IDs with CSS_PIPELINE_CONFIG_KEY == CSS_PIPELINE_CONFIG_VALUE\n    // 2. Collect all node IDs with CHUNK_KIND_KEY == CHUNK_KIND_VALUE\n    // 3. For each (chunk, config) pair: add FileEdge { from: chunk, to: config, kind: Resolved }\n    // 4. No-op when either list is empty\n}\n\n// In compose_pipeline:\n// After ViteConfigReducer, add CssPipelineReducer under same bundler gate",
-      "test_file": "crates/graph/tests/css_pipeline_reducer_tests.rs",
-      "test_filter": "test(/css_pipeline_reducer/)",
-      "verify_command": "cargo xtask verify --filter 'test(/css_pipeline_reducer/)'",
       "deliverables": [
         "crates/graph/src/reducer/builtins/css_pipeline.rs",
         "crates/graph/src/reducer/builtins/mod.rs",
         "crates/graph/src/compose.rs",
         "crates/graph/tests/css_pipeline_reducer_tests.rs"
       ],
+      "depends_on": [
+        "OOB-002",
+        "OOB-005"
+      ],
+      "id": "OOB-006",
+      "interface_contract": "// crates/graph/src/reducer/builtins/css_pipeline.rs\n\nuse crate::reducer::builtins::bundler::{CHUNK_KIND_KEY, CHUNK_KIND_VALUE};\nuse soll_facts::custom::css_pipeline::{CSS_PIPELINE_CONFIG_KEY, CSS_PIPELINE_CONFIG_VALUE};\n\n#[derive(Debug)]\npub struct CssPipelineReducer;\n\nimpl CssPipelineReducer {\n    pub fn new() -> Self { Self }\n}\n\nimpl GraphReducer for CssPipelineReducer {\n    fn name(&self) -> &str { \"CssPipeline\" }\n    fn reduce(&self, ctx: &mut ReducerContext<'_>)\n    // Same algorithm as ViteConfigReducer but uses CSS_PIPELINE_CONFIG_KEY/VALUE:\n    // 1. Collect all node IDs with CSS_PIPELINE_CONFIG_KEY == CSS_PIPELINE_CONFIG_VALUE\n    // 2. Collect all node IDs with CHUNK_KIND_KEY == CHUNK_KIND_VALUE\n    // 3. For each (chunk, config) pair: add FileEdge { from: chunk, to: config, kind: Resolved }\n    // 4. No-op when either list is empty\n}\n\n// In compose_pipeline:\n// After ViteConfigReducer, add CssPipelineReducer under same bundler gate",
+      "notes": "Tests mirror ViteConfigReducer tests but use CSS_PIPELINE_CONFIG_KEY. Test that both postcss and tailwind config nodes independently create edges to all chunks.",
+      "objective": "Create a graph reducer that finds all css_pipeline_config-annotated nodes and all chunk nodes, then adds chunk→css_config edges. Wire it into compose_pipeline after ViteConfigReducer, gated by analysis.bundler.",
       "smart": {
-        "specific": "New css_pipeline.rs reducer. Module declaration in builtins/mod.rs. CssPipelineReducer in compose_pipeline after ViteConfigReducer, gated by config.analysis.bundler.",
-        "measurable": "cargo xtask verify --filter 'test(/css_pipeline_reducer/)' exits 0",
         "actionable": "Yes — structurally identical to OOB-002 (ViteConfigReducer) with different annotation key constants.",
+        "measurable": "cargo xtask verify --filter 'test(/css_pipeline_reducer/)' exits 0",
         "relevant": "Completes CSS pipeline family. PostCSS/Tailwind config changes now propagate through chunks to browser tests.",
+        "specific": "New css_pipeline.rs reducer. Module declaration in builtins/mod.rs. CssPipelineReducer in compose_pipeline after ViteConfigReducer, gated by config.analysis.bundler.",
         "timebound": "Yes"
       },
-      "notes": "Tests mirror ViteConfigReducer tests but use CSS_PIPELINE_CONFIG_KEY. Test that both postcss and tailwind config nodes independently create edges to all chunks.",
-      "assignee": null,
-      "started_at": null,
-      "completed_at": null
+      "status": "pending",
+      "test_file": "crates/graph/tests/css_pipeline_reducer_tests.rs",
+      "test_filter": "test(/css_pipeline_reducer/)",
+      "title": "Add CssPipelineReducer and wire into pipeline",
+      "verify_command": "cargo xtask verify --filter 'test(/css_pipeline_reducer/)'"
     },
     {
-      "id": "OOB-007",
-      "title": "Add PlaywrightConfigCollector and PlaywrightConfigPlugin",
-      "status": "pending",
-      "depends_on": [],
-      "objective": "Create a fact collector that discovers playwright.config.{ts,js,mjs,mts} files and well-known setup/teardown files (global-setup.{ts,js}, global-teardown.{ts,js}), annotating them with playwright_config and playwright_setup markers respectively. Wire it into the plugin system via a new PlaywrightConfigPlugin.",
       "context_files": [
         "docs/briefs/out-of-band-config-tracking.md",
         "crates/facts/src/custom/vite_config.rs",
@@ -245,10 +257,6 @@
         "crates/plugin/src/builtins/vite_config.rs",
         "crates/plugin/src/builtins/mod.rs"
       ],
-      "interface_contract": "// crates/facts/src/custom/playwright_config.rs\n\npub const PLAYWRIGHT_CONFIG_KEY: AnnotationKey<String> = AnnotationKey::new(\"playwright_config\", TypeTag::String);\npub const PLAYWRIGHT_CONFIG_VALUE: &str = \"playwright_config\";\npub const PLAYWRIGHT_SETUP_KEY: AnnotationKey<String> = AnnotationKey::new(\"playwright_setup\", TypeTag::String);\npub const PLAYWRIGHT_SETUP_VALUE: &str = \"playwright_setup\";\n\n#[derive(Debug)]\npub struct PlaywrightConfigCollector { file_filter: FileFilter }\n\nimpl PlaywrightConfigCollector {\n    pub fn new() -> Self\n    // file_filter = FileFilter::Glob(vec![\n    //   \"**/playwright.config.*\",\n    //   \"**/global-setup.{ts,js}\",\n    //   \"**/global-teardown.{ts,js}\",\n    //   \"**/playwright-global-setup.{ts,js}\",\n    // ])\n}\n\nimpl FactCollector for PlaywrightConfigCollector {\n    fn name(&self) -> &str { \"PlaywrightConfig\" }\n    fn languages(&self) -> &[Language] { &[Language::TypeScript, Language::JavaScript] }\n    fn ast_requirement(&self) -> AstRequirement { AstRequirement::None }\n    fn file_filter(&self) -> Option<&FileFilter> { Some(&self.file_filter) }\n    fn collect(&self, ctx, interner, diagnostics) -> CollectorOutput\n    // If filename matches playwright.config.*: set PLAYWRIGHT_CONFIG_KEY = PLAYWRIGHT_CONFIG_VALUE\n    // If filename matches global-setup.*/global-teardown.*/playwright-global-setup.*: set PLAYWRIGHT_SETUP_KEY = PLAYWRIGHT_SETUP_VALUE\n}\n\n// crates/plugin/src/builtins/playwright_config.rs\n\n#[derive(Debug)]\npub struct PlaywrightConfigPlugin;\n\nimpl Plugin for PlaywrightConfigPlugin {\n    fn name(&self) -> &str { \"playwright-config\" }\n    fn features(&self) -> Vec<PluginFeature>  // single feature: \"config-tracking\", default_enabled: true\n    fn fact_collectors(&self, enabled) -> Vec<Box<dyn FactCollector>>  // returns [PlaywrightConfigCollector] when enabled\n}",
-      "test_file": "crates/facts/tests/playwright_config_collector_tests.rs",
-      "test_filter": "test(/playwright_config_collector/)",
-      "verify_command": "cargo xtask verify --filter 'test(/playwright_config_collector/)'",
       "deliverables": [
         "crates/facts/src/custom/playwright_config.rs",
         "crates/facts/src/custom/mod.rs",
@@ -256,24 +264,25 @@
         "crates/plugin/src/builtins/playwright_config.rs",
         "crates/plugin/src/builtins/mod.rs"
       ],
+      "depends_on": [],
+      "id": "OOB-007",
+      "interface_contract": "// crates/facts/src/custom/playwright_config.rs\n\npub const PLAYWRIGHT_CONFIG_KEY: AnnotationKey<String> = AnnotationKey::new(\"playwright_config\", TypeTag::String);\npub const PLAYWRIGHT_CONFIG_VALUE: &str = \"playwright_config\";\npub const PLAYWRIGHT_SETUP_KEY: AnnotationKey<String> = AnnotationKey::new(\"playwright_setup\", TypeTag::String);\npub const PLAYWRIGHT_SETUP_VALUE: &str = \"playwright_setup\";\n\n#[derive(Debug)]\npub struct PlaywrightConfigCollector { file_filter: FileFilter }\n\nimpl PlaywrightConfigCollector {\n    pub fn new() -> Self\n    // file_filter = FileFilter::Glob(vec![\n    //   \"**/playwright.config.*\",\n    //   \"**/global-setup.{ts,js}\",\n    //   \"**/global-teardown.{ts,js}\",\n    //   \"**/playwright-global-setup.{ts,js}\",\n    // ])\n}\n\nimpl FactCollector for PlaywrightConfigCollector {\n    fn name(&self) -> &str { \"PlaywrightConfig\" }\n    fn languages(&self) -> &[Language] { &[Language::TypeScript, Language::JavaScript] }\n    fn ast_requirement(&self) -> AstRequirement { AstRequirement::None }\n    fn file_filter(&self) -> Option<&FileFilter> { Some(&self.file_filter) }\n    fn collect(&self, ctx, interner, diagnostics) -> CollectorOutput\n    // If filename matches playwright.config.*: set PLAYWRIGHT_CONFIG_KEY = PLAYWRIGHT_CONFIG_VALUE\n    // If filename matches global-setup.*/global-teardown.*/playwright-global-setup.*: set PLAYWRIGHT_SETUP_KEY = PLAYWRIGHT_SETUP_VALUE\n}\n\n// crates/plugin/src/builtins/playwright_config.rs\n\n#[derive(Debug)]\npub struct PlaywrightConfigPlugin;\n\nimpl Plugin for PlaywrightConfigPlugin {\n    fn name(&self) -> &str { \"playwright-config\" }\n    fn features(&self) -> Vec<PluginFeature>  // single feature: \"config-tracking\", default_enabled: true\n    fn fact_collectors(&self, enabled) -> Vec<Box<dyn FactCollector>>  // returns [PlaywrightConfigCollector] when enabled\n}",
+      "notes": "The collect() method needs to inspect the filename (from ctx.path) to decide which annotation key to set. This is the one collector in this plan that uses conditional logic beyond simple marker-setting. Use RootRelativePath.as_str() and check if the filename component matches the patterns.",
+      "objective": "Create a fact collector that discovers playwright.config.{ts,js,mjs,mts} files and well-known setup/teardown files (global-setup.{ts,js}, global-teardown.{ts,js}), annotating them with playwright_config and playwright_setup markers respectively. Wire it into the plugin system via a new PlaywrightConfigPlugin.",
       "smart": {
-        "specific": "New playwright_config.rs collector with PLAYWRIGHT_CONFIG_KEY/VALUE and PLAYWRIGHT_SETUP_KEY/VALUE constants. Glob matches playwright.config.* plus well-known setup/teardown filenames. Conditional annotation: playwright_config vs playwright_setup based on filename.",
-        "measurable": "cargo xtask verify --filter 'test(/playwright_config_collector/)' exits 0",
         "actionable": "Yes — follows ViteConfigCollector pattern with filename-conditional annotation logic.",
+        "measurable": "cargo xtask verify --filter 'test(/playwright_config_collector/)' exits 0",
         "relevant": "OOB-008 (PlaywrightConfigReducer) reads both annotation keys to create test→config and test→setup edges.",
+        "specific": "New playwright_config.rs collector with PLAYWRIGHT_CONFIG_KEY/VALUE and PLAYWRIGHT_SETUP_KEY/VALUE constants. Glob matches playwright.config.* plus well-known setup/teardown filenames. Conditional annotation: playwright_config vs playwright_setup based on filename.",
         "timebound": "Yes"
       },
-      "notes": "The collect() method needs to inspect the filename (from ctx.path) to decide which annotation key to set. This is the one collector in this plan that uses conditional logic beyond simple marker-setting. Use RootRelativePath.as_str() and check if the filename component matches the patterns.",
-      "assignee": null,
-      "started_at": null,
-      "completed_at": null
+      "status": "pending",
+      "test_file": "crates/facts/tests/playwright_config_collector_tests.rs",
+      "test_filter": "test(/playwright_config_collector/)",
+      "title": "Add PlaywrightConfigCollector and PlaywrightConfigPlugin",
+      "verify_command": "cargo xtask verify --filter 'test(/playwright_config_collector/)'"
     },
     {
-      "id": "OOB-008",
-      "title": "Add PlaywrightConfigReducer and wire into pipeline",
-      "status": "pending",
-      "depends_on": ["OOB-007"],
-      "objective": "Create a graph reducer that finds all playwright_config and playwright_setup nodes, finds all browser-test nodes (those with test→chunk edges from BrowserTestReducer), and adds test→config and test→setup edges. Wire it into compose_pipeline after BrowserTestReducer, gated by analysis.browser_test.",
       "context_files": [
         "docs/briefs/out-of-band-config-tracking.md",
         "crates/graph/src/reducer/builtins/browser_test.rs",
@@ -285,27 +294,31 @@
         "crates/graph/tests/bundler_reducer_tests.rs",
         "crates/facts/src/custom/playwright_config.rs"
       ],
-      "interface_contract": "// crates/graph/src/reducer/builtins/playwright_config.rs\n\nuse crate::reducer::builtins::bundler::{CHUNK_KIND_KEY, CHUNK_KIND_VALUE};\nuse soll_facts::custom::playwright_config::{PLAYWRIGHT_CONFIG_KEY, PLAYWRIGHT_CONFIG_VALUE, PLAYWRIGHT_SETUP_KEY, PLAYWRIGHT_SETUP_VALUE};\n\n#[derive(Debug)]\npub struct PlaywrightConfigReducer;\n\nimpl PlaywrightConfigReducer {\n    pub fn new() -> Self { Self }\n}\n\nimpl GraphReducer for PlaywrightConfigReducer {\n    fn name(&self) -> &str { \"PlaywrightConfig\" }\n    fn reduce(&self, ctx: &mut ReducerContext<'_>)\n    // 1. Collect all node IDs with PLAYWRIGHT_CONFIG_KEY == PLAYWRIGHT_CONFIG_VALUE\n    // 2. Collect all node IDs with PLAYWRIGHT_SETUP_KEY == PLAYWRIGHT_SETUP_VALUE\n    // 3. Identify browser-test nodes: nodes that have at least one outgoing edge to a chunk node\n    //    (chunk node = has CHUNK_KIND_KEY == CHUNK_KIND_VALUE)\n    // 4. For each (test, config) pair: add FileEdge { from: test, to: config, kind: Resolved }\n    // 5. For each (test, setup) pair: add FileEdge { from: test, to: setup, kind: Resolved }\n    // 6. No-op when no test nodes or no config/setup nodes\n}\n\n// In compose_pipeline:\n// After BrowserTestReducer (step 9e), add:\n//   if config.analysis.browser_test {\n//       p = p.add_graph_reducer(PlaywrightConfigReducer::new());\n//   }",
-      "test_file": "crates/graph/tests/playwright_config_reducer_tests.rs",
-      "test_filter": "test(/playwright_config_reducer/)",
-      "verify_command": "cargo xtask verify --filter 'test(/playwright_config_reducer/)'",
       "deliverables": [
         "crates/graph/src/reducer/builtins/playwright_config.rs",
         "crates/graph/src/reducer/builtins/mod.rs",
         "crates/graph/src/compose.rs",
         "crates/graph/tests/playwright_config_reducer_tests.rs"
       ],
+      "depends_on": [
+        "OOB-007"
+      ],
+      "id": "OOB-008",
+      "interface_contract": "// crates/graph/src/reducer/builtins/playwright_config.rs\n\nuse crate::reducer::builtins::bundler::{CHUNK_KIND_KEY, CHUNK_KIND_VALUE};\nuse soll_facts::custom::playwright_config::{PLAYWRIGHT_CONFIG_KEY, PLAYWRIGHT_CONFIG_VALUE, PLAYWRIGHT_SETUP_KEY, PLAYWRIGHT_SETUP_VALUE};\n\n#[derive(Debug)]\npub struct PlaywrightConfigReducer;\n\nimpl PlaywrightConfigReducer {\n    pub fn new() -> Self { Self }\n}\n\nimpl GraphReducer for PlaywrightConfigReducer {\n    fn name(&self) -> &str { \"PlaywrightConfig\" }\n    fn reduce(&self, ctx: &mut ReducerContext<'_>)\n    // 1. Collect all node IDs with PLAYWRIGHT_CONFIG_KEY == PLAYWRIGHT_CONFIG_VALUE\n    // 2. Collect all node IDs with PLAYWRIGHT_SETUP_KEY == PLAYWRIGHT_SETUP_VALUE\n    // 3. Identify browser-test nodes: nodes that have at least one outgoing edge to a chunk node\n    //    (chunk node = has CHUNK_KIND_KEY == CHUNK_KIND_VALUE)\n    // 4. For each (test, config) pair: add FileEdge { from: test, to: config, kind: Resolved }\n    // 5. For each (test, setup) pair: add FileEdge { from: test, to: setup, kind: Resolved }\n    // 6. No-op when no test nodes or no config/setup nodes\n}\n\n// In compose_pipeline:\n// After BrowserTestReducer (step 9e), add:\n//   if config.analysis.browser_test {\n//       p = p.add_graph_reducer(PlaywrightConfigReducer::new());\n//   }",
+      "notes": "Test node identification: a 'browser test' is a node that imports a chunk node. After BrowserTestReducer runs, test files have edges to chunks. The reducer iterates all nodes, checks if any of their outgoing edges point to a chunk node. Tests should cover: (1) 2 test nodes + config → 2 test→config edges, (2) test nodes + setup → test→setup edges, (3) config + setup together → both types of edges, (4) no test nodes → no-op, (5) changing playwright.config affects tests but NOT chunks (verify BFS direction). The test setup must create chunk nodes, then test→chunk edges (simulating BundlerReducer + BrowserTestReducer having run first), then run PlaywrightConfigReducer.",
+      "objective": "Create a graph reducer that finds all playwright_config and playwright_setup nodes, finds all browser-test nodes (those with test→chunk edges from BrowserTestReducer), and adds test→config and test→setup edges. Wire it into compose_pipeline after BrowserTestReducer, gated by analysis.browser_test.",
       "smart": {
-        "specific": "New playwright_config.rs reducer. Module declaration in builtins/mod.rs. PlaywrightConfigReducer in compose_pipeline after BrowserTestReducer, gated by config.analysis.browser_test.",
-        "measurable": "cargo xtask verify --filter 'test(/playwright_config_reducer/)' exits 0",
         "actionable": "Yes — ViteConfigReducer shows the chunk-node-finding pattern. BrowserTestReducer shows how test→chunk edges are structured. Combine both patterns.",
+        "measurable": "cargo xtask verify --filter 'test(/playwright_config_reducer/)' exits 0",
         "relevant": "Completes Playwright Config family. Playwright config and setup changes now propagate to all browser tests.",
+        "specific": "New playwright_config.rs reducer. Module declaration in builtins/mod.rs. PlaywrightConfigReducer in compose_pipeline after BrowserTestReducer, gated by config.analysis.browser_test.",
         "timebound": "Yes"
       },
-      "notes": "Test node identification: a 'browser test' is a node that imports a chunk node. After BrowserTestReducer runs, test files have edges to chunks. The reducer iterates all nodes, checks if any of their outgoing edges point to a chunk node. Tests should cover: (1) 2 test nodes + config → 2 test→config edges, (2) test nodes + setup → test→setup edges, (3) config + setup together → both types of edges, (4) no test nodes → no-op, (5) changing playwright.config affects tests but NOT chunks (verify BFS direction). The test setup must create chunk nodes, then test→chunk edges (simulating BundlerReducer + BrowserTestReducer having run first), then run PlaywrightConfigReducer.",
-      "assignee": null,
-      "started_at": null,
-      "completed_at": null
+      "status": "pending",
+      "test_file": "crates/graph/tests/playwright_config_reducer_tests.rs",
+      "test_filter": "test(/playwright_config_reducer/)",
+      "title": "Add PlaywrightConfigReducer and wire into pipeline",
+      "verify_command": "cargo xtask verify --filter 'test(/playwright_config_reducer/)'"
     }
   ]
 }

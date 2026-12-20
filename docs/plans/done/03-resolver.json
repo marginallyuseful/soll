@@ -1,274 +1,5 @@
 {
   "$schema": "../tasks.schema.json",
-  "tasks": [
-    {
-      "id": "RESOLVER-001",
-      "title": "Define resolver types and Resolve trait",
-      "status": "done",
-      "depends_on": [
-        "CORE-005"
-      ],
-      "objective": "Define the Resolve trait and ResolvedModule enum that all resolver implementations must satisfy. ResolvedModule distinguishes between source files (in the workspace) and external packages (third-party).",
-      "context_files": [
-        "docs/briefs/03-full-loop-jest.md",
-        "docs/tech-strategy.md",
-        "crates/core/src/ids.rs",
-        "crates/core/src/error.rs"
-      ],
-      "interface_contract": "#[derive(Debug, Clone, PartialEq, Eq)]\npub enum ResolvedModule {\n    Source {\n        file_id: FileId,\n        path: std::path::PathBuf,\n    },\n    External {\n        package_name: String,\n    },\n}\n\npub trait Resolve {\n    fn resolve(\n        &self,\n        specifier: &str,\n        from_file: &std::path::Path,\n        interner: &mut Interner,\n    ) -> Result<ResolvedModule, Diagnostic>;\n}\n\n#[derive(Debug, Clone)]\npub struct PackageJson {\n    pub name: Option<String>,\n    pub main: Option<String>,\n    pub exports: Option<ExportsField>,\n    pub dependencies: std::collections::HashMap<String, String>,\n    pub dev_dependencies: std::collections::HashMap<String, String>,\n}\n\n#[derive(Debug, Clone)]\npub enum ExportsField {\n    String(String),\n    Map(std::collections::HashMap<String, ExportsField>),\n    Array(Vec<ExportsField>),\n}\n\nimpl PackageJson {\n    pub fn from_path(path: &std::path::Path) -> Result<Self, Diagnostic>;\n}",
-      "test_file": "crates/resolver/tests/types_tests.rs",
-      "test_filter": "test(resolver_types)",
-      "verify_command": "cargo xtask verify --filter resolver_types",
-      "deliverables": [
-        "crates/resolver/src/types.rs",
-        "crates/resolver/tests/types_tests.rs"
-      ],
-      "smart": {
-        "specific": "Produces crates/resolver/src/types.rs with ResolvedModule, Resolve trait, PackageJson, and ExportsField types.",
-        "measurable": "cargo xtask verify --filter resolver_types exits 0.",
-        "actionable": "Yes — all types and trait signatures specified; depends only on core types.",
-        "relevant": "Resolve trait is implemented by TypeScriptResolver (RESOLVER-007). PackageJson consumed by RESOLVER-004.",
-        "timebound": "Yes — type definitions and trait, completable in one agent session."
-      },
-      "started_at": "2026-03-27T05:45:29.010039Z",
-      "completed_at": "2026-03-27T05:47:48.209941Z"
-    },
-    {
-      "id": "RESOLVER-002",
-      "title": "Scaffold resolver crate",
-      "status": "done",
-      "depends_on": [
-        "RESOLVER-001"
-      ],
-      "objective": "Set up the resolver crate with Cargo.toml, lib.rs with module declarations, and stub files for all resolver modules.",
-      "context_files": [
-        "docs/tech-strategy.md",
-        "crates/resolver/src/types.rs",
-        "Cargo.toml"
-      ],
-      "interface_contract": "// crates/resolver/src/lib.rs\npub mod types;\npub mod extension_probing;\npub mod package_json;\npub mod pnpm_discovery;\npub mod typescript;\npub mod barrel;\n\npub use types::*;\npub use typescript::TypeScriptResolver;\npub use pnpm_discovery::PnpmWorkspaceDiscovery;\npub use barrel::BarrelResolver;",
-      "test_file": "crates/resolver/tests/scaffold_tests.rs",
-      "test_filter": "test(resolver_scaffold)",
-      "verify_command": "cargo xtask verify --filter resolver_scaffold",
-      "deliverables": [
-        "crates/resolver/Cargo.toml",
-        "crates/resolver/src/lib.rs",
-        "crates/resolver/src/extension_probing.rs",
-        "crates/resolver/src/package_json.rs",
-        "crates/resolver/src/pnpm_discovery.rs",
-        "crates/resolver/src/typescript.rs",
-        "crates/resolver/src/barrel.rs",
-        "crates/resolver/tests/scaffold_tests.rs"
-      ],
-      "smart": {
-        "specific": "Produces resolver Cargo.toml with serde/serde_json/serde_yaml deps, lib.rs with module declarations, and stub files for all resolver modules.",
-        "measurable": "cargo xtask verify --filter resolver_scaffold exits 0.",
-        "actionable": "Yes — scaffold task with specified module structure.",
-        "relevant": "All resolver implementation tasks (RESOLVER-003 through RESOLVER-008) build on this scaffold.",
-        "timebound": "Yes — scaffold only, completable in one agent session."
-      },
-      "started_at": "2026-03-27T05:47:55.042092Z",
-      "completed_at": "2026-03-27T05:49:33.334263Z"
-    },
-    {
-      "id": "RESOLVER-003",
-      "title": "Implement extension probing",
-      "status": "done",
-      "depends_on": [
-        "RESOLVER-002"
-      ],
-      "objective": "Implement the extension probing logic that tries .ts, .tsx, .d.ts, /index.ts, /index.tsx extensions when resolving relative imports without explicit extensions. This is the core of TypeScript module resolution.",
-      "context_files": [
-        "docs/briefs/03-full-loop-jest.md",
-        "crates/resolver/src/types.rs"
-      ],
-      "interface_contract": "// crates/resolver/src/extension_probing.rs\n\npub const TYPESCRIPT_EXTENSIONS: &[&str] = &[\".ts\", \".tsx\", \".d.ts\"];\npub const INDEX_FILES: &[&str] = &[\"index.ts\", \"index.tsx\"];\n\n/// Given a base path (without extension), probe the filesystem for matching files.\n/// Tries: base.ts, base.tsx, base.d.ts, base/index.ts, base/index.tsx\n/// Returns the first match found, or None.\npub fn probe_extensions(base: &std::path::Path) -> Option<std::path::PathBuf>;",
-      "test_file": "crates/resolver/tests/extension_probing_tests.rs",
-      "test_filter": "test(extension_probing)",
-      "verify_command": "cargo xtask verify --filter extension_probing",
-      "deliverables": [
-        "crates/resolver/src/extension_probing.rs",
-        "crates/resolver/tests/extension_probing_tests.rs"
-      ],
-      "smart": {
-        "specific": "Produces extension_probing.rs with probe_extensions function that tries TS extensions and index files.",
-        "measurable": "cargo xtask verify --filter extension_probing exits 0.",
-        "actionable": "Yes — well-defined probing order; tests use temp directories with known files.",
-        "relevant": "Extension probing is used by TypeScriptResolver (RESOLVER-007) for all relative imports. Test cases R3, R4, R5.",
-        "timebound": "Yes — single function with filesystem probing, completable in one agent session."
-      },
-      "started_at": "2026-03-27T05:49:39.852736Z",
-      "completed_at": "2026-03-27T05:50:24.094458Z"
-    },
-    {
-      "id": "RESOLVER-004",
-      "title": "Parse package.json main and exports fields",
-      "status": "done",
-      "depends_on": [
-        "RESOLVER-002"
-      ],
-      "objective": "Implement PackageJson::from_path to parse package.json files and extract the name, main, exports, dependencies, and devDependencies fields. The main field is used for source-level entry points (libs declare main: src/index.ts).",
-      "context_files": [
-        "docs/briefs/03-full-loop-jest.md",
-        "crates/resolver/src/types.rs"
-      ],
-      "interface_contract": "// crates/resolver/src/package_json.rs\n\nimpl PackageJson {\n    /// Parse a package.json from a file path.\n    pub fn from_path(path: &std::path::Path) -> Result<Self, Diagnostic> { ... }\n\n    /// Resolve a subpath through the exports field.\n    /// Returns the resolved relative path within the package, or None.\n    pub fn resolve_export(&self, subpath: &str) -> Option<String> { ... }\n\n    /// Get the main entry point (main field or exports[\".\"]).\n    pub fn entry_point(&self) -> Option<&str> { ... }\n\n    /// Check if a dependency uses workspace protocol.\n    pub fn is_workspace_dep(&self, name: &str) -> bool { ... }\n}",
-      "test_file": "crates/resolver/tests/package_json_tests.rs",
-      "test_filter": "test(package_json)",
-      "verify_command": "cargo xtask verify --filter package_json",
-      "deliverables": [
-        "crates/resolver/src/package_json.rs",
-        "crates/resolver/tests/package_json_tests.rs"
-      ],
-      "smart": {
-        "specific": "Produces package_json.rs with PackageJson parsing, export resolution, entry point extraction, and workspace dep detection.",
-        "measurable": "cargo xtask verify --filter package_json exits 0.",
-        "actionable": "Yes — package.json is standard JSON; serde_json handles parsing. Target repo uses main: src/index.ts.",
-        "relevant": "PackageJson is consumed by TypeScriptResolver (RESOLVER-007) for package entry points and by PnpmWorkspaceDiscovery (RESOLVER-005) for workspace dep detection. Test cases R1, R2.",
-        "timebound": "Yes — JSON parsing with specific field extraction, completable in one agent session."
-      },
-      "notes": "Target repo uses 'main': 'src/index.ts' (source-level, not compiled). The resolver must handle this.",
-      "started_at": "2026-03-27T05:50:30.489878Z",
-      "completed_at": "2026-03-27T05:51:56.269904Z"
-    },
-    {
-      "id": "RESOLVER-005",
-      "title": "Implement pnpm workspace discovery",
-      "status": "done",
-      "depends_on": [
-        "RESOLVER-004",
-        "CORE-004"
-      ],
-      "objective": "Implement PnpmWorkspaceDiscovery that parses pnpm-workspace.yaml, discovers all workspace packages matching the glob patterns, reads their package.json files, and builds a WorkspaceTopology with O(1) by-name lookup.",
-      "context_files": [
-        "docs/briefs/03-full-loop-jest.md",
-        "crates/core/src/workspace.rs",
-        "crates/resolver/src/types.rs",
-        "crates/resolver/src/package_json.rs"
-      ],
-      "interface_contract": "// crates/resolver/src/pnpm_discovery.rs\n\npub struct PnpmWorkspaceDiscovery;\n\nimpl PnpmWorkspaceDiscovery {\n    pub fn new() -> Self;\n}\n\nimpl WorkspaceDiscovery for PnpmWorkspaceDiscovery {\n    fn discover(&self, root: &std::path::Path) -> Result<WorkspaceTopology, DiagnosticBag> {\n        // 1. Read root/pnpm-workspace.yaml\n        // 2. Parse 'packages' field (array of glob patterns)\n        // 3. Expand globs to discover package directories\n        // 4. Read package.json in each directory\n        // 5. Build WorkspaceTopology with by_name index\n    }\n}",
-      "test_file": "crates/resolver/tests/pnpm_discovery_tests.rs",
-      "test_filter": "test(pnpm_discovery)",
-      "verify_command": "cargo xtask verify --filter pnpm_discovery",
-      "deliverables": [
-        "crates/resolver/src/pnpm_discovery.rs",
-        "crates/resolver/tests/pnpm_discovery_tests.rs"
-      ],
-      "smart": {
-        "specific": "Produces pnpm_discovery.rs implementing WorkspaceDiscovery for pnpm: parses pnpm-workspace.yaml, expands globs, reads package.json files, builds WorkspaceTopology.",
-        "measurable": "cargo xtask verify --filter pnpm_discovery exits 0.",
-        "actionable": "Yes — pnpm-workspace.yaml format is simple (packages: glob array); depends on prior PackageJson and WorkspaceTopology.",
-        "relevant": "Workspace discovery is required by TypeScriptResolver (RESOLVER-006, RESOLVER-007) to resolve workspace: protocol imports. Test case R6.",
-        "timebound": "Yes — YAML parsing + glob expansion + package.json reading, completable in one agent session."
-      },
-      "notes": "Needs serde_yaml and glob crate dependencies.",
-      "started_at": "2026-03-27T05:52:03.408575Z",
-      "completed_at": "2026-03-27T05:53:19.412784Z"
-    },
-    {
-      "id": "RESOLVER-006",
-      "title": "Implement workspace protocol resolution",
-      "status": "done",
-      "depends_on": [
-        "RESOLVER-005"
-      ],
-      "objective": "Add workspace:* / workspace:^ / workspace:~ protocol resolution that maps workspace package names to their local filesystem paths using WorkspaceTopology. This enables cross-package import resolution within the monorepo.",
-      "context_files": [
-        "docs/briefs/03-full-loop-jest.md",
-        "crates/core/src/workspace.rs",
-        "crates/resolver/src/pnpm_discovery.rs",
-        "crates/resolver/src/package_json.rs"
-      ],
-      "interface_contract": "// Within crates/resolver/src/typescript.rs (or a helper module)\n\n/// Resolve a workspace protocol specifier to a local package path.\n/// workspace:* → resolves to the package's local path\n/// workspace:^ and workspace:~ → same resolution (version semantics irrelevant for source)\npub fn resolve_workspace_specifier(\n    package_name: &str,\n    topology: &WorkspaceTopology,\n) -> Option<std::path::PathBuf>;\n\n/// Given a bare specifier (e.g. '@scope/logger'), check if it's a workspace package\n/// and resolve to its entry point.\npub fn resolve_workspace_package(\n    specifier: &str,\n    topology: &WorkspaceTopology,\n) -> Option<std::path::PathBuf>;",
-      "test_file": "crates/resolver/tests/workspace_protocol_tests.rs",
-      "test_filter": "test(workspace_protocol)",
-      "verify_command": "cargo xtask verify --filter workspace_protocol",
-      "deliverables": [
-        "crates/resolver/src/typescript.rs",
-        "crates/resolver/tests/workspace_protocol_tests.rs"
-      ],
-      "smart": {
-        "specific": "Produces workspace protocol resolution functions in typescript.rs that map workspace package names to local paths via WorkspaceTopology.",
-        "measurable": "cargo xtask verify --filter workspace_protocol exits 0.",
-        "actionable": "Yes — WorkspaceTopology provides find_by_name; resolution is name → path + entry_point lookup.",
-        "relevant": "Workspace protocol resolution is needed by TypeScriptResolver (RESOLVER-007) for all cross-package imports. Test cases R1, R2, R7.",
-        "timebound": "Yes — two functions with topology lookup, completable in one agent session."
-      },
-      "notes": "Target repo uses workspace:* exclusively, but we support all three variants for completeness.",
-      "started_at": "2026-03-27T05:53:23.625967Z",
-      "completed_at": "2026-03-27T05:54:36.002512Z"
-    },
-    {
-      "id": "RESOLVER-007",
-      "title": "Implement TypeScriptResolver",
-      "status": "done",
-      "depends_on": [
-        "RESOLVER-003",
-        "RESOLVER-004",
-        "RESOLVER-006"
-      ],
-      "objective": "Implement the full TypeScriptResolver that implements the Resolve trait. It handles relative imports (with extension probing), workspace package imports (via workspace topology), and external package detection. This is the main resolver used by the graph builder.",
-      "context_files": [
-        "docs/briefs/03-full-loop-jest.md",
-        "crates/resolver/src/types.rs",
-        "crates/resolver/src/extension_probing.rs",
-        "crates/resolver/src/package_json.rs",
-        "crates/resolver/src/pnpm_discovery.rs",
-        "crates/resolver/src/typescript.rs"
-      ],
-      "interface_contract": "// crates/resolver/src/typescript.rs\n\npub struct TypeScriptResolver {\n    topology: WorkspaceTopology,\n}\n\nimpl TypeScriptResolver {\n    pub fn new(topology: WorkspaceTopology) -> Self;\n}\n\nimpl Resolve for TypeScriptResolver {\n    fn resolve(\n        &self,\n        specifier: &str,\n        from_file: &std::path::Path,\n        interner: &mut Interner,\n    ) -> Result<ResolvedModule, Diagnostic> {\n        // 1. Relative specifier (starts with ./ or ../)\n        //    → Join with from_file's directory, probe extensions\n        //    → Return ResolvedModule::Source { file_id, path }\n        // 2. Bare specifier matching a workspace package name\n        //    → Look up in topology, resolve to entry point\n        //    → Return ResolvedModule::Source { file_id, path }\n        // 3. All other bare specifiers\n        //    → Return ResolvedModule::External { package_name }\n    }\n}",
-      "test_file": "crates/resolver/tests/typescript_resolver_tests.rs",
-      "test_filter": "test(typescript_resolver)",
-      "verify_command": "cargo xtask verify --filter typescript_resolver",
-      "deliverables": [
-        "crates/resolver/src/typescript.rs",
-        "crates/resolver/tests/typescript_resolver_tests.rs"
-      ],
-      "smart": {
-        "specific": "Produces TypeScriptResolver implementing Resolve trait with relative, workspace, and external specifier handling.",
-        "measurable": "cargo xtask verify --filter typescript_resolver exits 0.",
-        "actionable": "Yes — all sub-components (extension probing, package.json, workspace protocol) are prior deliverables.",
-        "relevant": "TypeScriptResolver is the primary resolver used by GraphBuilder (GRAPH-003). Test cases R1-R5, R7, R8.",
-        "timebound": "Yes — composition of existing components, completable in one agent session."
-      },
-      "started_at": "2026-03-27T05:54:39.324821Z",
-      "completed_at": "2026-03-27T06:00:14.117228Z"
-    },
-    {
-      "id": "RESOLVER-008",
-      "title": "Implement barrel re-export resolution",
-      "status": "done",
-      "depends_on": [
-        "RESOLVER-007",
-        "PARSER-007"
-      ],
-      "objective": "Implement BarrelResolver that follows export * chains to find the actual source file of a re-exported symbol. This runs post-parse (needs full ParsedFile map) and is critical for the target repo's libs/*/src/index.ts barrel pattern.",
-      "context_files": [
-        "docs/briefs/03-full-loop-jest.md",
-        "crates/parser/src/types.rs",
-        "crates/resolver/src/types.rs",
-        "crates/resolver/src/typescript.rs"
-      ],
-      "interface_contract": "// crates/resolver/src/barrel.rs\n\npub struct BarrelResolver<'a> {\n    parsed_files: &'a std::collections::HashMap<FileId, ParsedFile>,\n    resolver: &'a TypeScriptResolver,\n    interner: &'a mut Interner,\n}\n\nimpl<'a> BarrelResolver<'a> {\n    pub fn new(\n        parsed_files: &'a std::collections::HashMap<FileId, ParsedFile>,\n        resolver: &'a TypeScriptResolver,\n        interner: &'a mut Interner,\n    ) -> Self;\n\n    /// Given a file that contains `export *` re-exports, follow the chain\n    /// and return all original source FileIds that contribute exports.\n    pub fn resolve_barrel(\n        &mut self,\n        file_id: FileId,\n        diagnostics: &mut DiagnosticBag,\n    ) -> Vec<FileId>;\n\n    /// Resolve where a specific named symbol is originally defined,\n    /// following re-export chains.\n    pub fn resolve_symbol_origin(\n        &mut self,\n        symbol_name: &str,\n        file_id: FileId,\n        diagnostics: &mut DiagnosticBag,\n    ) -> Option<FileId>;\n}",
-      "test_file": "crates/resolver/tests/barrel_tests.rs",
-      "test_filter": "test(barrel)",
-      "verify_command": "cargo xtask verify --filter barrel",
-      "deliverables": [
-        "crates/resolver/src/barrel.rs",
-        "crates/resolver/tests/barrel_tests.rs"
-      ],
-      "smart": {
-        "specific": "Produces barrel.rs with BarrelResolver that follows export * chains through ParsedFile map to find original source files.",
-        "measurable": "cargo xtask verify --filter barrel exits 0.",
-        "actionable": "Yes — depends on ParsedFile (from parser) and TypeScriptResolver (prior deliverable); chain-following is well-defined.",
-        "relevant": "Barrel resolution is critical for the target repo's lib barrel pattern. Consumed by GraphBuilder (GRAPH-003). Test cases R9, R10.",
-        "timebound": "Yes — chain-following logic with cycle protection, completable in one agent session."
-      },
-      "notes": "Must handle cycles in re-export chains (A re-exports B which re-exports A). Use a visited set.",
-      "started_at": "2026-03-27T06:00:18.129438Z",
-      "completed_at": "2026-03-27T06:02:46.384350Z"
-    }
-  ],
   "phases": [
     {
       "id": 0,
@@ -301,6 +32,275 @@
         "RESOLVER-007",
         "RESOLVER-008"
       ]
+    }
+  ],
+  "tasks": [
+    {
+      "completed_at": "2026-03-27T05:47:48.209941Z",
+      "context_files": [
+        "docs/briefs/03-full-loop-jest.md",
+        "docs/tech-strategy.md",
+        "crates/core/src/ids.rs",
+        "crates/core/src/error.rs"
+      ],
+      "deliverables": [
+        "crates/resolver/src/types.rs",
+        "crates/resolver/tests/types_tests.rs"
+      ],
+      "depends_on": [
+        "CORE-005"
+      ],
+      "id": "RESOLVER-001",
+      "interface_contract": "#[derive(Debug, Clone, PartialEq, Eq)]\npub enum ResolvedModule {\n    Source {\n        file_id: FileId,\n        path: std::path::PathBuf,\n    },\n    External {\n        package_name: String,\n    },\n}\n\npub trait Resolve {\n    fn resolve(\n        &self,\n        specifier: &str,\n        from_file: &std::path::Path,\n        interner: &mut Interner,\n    ) -> Result<ResolvedModule, Diagnostic>;\n}\n\n#[derive(Debug, Clone)]\npub struct PackageJson {\n    pub name: Option<String>,\n    pub main: Option<String>,\n    pub exports: Option<ExportsField>,\n    pub dependencies: std::collections::HashMap<String, String>,\n    pub dev_dependencies: std::collections::HashMap<String, String>,\n}\n\n#[derive(Debug, Clone)]\npub enum ExportsField {\n    String(String),\n    Map(std::collections::HashMap<String, ExportsField>),\n    Array(Vec<ExportsField>),\n}\n\nimpl PackageJson {\n    pub fn from_path(path: &std::path::Path) -> Result<Self, Diagnostic>;\n}",
+      "objective": "Define the Resolve trait and ResolvedModule enum that all resolver implementations must satisfy. ResolvedModule distinguishes between source files (in the workspace) and external packages (third-party).",
+      "smart": {
+        "actionable": "Yes — all types and trait signatures specified; depends only on core types.",
+        "measurable": "cargo xtask verify --filter resolver_types exits 0.",
+        "relevant": "Resolve trait is implemented by TypeScriptResolver (RESOLVER-007). PackageJson consumed by RESOLVER-004.",
+        "specific": "Produces crates/resolver/src/types.rs with ResolvedModule, Resolve trait, PackageJson, and ExportsField types.",
+        "timebound": "Yes — type definitions and trait, completable in one agent session."
+      },
+      "started_at": "2026-03-27T05:45:29.010039Z",
+      "status": "done",
+      "test_file": "crates/resolver/tests/types_tests.rs",
+      "test_filter": "test(resolver_types)",
+      "title": "Define resolver types and Resolve trait",
+      "verify_command": "cargo xtask verify --filter resolver_types"
+    },
+    {
+      "completed_at": "2026-03-27T05:49:33.334263Z",
+      "context_files": [
+        "docs/tech-strategy.md",
+        "crates/resolver/src/types.rs",
+        "Cargo.toml"
+      ],
+      "deliverables": [
+        "crates/resolver/Cargo.toml",
+        "crates/resolver/src/lib.rs",
+        "crates/resolver/src/extension_probing.rs",
+        "crates/resolver/src/package_json.rs",
+        "crates/resolver/src/pnpm_discovery.rs",
+        "crates/resolver/src/typescript.rs",
+        "crates/resolver/src/barrel.rs",
+        "crates/resolver/tests/scaffold_tests.rs"
+      ],
+      "depends_on": [
+        "RESOLVER-001"
+      ],
+      "id": "RESOLVER-002",
+      "interface_contract": "// crates/resolver/src/lib.rs\npub mod types;\npub mod extension_probing;\npub mod package_json;\npub mod pnpm_discovery;\npub mod typescript;\npub mod barrel;\n\npub use types::*;\npub use typescript::TypeScriptResolver;\npub use pnpm_discovery::PnpmWorkspaceDiscovery;\npub use barrel::BarrelResolver;",
+      "objective": "Set up the resolver crate with Cargo.toml, lib.rs with module declarations, and stub files for all resolver modules.",
+      "smart": {
+        "actionable": "Yes — scaffold task with specified module structure.",
+        "measurable": "cargo xtask verify --filter resolver_scaffold exits 0.",
+        "relevant": "All resolver implementation tasks (RESOLVER-003 through RESOLVER-008) build on this scaffold.",
+        "specific": "Produces resolver Cargo.toml with serde/serde_json/serde_yaml deps, lib.rs with module declarations, and stub files for all resolver modules.",
+        "timebound": "Yes — scaffold only, completable in one agent session."
+      },
+      "started_at": "2026-03-27T05:47:55.042092Z",
+      "status": "done",
+      "test_file": "crates/resolver/tests/scaffold_tests.rs",
+      "test_filter": "test(resolver_scaffold)",
+      "title": "Scaffold resolver crate",
+      "verify_command": "cargo xtask verify --filter resolver_scaffold"
+    },
+    {
+      "completed_at": "2026-03-27T05:50:24.094458Z",
+      "context_files": [
+        "docs/briefs/03-full-loop-jest.md",
+        "crates/resolver/src/types.rs"
+      ],
+      "deliverables": [
+        "crates/resolver/src/extension_probing.rs",
+        "crates/resolver/tests/extension_probing_tests.rs"
+      ],
+      "depends_on": [
+        "RESOLVER-002"
+      ],
+      "id": "RESOLVER-003",
+      "interface_contract": "// crates/resolver/src/extension_probing.rs\n\npub const TYPESCRIPT_EXTENSIONS: &[&str] = &[\".ts\", \".tsx\", \".d.ts\"];\npub const INDEX_FILES: &[&str] = &[\"index.ts\", \"index.tsx\"];\n\n/// Given a base path (without extension), probe the filesystem for matching files.\n/// Tries: base.ts, base.tsx, base.d.ts, base/index.ts, base/index.tsx\n/// Returns the first match found, or None.\npub fn probe_extensions(base: &std::path::Path) -> Option<std::path::PathBuf>;",
+      "objective": "Implement the extension probing logic that tries .ts, .tsx, .d.ts, /index.ts, /index.tsx extensions when resolving relative imports without explicit extensions. This is the core of TypeScript module resolution.",
+      "smart": {
+        "actionable": "Yes — well-defined probing order; tests use temp directories with known files.",
+        "measurable": "cargo xtask verify --filter extension_probing exits 0.",
+        "relevant": "Extension probing is used by TypeScriptResolver (RESOLVER-007) for all relative imports. Test cases R3, R4, R5.",
+        "specific": "Produces extension_probing.rs with probe_extensions function that tries TS extensions and index files.",
+        "timebound": "Yes — single function with filesystem probing, completable in one agent session."
+      },
+      "started_at": "2026-03-27T05:49:39.852736Z",
+      "status": "done",
+      "test_file": "crates/resolver/tests/extension_probing_tests.rs",
+      "test_filter": "test(extension_probing)",
+      "title": "Implement extension probing",
+      "verify_command": "cargo xtask verify --filter extension_probing"
+    },
+    {
+      "completed_at": "2026-03-27T05:51:56.269904Z",
+      "context_files": [
+        "docs/briefs/03-full-loop-jest.md",
+        "crates/resolver/src/types.rs"
+      ],
+      "deliverables": [
+        "crates/resolver/src/package_json.rs",
+        "crates/resolver/tests/package_json_tests.rs"
+      ],
+      "depends_on": [
+        "RESOLVER-002"
+      ],
+      "id": "RESOLVER-004",
+      "interface_contract": "// crates/resolver/src/package_json.rs\n\nimpl PackageJson {\n    /// Parse a package.json from a file path.\n    pub fn from_path(path: &std::path::Path) -> Result<Self, Diagnostic> { ... }\n\n    /// Resolve a subpath through the exports field.\n    /// Returns the resolved relative path within the package, or None.\n    pub fn resolve_export(&self, subpath: &str) -> Option<String> { ... }\n\n    /// Get the main entry point (main field or exports[\".\"]).\n    pub fn entry_point(&self) -> Option<&str> { ... }\n\n    /// Check if a dependency uses workspace protocol.\n    pub fn is_workspace_dep(&self, name: &str) -> bool { ... }\n}",
+      "notes": "Target repo uses 'main': 'src/index.ts' (source-level, not compiled). The resolver must handle this.",
+      "objective": "Implement PackageJson::from_path to parse package.json files and extract the name, main, exports, dependencies, and devDependencies fields. The main field is used for source-level entry points (libs declare main: src/index.ts).",
+      "smart": {
+        "actionable": "Yes — package.json is standard JSON; serde_json handles parsing. Target repo uses main: src/index.ts.",
+        "measurable": "cargo xtask verify --filter package_json exits 0.",
+        "relevant": "PackageJson is consumed by TypeScriptResolver (RESOLVER-007) for package entry points and by PnpmWorkspaceDiscovery (RESOLVER-005) for workspace dep detection. Test cases R1, R2.",
+        "specific": "Produces package_json.rs with PackageJson parsing, export resolution, entry point extraction, and workspace dep detection.",
+        "timebound": "Yes — JSON parsing with specific field extraction, completable in one agent session."
+      },
+      "started_at": "2026-03-27T05:50:30.489878Z",
+      "status": "done",
+      "test_file": "crates/resolver/tests/package_json_tests.rs",
+      "test_filter": "test(package_json)",
+      "title": "Parse package.json main and exports fields",
+      "verify_command": "cargo xtask verify --filter package_json"
+    },
+    {
+      "completed_at": "2026-03-27T05:53:19.412784Z",
+      "context_files": [
+        "docs/briefs/03-full-loop-jest.md",
+        "crates/core/src/workspace.rs",
+        "crates/resolver/src/types.rs",
+        "crates/resolver/src/package_json.rs"
+      ],
+      "deliverables": [
+        "crates/resolver/src/pnpm_discovery.rs",
+        "crates/resolver/tests/pnpm_discovery_tests.rs"
+      ],
+      "depends_on": [
+        "RESOLVER-004",
+        "CORE-004"
+      ],
+      "id": "RESOLVER-005",
+      "interface_contract": "// crates/resolver/src/pnpm_discovery.rs\n\npub struct PnpmWorkspaceDiscovery;\n\nimpl PnpmWorkspaceDiscovery {\n    pub fn new() -> Self;\n}\n\nimpl WorkspaceDiscovery for PnpmWorkspaceDiscovery {\n    fn discover(&self, root: &std::path::Path) -> Result<WorkspaceTopology, DiagnosticBag> {\n        // 1. Read root/pnpm-workspace.yaml\n        // 2. Parse 'packages' field (array of glob patterns)\n        // 3. Expand globs to discover package directories\n        // 4. Read package.json in each directory\n        // 5. Build WorkspaceTopology with by_name index\n    }\n}",
+      "notes": "Needs serde_yaml and glob crate dependencies.",
+      "objective": "Implement PnpmWorkspaceDiscovery that parses pnpm-workspace.yaml, discovers all workspace packages matching the glob patterns, reads their package.json files, and builds a WorkspaceTopology with O(1) by-name lookup.",
+      "smart": {
+        "actionable": "Yes — pnpm-workspace.yaml format is simple (packages: glob array); depends on prior PackageJson and WorkspaceTopology.",
+        "measurable": "cargo xtask verify --filter pnpm_discovery exits 0.",
+        "relevant": "Workspace discovery is required by TypeScriptResolver (RESOLVER-006, RESOLVER-007) to resolve workspace: protocol imports. Test case R6.",
+        "specific": "Produces pnpm_discovery.rs implementing WorkspaceDiscovery for pnpm: parses pnpm-workspace.yaml, expands globs, reads package.json files, builds WorkspaceTopology.",
+        "timebound": "Yes — YAML parsing + glob expansion + package.json reading, completable in one agent session."
+      },
+      "started_at": "2026-03-27T05:52:03.408575Z",
+      "status": "done",
+      "test_file": "crates/resolver/tests/pnpm_discovery_tests.rs",
+      "test_filter": "test(pnpm_discovery)",
+      "title": "Implement pnpm workspace discovery",
+      "verify_command": "cargo xtask verify --filter pnpm_discovery"
+    },
+    {
+      "completed_at": "2026-03-27T05:54:36.002512Z",
+      "context_files": [
+        "docs/briefs/03-full-loop-jest.md",
+        "crates/core/src/workspace.rs",
+        "crates/resolver/src/pnpm_discovery.rs",
+        "crates/resolver/src/package_json.rs"
+      ],
+      "deliverables": [
+        "crates/resolver/src/typescript.rs",
+        "crates/resolver/tests/workspace_protocol_tests.rs"
+      ],
+      "depends_on": [
+        "RESOLVER-005"
+      ],
+      "id": "RESOLVER-006",
+      "interface_contract": "// Within crates/resolver/src/typescript.rs (or a helper module)\n\n/// Resolve a workspace protocol specifier to a local package path.\n/// workspace:* → resolves to the package's local path\n/// workspace:^ and workspace:~ → same resolution (version semantics irrelevant for source)\npub fn resolve_workspace_specifier(\n    package_name: &str,\n    topology: &WorkspaceTopology,\n) -> Option<std::path::PathBuf>;\n\n/// Given a bare specifier (e.g. '@scope/logger'), check if it's a workspace package\n/// and resolve to its entry point.\npub fn resolve_workspace_package(\n    specifier: &str,\n    topology: &WorkspaceTopology,\n) -> Option<std::path::PathBuf>;",
+      "notes": "Target repo uses workspace:* exclusively, but we support all three variants for completeness.",
+      "objective": "Add workspace:* / workspace:^ / workspace:~ protocol resolution that maps workspace package names to their local filesystem paths using WorkspaceTopology. This enables cross-package import resolution within the monorepo.",
+      "smart": {
+        "actionable": "Yes — WorkspaceTopology provides find_by_name; resolution is name → path + entry_point lookup.",
+        "measurable": "cargo xtask verify --filter workspace_protocol exits 0.",
+        "relevant": "Workspace protocol resolution is needed by TypeScriptResolver (RESOLVER-007) for all cross-package imports. Test cases R1, R2, R7.",
+        "specific": "Produces workspace protocol resolution functions in typescript.rs that map workspace package names to local paths via WorkspaceTopology.",
+        "timebound": "Yes — two functions with topology lookup, completable in one agent session."
+      },
+      "started_at": "2026-03-27T05:53:23.625967Z",
+      "status": "done",
+      "test_file": "crates/resolver/tests/workspace_protocol_tests.rs",
+      "test_filter": "test(workspace_protocol)",
+      "title": "Implement workspace protocol resolution",
+      "verify_command": "cargo xtask verify --filter workspace_protocol"
+    },
+    {
+      "completed_at": "2026-03-27T06:00:14.117228Z",
+      "context_files": [
+        "docs/briefs/03-full-loop-jest.md",
+        "crates/resolver/src/types.rs",
+        "crates/resolver/src/extension_probing.rs",
+        "crates/resolver/src/package_json.rs",
+        "crates/resolver/src/pnpm_discovery.rs",
+        "crates/resolver/src/typescript.rs"
+      ],
+      "deliverables": [
+        "crates/resolver/src/typescript.rs",
+        "crates/resolver/tests/typescript_resolver_tests.rs"
+      ],
+      "depends_on": [
+        "RESOLVER-003",
+        "RESOLVER-004",
+        "RESOLVER-006"
+      ],
+      "id": "RESOLVER-007",
+      "interface_contract": "// crates/resolver/src/typescript.rs\n\npub struct TypeScriptResolver {\n    topology: WorkspaceTopology,\n}\n\nimpl TypeScriptResolver {\n    pub fn new(topology: WorkspaceTopology) -> Self;\n}\n\nimpl Resolve for TypeScriptResolver {\n    fn resolve(\n        &self,\n        specifier: &str,\n        from_file: &std::path::Path,\n        interner: &mut Interner,\n    ) -> Result<ResolvedModule, Diagnostic> {\n        // 1. Relative specifier (starts with ./ or ../)\n        //    → Join with from_file's directory, probe extensions\n        //    → Return ResolvedModule::Source { file_id, path }\n        // 2. Bare specifier matching a workspace package name\n        //    → Look up in topology, resolve to entry point\n        //    → Return ResolvedModule::Source { file_id, path }\n        // 3. All other bare specifiers\n        //    → Return ResolvedModule::External { package_name }\n    }\n}",
+      "objective": "Implement the full TypeScriptResolver that implements the Resolve trait. It handles relative imports (with extension probing), workspace package imports (via workspace topology), and external package detection. This is the main resolver used by the graph builder.",
+      "smart": {
+        "actionable": "Yes — all sub-components (extension probing, package.json, workspace protocol) are prior deliverables.",
+        "measurable": "cargo xtask verify --filter typescript_resolver exits 0.",
+        "relevant": "TypeScriptResolver is the primary resolver used by GraphBuilder (GRAPH-003). Test cases R1-R5, R7, R8.",
+        "specific": "Produces TypeScriptResolver implementing Resolve trait with relative, workspace, and external specifier handling.",
+        "timebound": "Yes — composition of existing components, completable in one agent session."
+      },
+      "started_at": "2026-03-27T05:54:39.324821Z",
+      "status": "done",
+      "test_file": "crates/resolver/tests/typescript_resolver_tests.rs",
+      "test_filter": "test(typescript_resolver)",
+      "title": "Implement TypeScriptResolver",
+      "verify_command": "cargo xtask verify --filter typescript_resolver"
+    },
+    {
+      "completed_at": "2026-03-27T06:02:46.384350Z",
+      "context_files": [
+        "docs/briefs/03-full-loop-jest.md",
+        "crates/parser/src/types.rs",
+        "crates/resolver/src/types.rs",
+        "crates/resolver/src/typescript.rs"
+      ],
+      "deliverables": [
+        "crates/resolver/src/barrel.rs",
+        "crates/resolver/tests/barrel_tests.rs"
+      ],
+      "depends_on": [
+        "RESOLVER-007",
+        "PARSER-007"
+      ],
+      "id": "RESOLVER-008",
+      "interface_contract": "// crates/resolver/src/barrel.rs\n\npub struct BarrelResolver<'a> {\n    parsed_files: &'a std::collections::HashMap<FileId, ParsedFile>,\n    resolver: &'a TypeScriptResolver,\n    interner: &'a mut Interner,\n}\n\nimpl<'a> BarrelResolver<'a> {\n    pub fn new(\n        parsed_files: &'a std::collections::HashMap<FileId, ParsedFile>,\n        resolver: &'a TypeScriptResolver,\n        interner: &'a mut Interner,\n    ) -> Self;\n\n    /// Given a file that contains `export *` re-exports, follow the chain\n    /// and return all original source FileIds that contribute exports.\n    pub fn resolve_barrel(\n        &mut self,\n        file_id: FileId,\n        diagnostics: &mut DiagnosticBag,\n    ) -> Vec<FileId>;\n\n    /// Resolve where a specific named symbol is originally defined,\n    /// following re-export chains.\n    pub fn resolve_symbol_origin(\n        &mut self,\n        symbol_name: &str,\n        file_id: FileId,\n        diagnostics: &mut DiagnosticBag,\n    ) -> Option<FileId>;\n}",
+      "notes": "Must handle cycles in re-export chains (A re-exports B which re-exports A). Use a visited set.",
+      "objective": "Implement BarrelResolver that follows export * chains to find the actual source file of a re-exported symbol. This runs post-parse (needs full ParsedFile map) and is critical for the target repo's libs/*/src/index.ts barrel pattern.",
+      "smart": {
+        "actionable": "Yes — depends on ParsedFile (from parser) and TypeScriptResolver (prior deliverable); chain-following is well-defined.",
+        "measurable": "cargo xtask verify --filter barrel exits 0.",
+        "relevant": "Barrel resolution is critical for the target repo's lib barrel pattern. Consumed by GraphBuilder (GRAPH-003). Test cases R9, R10.",
+        "specific": "Produces barrel.rs with BarrelResolver that follows export * chains through ParsedFile map to find original source files.",
+        "timebound": "Yes — chain-following logic with cycle protection, completable in one agent session."
+      },
+      "started_at": "2026-03-27T06:00:18.129438Z",
+      "status": "done",
+      "test_file": "crates/resolver/tests/barrel_tests.rs",
+      "test_filter": "test(barrel)",
+      "title": "Implement barrel re-export resolution",
+      "verify_command": "cargo xtask verify --filter barrel"
     }
   ]
 }

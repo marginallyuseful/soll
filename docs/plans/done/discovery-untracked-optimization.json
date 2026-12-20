@@ -1,137 +1,5 @@
 {
   "$schema": "../tasks.schema.json",
-  "tasks": [
-    {
-      "id": "WATCH-001",
-      "title": "Create watchman crate with socket discovery",
-      "status": "done",
-      "depends_on": [],
-      "objective": "Create crates/watchman/ with Cargo.toml, lib.rs, socket.rs providing discover_socket() that finds the Watchman Unix socket via $WATCHMAN_SOCK env var then well-known platform paths. No subprocesses.",
-      "context_files": [
-        "docs/briefs/27-discovery-untracked-optimization.md",
-        "crates/discovery/Cargo.toml",
-        "Cargo.toml"
-      ],
-      "interface_contract": "pub mod socket;\npub mod client;\n\n// socket.rs:\n/// Discovers the Watchman Unix domain socket path.\n/// Checks $WATCHMAN_SOCK env var first, then probes well-known platform paths.\n/// Returns None if no reachable socket is found.\npub fn discover_socket() -> Option<PathBuf>;\n\n// Probing order:\n// 1. $WATCHMAN_SOCK env var (if set and path exists)\n// 2. /opt/homebrew/var/run/watchman/$USER-state/sock (macOS ARM)\n// 3. /usr/local/var/run/watchman/$USER-state/sock (macOS Intel / Linux)\n// 4. /var/run/watchman/$USER-state/sock (Linux package installs)\n// $USER is read from $USER env var, falling back to $LOGNAME.",
-      "test_file": "crates/watchman/tests/socket_tests.rs",
-      "test_filter": "test(socket_tests::)",
-      "verify_command": "cargo xtask verify --filter socket_tests",
-      "deliverables": [
-        "crates/watchman/Cargo.toml",
-        "crates/watchman/src/lib.rs",
-        "crates/watchman/src/socket.rs",
-        "crates/watchman/README.md"
-      ],
-      "smart": {
-        "specific": "Produces crates/watchman/ with Cargo.toml (depends on soll-core), src/lib.rs (re-exports socket + client modules), src/socket.rs (discover_socket fn), README.md.",
-        "measurable": "cargo xtask verify --filter socket_tests exits 0.",
-        "actionable": "Yes — pure function checking env vars and filesystem paths, no external dependencies.",
-        "relevant": "WATCH-002 depends on socket discovery to connect to Watchman.",
-        "timebound": "Yes — small crate scaffold + one function, completable in one session."
-      },
-      "started_at": "2026-04-11T05:07:27.129134Z",
-      "completed_at": "2026-04-11T05:07:27.683863Z"
-    },
-    {
-      "id": "WATCH-002",
-      "title": "Implement Watchman JSON client with file query",
-      "status": "done",
-      "depends_on": [
-        "WATCH-001"
-      ],
-      "objective": "Implement WatchmanClient that connects to a Watchman Unix socket, sends JSON-over-newline requests, and provides query_all_files() returning all file paths under a root. Uses synchronous I/O, no tokio dependency.",
-      "context_files": [
-        "crates/watchman/src/lib.rs",
-        "crates/watchman/src/socket.rs",
-        "docs/briefs/27-discovery-untracked-optimization.md"
-      ],
-      "interface_contract": "// client.rs:\nuse std::io;\nuse std::path::{Path, PathBuf};\nuse std::time::Duration;\n\n/// Synchronous Watchman client using JSON-over-newline protocol.\npub struct WatchmanClient { /* UnixStream */ }\n\nimpl WatchmanClient {\n    /// Connect to Watchman at the given socket path.\n    /// Sets read/write timeouts to `timeout`.\n    pub fn connect(socket_path: &Path, timeout: Duration) -> io::Result<Self>;\n\n    /// Discover socket via discover_socket() and connect.\n    /// Returns None if no socket is found or connection fails.\n    pub fn connect_auto(timeout: Duration) -> Option<Self>;\n\n    /// Query all files under `root`.\n    /// Sends watch-project then query with expression [\"allof\", [\"type\", \"f\"], [\"not\", [\"dirname\", \".git\"]]], fields [\"name\"].\n    /// Returns root-relative paths.\n    pub fn query_all_files(&mut self, root: &Path) -> io::Result<Vec<String>>;\n}",
-      "test_file": "crates/watchman/tests/client_tests.rs",
-      "test_filter": "test(client_tests::)",
-      "verify_command": "cargo xtask verify --filter client_tests",
-      "deliverables": [
-        "crates/watchman/src/client.rs"
-      ],
-      "smart": {
-        "specific": "Produces client.rs with WatchmanClient struct, connect(), connect_auto(), query_all_files() methods.",
-        "measurable": "cargo xtask verify --filter client_tests exits 0.",
-        "actionable": "Yes — JSON serialization via serde_json, Unix socket via std::os::unix, mock server in tests.",
-        "relevant": "WATCH-004 uses WatchmanClient::connect_auto + query_all_files in discover_all.",
-        "timebound": "Yes — straightforward socket I/O + JSON parsing, one session."
-      },
-      "started_at": "2026-04-11T05:07:28.242199Z",
-      "completed_at": "2026-04-11T05:07:29.051521Z"
-    },
-    {
-      "id": "WATCH-003",
-      "title": "Add include_untracked field to DiscoveryOptions",
-      "status": "done",
-      "depends_on": [],
-      "objective": "Add pub include_untracked: bool to DiscoveryOptions (default false) so callers can force untracked file discovery even when base_ref is provided.",
-      "context_files": [
-        "crates/discovery/src/types.rs",
-        "crates/discovery/tests/types_tests.rs",
-        "docs/briefs/27-discovery-untracked-optimization.md"
-      ],
-      "interface_contract": "// Addition to DiscoveryOptions in types.rs:\n/// When `true`, forces untracked file discovery even if `base_ref` is set.\n/// Default: `false`. Backing field for the CLI `--include-untracked` flag.\npub include_untracked: bool,",
-      "test_file": "crates/discovery/tests/include_untracked_tests.rs",
-      "test_filter": "test(include_untracked_tests::)",
-      "verify_command": "cargo xtask verify --filter include_untracked_tests",
-      "deliverables": [
-        "crates/discovery/src/types.rs"
-      ],
-      "smart": {
-        "specific": "Adds one bool field to DiscoveryOptions with default false.",
-        "measurable": "cargo xtask verify --filter include_untracked_tests exits 0.",
-        "actionable": "Yes — single field addition to an existing struct.",
-        "relevant": "WATCH-004 depends on this field for mode selection and CLI wiring.",
-        "timebound": "Yes — trivial change, one session."
-      },
-      "started_at": "2026-04-11T05:07:31.422297Z",
-      "completed_at": "2026-04-11T05:07:32.086485Z"
-    },
-    {
-      "id": "WATCH-004",
-      "title": "Integrate Watchman into discover_all and wire CLI flag",
-      "status": "done",
-      "depends_on": [
-        "WATCH-002",
-        "WATCH-003"
-      ],
-      "objective": "Modify discover_all in git.rs to try WatchmanClient before the directory walk. Add --include-untracked flag to affected and inspect CLI commands. When base_ref is provided and include_untracked is false, the affected command already forces GitTracked mode (existing behavior at main.rs:348) — add the flag to override this.",
-      "context_files": [
-        "crates/discovery/src/git.rs",
-        "crates/discovery/src/types.rs",
-        "crates/discovery/src/filter.rs",
-        "crates/discovery/Cargo.toml",
-        "crates/cli/src/main.rs",
-        "crates/cli/src/graph_builder.rs",
-        "crates/cli/Cargo.toml",
-        "crates/watchman/src/client.rs",
-        "crates/watchman/src/socket.rs",
-        "docs/briefs/27-discovery-untracked-optimization.md"
-      ],
-      "interface_contract": "// In discover_all (git.rs):\n// Before the existing tracked + untracked walk, try:\n//   1. WatchmanClient::connect_auto(Duration::from_millis(50))\n//   2. If connected: client.query_all_files(root)\n//   3. Convert returned relative paths to absolute paths (root.join(rel))\n//   4. Apply existing apply_filters()\n//   5. Return SourceSnapshot (with git_index still populated from index read)\n// On any Watchman failure: fall back silently to existing walk.\n\n// In main.rs AffectedArgs (add field):\n#[arg(long, help = \"Include untracked files even when --base is provided\")]\npub include_untracked: bool,\n\n// In main.rs InspectArgs (add field):\n#[arg(long, help = \"Include untracked files even when --base is provided\")]\npub include_untracked: bool,\n\n// In run_affected mode selection (main.rs ~line 348):\n// Change from:\n//   if args.base.is_some() || !args.changed.is_empty() { GitTracked }\n// To:\n//   if (args.base.is_some() || !args.changed.is_empty()) && !args.include_untracked { GitTracked }\n\n// In discover_sources (graph_builder.rs):\n// Pass include_untracked through DiscoveryOptions.",
-      "test_file": "crates/discovery/tests/git_all_tests.rs",
-      "test_filter": "test(git_all_tests::)",
-      "verify_command": "cargo xtask verify",
-      "deliverables": [
-        "crates/discovery/src/git.rs",
-        "crates/discovery/Cargo.toml",
-        "crates/cli/src/main.rs",
-        "crates/cli/src/graph_builder.rs"
-      ],
-      "smart": {
-        "specific": "Modifies discover_all to try Watchman first, adds --include-untracked to AffectedArgs and InspectArgs, wires include_untracked through DiscoveryOptions.",
-        "measurable": "cargo xtask verify exits 0 (full pipeline).",
-        "actionable": "Yes — all integration points specified with exact code locations and signatures.",
-        "relevant": "This is the final integration task that delivers the full feature.",
-        "timebound": "Yes — focused modifications to existing functions, one session."
-      },
-      "started_at": "2026-04-11T05:12:21.970864Z",
-      "completed_at": "2026-04-11T05:12:22.524229Z"
-    }
-  ],
   "phases": [
     {
       "id": 1,
@@ -148,6 +16,138 @@
         "WATCH-003",
         "WATCH-004"
       ]
+    }
+  ],
+  "tasks": [
+    {
+      "completed_at": "2026-04-11T05:07:27.683863Z",
+      "context_files": [
+        "docs/briefs/27-discovery-untracked-optimization.md",
+        "crates/discovery/Cargo.toml",
+        "Cargo.toml"
+      ],
+      "deliverables": [
+        "crates/watchman/Cargo.toml",
+        "crates/watchman/src/lib.rs",
+        "crates/watchman/src/socket.rs",
+        "crates/watchman/README.md"
+      ],
+      "depends_on": [],
+      "id": "WATCH-001",
+      "interface_contract": "pub mod socket;\npub mod client;\n\n// socket.rs:\n/// Discovers the Watchman Unix domain socket path.\n/// Checks $WATCHMAN_SOCK env var first, then probes well-known platform paths.\n/// Returns None if no reachable socket is found.\npub fn discover_socket() -> Option<PathBuf>;\n\n// Probing order:\n// 1. $WATCHMAN_SOCK env var (if set and path exists)\n// 2. /opt/homebrew/var/run/watchman/$USER-state/sock (macOS ARM)\n// 3. /usr/local/var/run/watchman/$USER-state/sock (macOS Intel / Linux)\n// 4. /var/run/watchman/$USER-state/sock (Linux package installs)\n// $USER is read from $USER env var, falling back to $LOGNAME.",
+      "objective": "Create crates/watchman/ with Cargo.toml, lib.rs, socket.rs providing discover_socket() that finds the Watchman Unix socket via $WATCHMAN_SOCK env var then well-known platform paths. No subprocesses.",
+      "smart": {
+        "actionable": "Yes — pure function checking env vars and filesystem paths, no external dependencies.",
+        "measurable": "cargo xtask verify --filter socket_tests exits 0.",
+        "relevant": "WATCH-002 depends on socket discovery to connect to Watchman.",
+        "specific": "Produces crates/watchman/ with Cargo.toml (depends on soll-core), src/lib.rs (re-exports socket + client modules), src/socket.rs (discover_socket fn), README.md.",
+        "timebound": "Yes — small crate scaffold + one function, completable in one session."
+      },
+      "started_at": "2026-04-11T05:07:27.129134Z",
+      "status": "done",
+      "test_file": "crates/watchman/tests/socket_tests.rs",
+      "test_filter": "test(socket_tests::)",
+      "title": "Create watchman crate with socket discovery",
+      "verify_command": "cargo xtask verify --filter socket_tests"
+    },
+    {
+      "completed_at": "2026-04-11T05:07:29.051521Z",
+      "context_files": [
+        "crates/watchman/src/lib.rs",
+        "crates/watchman/src/socket.rs",
+        "docs/briefs/27-discovery-untracked-optimization.md"
+      ],
+      "deliverables": [
+        "crates/watchman/src/client.rs"
+      ],
+      "depends_on": [
+        "WATCH-001"
+      ],
+      "id": "WATCH-002",
+      "interface_contract": "// client.rs:\nuse std::io;\nuse std::path::{Path, PathBuf};\nuse std::time::Duration;\n\n/// Synchronous Watchman client using JSON-over-newline protocol.\npub struct WatchmanClient { /* UnixStream */ }\n\nimpl WatchmanClient {\n    /// Connect to Watchman at the given socket path.\n    /// Sets read/write timeouts to `timeout`.\n    pub fn connect(socket_path: &Path, timeout: Duration) -> io::Result<Self>;\n\n    /// Discover socket via discover_socket() and connect.\n    /// Returns None if no socket is found or connection fails.\n    pub fn connect_auto(timeout: Duration) -> Option<Self>;\n\n    /// Query all files under `root`.\n    /// Sends watch-project then query with expression [\"allof\", [\"type\", \"f\"], [\"not\", [\"dirname\", \".git\"]]], fields [\"name\"].\n    /// Returns root-relative paths.\n    pub fn query_all_files(&mut self, root: &Path) -> io::Result<Vec<String>>;\n}",
+      "objective": "Implement WatchmanClient that connects to a Watchman Unix socket, sends JSON-over-newline requests, and provides query_all_files() returning all file paths under a root. Uses synchronous I/O, no tokio dependency.",
+      "smart": {
+        "actionable": "Yes — JSON serialization via serde_json, Unix socket via std::os::unix, mock server in tests.",
+        "measurable": "cargo xtask verify --filter client_tests exits 0.",
+        "relevant": "WATCH-004 uses WatchmanClient::connect_auto + query_all_files in discover_all.",
+        "specific": "Produces client.rs with WatchmanClient struct, connect(), connect_auto(), query_all_files() methods.",
+        "timebound": "Yes — straightforward socket I/O + JSON parsing, one session."
+      },
+      "started_at": "2026-04-11T05:07:28.242199Z",
+      "status": "done",
+      "test_file": "crates/watchman/tests/client_tests.rs",
+      "test_filter": "test(client_tests::)",
+      "title": "Implement Watchman JSON client with file query",
+      "verify_command": "cargo xtask verify --filter client_tests"
+    },
+    {
+      "completed_at": "2026-04-11T05:07:32.086485Z",
+      "context_files": [
+        "crates/discovery/src/types.rs",
+        "crates/discovery/tests/types_tests.rs",
+        "docs/briefs/27-discovery-untracked-optimization.md"
+      ],
+      "deliverables": [
+        "crates/discovery/src/types.rs"
+      ],
+      "depends_on": [],
+      "id": "WATCH-003",
+      "interface_contract": "// Addition to DiscoveryOptions in types.rs:\n/// When `true`, forces untracked file discovery even if `base_ref` is set.\n/// Default: `false`. Backing field for the CLI `--include-untracked` flag.\npub include_untracked: bool,",
+      "objective": "Add pub include_untracked: bool to DiscoveryOptions (default false) so callers can force untracked file discovery even when base_ref is provided.",
+      "smart": {
+        "actionable": "Yes — single field addition to an existing struct.",
+        "measurable": "cargo xtask verify --filter include_untracked_tests exits 0.",
+        "relevant": "WATCH-004 depends on this field for mode selection and CLI wiring.",
+        "specific": "Adds one bool field to DiscoveryOptions with default false.",
+        "timebound": "Yes — trivial change, one session."
+      },
+      "started_at": "2026-04-11T05:07:31.422297Z",
+      "status": "done",
+      "test_file": "crates/discovery/tests/include_untracked_tests.rs",
+      "test_filter": "test(include_untracked_tests::)",
+      "title": "Add include_untracked field to DiscoveryOptions",
+      "verify_command": "cargo xtask verify --filter include_untracked_tests"
+    },
+    {
+      "completed_at": "2026-04-11T05:12:22.524229Z",
+      "context_files": [
+        "crates/discovery/src/git.rs",
+        "crates/discovery/src/types.rs",
+        "crates/discovery/src/filter.rs",
+        "crates/discovery/Cargo.toml",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/graph_builder.rs",
+        "crates/cli/Cargo.toml",
+        "crates/watchman/src/client.rs",
+        "crates/watchman/src/socket.rs",
+        "docs/briefs/27-discovery-untracked-optimization.md"
+      ],
+      "deliverables": [
+        "crates/discovery/src/git.rs",
+        "crates/discovery/Cargo.toml",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/graph_builder.rs"
+      ],
+      "depends_on": [
+        "WATCH-002",
+        "WATCH-003"
+      ],
+      "id": "WATCH-004",
+      "interface_contract": "// In discover_all (git.rs):\n// Before the existing tracked + untracked walk, try:\n//   1. WatchmanClient::connect_auto(Duration::from_millis(50))\n//   2. If connected: client.query_all_files(root)\n//   3. Convert returned relative paths to absolute paths (root.join(rel))\n//   4. Apply existing apply_filters()\n//   5. Return SourceSnapshot (with git_index still populated from index read)\n// On any Watchman failure: fall back silently to existing walk.\n\n// In main.rs AffectedArgs (add field):\n#[arg(long, help = \"Include untracked files even when --base is provided\")]\npub include_untracked: bool,\n\n// In main.rs InspectArgs (add field):\n#[arg(long, help = \"Include untracked files even when --base is provided\")]\npub include_untracked: bool,\n\n// In run_affected mode selection (main.rs ~line 348):\n// Change from:\n//   if args.base.is_some() || !args.changed.is_empty() { GitTracked }\n// To:\n//   if (args.base.is_some() || !args.changed.is_empty()) && !args.include_untracked { GitTracked }\n\n// In discover_sources (graph_builder.rs):\n// Pass include_untracked through DiscoveryOptions.",
+      "objective": "Modify discover_all in git.rs to try WatchmanClient before the directory walk. Add --include-untracked flag to affected and inspect CLI commands. When base_ref is provided and include_untracked is false, the affected command already forces GitTracked mode (existing behavior at main.rs:348) — add the flag to override this.",
+      "smart": {
+        "actionable": "Yes — all integration points specified with exact code locations and signatures.",
+        "measurable": "cargo xtask verify exits 0 (full pipeline).",
+        "relevant": "This is the final integration task that delivers the full feature.",
+        "specific": "Modifies discover_all to try Watchman first, adds --include-untracked to AffectedArgs and InspectArgs, wires include_untracked through DiscoveryOptions.",
+        "timebound": "Yes — focused modifications to existing functions, one session."
+      },
+      "started_at": "2026-04-11T05:12:21.970864Z",
+      "status": "done",
+      "test_file": "crates/discovery/tests/git_all_tests.rs",
+      "test_filter": "test(git_all_tests::)",
+      "title": "Integrate Watchman into discover_all and wire CLI flag",
+      "verify_command": "cargo xtask verify"
     }
   ]
 }

@@ -1,163 +1,5 @@
 {
   "$schema": "../tasks.schema.json",
-  "tasks": [
-    {
-      "id": "DAR-000",
-      "title": "Re-run oracle to establish post-brief-09 baseline",
-      "status": "done",
-      "depends_on": [],
-      "objective": "Generate a fresh oracle report against trpc, react-router, and radix-ui to establish the true extra-edge count after brief 09 and 10 fixes already on main. This baseline determines which residual gaps need fixing.",
-      "context_files": [
-        "crates/xtask/src/check_repo.rs",
-        "docs/reports/2026-03-29-oracle.md",
-        "docs/briefs/11-workspace-dist-artifact-resolution.md"
-      ],
-      "interface_contract": "No code changes. Produce `docs/reports/2026-03-29-oracle-post-09.md` with per-repo extra-edge counts and categorization of remaining gaps.",
-      "test_file": "docs/reports/2026-03-29-oracle-post-09.md",
-      "test_filter": "N/A",
-      "verify_command": "test -f docs/reports/2026-03-29-oracle-post-09.md",
-      "deliverables": [
-        "docs/reports/2026-03-29-oracle-post-09.md"
-      ],
-      "smart": {
-        "specific": "Run cargo xtask check-repo against trpc, react-router, and radix-ui. Document extra-edge counts per repo in a markdown report.",
-        "measurable": "Report file exists at docs/reports/2026-03-29-oracle-post-09.md with per-repo edge counts.",
-        "actionable": "Yes — run existing check-repo command and format results.",
-        "relevant": "Establishes baseline for DAR-001 through DAR-004 — determines which gaps remain after brief 09/10.",
-        "timebound": "Yes — oracle runs take minutes, report is a single document."
-      },
-      "notes": "This is an oracle run, not a unit test task. Verification is manual inspection of the report. The report should identify which of the 4 gap patterns from the brief still produce extra edges.",
-      "started_at": "2026-03-29T13:59:29.284650Z",
-      "completed_at": "2026-03-29T13:59:34.383406Z"
-    },
-    {
-      "id": "DAR-001",
-      "title": "Normalize entry point paths in resolve_workspace_package",
-      "status": "done",
-      "depends_on": [
-        "DAR-000"
-      ],
-      "objective": "Strip `./` prefix from source_entry and main_entry before joining with pkg.path in resolve_workspace_package(), and verify source entry file existence before returning (with fallback to main_entry, then package directory).",
-      "context_files": [
-        "crates/resolver/src/typescript.rs",
-        "crates/resolver/tests/workspace_protocol_tests.rs",
-        "docs/briefs/11-workspace-dist-artifact-resolution.md"
-      ],
-      "interface_contract": "Update `resolve_workspace_package()` in typescript.rs: strip `./` prefix via `entry.strip_prefix(\"./\").unwrap_or(entry)` before `pkg.path.join()`. Add `is_file()` existence check on resolved source_entry path — if source_entry path does not exist on disk, fall back to main_entry, then to pkg.path. Signature unchanged: `pub fn resolve_workspace_package(specifier: &str, topology: &WorkspaceTopology) -> Option<PathBuf>`.",
-      "test_file": "crates/resolver/tests/workspace_protocol_tests.rs",
-      "test_filter": "workspace_protocol",
-      "verify_command": "cargo run -p xtask -- verify --filter workspace_protocol",
-      "deliverables": [
-        "crates/resolver/src/typescript.rs",
-        "crates/resolver/tests/workspace_protocol_tests.rs"
-      ],
-      "smart": {
-        "specific": "Modifies resolve_workspace_package() to strip ./ prefix and verify source_entry existence. Tests in workspace_protocol_tests.rs cover: ./ prefix normalization, missing source_entry fallback, entries without ./ prefix unchanged.",
-        "measurable": "cargo run -p xtask -- verify --filter workspace_protocol exits 0.",
-        "actionable": "Yes — context_files contain the function to modify and the brief specifies the exact fix.",
-        "relevant": "Fixes Gap 1 (path normalization). Consumed by DAR-003 (subpath resolution also needs normalized paths).",
-        "timebound": "Yes — single function update with 5 new tests."
-      },
-      "started_at": "2026-03-29T14:08:25.042915Z",
-      "completed_at": "2026-03-29T14:08:25.402105Z"
-    },
-    {
-      "id": "DAR-002",
-      "title": "Fix nested conditional exports in resolve_types_condition",
-      "status": "done",
-      "depends_on": [
-        "DAR-000"
-      ],
-      "objective": "Update resolve_types_condition() to descend into 'import', 'require', and 'default' branches when looking for nested 'types' conditions, so that exports like `{ \".\": { \"import\": { \"types\": \"./src/index.d.mts\" } } }` are correctly resolved.",
-      "context_files": [
-        "crates/resolver/src/types.rs",
-        "crates/resolver/tests/source_entry_tests.rs",
-        "docs/briefs/11-workspace-dist-artifact-resolution.md"
-      ],
-      "interface_contract": "Update `resolve_types_condition()` in types.rs: after checking direct `\"types\"` key, iterate over `[\"import\", \"require\", \"default\"]` and recursively call `resolve_types_condition()` on each branch. Handle `ExportsField::Array` by iterating entries. Signature unchanged: `fn resolve_types_condition(field: &ExportsField) -> Option<&str>`.",
-      "test_file": "crates/resolver/tests/source_entry_tests.rs",
-      "test_filter": "source_entry",
-      "verify_command": "cargo run -p xtask -- verify --filter source_entry",
-      "deliverables": [
-        "crates/resolver/src/types.rs",
-        "crates/resolver/tests/source_entry_tests.rs"
-      ],
-      "smart": {
-        "specific": "Modifies resolve_types_condition() to recurse into import/require/default branches. Tests cover: nested import+types, nested require+types, top-level types priority over nested, non-nested behavior unchanged.",
-        "measurable": "cargo run -p xtask -- verify --filter source_entry exits 0.",
-        "actionable": "Yes — the brief provides the exact implementation and types.rs contains the function.",
-        "relevant": "Fixes Gap 2 (nested types condition). Required by DAR-003 for subpath types-only resolution.",
-        "timebound": "Yes — single function update with 4 new tests."
-      },
-      "started_at": "2026-03-29T13:59:45.513343Z",
-      "completed_at": "2026-03-29T14:08:21.289499Z"
-    },
-    {
-      "id": "DAR-003",
-      "title": "Add source-aware subpath export resolution",
-      "status": "done",
-      "depends_on": [
-        "DAR-000",
-        "DAR-002"
-      ],
-      "objective": "Add resolve_export_types_only() method to PackageJson and update resolve_workspace_subpath() to try types-only subpath export lookup before falling back to general export resolution.",
-      "context_files": [
-        "crates/resolver/src/typescript.rs",
-        "crates/resolver/src/types.rs",
-        "crates/resolver/tests/workspace_subpath_source_tests.rs",
-        "docs/briefs/11-workspace-dist-artifact-resolution.md"
-      ],
-      "interface_contract": "Add to PackageJson in types.rs: `pub fn resolve_export_types_only(&self, subpath: &str) -> Option<String>` — delegates to `resolve_exports_types_only()` for the given subpath key. Update `resolve_workspace_subpath()` in typescript.rs: try `pkg_json.resolve_export_types_only(&exports_key)` before `pkg_json.resolve_export(&exports_key)`, using `.or_else()` chaining.",
-      "test_file": "crates/resolver/tests/workspace_subpath_source_tests.rs",
-      "test_filter": "workspace_subpath_source",
-      "verify_command": "cargo run -p xtask -- verify --filter workspace_subpath_source",
-      "deliverables": [
-        "crates/resolver/src/typescript.rs",
-        "crates/resolver/src/types.rs",
-        "crates/resolver/tests/workspace_subpath_source_tests.rs"
-      ],
-      "smart": {
-        "specific": "Adds resolve_export_types_only() to PackageJson and updates resolve_workspace_subpath() to prefer types-only exports. New test file workspace_subpath_source_tests.rs covers: subpath with direct types condition, plain string subpath (no types), nested types in subpath, filesystem fallback.",
-        "measurable": "cargo run -p xtask -- verify --filter workspace_subpath_source exits 0.",
-        "actionable": "Yes — brief provides exact method signature and resolution logic.",
-        "relevant": "Fixes Gap 3 (subpath exports resolving to dist). Depends on DAR-002 for nested types condition support.",
-        "timebound": "Yes — one new method + one function update with 5 new tests."
-      },
-      "started_at": "2026-03-29T14:08:33.632369Z",
-      "completed_at": "2026-03-29T14:08:33.932637Z"
-    },
-    {
-      "id": "DAR-004",
-      "title": "Broaden source probing candidates",
-      "status": "done",
-      "depends_on": [
-        "DAR-000"
-      ],
-      "objective": "Extend probe_source_entry() to check lib/index.ts, lib/index.tsx, index.ts, and index.tsx in addition to the existing src/index.ts and src/index.tsx candidates.",
-      "context_files": [
-        "crates/resolver/src/workspace_util.rs",
-        "crates/resolver/tests/source_entry_tests.rs",
-        "docs/briefs/11-workspace-dist-artifact-resolution.md"
-      ],
-      "interface_contract": "Update `probe_source_entry()` in workspace_util.rs: extend candidate list to `[\"src/index.ts\", \"src/index.tsx\", \"lib/index.ts\", \"lib/index.tsx\", \"index.ts\", \"index.tsx\"]`. Signature unchanged: `fn probe_source_entry(pkg_dir: &Path) -> Option<String>`.",
-      "test_file": "crates/resolver/tests/source_entry_tests.rs",
-      "test_filter": "source_entry",
-      "verify_command": "cargo run -p xtask -- verify --filter source_entry",
-      "deliverables": [
-        "crates/resolver/src/workspace_util.rs",
-        "crates/resolver/tests/source_entry_tests.rs"
-      ],
-      "smart": {
-        "specific": "Extends probe_source_entry() candidate list with lib/ and root index files. Tests cover: lib/index.ts discovery, root index.ts discovery, src/index.ts priority over lib/index.ts, no source file returns None.",
-        "measurable": "cargo run -p xtask -- verify --filter source_entry exits 0.",
-        "actionable": "Yes — single array extension in workspace_util.rs.",
-        "relevant": "Fixes Gap 4 (limited source probing). Independent of other DAR tasks.",
-        "timebound": "Yes — one array change with 4 new tests."
-      },
-      "started_at": "2026-03-29T14:08:29.396722Z",
-      "completed_at": "2026-03-29T14:08:29.742918Z"
-    }
-  ],
   "phases": [
     {
       "id": 0,
@@ -181,6 +23,164 @@
       "task_ids": [
         "DAR-003"
       ]
+    }
+  ],
+  "tasks": [
+    {
+      "completed_at": "2026-03-29T13:59:34.383406Z",
+      "context_files": [
+        "crates/xtask/src/check_repo.rs",
+        "docs/reports/2026-03-29-oracle.md",
+        "docs/briefs/11-workspace-dist-artifact-resolution.md"
+      ],
+      "deliverables": [
+        "docs/reports/2026-03-29-oracle-post-09.md"
+      ],
+      "depends_on": [],
+      "id": "DAR-000",
+      "interface_contract": "No code changes. Produce `docs/reports/2026-03-29-oracle-post-09.md` with per-repo extra-edge counts and categorization of remaining gaps.",
+      "notes": "This is an oracle run, not a unit test task. Verification is manual inspection of the report. The report should identify which of the 4 gap patterns from the brief still produce extra edges.",
+      "objective": "Generate a fresh oracle report against trpc, react-router, and radix-ui to establish the true extra-edge count after brief 09 and 10 fixes already on main. This baseline determines which residual gaps need fixing.",
+      "smart": {
+        "actionable": "Yes — run existing check-repo command and format results.",
+        "measurable": "Report file exists at docs/reports/2026-03-29-oracle-post-09.md with per-repo edge counts.",
+        "relevant": "Establishes baseline for DAR-001 through DAR-004 — determines which gaps remain after brief 09/10.",
+        "specific": "Run cargo xtask check-repo against trpc, react-router, and radix-ui. Document extra-edge counts per repo in a markdown report.",
+        "timebound": "Yes — oracle runs take minutes, report is a single document."
+      },
+      "started_at": "2026-03-29T13:59:29.284650Z",
+      "status": "done",
+      "test_file": "docs/reports/2026-03-29-oracle-post-09.md",
+      "test_filter": "N/A",
+      "title": "Re-run oracle to establish post-brief-09 baseline",
+      "verify_command": "test -f docs/reports/2026-03-29-oracle-post-09.md"
+    },
+    {
+      "completed_at": "2026-03-29T14:08:25.402105Z",
+      "context_files": [
+        "crates/resolver/src/typescript.rs",
+        "crates/resolver/tests/workspace_protocol_tests.rs",
+        "docs/briefs/11-workspace-dist-artifact-resolution.md"
+      ],
+      "deliverables": [
+        "crates/resolver/src/typescript.rs",
+        "crates/resolver/tests/workspace_protocol_tests.rs"
+      ],
+      "depends_on": [
+        "DAR-000"
+      ],
+      "id": "DAR-001",
+      "interface_contract": "Update `resolve_workspace_package()` in typescript.rs: strip `./` prefix via `entry.strip_prefix(\"./\").unwrap_or(entry)` before `pkg.path.join()`. Add `is_file()` existence check on resolved source_entry path — if source_entry path does not exist on disk, fall back to main_entry, then to pkg.path. Signature unchanged: `pub fn resolve_workspace_package(specifier: &str, topology: &WorkspaceTopology) -> Option<PathBuf>`.",
+      "objective": "Strip `./` prefix from source_entry and main_entry before joining with pkg.path in resolve_workspace_package(), and verify source entry file existence before returning (with fallback to main_entry, then package directory).",
+      "smart": {
+        "actionable": "Yes — context_files contain the function to modify and the brief specifies the exact fix.",
+        "measurable": "cargo run -p xtask -- verify --filter workspace_protocol exits 0.",
+        "relevant": "Fixes Gap 1 (path normalization). Consumed by DAR-003 (subpath resolution also needs normalized paths).",
+        "specific": "Modifies resolve_workspace_package() to strip ./ prefix and verify source_entry existence. Tests in workspace_protocol_tests.rs cover: ./ prefix normalization, missing source_entry fallback, entries without ./ prefix unchanged.",
+        "timebound": "Yes — single function update with 5 new tests."
+      },
+      "started_at": "2026-03-29T14:08:25.042915Z",
+      "status": "done",
+      "test_file": "crates/resolver/tests/workspace_protocol_tests.rs",
+      "test_filter": "workspace_protocol",
+      "title": "Normalize entry point paths in resolve_workspace_package",
+      "verify_command": "cargo run -p xtask -- verify --filter workspace_protocol"
+    },
+    {
+      "completed_at": "2026-03-29T14:08:21.289499Z",
+      "context_files": [
+        "crates/resolver/src/types.rs",
+        "crates/resolver/tests/source_entry_tests.rs",
+        "docs/briefs/11-workspace-dist-artifact-resolution.md"
+      ],
+      "deliverables": [
+        "crates/resolver/src/types.rs",
+        "crates/resolver/tests/source_entry_tests.rs"
+      ],
+      "depends_on": [
+        "DAR-000"
+      ],
+      "id": "DAR-002",
+      "interface_contract": "Update `resolve_types_condition()` in types.rs: after checking direct `\"types\"` key, iterate over `[\"import\", \"require\", \"default\"]` and recursively call `resolve_types_condition()` on each branch. Handle `ExportsField::Array` by iterating entries. Signature unchanged: `fn resolve_types_condition(field: &ExportsField) -> Option<&str>`.",
+      "objective": "Update resolve_types_condition() to descend into 'import', 'require', and 'default' branches when looking for nested 'types' conditions, so that exports like `{ \".\": { \"import\": { \"types\": \"./src/index.d.mts\" } } }` are correctly resolved.",
+      "smart": {
+        "actionable": "Yes — the brief provides the exact implementation and types.rs contains the function.",
+        "measurable": "cargo run -p xtask -- verify --filter source_entry exits 0.",
+        "relevant": "Fixes Gap 2 (nested types condition). Required by DAR-003 for subpath types-only resolution.",
+        "specific": "Modifies resolve_types_condition() to recurse into import/require/default branches. Tests cover: nested import+types, nested require+types, top-level types priority over nested, non-nested behavior unchanged.",
+        "timebound": "Yes — single function update with 4 new tests."
+      },
+      "started_at": "2026-03-29T13:59:45.513343Z",
+      "status": "done",
+      "test_file": "crates/resolver/tests/source_entry_tests.rs",
+      "test_filter": "source_entry",
+      "title": "Fix nested conditional exports in resolve_types_condition",
+      "verify_command": "cargo run -p xtask -- verify --filter source_entry"
+    },
+    {
+      "completed_at": "2026-03-29T14:08:33.932637Z",
+      "context_files": [
+        "crates/resolver/src/typescript.rs",
+        "crates/resolver/src/types.rs",
+        "crates/resolver/tests/workspace_subpath_source_tests.rs",
+        "docs/briefs/11-workspace-dist-artifact-resolution.md"
+      ],
+      "deliverables": [
+        "crates/resolver/src/typescript.rs",
+        "crates/resolver/src/types.rs",
+        "crates/resolver/tests/workspace_subpath_source_tests.rs"
+      ],
+      "depends_on": [
+        "DAR-000",
+        "DAR-002"
+      ],
+      "id": "DAR-003",
+      "interface_contract": "Add to PackageJson in types.rs: `pub fn resolve_export_types_only(&self, subpath: &str) -> Option<String>` — delegates to `resolve_exports_types_only()` for the given subpath key. Update `resolve_workspace_subpath()` in typescript.rs: try `pkg_json.resolve_export_types_only(&exports_key)` before `pkg_json.resolve_export(&exports_key)`, using `.or_else()` chaining.",
+      "objective": "Add resolve_export_types_only() method to PackageJson and update resolve_workspace_subpath() to try types-only subpath export lookup before falling back to general export resolution.",
+      "smart": {
+        "actionable": "Yes — brief provides exact method signature and resolution logic.",
+        "measurable": "cargo run -p xtask -- verify --filter workspace_subpath_source exits 0.",
+        "relevant": "Fixes Gap 3 (subpath exports resolving to dist). Depends on DAR-002 for nested types condition support.",
+        "specific": "Adds resolve_export_types_only() to PackageJson and updates resolve_workspace_subpath() to prefer types-only exports. New test file workspace_subpath_source_tests.rs covers: subpath with direct types condition, plain string subpath (no types), nested types in subpath, filesystem fallback.",
+        "timebound": "Yes — one new method + one function update with 5 new tests."
+      },
+      "started_at": "2026-03-29T14:08:33.632369Z",
+      "status": "done",
+      "test_file": "crates/resolver/tests/workspace_subpath_source_tests.rs",
+      "test_filter": "workspace_subpath_source",
+      "title": "Add source-aware subpath export resolution",
+      "verify_command": "cargo run -p xtask -- verify --filter workspace_subpath_source"
+    },
+    {
+      "completed_at": "2026-03-29T14:08:29.742918Z",
+      "context_files": [
+        "crates/resolver/src/workspace_util.rs",
+        "crates/resolver/tests/source_entry_tests.rs",
+        "docs/briefs/11-workspace-dist-artifact-resolution.md"
+      ],
+      "deliverables": [
+        "crates/resolver/src/workspace_util.rs",
+        "crates/resolver/tests/source_entry_tests.rs"
+      ],
+      "depends_on": [
+        "DAR-000"
+      ],
+      "id": "DAR-004",
+      "interface_contract": "Update `probe_source_entry()` in workspace_util.rs: extend candidate list to `[\"src/index.ts\", \"src/index.tsx\", \"lib/index.ts\", \"lib/index.tsx\", \"index.ts\", \"index.tsx\"]`. Signature unchanged: `fn probe_source_entry(pkg_dir: &Path) -> Option<String>`.",
+      "objective": "Extend probe_source_entry() to check lib/index.ts, lib/index.tsx, index.ts, and index.tsx in addition to the existing src/index.ts and src/index.tsx candidates.",
+      "smart": {
+        "actionable": "Yes — single array extension in workspace_util.rs.",
+        "measurable": "cargo run -p xtask -- verify --filter source_entry exits 0.",
+        "relevant": "Fixes Gap 4 (limited source probing). Independent of other DAR tasks.",
+        "specific": "Extends probe_source_entry() candidate list with lib/ and root index files. Tests cover: lib/index.ts discovery, root index.ts discovery, src/index.ts priority over lib/index.ts, no source file returns None.",
+        "timebound": "Yes — one array change with 4 new tests."
+      },
+      "started_at": "2026-03-29T14:08:29.396722Z",
+      "status": "done",
+      "test_file": "crates/resolver/tests/source_entry_tests.rs",
+      "test_filter": "source_entry",
+      "title": "Broaden source probing candidates",
+      "verify_command": "cargo run -p xtask -- verify --filter source_entry"
     }
   ]
 }

@@ -1,5 +1,3 @@
-#![allow(clippy::disallowed_methods)]
-
 mod affected;
 mod check_repo;
 mod plan;
@@ -52,7 +50,7 @@ fn main() {
     if let Err(e) = result {
         eprintln!(
             "{}",
-            serde_json::to_string(&serde_json::json!({ "error": e })).unwrap()
+            soll_core::json::to_string(&serde_json::json!({ "error": e })).unwrap()
         );
         process::exit(1);
     }
