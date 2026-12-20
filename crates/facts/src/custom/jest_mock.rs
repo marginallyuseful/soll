@@ -1,10 +1,9 @@
-//! `JestMockCollector` — detects Jest mock/unmock/requireActual patterns.
+//! `JestMockCollector` — detects `jest.requireActual` calls.
 //!
-//! Walks the oxc AST to find `jest.mock`, `jest.doMock`, `jest.unmock`,
-//! `jest.dontMock`, and `jest.requireActual` calls. Produces an
-//! `import_actions` map that tells the pipeline which specifiers to sever
-//! (mocked modules) and which to preserve as real dependencies
-//! (`requireActual` targets).
+//! Walks the oxc AST to find `jest.requireActual` calls with a string literal
+//! and produces an `import_actions` map that adds each target as a dependency
+//! edge. The collector never removes an edge: a module that a test imports
+//! statically stays a dependency of the test, whether or not the test mocks it.
 
 use std::collections::HashMap;
 
@@ -15,22 +14,21 @@ use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector, ImportAction,
 };
 
-/// Detects Jest mock-related calls and produces import actions.
+/// Detects Jest calls that name a module and produces import actions.
 ///
-/// Walks the full AST to find all five Jest mock APIs:
+/// The collector only adds edges. It never subtracts one.
 ///
 /// | Call | Effect |
 /// |------|--------|
-/// | `jest.mock(specifier)` | Severs the edge (Remove) |
-/// | `jest.doMock(specifier)` | Severs the edge (Remove) |
-/// | `jest.unmock(specifier)` | Cancels a prior mock |
-/// | `jest.dontMock(specifier)` | Cancels a prior doMock |
-/// | `jest.requireActual(specifier)` | Preserves the edge (Add), always wins |
+/// | `jest.requireActual(specifier)` | Adds an edge (Add) |
+/// | `jest.mock(specifier)` | No action |
+/// | `jest.doMock(specifier)` | No action |
+/// | `jest.unmock(specifier)` | No action |
+/// | `jest.dontMock(specifier)` | No action |
 ///
-/// The collector computes the net action per specifier internally:
-/// `removed = (mocked ∪ doMocked) − unmocked − dontMocked − requireActual'd`
-///
-/// Only the final verdict is returned in `import_actions`.
+/// A mocked module that the test imports statically keeps the static edge.
+/// An automock reads the real module and a factory can use the real module,
+/// so a change of the target can change the result of the test.
 #[derive(Debug)]
 pub struct JestMockCollector;
 
@@ -48,20 +46,9 @@ impl Default for JestMockCollector {
     }
 }
 
-/// Internal classification of a detected Jest call.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum JestCallKind {
-    Mock,
-    DoMock,
-    Unmock,
-    DontMock,
-    RequireActual,
-}
-
-/// A single detected Jest mock-related call.
+/// A single detected `jest.requireActual` call.
 #[derive(Debug)]
-struct JestCallRecord {
-    kind: JestCallKind,
+struct RequireActualRecord {
     specifier: ModuleSpecifier,
     span: Span,
 }
@@ -84,8 +71,7 @@ impl FactCollector for JestMockCollector {
         AstRequirement::FullAst
     }
 
-    /// Walks the AST, collects all Jest mock-related calls, then resolves
-    /// them into a single `import_actions` map with one verdict per specifier.
+    /// Walks the AST and returns one `ImportAction::Add` per `requireActual` path.
     ///
     /// Returns `CollectorOutput::default()` for non-TypeScript AST contexts.
     fn collect(
@@ -104,72 +90,16 @@ impl FactCollector for JestMockCollector {
             collect_jest_calls_stmt(stmt, interner, &mut records);
         }
 
-        let import_actions = resolve_actions(records);
+        let mut import_actions = HashMap::new();
+        for record in records {
+            import_actions.insert(record.specifier, ImportAction::Add { span: record.span });
+        }
 
         CollectorOutput {
             import_actions,
             ..Default::default()
         }
     }
-}
-
-/// Resolves a list of detected Jest calls into a final `import_actions` map.
-///
-/// For each specifier, the resolution rules are:
-/// 1. `requireActual` always wins → `Add`
-/// 2. `unmock` / `dontMock` cancels a prior `mock` / `doMock` → entry removed
-/// 3. `mock` / `doMock` without cancellation → `Remove`
-fn resolve_actions(records: Vec<JestCallRecord>) -> HashMap<ModuleSpecifier, ImportAction> {
-    /// Per-specifier state tracking which Jest calls were seen.
-    struct SpecifierState {
-        mocked: bool,
-        unmocked: bool,
-        require_actual: bool,
-        /// Span of the last relevant call (used for Add actions).
-        last_span: Span,
-    }
-
-    let mut states: HashMap<ModuleSpecifier, SpecifierState> = HashMap::new();
-
-    for record in records {
-        let state = states.entry(record.specifier).or_insert(SpecifierState {
-            mocked: false,
-            unmocked: false,
-            require_actual: false,
-            last_span: record.span,
-        });
-        state.last_span = record.span;
-
-        match record.kind {
-            JestCallKind::Mock | JestCallKind::DoMock => {
-                state.mocked = true;
-            }
-            JestCallKind::Unmock | JestCallKind::DontMock => {
-                state.unmocked = true;
-            }
-            JestCallKind::RequireActual => {
-                state.require_actual = true;
-            }
-        }
-    }
-
-    let mut actions = HashMap::new();
-    for (specifier, state) in states {
-        if state.require_actual {
-            // requireActual always wins — preserve the dependency edge.
-            actions.insert(
-                specifier,
-                ImportAction::Add {
-                    span: state.last_span,
-                },
-            );
-        } else if state.mocked && !state.unmocked {
-            // Mocked without cancellation — sever the edge.
-            actions.insert(specifier, ImportAction::Remove);
-        }
-        // If unmocked cancels mocked, no action needed — static import stays.
-    }
-    actions
 }
 
 // ---------------------------------------------------------------------------
@@ -180,7 +110,7 @@ fn resolve_actions(records: Vec<JestCallRecord>) -> HashMap<ModuleSpecifier, Imp
 fn collect_jest_calls_stmt(
     stmt: &Statement<'_>,
     interner: &mut Interner,
-    out: &mut Vec<JestCallRecord>,
+    out: &mut Vec<RequireActualRecord>,
 ) {
     match stmt {
         Statement::ExpressionStatement(s) => {
@@ -260,12 +190,12 @@ fn collect_jest_calls_stmt(
 
 /// Recursively walks an [`Expression`] to find Jest mock-related calls.
 ///
-/// Detects `jest.mock`, `jest.doMock`, `jest.unmock`, `jest.dontMock`,
-/// and `jest.requireActual` when called with a string-literal first argument.
+/// Detects `jest.requireActual` when called with a string-literal first
+/// argument, and looks for it inside the factory of `jest.mock` and `jest.doMock`.
 fn collect_jest_calls_expr(
     expr: &Expression<'_>,
     interner: &mut Interner,
-    out: &mut Vec<JestCallRecord>,
+    out: &mut Vec<RequireActualRecord>,
 ) {
     match expr {
         Expression::CallExpression(call) => {
@@ -275,36 +205,28 @@ fn collect_jest_calls_expr(
                 );
 
                 if is_jest_obj {
-                    let kind = match member.property.name.as_str() {
-                        "mock" => Some(JestCallKind::Mock),
-                        "doMock" => Some(JestCallKind::DoMock),
-                        "unmock" => Some(JestCallKind::Unmock),
-                        "dontMock" => Some(JestCallKind::DontMock),
-                        "requireActual" => Some(JestCallKind::RequireActual),
-                        _ => None,
-                    };
-
-                    if let Some(kind) = kind {
-                        if let Some(Argument::StringLiteral(lit)) = call.arguments.first() {
-                            out.push(JestCallRecord {
-                                kind,
-                                specifier: ModuleSpecifier::new(
-                                    interner.intern(lit.value.as_str()),
-                                ),
-                                span: Span {
-                                    start: call.span.start,
-                                    end: call.span.end,
-                                },
-                            });
+                    match member.property.name.as_str() {
+                        "requireActual" => {
+                            if let Some(Argument::StringLiteral(lit)) = call.arguments.first() {
+                                out.push(RequireActualRecord {
+                                    specifier: ModuleSpecifier::new(
+                                        interner.intern(lit.value.as_str()),
+                                    ),
+                                    span: Span {
+                                        start: call.span.start,
+                                        end: call.span.end,
+                                    },
+                                });
+                            }
+                            return;
                         }
-                        // For mock/doMock, still recurse into the factory argument
-                        // (2nd arg) to find requireActual calls inside it.
-                        if matches!(kind, JestCallKind::Mock | JestCallKind::DoMock) {
+                        "mock" | "doMock" => {
                             for arg in call.arguments.iter().skip(1) {
                                 collect_jest_calls_arg(arg, interner, out);
                             }
+                            return;
                         }
-                        return;
+                        _ => {}
                     }
                 }
             }
@@ -359,7 +281,7 @@ fn collect_jest_calls_expr(
 fn collect_jest_calls_arg(
     arg: &Argument<'_>,
     interner: &mut Interner,
-    out: &mut Vec<JestCallRecord>,
+    out: &mut Vec<RequireActualRecord>,
 ) {
     if let Some(expr) = arg.as_expression() {
         collect_jest_calls_expr(expr, interner, out);

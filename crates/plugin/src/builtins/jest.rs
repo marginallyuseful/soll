@@ -17,9 +17,10 @@ use crate::traits::{Plugin, PluginFeature, ReducerPhase};
 
 /// Jest framework plugin.
 ///
-/// Contributes mock-detection (severs/preserves edges based on `jest.mock` /
-/// `jest.requireActual`) and config-resolution (wires `jest.config.*` into the
-/// import graph so config changes invalidate the right tests).
+/// Contributes mock-detection (adds an edge for each `jest.requireActual`
+/// path and never removes an edge) and config-resolution (wires
+/// `jest.config.*` into the import graph so config changes invalidate the
+/// right tests).
 ///
 /// Both features are enabled by default. Disabling "mock-detection" removes
 /// `JestMockCollector`; disabling "config-resolution" removes both
@@ -36,7 +37,7 @@ impl Plugin for JestPlugin {
         vec![
             PluginFeature {
                 name: "mock-detection".to_string(),
-                description: "Detect jest.mock/unmock/requireActual calls".to_string(),
+                description: "Detect jest.requireActual calls".to_string(),
                 default_enabled: true,
             },
             PluginFeature {

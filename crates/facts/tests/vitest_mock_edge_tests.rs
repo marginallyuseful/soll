@@ -2,10 +2,10 @@ use oxc_allocator::Allocator;
 use oxc_parser::Parser;
 use oxc_span::SourceType;
 use soll_core::{DiagnosticBag, FileId, InternId, Interner, RootRelativePath};
-use soll_facts::custom::traits::{AstContext, CollectorContext, FactCollector, ImportAction};
+use soll_facts::custom::traits::{AstContext, CollectorContext, FactCollector};
 use soll_facts::custom::vitest_mock::VitestMockCollector;
 
-fn actions(source: &str) -> (Vec<String>, Vec<String>) {
+fn actions(source: &str) -> Vec<String> {
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, source, SourceType::tsx()).parse();
     assert!(
@@ -27,18 +27,13 @@ fn actions(source: &str) -> (Vec<String>, Vec<String>) {
     let mut interner = Interner::new();
     let mut diagnostics = DiagnosticBag::new();
     let output = VitestMockCollector::new().collect(&ctx, &mut interner, &mut diagnostics);
-    let mut added = Vec::new();
-    let mut removed = Vec::new();
-    for (specifier, action) in &output.import_actions {
-        let specifier = interner.resolve(specifier.0).to_string();
-        match action {
-            ImportAction::Add { .. } => added.push(specifier),
-            ImportAction::Remove => removed.push(specifier),
-        }
-    }
+    let mut added: Vec<String> = output
+        .import_actions
+        .keys()
+        .map(|specifier| interner.resolve(specifier.0).to_string())
+        .collect();
     added.sort_unstable();
-    removed.sort_unstable();
-    (added, removed)
+    added
 }
 
 macro_rules! vitest_mock_edge {
@@ -46,9 +41,7 @@ macro_rules! vitest_mock_edge {
         $(
             #[test]
             fn $name() {
-                let (added, removed) = actions($source);
-                assert_eq!(added, ["./x"], "source: {}", $source);
-                assert!(removed.is_empty(), "no edge is removed: {removed:?}");
+                assert_eq!(actions($source), ["./x"], "source: {}", $source);
             }
         )*
     };
@@ -102,29 +95,21 @@ fn vitest_mock_edge_each_call_in_one_file_gives_an_edge() {
         const d = await vi.importMock("./d");
         vi.unmock("./e");
     "#;
-    let (added, removed) = actions(source);
-    assert_eq!(added, ["./a", "./b", "./c", "./d", "./e"]);
-    assert!(removed.is_empty(), "no edge is removed: {removed:?}");
+    assert_eq!(actions(source), ["./a", "./b", "./c", "./d", "./e"]);
 }
 
 #[test]
 fn vitest_mock_edge_import_actual_of_another_module_in_a_factory_gives_both_edges() {
-    let (added, removed) =
-        actions(r#"vi.mock("./y", async () => ({ ...(await vi.importActual("./x")) }));"#);
+    let added = actions(r#"vi.mock("./y", async () => ({ ...(await vi.importActual("./x")) }));"#);
     assert_eq!(added, ["./x", "./y"]);
-    assert!(removed.is_empty(), "no edge is removed: {removed:?}");
 }
 
 #[test]
 fn vitest_mock_edge_non_literal_path_gives_no_edge() {
-    let (added, removed) = actions("vi.mock(path); vi.importActual(`./${name}`);");
-    assert!(added.is_empty());
-    assert!(removed.is_empty());
+    assert!(actions("vi.mock(path); vi.importActual(`./${name}`);").is_empty());
 }
 
 #[test]
 fn vitest_mock_edge_other_receivers_give_no_edge() {
-    let (added, removed) = actions(r#"jest.mock("./x"); other.mock("./x"); vi.fn();"#);
-    assert!(added.is_empty());
-    assert!(removed.is_empty());
+    assert!(actions(r#"jest.mock("./x"); other.mock("./x"); vi.fn();"#).is_empty());
 }

@@ -203,12 +203,14 @@ Walks the AST looking for `vi.*` call expressions with string literal first argu
 
 | Call | Action |
 |------|--------|
-| `vi.mock(specifier)` | `ImportAction::Remove` |
-| `vi.doMock(specifier)` | `ImportAction::Remove` |
-| `vi.unmock(specifier)` | Cancel mock |
-| `vi.doUnmock(specifier)` | Cancel doMock |
-| `vi.importActual(specifier)` | `ImportAction::Add` (always wins) |
+| `vi.mock(specifier)` | `ImportAction::Add` |
+| `vi.doMock(specifier)` | `ImportAction::Add` |
+| `vi.unmock(specifier)` | `ImportAction::Add` |
+| `vi.doUnmock(specifier)` | `ImportAction::Add` |
+| `vi.importActual(specifier)` | `ImportAction::Add` |
 | `vi.importMock(specifier)` | `ImportAction::Add` |
+
+No call removes an edge.
 
 Net action computation: `removed = (mocked ∪ doMocked) − unmocked − doUnmocked − importActual'd`
 

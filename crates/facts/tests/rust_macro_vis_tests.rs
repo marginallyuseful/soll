@@ -242,11 +242,8 @@ mod rust_macro_use {
         let source = "#[macro_use]\nmod macros;\n";
         let (actions, _, _) = collect(source);
         let action = &actions["macros"];
-        if let ImportAction::Add { span } = action {
-            assert!(span.end > span.start, "span must have positive length");
-        } else {
-            panic!("expected ImportAction::Add");
-        }
+        let ImportAction::Add { span } = action;
+        assert!(span.end > span.start, "span must have positive length");
     }
 }
 
