@@ -1,3 +1,5 @@
+#![allow(clippy::disallowed_methods)]
+
 use soll_core::annotations::Annotation;
 use soll_core::{DiagnosticBag, FileId, Interner, RootRelativePath};
 use soll_facts::custom::rust_cfg::RustCfgCollector;
