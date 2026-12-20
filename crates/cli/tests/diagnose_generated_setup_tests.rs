@@ -16,6 +16,7 @@ const USER_PROTO: &str = "proto/acme/v1/user.proto";
 const USER_PAGE: &str = "apps/web/src/user-page.ts";
 const ORDER_PAGE: &str = "apps/web/src/order-page.ts";
 const GENERATE_MJS: &str = "packages/proto/scripts/generate.mjs";
+const HEADER_COMMENT: &str = "# soll.toml";
 const UNRESOLVED_MARK: &str = "cannot resolve";
 
 const PROTO_PACKAGE_FILES: [(&str, &str); 10] = [
@@ -104,18 +105,35 @@ fn proto_repository(extra_files: &[(&str, &str)]) -> TempDir {
     repository_with(&files)
 }
 
-fn diagnose_write(repository: &Path) -> String {
+fn diagnose_write_with_stderr(repository: &Path) -> (String, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_soll"))
         .args(["diagnose", "--write"])
         .current_dir(repository)
         .output()
         .expect("soll runs");
-    assert!(
-        output.status.success(),
-        "diagnose failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    std::fs::read_to_string(repository.join("soll.toml")).expect("diagnose wrote soll.toml")
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "diagnose failed: {stderr}");
+    let written =
+        std::fs::read_to_string(repository.join("soll.toml")).expect("diagnose wrote soll.toml");
+    (written, stderr)
+}
+
+fn diagnose_write(repository: &Path) -> String {
+    diagnose_write_with_stderr(repository).0
+}
+
+fn comment_lines(text: &str) -> Vec<&str> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with('#') && !line.starts_with(HEADER_COMMENT))
+        .collect()
+}
+
+fn stderr_lines_with<'a>(stderr: &'a str, words: &[&str]) -> Vec<&'a str> {
+    stderr
+        .lines()
+        .filter(|line| words.iter().all(|word| line.contains(word)))
+        .collect()
 }
 
 fn affected(repository: &Path, changed: &str) -> Value {
@@ -200,17 +218,90 @@ fn diagnose_write_creates_one_rule_for_the_workspace_package_with_generated_expo
 }
 
 #[test]
-fn diagnose_write_names_the_count_of_resolved_imports_in_a_comment_of_the_rule() {
+fn diagnose_write_reports_the_count_of_resolved_imports_of_a_rule_on_stderr_and_writes_no_comment()
+{
+    let repository = proto_repository(&[]);
+
+    let (written, stderr) = diagnose_write_with_stderr(repository.path());
+
+    assert_eq!(
+        stderr_lines_with(
+            &stderr,
+            &[
+                "2 unresolved",
+                "packages/proto/src/generated/{path}_pb.d.ts"
+            ]
+        )
+        .len(),
+        1,
+        "{stderr}"
+    );
+    assert_eq!(comment_lines(&written), Vec::<&str>::new(), "{written}");
+}
+
+#[test]
+fn diagnose_write_writes_the_generated_sections_in_one_fixed_layout() {
     let repository = proto_repository(&[]);
 
     let written = diagnose_write(repository.path());
 
     assert!(
-        written
-            .lines()
-            .any(|line| line.trim_start().starts_with('#') && line.contains("2 unresolved")),
+        written.ends_with(
+            "\n[plugins.generated-sources]\nrules = [\n  { output = \"packages/proto/src/generated/{path}_pb.d.ts\", sources = [\"proto/{path}.proto\", \"packages/proto/scripts/generate.mjs\"] },\n]\n"
+        ),
         "{written}"
     );
+}
+
+#[test]
+fn diagnose_write_gives_a_missing_and_an_empty_soll_toml_the_same_text() {
+    let header = |source: &str| {
+        format!(
+            "// @soll-generated\n// @soll-source {source}\n// @soll-hash 0000\n// @end-soll-generated\nconsole.log(1);\n"
+        )
+    };
+    let files = [
+        (".github/actions/a/dist/index.js", header("a")),
+        (".github/actions/b/dist/index.js", header("b")),
+        (
+            ".github/actions/a/src/main.ts",
+            "export const a = 1;\n".to_string(),
+        ),
+        (
+            ".github/actions/b/src/main.ts",
+            "export const b = 1;\n".to_string(),
+        ),
+        (".gitignore", "src/gen/\n".to_string()),
+        (
+            "src/app.ts",
+            "import { A } from \"./gen/a_pb\";\nimport { B } from \"./gen/b_pb\";\nexport const app = [A, B];\n".to_string(),
+        ),
+        ("schemas/a.proto", "syntax = \"proto3\";\n".to_string()),
+    ];
+    let with_files = |extra: &[(&str, &str)]| {
+        let mut all: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(path, text)| (*path, text.as_str()))
+            .collect();
+        all.extend_from_slice(extra);
+        all.extend(PROTO_PACKAGE_FILES);
+        repository_with(&all)
+    };
+    let missing = with_files(&[]);
+    let empty = with_files(&[("soll.toml", "")]);
+
+    let from_missing = diagnose_write(missing.path());
+    let from_empty = diagnose_write(empty.path());
+
+    assert!(
+        from_missing.contains("[plugins.generated]"),
+        "{from_missing}"
+    );
+    assert!(
+        from_missing.contains("[plugins.generated-sources]"),
+        "{from_missing}"
+    );
+    assert_eq!(from_missing, from_empty);
 }
 
 #[test]
@@ -271,7 +362,7 @@ fn diagnose_write_writes_no_generated_sources_section_without_an_import_into_an_
 }
 
 #[test]
-fn diagnose_write_gives_a_group_without_a_source_pattern_a_count_comment_and_no_rule() {
+fn diagnose_write_reports_a_group_without_a_source_pattern_on_stderr_and_writes_no_comment() {
     let repository = repository_with(&[
         (".gitignore", "src/gen/\n"),
         (
@@ -281,14 +372,14 @@ fn diagnose_write_gives_a_group_without_a_source_pattern_a_count_comment_and_no_
         ("schemas/a.proto", "syntax = \"proto3\";\n"),
     ]);
 
-    let written = diagnose_write(repository.path());
+    let (written, stderr) = diagnose_write_with_stderr(repository.path());
 
     assert_eq!(rules(&written), []);
-    assert!(
-        written.lines().any(|line| line.starts_with('#')
-            && line.contains("2 unresolved")
-            && line.contains("src/gen")),
-        "{written}"
+    assert_eq!(comment_lines(&written), Vec::<&str>::new(), "{written}");
+    assert_eq!(
+        stderr_lines_with(&stderr, &["2 unresolved", "src/gen", "no consistent"]).len(),
+        1,
+        "{stderr}"
     );
 }
 
@@ -418,7 +509,7 @@ fn diagnose_write_prefers_a_hand_written_rule_over_a_detected_rule_with_the_same
 }
 
 #[test]
-fn diagnose_write_drops_the_count_comment_of_a_directory_that_a_hand_written_rule_covers() {
+fn diagnose_write_does_not_report_a_directory_that_a_hand_written_rule_covers() {
     let repository = repository_with(&[
         (".gitignore", "src/gen/\n"),
         (
@@ -432,7 +523,7 @@ fn diagnose_write_drops_the_count_comment_of_a_directory_that_a_hand_written_rul
         ),
     ]);
 
-    let written = diagnose_write(repository.path());
+    let (written, stderr) = diagnose_write_with_stderr(repository.path());
 
     assert_eq!(
         rules(&written),
@@ -442,16 +533,15 @@ fn diagnose_write_drops_the_count_comment_of_a_directory_that_a_hand_written_rul
         )],
         "{written}"
     );
-    assert!(
-        !written
-            .lines()
-            .any(|line| line.starts_with('#') && line.contains("src/gen")),
-        "{written}"
+    assert_eq!(
+        stderr_lines_with(&stderr, &["no consistent"]),
+        Vec::<&str>::new(),
+        "{stderr}"
     );
 }
 
 #[test]
-fn diagnose_write_keeps_the_count_comment_of_a_directory_that_no_rule_covers() {
+fn diagnose_write_reports_a_directory_that_no_rule_covers_on_stderr() {
     let repository = repository_with(&[
         (".gitignore", "src/gen/\n"),
         (
@@ -465,13 +555,13 @@ fn diagnose_write_keeps_the_count_comment_of_a_directory_that_no_rule_covers() {
         ),
     ]);
 
-    let written = diagnose_write(repository.path());
+    let (written, stderr) = diagnose_write_with_stderr(repository.path());
 
-    assert!(
-        written
-            .lines()
-            .any(|line| line.starts_with('#') && line.contains("src/gen")),
-        "{written}"
+    assert_eq!(comment_lines(&written), Vec::<&str>::new(), "{written}");
+    assert_eq!(
+        stderr_lines_with(&stderr, &["src/gen", "no consistent"]).len(),
+        1,
+        "{stderr}"
     );
 }
 
@@ -554,22 +644,6 @@ const STALE_MARKER: &str = "# no file matches this rule";
 const STALE_RULE_OUTPUT: &str = "gen/{path}_gone.ts";
 const STALE_GLOB: &str = "removed/*/dist/*.js";
 const LIVE_GLOB: &str = "apps/*/src/*.ts";
-
-fn marker_line_above(written: &str, entry: &str) -> bool {
-    let lines: Vec<&str> = written.lines().collect();
-    let position = lines
-        .iter()
-        .position(|line| line.contains(entry))
-        .unwrap_or_else(|| panic!("{entry} is missing:\n{written}"));
-    position > 0 && lines[position - 1].trim() == STALE_MARKER
-}
-
-fn marker_count(written: &str) -> usize {
-    written
-        .lines()
-        .filter(|line| line.trim() == STALE_MARKER)
-        .count()
-}
 
 const HAND_WRITTEN_CONFIG: &str = r#"# hand-written header
 [resolve]
@@ -668,7 +742,7 @@ fn diagnose_write_keeps_an_unknown_plugin_table_next_to_the_detected_plugin_keys
 }
 
 #[test]
-fn diagnose_write_marks_a_rule_and_a_glob_that_match_no_file_and_keeps_them() {
+fn diagnose_write_reports_a_rule_and_a_glob_that_match_no_file_on_stderr_and_keeps_them() {
     let repository = proto_repository(&[(
         "soll.toml",
         &format!(
@@ -676,14 +750,25 @@ fn diagnose_write_marks_a_rule_and_a_glob_that_match_no_file_and_keeps_them() {
         ),
     )]);
 
-    let written = diagnose_write(repository.path());
-    let again = diagnose_write(repository.path());
+    let (written, stderr) = diagnose_write_with_stderr(repository.path());
+    let (again, again_stderr) = diagnose_write_with_stderr(repository.path());
 
-    assert!(marker_line_above(&written, STALE_GLOB), "{written}");
-    assert!(marker_line_above(&written, STALE_RULE_OUTPUT), "{written}");
-    assert!(!marker_line_above(&written, LIVE_GLOB), "{written}");
-    assert!(!marker_line_above(&written, USER_RULE_OUTPUT), "{written}");
-    assert_eq!(marker_count(&written), 2, "{written}");
+    assert_eq!(
+        stderr_lines_with(&stderr, &["no file matches"]).len(),
+        2,
+        "{stderr}"
+    );
+    assert_eq!(
+        stderr_lines_with(&stderr, &["no file matches", STALE_GLOB]).len(),
+        1,
+        "{stderr}"
+    );
+    assert_eq!(
+        stderr_lines_with(&stderr, &["no file matches", STALE_RULE_OUTPUT]).len(),
+        1,
+        "{stderr}"
+    );
+    assert_eq!(comment_lines(&written), Vec::<&str>::new(), "{written}");
     assert_eq!(
         generated_files(&written),
         strings(&[STALE_GLOB, LIVE_GLOB]),
@@ -698,21 +783,29 @@ fn diagnose_write_marks_a_rule_and_a_glob_that_match_no_file_and_keeps_them() {
         [STALE_RULE_OUTPUT.to_string(), USER_RULE_OUTPUT.to_string()]
     );
     assert_eq!(written, again);
+    assert_eq!(stderr, again_stderr);
 }
 
 #[test]
-fn diagnose_write_removes_the_mark_from_a_rule_that_matches_a_file_again() {
+fn diagnose_write_keeps_a_hand_written_comment_that_looks_like_a_former_note() {
+    let comments = [
+        STALE_MARKER,
+        "# 7 unresolved import(s) resolved by this rule",
+        "# 3 unresolved import(s) into the ignored directory gen have no consistent source pattern",
+    ];
     let repository = proto_repository(&[(
         "soll.toml",
         &format!(
-            "[plugins.generated-sources]\nrules = [\n  {STALE_MARKER}\n  {{ output = \"{USER_RULE_OUTPUT}\", sources = [\"proto/{{path}}.proto\"] }},\n]\n"
+            "[plugins.generated-sources]\nrules = [\n  {}\n  {}\n  {{ output = \"{USER_RULE_OUTPUT}\", sources = [\"proto/{{path}}.proto\"] }},\n]\n{}\n",
+            comments[0], comments[1], comments[2]
         ),
     )]);
 
     let written = diagnose_write(repository.path());
+    let again = diagnose_write(repository.path());
 
-    assert_eq!(marker_count(&written), 0, "{written}");
-    assert!(written.contains(USER_RULE_OUTPUT), "{written}");
+    assert_eq!(comment_lines(&written), comments, "{written}");
+    assert_eq!(written, again);
 }
 
 #[test]
