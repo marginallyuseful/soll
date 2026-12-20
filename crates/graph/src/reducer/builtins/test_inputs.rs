@@ -5,7 +5,9 @@ use std::sync::OnceLock;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use soll_core::FileId;
-use soll_facts::custom::test_inputs::{TEST_INPUT_LITERALS, TEST_SCANS_PACKAGE};
+use soll_facts::custom::test_inputs::{
+    MODULE_ANCHORED_LITERALS, MODULE_UNANCHORED_LITERALS, TEST_INPUT_LITERALS, TEST_SCANS_PACKAGE,
+};
 
 use crate::reducer::traits::GraphReducer;
 use crate::reducer::types::ReducerContext;
@@ -22,7 +24,14 @@ use crate::types::{EdgeKind, FileEdge, FileNode};
 /// package, or on each file of its own directory tree when the package root is
 /// the repository root.
 ///
-/// The reducer removes [`TEST_INPUT_LITERALS`] from each node after it reads
+/// A source module that reads data files next to its own code gets the same
+/// edges from [`MODULE_ANCHORED_LITERALS`] and [`MODULE_UNANCHORED_LITERALS`].
+/// Both resolve against the directory of the module. A literal of the second
+/// key also resolves against the package root of the module, with its leading
+/// `../` segments removed. A literal that names a directory that holds the
+/// module gives no edge. A literal without a `/` resolves to an exact file only.
+///
+/// The reducer removes the literal annotations from each node after it reads
 /// them, so the graph cache and the output of `soll affected` never carry
 /// them. The fact blobs keep them for each build that runs the reducers.
 #[derive(Debug, Default)]
@@ -40,6 +49,28 @@ struct TestInputs<'a> {
     path: &'a str,
     literals: Vec<&'a str>,
     scans_package: bool,
+}
+
+struct ModuleInputs<'a> {
+    module: FileId,
+    path: &'a str,
+    anchored: Vec<&'a str>,
+    unanchored: Vec<&'a str>,
+}
+
+fn without_leading_parents(literal: &str) -> &str {
+    let mut rest = literal;
+    while let Some((head, tail)) = rest.split_once('/') {
+        if !matches!(head, ".." | "." | "") {
+            break;
+        }
+        rest = tail;
+    }
+    if matches!(rest, ".." | ".") {
+        ""
+    } else {
+        rest
+    }
 }
 
 fn normalize_into(buffer: &mut String, base: &str, literal: &str) -> bool {
@@ -142,6 +173,26 @@ impl<'a> PathIndex<'a> {
                 .take_while(|(path, _)| path.starts_with(&prefix))
                 .map(|(_, id)| *id),
         );
+    }
+
+    fn module_targets(
+        &self,
+        candidate: &str,
+        module: &str,
+        exact_only: bool,
+        targets: &mut Vec<FileId>,
+    ) {
+        if candidate.is_empty() || candidate.len() > self.longest {
+            return;
+        }
+        if let Some(id) = self.exact.get(candidate) {
+            targets.push(*id);
+            return;
+        }
+        if exact_only || contains(candidate, module) {
+            return;
+        }
+        self.under(candidate, targets);
     }
 
     fn targets(&self, candidate: &str, package: &str, exact_only: bool, targets: &mut Vec<FileId>) {
@@ -272,6 +323,58 @@ impl Resolver<'_> {
         }
     }
 
+    fn module_candidate(
+        &self,
+        base: &str,
+        literal: &str,
+        exact_only: bool,
+        module: &str,
+        scratch: &mut Scratch,
+    ) {
+        if !literal.is_empty()
+            && self.index.may_name(literal)
+            && normalize_into(&mut scratch.buffer, base, literal)
+        {
+            self.index
+                .module_targets(&scratch.buffer, module, exact_only, &mut scratch.raw);
+        }
+    }
+
+    fn resolve_module_literal(
+        &self,
+        literal: &str,
+        anchored: bool,
+        module: &str,
+        package: &str,
+        scratch: &mut Scratch,
+    ) {
+        if literal.is_empty() || literal.starts_with('/') || literal.contains("://") {
+            return;
+        }
+        let exact_only = !literal.contains('/');
+        self.module_candidate(parent(module), literal, exact_only, module, scratch);
+        if !anchored {
+            let stripped = without_leading_parents(literal);
+            self.module_candidate(package, stripped, exact_only, module, scratch);
+        }
+    }
+
+    fn resolve_module(&self, module: &ModuleInputs<'_>, package: &str, scratch: &mut Scratch) {
+        scratch.raw.clear();
+        for (literals, anchored) in [(&module.anchored, true), (&module.unanchored, false)] {
+            for literal in literals {
+                self.resolve_module_literal(literal, anchored, module.path, package, scratch);
+            }
+        }
+        scratch.seen.clear();
+        scratch.unique.clear();
+        for target in &scratch.raw {
+            if *target != module.module && scratch.seen.insert(*target) {
+                scratch.unique.push(*target);
+            }
+        }
+    }
+
     fn resolve(&self, test: &TestInputs<'_>, package: &str, scratch: &mut Scratch) {
         let directory = parent(test.path);
         scratch.raw.clear();
@@ -318,12 +421,12 @@ impl GraphReducer for TestInputsReducer {
 
 fn package_roots<'a>(
     ctx: &ReducerContext<'_>,
-    tests: &[TestInputs<'a>],
+    paths: impl Iterator<Item = &'a str>,
 ) -> FxHashMap<&'a str, String> {
     let mut roots: FxHashMap<&str, String> = FxHashMap::default();
-    for test in tests {
+    for path in paths {
         let mut visited: Vec<&str> = Vec::new();
-        let mut current = parent(test.path);
+        let mut current = parent(path);
         let root = loop {
             if let Some(root) = roots.get(current) {
                 break root.clone();
@@ -370,7 +473,26 @@ fn build_edges(ctx: &ReducerContext<'_>) -> Vec<Vec<FileEdge>> {
             })
         })
         .collect();
-    if tests.is_empty() {
+    let modules: Vec<ModuleInputs<'_>> = nodes
+        .par_iter()
+        .filter_map(|node| {
+            let anchored = node
+                .annotations
+                .get_strs(&MODULE_ANCHORED_LITERALS)
+                .unwrap_or_default();
+            let unanchored = node
+                .annotations
+                .get_strs(&MODULE_UNANCHORED_LITERALS)
+                .unwrap_or_default();
+            (!anchored.is_empty() || !unanchored.is_empty()).then(|| ModuleInputs {
+                module: node.file_id,
+                path: node.path.as_str(),
+                anchored,
+                unanchored,
+            })
+        })
+        .collect();
+    if tests.is_empty() && modules.is_empty() {
         return Vec::new();
     }
     let packages: Vec<(String, String)> = ctx
@@ -389,24 +511,43 @@ fn build_edges(ctx: &ReducerContext<'_>) -> Vec<Vec<FileEdge>> {
         index: PathIndex::new(nodes.iter().map(|node| (node.path.as_str(), node.file_id))),
         packages: PackageNames::new(&packages),
     };
-    let roots = package_roots(ctx, &tests);
-    tests
+    let roots = package_roots(
+        ctx,
+        tests
+            .iter()
+            .map(|test| test.path)
+            .chain(modules.iter().map(|module| module.path)),
+    );
+    let mut edges: Vec<Vec<FileEdge>> = tests
         .par_iter()
         .map_init(Scratch::default, |scratch, test| {
             let package = roots[parent(test.path)].as_str();
             resolver.resolve(test, package, scratch);
-            scratch
-                .unique
-                .iter()
-                .map(|target| FileEdge {
-                    from: test.test,
-                    to: *target,
-                    kind: EdgeKind::Resolved,
-                    is_type_only: false,
-                    symbol_flow: None,
-                    raw_specifier: None,
-                })
-                .collect()
+            resolved_edges(test.test, &scratch.unique)
+        })
+        .collect();
+    let module_edges: Vec<Vec<FileEdge>> = modules
+        .par_iter()
+        .map_init(Scratch::default, |scratch, module| {
+            let package = roots[parent(module.path)].as_str();
+            resolver.resolve_module(module, package, scratch);
+            resolved_edges(module.module, &scratch.unique)
+        })
+        .collect();
+    edges.extend(module_edges);
+    edges
+}
+
+fn resolved_edges(from: FileId, targets: &[FileId]) -> Vec<FileEdge> {
+    targets
+        .iter()
+        .map(|target| FileEdge {
+            from,
+            to: *target,
+            kind: EdgeKind::Resolved,
+            is_type_only: false,
+            symbol_flow: None,
+            raw_specifier: None,
         })
         .collect()
 }
@@ -415,12 +556,18 @@ fn drop_literals(ctx: &mut ReducerContext<'_>) {
     let carriers: Vec<FileId> = ctx
         .graph
         .nodes_by_path()
-        .filter(|node| node.annotations.has(&TEST_INPUT_LITERALS))
+        .filter(|node| {
+            node.annotations.has(&TEST_INPUT_LITERALS)
+                || node.annotations.has(&MODULE_ANCHORED_LITERALS)
+                || node.annotations.has(&MODULE_UNANCHORED_LITERALS)
+        })
         .map(|node| node.file_id)
         .collect();
     for id in carriers {
         if let Some(node) = ctx.graph.node_mut(id) {
             node.annotations.remove(&TEST_INPUT_LITERALS);
+            node.annotations.remove(&MODULE_ANCHORED_LITERALS);
+            node.annotations.remove(&MODULE_UNANCHORED_LITERALS);
         }
     }
 }
@@ -798,5 +945,114 @@ mod tests {
         assert!(index.may_name("../.."));
         assert!(!index.may_name("label-0123"));
         assert!(!index.may_name("docs/other.md"));
+    }
+
+    const MODULE_PATHS: [&str; 7] = [
+        "pkg/package.json",
+        "pkg/src/infra/migrations.ts",
+        "pkg/src/service/paths.ts",
+        "pkg/src/other.ts",
+        "pkg/db/migrations/0001_init.sql",
+        "pkg/db/migrations/0002_x.sql",
+        "pkg/presets/recipes/presets.json",
+    ];
+
+    fn module_targets(path: &str, anchored: &[&str], unanchored: &[&str]) -> Vec<&'static str> {
+        let resolver = Resolver {
+            index: PathIndex::new(
+                MODULE_PATHS
+                    .iter()
+                    .enumerate()
+                    .map(|(index, path)| (*path, file_id(index))),
+            ),
+            packages: PackageNames::new(&[]),
+        };
+        let module = ModuleInputs {
+            module: file_id(
+                MODULE_PATHS
+                    .iter()
+                    .position(|p| *p == path)
+                    .expect("a path"),
+            ),
+            path,
+            anchored: anchored.to_vec(),
+            unanchored: unanchored.to_vec(),
+        };
+        let mut scratch = Scratch::default();
+        resolver.resolve_module(&module, "pkg", &mut scratch);
+        let mut found: Vec<&'static str> = scratch
+            .unique
+            .iter()
+            .map(|id| MODULE_PATHS[id.0 .0 as usize - 1])
+            .collect();
+        found.sort_unstable();
+        found
+    }
+
+    #[test]
+    fn test_inputs_module_anchored_literal_names_the_files_under_a_directory() {
+        assert_eq!(
+            module_targets("pkg/src/infra/migrations.ts", &["../../db/migrations"], &[]),
+            [
+                "pkg/db/migrations/0001_init.sql",
+                "pkg/db/migrations/0002_x.sql"
+            ]
+        );
+    }
+
+    #[test]
+    fn test_inputs_module_unanchored_literal_resolves_against_the_package_root() {
+        assert_eq!(
+            module_targets("pkg/src/service/paths.ts", &[], &["../presets/recipes"]),
+            ["pkg/presets/recipes/presets.json"]
+        );
+    }
+
+    #[test]
+    fn test_inputs_module_anchored_literal_does_not_resolve_against_the_package_root() {
+        assert!(
+            module_targets("pkg/src/service/paths.ts", &["../presets/recipes"], &[]).is_empty()
+        );
+    }
+
+    #[test]
+    fn test_inputs_module_literal_of_a_directory_that_holds_the_module_gives_no_edge() {
+        for literal in ["..", "../..", "../../src", "../../src/", "../infra", "."] {
+            assert!(
+                module_targets("pkg/src/infra/migrations.ts", &[literal], &[literal]).is_empty(),
+                "{literal}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_inputs_module_literal_without_a_slash_names_an_exact_file_only() {
+        assert!(module_targets("pkg/src/service/paths.ts", &["db"], &["db", "presets"]).is_empty());
+        assert_eq!(
+            module_targets("pkg/src/service/paths.ts", &["../other.ts"], &[]),
+            ["pkg/src/other.ts"]
+        );
+        assert_eq!(
+            module_targets("pkg/src/service/paths.ts", &[], &["package.json"]),
+            ["pkg/package.json"]
+        );
+    }
+
+    #[test]
+    fn test_inputs_module_literal_that_cannot_resolve_gives_no_edge() {
+        assert!(module_targets(
+            "pkg/src/service/paths.ts",
+            &["/abs/db", "https://example.invalid/db", ""],
+            &["../../../../../x", "nope/never"]
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn test_inputs_without_leading_parents_strips_only_the_leading_segments() {
+        assert_eq!(without_leading_parents("../../a/../b"), "a/../b");
+        assert_eq!(without_leading_parents("./../a"), "a");
+        assert_eq!(without_leading_parents("../.."), "");
+        assert_eq!(without_leading_parents("a/b"), "a/b");
     }
 }
