@@ -312,6 +312,10 @@ impl GitCache {
         Some(differing)
     }
 
+    pub fn racy_record_dir(&self) -> PathBuf {
+        self.git_dir.join("soll")
+    }
+
     pub fn working_tree_matches_commit(&self, index: &GitIndex, scan: &WorkingTreeScan) -> bool {
         self.is_tree_clean_for(index) && scan.all_match()
     }

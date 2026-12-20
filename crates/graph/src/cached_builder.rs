@@ -33,7 +33,7 @@ use soll_discovery::types::{DiscoveryMode, SourceSnapshot};
 use soll_discovery::{DiscoveryOptions, ExplicitSources, GitSourceDiscovery, SourceDiscovery};
 use soll_facts::collection::{effective_fingerprint, FACTS_EXTRACTION_VERSION};
 use soll_facts::custom::registry::FactCollectorRegistry;
-use soll_git_index::{scan_working_tree, CacheValidator, GitIndex, WorkingTreeScan};
+use soll_git_index::{scan_working_tree_recorded, CacheValidator, GitIndex, WorkingTreeScan};
 
 use crate::compose::{compose_pipeline, PluginReducers};
 use crate::dirty_paths_vfs::DirtyPathsVfs;
@@ -490,7 +490,7 @@ impl CachedGraphBuilder {
         if let (Some(index), Some(git_cache)) =
             (snapshot.git_index.as_ref(), self.git_cache.as_ref())
         {
-            let scan = scan_working_tree(index, &self.root);
+            let scan = scan_working_tree_recorded(index, &self.root, &git_cache.racy_record_dir());
             dirty_tracked_paths = dirty_tracked_paths_of(index, &scan, git_cache);
             working_tree_scan = Some(scan);
         }
@@ -743,7 +743,11 @@ impl CachedGraphBuilder {
                 match snapshot.git_index.as_ref() {
                     Some(index) => {
                         let working_tree_start = Instant::now();
-                        let scan = scan_working_tree(index, &self.root);
+                        let scan = scan_working_tree_recorded(
+                            index,
+                            &self.root,
+                            &gc_ref.racy_record_dir(),
+                        );
                         phases.working_tree_us += since_us(working_tree_start);
                         let tree_clean_start = Instant::now();
                         let clean = gc_ref.working_tree_matches_commit(index, &scan);
