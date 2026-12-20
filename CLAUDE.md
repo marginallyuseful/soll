@@ -90,10 +90,11 @@ Marked **[enforced]** = wired into a tool that fails the build. **[guidance]** =
 - **[guidance]** Every crate and package must have a README.md.
 - **[guidance]** Rust: avoid `.clone()` more broadly than the lints catch — prefer borrowing, references, and lifetimes.
 - **[guidance]** Avoid bare `unwrap()`/`expect()` outside test code unless an invariant comment justifies it.
-- **[enforced]** Parse each `tsconfig.json` once per run: read it through `InlineTypeImportCache` or the tsconfig store, not once for each directory. `crates/graph/tests/inline_type_tsconfig_reads_tests.rs` counts the reads.
 - **[guidance]** Use `bun scripts/{glob,grep,ls,head,tail}.ts` over raw `find`/`grep`/`ls`/`head`/`tail` in code-gen scripts.
 - **[guidance]** Use `cargo xtask verify` (or `cargo nextest-soll`) over raw `cargo nextest run`.
 - **[guidance]** A ground-truth driver pins every download (a commit sha and package versions) and runs the tests of a repository with `-m "not network"`. Unit tests reject a clone without a pin and an argument list without the marker.
+- **[guidance]** A ground-truth driver pins every download (a commit sha and package versions). A unit test rejects a clone without a pin.
+- **[guidance]** Do not parse a `tsconfig.json` once for each directory. The inline type import check reads each config once through `InlineTypeImportCache`, and `crates/graph/tests/inline_type_tsconfig_reads_tests.rs` counts its reads.
 
 ## Workflow
 

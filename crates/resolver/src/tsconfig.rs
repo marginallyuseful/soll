@@ -423,23 +423,7 @@ impl ImportElision {
     }
 }
 
-/// Returns whether the compiler keeps `import { type A } from "./x"` as a
-/// side-effect import for `from_file`.
-///
-/// The check reads the nearest `tsconfig.json` above `from_file` through
-/// `parse_tsconfig_chain`, so it shares the `extends` walk and the depth limit
-/// of the path aliases. It returns `true` for `verbatimModuleSyntax`,
-/// `preserveValueImports` and `importsNotUsedAsValues` set to `preserve` or
-/// `error`. It also returns `true` when the settings cannot be read: a config
-/// that does not parse, an `extends` that names a package, an array or a file
-/// that is missing, and a solution-style config that has `references` and no
-/// `compilerOptions`. Keeping the edge keeps the selection sound. It returns
-/// `false` when no `tsconfig.json` exists.
-pub fn keeps_inline_type_imports(from_file: &Path, vfs: &dyn Vfs) -> bool {
-    InlineTypeImportCache::default().keeps_inline_type_imports(from_file, vfs)
-}
-
-/// Memoizes [`keeps_inline_type_imports`] per directory.
+/// Memoizes [`InlineTypeImportCache::keeps_inline_type_imports`] per directory.
 ///
 /// A lookup walks up from the directory of the file to the nearest
 /// `tsconfig.json`, parses that config and its `extends` chain once, and
@@ -451,7 +435,18 @@ pub struct InlineTypeImportCache {
 }
 
 impl InlineTypeImportCache {
-    /// Returns what [`keeps_inline_type_imports`] returns for `from_file`.
+    /// Returns whether the compiler keeps `import { type A } from "./x"` as a
+    /// side-effect import for `from_file`.
+    ///
+    /// The check reads the nearest `tsconfig.json` above `from_file` through
+    /// `parse_tsconfig_chain`, so it shares the `extends` walk and the depth limit
+    /// of the path aliases. It returns `true` for `verbatimModuleSyntax`,
+    /// `preserveValueImports` and `importsNotUsedAsValues` set to `preserve` or
+    /// `error`. It also returns `true` when the settings cannot be read: a config
+    /// that does not parse, an `extends` that names a package, an array or a file
+    /// that is missing, and a solution-style config that has `references` and no
+    /// `compilerOptions`. Keeping the edge keeps the selection sound. It returns
+    /// `false` when no `tsconfig.json` exists.
     pub fn keeps_inline_type_imports(&mut self, from_file: &Path, vfs: &dyn Vfs) -> bool {
         let mut visited: Vec<PathBuf> = Vec::new();
         let mut answer = false;
