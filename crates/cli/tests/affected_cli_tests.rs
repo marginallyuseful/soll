@@ -63,7 +63,7 @@ fn affected_cli_changed_file_and_dependent_both_in_affected_set() {
     // own file_id avoids any path-format mismatch between the interner and
     // the graph's internal representation.
     let a_node = graph
-        .nodes()
+        .nodes_by_path()
         .find(|n| n.path.as_str().ends_with("a.ts"))
         .expect("a.ts node must exist in the graph");
     let a_id = a_node.file_id;
@@ -80,7 +80,7 @@ fn affected_cli_changed_file_and_dependent_both_in_affected_set() {
 
     // b.ts imports a.ts, so it must also be affected.
     let b_node = graph
-        .nodes()
+        .nodes_by_path()
         .find(|n| n.path.as_str().ends_with("b.ts"))
         .expect("b.ts node must exist in the graph");
     let b_id = b_node.file_id;

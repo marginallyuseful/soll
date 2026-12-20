@@ -37,7 +37,7 @@ fn build(files: &[(&str, &str)]) -> GraphBuildResult {
 fn id_of(result: &GraphBuildResult, suffix: &str) -> FileId {
     result
         .graph
-        .nodes()
+        .nodes_by_path()
         .find(|n| n.path.as_str().ends_with(suffix))
         .unwrap_or_else(|| panic!("{suffix} must be a node"))
         .file_id
@@ -48,7 +48,7 @@ fn selected(result: &GraphBuildResult, changed: &str) -> HashSet<String> {
     let affected = AffectedSet::compute(&[changed_id], &result.graph, SelectionTask::Test);
     result
         .graph
-        .nodes()
+        .nodes_by_path()
         .filter(|n| affected.is_affected(n.file_id))
         .map(|n| n.path.as_str().to_string())
         .collect()
@@ -398,7 +398,7 @@ fn selected_for(result: &GraphBuildResult, changed: &str, task: SelectionTask) -
     let affected = AffectedSet::compute(&[id_of(result, changed)], &result.graph, task);
     result
         .graph
-        .nodes()
+        .nodes_by_path()
         .filter(|n| affected.is_affected(n.file_id))
         .map(|n| n.path.as_str().to_string())
         .collect()

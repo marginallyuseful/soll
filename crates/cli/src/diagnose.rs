@@ -43,6 +43,7 @@ impl DiagnoseResult {
     /// (plugin config) for a complete `soll.toml` recommendation.
     pub fn from_attribution(attribution: &PipelineAttribution, graph: &ImportGraph) -> Self {
         let reducer_wins = attribution.specifier_wins.clone();
+        #[allow(clippy::disallowed_methods)]
         let has_barrel_annotations = graph
             .nodes()
             .any(|node| node.annotations.get(&BARREL).is_some());

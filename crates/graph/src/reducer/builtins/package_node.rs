@@ -65,6 +65,7 @@ impl GraphReducer for PackageNodeReducer {
             return;
         }
 
+        #[allow(clippy::disallowed_methods)]
         let files_by_path: BTreeMap<String, FileId> = ctx
             .graph
             .nodes()

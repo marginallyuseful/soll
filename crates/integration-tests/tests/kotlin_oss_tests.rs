@@ -78,7 +78,7 @@ mod kotlin_oss {
         let (result, _) = build_graph(&fixture, &files);
         let files_with_imports = result
             .graph
-            .nodes()
+            .nodes_by_path()
             .filter(|n| !result.graph.has_no_imports(n.file_id))
             .count();
         assert!(
@@ -121,7 +121,7 @@ mod kotlin_oss {
         let (result, _) = build_graph(&fixture, &files);
         let app_node = result
             .graph
-            .nodes()
+            .nodes_by_path()
             .find(|n| n.path.as_str().ends_with("PetClinicApplication.kt"));
 
         if let Some(node) = app_node {

@@ -110,6 +110,7 @@ impl GraphReducer for BundlerReducer {
         };
 
         // Step 2: Remove all existing chunk nodes to ensure full replacement.
+        #[allow(clippy::disallowed_methods)]
         let chunk_ids: Vec<FileId> = ctx
             .graph
             .nodes()

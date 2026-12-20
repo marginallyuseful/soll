@@ -54,7 +54,7 @@ mod kotlin_affected_smoke {
             let changed_id = self
                 .result
                 .graph
-                .nodes()
+                .nodes_by_path()
                 .find(|n| n.path.as_str().ends_with(changed_suffix))
                 .map(|n| n.file_id)
                 .unwrap_or_else(|| panic!("{changed_suffix} not found in graph"));
@@ -82,13 +82,13 @@ mod kotlin_affected_smoke {
             let from_id = self
                 .result
                 .graph
-                .nodes()
+                .nodes_by_path()
                 .find(|n| n.path.as_str().ends_with(from_suffix))
                 .map(|n| n.file_id);
             let to_id = self
                 .result
                 .graph
-                .nodes()
+                .nodes_by_path()
                 .find(|n| n.path.as_str().ends_with(to_suffix))
                 .map(|n| n.file_id);
 

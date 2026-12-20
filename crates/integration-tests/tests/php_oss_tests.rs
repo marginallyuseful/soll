@@ -107,7 +107,7 @@ mod php_oss {
         let (result, _) = build_laravel_graph(&fixture, &files);
         let files_with_imports = result
             .graph
-            .nodes()
+            .nodes_by_path()
             .filter(|n| !result.graph.has_no_imports(n.file_id))
             .count();
         assert!(
@@ -236,7 +236,7 @@ mod php_oss {
         let (result, _) = build_matomo_graph(&fixture, &files);
         let files_with_imports = result
             .graph
-            .nodes()
+            .nodes_by_path()
             .filter(|n| !result.graph.has_no_imports(n.file_id))
             .count();
         assert!(

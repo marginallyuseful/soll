@@ -77,7 +77,7 @@ jobs:
 
     // The workflow file itself IS a graph node.
     let file_node = graph
-        .nodes()
+        .nodes_by_path()
         .find(|n| n.path.as_str() == ".github/workflows/ci.yml");
     assert!(
         file_node.is_some(),
@@ -86,7 +86,7 @@ jobs:
 
     // No fragment nodes (paths containing '#') should exist.
     let hash_nodes: Vec<_> = graph
-        .nodes()
+        .nodes_by_path()
         .filter(|n| n.path.as_str().contains('#'))
         .collect();
     assert!(
@@ -123,7 +123,7 @@ jobs:
     let graph = &result.graph;
 
     let file_node = graph
-        .nodes()
+        .nodes_by_path()
         .find(|n| n.path.as_str() == ".github/workflows/ci.yml")
         .expect("workflow file node must exist");
 
@@ -186,12 +186,12 @@ runs:
 
     // The workflow file node must exist.
     let workflow_node = graph
-        .nodes()
+        .nodes_by_path()
         .find(|n| n.path.as_str() == ".github/workflows/ci.yml")
         .expect("workflow file node must exist");
 
     let action_node = graph
-        .nodes()
+        .nodes_by_path()
         .find(|n| n.path.as_str() == ".github/actions/mise/action.yml")
         .expect("action file node must exist");
 

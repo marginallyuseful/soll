@@ -95,7 +95,11 @@ mod kotlin_integration {
     #[test]
     fn node_paths_are_root_relative() {
         let result = build_kotlin_project();
-        let paths: Vec<&str> = result.graph.nodes().map(|n| n.path.as_str()).collect();
+        let paths: Vec<&str> = result
+            .graph
+            .nodes_by_path()
+            .map(|n| n.path.as_str())
+            .collect();
 
         assert!(paths.contains(&"src/main/kotlin/com/example/StringHelper.kt"));
         assert!(paths.contains(&"src/main/kotlin/com/example/Logger.kt"));
@@ -121,7 +125,7 @@ mod kotlin_integration {
         let result = build_kotlin_project();
         let standalone_id = result
             .graph
-            .nodes()
+            .nodes_by_path()
             .find(|n| n.path.as_str().ends_with("Standalone.kt"))
             .map(|n| n.file_id)
             .expect("Standalone.kt node must exist");
@@ -139,7 +143,7 @@ mod kotlin_integration {
         let result = build_kotlin_project();
         let string_helper_id = result
             .graph
-            .nodes()
+            .nodes_by_path()
             .find(|n| n.path.as_str().ends_with("StringHelper.kt"))
             .map(|n| n.file_id)
             .expect("StringHelper.kt must be in the graph");
@@ -151,13 +155,13 @@ mod kotlin_integration {
 
         let logger_id = result
             .graph
-            .nodes()
+            .nodes_by_path()
             .find(|n| n.path.as_str().ends_with("Logger.kt"))
             .map(|n| n.file_id)
             .expect("Logger.kt must be in the graph");
         let app_id = result
             .graph
-            .nodes()
+            .nodes_by_path()
             .find(|n| n.path.as_str().ends_with("App.kt"))
             .map(|n| n.file_id)
             .expect("App.kt must be in the graph");
@@ -174,7 +178,7 @@ mod kotlin_integration {
         let result = build_kotlin_project();
         let standalone_id = result
             .graph
-            .nodes()
+            .nodes_by_path()
             .find(|n| n.path.as_str().ends_with("Standalone.kt"))
             .map(|n| n.file_id)
             .expect("Standalone.kt must be in the graph");

@@ -445,6 +445,7 @@ impl SollInner {
     /// from non-test dependencies that happen to match test patterns.
     pub fn get_test_files(&self) -> Vec<String> {
         // Find all config node IDs (nodes with "bun_config" annotation).
+        #[allow(clippy::disallowed_methods)]
         let config_ids: FxHashSet<FileId> = self
             .result
             .graph

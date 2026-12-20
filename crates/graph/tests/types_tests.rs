@@ -226,7 +226,7 @@ fn graph_types_nodes_iterator() {
         annotations: Annotations::new(),
     });
 
-    let nodes: Vec<_> = graph.nodes().collect();
+    let nodes: Vec<_> = graph.nodes_by_path().collect();
     assert_eq!(nodes.len(), 2);
 }
 

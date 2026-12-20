@@ -29,6 +29,7 @@ use crate::types::{EdgeKind, ExternalNode, FileEdge, FileNode, ImportGraph};
 /// [`graph_from_cached`] is the deserialization half.
 pub fn graph_to_cached(graph: &ImportGraph, interner: &Interner) -> GraphCacheFile {
     let mut referenced: Vec<FileId> = Vec::new();
+    #[allow(clippy::disallowed_methods)]
     referenced.extend(graph.nodes().map(|node| node.file_id));
     for edge in graph.edge_arena() {
         referenced.push(edge.from);

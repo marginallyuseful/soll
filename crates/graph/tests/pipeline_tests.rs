@@ -63,7 +63,7 @@ impl EnrichmentReducer for BarrelMarker {
         // Collect file_ids first to avoid borrow conflict
         let barrel_ids: Vec<_> = ctx
             .graph
-            .nodes()
+            .nodes_by_path()
             .filter(|n| n.path.as_str().contains("index."))
             .map(|n| n.file_id)
             .collect();
@@ -218,7 +218,7 @@ fn pipeline_enrichment_reducer_modifies_nodes() {
     };
     pipeline.execute(&mut ctx, None);
 
-    let node = graph.nodes().next().unwrap();
+    let node = graph.nodes_by_path().next().unwrap();
     assert!(
         node.annotations.get(&BARREL).is_some(),
         "BarrelMarker should have set barrel annotation"

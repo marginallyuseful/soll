@@ -107,7 +107,7 @@ fn affected_filters(root: &Path, changed: &str) -> Vec<(String, String)> {
     let affected = AffectedSet::compute(&[changed_id], &result.graph, SelectionTask::default());
     let mut out: Vec<(String, String)> = result
         .graph
-        .nodes()
+        .nodes_by_path()
         .filter(|n| affected.is_affected(n.file_id))
         .filter_map(|n| {
             n.annotations

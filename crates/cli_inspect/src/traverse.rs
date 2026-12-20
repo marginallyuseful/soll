@@ -62,6 +62,7 @@ pub fn traverse(
     let abs_path = normalize_path(&root.join(file_path));
 
     // Find the root node.
+    #[allow(clippy::disallowed_methods)]
     let root_node = result.graph.nodes().find(|n| {
         n.path.as_str() == file_path || normalize_path(&n.path.to_path(root)) == abs_path
     })?;

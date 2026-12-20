@@ -107,7 +107,7 @@ fn base_build_node_has_correct_file_id() {
     );
 
     let graph = BaseGraphBuilder::build(&facts, &[], Path::new("/project"), &mut interner);
-    let node = graph.nodes().next().expect("should have one node");
+    let node = graph.nodes_by_path().next().expect("should have one node");
     // Verify the node's file_id matches what's in facts
     assert!(facts.get(node.file_id).is_some());
 }
@@ -148,7 +148,7 @@ fn base_build_propagates_fact_annotations_to_graph_nodes() {
     );
 
     let graph = BaseGraphBuilder::build(&facts, &[], Path::new("/project"), &mut interner);
-    let node = graph.nodes().next().expect("should have one node");
+    let node = graph.nodes_by_path().next().expect("should have one node");
 
     // The graph node must carry the same annotation so consumers like
     // get_test_files() can find config nodes without accessing the FactsMap.

@@ -114,6 +114,7 @@ impl Plugin for GhaPlugin {
     ) -> Option<Box<dyn erased_serde::Serialize>> {
         let mut jobs = Vec::new();
 
+        #[allow(clippy::disallowed_methods)]
         for node in ctx.graph.nodes() {
             if let Some(info) = node.annotations.get(&GHA_JOB) {
                 // Collect action imports (non-virtual-node paths).

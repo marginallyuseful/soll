@@ -154,7 +154,7 @@ proptest! {
         let (graph, _interner, ids) = build_graph(num_nodes, &edges);
 
         prop_assert_eq!(graph.node_count(), ids.len());
-        let count_from_iter = graph.nodes().count();
+        let count_from_iter = graph.nodes_by_path().count();
         prop_assert_eq!(graph.node_count(), count_from_iter);
     }
 }
