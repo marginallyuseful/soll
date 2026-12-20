@@ -41,6 +41,7 @@ fn barrel_resolve_barrel_single_level() {
     let index_file = make_parsed_file(
         index_id,
         vec![ExportRecord {
+            all_specifiers_type: false,
             kind: ExportKind::ReExportWildcard {
                 source: logger_spec,
             },
@@ -55,6 +56,7 @@ fn barrel_resolve_barrel_single_level() {
     let logger_file = make_parsed_file(
         logger_id,
         vec![ExportRecord {
+            all_specifiers_type: false,
             kind: ExportKind::Named,
             names: vec![ExportedName {
                 local: plogger_sym,
@@ -102,6 +104,7 @@ fn barrel_resolve_barrel_two_levels() {
         index_id,
         vec![
             ExportRecord {
+                all_specifiers_type: false,
                 kind: ExportKind::ReExportWildcard {
                     source: config_spec,
                 },
@@ -110,6 +113,7 @@ fn barrel_resolve_barrel_two_levels() {
                 span: span(),
             },
             ExportRecord {
+                all_specifiers_type: false,
                 kind: ExportKind::ReExportWildcard {
                     source: schemas_spec,
                 },
@@ -124,6 +128,7 @@ fn barrel_resolve_barrel_two_levels() {
     let config_file = make_parsed_file(
         config_id,
         vec![ExportRecord {
+            all_specifiers_type: false,
             kind: ExportKind::Named,
             names: vec![ExportedName {
                 local: config_sym,
@@ -138,6 +143,7 @@ fn barrel_resolve_barrel_two_levels() {
     let schemas_file = make_parsed_file(
         schemas_id,
         vec![ExportRecord {
+            all_specifiers_type: false,
             kind: ExportKind::Named,
             names: vec![ExportedName {
                 local: schema_sym,
@@ -183,6 +189,7 @@ fn barrel_resolve_barrel_cycle_protection() {
     let a_file = make_parsed_file(
         a_id,
         vec![ExportRecord {
+            all_specifiers_type: false,
             kind: ExportKind::ReExportWildcard { source: b_spec },
             names: vec![],
             is_type_only: false,
@@ -194,6 +201,7 @@ fn barrel_resolve_barrel_cycle_protection() {
     let b_file = make_parsed_file(
         b_id,
         vec![ExportRecord {
+            all_specifiers_type: false,
             kind: ExportKind::ReExportWildcard { source: a_spec },
             names: vec![],
             is_type_only: false,
@@ -230,6 +238,7 @@ fn barrel_resolve_barrel_no_reexports() {
     let index_file = make_parsed_file(
         index_id,
         vec![ExportRecord {
+            all_specifiers_type: false,
             kind: ExportKind::Named,
             names: vec![ExportedName {
                 local: sym,
@@ -270,6 +279,7 @@ fn barrel_resolve_symbol_origin() {
     let index_file = make_parsed_file(
         index_id,
         vec![ExportRecord {
+            all_specifiers_type: false,
             kind: ExportKind::ReExportWildcard {
                 source: logger_spec,
             },
@@ -284,6 +294,7 @@ fn barrel_resolve_symbol_origin() {
     let logger_file = make_parsed_file(
         logger_id,
         vec![ExportRecord {
+            all_specifiers_type: false,
             kind: ExportKind::Named,
             names: vec![ExportedName {
                 local: plogger_sym,
@@ -324,6 +335,7 @@ fn barrel_resolve_symbol_origin_not_found() {
     let index_file = make_parsed_file(
         index_id,
         vec![ExportRecord {
+            all_specifiers_type: false,
             kind: ExportKind::ReExportWildcard {
                 source: logger_spec,
             },
@@ -337,6 +349,7 @@ fn barrel_resolve_symbol_origin_not_found() {
     let logger_file = make_parsed_file(
         logger_id,
         vec![ExportRecord {
+            all_specifiers_type: false,
             kind: ExportKind::Named,
             names: vec![ExportedName {
                 local: sym,

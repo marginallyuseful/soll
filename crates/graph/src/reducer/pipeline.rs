@@ -20,7 +20,6 @@ use soll_core::error::{Diagnostic, ErrorCode};
 use soll_core::symbol_flow::SymbolFlow;
 use soll_core::{FileId, SymbolId, Vfs, WorkspaceTopology};
 use soll_parser::types::{ExportKind, ImportRecord};
-use soll_parser::TS_INLINE_TYPE_ONLY;
 use soll_resolver::import_trace::{ImportSite, UnresolvedImport, UnresolvedReason};
 
 fn unresolved_reason(specifier: &str, topology: &WorkspaceTopology) -> Option<UnresolvedReason> {
@@ -287,7 +286,6 @@ impl Pipeline {
                 let from_path = std::path::PathBuf::from(fact.path.as_str());
                 let local_exports_depend_on_imports =
                     mixes_local_exports_and_reexports(&fact.parsed.exports);
-                let inline_starts = inline_type_only_starts(fact);
                 fact.parsed
                     .imports
                     .iter()
@@ -300,7 +298,7 @@ impl Pipeline {
                             import_flow(imp, default_symbol, local_exports_depend_on_imports),
                             imp.span,
                             imp.is_dynamic,
-                            inline_starts.contains(&imp.span.start),
+                            imp.all_specifiers_type,
                         )
                     })
                     .collect::<Vec<_>>()
@@ -313,7 +311,6 @@ impl Pipeline {
             .flat_map(|(_fid, fact)| {
                 let from_file_id = fact.file_id;
                 let from_path = std::path::PathBuf::from(fact.path.as_str());
-                let inline_starts = inline_type_only_starts(fact);
                 fact.parsed
                     .exports
                     .iter()
@@ -334,7 +331,7 @@ impl Pipeline {
                             ),
                             exp.span,
                             false,
-                            inline_starts.contains(&exp.span.start),
+                            exp.all_specifiers_type,
                         )),
                         ExportKind::ReExportWildcard { source } => Some((
                             from_file_id,
@@ -688,13 +685,4 @@ impl ImporterSource {
         }
         self.text.as_deref()
     }
-}
-
-fn inline_type_only_starts(fact: &soll_facts::types::FileFact) -> std::collections::HashSet<u32> {
-    fact.annotations
-        .get(&TS_INLINE_TYPE_ONLY)
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|start| start.parse().ok())
-        .collect()
 }

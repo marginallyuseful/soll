@@ -409,6 +409,7 @@ fn convert_import_to_cached(imp: &ImportRecord, interner: &Interner) -> CachedIm
         default: imp.default.map(|s| interner.resolve(s.0).to_owned()),
         namespace: imp.namespace.map(|s| interner.resolve(s.0).to_owned()),
         is_type_only: imp.is_type_only,
+        all_specifiers_type: imp.all_specifiers_type,
         is_side_effect: imp.is_side_effect,
         is_dynamic: imp.is_dynamic,
         span: convert_span_to_cached(imp.span),
@@ -435,6 +436,7 @@ fn convert_import_from_cached(imp: &CachedImportRecord, interner: &mut Interner)
             .as_ref()
             .map(|s| SymbolId::new(interner.intern(s))),
         is_type_only: imp.is_type_only,
+        all_specifiers_type: imp.all_specifiers_type,
         is_side_effect: imp.is_side_effect,
         is_dynamic: imp.is_dynamic,
         span: convert_span_from_cached(imp.span),
@@ -457,6 +459,7 @@ fn convert_export_to_cached(exp: &ExportRecord, interner: &Interner) -> CachedEx
             })
             .collect(),
         is_type_only: exp.is_type_only,
+        all_specifiers_type: exp.all_specifiers_type,
         span: convert_span_to_cached(exp.span),
     }
 }
@@ -492,6 +495,7 @@ fn convert_export_from_cached(exp: &CachedExportRecord, interner: &mut Interner)
             })
             .collect(),
         is_type_only: exp.is_type_only,
+        all_specifiers_type: exp.all_specifiers_type,
         span: convert_span_from_cached(exp.span),
     }
 }
@@ -526,6 +530,7 @@ fn convert_legacy_dynamic_import(
     interner: &mut Interner,
 ) -> ImportRecord {
     ImportRecord {
+        all_specifiers_type: false,
         specifier: ModuleSpecifier::new(interner.intern(&di.specifier)),
         names: vec![],
         default: None,
@@ -545,6 +550,7 @@ fn convert_legacy_dynamic_import_with_interner(
     interner: &mut Interner,
 ) -> ImportRecord {
     ImportRecord {
+        all_specifiers_type: false,
         specifier: ModuleSpecifier::new(lookup_or_intern(interner, &di.specifier)),
         names: vec![],
         default: None,
@@ -563,6 +569,7 @@ fn convert_legacy_dynamic_import_concurrent(
     interner: &ConcurrentInterner,
 ) -> ImportRecord {
     ImportRecord {
+        all_specifiers_type: false,
         specifier: ModuleSpecifier::new(interner.intern(&di.specifier)),
         names: vec![],
         default: None,
@@ -603,6 +610,7 @@ fn convert_import_from_cached_with_interner(
             .as_ref()
             .map(|s| SymbolId::new(lookup_or_intern(interner, s))),
         is_type_only: imp.is_type_only,
+        all_specifiers_type: imp.all_specifiers_type,
         is_side_effect: imp.is_side_effect,
         is_dynamic: imp.is_dynamic,
         span: convert_span_from_cached(imp.span),
@@ -626,6 +634,7 @@ fn convert_export_from_cached_with_interner(
             })
             .collect(),
         is_type_only: exp.is_type_only,
+        all_specifiers_type: exp.all_specifiers_type,
         span: convert_span_from_cached(exp.span),
     }
 }
@@ -683,6 +692,7 @@ fn convert_import_from_cached_concurrent(
             .as_ref()
             .map(|s| SymbolId::new(interner.intern(s))),
         is_type_only: imp.is_type_only,
+        all_specifiers_type: imp.all_specifiers_type,
         is_side_effect: imp.is_side_effect,
         is_dynamic: imp.is_dynamic,
         span: convert_span_from_cached(imp.span),
@@ -706,6 +716,7 @@ fn convert_export_from_cached_concurrent(
             })
             .collect(),
         is_type_only: exp.is_type_only,
+        all_specifiers_type: exp.all_specifiers_type,
         span: convert_span_from_cached(exp.span),
     }
 }

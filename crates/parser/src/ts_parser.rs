@@ -21,15 +21,11 @@ use crate::types::{
 pub const TS_HAS_OTHER_STATEMENTS: AnnotationKey<bool> =
     AnnotationKey::new("ts.has_other_statements", TypeTag::Bool);
 
-pub const TS_INLINE_TYPE_ONLY: AnnotationKey<Vec<String>> =
-    AnnotationKey::new("ts.inline_type_only", TypeTag::VecString);
-
 #[derive(Default)]
 struct TopLevelStatements {
     imports: Vec<ImportRecord>,
     exports: Vec<ExportRecord>,
     has_other_statements: bool,
-    inline_type_only: Vec<u32>,
 }
 
 #[derive(Default)]
@@ -67,10 +63,6 @@ impl TopLevelStatements {
     fn into_parsed_file(self, file_id: FileId) -> ParsedFile {
         let mut annotations = Annotations::new();
         annotations.set(&TS_HAS_OTHER_STATEMENTS, &self.has_other_statements);
-        if !self.inline_type_only.is_empty() {
-            let starts: Vec<String> = self.inline_type_only.iter().map(u32::to_string).collect();
-            annotations.set(&TS_INLINE_TYPE_ONLY, &starts);
-        }
         ParsedFile {
             file_id,
             imports: self.imports,
@@ -105,23 +97,11 @@ pub fn parse_typescript(
         let tok = lexer.next_token();
         match tok.kind {
             TokenKind::Import => {
-                let record = parse_import(
-                    &mut lexer,
-                    effective_source,
-                    tok.span.start,
-                    interner,
-                    &mut statements.inline_type_only,
-                );
+                let record = parse_import(&mut lexer, effective_source, tok.span.start, interner);
                 statements.add_import(record)
             }
             TokenKind::Export => {
-                let record = parse_export(
-                    &mut lexer,
-                    effective_source,
-                    tok.span.start,
-                    interner,
-                    &mut statements.inline_type_only,
-                );
+                let record = parse_export(&mut lexer, effective_source, tok.span.start, interner);
                 statements.add_export(record)
             }
             // Decorator before export: `@decorator export class …`
@@ -136,7 +116,6 @@ pub fn parse_typescript(
                         effective_source,
                         export_tok.span.start,
                         interner,
-                        &mut statements.inline_type_only,
                     );
                     statements.add_export(record);
                 } else if next.kind == TokenKind::At {
@@ -152,23 +131,13 @@ pub fn parse_typescript(
                 let next = lexer.skip_to_next_top_level_import_export();
                 match next.kind {
                     TokenKind::Import => {
-                        let record = parse_import(
-                            &mut lexer,
-                            effective_source,
-                            next.span.start,
-                            interner,
-                            &mut statements.inline_type_only,
-                        );
+                        let record =
+                            parse_import(&mut lexer, effective_source, next.span.start, interner);
                         statements.add_import(record)
                     }
                     TokenKind::Export => {
-                        let record = parse_export(
-                            &mut lexer,
-                            effective_source,
-                            next.span.start,
-                            interner,
-                            &mut statements.inline_type_only,
-                        );
+                        let record =
+                            parse_export(&mut lexer, effective_source, next.span.start, interner);
                         statements.add_export(record)
                     }
                     TokenKind::EOF => break,
@@ -354,7 +323,6 @@ fn parse_import(
     source: &str,
     start: u32,
     interner: &mut Interner,
-    inline_type_only: &mut Vec<u32>,
 ) -> Option<ImportRecord> {
     // Bail on dynamic import: `import(…)`
     if lexer.peek().kind == TokenKind::LParen {
@@ -383,7 +351,7 @@ fn parse_import(
         } else {
             // `type` is the default binding identifier.
             bindings.default = Some(SymbolId::new(interner.intern("type")));
-            return finish_with_from(lexer, source, start, &bindings, interner, inline_type_only);
+            return finish_with_from(lexer, source, start, &bindings, interner);
         }
     }
 
@@ -393,6 +361,7 @@ fn parse_import(
         TokenKind::StringLiteral => {
             let specifier = strip_quotes_and_intern(source, tok.span, interner);
             return Some(ImportRecord {
+                all_specifiers_type: false,
                 specifier,
                 names: Vec::new(),
                 default: None,
@@ -442,7 +411,7 @@ fn parse_import(
         _ => return None,
     }
 
-    finish_with_from(lexer, source, start, &bindings, interner, inline_type_only)
+    finish_with_from(lexer, source, start, &bindings, interner)
 }
 
 /// Expect `from <StringLiteral>` and build the final [`ImportRecord`].
@@ -452,7 +421,6 @@ fn finish_with_from(
     start: u32,
     bindings: &ImportBindings,
     interner: &mut Interner,
-    inline_type_only: &mut Vec<u32>,
 ) -> Option<ImportRecord> {
     if lexer.next_token().kind != TokenKind::From {
         return None;
@@ -465,13 +433,10 @@ fn finish_with_from(
 
     let specifier = strip_quotes_and_intern(source, str_tok.span, interner);
 
-    if !bindings.is_type_only
+    let all_specifiers_type = !bindings.is_type_only
         && bindings.default.is_none()
         && bindings.namespace.is_none()
-        && bindings.counts.all_type_modified()
-    {
-        inline_type_only.push(start);
-    }
+        && bindings.counts.all_type_modified();
 
     Some(ImportRecord {
         specifier,
@@ -479,6 +444,7 @@ fn finish_with_from(
         default: bindings.default,
         namespace: bindings.namespace,
         is_type_only: bindings.is_type_only,
+        all_specifiers_type,
         is_side_effect: false,
         is_dynamic: false,
         span: Span {
@@ -589,14 +555,11 @@ fn parse_export(
     source: &str,
     start: u32,
     interner: &mut Interner,
-    inline_type_only: &mut Vec<u32>,
 ) -> Option<ExportRecord> {
     let tok = lexer.next_token();
     match tok.kind {
         // export { a, b } [from '…']
-        TokenKind::LBrace => {
-            parse_export_clause(lexer, source, start, interner, false, inline_type_only)
-        }
+        TokenKind::LBrace => parse_export_clause(lexer, source, start, interner, false),
 
         // export * [as ns] from '…'
         TokenKind::Star => parse_export_star(lexer, source, start, interner, false),
@@ -613,6 +576,7 @@ fn parse_export(
             if name_tok.kind == TokenKind::Ident {
                 let sym = SymbolId::new(interner.intern(span_text(source, name_tok.span)));
                 Some(ExportRecord {
+                    all_specifiers_type: false,
                     kind: ExportKind::Named,
                     names: vec![ExportedName {
                         local: sym,
@@ -636,6 +600,7 @@ fn parse_export(
             if name_tok.kind == TokenKind::Ident {
                 let sym = SymbolId::new(interner.intern(span_text(source, name_tok.span)));
                 Some(ExportRecord {
+                    all_specifiers_type: false,
                     kind: ExportKind::Named,
                     names: vec![ExportedName {
                         local: sym,
@@ -663,7 +628,6 @@ fn parse_export_clause(
     start: u32,
     interner: &mut Interner,
     is_type_only: bool,
-    inline_type_only: &mut Vec<u32>,
 ) -> Option<ExportRecord> {
     let mut counts = SpecifierCounts::default();
     let names = parse_export_named_bindings(lexer, source, interner, &mut counts);
@@ -674,15 +638,13 @@ fn parse_export_clause(
         let str_tok = lexer.next_token();
         if str_tok.kind == TokenKind::StringLiteral {
             let source_spec = strip_quotes_and_intern(source, str_tok.span, interner);
-            if !is_type_only && counts.all_type_modified() {
-                inline_type_only.push(start);
-            }
             return Some(ExportRecord {
                 kind: ExportKind::ReExportNamed {
                     source: source_spec,
                 },
                 names,
                 is_type_only,
+                all_specifiers_type: !is_type_only && counts.all_type_modified(),
                 span: Span {
                     start,
                     end: str_tok.span.end,
@@ -692,6 +654,7 @@ fn parse_export_clause(
     }
 
     Some(ExportRecord {
+        all_specifiers_type: false,
         kind: ExportKind::Named,
         names,
         is_type_only,
@@ -816,6 +779,7 @@ fn parse_export_star(
     };
 
     Some(ExportRecord {
+        all_specifiers_type: false,
         kind,
         names: vec![],
         is_type_only,
@@ -836,9 +800,7 @@ fn parse_export_type(
     let tok = lexer.next_token();
     match tok.kind {
         // export type { … }
-        TokenKind::LBrace => {
-            parse_export_clause(lexer, source, start, interner, true, &mut Vec::new())
-        }
+        TokenKind::LBrace => parse_export_clause(lexer, source, start, interner, true),
 
         // export type * …
         TokenKind::Star => parse_export_star(lexer, source, start, interner, true),
@@ -850,6 +812,7 @@ fn parse_export_type(
             if lexer.peek().kind == TokenKind::Eq {
                 let sym = SymbolId::new(interner.intern(name));
                 Some(ExportRecord {
+                    all_specifiers_type: false,
                     kind: ExportKind::Named,
                     names: vec![ExportedName {
                         local: sym,
@@ -866,6 +829,7 @@ fn parse_export_type(
                 // `type` used as an identifier name (rare)
                 let sym = SymbolId::new(interner.intern(name));
                 Some(ExportRecord {
+                    all_specifiers_type: false,
                     kind: ExportKind::Named,
                     names: vec![ExportedName {
                         local: sym,
@@ -911,6 +875,7 @@ fn parse_export_default(
     };
 
     Some(ExportRecord {
+        all_specifiers_type: false,
         kind: ExportKind::Default,
         names,
         is_type_only: false,

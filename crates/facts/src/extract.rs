@@ -482,9 +482,6 @@ pub fn extract_file_fact(
             report_incomplete_parse(&annotations, rel_path.as_str(), diagnostics);
         }
     }
-    if let Some(starts) = parsed.annotations.get(&soll_parser::TS_INLINE_TYPE_ONLY) {
-        annotations.set(&soll_parser::TS_INLINE_TYPE_ONLY, &starts);
-    }
 
     // Step 8: run fact collectors if any registered collector needs deep AST
     // parsing for this specific file. Re-parse with oxc to get the Program AST
@@ -582,6 +579,7 @@ fn apply_import_actions(
             .then_with(|| left.resolve(interner).cmp(right.resolve(interner)))
     });
     imports.extend(added.into_iter().map(|(span, specifier)| ImportRecord {
+        all_specifiers_type: false,
         specifier,
         names: vec![],
         default: None,
@@ -663,6 +661,7 @@ fn recover_unscanned_imports(
             recovered.push(source.value.to_string());
             first_span.get_or_insert(span);
             parsed.imports.push(ImportRecord {
+                all_specifiers_type: false,
                 specifier,
                 names: vec![],
                 default: None,
