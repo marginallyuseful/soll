@@ -146,7 +146,7 @@ Discovery gives the error `WorkspaceDiscoveryFailed` in these cases:
 - a package setting maps a package to a directory with another name;
 - a `pyproject.toml` or a `hatch.toml` does not parse, or a workspace member pattern does not parse.
 
-A root setting of a project file that points outside the repository adds no root and gives no error.
+A relative root setting that goes above the repository root adds no root and gives no error. An absolute root setting is read as relative to the project directory.
 
 A project file that soll cannot read gives the error `IoError`, not `WorkspaceDiscoveryFailed`.
 
@@ -862,7 +862,7 @@ The owner decided that a form that only a constructed input reaches is a named l
 - **L15. A reader in a helper module that is not a test-named file, with no prefix or no bound** (see "File reads"). Examples: `open("%s/%s" % (FIXTURES, name))`, and a path constant built with `+` in a helper (`DATA = os.path.dirname(__file__) + "/data"`, then `open(DATA + "/" + name + ".txt")`). The site is Param without a prefix, or Unbounded. A helper module gets no report (D2). Effect: a change of the data file can miss the test. An Unbounded site in a test-named file or in a `conftest.py` gives a report and a taint. A Param site in a collected test file gives a taint.
 - **L17. A path method on an object that soll cannot show to be a path** (see "File reads"). The methods are `open`, `glob`, `rglob`, `iterdir` and `walk`. Example: `DATA.open()` with `DATA` imported from `tests/helpers.py`. Effect: the call gives no record and no site, so a test that reads a file this way can be missed. The methods `read_text` and `read_bytes` are not part of this limit: they follow the rules of "File reads" for each receiver. This limit belongs to the class 2 gap family (issue #181) and to L13.
 - **L18. The program path argument of `os.execv` and `os.spawnv`** (see "Subprocess calls"). Example: `os.spawnv(os.P_WAIT, f"scripts/{name}.sh", ["x"])`. The parser reads only the argv list of the launch call (`PROCESS_CALLS` in `crates/parser/src/python/commands.rs`), not the path argument. Effect: a change of the script can miss the test. The same word in argv[0] (`[f"scripts/{name}.sh"]`) selects the test.
-- **L19. A prefix directory that has no tracked file** (see "File reads"). Example: a helper runs `f"newdir/{name}.sh"`, and `newdir/build.sh` exists only in the working tree, untracked. The directory dependency sees tracked files only. Effect: the test is missed until the file is tracked. After a commit it selects the test.
+- **L19. A prefix directory that has no tracked file** (see "File reads"). Example: a helper runs `f"newdir/{name}.sh"`, and `newdir/build.sh` exists only in the working tree, untracked. With `--base` or `--changed`, and without `--include-untracked`, the directory dependency sees tracked files only. Effect: the test is missed until the file is tracked. After a commit it selects the test.
 
 These limits are also named in the text:
 
@@ -934,7 +934,7 @@ The public measurements come from libraries. They do not predict application cod
 - **Decision:** A. Existing cycles go into a baseline. With `--strict`, CI fails on a cycle that is not inside one baseline cycle: a new cycle, or a cycle with a new member. A baseline cycle that is not a current cycle goes into `removable` and does not fail the check.
 - **Reason:** The check can start now, and the baseline stops new cycles while teams fix the old cycles.
 
-- **A:** a baseline with the member set of each cycle. With `--strict`, CI fails on a cycle that is not inside one baseline cycle: a new cycle, or a cycle with a new member. A baseline cycle that is not a current cycle goes into `removable` and does not fail the check. A cycle that loses members updates the baseline.
+- **A:** a baseline with the member set of each cycle. With `--strict`, CI fails on a cycle that is not inside one baseline cycle: a new cycle, or a cycle with a new member. A baseline cycle that is not a current cycle goes into `removable` and does not fail the check. A cycle that loses members goes into `removable`. The team then removes it from the baseline.
 - **B:** fix first. The Python cycle check starts after each cycle is removed.
 
 ### D8. Edges in the cycle check
