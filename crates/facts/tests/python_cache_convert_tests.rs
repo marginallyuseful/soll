@@ -35,6 +35,7 @@ fn python_fact(interner: &mut Interner, annotations: Annotations) -> FileFact {
                 default: None,
                 namespace: None,
                 is_type_only: false,
+                all_specifiers_type: false,
                 is_side_effect: false,
                 is_dynamic: false,
                 span: Span { start: 0, end: 19 },
