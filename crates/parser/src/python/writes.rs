@@ -388,9 +388,11 @@ impl<'t> Analysis<'t> {
             }
             "attribute" => derived(node.child_by_field_name("object"), visited),
             "subscript" => derived(node.child_by_field_name("value"), visited),
-            "conditional_expression" => named_children(node)
-                .into_iter()
-                .any(|part| derived(Some(part), visited)),
+            "conditional_expression" | "boolean_operator" | "not_operator" | "await" => {
+                named_children(node)
+                    .into_iter()
+                    .any(|part| derived(Some(part), visited))
+            }
             "call" => self.is_path_call(node, chain, depth, visited),
             _ => false,
         }
@@ -423,6 +425,7 @@ impl<'t> Analysis<'t> {
                 visited.insert(value.id())
                     && self.is_path_derived(*value, scope, depth + 1, visited)
             }
+            Binding::Other | Binding::Unpack { .. } => true,
             _ => false,
         })
     }
