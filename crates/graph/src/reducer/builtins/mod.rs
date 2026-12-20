@@ -36,6 +36,7 @@ pub mod kotlin;
 pub mod package_imports;
 /// Lockfile-based package specifier resolution.
 pub mod package_manager;
+pub mod package_node;
 /// PHP namespace-qualified import resolution.
 pub mod php;
 /// Playwright configuration graph reduction — wires playwright.config and

@@ -16,6 +16,7 @@ use crate::reducer::builtins::external_fallback::ExternalFallbackReducer;
 use crate::reducer::builtins::file_relative::FileRelativeReducer;
 use crate::reducer::builtins::package_imports::PackageImportsReducer;
 use crate::reducer::builtins::package_manager::PackageManagerReducer;
+use crate::reducer::builtins::package_node::PackageNodeReducer;
 use crate::reducer::builtins::playwright_config::PlaywrightConfigReducer;
 use crate::reducer::builtins::tsconfig_dep::TsconfigDepReducer;
 use crate::reducer::builtins::tsconfig_paths::TsconfigPathsReducer;
@@ -132,6 +133,7 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
         // 8b. Wire source→tsconfig and tsconfig→extends edges so tsconfig
         // changes propagate through the affected-set BFS.
         p = p.add_graph_reducer(TsconfigDepReducer::new());
+        p = p.add_graph_reducer(PackageNodeReducer::new());
     }
 
     // 9. Tail reducer that classifies any remaining bare specifier.
