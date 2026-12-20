@@ -12,13 +12,15 @@ use soll_facts::custom::read_inputs::{
     TEST_PATH_ARGUMENT_LITERALS, TEST_SCANS_PACKAGE,
 };
 
-use super::python::DIRECTORY_EDGE_LIMIT;
+use crate::directory_dependents::DIRECTORY_EDGE_LIMIT;
 use crate::reducer::traits::GraphReducer;
 use crate::reducer::types::ReducerContext;
 use crate::types::{EdgeKind, FileEdge, FileNode};
 
 /// The sorted directories that a test or a module reads as a whole.
 /// A directory with more files than [`DIRECTORY_EDGE_LIMIT`] gets this annotation instead of one edge for each file.
+/// A directory with at least one file and at most [`DIRECTORY_EDGE_LIMIT`] files gets this annotation and one edge for each file,
+/// so that the reader of a deleted file below the directory is found.
 pub const READ_INPUT_DIRECTORY_DEPENDENCIES: AnnotationKey<Vec<String>> = AnnotationKey::new(
     "read_inputs.directory_dependencies",
     TypeTag::ReadInputDirectoryDependencies,
@@ -45,6 +47,8 @@ pub const READ_INPUT_DIRECTORY_DEPENDENCIES: AnnotationKey<Vec<String>> = Annota
 ///
 /// A directory with more than [`DIRECTORY_EDGE_LIMIT`] files gives no edge. The
 /// reader gets the directory in [`READ_INPUT_DIRECTORY_DEPENDENCIES`] instead.
+/// A directory with at most [`DIRECTORY_EDGE_LIMIT`] files gives one edge for each file
+/// and the same annotation.
 ///
 /// The reducer removes the literal annotations from each node after it reads
 /// them, so the graph cache and the output of `soll affected` never carry
@@ -210,9 +214,10 @@ impl<'a> PathIndex<'a> {
 
     fn under(&self, directory: &str, targets: &mut Targets) {
         let files = self.files_under(directory);
-        if files.len() > DIRECTORY_EDGE_LIMIT {
+        if !files.is_empty() {
             targets.directories.push(directory.to_string());
-        } else {
+        }
+        if files.len() <= DIRECTORY_EDGE_LIMIT {
             targets.files.extend(files.iter().map(|(_, id)| *id));
         }
     }
@@ -1046,11 +1051,20 @@ mod tests {
     }
 
     #[test]
-    fn read_inputs_targets_of_a_directory_at_the_limit_are_its_files() {
+    fn read_inputs_targets_of_a_directory_at_the_limit_are_its_files_and_the_directory() {
         let index = numbered_files("data", DIRECTORY_EDGE_LIMIT);
         let mut targets = Targets::default();
         index.targets("data", "", false, false, &mut targets);
         assert_eq!(targets.files.len(), DIRECTORY_EDGE_LIMIT);
+        assert_eq!(targets.directories, vec!["data".to_string()]);
+    }
+
+    #[test]
+    fn read_inputs_targets_of_a_directory_without_a_file_are_empty() {
+        let index = numbered_files("data", 1);
+        let mut targets = Targets::default();
+        index.targets("other", "", false, false, &mut targets);
+        assert!(targets.files.is_empty());
         assert!(targets.directories.is_empty());
     }
 

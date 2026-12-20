@@ -9,6 +9,9 @@ use crate::reducer::builtins::python::PYTHON_DIRECTORY_DEPENDENCIES;
 use crate::reducer::builtins::read_inputs::READ_INPUT_DIRECTORY_DEPENDENCIES;
 use crate::types::ImportGraph;
 
+/// The largest number of files below a referenced directory that still gives one edge for each file.
+pub const DIRECTORY_EDGE_LIMIT: usize = 16;
+
 /// The files that read a directory as a whole, by directory.
 /// The Python reducer and the read-inputs reducer record such a directory as an annotation
 /// instead of one edge for each file below it.

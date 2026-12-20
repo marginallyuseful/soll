@@ -680,7 +680,6 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     let mut changed_ids: Vec<soll_core::FileId> = Vec::new();
     let mut changed_root_relative: Vec<String> = Vec::new();
     let directory_dependents = DirectoryDependents::of(graph);
-    let mut changed_in_read_directories: Vec<String> = Vec::new();
     for path in &changed_file_paths {
         let abs = if path.is_absolute() {
             path.clone()
@@ -692,13 +691,9 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         changed_root_relative.extend(root_relative.iter().map(|rel| rel.as_str().to_string()));
         match root_relative {
             Some(rel) => {
-                let read_by_directory = directory_dependents.covers(rel.as_str()) && !abs.is_dir();
-                if read_by_directory {
-                    changed_in_read_directories.push(rel.as_str().to_string());
-                }
                 match interner.lookup(rel.as_str()) {
                     Some(id) => changed_ids.push(soll_core::FileId::new(id)),
-                    None if read_by_directory => {}
+                    None if directory_dependents.covers(rel.as_str()) => {}
                     None => {
                         errors.push(CliError {
                             code: "CHANGED_FILE_NOT_IN_GRAPH".to_string(),
@@ -743,12 +738,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     );
     if !changed_file_paths.is_empty() {
         add_files_that_reach_taint(&mut affected, graph);
-        directory_dependents.add_readers(
-            &mut affected,
-            graph,
-            &changed_in_read_directories,
-            args.task.into(),
-        );
+        affected.add_directory_readers(graph, interner, &changed_root_relative, args.task.into());
     }
 
     // Conservative-deopt safety net (F-1): a manifest change that could not
