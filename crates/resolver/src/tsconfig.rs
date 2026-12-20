@@ -436,19 +436,49 @@ impl ImportElision {
 /// `compilerOptions`. Keeping the edge keeps the selection sound. It returns
 /// `false` when no `tsconfig.json` exists.
 pub fn keeps_inline_type_imports(from_file: &Path, vfs: &dyn Vfs) -> bool {
-    let mut dir = from_file.parent().map(Path::to_path_buf);
-    while let Some(current) = dir {
-        let candidate = current.join("tsconfig.json");
-        if vfs.is_file(&candidate) {
-            return match parse_tsconfig_chain(&candidate, vfs, 0) {
-                Ok(chain) => chain.import_elision.keeps_inline_type_imports(),
-                Err(_) => true,
+    InlineTypeImportCache::default().keeps_inline_type_imports(from_file, vfs)
+}
+
+/// Memoizes [`keeps_inline_type_imports`] per directory.
+///
+/// A lookup walks up from the directory of the file to the nearest
+/// `tsconfig.json`, parses that config and its `extends` chain once, and
+/// stores the answer for every directory on the walk. Later files in those
+/// directories read no tsconfig and probe no parent directory.
+#[derive(Default)]
+pub struct InlineTypeImportCache {
+    by_directory: HashMap<PathBuf, bool>,
+}
+
+impl InlineTypeImportCache {
+    /// Returns what [`keeps_inline_type_imports`] returns for `from_file`.
+    pub fn keeps_inline_type_imports(&mut self, from_file: &Path, vfs: &dyn Vfs) -> bool {
+        let mut visited: Vec<PathBuf> = Vec::new();
+        let mut answer = false;
+        let mut dir = from_file.parent().map(Path::to_path_buf);
+        while let Some(current) = dir {
+            if let Some(&cached) = self.by_directory.get(&current) {
+                answer = cached;
+                break;
+            }
+            let candidate = current.join("tsconfig.json");
+            let parent = match current.parent() {
+                Some(parent) if parent != current => Some(parent.to_path_buf()),
+                _ => None,
             };
+            visited.push(current);
+            if vfs.is_file(&candidate) {
+                answer = match parse_tsconfig_chain(&candidate, vfs, 0) {
+                    Ok(chain) => chain.import_elision.keeps_inline_type_imports(),
+                    Err(_) => true,
+                };
+                break;
+            }
+            dir = parent;
         }
-        dir = match current.parent() {
-            Some(parent) if parent != current => Some(parent.to_path_buf()),
-            _ => None,
-        };
+        for directory in visited {
+            self.by_directory.insert(directory, answer);
+        }
+        answer
     }
-    false
 }

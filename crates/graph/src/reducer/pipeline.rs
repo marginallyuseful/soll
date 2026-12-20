@@ -401,7 +401,7 @@ impl Pipeline {
             FxHashMap::with_capacity_and_hasher(resolved_work.len(), Default::default());
 
         let mut importer_source = ImporterSource::default();
-        let mut inline_kept_by_dir: HashMap<PathBuf, bool> = HashMap::new();
+        let mut inline_type_imports = soll_resolver::tsconfig::InlineTypeImportCache::default();
 
         let resolve_loop_start = Instant::now();
         for (
@@ -464,19 +464,8 @@ impl Pipeline {
             }
 
             let inline_kept = all_specifiers_type
-                && *inline_kept_by_dir
-                    .entry(
-                        from_path
-                            .parent()
-                            .map(Path::to_path_buf)
-                            .unwrap_or_default(),
-                    )
-                    .or_insert_with(|| {
-                        soll_resolver::tsconfig::keeps_inline_type_imports(
-                            &ctx.root.join(&from_path),
-                            ctx.vfs,
-                        )
-                    });
+                && inline_type_imports
+                    .keeps_inline_type_imports(&ctx.root.join(&from_path), ctx.vfs);
             let erased_by_compiler = is_type_only || (all_specifiers_type && !inline_kept);
 
             match resolution {
