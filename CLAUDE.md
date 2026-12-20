@@ -95,6 +95,7 @@ Marked **[enforced]** = wired into a tool that fails the build. **[guidance]** =
 - **[enforced]** npm packages publish to npmjs.com with trusted publishing (OIDC). Never add an npm token secret back. Each package needs a `repository` field with the repository URL and a Trusted Publisher setting on npmjs.com. The publish jobs run on GitHub-hosted runners: npm trusted publishing does not support self-hosted runners such as Blacksmith. A red publish job on main is a release blocker. The CI job `check-npm-publish` runs `scripts/__tests__/npm-trusted-publishing.test.ts` whenever `ci.yml`, a package or the publish action changes.
 - **[guidance]** Docblocks on all public structs, methods, types, and functions — explain **why** and **how**. Reviewers (and the `soll-code-quality-reviewer` agent) check this.
 - **[guidance]** Every crate and package must have a README.md.
+- **[guidance]** A machine-readable output mode (for example `soll affected --format bazel-labels`) prints only its records on stdout; every message goes to stderr.
 - **[guidance]** Rust: avoid `.clone()` more broadly than the lints catch — prefer borrowing, references, and lifetimes.
 - **[guidance]** Avoid bare `unwrap()`/`expect()` outside test code unless an invariant comment justifies it.
 - **[guidance]** Widen the overlay only with a case in `crates/cli/tests/overlay_affected_tests.rs`. The preconditions are in [docs/context/overlay.md](docs/context/overlay.md).
