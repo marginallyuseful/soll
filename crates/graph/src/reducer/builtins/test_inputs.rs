@@ -20,6 +20,10 @@ use crate::types::{EdgeKind, FileEdge};
 /// scans or reads a path that is not a literal depends on each file of its
 /// package, or on each file of its own directory tree when the package root is
 /// the repository root.
+///
+/// The reducer removes [`TEST_INPUT_LITERALS`] from each node after it reads
+/// them, so the graph cache and the output of `soll affected` never carry
+/// them. The fact blobs keep them for each build that runs the reducers.
 #[derive(Debug, Default)]
 pub struct TestInputsReducer;
 
@@ -116,6 +120,7 @@ impl GraphReducer for TestInputsReducer {
                 })
             })
             .collect();
+        drop_literals(ctx);
         if tests.is_empty() {
             return;
         }
@@ -186,6 +191,20 @@ impl GraphReducer for TestInputsReducer {
         }
         for edge in edges {
             ctx.graph.add_edge(edge);
+        }
+    }
+}
+
+fn drop_literals(ctx: &mut ReducerContext<'_>) {
+    let carriers: Vec<FileId> = ctx
+        .graph
+        .nodes()
+        .filter(|node| node.annotations.has(&TEST_INPUT_LITERALS))
+        .map(|node| node.file_id)
+        .collect();
+    for id in carriers {
+        if let Some(node) = ctx.graph.node_mut(id) {
+            node.annotations.remove(&TEST_INPUT_LITERALS);
         }
     }
 }
