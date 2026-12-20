@@ -6,7 +6,9 @@ mod compose_pipeline {
     use soll_core::config::SollConfig;
     use soll_core::{MemoryFs, WorkspaceTopology};
     use soll_graph::compose::{compose_pipeline, PluginReducers};
-    use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
+    use soll_graph::facts_pipeline::{
+        BuildTiming, FactsPipelineBuilder, GraphBuildResult, PipelineInput,
+    };
     use soll_graph::reducer::cache::ReducerCache;
     use soll_graph::reducer::traits::SpecifierReducer;
     use soll_graph::reducer::types::{ReducerContext, SpecifierResolution};
@@ -189,9 +191,7 @@ mod compose_pipeline {
 
     const LOCKFILE: &str = "lockfileVersion: '9.0'\n\npackages:\n\n  acme.util@1.0.0:\n    resolution: {integrity: sha512-acme==}\n\nsnapshots:\n\n  acme.util@1.0.0: {}\n";
 
-    fn importers_of_externals_with_late_alias(
-        sources: &[(&str, &str)],
-    ) -> Vec<(&'static str, Vec<String>)> {
+    fn build_with_late_alias(sources: &[(&str, &str)]) -> (GraphBuildResult, BuildTiming) {
         let mut fs = MemoryFs::new();
         fs.add_file("/p/pnpm-lock.yaml", LOCKFILE);
         let mut files: Vec<std::path::PathBuf> = Vec::new();
@@ -221,9 +221,15 @@ mod compose_pipeline {
             resolved_manifest: None,
             source_hash: None,
         };
-        let (result, _timing) = FactsPipelineBuilder::new()
+        FactsPipelineBuilder::new()
             .with_pipeline(compose_pipeline(&cfg, reducers))
-            .build(&input, &mut ReducerCache::new());
+            .build(&input, &mut ReducerCache::new())
+    }
+
+    fn importers_of_externals_with_late_alias(
+        sources: &[(&str, &str)],
+    ) -> Vec<(&'static str, Vec<String>)> {
+        let (result, _timing) = build_with_late_alias(sources);
         ["acme.util", "alias-target"]
             .into_iter()
             .map(|package| {
@@ -238,6 +244,25 @@ mod compose_pipeline {
                 (package, paths)
             })
             .collect()
+    }
+
+    #[test]
+    fn a_split_late_reducer_has_one_timing_row() {
+        let (_result, timing) = build_with_late_alias(&[
+            (
+                "src/app.ts",
+                "import _ from \"acme.util\";\nexport const a = _;\n",
+            ),
+            ("src/Job.kt", "package acme\nimport acme.util\n"),
+        ]);
+
+        let rows = timing
+            .pipeline
+            .specifier_reducers
+            .iter()
+            .filter(|(name, _)| name == "LateAliasStub")
+            .count();
+        assert_eq!(rows, 1);
     }
 
     #[test]
