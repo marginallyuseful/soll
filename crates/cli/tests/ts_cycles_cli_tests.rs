@@ -398,3 +398,58 @@ fn invalid_scope_glob_fails_with_a_message() {
     let message = run.envelope["errors"][0]["message"].as_str().unwrap_or("");
     assert!(message.contains("[plugins.ts-cycles]"), "{message}");
 }
+
+fn assert_baseline_error(run: &SollRun) {
+    assert_eq!(run.exit_code, Some(1), "{}", run.envelope);
+    assert_eq!(run.envelope["ok"], json!(false), "{}", run.envelope);
+    assert_eq!(run.envelope["errors"][0]["code"], json!("INVALID_CONFIG"));
+    let message = run.envelope["errors"][0]["message"].as_str().unwrap_or("");
+    assert!(message.contains(BASELINE_FILE), "{message}");
+}
+
+#[test]
+fn baseline_with_a_trailing_comma_fails_with_a_message() {
+    let repository = repository_with_baseline(
+        &[VALUE_A, VALUE_B],
+        "[[\"cycles/value/a.ts\", \"cycles/value/b.ts\"],]",
+    );
+
+    assert_baseline_error(&cycle_check(repository.path()));
+}
+
+#[test]
+fn baseline_with_a_merge_conflict_marker_fails_with_a_message() {
+    let baseline = format!(
+        "<<<<<<< HEAD\n{}\n=======\n[]\n>>>>>>> branch\n",
+        json!([VALUE_CYCLE])
+    );
+    let repository = repository_with_baseline(&[VALUE_A, VALUE_B], &baseline);
+
+    assert_baseline_error(&strict_cycle_check(repository.path()));
+}
+
+#[test]
+fn baseline_of_the_wrong_shape_fails_with_a_message() {
+    let repository = repository_with_baseline(&[VALUE_A, VALUE_B], "{\"cycles\": []}");
+
+    assert_baseline_error(&cycle_check(repository.path()));
+}
+
+#[test]
+fn baseline_that_cannot_be_read_fails_with_a_message() {
+    let repository = repository_with(&[VALUE_A, VALUE_B]);
+    std::fs::create_dir(repository.path().join(BASELINE_FILE)).expect("a directory");
+
+    assert_baseline_error(&cycle_check(repository.path()));
+}
+
+#[test]
+fn missing_baseline_is_an_empty_baseline() {
+    let repository = repository_with(&[VALUE_A, VALUE_B]);
+
+    let run = strict_cycle_check(repository.path());
+
+    assert_eq!(run.exit_code, Some(1), "{}", run.envelope);
+    assert_eq!(run.envelope["ok"], json!(true), "{}", run.envelope);
+    assert_eq!(run.data("stale")[0]["cycle"], json!(VALUE_CYCLE));
+}
