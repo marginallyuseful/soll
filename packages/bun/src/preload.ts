@@ -26,7 +26,7 @@ try {
   const scope = new Soll({ root: gitRoot, include: [] });
 
   // Compute affected files from the set of changed files.
-  const result = scope.getAffectedFiles(changedFiles);
+  const result = scope.getAffectedFiles(changedFiles, { task: "test" });
   const affectedPaths = new Set(
     result.affectedFiles.map((f: { path: string }) => path.resolve(gitRoot, f.path)),
   );

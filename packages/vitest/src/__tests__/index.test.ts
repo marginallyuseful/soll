@@ -2,7 +2,10 @@ import { describe, test, expect, vi, beforeEach } from "vitest";
 
 // Mock must be hoisted before the import — vitest hoists vi.mock() calls.
 const mockGetAffectedFiles = vi.fn(
-  (): {
+  (
+    _changedFiles?: string[],
+    _options?: { task?: string },
+  ): {
     affectedFiles: { path: string }[];
     diagnostics: unknown[];
   } => ({
@@ -101,7 +104,18 @@ describe("index_wiring — native addon integration", () => {
       tests: [],
     };
     getAffectedTests(config);
-    expect(mockGetAffectedFiles).toHaveBeenCalledWith(["/repo/src/a.ts"]);
+    expect(mockGetAffectedFiles).toHaveBeenCalledWith(["/repo/src/a.ts"], expect.anything());
+  });
+
+  test("index_wiring selects with the test task", () => {
+    const config: SollConfig = {
+      root: "/repo",
+      include: [],
+      changedFiles: ["/repo/src/a.ts"],
+      tests: [],
+    };
+    getAffectedTests(config);
+    expect(mockGetAffectedFiles).toHaveBeenCalledWith(["/repo/src/a.ts"], { task: "test" });
   });
 
   test("index_wiring intersects affected files with tests list (soll)", () => {

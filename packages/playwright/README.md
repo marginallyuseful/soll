@@ -24,7 +24,7 @@ import { test, expect } from "@marginallyuseful/soll-playwright";
 The fixture handles everything automatically:
 
 1. **Selection**: loads test→chunk edges from the edge store, checks chunk content hashes
-   for validity, delegates to `soll affected` for graph traversal
+   for validity, selects through the import graph with the `test` task
 2. **Skip**: calls `testInfo.skip()` for unaffected tests
 3. **Recording**: instruments `page.on('response')` to capture in-scope URLs
 4. **Persistence**: writes test→chunk edges with source file annotations after each test

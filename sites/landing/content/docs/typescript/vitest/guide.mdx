@@ -198,7 +198,7 @@ This is useful when projects have different environments (e.g., one uses `jsdom`
 
 Run `soll affected --base main` and inspect the `data.files` array directly. If every file in the project appears, the most common causes are:
 
-- A barrel file (e.g. `src/index.ts`) is imported by almost everything and one of its re-exports changed. Enable `barrels = true` in `soll.toml` for more precise tracking.
+- A barrel file (e.g. `src/index.ts`) is imported by almost everything and one of its re-exports changed. The runner selects with the `test` task, which does not prune through barrels. A test that imports a barrel runs when any module that the barrel re-exports changes. Import from the module directly to narrow the selection.
 - A global setup file is affected. Check `soll inspect vitest.config.ts` — if the config file itself appears in `changedFiles`, all tests it influences will be affected.
 - The `workspaces` provision is not enabled and cross-package imports are unresolved, causing soll to fall back to conservative marking.
 
@@ -259,14 +259,14 @@ workspaces      = true   # Cross-package resolution in monorepos
 package-manager = true   # Resolve bare specifiers via node_modules
 
 [analysis]
-barrels = true           # Track barrel file re-exports for precise scoping
+barrels = true           # Classify barrel files (the test task does not prune through them)
 ```
 
-| Key               | When to enable                                                                 |
-| ----------------- | ------------------------------------------------------------------------------ |
-| `workspaces`      | You have a `vitest.workspace.ts` with multiple packages                        |
-| `package-manager` | Test helpers or fixtures are imported from `node_modules`                      |
-| `barrels`         | You have `index.ts` re-export files and many tests are showing up unexpectedly |
+| Key               | When to enable                                                                              |
+| ----------------- | ------------------------------------------------------------------------------------------- |
+| `workspaces`      | You have a `vitest.workspace.ts` with multiple packages                                     |
+| `package-manager` | Test helpers or fixtures are imported from `node_modules`                                   |
+| `barrels`         | You run `soll affected` with the default typecheck task and have `index.ts` re-export files |
 
 To regenerate after project changes:
 
