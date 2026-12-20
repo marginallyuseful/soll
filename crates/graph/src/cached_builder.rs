@@ -1643,7 +1643,7 @@ mod tests {
     }
 
     #[test]
-    fn exact_hit_keeps_every_entry_without_checking_the_file_set() {
+    fn exact_hit_on_a_clean_tree_keeps_every_entry_without_checking_the_file_set() {
         let entries = vec![
             resolved_entry("app", "./gone", "app/gone.ts", CachedCacheScope::FileLocal),
             resolved_entry(
@@ -1658,6 +1658,28 @@ mod tests {
         let survivors = surviving_resolution_entries(Some(&manifest), &file_set(&[]), false);
 
         assert_eq!(survivors, Some(entries));
+    }
+
+    #[test]
+    fn exact_hit_on_a_dirty_tree_drops_an_entry_whose_target_left_the_file_set() {
+        let gone = resolved_entry("app", "./gone", "app/gone.ts", CachedCacheScope::FileLocal);
+        let kept = resolved_entry("app", "./kept", "app/kept.ts", CachedCacheScope::FileLocal);
+        let external = external_entry("app", "react", "react", CachedCacheScope::FileLocal);
+        let manifest = manifest(Some(vec![gone, kept.clone(), external.clone()]), None);
+
+        let survivors =
+            surviving_resolution_entries(Some(&manifest), &file_set(&["app/kept.ts"]), true);
+
+        assert_eq!(survivors, Some(vec![kept, external]));
+    }
+
+    #[test]
+    fn relative_entry_with_a_vite_query_is_dropped_when_the_candidate_directory_changed() {
+        let entry = resolved_entry("app", "./?raw", "app/index.ts", CachedCacheScope::FileLocal);
+
+        let survivors = ancestor_survivors(&[entry], &["root.ts"], &["app/index.ts"]);
+
+        assert!(survivors.is_empty());
     }
 
     #[test]
