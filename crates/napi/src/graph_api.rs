@@ -293,14 +293,11 @@ impl SollInner {
             })
             .collect();
 
-        let root_relative_changed: Vec<PathBuf> = changed_files
+        let changed: Vec<PathBuf> = changed_files.iter().map(PathBuf::from).collect();
+        let bazel_changes = soll_lockfile::manifest::bazel_changes_in(&self.root, &changed)
             .iter()
-            .map(|p| PathBuf::from(to_root_relative(p, &self.root)))
+            .map(JsBazelChange::from)
             .collect();
-        let changes = soll_lockfile::manifest::bazel_changes(&root_relative_changed, &|dir| {
-            soll_lockfile::manifest::is_bazel_package_dir(&self.root, dir)
-        });
-        let bazel_changes = changes.iter().map(JsBazelChange::from).collect();
 
         JsAffectedResult {
             affected_files,

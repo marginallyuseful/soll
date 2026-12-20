@@ -8,6 +8,9 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use serde::{Serialize, Serializer};
+use soll_core::path::RootRelativePath;
+
 use crate::diff::diff_lockfiles;
 
 /// The kind of dependency manifest a changed path represents.
@@ -122,8 +125,18 @@ impl BazelChangeKind {
     }
 }
 
+impl Serialize for BazelChangeKind {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
 /// A changed Bazel file, listed apart from the affected selection.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Serializes as `{ "path", "kind", "package" }`, the shape of `bazelChanges`
+/// in the CLI and JNI output.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BazelChange {
     /// The repo-relative path of the changed file.
     pub path: String,
@@ -170,6 +183,29 @@ pub fn bazel_changes(
         );
     }
     by_path.into_values().collect()
+}
+
+/// Lists the Bazel files among `changed` under the repository `root`, like
+/// [`bazel_changes`].
+///
+/// Each path is root-relative or absolute. An absolute path under `root` is
+/// made root-relative. A path outside `root` stays as given. Package
+/// directories are the directories under `root` with a `BUILD` or
+/// `BUILD.bazel` file.
+pub fn bazel_changes_in(root: &Path, changed: &[PathBuf]) -> Vec<BazelChange> {
+    let root_relative: Vec<PathBuf> = changed
+        .iter()
+        .map(|path| {
+            if path.is_absolute() {
+                RootRelativePath::from_absolute(path, root)
+                    .map(|relative| PathBuf::from(relative.as_str()))
+                    .unwrap_or_else(|| path.clone())
+            } else {
+                path.clone()
+            }
+        })
+        .collect();
+    bazel_changes(&root_relative, &|dir| is_bazel_package_dir(root, dir))
 }
 
 fn is_bzl(path: &Path) -> bool {
@@ -506,6 +542,35 @@ mod tests {
         assert_eq!(resolution.deopts.len(), 1);
         assert_eq!(resolution.deopts[0].scope, DeoptScope::Workspace);
         assert!(!resolution.deopts[0].reason.is_empty());
+    }
+
+    #[test]
+    fn bazel_changes_serialize_with_camel_case_fields_and_a_kind_name() {
+        let json =
+            serde_json::to_value(change("pkg/defs.bzl", BazelChangeKind::Macro, "pkg")).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({ "path": "pkg/defs.bzl", "kind": "macro", "package": "pkg" })
+        );
+    }
+
+    #[test]
+    fn bazel_changes_in_accepts_root_relative_and_absolute_paths() {
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir_all(dir.path().join("a/b")).unwrap();
+        std::fs::write(dir.path().join("a/BUILD"), "").unwrap();
+        let changed = vec![
+            dir.path().join("a/b/defs.bzl"),
+            PathBuf::from("a/BUILD"),
+            PathBuf::from("a/main.ts"),
+        ];
+        assert_eq!(
+            bazel_changes_in(dir.path(), &changed),
+            vec![
+                change("a/BUILD", BazelChangeKind::Build, "a"),
+                change("a/b/defs.bzl", BazelChangeKind::Macro, "a"),
+            ]
+        );
     }
 
     #[test]

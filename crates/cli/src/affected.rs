@@ -63,33 +63,7 @@ pub struct AffectedData {
     /// task. With `--task test` a Bazel file has no deopt and selects only
     /// the files with a graph edge to it; this list is where the file shows
     /// up.
-    pub bazel_changes: Vec<BazelChangeInfo>,
-}
-
-/// A JSON-serializable changed Bazel file.
-///
-/// Mirrors [`soll_lockfile::manifest::BazelChange`] with the kind as a plain
-/// string: `"build"`, `"workspace"` or `"macro"`.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BazelChangeInfo {
-    /// The repo-relative path of the changed file.
-    pub path: String,
-    /// `"build"`, `"workspace"` or `"macro"`.
-    pub kind: &'static str,
-    /// The Bazel package directory relative to the repository root, without
-    /// a leading `//` and without a trailing `/`. Empty for the root.
-    pub package: String,
-}
-
-impl From<&soll_lockfile::manifest::BazelChange> for BazelChangeInfo {
-    fn from(change: &soll_lockfile::manifest::BazelChange) -> Self {
-        BazelChangeInfo {
-            path: change.path.clone(),
-            kind: change.kind.as_str(),
-            package: change.package.clone(),
-        }
-    }
+    pub bazel_changes: Vec<soll_lockfile::manifest::BazelChange>,
 }
 
 /// A JSON-serializable conservative-deopt record.

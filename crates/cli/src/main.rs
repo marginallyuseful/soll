@@ -38,7 +38,7 @@ use std::time::Instant;
 
 use clap::{Args, Parser, Subcommand};
 
-use soll_cli::affected::{AffectedData, AffectedFileEntry, BazelChangeInfo, DeoptInfo};
+use soll_cli::affected::{AffectedData, AffectedFileEntry, DeoptInfo};
 use soll_cli::diagnose::{
     generate_toml_recommendation, measure_plugin_contributions, DiagnoseResult,
 };
@@ -658,9 +658,8 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         manifest_deopt_enabled,
         &graph_input.root,
     );
-    let bazel_changes = soll_lockfile::manifest::bazel_changes(&root_relative_changed, &|dir| {
-        soll_lockfile::manifest::is_bazel_package_dir(&graph_input.root, dir)
-    });
+    let bazel_changes =
+        soll_lockfile::manifest::bazel_changes_in(&graph_input.root, &root_relative_changed);
     let deopts_us = deopts_start.elapsed().as_micros() as u64;
 
     let (warning_diagnostics, error_diagnostics): (Vec<&Diagnostic>, Vec<&Diagnostic>) =
@@ -942,8 +941,6 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     let changed_package_strings: Vec<String> = changed_packages.iter().cloned().collect();
 
     let deopt_infos: Vec<DeoptInfo> = applied_deopts.into_iter().map(DeoptInfo::from).collect();
-    let bazel_change_infos: Vec<BazelChangeInfo> =
-        bazel_changes.iter().map(BazelChangeInfo::from).collect();
 
     let data = AffectedData {
         files,
@@ -952,7 +949,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         node_count: graph.node_count(),
         edge_count: graph.edge_count(),
         deopts: deopt_infos,
-        bazel_changes: bazel_change_infos,
+        bazel_changes,
     };
 
     let has_errors = !errors.is_empty();
