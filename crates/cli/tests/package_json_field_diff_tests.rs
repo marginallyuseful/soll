@@ -182,6 +182,36 @@ fn package_json_cli_exports_change_keeps_the_package_deopt_and_names_the_field()
 }
 
 #[test]
+fn package_json_cli_side_effects_change_deopts_the_package_and_names_the_field() {
+    let dir = repo();
+    let changed = A_JSON.replace(
+        "\"version\":\"1.0.0\"",
+        "\"version\":\"1.0.0\",\"sideEffects\":false",
+    );
+    commit_edit(dir.path(), "packages/a/package.json", &changed);
+
+    let envelope = affected(dir.path());
+    let records = deopts(&envelope);
+
+    assert_eq!(records.len(), 1, "{envelope:#}");
+    assert_eq!(records[0]["scope"], "package:packages/a");
+    assert_eq!(records[0]["path"], "packages/a/package.json");
+    assert_eq!(
+        records[0]["reason"],
+        "package.json field sideEffects changed"
+    );
+    let tests = selected_tests(&envelope);
+    assert!(
+        tests.iter().any(|p| p == "packages/a/src/index.test.ts"),
+        "{envelope:#}"
+    );
+    assert!(
+        !tests.iter().any(|p| p.starts_with("packages/b/")),
+        "{envelope:#}"
+    );
+}
+
+#[test]
 fn package_json_cli_root_workspaces_change_keeps_the_workspace_deopt() {
     let dir = repo();
     let changed = ROOT_JSON.replace("packages/*", "packages/a");
