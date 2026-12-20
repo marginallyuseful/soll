@@ -48,6 +48,8 @@ pub struct PythonStringTarget {
     pub end: u32,
 }
 
+impl soll_core::annotations::OrderedPayload for PythonStringTarget {}
+
 /// A string with its byte span that a later step matches against the file index.
 ///
 /// Each Python file records the literals that look like a module name or a path. The parser does not resolve them.
@@ -59,6 +61,8 @@ pub struct PythonTestLiteral {
     pub end: u32,
 }
 
+impl soll_core::annotations::OrderedPayload for PythonTestLiteral {}
+
 /// The module of an import record with the byte span of the call or statement that made the record.
 ///
 /// `module` and the span match the specifier and the span of that record, so a reader can pair them.
@@ -68,6 +72,8 @@ pub struct PythonModuleMark {
     pub start: u32,
     pub end: u32,
 }
+
+impl soll_core::annotations::OrderedPayload for PythonModuleMark {}
 
 /// The call that reads a repository path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,6 +107,8 @@ pub struct PythonPathRef {
     pub start: u32,
     pub end: u32,
 }
+
+impl soll_core::annotations::OrderedPayload for PythonPathRef {}
 
 /// The kind of code that static analysis cannot follow.
 ///
@@ -195,6 +203,8 @@ pub struct PythonSite {
     pub line: u32,
     pub column: u32,
 }
+
+impl soll_core::annotations::OrderedPayload for PythonSite {}
 
 /// Annotation key for the string targets of mock and monkeypatch calls.
 pub const PYTHON_STRING_TARGETS: AnnotationKey<Vec<PythonStringTarget>> =
@@ -393,7 +403,7 @@ struct Extractor<'a, 't> {
     suppressed: HashSet<usize>,
 }
 
-fn set_if_not_empty<T: Serialize>(
+fn set_if_not_empty<T: Serialize + soll_core::annotations::OrderedPayload>(
     annotations: &mut Annotations,
     key: &AnnotationKey<Vec<T>>,
     values: Vec<T>,

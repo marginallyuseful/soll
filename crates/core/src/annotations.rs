@@ -157,6 +157,7 @@ impl OrderedPayload for u32 {}
 impl OrderedPayload for String {}
 impl OrderedPayload for [u8; 8] {}
 impl<T: OrderedPayload> OrderedPayload for Vec<T> {}
+impl<K: OrderedPayload, V: OrderedPayload> OrderedPayload for std::collections::BTreeMap<K, V> {}
 
 /// A statically-typed annotation key that pairs a string name with a [`TypeTag`].
 ///
