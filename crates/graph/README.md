@@ -37,6 +37,12 @@ Downstream: `soll-cli`, `soll-napi`, `soll-jni`
 
 Barrel files get special treatment: when a barrel changes, only importers consuming symbols actually exported by the barrel are included (not every importer).
 
+### TypeScript replay reducers
+
+With `tsconfig-paths` on, `TsReplayReducer` runs right after `ExactMatchReducer`. For script files (ts, tsx, js, jsx, mts, cts, mjs, cjs) it is the only resolver of bare and relative specifiers. It returns `Resolved`, `External` or `Unresolved`. A resolve error (for example a malformed `package.json`) gives `Unresolved` and a `MalformedPackageJson` diagnostic. A relative specifier that TypeScript cannot resolve, such as an asset, falls through to the later reducers. `WorkspaceReducer` and `PackageManagerReducer` still resolve the specifiers of other files and the script files when `tsconfig-paths` is off.
+
+`PackageNodeReducer` (also gated by `tsconfig-paths`) links each import of a workspace package that has no resolved file to one node for `<package dir>/package.json`. The node links to every file of the package, so a change to any package file selects the importers. The node can appear in the `files` of `soll affected`.
+
 ### Reducer pipeline
 
 The `FactsPipelineBuilder` orchestrates the full flow: fact extraction, base graph construction, then a composable chain of reducers that layer on provisions (tsconfig paths, workspaces, package manager resolution, barrels).
