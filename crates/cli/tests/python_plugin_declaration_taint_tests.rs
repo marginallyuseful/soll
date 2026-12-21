@@ -10,6 +10,7 @@ const ROOT: &str = ".";
 const UNRELATED_CHANGE: &str = "app/unrelated.py";
 const GUARD: &str = "tests/test_guard.py";
 const OTHER: &str = "tests/test_other.py";
+const IMPORTER: &str = "tests/test_importer.py";
 const PYTEST_INI: &str = "[pytest]\npythonpath = .\n";
 const PASSING_TEST: &str = "def test_other():\n    assert True\n";
 
@@ -219,4 +220,233 @@ fn warm_graph_cache_keeps_the_selection_of_a_test_function_read() {
 
     assert_eq!(cold, [GUARD]);
     assert_eq!(warm, cold);
+}
+
+fn seed_helper() -> String {
+    format!("def seed():\n    return {UNRESOLVED_READ}\n\n\n")
+}
+
+fn guard_with_helper(rest: &str) -> String {
+    format!("{}{rest}", seed_helper())
+}
+
+fn assert_each_case_selects(cases: &[(&str, String)], expected: &[&str]) {
+    for (name, body) in cases {
+        let selected = run_with_guard(body, UNRELATED_CHANGE);
+        assert_eq!(selected, expected, "case: {name}");
+    }
+}
+
+#[test]
+fn read_in_a_helper_that_only_a_test_function_calls_selects_only_the_declaring_file() {
+    let body = guard_with_helper("def test_x():\n    assert seed()\n");
+
+    let selected = run_with_guard(&body, UNRELATED_CHANGE);
+
+    assert_eq!(selected, [GUARD]);
+}
+
+#[test]
+fn read_in_a_helper_that_import_time_code_references_selects_every_test_file() {
+    let cases = [
+        (
+            "module-level call",
+            guard_with_helper("SEEDED = seed()\n\n\ndef test_x():\n    assert SEEDED\n"),
+        ),
+        (
+            "module-level bare name",
+            guard_with_helper("HANDLERS = [seed]\n\n\ndef test_x():\n    assert HANDLERS\n"),
+        ),
+        (
+            "class body",
+            guard_with_helper(
+                "class Holder:\n    VALUE = seed()\n\n\ndef test_x():\n    assert Holder\n",
+            ),
+        ),
+        (
+            "decorator",
+            guard_with_helper(
+                "def mark(value):\n    return lambda function: function\n\n\n@mark(seed())\ndef test_x():\n    assert True\n",
+            ),
+        ),
+        (
+            "default argument value",
+            guard_with_helper("def test_x(value=seed()):\n    assert value\n"),
+        ),
+        (
+            "annotation",
+            guard_with_helper("def test_x(value: seed() = None):\n    assert True\n"),
+        ),
+    ];
+
+    assert_each_case_selects(&cases, &[GUARD, OTHER]);
+}
+
+#[test]
+fn read_in_a_helper_that_import_time_code_reaches_through_another_helper_selects_every_test_file() {
+    let body = guard_with_helper(
+        "def prepare():\n    return seed()\n\n\nPREPARED = prepare()\n\n\ndef test_x():\n    assert PREPARED\n",
+    );
+
+    let selected = run_with_guard(&body, UNRELATED_CHANGE);
+
+    assert_eq!(selected, [GUARD, OTHER]);
+}
+
+#[test]
+fn read_in_a_helper_that_dynamic_access_can_reach_selects_every_test_file() {
+    let test = "\n\ndef test_x():\n    assert True\n";
+    let cases = [
+        (
+            "globals",
+            guard_with_helper(&format!("globals()[\"seed\"]()\n{test}")),
+        ),
+        (
+            "module through sys.modules",
+            format!(
+                "import sys\n\n{}getattr(sys.modules[__name__], \"seed\")()\n{test}",
+                seed_helper()
+            ),
+        ),
+        (
+            "vars",
+            guard_with_helper(&format!("vars()[\"seed\"]()\n{test}")),
+        ),
+        (
+            "eval",
+            guard_with_helper(&format!("eval(\"seed()\")\n{test}")),
+        ),
+        (
+            "exec",
+            guard_with_helper(&format!("exec(\"seed()\")\n{test}")),
+        ),
+        (
+            "module-level __getattr__",
+            guard_with_helper(&format!("def __getattr__(name):\n    return None\n{test}")),
+        ),
+    ];
+
+    assert_each_case_selects(&cases, &[GUARD, OTHER]);
+}
+
+#[test]
+fn read_in_a_helper_that_another_file_imports_selects_every_test_file() {
+    let guard = guard_with_helper("def test_x():\n    assert seed()\n");
+    let importers = [
+        (
+            "from import",
+            "from tests.test_guard import seed\n\n\ndef test_importer():\n    assert seed\n",
+        ),
+        (
+            "module import",
+            "import tests.test_guard\n\n\ndef test_importer():\n    assert tests.test_guard.seed\n",
+        ),
+    ];
+    for (name, importer) in importers {
+        let (path, content) = guard_with(&guard);
+        let repository = repository_with(&[(path, content.as_str()), (IMPORTER, importer)]);
+
+        let selected = selected_by(repository.path(), UNRELATED_CHANGE);
+
+        assert_eq!(selected, [GUARD, IMPORTER, OTHER], "case: {name}");
+    }
+}
+
+#[test]
+fn read_in_a_function_nested_in_a_helper_follows_the_helper() {
+    let helper = format!(
+        "def seed():\n    def inner():\n        return {UNRESOLVED_READ}\n    return inner()\n\n\n"
+    );
+    let body = format!("{helper}def test_x():\n    assert seed()\n");
+
+    let selected = run_with_guard(&body, UNRELATED_CHANGE);
+
+    assert_eq!(selected, [GUARD]);
+}
+
+#[test]
+fn read_in_a_method_of_a_class_that_only_a_test_function_uses_selects_only_the_declaring_file() {
+    let body = format!(
+        "class Seeder:\n    def run(self):\n        return {UNRESOLVED_READ}\n\n\ndef test_x():\n    assert Seeder().run()\n"
+    );
+
+    let selected = run_with_guard(&body, UNRELATED_CHANGE);
+
+    assert_eq!(selected, [GUARD]);
+}
+
+#[test]
+fn read_in_a_method_of_a_class_that_import_time_code_references_selects_every_test_file() {
+    let class =
+        format!("class Seeder:\n    def run(self):\n        return {UNRESOLVED_READ}\n\n\n");
+    let test = "def test_x():\n    assert True\n";
+    let cases = [
+        (
+            "instance at module level",
+            format!("{class}SEEDER = Seeder()\n\n\n{test}"),
+        ),
+        (
+            "decorated class",
+            format!("def register(cls):\n    return cls\n\n\n@register\n{class}{test}"),
+        ),
+        (
+            "base class of a test class",
+            format!("{class}class TestX(Seeder):\n    pass\n\n\n{test}"),
+        ),
+    ];
+
+    assert_each_case_selects(&cases, &[GUARD, OTHER]);
+}
+
+#[test]
+fn read_in_a_fixture_that_a_test_function_names_as_a_parameter_selects_only_the_declaring_file() {
+    let body = format!(
+        "import pytest\n\n\n@pytest.fixture\ndef seeded():\n    return {UNRESOLVED_READ}\n\n\ndef test_x(seeded):\n    assert seeded\n"
+    );
+
+    let selected = run_with_guard(&body, UNRELATED_CHANGE);
+
+    assert_eq!(selected, [GUARD]);
+}
+
+#[test]
+fn read_in_a_pytest_hook_selects_every_test_file() {
+    let body = format!(
+        "def pytest_generate_tests(metafunc):\n    return {UNRESOLVED_READ}\n\n\ndef test_x():\n    assert True\n"
+    );
+
+    let selected = run_with_guard(&body, UNRELATED_CHANGE);
+
+    assert_eq!(selected, [GUARD, OTHER]);
+}
+
+#[test]
+fn read_in_a_helper_that_a_test_function_default_argument_calls_selects_every_test_file() {
+    let body = guard_with_helper(
+        "def prepare():\n    return seed()\n\n\ndef test_x(value=prepare()):\n    assert value\n",
+    );
+
+    let selected = run_with_guard(&body, UNRELATED_CHANGE);
+
+    assert_eq!(selected, [GUARD, OTHER]);
+}
+
+#[test]
+fn read_in_a_method_that_the_class_body_calls_selects_every_test_file() {
+    let body = format!(
+        "class Seeder:\n    def run(self):\n        return {UNRESOLVED_READ}\n\n    VALUE = run(None)\n\n\ndef test_x():\n    assert Seeder().run()\n"
+    );
+
+    let selected = run_with_guard(&body, UNRELATED_CHANGE);
+
+    assert_eq!(selected, [GUARD, OTHER]);
+}
+
+#[test]
+fn read_in_a_helper_that_a_test_function_calls_at_import_time_selects_every_test_file() {
+    let body = guard_with_helper("def test_x():\n    assert seed()\n\n\ntest_x()\n");
+
+    let selected = run_with_guard(&body, UNRELATED_CHANGE);
+
+    assert_eq!(selected, [GUARD, OTHER]);
 }
