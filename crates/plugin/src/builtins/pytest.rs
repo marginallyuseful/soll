@@ -27,8 +27,6 @@ use soll_resolver::python_index::{PythonRootGroup, PythonRootSet};
 
 use crate::traits::{Plugin, ProjectionContext, ReducerPhase};
 
-const REPOSITORY_ROOT_ON_SYS_PATH: &str = ".";
-
 /// Annotation key on each file that a pytest run collects.
 /// The value has the rootdir of each project entry that lists the file.
 /// The projection reads it, because a graph from the cache has no pytest configuration.
@@ -201,17 +199,16 @@ fn take_projects(
     stored.unwrap_or_else(|| Rc::new(PytestProjects::discover(vfs, root, tracked)))
 }
 
-fn sys_path_of(projects: &PytestProjects, path: &str) -> Vec<String> {
+fn sys_path_directories(projects: &PytestProjects, path: &str) -> Vec<String> {
+    let mut seen = HashSet::new();
     projects
-        .sys_path_roots(path)
+        .sys_path_parts(path)
         .into_iter()
-        .map(|directory| {
-            if directory == REPOSITORY_ROOT_ON_SYS_PATH {
-                String::new()
-            } else {
-                directory
-            }
+        .flat_map(|part| match part {
+            SysPathPart::Own(directories) => directories,
+            SysPathPart::Session { basedirs, .. } => basedirs.iter().cloned().collect(),
         })
+        .filter(|directory| seen.insert(directory.clone()))
         .collect()
 }
 
@@ -353,6 +350,52 @@ mod tests {
         let second = take_projects(&mut cache, &fs, Path::new("/repo"), &tracked());
 
         assert!(!Rc::ptr_eq(&first, &second));
+    }
+
+    fn projects_of(files: &[(&str, &str)]) -> PytestProjects {
+        let mut fs = MemoryFs::new();
+        for (path, content) in files {
+            fs.add_file(&format!("/repo/{path}"), content);
+        }
+        let tracked: Vec<String> = files.iter().map(|(path, _)| path.to_string()).collect();
+        PytestProjects::discover(&fs, Path::new("/repo"), &tracked)
+    }
+
+    #[test]
+    fn sys_path_directories_name_the_repository_root_as_the_empty_string() {
+        let projects = projects_of(&[("pytest.ini", "[pytest]\n"), ("loose/test_y.py", "")]);
+
+        let directories = sys_path_directories(&projects, "loose/test_y.py");
+
+        assert_eq!(directories, vec!["loose".to_string(), String::new()]);
+    }
+
+    #[test]
+    fn sys_path_directories_list_each_directory_once() {
+        let projects = projects_of(&[
+            ("pytest.ini", "[pytest]\n"),
+            ("conftest.py", ""),
+            ("tests/conftest.py", ""),
+            ("tests/test_a.py", ""),
+            ("tests/test_b.py", ""),
+        ]);
+
+        let directories = sys_path_directories(&projects, "tests/test_a.py");
+
+        assert_eq!(directories, vec!["tests".to_string(), String::new()]);
+    }
+
+    #[test]
+    fn sys_path_directories_add_the_directories_of_other_collected_files() {
+        let projects = projects_of(&[
+            ("pytest.ini", "[pytest]\n"),
+            ("one/test_a.py", ""),
+            ("two/test_b.py", ""),
+        ]);
+
+        let directories = sys_path_directories(&projects, "one/test_a.py");
+
+        assert!(directories.contains(&"two".to_string()));
     }
 
     #[test]
