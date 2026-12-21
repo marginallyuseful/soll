@@ -57,6 +57,16 @@ export interface GraphResult {
   diagnostics: Diagnostic[];
 }
 
+/** A changed Bazel file, with the same shape as `bazelChanges` in the CLI output. */
+export interface BazelChange {
+  /** Git-root-relative path of the changed file. */
+  path: string;
+  /** `"build"` for a BUILD file, `"macro"` for a `.bzl` file, `"workspace"` for other Bazel files. */
+  kind: "build" | "workspace" | "macro";
+  /** Bazel package directory relative to the root, without `//` and without a trailing `/`. Empty for the root. */
+  package: string;
+}
+
 /**
  * Result of an affected-set computation.
  * Returned by getAffectedFiles().
@@ -66,6 +76,13 @@ export interface AffectedResult {
    * All files transitively affected by the changed files.
    */
   affectedFiles: AffectedFile[];
+  /**
+   * The Bazel files among the changed files, sorted by path.
+   * Empty when no Bazel file changed. Filled by `getAffectedFiles` and by
+   * `getAffectedTestFiles`. `getAffectedTestFiles` selects no file for a
+   * Bazel file.
+   */
+  bazelChanges: BazelChange[];
   /** Any diagnostics collected during the computation. */
   diagnostics: Diagnostic[];
 }

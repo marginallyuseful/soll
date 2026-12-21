@@ -286,3 +286,102 @@ fn napi_get_affected_files_deopts_to_workspace_for_module_bazel() {
 
     assert_eq!(paths.len(), 6, "{paths:?}");
 }
+
+fn affected_paths_for_task(
+    scope: &SollInner,
+    changed: &str,
+    task: soll_graph::SelectionTask,
+) -> Vec<String> {
+    let result = scope.get_affected_files(&[changed.to_string()], task);
+    let mut paths: Vec<String> = result
+        .affected_files
+        .iter()
+        .map(|f| f.path.clone())
+        .collect();
+    paths.sort();
+    paths
+}
+
+#[test]
+fn napi_test_task_selects_no_unrelated_file_for_a_changed_build_file() {
+    let dir = init_bazel_repo();
+    let root = dir.path();
+    fs::write(root.join("pkg/BUILD.bazel"), "# changed\n").unwrap();
+
+    let paths = affected_paths_for_task(
+        &build_bazel_scope(root),
+        "pkg/BUILD.bazel",
+        soll_graph::SelectionTask::Test,
+    );
+
+    assert_eq!(paths, vec!["pkg/BUILD.bazel"]);
+}
+
+#[test]
+fn napi_test_task_selects_no_unrelated_file_for_a_changed_module_bazel() {
+    let dir = init_bazel_repo();
+    let root = dir.path();
+    fs::write(root.join("MODULE.bazel"), "module(name = \"renamed\")\n").unwrap();
+
+    let paths = affected_paths_for_task(
+        &build_bazel_scope(root),
+        "MODULE.bazel",
+        soll_graph::SelectionTask::Test,
+    );
+
+    assert_eq!(paths, vec!["MODULE.bazel"]);
+}
+
+fn bazel_change_entries(
+    scope: &SollInner,
+    changed: &str,
+    task: soll_graph::SelectionTask,
+) -> Vec<(String, String, String)> {
+    scope
+        .get_affected_files(&[changed.to_string()], task)
+        .bazel_changes
+        .into_iter()
+        .map(|c| (c.path, c.kind, c.package))
+        .collect()
+}
+
+#[test]
+fn napi_bazel_changes_lists_a_changed_build_file_for_each_task() {
+    let dir = init_bazel_repo();
+    let root = dir.path();
+    fs::write(root.join("pkg/BUILD.bazel"), "# changed\n").unwrap();
+    let scope = build_bazel_scope(root);
+
+    for task in [
+        soll_graph::SelectionTask::Test,
+        soll_graph::SelectionTask::Typecheck,
+    ] {
+        assert_eq!(
+            bazel_change_entries(&scope, "pkg/BUILD.bazel", task),
+            vec![(
+                "pkg/BUILD.bazel".to_string(),
+                "build".to_string(),
+                "pkg".to_string()
+            )],
+            "task {task:?}"
+        );
+    }
+}
+
+#[test]
+fn napi_bazel_changes_is_an_empty_list_without_a_bazel_file() {
+    let dir = init_bazel_repo();
+    let root = dir.path();
+    fs::write(root.join("pkg/a.ts"), "export const a = 2;\n").unwrap();
+    let scope = build_bazel_scope(root);
+
+    for task in [
+        soll_graph::SelectionTask::Test,
+        soll_graph::SelectionTask::Typecheck,
+    ] {
+        assert!(
+            bazel_change_entries(&scope, "pkg/a.ts", task).is_empty(),
+            "task {task:?}"
+        );
+    }
+}

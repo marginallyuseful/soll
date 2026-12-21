@@ -39,6 +39,8 @@ Construct `new Soll(options)` once, then call `getAffectedFiles()` or `getAffect
 
 Test runners select tests with `getAffectedTestFiles(changedFiles)`. It skips explicit type-only edges and keeps a test that loads a barrel.
 
+The result of `getAffectedFiles` lists each changed Bazel file in `bazelChanges` as `{ path, kind, package }`. `getAffectedTestFiles` fills it too. It is empty when no Bazel file changed.
+
 ## Building
 
 ```bash
@@ -61,7 +63,7 @@ const soll = new Soll({ root: "/path/to/repo", include: files });
 const affected = soll.getAffectedTestFiles(changedFiles);
 ```
 
-The types are exported from `index.d.ts`, for example `GraphOptions`, `GraphResult`, `AffectedFile`, `AffectedResult` and `Diagnostic`.
+The types are exported from `index.d.ts`, for example `GraphOptions`, `GraphResult`, `AffectedFile`, `AffectedResult`, `BazelChange` and `Diagnostic`.
 
 ## Developing
 

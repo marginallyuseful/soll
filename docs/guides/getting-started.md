@@ -144,6 +144,33 @@ soll affected --base main
 
 Disable this via `soll.toml` if needed: `[affected] manifest-deopt = false`.
 
+### Bazel files
+
+`--task` sets the task the selection is for. `typecheck` is the default and follows every edge. `test` skips explicit type-only edges.
+
+A change to a Bazel file affects the files of its Bazel package, or the whole workspace. The change is a `BUILD` or `BUILD.bazel` file, a `MODULE.bazel`, `MODULE.bazel.lock`, `WORKSPACE`, `WORKSPACE.bazel`, `.bazelrc` or `.bazelversion` file, or a `*.bzl` file.
+
+- With `--task typecheck` (the default), each Bazel file gives a deopt and selects files of its scope.
+- With `--task test`, a Bazel file gives no deopt. It selects only the files with a graph edge to it, for example a test that imports it.
+
+For both tasks, `data.bazelChanges` lists each changed Bazel file. The list is sorted by `path`, has each file once and is empty when no Bazel file changed.
+
+```json
+{
+  "data": {
+    "bazelChanges": [
+      { "path": "MODULE.bazel.lock", "kind": "workspace", "package": "" },
+      { "path": "pkg/BUILD.bazel", "kind": "build", "package": "pkg" },
+      { "path": "pkg/rules/macros.bzl", "kind": "macro", "package": "pkg" }
+    ]
+  }
+}
+```
+
+- **path**: the repo-relative path of the changed file.
+- **kind**: `build` for `BUILD` and `BUILD.bazel`, `macro` for `*.bzl`, `workspace` for the other files above.
+- **package**: the Bazel package directory relative to the repository root, without a leading `//` and without a trailing `/`. The root is the empty string. The package of a `build` file is its directory. The package of a `macro` file is the directory of the nearest `BUILD` or `BUILD.bazel` at or above it, or the root when there is none. The package of a `workspace` file is the root.
+
 ### Understand why a file was included
 
 ```bash

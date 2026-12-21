@@ -59,6 +59,11 @@ pub struct AffectedData {
     /// diffed precisely (F-1). Empty when no changed path was a manifest,
     /// or every manifest change was diffed precisely.
     pub deopts: Vec<DeoptInfo>,
+    /// Changed Bazel files, sorted by path and unique. Present for every
+    /// task. With `--task test` a Bazel file has no deopt and selects only
+    /// the files with a graph edge to it; this list is where the file shows
+    /// up.
+    pub bazel_changes: Vec<soll_lockfile::manifest::BazelChange>,
 }
 
 /// A JSON-serializable conservative-deopt record.

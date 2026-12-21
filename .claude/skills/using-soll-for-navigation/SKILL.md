@@ -49,6 +49,8 @@ soll is the import-graph analyzer this repo *is*. Use its CLI for any question a
     "files":          [{ "path": "...", "annotations": {...} }, ...],
     "changedFiles":   ["..."],
     "changedPackages": ["..."],
+    "deopts":         [{ "reason": "...", "path": "...", "scope": "...", "precise": false }, ...],
+    "bazelChanges":   [{ "path": "pkg/BUILD.bazel", "kind": "build" | "workspace" | "macro", "package": "pkg" }, ...],
     "nodeCount": ..., "edgeCount": ...
   }
 }

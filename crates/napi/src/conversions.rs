@@ -156,12 +156,40 @@ pub struct JsGraphResult {
     pub diagnostics: Vec<JsDiagnostic>,
 }
 
+/// A changed Bazel file, returned to JavaScript.
+///
+/// Has the shape of `bazelChanges` in the CLI output.
+#[cfg_attr(not(test), napi_derive::napi(object))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JsBazelChange {
+    /// The repo-relative path of the changed file.
+    pub path: String,
+    /// `"build"`, `"workspace"` or `"macro"`.
+    pub kind: String,
+    /// The Bazel package directory relative to the repository root, without
+    /// a leading `//` and without a trailing `/`. Empty for the root.
+    pub package: String,
+}
+
+impl From<&soll_lockfile::manifest::BazelChange> for JsBazelChange {
+    fn from(change: &soll_lockfile::manifest::BazelChange) -> Self {
+        JsBazelChange {
+            path: change.path.clone(),
+            kind: change.kind.as_str().to_owned(),
+            package: change.package.clone(),
+        }
+    }
+}
+
 /// Result of an affected-set computation, returned to JavaScript.
 #[cfg_attr(not(test), napi_derive::napi(object))]
 #[derive(Debug, Clone)]
 pub struct JsAffectedResult {
     /// All affected files (changed + transitive dependents).
     pub affected_files: Vec<JsAffectedFile>,
+    /// The Bazel files among the changed files, sorted by path. Empty when
+    /// no Bazel file changed. Filled for every task.
+    pub bazel_changes: Vec<JsBazelChange>,
     /// Diagnostics produced during computation.
     pub diagnostics: Vec<JsDiagnostic>,
 }

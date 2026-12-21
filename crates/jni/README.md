@@ -30,9 +30,13 @@ All functions live on `dev.marginallyuseful.soll.Soll` in Java:
 |---|---|---|
 | `buildGraph(root, filesJson)` | Project root, JSON file list | JSON with fileCount, edgeCount, diagnostics |
 | `getAffectedFiles(changedFilesJson)` | JSON array of changed paths | JSON array of affected files |
-| `getAffectedTests(changedFilesJson, testFilesJson)` | Changed files + test file list | JSON array of affected test files, selected with the `"test"` task |
+| `getAffectedTests(changedFilesJson, testFilesJson)` | Changed files + test file list | JSON with `affectedTests` and `bazelChanges`, selected with the `"test"` task |
 | `getAffectedFilesForTask(changedFilesJson, task)` | Changed paths + `"test"` or `"typecheck"` | JSON array of affected files |
-| `getAffectedTestsForTask(changedFilesJson, testFilesJson, task)` | Changed files, test file list, `"test"` | JSON array of affected test files, selected with the `"test"` task. Any other task gives `{ "error": ... }` |
+| `getAffectedTestsForTask(changedFilesJson, testFilesJson, task)` | Changed files, test file list, `"test"` | JSON with `affectedTests` and `bazelChanges`, selected with the `"test"` task. Any other task gives `{ "error": ... }` |
+
+The affected-files result has a `bazelChanges` list of `{ path, kind, package }`, one entry for each changed Bazel file. The list is the same for every task. It is empty when no Bazel file changed.
+
+The affected-tests result has the same `bazelChanges` list next to `affectedTests`. A changed Bazel file selects no test under the `"test"` task. A consumer that runs the selected tests with Bazel reads `bazelChanges` to see these files.
 
 Call `buildGraph` once. The graph is held in a global instance. Subsequent `getAffected*` calls query it.
 

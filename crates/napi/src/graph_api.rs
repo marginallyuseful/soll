@@ -46,7 +46,7 @@ use soll_store::traits::BlobCache;
 use soll_store::types::CachedAnnotation;
 
 use crate::conversions::{
-    diagnostics_to_js, JsAffectedFile, JsAffectedResult, JsAnnotation, JsGraphResult,
+    diagnostics_to_js, JsAffectedFile, JsAffectedResult, JsAnnotation, JsBazelChange, JsGraphResult,
 };
 
 /// Input for graph construction, used by both the napi wrapper and tests.
@@ -265,9 +265,12 @@ impl SollInner {
             &changed_relative,
             task,
         );
-        affected.apply_deopts_with_packages(&self.result.graph, &deopts, &|dir| {
-            soll_lockfile::manifest::is_bazel_package_dir(&self.root, dir)
-        });
+        affected.apply_deopts_with_packages(
+            &self.result.graph,
+            &deopts,
+            &|dir| soll_lockfile::manifest::is_bazel_package_dir(&self.root, dir),
+            task,
+        );
 
         let affected_files: Vec<JsAffectedFile> = affected
             .all_files()
@@ -290,8 +293,15 @@ impl SollInner {
             })
             .collect();
 
+        let changed: Vec<PathBuf> = changed_files.iter().map(PathBuf::from).collect();
+        let bazel_changes = soll_lockfile::manifest::bazel_changes_in(&self.root, &changed)
+            .iter()
+            .map(JsBazelChange::from)
+            .collect();
+
         JsAffectedResult {
             affected_files,
+            bazel_changes,
             diagnostics: diagnostics_to_js(&self.result.diagnostics),
         }
     }

@@ -8,6 +8,9 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use serde::{Serialize, Serializer};
+use soll_core::path::RootRelativePath;
+
 use crate::diff::diff_lockfiles;
 
 /// The kind of dependency manifest a changed path represents.
@@ -51,6 +54,14 @@ impl ManifestKind {
         )
     }
 
+    /// Returns `true` for `BazelBuild` and `BazelWorkspace`.
+    pub fn is_bazel(self) -> bool {
+        matches!(
+            self,
+            ManifestKind::BazelBuild | ManifestKind::BazelWorkspace
+        )
+    }
+
     /// Returns `true` iff `soll_lockfile::parser::parser_for_path` has an
     /// adapter for this kind, i.e. precise composite-hash diffing is possible.
     ///
@@ -85,6 +96,132 @@ pub fn classify(path: &Path) -> Option<ManifestKind> {
     }
 }
 
+/// Returns `true` iff `path` names a Bazel file: a `BUILD` or `BUILD.bazel`
+/// file, a workspace configuration file or a `*.bzl` file.
+pub fn is_bazel_file(path: &Path) -> bool {
+    classify(path).is_some_and(ManifestKind::is_bazel)
+}
+
+/// The kind of a changed Bazel file as `bazelChanges` reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BazelChangeKind {
+    /// `BUILD` or `BUILD.bazel`.
+    Build,
+    /// `MODULE.bazel`, `MODULE.bazel.lock`, `WORKSPACE`, `WORKSPACE.bazel`,
+    /// `.bazelrc` or `.bazelversion`.
+    Workspace,
+    /// A `*.bzl` file.
+    Macro,
+}
+
+impl BazelChangeKind {
+    /// The kind name in the JSON output: `build`, `workspace` or `macro`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BazelChangeKind::Build => "build",
+            BazelChangeKind::Workspace => "workspace",
+            BazelChangeKind::Macro => "macro",
+        }
+    }
+}
+
+impl Serialize for BazelChangeKind {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+/// A changed Bazel file, listed apart from the affected selection.
+///
+/// Serializes as `{ "path", "kind", "package" }`, the shape of `bazelChanges`
+/// in the CLI and JNI output.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BazelChange {
+    /// The repo-relative path of the changed file.
+    pub path: String,
+    /// The kind of the file.
+    pub kind: BazelChangeKind,
+    /// The Bazel package directory relative to the repository root, without
+    /// a leading `//` and without a trailing `/`. The empty string is the
+    /// repository root.
+    pub package: String,
+}
+
+/// Lists the Bazel files among the repo-relative `changed` paths, sorted by
+/// path and unique.
+///
+/// The package of a `BUILD` file is its directory. The package of a `*.bzl`
+/// file is the directory of the nearest `BUILD` or `BUILD.bazel` at or above
+/// it, found with `is_package_dir`, and the root when there is none. The
+/// package of a workspace file is the root.
+pub fn bazel_changes(
+    changed: &[PathBuf],
+    is_package_dir: &dyn Fn(&str) -> bool,
+) -> Vec<BazelChange> {
+    let mut by_path = std::collections::BTreeMap::new();
+    for path in changed {
+        let kind = match classify(path) {
+            Some(ManifestKind::BazelBuild) => BazelChangeKind::Build,
+            Some(ManifestKind::BazelWorkspace) if is_bzl(path) => BazelChangeKind::Macro,
+            Some(ManifestKind::BazelWorkspace) => BazelChangeKind::Workspace,
+            _ => continue,
+        };
+        let package = match kind {
+            BazelChangeKind::Build => parent_dir(path),
+            BazelChangeKind::Workspace => String::new(),
+            BazelChangeKind::Macro => nearest_package_dir(&parent_dir(path), is_package_dir),
+        };
+        let path = path.display().to_string();
+        by_path.insert(
+            path.clone(),
+            BazelChange {
+                path,
+                kind,
+                package,
+            },
+        );
+    }
+    by_path.into_values().collect()
+}
+
+/// Lists the Bazel files among `changed` under the repository `root`, like
+/// [`bazel_changes`].
+///
+/// Each path is root-relative or absolute. An absolute path under `root` is
+/// made root-relative. A path outside `root` stays as given. Package
+/// directories are the directories under `root` with a `BUILD` or
+/// `BUILD.bazel` file.
+pub fn bazel_changes_in(root: &Path, changed: &[PathBuf]) -> Vec<BazelChange> {
+    let root_relative: Vec<PathBuf> = changed
+        .iter()
+        .map(|path| {
+            if path.is_absolute() {
+                RootRelativePath::from_absolute(path, root)
+                    .map(|relative| PathBuf::from(relative.as_str()))
+                    .unwrap_or_else(|| path.clone())
+            } else {
+                path.clone()
+            }
+        })
+        .collect();
+    bazel_changes(&root_relative, &|dir| is_bazel_package_dir(root, dir))
+}
+
+fn is_bzl(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension == "bzl")
+}
+
+fn nearest_package_dir(start: &str, is_package_dir: &dyn Fn(&str) -> bool) -> String {
+    let mut dir = start;
+    loop {
+        if dir.is_empty() || is_package_dir(dir) {
+            return dir.to_string();
+        }
+        dir = dir.rsplit_once('/').map_or("", |(parent, _)| parent);
+    }
+}
+
 /// The scope of files a conservative deopt covers.
 ///
 /// A root-level manifest (e.g. `pnpm-lock.yaml` at the workspace root) can
@@ -114,6 +251,8 @@ pub struct Deopt {
     pub path: String,
     /// The set of files this deopt covers (see [`DeoptScope`]).
     pub scope: DeoptScope,
+    /// The kind of the manifest that triggered the deopt.
+    pub kind: ManifestKind,
     /// `true` iff the change was still handled precisely (never set here —
     /// a `Deopt` by construction represents an imprecise handling).
     pub precise: bool,
@@ -193,6 +332,7 @@ pub fn resolve_manifest_changes(
                     reason: "bazel BUILD file changed".to_string(),
                     path: path.display().to_string(),
                     scope: DeoptScope::BazelPackage(parent_dir(path)),
+                    kind,
                     precise: false,
                 });
                 continue;
@@ -202,6 +342,7 @@ pub fn resolve_manifest_changes(
                     reason: "bazel workspace configuration changed".to_string(),
                     path: path.display().to_string(),
                     scope: DeoptScope::Workspace,
+                    kind,
                     precise: false,
                 });
                 continue;
@@ -213,6 +354,7 @@ pub fn resolve_manifest_changes(
                 reason: "precise diffing not supported for this manifest kind".to_string(),
                 path: path.display().to_string(),
                 scope: deopt_scope_for(path),
+                kind,
                 precise: false,
             });
             continue;
@@ -224,6 +366,7 @@ pub fn resolve_manifest_changes(
                 reason: "no base pre-image available".to_string(),
                 path: path.display().to_string(),
                 scope: deopt_scope_for(path),
+                kind,
                 precise: false,
             });
             continue;
@@ -237,6 +380,7 @@ pub fn resolve_manifest_changes(
                 reason: "failed to parse lockfile".to_string(),
                 path: path.display().to_string(),
                 scope: deopt_scope_for(path),
+                kind,
                 precise: false,
             });
             continue;
@@ -253,6 +397,7 @@ pub fn resolve_manifest_changes(
                 reason: "lockfile changed but no package-level diff detected".to_string(),
                 path: path.display().to_string(),
                 scope: deopt_scope_for(path),
+                kind,
                 precise: false,
             });
         } else {
@@ -400,6 +545,35 @@ mod tests {
     }
 
     #[test]
+    fn bazel_changes_serialize_with_camel_case_fields_and_a_kind_name() {
+        let json =
+            serde_json::to_value(change("pkg/defs.bzl", BazelChangeKind::Macro, "pkg")).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({ "path": "pkg/defs.bzl", "kind": "macro", "package": "pkg" })
+        );
+    }
+
+    #[test]
+    fn bazel_changes_in_accepts_root_relative_and_absolute_paths() {
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir_all(dir.path().join("a/b")).unwrap();
+        std::fs::write(dir.path().join("a/BUILD"), "").unwrap();
+        let changed = vec![
+            dir.path().join("a/b/defs.bzl"),
+            PathBuf::from("a/BUILD"),
+            PathBuf::from("a/main.ts"),
+        ];
+        assert_eq!(
+            bazel_changes_in(dir.path(), &changed),
+            vec![
+                change("a/BUILD", BazelChangeKind::Build, "a"),
+                change("a/b/defs.bzl", BazelChangeKind::Macro, "a"),
+            ]
+        );
+    }
+
+    #[test]
     fn is_bazel_package_dir_detects_build_files() {
         let dir = tempfile::TempDir::new().unwrap();
         std::fs::create_dir_all(dir.path().join("a/b")).unwrap();
@@ -531,5 +705,96 @@ mod tests {
         );
         assert_eq!(resolution.deopts[0].path, "pnpm-lock.yaml");
         assert!(!resolution.deopts[0].precise);
+    }
+
+    fn change(path: &str, kind: BazelChangeKind, package: &str) -> BazelChange {
+        BazelChange {
+            path: path.to_string(),
+            kind,
+            package: package.to_string(),
+        }
+    }
+
+    #[test]
+    fn bazel_changes_classifies_each_file_kind() {
+        let changed: Vec<PathBuf> = [
+            "pkg/BUILD.bazel",
+            "BUILD",
+            "MODULE.bazel.lock",
+            "sub/.bazelrc",
+            "pkg/defs.bzl",
+        ]
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+        let found = bazel_changes(&changed, &|dir| dir == "pkg");
+        assert_eq!(
+            found,
+            vec![
+                change("BUILD", BazelChangeKind::Build, ""),
+                change("MODULE.bazel.lock", BazelChangeKind::Workspace, ""),
+                change("pkg/BUILD.bazel", BazelChangeKind::Build, "pkg"),
+                change("pkg/defs.bzl", BazelChangeKind::Macro, "pkg"),
+                change("sub/.bazelrc", BazelChangeKind::Workspace, ""),
+            ]
+        );
+    }
+
+    #[test]
+    fn bazel_changes_macro_package_is_the_nearest_build_directory_above() {
+        let changed = vec![PathBuf::from("a/b/c/d/defs.bzl")];
+        let found = bazel_changes(&changed, &|dir| dir == "a" || dir == "a/b");
+        assert_eq!(found[0].package, "a/b");
+    }
+
+    #[test]
+    fn bazel_changes_macro_without_a_build_directory_has_the_root_package() {
+        let changed = vec![PathBuf::from("tools/defs.bzl"), PathBuf::from("defs.bzl")];
+        let found = bazel_changes(&changed, &|_| false);
+        assert!(found.iter().all(|c| c.package.is_empty()), "{found:?}");
+    }
+
+    #[test]
+    fn bazel_changes_lists_a_path_once() {
+        let changed = vec![PathBuf::from("pkg/BUILD"), PathBuf::from("pkg/BUILD")];
+        assert_eq!(bazel_changes(&changed, &|_| false).len(), 1);
+    }
+
+    #[test]
+    fn bazel_changes_ignores_other_files() {
+        let changed = vec![
+            PathBuf::from("src/a.ts"),
+            PathBuf::from("package.json"),
+            PathBuf::from("Cargo.lock"),
+            PathBuf::from("BUILD.txt"),
+        ];
+        assert!(bazel_changes(&changed, &|_| false).is_empty());
+    }
+
+    #[test]
+    fn bazel_change_kind_names() {
+        assert_eq!(BazelChangeKind::Build.as_str(), "build");
+        assert_eq!(BazelChangeKind::Workspace.as_str(), "workspace");
+        assert_eq!(BazelChangeKind::Macro.as_str(), "macro");
+    }
+
+    #[test]
+    fn is_bazel_file_matches_bazel_files_only() {
+        for path in ["BUILD", "a/BUILD.bazel", "MODULE.bazel", "x/defs.bzl"] {
+            assert!(is_bazel_file(Path::new(path)), "{path}");
+        }
+        for path in ["package.json", "Cargo.lock", "pnpm-lock.yaml", "a.ts"] {
+            assert!(!is_bazel_file(Path::new(path)), "{path}");
+        }
+    }
+
+    #[test]
+    fn deopt_keeps_the_kind_of_its_manifest() {
+        let changed = vec![PathBuf::from("pkg/BUILD"), PathBuf::from("package.json")];
+        let read = |_: &Path| Some("{}".to_string());
+        let deopts = resolve_manifest_changes(&changed, &read, &read).deopts;
+        assert_eq!(deopts.len(), 2);
+        assert_eq!(deopts[0].kind, ManifestKind::BazelBuild);
+        assert_eq!(deopts[1].kind, ManifestKind::PackageJson);
     }
 }

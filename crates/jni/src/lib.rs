@@ -37,6 +37,7 @@ use soll_graph::compose::compose_pipeline;
 use soll_graph::directory_dependents::DirectoryDependents;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
+use soll_lockfile::manifest::BazelChange;
 use soll_plugin::registry::PluginRegistry;
 use soll_resolver::composite_discovery::discover_topology_with_files;
 use soll_resolver::extension_probing::build_extension_index;
@@ -82,6 +83,9 @@ pub struct JniAffectedFile {
 pub struct JniAffectedResult {
     /// All affected files (changed + transitive dependents).
     pub affected_files: Vec<JniAffectedFile>,
+    /// The Bazel files among the changed files, sorted by path. Empty when
+    /// no Bazel file changed. Filled for every task.
+    pub bazel_changes: Vec<BazelChange>,
 }
 
 /// JSON-serializable affected-tests result returned to JVM consumers.
@@ -90,6 +94,10 @@ pub struct JniAffectedResult {
 pub struct JniAffectedTestsResult {
     /// Test file paths that are in the affected set.
     pub affected_tests: Vec<String>,
+    /// The Bazel files among the changed files, sorted by path. Empty when
+    /// no Bazel file changed. A changed Bazel file selects no test under the
+    /// `test` task, so a consumer that runs tests with Bazel reads this list.
+    pub bazel_changes: Vec<BazelChange>,
 }
 
 /// Instance-based graph state for JNI consumers.
@@ -196,7 +204,10 @@ impl SollJni {
             })
             .collect();
 
-        JniAffectedResult { affected_files }
+        JniAffectedResult {
+            affected_files,
+            bazel_changes: self.bazel_changes(changed_files),
+        }
     }
 
     /// Returns test files that are in the affected set.
@@ -224,7 +235,10 @@ impl SollJni {
             .cloned()
             .collect();
 
-        JniAffectedTestsResult { affected_tests }
+        JniAffectedTestsResult {
+            affected_tests,
+            bazel_changes: self.bazel_changes(changed_files),
+        }
     }
 
     /// Returns the affected tests when `task_name` names the test task.
@@ -243,6 +257,11 @@ impl SollJni {
                 "getAffectedTestsForTask selects tests with the `test` task only, got `{task_name}`"
             )),
         }
+    }
+
+    fn bazel_changes(&self, changed_files: &[String]) -> Vec<BazelChange> {
+        let changed: Vec<PathBuf> = changed_files.iter().map(PathBuf::from).collect();
+        soll_lockfile::manifest::bazel_changes_in(&self.root, &changed)
     }
 
     /// Computes the affected set from changed file paths.
@@ -287,9 +306,12 @@ impl SollJni {
             &changed_relative,
             task,
         );
-        affected.apply_deopts_with_packages(&self.result.graph, &deopts, &|dir| {
-            soll_lockfile::manifest::is_bazel_package_dir(&self.root, dir)
-        });
+        affected.apply_deopts_with_packages(
+            &self.result.graph,
+            &deopts,
+            &|dir| soll_lockfile::manifest::is_bazel_package_dir(&self.root, dir),
+            task,
+        );
         affected
     }
 

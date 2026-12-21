@@ -169,6 +169,7 @@ fn selected_after_package_deopt(result: &GraphBuildResult, task: SelectionTask) 
         reason: "package.json change".to_string(),
         path: "lib/package.json".to_string(),
         scope: soll_lockfile::manifest::DeoptScope::Package("lib".to_string()),
+        kind: soll_lockfile::manifest::ManifestKind::PackageJson,
         precise: false,
     }];
     affected.apply_deopts(&result.graph, &deopts);
