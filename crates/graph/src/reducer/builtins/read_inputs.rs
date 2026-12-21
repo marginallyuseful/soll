@@ -254,6 +254,7 @@ fn names_of<'a>(entries: &[(&'a str, FileId)]) -> PathNames<'a> {
 
 struct PackageNames<'a> {
     by_name: FxHashMap<&'a str, Vec<(usize, &'a str)>>,
+    longest_name: usize,
 }
 
 impl<'a> PackageNames<'a> {
@@ -265,7 +266,11 @@ impl<'a> PackageNames<'a> {
                 .or_default()
                 .push((index, path.as_str()));
         }
-        Self { by_name }
+        let longest_name = by_name.keys().map(|name| name.len()).max().unwrap_or(0);
+        Self {
+            by_name,
+            longest_name,
+        }
     }
 
     fn matches<'l>(&self, literal: &'l str) -> Vec<(usize, &'a str, &'l str)> {
@@ -273,7 +278,7 @@ impl<'a> PackageNames<'a> {
         if self.by_name.is_empty() {
             return matches;
         }
-        for (position, byte) in literal.bytes().enumerate() {
+        for (position, byte) in literal.bytes().enumerate().take(self.longest_name + 1) {
             if byte != b'/' {
                 continue;
             }
