@@ -379,3 +379,10 @@ fn audit_text_report_names_the_class_of_each_miss() {
     assert!(text.contains("  discovery fixtures\n"), "{text}");
     assert!(text.contains("  config rollup.config.mjs\n"), "{text}");
 }
+
+#[test]
+fn audit_defaults_to_the_test_selection_task() {
+    let repo = committed_repo(BARREL_SOURCES);
+    let report = audit_json(repo.path(), "test/lazy.test.mjs");
+    assert_eq!(report["data"]["task"], "test");
+}
