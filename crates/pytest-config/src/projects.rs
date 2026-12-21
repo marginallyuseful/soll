@@ -3,9 +3,7 @@ use crate::config::{load, ConfigFile, ConfigKind, Diagnostic, CONFIG_NAMES};
 use crate::entry_points::{classify_entry_points, is_entry_point_manifest};
 use crate::fnmatch::{fnmatch, path_may_match, path_surely_matches};
 use crate::glob::{self, Case};
-use crate::paths::{
-    directories_of, display_dir, file_name, is_below, join, join_normalized, parent,
-};
+use crate::paths::{directories_of, file_name, is_below, join, join_normalized, parent};
 use crate::settings::Settings;
 use soll_core::vfs::Vfs;
 use std::cell::RefCell;
@@ -790,25 +788,9 @@ impl PytestProjects {
         self.unread_doctest_files.contains(path)
     }
 
-    /// Returns the directories pytest can put on `sys.path` for a test at `path`.
+    /// Returns the directories pytest can put on `sys.path` for a test at `path`, in parts and with repeats.
     /// Prepend and append add the basedir of each loaded conftest and of each file collected in the session.
-    /// Every mode adds the invocation directory of each session, because `python -m pytest` puts it on `sys.path`.
-    pub fn sys_path_roots(&self, path: &str) -> Vec<String> {
-        let mut roots: Vec<String> = Vec::new();
-        for part in self.sys_path_parts(path) {
-            match part {
-                SysPathPart::Own(directories) => roots.extend(directories),
-                SysPathPart::Session { basedirs, .. } => roots.extend(basedirs.iter().cloned()),
-            }
-        }
-        let mut seen = HashSet::new();
-        roots.retain(|root| seen.insert(root.clone()));
-        roots.iter().map(|root| display_dir(root)).collect()
-    }
-
-    /// Returns the directories of `sys_path_roots` in parts, in the same order and without the removal of repeats.
-    /// A session part is the same for each file of one session, so a caller can build it once.
-    /// The root directory is the empty string in a part.
+    /// Every mode adds the invocation directory of each session. The root directory is the empty string.
     pub fn sys_path_parts(&self, path: &str) -> Vec<SysPathPart<'_>> {
         let mut parts = Vec::new();
         for scope in self.scopes_of(path) {
@@ -840,7 +822,7 @@ impl PytestProjects {
         parts
     }
 
-    /// Returns the inputs of `sys_path_roots`: the directory of `path` and the outside sessions that reach it.
+    /// Returns the inputs of `sys_path_parts`: the directory of `path` and the outside sessions that reach it.
     /// Two paths with the same key get the same roots, so a caller can share one result between them.
     pub fn sys_path_key<'p>(&self, path: &'p str) -> (&'p str, Vec<usize>) {
         let reaching = self

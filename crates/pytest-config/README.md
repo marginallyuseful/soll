@@ -19,12 +19,11 @@ This crate finds them, so a later slice can add the missing graph edges.
 | `conftest_chain(path)` | Tracked conftest.py files from the root to the path directory. |
 | `session_conftests(path)` | Each conftest.py that a full run loads, also in other directories. |
 | `plugin_modules()` | Modules from `-p` in addopts and from `pytest11` entry points. |
-| `sys_path_roots(path)` | Directories that pytest can put on `sys.path`. |
+| `sys_path_parts(path)` | Directories that pytest can put on `sys.path`, in parts and with repeats. |
 | `config_files(path)` | Files with a config name in the directory of the path, each ancestor and the config directory of each session that reaches the path from outside, the option files that addopts names with `@`, and the config files of the checkers that addopts enables. |
 | `diagnostics()` | Config files that do not parse, and other read problems. |
 
 Paths are root-relative strings with forward slashes. The root directory is the empty string.
-`sys_path_roots` prints the root directory as `.`.
 
 ## Rules
 
@@ -73,9 +72,9 @@ Paths are root-relative strings with forward slashes. The root directory is the 
 - `session_conftests` lists the conftest files that a session loads. Their session hooks can act on any test.
   Before collection, pytest also loads the conftest.py of each `test*` directory directly below an initial path.
   `norecursedirs` and virtualenv markers do not apply to that step, so the list has these files too.
-- `sys_path_roots` adds the basedir of each conftest and of each file collected in the session,
+- `sys_path_parts` adds the basedir of each conftest and of each file collected in the session,
   because `sys.path` grows during collection. Importlib mode adds no basedir.
-- `sys_path_roots` also adds the invocation directory of each session, in every import mode.
+- `sys_path_parts` also adds the invocation directory of each session, in every import mode.
   `python -m pytest` puts it on `sys.path`.
 - `config_files` returns every tracked file with a config name in the path directory, each ancestor and the directory of each session that reaches the path.
   An edit can make a file that does not govern now govern later.

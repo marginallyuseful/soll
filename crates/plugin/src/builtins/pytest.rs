@@ -398,6 +398,104 @@ mod tests {
         assert!(directories.contains(&"two".to_string()));
     }
 
+    #[test]
+    fn sys_path_directories_stop_at_the_first_directory_without_init() {
+        let projects = projects_of(&[
+            ("pytest.ini", "[pytest]\n"),
+            ("pkg/__init__.py", ""),
+            ("pkg/sub/__init__.py", ""),
+            ("pkg/sub/test_x.py", ""),
+        ]);
+
+        let directories = sys_path_directories(&projects, "pkg/sub/test_x.py");
+
+        assert_eq!(directories, vec![String::new()]);
+    }
+
+    #[test]
+    fn sys_path_directories_are_the_same_in_append_mode() {
+        let projects = projects_of(&[
+            ("pytest.ini", "[pytest]\naddopts = --import-mode=append\n"),
+            ("loose/test_y.py", ""),
+        ]);
+
+        let directories = sys_path_directories(&projects, "loose/test_y.py");
+
+        assert_eq!(directories, vec!["loose".to_string(), String::new()]);
+    }
+
+    #[test]
+    fn sys_path_directories_skip_directories_that_pytest_does_not_enter() {
+        let projects = projects_of(&[
+            ("pytest.ini", "[pytest]\n"),
+            ("node_modules/pkg/test_n.py", ""),
+            ("tests/test_z.py", ""),
+        ]);
+
+        let directories = sys_path_directories(&projects, "tests/test_z.py");
+
+        assert_eq!(directories, vec!["tests".to_string(), String::new()]);
+    }
+
+    #[test]
+    fn sys_path_directories_in_importlib_mode_are_only_the_run_directory() {
+        let projects = projects_of(&[
+            (
+                "pytest.ini",
+                "[pytest]\naddopts = --import-mode=importlib\n",
+            ),
+            ("tests/conftest.py", ""),
+            ("other/test_o.py", ""),
+            ("tests/test_a.py", ""),
+        ]);
+
+        let directories = sys_path_directories(&projects, "tests/test_a.py");
+
+        assert_eq!(directories, vec![String::new()]);
+    }
+
+    #[test]
+    fn sys_path_directories_resolve_pythonpath_against_the_config_directory() {
+        let projects = projects_of(&[
+            ("proj/pytest.ini", "[pytest]\npythonpath = src ../shared\n"),
+            ("proj/tests/test_x.py", ""),
+        ]);
+
+        let directories = sys_path_directories(&projects, "proj/tests/test_x.py");
+
+        assert_eq!(
+            directories,
+            vec![
+                "proj/tests".to_string(),
+                String::new(),
+                "proj".to_string(),
+                "proj/src".to_string(),
+                "shared".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn sys_path_directories_drop_pythonpath_entries_outside_the_repository() {
+        let projects = projects_of(&[("pytest.ini", "[pytest]\npythonpath = ../outside .\n")]);
+
+        let directories = sys_path_directories(&projects, "test_x.py");
+
+        assert_eq!(directories, vec![String::new()]);
+    }
+
+    #[test]
+    fn sys_path_directories_in_importlib_mode_add_pythonpath_after_the_run_directory() {
+        let projects = projects_of(&[(
+            "pytest.ini",
+            "[pytest]\naddopts = --import-mode=importlib\npythonpath = src\n",
+        )]);
+
+        let directories = sys_path_directories(&projects, "tests/test_x.py");
+
+        assert_eq!(directories, vec![String::new(), "src".to_string()]);
+    }
+
     fn lookup_for(files: &[(&str, &str)]) -> SysPathLookup {
         let mut fs = MemoryFs::new();
         for (path, content) in files {

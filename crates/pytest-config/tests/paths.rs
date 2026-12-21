@@ -1,7 +1,7 @@
 mod support;
 
 use soll_pytest_config::UnreadEntryPoints;
-use support::{ini, projects};
+use support::{ini, projects, sys_path_directories};
 
 #[test]
 fn conftest_chain_runs_from_the_root_to_the_file_directory() {
@@ -33,38 +33,20 @@ fn conftest_chain_ignores_the_confcutdir() {
 }
 
 #[test]
-fn prepend_and_append_use_the_first_directory_without_init() {
-    let p = projects(&[
-        ("pytest.ini", "[pytest]\n"),
-        ("pkg/__init__.py", ""),
-        ("pkg/sub/__init__.py", ""),
-        ("pkg/sub/test_x.py", ""),
-    ]);
-    assert_eq!(p.sys_path_roots("pkg/sub/test_x.py"), vec!["."]);
-    let p = projects(&[("pytest.ini", "[pytest]\n"), ("loose/test_y.py", "")]);
-    assert_eq!(p.sys_path_roots("loose/test_y.py"), vec!["loose", "."]);
-    let p = projects(&[
-        ("pytest.ini", "[pytest]\naddopts = --import-mode=append\n"),
-        ("loose/test_y.py", ""),
-    ]);
-    assert_eq!(p.sys_path_roots("loose/test_y.py"), vec!["loose", "."]);
-}
-
-#[test]
-fn sys_path_roots_include_the_directory_of_each_conftest() {
+fn sys_path_directories_include_the_directory_of_each_conftest() {
     let p = projects(&[
         ("pytest.ini", "[pytest]\n"),
         ("tests/conftest.py", ""),
         ("tests/helpers.py", ""),
         ("tests/unit/test_a.py", ""),
     ]);
-    let roots = p.sys_path_roots("tests/unit/test_a.py");
+    let roots = sys_path_directories(&p, "tests/unit/test_a.py");
     assert!(roots.contains(&"tests".to_string()), "{roots:?}");
     assert!(roots.contains(&"tests/unit".to_string()), "{roots:?}");
 }
 
 #[test]
-fn sys_path_roots_include_the_directories_of_other_collected_files() {
+fn sys_path_directories_include_the_directories_of_other_collected_files() {
     let p = projects(&[
         ("pytest.ini", "[pytest]\n"),
         ("other/shared.py", ""),
@@ -72,32 +54,8 @@ fn sys_path_roots_include_the_directories_of_other_collected_files() {
         ("other/conftest.py", ""),
         ("tests/unit/test_z.py", ""),
     ]);
-    let roots = p.sys_path_roots("tests/unit/test_z.py");
+    let roots = sys_path_directories(&p, "tests/unit/test_z.py");
     assert!(roots.contains(&"other".to_string()), "{roots:?}");
-}
-
-#[test]
-fn sys_path_roots_skip_directories_that_pytest_does_not_enter() {
-    let p = projects(&[
-        ("pytest.ini", "[pytest]\n"),
-        ("node_modules/pkg/test_n.py", ""),
-        ("tests/test_z.py", ""),
-    ]);
-    assert_eq!(p.sys_path_roots("tests/test_z.py"), vec!["tests", "."]);
-}
-
-#[test]
-fn importlib_mode_adds_only_the_run_directory() {
-    let p = projects(&[
-        (
-            "pytest.ini",
-            "[pytest]\naddopts = --import-mode=importlib\n",
-        ),
-        ("tests/conftest.py", ""),
-        ("other/test_o.py", ""),
-        ("tests/test_a.py", ""),
-    ]);
-    assert_eq!(p.sys_path_roots("tests/test_a.py"), vec!["."]);
 }
 
 #[test]
@@ -139,33 +97,6 @@ fn session_conftests_follow_testpaths() {
         p.session_conftests("tests/test_t.py"),
         vec!["conftest.py", "tests/conftest.py", "tests/sub/conftest.py"]
     );
-}
-
-#[test]
-fn pythonpath_entries_are_relative_to_the_config_directory() {
-    let p = projects(&[
-        ("proj/pytest.ini", "[pytest]\npythonpath = src ../shared\n"),
-        ("proj/tests/test_x.py", ""),
-    ]);
-    assert_eq!(
-        p.sys_path_roots("proj/tests/test_x.py"),
-        vec!["proj/tests", ".", "proj", "proj/src", "shared"]
-    );
-}
-
-#[test]
-fn pythonpath_entries_outside_the_repository_are_dropped() {
-    let p = projects(&[("pytest.ini", "[pytest]\npythonpath = ../outside .\n")]);
-    assert_eq!(p.sys_path_roots("test_x.py"), vec!["."]);
-}
-
-#[test]
-fn importlib_mode_uses_only_pythonpath_and_the_run_directory() {
-    let p = projects(&[(
-        "pytest.ini",
-        "[pytest]\naddopts = --import-mode=importlib\npythonpath = src\n",
-    )]);
-    assert_eq!(p.sys_path_roots("tests/test_x.py"), vec![".", "src"]);
 }
 
 #[test]
@@ -285,13 +216,13 @@ fn invalid_entry_point_table_gives_a_diagnostic() {
 }
 
 #[test]
-fn sys_path_roots_include_the_directory_of_a_run_next_to_a_config_named_file() {
+fn sys_path_directories_include_the_directory_of_a_run_next_to_a_config_named_file() {
     let p = projects(&[
         ("packages/foo/pyproject.toml", "[project]\nname = \"foo\"\n"),
         ("packages/foo/helper.py", ""),
         ("packages/foo/tests/test_a.py", ""),
     ]);
-    let roots = p.sys_path_roots("packages/foo/tests/test_a.py");
+    let roots = sys_path_directories(&p, "packages/foo/tests/test_a.py");
     assert!(roots.contains(&"packages/foo".to_string()), "{roots:?}");
 }
 
@@ -309,7 +240,7 @@ fn session_conftests_include_a_test_directory_that_norecursedirs_skips() {
         p.session_conftests("tests/test_a.py"),
         vec!["testdata/conftest.py"]
     );
-    let roots = p.sys_path_roots("tests/test_a.py");
+    let roots = sys_path_directories(&p, "tests/test_a.py");
     assert!(roots.contains(&"testdata".to_string()), "{roots:?}");
     assert!(!roots.contains(&"data".to_string()), "{roots:?}");
     assert!(!roots.contains(&"pkg/testdata".to_string()), "{roots:?}");
@@ -340,7 +271,7 @@ fn pythonpath_can_be_overridden_in_addopts() {
         "pytest.ini",
         "[pytest]\naddopts = -o pythonpath=lib\npythonpath = src\n",
     )]);
-    let roots = p.sys_path_roots("tests/test_x.py");
+    let roots = sys_path_directories(&p, "tests/test_x.py");
     assert!(roots.contains(&"lib".to_string()), "{roots:?}");
     assert!(roots.contains(&"src".to_string()), "{roots:?}");
 }
@@ -496,7 +427,7 @@ fn session_conftests_include_a_conftest_above_a_root_outside_the_config_director
 }
 
 #[test]
-fn files_with_the_same_sys_path_key_get_the_same_sys_path_roots() {
+fn files_with_the_same_sys_path_key_get_the_same_sys_path_directories() {
     let p = projects(&[
         (
             "proj/pytest.ini",
@@ -521,8 +452,8 @@ fn files_with_the_same_sys_path_key_get_the_same_sys_path_roots() {
         for right in paths {
             if p.sys_path_key(left) == p.sys_path_key(right) {
                 assert_eq!(
-                    p.sys_path_roots(left),
-                    p.sys_path_roots(right),
+                    sys_path_directories(&p, left),
+                    sys_path_directories(&p, right),
                     "{left} {right}"
                 );
             }
