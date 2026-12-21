@@ -303,3 +303,135 @@ fn bazel_labels_format_conflicts_with_a_plugin_name() {
         "stderr: {stderr}"
     );
 }
+
+const DEOPT_ON: &str = "";
+const DEOPT_OFF: &str = "[affected]\nmanifest-deopt = false\n";
+const BOTH_CONFIGS: [&str; 2] = [DEOPT_ON, DEOPT_OFF];
+
+fn init_kinds_repo(config: &str) -> TempDir {
+    init_bazel_repo(&[
+        ("soll.toml", config),
+        ("a/BUILD.bazel", "# targets\n"),
+        ("a/a.ts", "export const a = 1;\n"),
+        ("a/a.test.ts", "import { a } from './a';\na;\n"),
+        ("tools/defs.bzl", "def macro():\n    pass\n"),
+        ("WORKSPACE", "workspace(name = \"repo\")\n"),
+    ])
+}
+
+fn commit_changes(root: &Path, changes: &[(&str, &str)]) {
+    for (relative, content) in changes {
+        write_file(root, relative, content);
+    }
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "change"]);
+}
+
+fn labels_of_changes(config: &str, task: &str, changes: &[(&str, &str)]) -> String {
+    let repo = init_kinds_repo(config);
+    commit_changes(repo.path(), changes);
+    let output = run_labels_with(repo.path(), &["--task", task]);
+    assert!(output.status.success(), "stderr: {}", stderr_of(&output));
+    stdout_of(&output)
+}
+
+#[test]
+fn bazel_labels_name_the_package_of_a_changed_build_file() {
+    for config in BOTH_CONFIGS {
+        for task in ["test", "typecheck"] {
+            let labels = labels_of_changes(config, task, &[("a/BUILD.bazel", "# changed\n")]);
+            assert_eq!(labels, "//a:all\n", "{task} {config:?}");
+        }
+    }
+}
+
+#[test]
+fn bazel_labels_name_the_root_package_for_a_changed_root_build_file() {
+    for config in BOTH_CONFIGS {
+        let repo = init_kinds_repo(config);
+        commit_change(repo.path(), "BUILD", "# targets\n");
+
+        let output = run_labels_with(repo.path(), &["--task", "test"]);
+
+        assert!(output.status.success(), "stderr: {}", stderr_of(&output));
+        assert_eq!(stdout_of(&output), "//:all\n", "{config:?}");
+    }
+}
+
+#[test]
+fn bazel_labels_print_the_workspace_label_for_a_changed_bzl_file() {
+    for config in BOTH_CONFIGS {
+        for task in ["test", "typecheck"] {
+            let labels = labels_of_changes(
+                config,
+                task,
+                &[("tools/defs.bzl", "def macro():\n    return 1\n")],
+            );
+            assert_eq!(labels, "//...\n", "{task} {config:?}");
+        }
+    }
+}
+
+#[test]
+fn bazel_labels_print_the_workspace_label_for_a_changed_workspace_file() {
+    for config in BOTH_CONFIGS {
+        for (file, content) in [
+            ("WORKSPACE", "workspace(name = \"renamed\")\n"),
+            ("MODULE.bazel", "module(name = \"renamed\")\n"),
+            (".bazelrc", "build --jobs=2\n"),
+        ] {
+            let labels = labels_of_changes(config, "test", &[(file, content)]);
+            assert_eq!(labels, "//...\n", "{file} {config:?}");
+        }
+    }
+}
+
+#[test]
+fn bazel_labels_add_the_package_of_a_changed_build_file_to_the_labels_of_the_affected_files() {
+    for config in BOTH_CONFIGS {
+        let labels = labels_of_changes(
+            config,
+            "test",
+            &[
+                ("a/BUILD.bazel", "# changed\n"),
+                ("pkg/c/helper.ts", "export const helper = 1;\n"),
+            ],
+        );
+        assert_eq!(labels, "//a:all\n//pkg/c:all\n", "{config:?}");
+    }
+}
+
+#[test]
+fn bazel_labels_print_only_the_workspace_label_when_a_macro_and_a_source_change() {
+    for config in BOTH_CONFIGS {
+        let labels = labels_of_changes(
+            config,
+            "test",
+            &[
+                ("tools/defs.bzl", "def macro():\n    return 1\n"),
+                ("pkg/c/helper.ts", "export const helper = 1;\n"),
+            ],
+        );
+        assert_eq!(labels, "//...\n", "{config:?}");
+    }
+}
+
+#[test]
+fn bazel_labels_map_the_files_of_a_deleted_build_file_to_the_nearest_remaining_package() {
+    for config in BOTH_CONFIGS {
+        let repo = init_bazel_repo(&[
+            ("soll.toml", config),
+            ("a/BUILD.bazel", "# targets\n"),
+            ("a/sub/BUILD.bazel", "# targets\n"),
+            ("a/sub/x.ts", "export const x = 1;\n"),
+            ("a/sub/x.test.ts", "import { x } from './x';\nx;\n"),
+        ]);
+        git(repo.path(), &["rm", "-q", "a/sub/BUILD.bazel"]);
+        commit_changes(repo.path(), &[("a/sub/x.ts", "export const x = 2;\n")]);
+
+        let output = run_labels_with(repo.path(), &["--task", "test"]);
+
+        assert!(output.status.success(), "stderr: {}", stderr_of(&output));
+        assert_eq!(stdout_of(&output), "//a:all\n", "{config:?}");
+    }
+}

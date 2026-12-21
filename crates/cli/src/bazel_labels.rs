@@ -8,7 +8,9 @@ use std::path::Path;
 
 use soll_graph::affected::AffectedSet;
 use soll_graph::types::ImportGraph;
-use soll_lockfile::manifest::{is_bazel_package_dir, Deopt, DeoptScope};
+use soll_lockfile::manifest::{
+    is_bazel_package_dir, BazelChange, BazelChangeKind, Deopt, DeoptScope,
+};
 
 /// The label that selects every target of the workspace.
 pub const WORKSPACE_LABEL: &str = "//...";
@@ -47,21 +49,26 @@ pub fn bazel_labels<'a>(
     result
 }
 
-/// Maps the files of `affected` to Bazel labels.
+/// Maps the files of `affected` and the `bazel_changes` to Bazel labels.
 ///
-/// A deopt with workspace scope gives the single label [`WORKSPACE_LABEL`].
-/// Otherwise each file maps to its package under `root`, as in
-/// [`bazel_labels`].
+/// A deopt with workspace scope, or a change of kind workspace or macro,
+/// gives the single label [`WORKSPACE_LABEL`]. Otherwise each file maps to
+/// its package under `root`, as in [`bazel_labels`]. A change of kind build
+/// adds the label of its package while the package still has a BUILD file.
 pub fn affected_bazel_labels(
     affected: &AffectedSet,
     deopts: &[Deopt],
+    bazel_changes: &[BazelChange],
     graph: &ImportGraph,
     root: &Path,
 ) -> BazelLabels {
-    if deopts
+    let widens_to_workspace = deopts
         .iter()
         .any(|deopt| matches!(deopt.scope, DeoptScope::Workspace))
-    {
+        || bazel_changes
+            .iter()
+            .any(|change| change.kind != BazelChangeKind::Build);
+    if widens_to_workspace {
         return BazelLabels {
             labels: BTreeSet::from([WORKSPACE_LABEL.to_string()]),
             unpackaged: 0,
@@ -72,7 +79,16 @@ pub fn affected_bazel_labels(
         .iter()
         .filter_map(|&file_id| graph.node(file_id))
         .map(|node| node.path.as_str());
-    bazel_labels(paths, &|dir| is_bazel_package_dir(root, dir))
+    let mut result = bazel_labels(paths, &|dir| is_bazel_package_dir(root, dir));
+    result.labels.extend(
+        bazel_changes
+            .iter()
+            .filter(|change| {
+                change.kind == BazelChangeKind::Build && is_bazel_package_dir(root, &change.package)
+            })
+            .map(|change| label_of(&change.package)),
+    );
+    result
 }
 
 fn parent_dir(path: &str) -> &str {
