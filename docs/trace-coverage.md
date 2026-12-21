@@ -2,33 +2,35 @@
 
 The Node preload records only the operations that it intercepts. A missing record can make a cached test result unsafe to reuse.
 
-These probes test the spike tracer at commit `21631025`. They do not establish the coverage of the product tracer. Run them again when that tracer changes.
+These probes test the product tracer at `crates/cli/src/tracer.mjs`. Run them again when that tracer changes.
 
-The tracer records paths under `SOLL_TRACE_ROOT`. The report below filters the JSONL trace to the fixture path. It replaces that path with `<fixture>` and omits the process ID. Other trace records are not shown. A `stat` record is not a `read` record.
+The tracer writes one JSONL file per process under `SOLL_TRACE_DIR`. The report filters the files to the fixture path. It replaces that path with `<fixture>` and omits the process ID. Other trace records are not shown.
 
 ## Setup
 
-Run these commands from a checkout that contains the spike commit. Use a Node version that supports `node:sqlite`.
+Run these commands from the repository root. Use a Node version that supports `node:sqlite`.
 
 ```sh
 set -e
 node --version
 sw_vers
+TRACER="$(pwd)/crates/cli/src/tracer.mjs"
 WORK=$(mktemp -d)
-git show 21631025:spikes/rattle-trace/tracer.mjs > "$WORK/tracer.mjs"
 printf 'fixture contents\n' > "$WORK/fixture.txt"
 cat > "$WORK/show.mjs" <<'NODE'
 import fs from 'node:fs';
-const records = fs.readFileSync(process.argv[2], 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse).filter((entry) => entry.path === process.argv[3]);
+import path from 'node:path';
+const dir = process.argv[2];
+const records = fs.readdirSync(dir).filter((name) => name.endsWith('.jsonl')).sort().flatMap((name) => fs.readFileSync(path.join(dir, name), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse)).filter((entry) => entry.path === process.argv[3]);
 if (records.length === 0) console.log('(no fixture records)');
 for (const entry of records) console.log(JSON.stringify({kind: entry.kind, path: '<fixture>'}));
 NODE
 trace() {
-  : > "$WORK/trace.jsonl"
-  CONTROL="$3" SOLL_TRACE_ROOT="$WORK" SOLL_TRACE_FILE="$WORK/trace.jsonl" \
-    NODE_OPTIONS="--import=$WORK/tracer.mjs" \
+  TRACE_DIR=$(mktemp -d "$WORK/trace.XXXXXX")
+  CONTROL="$3" SOLL_TRACE_ROOT="$WORK" SOLL_TRACE_DIR="$TRACE_DIR" \
+    NODE_OPTIONS="--import=$TRACER" \
     node --no-warnings "$WORK/$1.mjs" "${4:-}"
-  node "$WORK/show.mjs" "$WORK/trace.jsonl" "$WORK/$2"
+  node "$WORK/show.mjs" "$TRACE_DIR" "$WORK/$2"
 }
 ```
 
@@ -41,7 +43,7 @@ ProductVersion:		26.7.4
 BuildVersion:		25G429
 ```
 
-Each probe runs twice. The second run adds `fs.readFileSync` of the same fixture as a positive control. Each run starts with an empty trace file.
+Each operation runs with and without a positive control. The control adds `fs.readFileSync` of the same fixture. Each run starts with an empty trace directory.
 
 ## Non-Node child process
 
@@ -140,7 +142,7 @@ fd: fixture contents
 {"kind":"read","path":"<fixture>"}
 ```
 
-The last run uses `r`. The spike records that path at `openSync`, not at `readSync`. A descriptor obtained outside the traced open is also not identified by `readSync` alone.
+The last run uses `r`. The tracer records that path at `openSync`, not at `readSync`. A descriptor obtained outside the traced open is also not identified by `readSync` alone.
 
 ## File copies
 
@@ -171,13 +173,12 @@ copyFileSync: fixture contents
 copyFileSync: fixture contents
 {"kind":"read","path":"<fixture>"}
 cpSync: fixture contents
-{"kind":"stat","path":"<fixture>"}
+(no fixture records)
 cpSync: fixture contents
-{"kind":"stat","path":"<fixture>"}
 {"kind":"read","path":"<fixture>"}
 ```
 
-In this run, `cpSync` records a source `stat`, but not a source `read`. The output confirms that each copy contains the fixture bytes.
+In this run, `cpSync` does not record a source read. The output confirms that each copy contains the fixture bytes.
 
 ## Worker threads
 
@@ -257,6 +258,12 @@ fixture contents
 
 The Node child retains the variable, but `/bin/sh` receives it empty. The shell runs `/bin/cat` on the fixture. The trace control is the parent Node process reading that same fixture. The probe tests environment propagation, not an actual interposer.
 
+## Module resolution limits
+
+Node package resolution reads `package.json` internally. The tracer does not record those reads. Explicit reads through the instrumented file APIs are recorded.
+
+The tracer records module loads through `module.registerHooks`. Node 22 added this API in 22.15.0. Node 23 added it in 23.5.0. Earlier versions in each line record no module loads.
+
 ## Tool choices
 
 Add an interposer or system tracing tool only when an audit shows a gap. An interposer covers only calls and processes that it can intercept. On Linux, `strace -f` can trace system calls across a process tree; `LD_PRELOAD` can interpose dynamically linked calls. Linux was not tested here. On macOS, SIP can block DYLD injection into protected executables. System-wide tools such as `fs_usage` require elevated privileges.
@@ -267,6 +274,6 @@ Add an interposer or system tracing tool only when an audit shows a gap. An inte
 | Native SQLite read | No fixture record | DYLD interposer for intercepted calls; Linux `strace -f` or `LD_PRELOAD` |
 | Descriptor opened with `r+` | No fixture record; `r` is recorded at open | DYLD interposer for intercepted calls; Linux `strace -f` or `LD_PRELOAD` |
 | `copyFileSync` | No source fixture record | DYLD interposer for intercepted calls; Linux `strace -f` or `LD_PRELOAD` |
-| `cpSync` | Source `stat`, but no source `read` | DYLD interposer for intercepted calls; Linux `strace -f` or `LD_PRELOAD` |
+| `cpSync` | No source fixture record | DYLD interposer for intercepted calls; Linux `strace -f` or `LD_PRELOAD` |
 | Worker preload | Worker fixture read recorded | No additional tool indicated by this probe |
 | SIP-protected shell | DYLD variable removed; child fixture read not recorded | Elevated system tracing on macOS, such as `fs_usage`; Linux `strace -f` |

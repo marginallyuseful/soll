@@ -51,8 +51,9 @@ pub enum TraceKind {
 /// - `path`: the absolute path. A `file:` URL becomes its file path and a
 ///   relative path is resolved against the working directory of the process.
 ///
-/// The tracer writes a (`kind`, `path`) pair once for each process. It records
-/// paths from every location and does not filter by repository: the reader
+/// Each Node execution context writes a (`kind`, `path`) pair once. Worker
+/// threads append to their process file. The tracer records paths from every
+/// location and does not filter by repository: the reader
 /// maps paths to a repository and drops the others. A line that does not parse
 /// is skipped. The format has no version field. A change that adds a key or a
 /// kind keeps old readers working, because a reader ignores unknown keys.
