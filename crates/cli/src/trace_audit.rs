@@ -1,13 +1,6 @@
-//! Trace audit: runs a test command under a file-access tracer and compares the
-//! traced reads with the static closure that `soll affected` uses.
-//!
-//! The tracer is a Node preload that the binary embeds. [`TraceSession`] writes
-//! it to a temporary directory, [`run_traced`] starts the command with the
-//! preload in `NODE_OPTIONS`, and [`read_trace`] reads the records back.
-//! [`audit`] maps the records to repository paths and reports the static misses
-//! and the over-selections of one test file.
+//! Trace audit: compares the file reads that a test command traced with the static closure of the test.
 
-use std::collections::{BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -244,12 +237,87 @@ pub fn static_closure(
     Some(closure)
 }
 
+/// The class of a static miss. It tells what kind of selection rule the miss
+/// calls for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MissClass {
+    /// A source module outside the closure. The static graph misses it, so a
+    /// change of the file can break the test without selecting it.
+    Module,
+    /// A test-runner config, a `package.json` or a lockfile. A change of the
+    /// file counts for all tests that use that config.
+    Config,
+    /// A directory listing. It counts only for test discovery.
+    Discovery,
+    /// Any other file, for example a fixture.
+    Data,
+}
+
+impl MissClass {
+    /// The class name as the reports print it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MissClass::Module => "module",
+            MissClass::Config => "config",
+            MissClass::Discovery => "discovery",
+            MissClass::Data => "data",
+        }
+    }
+}
+
+const SOURCE_EXTENSIONS: &[&str] = &["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts"];
+
+fn is_runner_config(name: &str) -> bool {
+    name.contains(".config.")
+        || (name.starts_with("tsconfig") && name.ends_with(".json"))
+        || (name.starts_with("jsconfig") && name.ends_with(".json"))
+        || name.starts_with("vitest.workspace.")
+        || name.starts_with(".mocharc")
+        || name.starts_with(".babelrc")
+        || name == "bunfig.toml"
+        || name == "deno.json"
+        || name == "deno.jsonc"
+}
+
+/// Classifies a traced path that the static closure does not contain.
+///
+/// The rules apply in this order:
+///
+/// - `discovery`: the process only listed the path, so it is a directory.
+/// - `config`: the file is a `package.json`, a lockfile or a test-runner config.
+///   A runner config counts although the module loader loaded it.
+/// - `module`: the module loader loaded the file, or it has a source extension
+///   (`ts`, `tsx`, `js`, `jsx`, `mjs`, `cjs`, `mts`, `cts`). A runner that
+///   transforms sources reads them with `readFile` and not through the loader.
+/// - `data`: any other file.
+pub fn miss_class(path: &str, kinds: &[TraceKind]) -> MissClass {
+    if kinds.iter().all(|kind| *kind == TraceKind::Readdir) {
+        return MissClass::Discovery;
+    }
+    let file = Path::new(path);
+    let name = file.file_name().and_then(|n| n.to_str()).unwrap_or(path);
+    if is_manifest(file) || is_runner_config(name) {
+        return MissClass::Config;
+    }
+    let has_source_extension = file
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| SOURCE_EXTENSIONS.contains(&e));
+    if kinds.contains(&TraceKind::Module) || has_source_extension {
+        return MissClass::Module;
+    }
+    MissClass::Data
+}
+
 /// A file that the run read and that the static closure does not contain.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Miss {
     /// The repository path of the file.
     pub path: String,
+    /// The class of the miss, see [`MissClass`].
+    pub class: MissClass,
 }
 
 /// The audit result for one test file.
@@ -346,25 +414,32 @@ pub fn audit(
     closure: &BTreeSet<String>,
     records: &[TraceRecord],
 ) -> (Vec<Miss>, Vec<String>, usize) {
-    let mut accessed: BTreeSet<String> = BTreeSet::new();
-    let mut read: BTreeSet<String> = BTreeSet::new();
+    let mut accessed: BTreeMap<String, Vec<TraceKind>> = BTreeMap::new();
     for record in records {
         let Some(path) = repository_path(roots, &record.path) else {
             continue;
         };
-        if record.kind != TraceKind::Readdir {
-            read.insert(path.clone());
+        let kinds = accessed.entry(path).or_default();
+        if !kinds.contains(&record.kind) {
+            kinds.push(record.kind);
         }
-        accessed.insert(path);
     }
     let misses = accessed
         .iter()
-        .filter(|path| path.as_str() != test && !closure.contains(*path))
-        .map(|path| Miss { path: path.clone() })
+        .filter(|(path, _)| path.as_str() != test && !closure.contains(*path))
+        .map(|(path, kinds)| Miss {
+            path: path.clone(),
+            class: miss_class(path, kinds),
+        })
         .collect();
     let over_selections = closure
         .iter()
-        .filter(|path| path.as_str() != test && !read.contains(*path))
+        .filter(|path| {
+            path.as_str() != test
+                && !accessed
+                    .get(*path)
+                    .is_some_and(|kinds| kinds.iter().any(|k| *k != TraceKind::Readdir))
+        })
         .cloned()
         .collect();
     (misses, over_selections, accessed.len())
@@ -383,7 +458,7 @@ pub fn render_text(report: &AuditReport) -> String {
     out.push_str(&format!("traced paths: {}\n", report.traced_paths));
     out.push_str(&format!("static misses: {}\n", report.misses.len()));
     for miss in &report.misses {
-        out.push_str(&format!("  {}\n", miss.path));
+        out.push_str(&format!("  {} {}\n", miss.class.as_str(), miss.path));
     }
     out.push_str(&format!(
         "over-selections: {}\n",

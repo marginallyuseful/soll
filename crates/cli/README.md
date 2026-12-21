@@ -36,6 +36,30 @@ bazel test $(soll affected --base main --format bazel-labels)
 [getting started guide](../../docs/guides/getting-started.md#run-the-affected-tests-with-bazel)
 for the rules of the label output.
 
+## Trace audit
+
+`soll audit` runs one test file under a Node preload that records module loads,
+file reads and directory listings. It compares the traced reads with the static
+closure that `soll affected` uses for the test.
+
+```bash
+soll audit --test test/a.test.mjs -- node --test test/a.test.mjs
+soll audit --test test/a.test.mjs --json --task test -- npx vitest run test/a.test.mjs
+```
+
+The report lists each static miss (a traced read outside the closure) with its
+class, and each over-selection (a closure file that the run did not read). A
+miss has one class:
+
+- `module`: a source module outside the closure.
+- `config`: a test-runner config, a `package.json` or a lockfile.
+- `discovery`: a directory listing.
+- `data`: any other file, for example a fixture.
+
+The command exits 0 when the audit ran, also with misses. It exits non-zero when
+node or the command cannot start. The trace format is documented on
+`soll_cli::trace_audit::TraceRecord`.
+
 ## Lockfile / manifest handling
 
 When a changed path classifies as a dependency manifest (`pnpm-lock.yaml`,
