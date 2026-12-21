@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use soll_core::error::{Diagnostic, ErrorCode};
@@ -50,6 +51,77 @@ const BUILD_BACKENDS_THAT_SOLL_READS: [&str; 9] = [
     "scikit_build_core.build",
     "flit_core.buildapi",
 ];
+
+/// A list of import roots with a hash set for membership tests.
+///
+/// Files that share the same roots share one group, so a lookup for one file does not copy them.
+#[derive(Debug, Default)]
+pub struct PythonRootGroup {
+    roots: Vec<String>,
+    members: FxHashSet<String>,
+}
+
+impl PythonRootGroup {
+    /// Creates a group from root-relative directories. `""` is the repository root.
+    pub fn new(roots: Vec<String>) -> Self {
+        let members = roots.iter().cloned().collect();
+        Self { roots, members }
+    }
+}
+
+/// The import roots of one file: the groups that apply to it, in search order.
+///
+/// A directory can be in more than one group. The resolver treats the groups as one set of roots.
+#[derive(Debug, Clone, Default)]
+pub struct PythonRootSet {
+    groups: Vec<Rc<PythonRootGroup>>,
+}
+
+impl PythonRootSet {
+    /// Creates a root set from groups. Share each large group between the sets that need it.
+    pub fn new(groups: Vec<Rc<PythonRootGroup>>) -> Self {
+        Self { groups }
+    }
+
+    /// Tells if `directory` is one of the roots.
+    pub fn contains(&self, directory: &str) -> bool {
+        self.groups
+            .iter()
+            .any(|group| group.members.contains(directory))
+    }
+
+    /// Lists each root once, in the order of the first group that has it.
+    /// A root is skipped when an earlier group has it, so no call copies the roots.
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        self.groups
+            .iter()
+            .enumerate()
+            .flat_map(|(position, group)| {
+                let earlier = &self.groups[..position];
+                group
+                    .roots
+                    .iter()
+                    .map(String::as_str)
+                    .filter(move |root| !earlier.iter().any(|other| other.members.contains(*root)))
+            })
+    }
+
+    /// Gives the groups of the set, so a caller can add them to another set.
+    pub fn into_groups(self) -> Vec<Rc<PythonRootGroup>> {
+        self.groups
+    }
+
+    /// Tells if the set has no root.
+    pub fn is_empty(&self) -> bool {
+        self.groups.iter().all(|group| group.roots.is_empty())
+    }
+}
+
+impl From<Vec<String>> for PythonRootSet {
+    fn from(roots: Vec<String>) -> Self {
+        Self::new(vec![Rc::new(PythonRootGroup::new(roots))])
+    }
+}
 
 /// The files and the directory that one module name has in one directory.
 ///

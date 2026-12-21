@@ -3,9 +3,7 @@ use crate::config::{load, ConfigFile, ConfigKind, Diagnostic, CONFIG_NAMES};
 use crate::entry_points::{classify_entry_points, is_entry_point_manifest};
 use crate::fnmatch::{fnmatch, path_may_match, path_surely_matches};
 use crate::glob::{self, Case};
-use crate::paths::{
-    directories_of, display_dir, file_name, is_below, join, join_normalized, parent,
-};
+use crate::paths::{directories_of, file_name, is_below, join, join_normalized, parent};
 use crate::settings::Settings;
 use soll_core::vfs::Vfs;
 use std::cell::RefCell;
@@ -43,6 +41,19 @@ impl OutsideSession {
             root == path || is_below(path, root) || (is_conftest && is_below(root, parent(path)))
         })
     }
+}
+
+/// One part of the `sys.path` list that [`PytestProjects::sys_path_parts`] returns.
+///
+/// `Own` has directories that belong to one file. `Session` has the basedirs of all files that one
+/// session collects. Each file of the session gets the same basedirs, so a caller can share them.
+#[derive(Debug)]
+pub enum SysPathPart<'p> {
+    Own(Vec<String>),
+    Session {
+        directory: String,
+        basedirs: &'p BTreeSet<String>,
+    },
 }
 
 #[derive(Default)]
@@ -777,38 +788,41 @@ impl PytestProjects {
         self.unread_doctest_files.contains(path)
     }
 
-    /// Returns the directories pytest can put on `sys.path` for a test at `path`.
+    /// Returns the directories pytest can put on `sys.path` for a test at `path`, in parts and with repeats.
     /// Prepend and append add the basedir of each loaded conftest and of each file collected in the session.
-    /// Every mode adds the invocation directory of each session, because `python -m pytest` puts it on `sys.path`.
-    pub fn sys_path_roots(&self, path: &str) -> Vec<String> {
-        let mut roots = Vec::new();
+    /// Every mode adds the invocation directory of each session. The root directory is the empty string.
+    pub fn sys_path_parts(&self, path: &str) -> Vec<SysPathPart<'_>> {
+        let mut parts = Vec::new();
         for scope in self.scopes_of(path) {
             if scope.settings.addopts.import_mode != ImportMode::Importlib {
-                roots.push(self.basedir(path));
-                roots.extend(
+                let mut own = vec![self.basedir(path)];
+                own.extend(
                     self.conftest_chain(path)
                         .iter()
                         .map(|conftest| self.basedir(conftest)),
                 );
+                parts.push(SysPathPart::Own(own));
                 if let Some(files) = self.session_files.get(&scope.dir) {
-                    roots.extend(files.basedirs.iter().cloned());
+                    parts.push(SysPathPart::Session {
+                        directory: scope.dir.clone(),
+                        basedirs: &files.basedirs,
+                    });
                 }
             }
-            roots.push(scope.invocation.clone());
-            roots.extend(
+            let mut own = vec![scope.invocation.clone()];
+            own.extend(
                 scope
                     .settings
                     .pythonpath
                     .iter()
                     .filter_map(|entry| join_normalized(&scope.dir, entry)),
             );
+            parts.push(SysPathPart::Own(own));
         }
-        let mut seen = HashSet::new();
-        roots.retain(|root| seen.insert(root.clone()));
-        roots.iter().map(|root| display_dir(root)).collect()
+        parts
     }
 
-    /// Returns the inputs of `sys_path_roots`: the directory of `path` and the outside sessions that reach it.
+    /// Returns the inputs of `sys_path_parts`: the directory of `path` and the outside sessions that reach it.
     /// Two paths with the same key get the same roots, so a caller can share one result between them.
     pub fn sys_path_key<'p>(&self, path: &'p str) -> (&'p str, Vec<usize>) {
         let reaching = self

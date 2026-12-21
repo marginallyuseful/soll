@@ -1,8 +1,9 @@
 use std::path::Path;
+use std::rc::Rc;
 
 use soll_core::{ErrorCode, MemoryFs};
 use soll_resolver::python::{PythonResolution, PythonResolver, UnresolvedReason};
-use soll_resolver::python_index::{PythonModuleIndex, PythonRoots};
+use soll_resolver::python_index::{PythonModuleIndex, PythonRootGroup, PythonRootSet, PythonRoots};
 
 struct Layout {
     index: PythonModuleIndex,
@@ -27,7 +28,11 @@ impl Layout {
     }
 
     fn resolve(&self, importer: &str, specifier: &str) -> PythonResolution {
-        PythonResolver::new(&self.index, &self.discovered.roots).resolve(importer, specifier, &[])
+        PythonResolver::new(&self.index, self.discovered.roots.clone().into()).resolve(
+            importer,
+            specifier,
+            &[],
+        )
     }
 
     fn diagnostic_messages(&self) -> Vec<&str> {
@@ -1532,4 +1537,34 @@ mod python_roots {
 
         assert_eq!(layout.roots(), [""]);
     }
+}
+
+fn root_set(groups: &[&[&str]]) -> PythonRootSet {
+    PythonRootSet::new(
+        groups
+            .iter()
+            .map(|roots| {
+                let roots = roots.iter().map(|root| root.to_string()).collect();
+                Rc::new(PythonRootGroup::new(roots))
+            })
+            .collect(),
+    )
+}
+
+#[test]
+fn root_set_lists_a_directory_of_two_groups_once_in_the_order_of_its_first_group() {
+    let roots = root_set(&[&["b", "a"], &["a", "c"], &["c", "b", "d"]]);
+
+    let listed: Vec<&str> = roots.iter().collect();
+
+    assert_eq!(listed, vec!["b", "a", "c", "d"]);
+}
+
+#[test]
+fn root_set_lists_the_roots_of_one_group_in_the_order_of_the_group() {
+    let roots = root_set(&[&["z", "", "a"]]);
+
+    let listed: Vec<&str> = roots.iter().collect();
+
+    assert_eq!(listed, vec!["z", "", "a"]);
 }

@@ -22,11 +22,10 @@ use soll_graph::reducer::builtins::python::SysPathLookup;
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 use soll_graph::ImportGraph;
-use soll_pytest_config::PytestProjects;
+use soll_pytest_config::{PytestProjects, SysPathPart};
+use soll_resolver::python_index::{PythonRootGroup, PythonRootSet};
 
 use crate::traits::{Plugin, ProjectionContext, ReducerPhase};
-
-const REPOSITORY_ROOT_ON_SYS_PATH: &str = ".";
 
 /// Annotation key on each file that a pytest run collects.
 /// The value has the rootdir of each project entry that lists the file.
@@ -155,14 +154,15 @@ pub fn sys_path_lookup(
         tracked,
         projects: Rc::clone(&projects),
     })));
-    let shared: RefCell<HashMap<SysPathKey, Vec<String>>> = RefCell::default();
+    let shared: RefCell<HashMap<SysPathKey, PythonRootSet>> = RefCell::default();
+    let sessions: RefCell<HashMap<String, Rc<PythonRootGroup>>> = RefCell::default();
     Box::new(move |path| {
         let (directory, reaching) = projects.sys_path_key(path);
         let key = (directory.to_string(), reaching);
         if let Some(found) = shared.borrow().get(&key) {
             return found.clone();
         }
-        let found = sys_path_of(&projects, path);
+        let found = sys_path_groups(&projects, path, &mut sessions.borrow_mut());
         shared.borrow_mut().insert(key, found.clone());
         found
     })
@@ -199,18 +199,38 @@ fn take_projects(
     stored.unwrap_or_else(|| Rc::new(PytestProjects::discover(vfs, root, tracked)))
 }
 
-fn sys_path_of(projects: &PytestProjects, path: &str) -> Vec<String> {
+fn sys_path_directories(projects: &PytestProjects, path: &str) -> Vec<String> {
+    let mut seen = HashSet::new();
     projects
-        .sys_path_roots(path)
+        .sys_path_parts(path)
         .into_iter()
-        .map(|directory| {
-            if directory == REPOSITORY_ROOT_ON_SYS_PATH {
-                String::new()
-            } else {
-                directory
-            }
+        .flat_map(|part| match part {
+            SysPathPart::Own(directories) => directories,
+            SysPathPart::Session { basedirs, .. } => basedirs.iter().cloned().collect(),
         })
+        .filter(|directory| seen.insert(directory.clone()))
         .collect()
+}
+
+fn sys_path_groups(
+    projects: &PytestProjects,
+    path: &str,
+    sessions: &mut HashMap<String, Rc<PythonRootGroup>>,
+) -> PythonRootSet {
+    let groups = projects
+        .sys_path_parts(path)
+        .into_iter()
+        .map(|part| match part {
+            SysPathPart::Own(directories) => Rc::new(PythonRootGroup::new(directories)),
+            SysPathPart::Session {
+                directory,
+                basedirs,
+            } => Rc::clone(sessions.entry(directory).or_insert_with(|| {
+                Rc::new(PythonRootGroup::new(basedirs.iter().cloned().collect()))
+            })),
+        })
+        .collect();
+    PythonRootSet::new(groups)
 }
 
 fn parent(path: &str) -> &str {
@@ -330,6 +350,182 @@ mod tests {
         let second = take_projects(&mut cache, &fs, Path::new("/repo"), &tracked());
 
         assert!(!Rc::ptr_eq(&first, &second));
+    }
+
+    fn projects_of(files: &[(&str, &str)]) -> PytestProjects {
+        let mut fs = MemoryFs::new();
+        for (path, content) in files {
+            fs.add_file(&format!("/repo/{path}"), content);
+        }
+        let tracked: Vec<String> = files.iter().map(|(path, _)| path.to_string()).collect();
+        PytestProjects::discover(&fs, Path::new("/repo"), &tracked)
+    }
+
+    #[test]
+    fn sys_path_directories_name_the_repository_root_as_the_empty_string() {
+        let projects = projects_of(&[("pytest.ini", "[pytest]\n"), ("loose/test_y.py", "")]);
+
+        let directories = sys_path_directories(&projects, "loose/test_y.py");
+
+        assert_eq!(directories, vec!["loose".to_string(), String::new()]);
+    }
+
+    #[test]
+    fn sys_path_directories_list_each_directory_once() {
+        let projects = projects_of(&[
+            ("pytest.ini", "[pytest]\n"),
+            ("conftest.py", ""),
+            ("tests/conftest.py", ""),
+            ("tests/test_a.py", ""),
+            ("tests/test_b.py", ""),
+        ]);
+
+        let directories = sys_path_directories(&projects, "tests/test_a.py");
+
+        assert_eq!(directories, vec!["tests".to_string(), String::new()]);
+    }
+
+    #[test]
+    fn sys_path_directories_add_the_directories_of_other_collected_files() {
+        let projects = projects_of(&[
+            ("pytest.ini", "[pytest]\n"),
+            ("one/test_a.py", ""),
+            ("two/test_b.py", ""),
+        ]);
+
+        let directories = sys_path_directories(&projects, "one/test_a.py");
+
+        assert!(directories.contains(&"two".to_string()));
+    }
+
+    #[test]
+    fn sys_path_directories_stop_at_the_first_directory_without_init() {
+        let projects = projects_of(&[
+            ("pytest.ini", "[pytest]\n"),
+            ("pkg/__init__.py", ""),
+            ("pkg/sub/__init__.py", ""),
+            ("pkg/sub/test_x.py", ""),
+        ]);
+
+        let directories = sys_path_directories(&projects, "pkg/sub/test_x.py");
+
+        assert_eq!(directories, vec![String::new()]);
+    }
+
+    #[test]
+    fn sys_path_directories_are_the_same_in_append_mode() {
+        let projects = projects_of(&[
+            ("pytest.ini", "[pytest]\naddopts = --import-mode=append\n"),
+            ("loose/test_y.py", ""),
+        ]);
+
+        let directories = sys_path_directories(&projects, "loose/test_y.py");
+
+        assert_eq!(directories, vec!["loose".to_string(), String::new()]);
+    }
+
+    #[test]
+    fn sys_path_directories_skip_directories_that_pytest_does_not_enter() {
+        let projects = projects_of(&[
+            ("pytest.ini", "[pytest]\n"),
+            ("node_modules/pkg/test_n.py", ""),
+            ("tests/test_z.py", ""),
+        ]);
+
+        let directories = sys_path_directories(&projects, "tests/test_z.py");
+
+        assert_eq!(directories, vec!["tests".to_string(), String::new()]);
+    }
+
+    #[test]
+    fn sys_path_directories_in_importlib_mode_are_only_the_run_directory() {
+        let projects = projects_of(&[
+            (
+                "pytest.ini",
+                "[pytest]\naddopts = --import-mode=importlib\n",
+            ),
+            ("tests/conftest.py", ""),
+            ("other/test_o.py", ""),
+            ("tests/test_a.py", ""),
+        ]);
+
+        let directories = sys_path_directories(&projects, "tests/test_a.py");
+
+        assert_eq!(directories, vec![String::new()]);
+    }
+
+    #[test]
+    fn sys_path_directories_resolve_pythonpath_against_the_config_directory() {
+        let projects = projects_of(&[
+            ("proj/pytest.ini", "[pytest]\npythonpath = src ../shared\n"),
+            ("proj/tests/test_x.py", ""),
+        ]);
+
+        let directories = sys_path_directories(&projects, "proj/tests/test_x.py");
+
+        assert_eq!(
+            directories,
+            vec![
+                "proj/tests".to_string(),
+                String::new(),
+                "proj".to_string(),
+                "proj/src".to_string(),
+                "shared".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn sys_path_directories_drop_pythonpath_entries_outside_the_repository() {
+        let projects = projects_of(&[("pytest.ini", "[pytest]\npythonpath = ../outside .\n")]);
+
+        let directories = sys_path_directories(&projects, "test_x.py");
+
+        assert_eq!(directories, vec![String::new()]);
+    }
+
+    #[test]
+    fn sys_path_directories_in_importlib_mode_add_pythonpath_after_the_run_directory() {
+        let projects = projects_of(&[(
+            "pytest.ini",
+            "[pytest]\naddopts = --import-mode=importlib\npythonpath = src\n",
+        )]);
+
+        let directories = sys_path_directories(&projects, "tests/test_x.py");
+
+        assert_eq!(directories, vec![String::new(), "src".to_string()]);
+    }
+
+    fn lookup_for(files: &[(&str, &str)]) -> SysPathLookup {
+        let mut fs = MemoryFs::new();
+        for (path, content) in files {
+            fs.add_file(&format!("/repo/{path}"), content);
+        }
+        let tracked: Vec<&str> = files.iter().map(|(path, _)| *path).collect();
+        sys_path_lookup(Path::new("/repo"), &tracked, &fs, &mut ReducerCache::new())
+    }
+
+    fn shared_group_count(first: PythonRootSet, second: PythonRootSet) -> usize {
+        let second = second.into_groups();
+        first
+            .into_groups()
+            .iter()
+            .filter(|group| second.iter().any(|other| Rc::ptr_eq(group, other)))
+            .count()
+    }
+
+    #[test]
+    fn sys_path_lookup_gives_two_files_of_one_session_the_same_session_group() {
+        let lookup = lookup_for(&[
+            ("pytest.ini", "[pytest]\ntestpaths = tests\n"),
+            ("tests/one/test_a.py", ""),
+            ("tests/two/test_b.py", ""),
+        ]);
+
+        let shared =
+            shared_group_count(lookup("tests/one/test_a.py"), lookup("tests/two/test_b.py"));
+
+        assert_eq!(shared, 1);
     }
 
     #[test]

@@ -92,7 +92,7 @@ fn repository_with_contents(
 
 impl Repository {
     fn resolver(&self) -> PythonResolver<'_> {
-        PythonResolver::new(&self.index, &self.roots)
+        PythonResolver::new(&self.index, self.roots.clone().into())
             .reading_files(Path::new(""), &self.contents)
             .with_import_records(&*self.records)
     }
@@ -491,6 +491,65 @@ mod python_resolver {
 
             assert_eq!(repository.resolve("x/main.py", "a.b.c", &[]), external("a"));
             assert_eq!(repository.resolve("x/main.py", "a.b", &[]), external("a"));
+        }
+    }
+
+    mod root_order {
+        use super::*;
+
+        const TWO_ROOTS_WITH_THE_SAME_PACKAGE: &[&str] = &[
+            "z/pkg/__init__.py",
+            "z/pkg/mod.py",
+            "a/pkg/__init__.py",
+            "a/pkg/mod.py",
+            "x/main.py",
+        ];
+
+        const BOTH_PACKAGES_AND_MODULES: &[&str] = &[
+            "a/pkg/__init__.py",
+            "a/pkg/mod.py",
+            "z/pkg/__init__.py",
+            "z/pkg/mod.py",
+        ];
+
+        #[test]
+        fn absolute_import_links_the_package_of_each_root_when_the_roots_are_z_then_a() {
+            let repository = repository(TWO_ROOTS_WITH_THE_SAME_PACKAGE, &["z", "a"]);
+
+            assert_eq!(
+                paths(&repository.resolve("x/main.py", "pkg.mod", &[])),
+                path_set(BOTH_PACKAGES_AND_MODULES)
+            );
+        }
+
+        #[test]
+        fn absolute_import_links_the_package_of_each_root_when_the_roots_are_a_then_z() {
+            let repository = repository(TWO_ROOTS_WITH_THE_SAME_PACKAGE, &["a", "z"]);
+
+            assert_eq!(
+                paths(&repository.resolve("x/main.py", "pkg.mod", &[])),
+                path_set(BOTH_PACKAGES_AND_MODULES)
+            );
+        }
+
+        #[test]
+        fn from_import_of_a_submodule_links_the_module_of_each_root() {
+            let repository = repository(TWO_ROOTS_WITH_THE_SAME_PACKAGE, &["z", "a"]);
+
+            assert_eq!(
+                paths(&repository.resolve("x/main.py", "pkg", &["mod"])),
+                path_set(BOTH_PACKAGES_AND_MODULES)
+            );
+        }
+
+        #[test]
+        fn relative_import_links_the_module_of_each_root_that_has_the_package() {
+            let repository = repository(TWO_ROOTS_WITH_THE_SAME_PACKAGE, &["z", "a"]);
+
+            assert_eq!(
+                paths(&repository.resolve("z/pkg/__init__.py", ".", &["mod"])),
+                path_set(&["a/pkg/mod.py", "z/pkg/mod.py"])
+            );
         }
     }
 
@@ -2574,7 +2633,7 @@ mod python_resolver {
         #[test]
         fn relative_import_without_readable_files_adds_each_package_outside_the_roots() {
             let repository = repository_with_an_extending_package_before_the_importer("", "");
-            let resolver = PythonResolver::new(&repository.index, &repository.roots);
+            let resolver = PythonResolver::new(&repository.index, repository.roots.clone().into());
 
             let found = paths(&resolver.resolve("plugins/acme/core.py", ".", &["ext"]));
 
