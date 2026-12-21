@@ -19,7 +19,7 @@ use soll_plugin::builtins::pytest::{is_plugin_declaration_edge, PYTEST_TEST};
 pub struct TaintedFiles {
     /// Files with a site that runs when pytest imports the file, or with a taint that has no known place.
     pub at_import_time: Vec<FileId>,
-    /// Files whose every site is inside a test function that pytest calls after collection.
+    /// Files whose every site is inside a test function or a test-time helper that pytest calls after collection.
     pub in_test_functions_only: Vec<FileId>,
 }
 
@@ -36,7 +36,7 @@ pub fn tainted_python_files(graph: &ImportGraph) -> Vec<FileId> {
 }
 
 /// Splits the tainted files like [`tainted_python_files`] by the place of their sites.
-/// A site counts as a test function site only when it lies inside the body of a test function.
+/// A site counts as a test function site only when it lies inside the body of a test function or a test-time helper.
 /// Every other site, and every taint without a site, counts as import time.
 #[allow(clippy::disallowed_methods)]
 pub fn tainted_python_files_by_scope(graph: &ImportGraph) -> TaintedFiles {
@@ -61,7 +61,7 @@ pub fn tainted_python_files_by_scope(graph: &ImportGraph) -> TaintedFiles {
 }
 
 /// Adds each file that reaches a tainted Python file to `affected`.
-/// A file with taint in test functions only does not reach through the plugin declaration edge,
+/// A file with taint in test-time bodies only does not reach through the plugin declaration edge,
 /// because pytest calls a test function after it collected the session.
 /// The caller calls it only for a non-empty change, because each change can reach a tainted file.
 pub fn add_files_that_reach_taint(affected: &mut AffectedSet, graph: &ImportGraph) {
@@ -141,10 +141,11 @@ fn non_literal_import_spans(node: &FileNode) -> Vec<Span> {
 }
 
 fn test_time_body_spans(node: &FileNode, graph: &ImportGraph) -> Vec<Span> {
-    let mut spans = body_spans(node, &PYTHON_TEST_BODIES);
-    if !is_imported_by_another_file(node, graph) {
-        spans.extend(body_spans(node, &PYTHON_HELPER_BODIES));
+    if is_imported_by_another_file(node, graph) {
+        return Vec::new();
     }
+    let mut spans = body_spans(node, &PYTHON_TEST_BODIES);
+    spans.extend(body_spans(node, &PYTHON_HELPER_BODIES));
     spans
 }
 

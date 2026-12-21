@@ -22,16 +22,22 @@ const DYNAMIC_ACCESS_NAMES: [&str; 11] = [
     "f_globals",
 ];
 
-/// Returns the body spans of the helpers that no import-time code reaches, so they run after collection.
-/// A reference is any identifier with the name of the helper, so shadowing over-approximates it.
-/// Dynamic access to the module reaches every helper. A file with a syntax error or without a test function has no test-time helper.
-pub(super) fn test_time_helper_bodies(
+#[derive(Default)]
+pub(super) struct TestTimeBodies {
+    pub tests: Vec<PythonTestLiteral>,
+    pub helpers: Vec<PythonTestLiteral>,
+}
+
+/// Returns the bodies of the test functions and helpers that no import-time code reaches, so they run after collection.
+/// A reference is any identifier with the name of the body owner, so shadowing over-approximates it.
+/// Dynamic access to the module reaches every body. A file with a syntax error or without a test function has no test-time body.
+pub(super) fn test_time_bodies(
     root: Node<'_>,
     source: &str,
-    test_bodies: &[PythonTestLiteral],
-) -> Vec<PythonTestLiteral> {
+    test_bodies: Vec<PythonTestLiteral>,
+) -> TestTimeBodies {
     if root.has_error() || test_bodies.is_empty() {
-        return Vec::new();
+        return TestTimeBodies::default();
     }
     let mut collector = Collector {
         source,
@@ -43,7 +49,7 @@ pub(super) fn test_time_helper_bodies(
         import_time: References::default(),
     };
     collector.walk(root);
-    collector.bodies_that_import_time_code_cannot_reach()
+    collector.bodies_that_import_time_code_cannot_reach(test_bodies)
 }
 
 #[derive(Default)]
@@ -241,7 +247,35 @@ impl Collector<'_> {
         }
     }
 
-    fn bodies_that_import_time_code_cannot_reach(self) -> Vec<PythonTestLiteral> {
+    fn bodies_that_import_time_code_cannot_reach(
+        self,
+        test_bodies: Vec<PythonTestLiteral>,
+    ) -> TestTimeBodies {
+        let Some(reached) = self.units_that_import_time_code_reaches() else {
+            return TestTimeBodies::default();
+        };
+        let reached_test_spans: HashSet<(u32, u32)> = self
+            .units
+            .iter()
+            .zip(&reached)
+            .filter(|(unit, reached)| unit.kind == UnitKind::Test && **reached)
+            .flat_map(|(unit, _)| unit.bodies.iter().map(|body| (body.start, body.end)))
+            .collect();
+        let tests = test_bodies
+            .into_iter()
+            .filter(|body| !reached_test_spans.contains(&(body.start, body.end)))
+            .collect();
+        let helpers = self
+            .units
+            .iter()
+            .zip(reached)
+            .filter(|(unit, reached)| unit.kind != UnitKind::Test && !reached)
+            .flat_map(|(unit, _)| unit.bodies.iter().cloned())
+            .collect();
+        TestTimeBodies { tests, helpers }
+    }
+
+    fn units_that_import_time_code_reaches(&self) -> Option<Vec<bool>> {
         let mut reached = vec![false; self.units.len()];
         let mut every_unit = self.import_time.reaches_every_unit;
         let mut pending: Vec<&str> = self.import_time.names.iter().map(String::as_str).collect();
@@ -264,15 +298,7 @@ impl Collector<'_> {
                 }
             }
         }
-        if every_unit {
-            return Vec::new();
-        }
-        self.units
-            .iter()
-            .zip(reached)
-            .filter(|(unit, reached)| unit.kind != UnitKind::Test && !reached)
-            .flat_map(|(unit, _)| unit.bodies.iter().cloned())
-            .collect()
+        (!every_unit).then_some(reached)
     }
 }
 

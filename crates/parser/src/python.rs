@@ -250,7 +250,7 @@ pub const PYTHON_SITES: AnnotationKey<Vec<PythonSite>> =
 /// Annotation key for the body spans of the functions that pytest calls after it imports the file.
 ///
 /// A record has the function name and the span of the body. The functions are the module-level `test_*`
-/// functions and the `test_*` methods of the module-level `Test*` classes. Absent when the file has none.
+/// functions and the `test_*` methods of the module-level `Test*` classes. No import-time code reaches them. Absent when the file has none.
 pub const PYTHON_TEST_BODIES: AnnotationKey<Vec<PythonTestLiteral>> =
     AnnotationKey::new("python.test_bodies", TypeTag::VecPythonTestLiteral);
 
@@ -363,8 +363,10 @@ impl LanguageParser for PythonParser {
 
         let test_literals = literals::test_literals(root, source);
         let hooks = pytest_hooks(root, source);
-        let test_bodies = test_function_bodies(root, source);
-        let helper_bodies = helper_bodies::test_time_helper_bodies(root, source, &test_bodies);
+        let helper_bodies::TestTimeBodies {
+            tests: test_bodies,
+            helpers: helper_bodies,
+        } = helper_bodies::test_time_bodies(root, source, test_function_bodies(root, source));
         let is_script = has_main_guard(root, source);
         let fixture_facts = extractor.analysis.fixture_facts(root);
         parsed.imports = extractor.imports;
