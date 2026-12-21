@@ -78,8 +78,9 @@ export interface AffectedResult {
   affectedFiles: AffectedFile[];
   /**
    * The Bazel files among the changed files, sorted by path.
-   * Empty when no Bazel file changed. Filled for every task, also
-   * `{ task: "test" }`, which selects no file for a Bazel file.
+   * Empty when no Bazel file changed. Filled by `getAffectedFiles` and by
+   * `getAffectedTestFiles`. `getAffectedTestFiles` selects no file for a
+   * Bazel file.
    */
   bazelChanges: BazelChange[];
   /** Any diagnostics collected during the computation. */
