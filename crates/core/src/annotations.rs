@@ -90,6 +90,8 @@ pub enum TypeTag {
     VecPythonModuleMark = 30,
     /// `Vec<String>` of the directories that a Python file depends on as a whole.
     PythonDirectoryDependencies = 31,
+    /// `Vec<String>` of the directories that a file reads as a whole, in any language.
+    ReadInputDirectoryDependencies = 32,
 }
 
 impl TypeTag {
@@ -130,6 +132,7 @@ impl TypeTag {
             29 => Some(TypeTag::VecPythonTestLiteral),
             30 => Some(TypeTag::VecPythonModuleMark),
             31 => Some(TypeTag::PythonDirectoryDependencies),
+            32 => Some(TypeTag::ReadInputDirectoryDependencies),
             _ => None,
         }
     }

@@ -7,7 +7,7 @@ use soll_store::types::{
     CachedLanguage, GraphCacheFile, Manifest, CACHE_SCHEMA_VERSION,
 };
 
-const PINNED_SCHEMA_VERSION: u32 = 13;
+const PINNED_SCHEMA_VERSION: u32 = 14;
 
 const SHAPE_CHANGED: &str =
     "the stored shape changed: bump CACHE_SCHEMA_VERSION in crates/store/src/types.rs and update the golden";
@@ -25,7 +25,7 @@ const DATA_LANGUAGE_VARIANTS: &str = "Json Yaml Toml";
 const FILE_CATEGORY_VARIANTS: &str = "Source(TypeScript) Data(Json) Config Unknown";
 const EXPORT_KIND_VARIANTS: &str = r#"Named Default ReExportNamed { source: "" } ReExportWildcard { source: "" } ReExportNamespace { source: "", namespace: "" }"#;
 const CACHE_SCOPE_VARIANTS: &str = "Core FileLocal TopologyDependent Global";
-const ANNOTATION_TAGS: &str = "0=Bool 1=U32 2=String 3=VecString 4=HashMapStringString 5=HashMapStringVecString 6=HashMapStringVecU8 7=GhaJobInfo 8=VecGhaJobInfo 9=SymbolFlow 10=BarrelInfo 11=VecPhpDeclaration 12=ExternalDependency 13=GeneratedHeader 14=Generated 15=JestConfig 16=VitestConfig 17=VitestWorkspace 18=VitestAliases 19=BunConfig 20=VecSpringRoute 21=VecKotlinDeclaration 22=ContentHash8 23=VecNonLiteralSpecifier 24=IncompleteParse 26=VecPythonStringTarget 27=VecPythonPathRef 28=VecPythonSite 29=VecPythonTestLiteral 30=VecPythonModuleMark 31=PythonDirectoryDependencies";
+const ANNOTATION_TAGS: &str = "0=Bool 1=U32 2=String 3=VecString 4=HashMapStringString 5=HashMapStringVecString 6=HashMapStringVecU8 7=GhaJobInfo 8=VecGhaJobInfo 9=SymbolFlow 10=BarrelInfo 11=VecPhpDeclaration 12=ExternalDependency 13=GeneratedHeader 14=Generated 15=JestConfig 16=VitestConfig 17=VitestWorkspace 18=VitestAliases 19=BunConfig 20=VecSpringRoute 21=VecKotlinDeclaration 22=ContentHash8 23=VecNonLiteralSpecifier 24=IncompleteParse 26=VecPythonStringTarget 27=VecPythonPathRef 28=VecPythonSite 29=VecPythonTestLiteral 30=VecPythonModuleMark 31=PythonDirectoryDependencies 32=ReadInputDirectoryDependencies";
 
 fn from_hex(text: &str) -> Vec<u8> {
     (0..text.len())

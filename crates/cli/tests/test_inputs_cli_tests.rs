@@ -971,3 +971,191 @@ fn test_inputs_raw_query_import_selects_the_importing_test_for_a_changed_markdow
         ASSET_UNRELATED_FILES[3],
     );
 }
+
+const WIDE_FILES: usize = 20;
+const SMALL_FILES: usize = 3;
+const WIDE_TASKS: [&str; 2] = ["test", "typecheck"];
+const WIDE_READER_TEST: &str = "packages/wide/test/reads.test.ts";
+const WIDE_LISTED_DIRECTORY: &str = "packages/wide/test/fixtures";
+const WIDE_LOADER: &str = "packages/wide/src/loader.ts";
+const WIDE_LOADER_TEST: &str = "packages/wide/test/loader.test.ts";
+const WIDE_DATA_DIRECTORY: &str = "packages/wide/src/assets/data";
+
+const WIDE_READER_TEST_SOURCE: &str = r#"import { readdirSync } from "node:fs";
+import { expect, it } from "vitest";
+
+it("lists the fixtures", () => {
+  expect(readdirSync("./fixtures").length).toBeGreaterThan(0);
+});
+"#;
+
+const WIDE_LOADER_SOURCE: &str = r#"import { readdirSync } from "node:fs";
+import { join } from "node:path";
+
+export const items = readdirSync(join(import.meta.dirname, "assets", "data"));
+"#;
+
+const WIDE_LOADER_TEST_SOURCE: &str = r#"import { expect, it } from "vitest";
+import { items } from "../src/loader";
+
+it("loads the items", () => {
+  expect(items.length).toBeGreaterThan(0);
+});
+"#;
+
+fn wide_file(directory: &str, index: usize) -> String {
+    format!("{directory}/entry-{index:02}.json")
+}
+
+fn wide_repository() -> TempDir {
+    directory_repository(WIDE_FILES)
+}
+
+fn directory_repository(files: usize) -> TempDir {
+    let repository = repository();
+    let root = repository.path();
+    add_file(
+        root,
+        "packages/wide/package.json",
+        r#"{ "name": "@acme/wide", "version": "1.0.0" }"#,
+    );
+    add_file(root, WIDE_READER_TEST, WIDE_READER_TEST_SOURCE);
+    add_file(root, WIDE_LOADER, WIDE_LOADER_SOURCE);
+    add_file(root, WIDE_LOADER_TEST, WIDE_LOADER_TEST_SOURCE);
+    for directory in [WIDE_LISTED_DIRECTORY, WIDE_DATA_DIRECTORY] {
+        for index in 0..files {
+            add_file(root, &wide_file(directory, index), "{ \"entry\": true }\n");
+        }
+    }
+    repository
+}
+
+fn assert_wide_selection(root: &Path, changed: &str, readers: &[&str]) {
+    for task in WIDE_TASKS {
+        let files = selected_with(root, changed, &["--task", task]);
+        for reader in readers {
+            assert!(
+                files.contains(*reader),
+                "--task {task}: {changed} does not select {reader}; selected: {files:?}"
+            );
+        }
+    }
+}
+
+const WIDE_DIRECTORIES: [(&str, &[&str]); 2] = [
+    (WIDE_LISTED_DIRECTORY, &[WIDE_READER_TEST]),
+    (WIDE_DATA_DIRECTORY, &[WIDE_LOADER, WIDE_LOADER_TEST]),
+];
+
+#[test]
+fn test_inputs_wide_directory_change_of_a_file_selects_the_reader() {
+    let repository = wide_repository();
+    for (directory, readers) in WIDE_DIRECTORIES {
+        assert_wide_selection(repository.path(), &wide_file(directory, 7), readers);
+    }
+}
+
+#[test]
+fn test_inputs_wide_directory_added_file_selects_the_reader() {
+    let repository = wide_repository();
+    for (directory, readers) in WIDE_DIRECTORIES {
+        let added = wide_file(directory, WIDE_FILES);
+        add_file(repository.path(), &added, "{ \"entry\": true }\n");
+        assert_wide_selection(repository.path(), &added, readers);
+    }
+}
+
+#[test]
+fn test_inputs_wide_directory_deleted_file_selects_the_reader() {
+    let repository = wide_repository();
+    for (directory, readers) in WIDE_DIRECTORIES {
+        let deleted = wide_file(directory, 3);
+        git(repository.path(), &["rm", "--quiet", "--force", &deleted]);
+        assert_wide_selection(repository.path(), &deleted, readers);
+    }
+}
+
+#[test]
+fn test_inputs_wide_directory_change_of_an_unrelated_file_selects_no_reader() {
+    let repository = wide_repository();
+    for task in WIDE_TASKS {
+        let files = selected_with(repository.path(), UNRELATED, &["--task", task]);
+        for reader in [WIDE_READER_TEST, WIDE_LOADER, WIDE_LOADER_TEST] {
+            assert!(
+                !files.contains(reader),
+                "--task {task}: {UNRELATED} selects {reader}; selected: {files:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_inputs_small_directory_change_of_a_file_selects_the_reader() {
+    let repository = directory_repository(SMALL_FILES);
+    for (directory, readers) in WIDE_DIRECTORIES {
+        assert_wide_selection(repository.path(), &wide_file(directory, 1), readers);
+    }
+}
+
+#[test]
+fn test_inputs_small_directory_deleted_file_selects_the_reader() {
+    let repository = directory_repository(SMALL_FILES);
+    for (directory, readers) in WIDE_DIRECTORIES {
+        let deleted = wide_file(directory, 1);
+        git(repository.path(), &["rm", "--quiet", "--force", &deleted]);
+        assert_wide_selection(repository.path(), &deleted, readers);
+    }
+}
+
+const DELETED_MODULE: &str = "packages/wide/src/assets/data/format.ts";
+const DELETED_MODULE_IMPORTER: &str = "packages/wide/src/consumer.ts";
+
+fn affected_envelope(root: &Path, changed: &str) -> serde_json::Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(["affected", "--no-cache", "--changed", changed])
+        .current_dir(root)
+        .output()
+        .expect("soll runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("soll printed no JSON envelope: {error}: {stdout}"))
+}
+
+#[test]
+fn test_inputs_deleted_module_in_a_read_directory_selects_its_importer_or_reports_the_path() {
+    let repository = directory_repository(SMALL_FILES);
+    let root = repository.path();
+    add_file(
+        root,
+        DELETED_MODULE,
+        "export const format = (value: string) => value;\n",
+    );
+    add_file(
+        root,
+        DELETED_MODULE_IMPORTER,
+        "import { format } from \"./assets/data/format\";\n\nexport const shown = format(\"x\");\n",
+    );
+    git(root, &["rm", "--quiet", "--force", DELETED_MODULE]);
+
+    let envelope = affected_envelope(root, DELETED_MODULE);
+    let selected: BTreeSet<&str> = envelope["data"]["files"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the envelope has no files: {envelope}"))
+        .iter()
+        .filter_map(|file| file["path"].as_str())
+        .collect();
+    let reported = envelope["errors"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|error| {
+            error["code"] == "CHANGED_FILE_NOT_IN_GRAPH"
+                && error["file"]
+                    .as_str()
+                    .is_some_and(|file| file.ends_with(DELETED_MODULE))
+        });
+    assert!(
+        selected.contains(DELETED_MODULE_IMPORTER) || reported,
+        "the deleted {DELETED_MODULE} neither selects {DELETED_MODULE_IMPORTER} nor reports CHANGED_FILE_NOT_IN_GRAPH: {envelope}"
+    );
+}
