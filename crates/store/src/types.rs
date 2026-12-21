@@ -37,8 +37,8 @@ use serde::{Deserialize, Serialize};
 /// - v14: a read of a directory with more than 16 files gives tag 32 on the reader
 ///   instead of one edge for each file. Graphs of v13 are discarded.
 /// - v15: Python facts get the keys `python.test_bodies` and `python.helper_bodies`. The edge from a
-///   test file to a test file that declares `pytest_plugins` has the side-effect kind. Facts and graphs
-///   of v14 are discarded.
+///   test file to a test file that declares `pytest_plugins` has the kind `PluginDeclaration`. Facts
+///   and graphs of v14 are discarded.
 pub const CACHE_SCHEMA_VERSION: u32 = 15;
 
 /// A single key-value annotation entry in the cached format.
