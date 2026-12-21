@@ -258,3 +258,57 @@ fn audit_keeps_only_the_manifest_of_a_dependency_and_drops_files_outside_the_rep
     assert_eq!(report["data"]["exitCode"], 0);
     assert_eq!(miss_paths(&report), vec!["node_modules/dep/package.json"]);
 }
+
+#[test]
+fn audit_exits_non_zero_and_names_node_when_node_is_missing() {
+    let repo = committed_repo(BARREL_SOURCES);
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(["audit", "--test", "test/a.test.mjs", "--", "node"])
+        .current_dir(repo.path())
+        .env("PATH", repo.path().join("no-such-bin"))
+        .output()
+        .expect("spawn soll binary");
+    assert_ne!(output.status.code(), Some(0));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("failed to spawn node"), "{stderr}");
+}
+
+#[test]
+fn audit_exits_non_zero_when_the_test_file_is_not_in_the_graph() {
+    let repo = committed_repo(BARREL_SOURCES);
+    let output = soll(
+        repo.path(),
+        &[
+            "audit",
+            "--test",
+            "test/missing.test.mjs",
+            "--",
+            "node",
+            "--version",
+        ],
+    );
+    assert_ne!(output.status.code(), Some(0));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("test file not in graph"), "{stderr}");
+}
+
+#[test]
+fn audit_prints_the_failure_as_a_json_envelope_with_json() {
+    let repo = committed_repo(BARREL_SOURCES);
+    let output = soll(
+        repo.path(),
+        &[
+            "audit",
+            "--test",
+            "test/missing.test.mjs",
+            "--json",
+            "--",
+            "node",
+            "--version",
+        ],
+    );
+    assert_ne!(output.status.code(), Some(0));
+    let report = envelope(&output);
+    assert_eq!(report["ok"], false);
+    assert_eq!(report["data"], serde_json::Value::Null);
+}
