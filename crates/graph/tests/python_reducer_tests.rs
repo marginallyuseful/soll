@@ -873,7 +873,7 @@ fn test_literal_that_names_a_narrow_directory_keeps_one_edge_for_each_file() {
 }
 
 #[test]
-fn test_literal_dot_gives_the_repository_root_as_a_directory_dependency() {
+fn test_literal_dot_names_no_directory() {
     let data = files_in("pkg/data", DIRECTORY_EDGE_LIMIT + 1);
     let reads_the_root = (
         "tests/test_tree.py",
@@ -883,10 +883,7 @@ fn test_literal_dot_gives_the_repository_root_as_a_directory_dependency() {
     let result = build_with_files(&[reads_the_root], &data);
 
     assert!(targets_of(&result, "tests/test_tree.py").is_empty());
-    assert_eq!(
-        directory_dependencies_of(&result, "tests/test_tree.py"),
-        [""]
-    );
+    assert!(directory_dependencies_of(&result, "tests/test_tree.py").is_empty());
 }
 
 #[test]
