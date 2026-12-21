@@ -158,9 +158,12 @@ fn body_spans(node: &FileNode, key: &AnnotationKey<Vec<PythonTestLiteral>>) -> V
 }
 
 fn is_imported_by_another_file(node: &FileNode, graph: &ImportGraph) -> bool {
-    graph
-        .imported_by(node.file_id)
-        .any(|edge| !is_plugin_declaration_edge(edge))
+    graph.imported_by(node.file_id).any(|edge| {
+        !is_plugin_declaration_edge(edge)
+            && graph
+                .node(edge.from)
+                .is_some_and(|importer| is_python_or_doctest_text(importer.path.as_str()))
+    })
 }
 
 fn is_test_code(node: &FileNode) -> bool {
