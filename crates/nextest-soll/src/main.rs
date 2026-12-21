@@ -47,6 +47,17 @@ struct FilterResult {
     affected_test_targets: usize,
 }
 
+enum FilterError {
+    Config(String),
+    Other(String),
+}
+
+impl From<String> for FilterError {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
 /// Cargo subcommand that runs nextest scoped to soll-affected tests.
 ///
 /// When invoked as `cargo nextest-soll`, cargo passes `"nextest-soll"` as the
@@ -101,7 +112,11 @@ fn main() {
                 }
             }
         }
-        Err(msg) => {
+        Err(FilterError::Config(msg)) => {
+            eprintln!("nextest-soll: {msg}");
+            std::process::exit(1);
+        }
+        Err(FilterError::Other(msg)) => {
             eprintln!("nextest-soll: falling back to full suite: {msg}");
             exec_nextest(None, &args.exclude, &args.nextest_args);
         }
@@ -111,16 +126,16 @@ fn main() {
 /// Runs the full soll pipeline: graph build, affected-set computation,
 /// and filter extraction from annotations.
 ///
-/// Returns `Ok(FilterResult)` with the filter and statistics, or
-/// `Err(msg)` on any pipeline failure (caller falls back to full suite).
-fn compute_filter(args: &Args) -> Result<FilterResult, String> {
+/// Returns `Ok(FilterResult)` with the filter and statistics. Returns
+/// `Err(FilterError::Config)` for a broken `soll.toml` (caller exits 1), or
+/// `Err(FilterError::Other)` on any other pipeline failure (caller falls back
+/// to full suite).
+fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
     let cwd = std::env::current_dir().map_err(|e| format!("cannot determine cwd: {e}"))?;
 
     // Auto-enable rust_test_filters — users don't need to configure soll.toml.
-    let (mut config, warnings) = SollConfig::load_or_default(&cwd, &OsFs).unwrap_or_else(|e| {
-        eprintln!("nextest-soll: {e}");
-        std::process::exit(1);
-    });
+    let (mut config, warnings) =
+        SollConfig::load_or_default(&cwd, &OsFs).map_err(FilterError::Config)?;
     for warning in warnings {
         eprintln!("{warning}");
     }
