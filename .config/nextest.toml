@@ -1,0 +1,3 @@
+[[profile.default.overrides]]
+filter = "package(soll-graph) & test(read_inputs_package_names_match_a_long_literal_with_many_slashes)"
+slow-timeout = { period = "10s", terminate-after = 3 }

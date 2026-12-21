@@ -151,6 +151,8 @@ jobs:
         contains(needs.scope.outputs.affected-files || '', '"crates/') ||
         contains(needs.scope.outputs.changed-files || '', '"Cargo.lock"') ||
         contains(needs.scope.outputs.changed-files || '', '"scripts/check-source-hash-rebuild.ts"') ||
+        contains(needs.scope.outputs.changed-files || '', '".config/nextest.toml"') ||
+        contains(needs.scope.outputs.changed-files || '', '"scripts/check-nextest-overrides.ts"') ||
         contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), 'check-crates') ||
         contains(fromJSON(needs.scope.outputs.affected-jobs || '[]'), '*')
       )
@@ -204,6 +206,9 @@ jobs:
             --base "${{ steps.checkout.outputs.base-ref }}" \
             --exclude soll-napi \
             --exclude soll-jni
+
+      - name: Check that each nextest override matches one test
+        run: bun scripts/check-nextest-overrides.ts
 
       - name: Check that SOLL_SOURCE_HASH follows added and removed files
         if: |
