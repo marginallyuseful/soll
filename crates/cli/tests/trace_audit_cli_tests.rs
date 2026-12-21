@@ -223,3 +223,38 @@ fn audit_exits_non_zero_when_the_command_cannot_start() {
         "{stderr}"
     );
 }
+
+const FILTER_TEST: &str = "import test from \"node:test\";\nimport fs from \"node:fs\";\n\ntest(\"filter\", () => {\n  fs.readFileSync(new URL(\"../node_modules/dep/package.json\", import.meta.url));\n  fs.readFileSync(new URL(\"../node_modules/dep/index.js\", import.meta.url));\n  fs.readFileSync(new URL(\"../../outside.txt\", import.meta.url));\n});\n";
+
+fn repo_with_dependency_and_outside_file() -> (TempDir, std::path::PathBuf) {
+    let parent = TempDir::new().expect("create temp dir");
+    let root = parent.path().join("repo");
+    std::fs::create_dir_all(root.join("test")).unwrap();
+    std::fs::write(root.join("soll.toml"), SOLL_TOML).unwrap();
+    std::fs::write(root.join("package.json"), PACKAGE_JSON).unwrap();
+    std::fs::write(root.join(".gitignore"), "node_modules\n").unwrap();
+    std::fs::write(root.join("test/filter.test.mjs"), FILTER_TEST).unwrap();
+    std::fs::write(parent.path().join("outside.txt"), "outside\n").unwrap();
+    git(&root, &["init", "--initial-branch=main"]);
+    git(&root, &["config", "user.email", "test@test.com"]);
+    git(&root, &["config", "user.name", "Test"]);
+    git(&root, &["config", "commit.gpgsign", "false"]);
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-m", "init"]);
+    std::fs::create_dir_all(root.join("node_modules/dep")).unwrap();
+    std::fs::write(root.join("node_modules/dep/package.json"), "{}\n").unwrap();
+    std::fs::write(
+        root.join("node_modules/dep/index.js"),
+        "module.exports = 1;\n",
+    )
+    .unwrap();
+    (parent, root)
+}
+
+#[test]
+fn audit_keeps_only_the_manifest_of_a_dependency_and_drops_files_outside_the_repository() {
+    let (_parent, root) = repo_with_dependency_and_outside_file();
+    let report = audit_json(&root, "test/filter.test.mjs");
+    assert_eq!(report["data"]["exitCode"], 0);
+    assert_eq!(miss_paths(&report), vec!["node_modules/dep/package.json"]);
+}
