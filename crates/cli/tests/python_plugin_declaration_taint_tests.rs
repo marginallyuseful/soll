@@ -507,3 +507,57 @@ fn read_in_a_helper_that_a_test_function_calls_at_import_time_selects_every_test
 
     assert_eq!(selected, [GUARD, OTHER]);
 }
+
+#[test]
+fn read_in_a_test_function_that_module_level_code_calls_selects_every_test_file() {
+    let body = format!("def test_x():\n    return {UNRESOLVED_READ}\n\n\nVALUE = test_x()\n");
+
+    let selected = run_with_guard(&body, UNRELATED_CHANGE);
+
+    assert_eq!(selected, [GUARD, OTHER]);
+}
+
+#[test]
+fn read_in_a_test_function_that_a_decorator_calls_selects_every_test_file() {
+    let body = format!(
+        "def test_cases():\n    return [{UNRESOLVED_READ}]\n\n\n@pytest.mark.parametrize(\"v\", test_cases())\ndef test_y(v):\n    assert v\n"
+    );
+
+    let selected = run_with_guard(&body, UNRELATED_CHANGE);
+
+    assert_eq!(selected, [GUARD, OTHER]);
+}
+
+#[test]
+fn read_in_a_test_method_that_a_constructor_calls_selects_every_test_file() {
+    let body = format!(
+        "class TestG:\n    def __init__(self):\n        self.test_x()\n\n    def test_x(self):\n        return {UNRESOLVED_READ}\n\n\nTestG()\n"
+    );
+
+    let selected = run_with_guard(&body, UNRELATED_CHANGE);
+
+    assert_eq!(selected, [GUARD, OTHER]);
+}
+
+#[test]
+fn read_in_a_test_function_that_dynamic_access_can_reach_selects_every_test_file() {
+    let body = format!(
+        "import sys\n\n\ndef test_x():\n    return {UNRESOLVED_READ}\n\n\ngetattr(sys.modules[__name__], \"test_x\")()\n"
+    );
+
+    let selected = run_with_guard(&body, UNRELATED_CHANGE);
+
+    assert_eq!(selected, [GUARD, OTHER]);
+}
+
+#[test]
+fn read_in_a_test_function_that_another_file_imports_selects_every_test_file() {
+    let (path, content) = guard_with(&format!("def test_x():\n    assert {UNRESOLVED_READ}\n"));
+    let importer =
+        "from tests.test_guard import test_x\n\n\ndef test_importer():\n    assert test_x\n";
+    let repository = repository_with(&[(path, content.as_str()), (IMPORTER, importer)]);
+
+    let selected = selected_by(repository.path(), UNRELATED_CHANGE);
+
+    assert_eq!(selected, [GUARD, IMPORTER, OTHER]);
+}
