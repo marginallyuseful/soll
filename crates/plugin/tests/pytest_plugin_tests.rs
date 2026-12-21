@@ -11,6 +11,7 @@ use soll_graph::affected::{AffectedSet, SelectionTask};
 use soll_graph::compose::compose_pipeline;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
+use soll_graph::types::EdgeKind;
 use soll_plugin::builtins::pytest::{PYTEST_CONFIG_PARSED, PYTEST_TEST};
 use soll_plugin::registry::PluginRegistry;
 use soll_plugin::traits::ProjectionContext;
@@ -343,6 +344,55 @@ fn pytest_plugins_in_a_test_module_reaches_each_other_test() {
         affected_tests(&result, "fixtures/database.py"),
         ["tests/test_a.py", "tests/unit/test_b.py"]
     );
+}
+
+fn edge_kinds_between(result: &GraphBuildResult, from: &str, to: &str) -> Vec<(EdgeKind, bool)> {
+    let to = file_id(result, to);
+    let mut kinds: Vec<(EdgeKind, bool)> = result
+        .graph
+        .imports(file_id(result, from))
+        .filter(|edge| edge.to == to)
+        .map(|edge| (edge.kind, edge.raw_specifier.is_some()))
+        .collect();
+    kinds.sort_by_key(|(kind, has_specifier)| (format!("{kind:?}"), *has_specifier));
+    kinds
+}
+
+const DECLARING_TEST: &str =
+    "pytest_plugins = [\"fixtures.database\"]\n\n\ndef test_a():\n    assert True\n";
+
+#[test]
+fn declaration_edge_has_its_own_kind_and_no_specifier() {
+    let result = build(&[
+        ("fixtures/__init__.py", EMPTY),
+        ("fixtures/database.py", MODULE),
+        ("tests/test_a.py", DECLARING_TEST),
+        ("tests/unit/test_b.py", PASSING_TEST),
+    ]);
+
+    assert_eq!(
+        edge_kinds_between(&result, "tests/unit/test_b.py", "tests/test_a.py"),
+        [(EdgeKind::PluginDeclaration, false)]
+    );
+}
+
+#[test]
+fn import_statement_of_the_declaring_file_keeps_its_own_edge_kind() {
+    let result = build(&[
+        ("pytest.ini", "[pytest]\npythonpath = .\n"),
+        ("fixtures/__init__.py", EMPTY),
+        ("fixtures/database.py", MODULE),
+        ("tests/__init__.py", EMPTY),
+        ("tests/test_a.py", DECLARING_TEST),
+        (
+            "tests/test_b.py",
+            "from tests import test_a\n\n\ndef test_b():\n    assert test_a\n",
+        ),
+    ]);
+
+    let kinds = edge_kinds_between(&result, "tests/test_b.py", "tests/test_a.py");
+
+    assert!(kinds.contains(&(EdgeKind::Resolved, true)), "{kinds:?}");
 }
 
 #[test]

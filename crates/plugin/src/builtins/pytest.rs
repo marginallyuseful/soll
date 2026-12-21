@@ -21,22 +21,12 @@ use soll_facts::custom::traits::FactCollector;
 use soll_graph::reducer::builtins::python::SysPathLookup;
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
-use soll_graph::types::{EdgeKind, FileEdge};
 use soll_graph::ImportGraph;
 use soll_pytest_config::PytestProjects;
 
 use crate::traits::{Plugin, ProjectionContext, ReducerPhase};
 
 const REPOSITORY_ROOT_ON_SYS_PATH: &str = ".";
-
-const PLUGIN_DECLARATION_EDGE_KIND: EdgeKind = EdgeKind::SideEffect;
-
-/// Returns true for the edge from a test file to a test file that declares `pytest_plugins`.
-/// The reducer gives it the side-effect kind and no raw specifier, so an import statement or a
-/// path reference to the declaring file keeps its own edge.
-pub fn is_plugin_declaration_edge(edge: &FileEdge) -> bool {
-    edge.kind == PLUGIN_DECLARATION_EDGE_KIND && edge.raw_specifier.is_none()
-}
 
 /// Annotation key on each file that a pytest run collects.
 /// The value has the rootdir of each project entry that lists the file.

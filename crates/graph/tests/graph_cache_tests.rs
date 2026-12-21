@@ -263,6 +263,45 @@ fn graph_cache_round_trip_type_only_edge() {
 }
 
 #[test]
+fn graph_cache_round_trip_plugin_declaration_edge() {
+    let mut interner = Interner::new();
+    let id_x = FileId::new(interner.intern("tests/test_x.py"));
+    let id_y = FileId::new(interner.intern("tests/test_y.py"));
+
+    let mut graph = ImportGraph::new();
+    for (id, path) in [(id_x, "tests/test_x.py"), (id_y, "tests/test_y.py")] {
+        graph.add_node(FileNode {
+            file_id: id,
+            path: RootRelativePath::new(path),
+            annotations: Default::default(),
+        });
+    }
+    graph.add_edge(FileEdge {
+        from: id_x,
+        to: id_y,
+        kind: EdgeKind::PluginDeclaration,
+        is_type_only: false,
+        symbol_flow: None,
+        raw_specifier: None,
+    });
+
+    let cached = graph_to_cached(&graph, &interner);
+    let (restored_graph, restored_interner) = graph_from_cached(&cached);
+
+    assert_eq!(cached.edges[0].kind, "PluginDeclaration");
+    let restored_id_x = FileId::new(
+        restored_interner
+            .lookup("tests/test_x.py")
+            .expect("x interned"),
+    );
+    let edge = restored_graph
+        .imports(restored_id_x)
+        .next()
+        .expect("edge must exist");
+    assert_eq!(edge.kind, EdgeKind::PluginDeclaration);
+}
+
+#[test]
 fn graph_cache_diagnostics_survive_the_round_trip() {
     let mut diagnostics = DiagnosticBag::new();
     diagnostics.push(

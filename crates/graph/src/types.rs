@@ -51,6 +51,14 @@ pub enum EdgeKind {
     /// its symbol flow: the default task prunes through it, and the test task
     /// reads every export of the target.
     SideEffect,
+
+    /// Edge from a pytest test file to a test file that declares `pytest_plugins`.
+    ///
+    /// pytest imports the declared plugin modules when it collects the declaring file, so the
+    /// edge selects each test file of the run when the declaring file changes. It has no raw
+    /// specifier. Taint that runs only after collection does not cross it. Every other consumer
+    /// treats it like `SideEffect`.
+    PluginDeclaration,
 }
 
 /// A node representing an external (third-party) package in the graph.

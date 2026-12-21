@@ -6,14 +6,14 @@ use soll_core::{AnnotationKey, FileId};
 use soll_facts::custom::non_literal::NON_LITERAL_IMPORTS;
 use soll_facts::python::{is_python_or_doctest_text, PYTHON_OVERSIZED};
 use soll_graph::affected::{AffectedSet, SelectionTask};
-use soll_graph::types::FileNode;
+use soll_graph::types::{EdgeKind, FileNode};
 use soll_graph::ImportGraph;
 use soll_parser::python::{
     PythonFixtureValue, PythonSiteClass, PythonSiteKind, PythonTestLiteral,
     PYTHON_COMPUTED_FIXTURE_NAMES, PYTHON_FIXTURES, PYTHON_HELPER_BODIES, PYTHON_PARAMETRIZED,
     PYTHON_SITES, PYTHON_TEMP_PARAM_USES, PYTHON_TEST_BODIES,
 };
-use soll_plugin::builtins::pytest::{is_plugin_declaration_edge, PYTEST_TEST};
+use soll_plugin::builtins::pytest::PYTEST_TEST;
 
 /// The tainted Python files, split by the place where the taint runs.
 pub struct TaintedFiles {
@@ -75,7 +75,7 @@ fn files_reaching_past_declarations(graph: &ImportGraph, tainted: &[FileId]) -> 
     while let Some(file) = pending.pop() {
         let skips_declarations = tainted_here.contains(&file);
         for edge in graph.imported_by(file) {
-            if skips_declarations && is_plugin_declaration_edge(edge) {
+            if skips_declarations && edge.kind == EdgeKind::PluginDeclaration {
                 continue;
             }
             if reaching.insert(edge.from) {
@@ -151,7 +151,7 @@ fn body_spans(node: &FileNode, key: &AnnotationKey<Vec<PythonTestLiteral>>) -> V
 
 fn is_imported_by_another_file(node: &FileNode, graph: &ImportGraph) -> bool {
     graph.imported_by(node.file_id).any(|edge| {
-        !is_plugin_declaration_edge(edge)
+        edge.kind != EdgeKind::PluginDeclaration
             && graph
                 .node(edge.from)
                 .is_some_and(|importer| is_python_or_doctest_text(importer.path.as_str()))
@@ -285,7 +285,7 @@ fn is_temporary(
 mod tests {
     use super::*;
     use soll_core::{Annotations, Interner, ModuleSpecifier, RootRelativePath};
-    use soll_graph::types::{EdgeKind, FileEdge};
+    use soll_graph::types::FileEdge;
     use soll_parser::python::{PythonBound, PythonSite};
 
     const BOUNDED_READER: &str = "tests/test_bounded.py";
@@ -397,42 +397,102 @@ mod tests {
         assert_eq!(paths(&graph, tainted.at_import_time), [OTHER]);
     }
 
-    #[test]
-    fn reach_of_test_function_taint_skips_the_declaration_edge_only() {
+    const KINDS_OF_OTHER_EDGES: [EdgeKind; 5] = [
+        EdgeKind::Resolved,
+        EdgeKind::Unresolved,
+        EdgeKind::TypeOnly,
+        EdgeKind::Dynamic,
+        EdgeKind::SideEffect,
+    ];
+
+    fn graph_with_edge_into_guard(from: &str, kind: EdgeKind) -> ImportGraph {
         let mut interner = Interner::new();
         let mut graph = ImportGraph::new();
         let guard =
             collected_test_with_reader(&mut interner, DECLARING_ONLY, PythonSiteClass::Unbounded);
         graph.add_node(with_test_body(guard, 0, 5));
-        for path in [OTHER, JAVASCRIPT_SCAN] {
-            graph.add_node(plain_node(&mut interner, path));
-        }
-        let file = |interner: &mut Interner, path: &str| FileId::new(interner.intern(path));
-        let guard_id = file(&mut interner, DECLARING_ONLY);
-        let declaration = FileEdge {
-            from: file(&mut interner, OTHER),
-            to: guard_id,
-            kind: EdgeKind::SideEffect,
+        graph.add_node(plain_node(&mut interner, from));
+        graph.add_edge(FileEdge {
+            from: FileId::new(interner.intern(from)),
+            to: FileId::new(interner.intern(DECLARING_ONLY)),
+            kind,
             is_type_only: false,
             symbol_flow: None,
             raw_specifier: None,
-        };
-        let scan = FileEdge {
-            from: file(&mut interner, JAVASCRIPT_SCAN),
-            to: guard_id,
-            kind: EdgeKind::Resolved,
-            is_type_only: false,
-            symbol_flow: None,
-            raw_specifier: None,
-        };
-        graph.add_edge(declaration);
-        graph.add_edge(scan);
-        let mut affected = AffectedSet::compute(&[], &graph, SelectionTask::Typecheck);
+        });
+        graph
+    }
 
-        add_files_that_reach_taint(&mut affected, &graph);
+    fn files_reaching_taint(graph: &ImportGraph) -> Vec<String> {
+        let mut affected = AffectedSet::compute(&[], graph, SelectionTask::Typecheck);
+        add_files_that_reach_taint(&mut affected, graph);
+        paths(graph, affected.all_files().iter().copied())
+    }
+
+    #[test]
+    fn reach_of_test_function_taint_skips_the_declaration_edge() {
+        let graph = graph_with_edge_into_guard(OTHER, EdgeKind::PluginDeclaration);
+
+        assert_eq!(files_reaching_taint(&graph), [DECLARING_ONLY]);
+    }
+
+    #[test]
+    fn reach_of_test_function_taint_crosses_each_other_edge_kind_without_a_specifier() {
+        for kind in KINDS_OF_OTHER_EDGES {
+            let graph = graph_with_edge_into_guard(OTHER, kind);
+
+            assert_eq!(
+                files_reaching_taint(&graph),
+                [DECLARING_ONLY, OTHER],
+                "edge kind {kind:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn declaration_edge_does_not_make_a_file_imported_by_another_file() {
+        let graph = graph_with_edge_into_guard(OTHER, EdgeKind::PluginDeclaration);
+
+        let tainted = tainted_python_files_by_scope(&graph);
 
         assert_eq!(
-            paths(&graph, affected.all_files().iter().copied()),
+            paths(&graph, tainted.in_test_functions_only),
+            [DECLARING_ONLY]
+        );
+        assert!(tainted.at_import_time.is_empty());
+    }
+
+    #[test]
+    fn each_other_edge_kind_without_a_specifier_makes_a_file_imported_by_another_file() {
+        for kind in KINDS_OF_OTHER_EDGES {
+            let graph = graph_with_edge_into_guard(OTHER, kind);
+
+            let tainted = tainted_python_files_by_scope(&graph);
+
+            assert_eq!(
+                paths(&graph, tainted.at_import_time),
+                [DECLARING_ONLY],
+                "edge kind {kind:?}"
+            );
+            assert!(
+                tainted.in_test_functions_only.is_empty(),
+                "edge kind {kind:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn javascript_scan_edge_does_not_make_a_file_imported_by_another_python_file() {
+        let graph = graph_with_edge_into_guard(JAVASCRIPT_SCAN, EdgeKind::Resolved);
+
+        let tainted = tainted_python_files_by_scope(&graph);
+
+        assert_eq!(
+            paths(&graph, tainted.in_test_functions_only),
+            [DECLARING_ONLY]
+        );
+        assert_eq!(
+            files_reaching_taint(&graph),
             [DECLARING_ONLY, JAVASCRIPT_SCAN]
         );
     }

@@ -18,10 +18,9 @@ use soll_resolver::python::{PythonResolution, PythonResolver};
 use soll_resolver::python_index::{PythonModuleIndex, PythonRoots};
 
 use super::{
-    ancestors, parent, sys_path_of, PLUGIN_DECLARATION_EDGE_KIND, PYTEST_AFTER_DESELECT_HOOK,
-    PYTEST_CHECKER_PLUGIN, PYTEST_CONFIG_PARSED, PYTEST_ENTRY_POINT_REFERENCE,
-    PYTEST_NODE_ID_OUTSIDE_ROOTDIR, PYTEST_SESSION_CONFTEST, PYTEST_TEST,
-    PYTEST_UNREAD_DOCTEST_FILE, PYTEST_UNREAD_ENTRY_POINTS,
+    ancestors, parent, sys_path_of, PYTEST_AFTER_DESELECT_HOOK, PYTEST_CHECKER_PLUGIN,
+    PYTEST_CONFIG_PARSED, PYTEST_ENTRY_POINT_REFERENCE, PYTEST_NODE_ID_OUTSIDE_ROOTDIR,
+    PYTEST_SESSION_CONFTEST, PYTEST_TEST, PYTEST_UNREAD_DOCTEST_FILE, PYTEST_UNREAD_ENTRY_POINTS,
 };
 
 const PYTHON_SUFFIX: &str = ".py";
@@ -123,7 +122,7 @@ impl GraphReducer for PytestReducer {
                 add_load_edge(ctx, from, target, EdgeKind::Resolved);
             }
             for target in declared {
-                add_load_edge(ctx, from, target, PLUGIN_DECLARATION_EDGE_KIND);
+                add_load_edge(ctx, from, target, EdgeKind::PluginDeclaration);
             }
         }
         mark_session_conftests(ctx, rootdirs_of_conftest);
