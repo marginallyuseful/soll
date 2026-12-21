@@ -207,3 +207,16 @@ fn test_file_that_imports_the_declaring_file_is_selected() {
 
     assert_eq!(selected, [GUARD, OTHER]);
 }
+
+#[test]
+fn warm_graph_cache_keeps_the_selection_of_a_test_function_read() {
+    let body = format!("def test_x():\n    assert {UNRESOLVED_READ}\n");
+    let (path, content) = guard_with(&body);
+    let repository = repository_with(&[(path, content.as_str())]);
+
+    let cold = selected_by(repository.path(), UNRELATED_CHANGE);
+    let warm = selected_by(repository.path(), UNRELATED_CHANGE);
+
+    assert_eq!(cold, [GUARD]);
+    assert_eq!(warm, cold);
+}
