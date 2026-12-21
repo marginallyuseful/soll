@@ -1,0 +1,225 @@
+use std::path::Path;
+use std::process::{Command, Output};
+
+use tempfile::TempDir;
+
+const SOLL_TOML: &str = "[resolve]\nfile-relative = true\nworkspaces = false\npackage-manager = false\n\n[analysis]\nbarrels = true\n";
+
+const PACKAGE_JSON: &str =
+    "{\n  \"name\": \"trace-audit-fixture\",\n  \"private\": true,\n  \"type\": \"module\"\n}\n";
+
+const BARREL_SOURCES: &[(&str, &str)] = &[
+    ("soll.toml", SOLL_TOML),
+    ("package.json", PACKAGE_JSON),
+    ("src/a.mjs", "export const a = 1;\n"),
+    (
+        "src/b.mjs",
+        "throw new Error(\"b.mjs top-level failure\");\nexport const b = 2;\n",
+    ),
+    (
+        "src/index.mjs",
+        "export { a } from \"./a.mjs\";\nexport { b } from \"./b.mjs\";\n",
+    ),
+    (
+        "test/a.test.mjs",
+        "import test from \"node:test\";\nimport assert from \"node:assert/strict\";\nimport { a } from \"../src/index.mjs\";\n\ntest(\"a\", () => {\n  assert.equal(a, 1);\n});\n",
+    ),
+    ("src/lazy.mjs", "export const lazy = 3;\n"),
+    (
+        "test/lazy.test.mjs",
+        "import test from \"node:test\";\nimport assert from \"node:assert/strict\";\n\nasync function neverCalled() {\n  return import(\"../src/lazy.mjs\");\n}\n\ntest(\"lazy\", () => {\n  assert.equal(typeof neverCalled, \"function\");\n});\n",
+    ),
+];
+
+fn git(root: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .unwrap_or_else(|error| panic!("git {}: {error}", args.join(" ")));
+    assert!(
+        output.status.success(),
+        "git {} failed: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn committed_repo(sources: &[(&str, &str)]) -> TempDir {
+    let dir = TempDir::new().expect("create temp dir");
+    let root = dir.path();
+    for (path, content) in sources {
+        let full = root.join(path);
+        std::fs::create_dir_all(full.parent().expect("fixture path has a parent")).unwrap();
+        std::fs::write(full, content).unwrap();
+    }
+    git(root, &["init", "--initial-branch=main"]);
+    git(root, &["config", "user.email", "test@test.com"]);
+    git(root, &["config", "user.name", "Test"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "init"]);
+    dir
+}
+
+fn soll(root: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(args)
+        .current_dir(root)
+        .output()
+        .expect("spawn soll binary")
+}
+
+fn envelope(output: &Output) -> serde_json::Value {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    serde_json::from_str(&stdout).unwrap_or_else(|error| {
+        panic!(
+            "soll output was not valid JSON: {error}\nstdout: {stdout}\nstderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+    })
+}
+
+fn audit_json(root: &Path, test: &str) -> serde_json::Value {
+    let output = soll(
+        root,
+        &[
+            "audit", "--test", test, "--json", "--", "node", "--test", test,
+        ],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "audit must exit 0 when it ran\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    envelope(&output)
+}
+
+fn strings(value: &serde_json::Value) -> Vec<String> {
+    value
+        .as_array()
+        .expect("array")
+        .iter()
+        .map(|item| item.as_str().expect("string").to_string())
+        .collect()
+}
+
+fn miss_paths(report: &serde_json::Value) -> Vec<String> {
+    report["data"]["misses"]
+        .as_array()
+        .expect("misses array")
+        .iter()
+        .map(|miss| miss["path"].as_str().expect("miss path").to_string())
+        .collect()
+}
+
+#[test]
+fn affected_for_a_change_of_b_skips_the_test_that_loads_b_through_the_barrel() {
+    let repo = committed_repo(BARREL_SOURCES);
+    let output = soll(repo.path(), &["affected", "--changed", "src/b.mjs"]);
+    let files: Vec<String> = envelope(&output)["data"]["files"]
+        .as_array()
+        .expect("files array")
+        .iter()
+        .map(|file| file["path"].as_str().expect("path").to_string())
+        .collect();
+    assert_eq!(files, vec!["src/b.mjs", "src/index.mjs"]);
+}
+
+#[test]
+fn the_barrel_fixture_test_fails_with_the_error_of_b() {
+    let repo = committed_repo(BARREL_SOURCES);
+    let output = Command::new("node")
+        .args(["--test", "test/a.test.mjs"])
+        .current_dir(repo.path())
+        .output()
+        .expect("spawn node");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_ne!(output.status.code(), Some(0));
+    assert!(text.contains("b.mjs top-level failure"), "{text}");
+}
+
+#[test]
+fn audit_reports_the_module_that_the_barrel_loads_as_a_static_miss() {
+    let repo = committed_repo(BARREL_SOURCES);
+    let report = audit_json(repo.path(), "test/a.test.mjs");
+    assert_eq!(report["ok"], true);
+    assert_eq!(report["data"]["test"], "test/a.test.mjs");
+    assert_eq!(miss_paths(&report), vec!["src/b.mjs"]);
+    assert_eq!(strings(&report["data"]["overSelections"]).len(), 0);
+}
+
+#[test]
+fn audit_reports_the_command_exit_code_and_still_exits_zero() {
+    let repo = committed_repo(BARREL_SOURCES);
+    let report = audit_json(repo.path(), "test/a.test.mjs");
+    assert_eq!(report["data"]["exitCode"], 1);
+}
+
+#[test]
+fn audit_reports_a_closure_file_that_the_run_did_not_read_as_an_over_selection() {
+    let repo = committed_repo(BARREL_SOURCES);
+    let report = audit_json(repo.path(), "test/lazy.test.mjs");
+    assert_eq!(report["data"]["exitCode"], 0);
+    assert_eq!(miss_paths(&report), Vec::<String>::new());
+    assert_eq!(
+        strings(&report["data"]["overSelections"]),
+        vec!["src/lazy.mjs"]
+    );
+}
+
+#[test]
+fn audit_prints_a_sorted_text_report_without_json() {
+    let repo = committed_repo(BARREL_SOURCES);
+    let output = soll(
+        repo.path(),
+        &[
+            "audit",
+            "--test",
+            "test/a.test.mjs",
+            "--",
+            "node",
+            "--test",
+            "test/a.test.mjs",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("test/a.test.mjs"), "{text}");
+    assert!(text.contains("src/b.mjs"), "{text}");
+}
+
+#[test]
+fn audit_output_is_identical_between_runs() {
+    let repo = committed_repo(BARREL_SOURCES);
+    let first = audit_json(repo.path(), "test/a.test.mjs");
+    let second = audit_json(repo.path(), "test/a.test.mjs");
+    assert_eq!(first["data"], second["data"]);
+}
+
+#[test]
+fn audit_exits_non_zero_when_the_command_cannot_start() {
+    let repo = committed_repo(BARREL_SOURCES);
+    let output = soll(
+        repo.path(),
+        &[
+            "audit",
+            "--test",
+            "test/a.test.mjs",
+            "--",
+            "soll-audit-command-that-does-not-exist",
+        ],
+    );
+    assert_ne!(output.status.code(), Some(0));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("soll-audit-command-that-does-not-exist"),
+        "{stderr}"
+    );
+}
