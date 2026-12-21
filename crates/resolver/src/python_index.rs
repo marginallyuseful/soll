@@ -90,11 +90,20 @@ impl PythonRootSet {
             .any(|group| group.members.contains(directory))
     }
 
-    /// Lists each root of each group. A directory in two groups appears twice.
+    /// Lists each root once, in the order of the first group that has it.
+    /// A root is skipped when an earlier group has it, so no call copies the roots.
     pub fn iter(&self) -> impl Iterator<Item = &str> {
         self.groups
             .iter()
-            .flat_map(|group| group.roots.iter().map(String::as_str))
+            .enumerate()
+            .flat_map(|(position, group)| {
+                let earlier = &self.groups[..position];
+                group
+                    .roots
+                    .iter()
+                    .map(String::as_str)
+                    .filter(move |root| !earlier.iter().any(|other| other.members.contains(*root)))
+            })
     }
 
     /// Gives the groups of the set, so a caller can add them to another set.
