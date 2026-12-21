@@ -18,9 +18,10 @@ use soll_resolver::python::{PythonResolution, PythonResolver};
 use soll_resolver::python_index::{PythonModuleIndex, PythonRoots};
 
 use super::{
-    ancestors, parent, sys_path_of, PYTEST_AFTER_DESELECT_HOOK, PYTEST_CHECKER_PLUGIN,
-    PYTEST_CONFIG_PARSED, PYTEST_ENTRY_POINT_REFERENCE, PYTEST_NODE_ID_OUTSIDE_ROOTDIR,
-    PYTEST_SESSION_CONFTEST, PYTEST_TEST, PYTEST_UNREAD_DOCTEST_FILE, PYTEST_UNREAD_ENTRY_POINTS,
+    ancestors, parent, sys_path_of, PLUGIN_DECLARATION_EDGE_KIND, PYTEST_AFTER_DESELECT_HOOK,
+    PYTEST_CHECKER_PLUGIN, PYTEST_CONFIG_PARSED, PYTEST_ENTRY_POINT_REFERENCE,
+    PYTEST_NODE_ID_OUTSIDE_ROOTDIR, PYTEST_SESSION_CONFTEST, PYTEST_TEST,
+    PYTEST_UNREAD_DOCTEST_FILE, PYTEST_UNREAD_ENTRY_POINTS,
 };
 
 const PYTHON_SUFFIX: &str = ".py";
@@ -76,8 +77,7 @@ impl GraphReducer for PytestReducer {
         mark_after_deselect_hooks(ctx);
 
         let plugin_declarations = test_files_that_declare_plugins(ctx, &projects);
-        let mut loaded_for_each_test = plugin_module_files(ctx, &projects, &tracked);
-        loaded_for_each_test.extend(plugin_declarations.iter().cloned());
+        let loaded_for_each_test = plugin_module_files(ctx, &projects, &tracked);
         let mut rootdirs_of_conftest: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let scoped = projects.with_scope_cache();
 
@@ -101,6 +101,11 @@ impl GraphReducer for PytestReducer {
                 loaded.extend(loaded_for_each_test.iter().cloned());
             }
             loaded.remove(path);
+            let declared: Vec<&String> = plugin_declarations
+                .iter()
+                .filter(|declaring| is_test && declaring.as_str() != path.as_str())
+                .filter(|declaring| !loaded.contains(*declaring))
+                .collect();
 
             let from = node_of(ctx, path);
             if let (true, Some(node)) = (is_test, ctx.graph.node_mut(from)) {
@@ -115,19 +120,26 @@ impl GraphReducer for PytestReducer {
                 }
             }
             for target in &loaded {
-                let to = node_of(ctx, target);
-                ctx.graph.add_edge(FileEdge {
-                    from,
-                    to,
-                    kind: EdgeKind::Resolved,
-                    is_type_only: false,
-                    symbol_flow: None,
-                    raw_specifier: None,
-                });
+                add_load_edge(ctx, from, target, EdgeKind::Resolved);
+            }
+            for target in declared {
+                add_load_edge(ctx, from, target, PLUGIN_DECLARATION_EDGE_KIND);
             }
         }
         mark_session_conftests(ctx, rootdirs_of_conftest);
     }
+}
+
+fn add_load_edge(ctx: &mut ReducerContext<'_>, from: FileId, target: &str, kind: EdgeKind) {
+    let to = node_of(ctx, target);
+    ctx.graph.add_edge(FileEdge {
+        from,
+        to,
+        kind,
+        is_type_only: false,
+        symbol_flow: None,
+        raw_specifier: None,
+    });
 }
 
 fn mark_session_conftests(

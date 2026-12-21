@@ -10,56 +10,158 @@ use soll_graph::types::FileNode;
 use soll_graph::ImportGraph;
 use soll_parser::python::{
     PythonFixtureValue, PythonSiteClass, PythonSiteKind, PYTHON_COMPUTED_FIXTURE_NAMES,
-    PYTHON_FIXTURES, PYTHON_PARAMETRIZED, PYTHON_SITES, PYTHON_TEMP_PARAM_USES,
+    PYTHON_FIXTURES, PYTHON_PARAMETRIZED, PYTHON_SITES, PYTHON_TEMP_PARAM_USES, PYTHON_TEST_BODIES,
 };
-use soll_plugin::builtins::pytest::PYTEST_TEST;
+use soll_plugin::builtins::pytest::{is_plugin_declaration_edge, PYTEST_TEST};
+
+/// The tainted Python files, split by the place where the taint runs.
+pub struct TaintedFiles {
+    /// Files with a site that runs when pytest imports the file, or with a taint that has no known place.
+    pub at_import_time: Vec<FileId>,
+    /// Files whose every site is inside a test function that pytest calls after collection.
+    pub in_test_functions_only: Vec<FileId>,
+}
 
 /// Returns each Python file and doctest text file with a site of unknown reach, each Python file
 /// above the parse limit, and each collected or fixture-defining file with an unresolved reader call.
 /// Such a file can import or read any file, so a change anywhere can change its behaviour.
-#[allow(clippy::disallowed_methods)]
 pub fn tainted_python_files(graph: &ImportGraph) -> Vec<FileId> {
-    let fixtures = TemporaryFixtures::of(graph);
-    graph
-        .nodes()
-        .filter(|node| is_python_or_doctest_text(node.path.as_str()))
-        .filter(|node| {
-            node.annotations.has(&NON_LITERAL_IMPORTS)
-                || node.annotations.get(&PYTHON_OVERSIZED).unwrap_or_default()
-                || is_test_code_with_an_unresolved_read(node)
-                || fixtures.has_an_unresolved_parameter_site(node)
-                || fixtures.uses_a_repository_bound_temporary_name(node)
-        })
-        .map(|node| node.file_id)
+    let tainted = tainted_python_files_by_scope(graph);
+    tainted
+        .at_import_time
+        .into_iter()
+        .chain(tainted.in_test_functions_only)
         .collect()
 }
 
+/// Splits the tainted files like [`tainted_python_files`] by the place of their sites.
+/// A site counts as a test function site only when it lies inside the body of a test function.
+/// Every other site, and every taint without a site, counts as import time.
+#[allow(clippy::disallowed_methods)]
+pub fn tainted_python_files_by_scope(graph: &ImportGraph) -> TaintedFiles {
+    let fixtures = TemporaryFixtures::of(graph);
+    let mut tainted = TaintedFiles {
+        at_import_time: Vec::new(),
+        in_test_functions_only: Vec::new(),
+    };
+    for node in graph
+        .nodes()
+        .filter(|node| is_python_or_doctest_text(node.path.as_str()))
+    {
+        match taint_scope(node, &fixtures) {
+            Some(TaintScope::ImportTime) => tainted.at_import_time.push(node.file_id),
+            Some(TaintScope::TestFunctionsOnly) => {
+                tainted.in_test_functions_only.push(node.file_id)
+            }
+            None => {}
+        }
+    }
+    tainted
+}
+
 /// Adds each file that reaches a tainted Python file to `affected`.
+/// A file with taint in test functions only does not reach through the plugin declaration edge,
+/// because pytest calls a test function after it collected the session.
 /// The caller calls it only for a non-empty change, because each change can reach a tainted file.
 pub fn add_files_that_reach_taint(affected: &mut AffectedSet, graph: &ImportGraph) {
-    let tainted = tainted_python_files(graph);
-    if tainted.is_empty() {
-        return;
+    let tainted = tainted_python_files_by_scope(graph);
+    if !tainted.at_import_time.is_empty() {
+        let reaching =
+            AffectedSet::compute(&tainted.at_import_time, graph, SelectionTask::Typecheck);
+        affected.union_extend(reaching.all_files().iter().copied());
     }
-    let reaching = AffectedSet::compute(&tainted, graph, SelectionTask::Typecheck);
-    affected.union_extend(reaching.all_files().iter().copied());
+    affected.union_extend(files_reaching_past_declarations(
+        graph,
+        &tainted.in_test_functions_only,
+    ));
+}
+
+fn files_reaching_past_declarations(graph: &ImportGraph, tainted: &[FileId]) -> HashSet<FileId> {
+    let tainted_here: HashSet<FileId> = tainted.iter().copied().collect();
+    let mut reaching = tainted_here.clone();
+    let mut pending = tainted.to_vec();
+    while let Some(file) = pending.pop() {
+        let skips_declarations = tainted_here.contains(&file);
+        for edge in graph.imported_by(file) {
+            if skips_declarations && is_plugin_declaration_edge(edge) {
+                continue;
+            }
+            if reaching.insert(edge.from) {
+                pending.push(edge.from);
+            }
+        }
+    }
+    reaching
+}
+
+enum TaintScope {
+    ImportTime,
+    TestFunctionsOnly,
+}
+
+type Span = (u32, u32);
+
+fn taint_scope(node: &FileNode, fixtures: &TemporaryFixtures) -> Option<TaintScope> {
+    let imports = non_literal_import_spans(node);
+    let reads = unresolved_read_spans(node);
+    let test_bodies = test_body_spans(node);
+    let is_outside_test_bodies = |span: &Span| !is_inside_any(&test_bodies, *span);
+    let runs_at_import = node.annotations.get(&PYTHON_OVERSIZED).unwrap_or_default()
+        || fixtures.has_an_unresolved_parameter_site(node)
+        || fixtures.uses_a_repository_bound_temporary_name(node)
+        || imports.iter().any(is_outside_test_bodies)
+        || reads.iter().any(is_outside_test_bodies);
+    if runs_at_import {
+        Some(TaintScope::ImportTime)
+    } else if imports.is_empty() && reads.is_empty() {
+        None
+    } else {
+        Some(TaintScope::TestFunctionsOnly)
+    }
+}
+
+fn is_inside_any(bodies: &[Span], (start, end): Span) -> bool {
+    bodies
+        .iter()
+        .any(|(body_start, body_end)| *body_start <= start && end <= *body_end)
+}
+
+fn non_literal_import_spans(node: &FileNode) -> Vec<Span> {
+    node.annotations
+        .get(&NON_LITERAL_IMPORTS)
+        .unwrap_or_default()
+        .iter()
+        .map(|site| (site.start, site.end))
+        .collect()
+}
+
+fn test_body_spans(node: &FileNode) -> Vec<Span> {
+    node.annotations
+        .get(&PYTHON_TEST_BODIES)
+        .unwrap_or_default()
+        .iter()
+        .map(|body| (body.start, body.end))
+        .collect()
 }
 
 fn is_test_code(node: &FileNode) -> bool {
     node.annotations.has(&PYTEST_TEST) || node.annotations.has(&PYTHON_FIXTURES)
 }
 
-fn is_test_code_with_an_unresolved_read(node: &FileNode) -> bool {
-    is_test_code(node)
-        && node
-            .annotations
-            .get(&PYTHON_SITES)
-            .unwrap_or_default()
-            .iter()
-            .any(|site| {
-                site.kind == PythonSiteKind::ReaderUnresolved
-                    && !matches!(site.class, Some(PythonSiteClass::Bounded(_)))
-            })
+fn unresolved_read_spans(node: &FileNode) -> Vec<Span> {
+    if !is_test_code(node) {
+        return Vec::new();
+    }
+    node.annotations
+        .get(&PYTHON_SITES)
+        .unwrap_or_default()
+        .iter()
+        .filter(|site| {
+            site.kind == PythonSiteKind::ReaderUnresolved
+                && !matches!(site.class, Some(PythonSiteClass::Bounded(_)))
+        })
+        .map(|site| (site.start, site.end))
+        .collect()
 }
 
 const BUILTIN_TEMPORARY_NAMES: [&str; 4] =
@@ -168,8 +270,9 @@ fn is_temporary(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use soll_core::{Annotations, Interner, RootRelativePath};
-    use soll_parser::python::{PythonBound, PythonSite};
+    use soll_core::{Annotations, Interner, ModuleSpecifier, RootRelativePath};
+    use soll_graph::types::{EdgeKind, FileEdge};
+    use soll_parser::python::{PythonBound, PythonSite, PythonTestLiteral};
 
     const BOUNDED_READER: &str = "tests/test_bounded.py";
     const UNBOUNDED_READER: &str = "tests/test_unbounded.py";
@@ -218,5 +321,95 @@ mod tests {
             .collect();
 
         assert_eq!(tainted, [UNBOUNDED_READER]);
+    }
+
+    const GUARD: &str = "tests/test_guard.py";
+    const DECLARING_ONLY: &str = "tests/test_declaring_only.py";
+    const OTHER: &str = "tests/test_other.py";
+    const IMPORTER: &str = "tests/test_importer.py";
+
+    fn with_test_body(mut node: FileNode, start: u32, end: u32) -> FileNode {
+        node.annotations.set(
+            &PYTHON_TEST_BODIES,
+            &vec![PythonTestLiteral {
+                value: "test_x".to_string(),
+                start,
+                end,
+            }],
+        );
+        node
+    }
+
+    fn plain_node(interner: &mut Interner, path: &str) -> FileNode {
+        FileNode {
+            file_id: FileId::new(interner.intern(path)),
+            path: RootRelativePath::new(path),
+            annotations: Annotations::new(),
+        }
+    }
+
+    fn paths(graph: &ImportGraph, files: impl IntoIterator<Item = FileId>) -> Vec<String> {
+        let mut paths: Vec<String> = files
+            .into_iter()
+            .filter_map(|file| graph.node(file))
+            .map(|node| node.path.as_str().to_string())
+            .collect();
+        paths.sort();
+        paths
+    }
+
+    #[test]
+    fn reader_inside_a_test_body_taints_in_test_functions_only() {
+        let mut interner = Interner::new();
+        let mut graph = ImportGraph::new();
+        let inside = collected_test_with_reader(&mut interner, GUARD, PythonSiteClass::Unbounded);
+        graph.add_node(with_test_body(inside, 0, 5));
+        let outside = collected_test_with_reader(&mut interner, OTHER, PythonSiteClass::Unbounded);
+        graph.add_node(with_test_body(outside, 1, 5));
+
+        let tainted = tainted_python_files_by_scope(&graph);
+
+        assert_eq!(paths(&graph, tainted.in_test_functions_only), [GUARD]);
+        assert_eq!(paths(&graph, tainted.at_import_time), [OTHER]);
+    }
+
+    #[test]
+    fn reach_of_test_function_taint_skips_the_declaration_edge_only() {
+        let mut interner = Interner::new();
+        let mut graph = ImportGraph::new();
+        let guard =
+            collected_test_with_reader(&mut interner, DECLARING_ONLY, PythonSiteClass::Unbounded);
+        graph.add_node(with_test_body(guard, 0, 5));
+        for path in [OTHER, IMPORTER] {
+            graph.add_node(plain_node(&mut interner, path));
+        }
+        let file = |interner: &mut Interner, path: &str| FileId::new(interner.intern(path));
+        let guard_id = file(&mut interner, DECLARING_ONLY);
+        let declaration = FileEdge {
+            from: file(&mut interner, OTHER),
+            to: guard_id,
+            kind: EdgeKind::SideEffect,
+            is_type_only: false,
+            symbol_flow: None,
+            raw_specifier: None,
+        };
+        let import = FileEdge {
+            from: file(&mut interner, IMPORTER),
+            to: guard_id,
+            kind: EdgeKind::Resolved,
+            is_type_only: false,
+            symbol_flow: None,
+            raw_specifier: Some(ModuleSpecifier::new(interner.intern(DECLARING_ONLY))),
+        };
+        graph.add_edge(declaration);
+        graph.add_edge(import);
+        let mut affected = AffectedSet::compute(&[], &graph, SelectionTask::Typecheck);
+
+        add_files_that_reach_taint(&mut affected, &graph);
+
+        assert_eq!(
+            paths(&graph, affected.all_files().iter().copied()),
+            [DECLARING_ONLY, IMPORTER]
+        );
     }
 }
