@@ -4,9 +4,9 @@
 //! imported name that is a submodule. The specifier loop keeps one file for each import, so this
 //! reducer resolves the Python imports and adds one edge for each file.
 
-use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use soll_core::annotations::{AnnotationKey, Annotations, TypeTag};
@@ -24,7 +24,7 @@ use soll_parser::types::ImportRecord;
 use soll_resolver::python::{
     FollowedFile, FollowedImport, PythonResolution, PythonResolver, StringTargetKind,
 };
-use soll_resolver::python_index::{PythonModuleIndex, PythonRoots};
+use soll_resolver::python_index::{PythonModuleIndex, PythonRootGroup, PythonRootSet, PythonRoots};
 
 use crate::reducer::cache::ReducerCache;
 use crate::reducer::traits::GraphReducer;
@@ -49,7 +49,8 @@ pub const PYTHON_DIRECTORY_DEPENDENCIES: AnnotationKey<Vec<String>> = Annotation
 pub use crate::reducer::builtins::directory_limit::DIRECTORY_EDGE_LIMIT;
 
 /// Gives the directories that a test runner puts on `sys.path` for one file. `""` is the repository root.
-pub type SysPathLookup = Box<dyn Fn(&str) -> Vec<String>>;
+/// Return the same [`PythonRootGroup`] for each file that has the same directories, so no call copies them.
+pub type SysPathLookup = Box<dyn Fn(&str) -> PythonRootSet>;
 
 /// Reads the repository once and returns the [`SysPathLookup`] of its test runner.
 /// The arguments are the repository root, the sorted tracked paths, the file system and the cache of the build.
@@ -216,7 +217,7 @@ impl Reach {
 
 struct Importer<'r> {
     path: &'r str,
-    roots: &'r [String],
+    roots: PythonRootSet,
     resolver: PythonResolver<'r>,
 }
 
@@ -248,7 +249,7 @@ struct Repository<'a> {
     vfs: &'a dyn Vfs,
     tracked: Vec<&'a str>,
     index: PythonModuleIndex,
-    roots: Vec<String>,
+    roots: Rc<PythonRootGroup>,
     script_directories: FxHashSet<String>,
     runner_sys_path: Option<SysPathLookup>,
 }
@@ -275,14 +276,16 @@ impl<'a> Repository<'a> {
             index: PythonModuleIndex::build(&tracked),
             runner_sys_path: runner_sys_path.map(|discover| discover(root, &tracked, vfs, cache)),
             tracked,
-            roots: discovered.roots,
+            roots: Rc::new(PythonRootGroup::new(discovered.roots.clone())),
             script_directories,
         };
+        let mut roots = discovered.roots;
         for directory in repository.sys_path_directories(importers) {
-            if !repository.roots.contains(&directory) {
-                repository.roots.push(directory);
+            if !roots.contains(&directory) {
+                roots.push(directory);
             }
         }
+        repository.roots = Rc::new(PythonRootGroup::new(roots));
         (repository, discovered.diagnostics)
     }
 
@@ -301,7 +304,7 @@ impl<'a> Repository<'a> {
                     importer.path.as_str(),
                     &reference.anchor,
                     &reference.path,
-                    &self.roots,
+                    &PythonRootSet::new(vec![Rc::clone(&self.roots)]),
                 );
                 directories.extend(
                     paths
@@ -327,7 +330,7 @@ impl<'a> Repository<'a> {
         };
         let importer = Importer {
             path,
-            roots: &roots,
+            roots: roots.clone(),
             resolver: PythonResolver::new(&self.index, &roots)
                 .reading_files(self.root, self.vfs)
                 .with_import_records(&import_records),
@@ -441,7 +444,7 @@ impl<'a> Repository<'a> {
         reach: &mut Reach,
         importer: &str,
         prefix: &PythonPathBase,
-        roots: &[String],
+        roots: &PythonRootSet,
     ) {
         for directory in self.referenced_paths(importer, &prefix.anchor, &prefix.path, roots) {
             if !self.has_file(&directory) && !self.files_below(&directory).is_empty() {
@@ -461,26 +464,19 @@ impl<'a> Repository<'a> {
         }
     }
 
-    fn roots_of(&self, importer: &str) -> Cow<'_, [String]> {
-        let script_directories = ancestors(parent(importer))
+    fn roots_of(&self, importer: &str) -> PythonRootSet {
+        let script_directories: Vec<String> = ancestors(parent(importer))
             .filter(|directory| self.script_directories.contains(*directory))
-            .map(str::to_string);
-        let runner_directories = self
-            .runner_sys_path
-            .iter()
-            .flat_map(|sys_path_of| sys_path_of(importer));
-        let mut seen: FxHashSet<String> = self.roots.iter().cloned().collect();
-        let mut own: Vec<String> = Vec::new();
-        for directory in script_directories.chain(runner_directories) {
-            if seen.insert(directory.clone()) {
-                own.push(directory);
-            }
+            .map(str::to_string)
+            .collect();
+        let mut groups = vec![Rc::clone(&self.roots)];
+        if !script_directories.is_empty() {
+            groups.push(Rc::new(PythonRootGroup::new(script_directories)));
         }
-        if own.is_empty() {
-            Cow::Borrowed(&self.roots)
-        } else {
-            Cow::Owned(self.roots.iter().cloned().chain(own).collect())
+        if let Some(sys_path_of) = &self.runner_sys_path {
+            groups.extend(sys_path_of(importer).into_groups());
         }
+        PythonRootSet::new(groups)
     }
 
     fn add_bounded_modules(&self, reach: &mut Reach, importer: &Importer<'_>, bound: &PythonBound) {
@@ -502,7 +498,7 @@ impl<'a> Repository<'a> {
     }
 
     fn add_modules_with_prefix(&self, reach: &mut Reach, importer: &Importer<'_>, prefix: &str) {
-        for module in self.modules_with_prefix(importer.roots, prefix) {
+        for module in self.modules_with_prefix(&importer.roots, prefix) {
             let resolution = importer.resolver.resolve(importer.path, &module, &[]);
             reach.add(resolution, BOUNDED_IMPORT);
         }
@@ -536,10 +532,10 @@ impl<'a> Repository<'a> {
         }
     }
 
-    fn modules_with_prefix(&self, roots: &[String], prefix: &str) -> BTreeSet<String> {
+    fn modules_with_prefix(&self, roots: &PythonRootSet, prefix: &str) -> BTreeSet<String> {
         let path_prefix = prefix.replace('.', "/");
         let mut modules = BTreeSet::new();
-        for root in roots {
+        for root in roots.iter() {
             let start = if root.is_empty() {
                 path_prefix.clone()
             } else {
@@ -560,7 +556,7 @@ impl<'a> Repository<'a> {
         importer: &str,
         anchor: &PythonPathAnchor,
         relative: &str,
-        roots: &[String],
+        roots: &PythonRootSet,
     ) -> Vec<String> {
         let bases: Vec<String> = match anchor {
             PythonPathAnchor::FileDir => vec![parent(importer).to_string()],
@@ -575,11 +571,11 @@ impl<'a> Repository<'a> {
             .collect()
     }
 
-    fn module_files(&self, importer: &str, module: &str, roots: &[String]) -> Vec<String> {
+    fn module_files(&self, importer: &str, module: &str, roots: &PythonRootSet) -> Vec<String> {
         let name = module.trim_start_matches('.');
         let level = module.len() - name.len();
         let bases: Vec<&str> = match level {
-            0 => roots.iter().map(String::as_str).collect(),
+            0 => roots.iter().collect(),
             _ => ancestors(parent(importer))
                 .nth(level - 1)
                 .into_iter()

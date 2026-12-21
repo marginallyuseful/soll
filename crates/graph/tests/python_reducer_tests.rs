@@ -20,6 +20,7 @@ use soll_graph::reducer::types::ReducerContext;
 use soll_graph::types::{EdgeKind, ImportGraph};
 use soll_parser::python::{PythonTestLiteral, PYTHON_TEST_LITERALS};
 use soll_parser::types::ParsedFile;
+use soll_resolver::python_index::PythonRootSet;
 
 const ROOT: &str = "/project";
 const EMPTY: &str = "";
@@ -75,9 +76,9 @@ fn tests_directory_on_sys_path(
 ) -> SysPathLookup {
     Box::new(|path| {
         if path.starts_with("tests/") {
-            vec!["tests".to_string()]
+            vec!["tests".to_string()].into()
         } else {
-            Vec::new()
+            PythonRootSet::default()
         }
     })
 }

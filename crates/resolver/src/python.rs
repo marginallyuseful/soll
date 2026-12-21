@@ -13,7 +13,9 @@ use std::slice;
 use icu_normalizer::ComposingNormalizerBorrowed;
 use soll_core::vfs::Vfs;
 
-use crate::python_index::{module_name, split_parent, ModuleCandidates, PythonModuleIndex};
+use crate::python_index::{
+    module_name, split_parent, ModuleCandidates, PythonModuleIndex, PythonRootSet,
+};
 use crate::python_startup::is_startup_module;
 
 const PACKAGE_INIT: &str = "__init__";
@@ -104,7 +106,7 @@ pub enum StringTargetKind {
 /// The working directory of a test run is such a directory, and soll cannot see it.
 pub struct PythonResolver<'a> {
     index: &'a PythonModuleIndex,
-    roots: &'a [String],
+    roots: PythonRootSet,
     files: Option<RepositoryFiles<'a>>,
     import_records: Option<ImportRecordProvider<'a>>,
     extending_packages: RefCell<HashMap<String, bool>>,
@@ -152,10 +154,10 @@ impl<'a> PythonResolver<'a> {
     ///
     /// Python puts the directory of a script first on `sys.path`. For a script, the caller adds
     /// that directory to `roots`.
-    pub fn new(index: &'a PythonModuleIndex, roots: &'a [String]) -> Self {
+    pub fn new(index: &'a PythonModuleIndex, roots: impl Into<PythonRootSet>) -> Self {
         Self {
             index,
-            roots,
+            roots: roots.into(),
             files: None,
             import_records: None,
             extending_packages: RefCell::default(),
@@ -183,13 +185,10 @@ impl<'a> PythonResolver<'a> {
         }
     }
 
-    fn with_roots<'r>(&self, roots: &'r [String]) -> PythonResolver<'r>
-    where
-        'a: 'r,
-    {
+    fn with_roots(&self, roots: &[String]) -> PythonResolver<'a> {
         PythonResolver {
             index: self.index,
-            roots,
+            roots: roots.into(),
             files: self.files,
             import_records: self.import_records,
             extending_packages: RefCell::default(),
@@ -265,7 +264,7 @@ impl<'a> PythonResolver<'a> {
             Err(outcome) => return outcome,
         };
         if search.target_has_code {
-            if !search.packages.is_empty() {
+            if search.has_packages() {
                 search.portion_modules.push(specifier.to_string());
             }
             search.add_each_submodule();
@@ -287,11 +286,11 @@ impl<'a> PythonResolver<'a> {
         let module_path = specifier.trim_start_matches('.');
         let level = specifier.len() - module_path.len();
         let mut search = if level == 0 {
-            Search::from_roots(self.index, self.roots, specifier, names)
+            Search::from_roots(self.index, &self.roots, specifier, names)
         } else {
             match self.relative_packages(importer, level) {
                 Some(packages) => {
-                    Search::from_packages(self.index, self.roots, specifier, names, packages)
+                    Search::from_packages(self.index, &self.roots, specifier, names, packages)
                 }
                 None => {
                     return Err(unresolved(
@@ -352,7 +351,7 @@ impl<'a> PythonResolver<'a> {
             Ok(search) => search,
             Err(outcome) => return outcome,
         };
-        if search.probe(MAIN_MODULE).is_none() && !search.packages.is_empty() {
+        if search.probe(MAIN_MODULE).is_none() && search.has_packages() {
             search.portion_modules.push(qualify(dotted, MAIN_MODULE));
         }
         search.finish(importer, top_level_name(dotted))
@@ -367,7 +366,7 @@ impl<'a> PythonResolver<'a> {
         }
         let segments: Vec<&str> = dotted.split('.').collect();
         let top_level = segments[0];
-        let mut search = Search::from_roots(self.index, self.roots, dotted, &[]);
+        let mut search = Search::from_roots(self.index, &self.roots, dotted, &[]);
         let matched = search.descend_each(&segments);
         if matched < segments.len() {
             let module = || dotted_prefix(dotted, matched + 1).to_string();
@@ -692,25 +691,25 @@ impl<'a> PythonResolver<'a> {
     }
 
     fn is_root(&self, directory: &str) -> bool {
-        self.roots.iter().any(|root| root == directory)
+        self.roots.contains(directory)
     }
 
     fn roots_have(&self, name: &str) -> bool {
-        self.roots
-            .iter()
-            .any(|root| self.index.lookup(root, name).is_some())
+        self.index
+            .directories_with(name)
+            .any(|directory| self.roots.contains(directory))
     }
 
     fn relative_packages<'s>(&'s self, importer: &'s str, level: usize) -> Option<Vec<&'s str>> {
         let base = relative_base(importer, level)?;
         let mut packages = vec![base];
         let mut is_below_a_root = false;
-        for root in self.roots {
+        for root in directories_above(base).filter(|root| self.roots.contains(root)) {
             let Some(name) = path_below(base, root) else {
                 continue;
             };
             is_below_a_root = true;
-            for package in directories_named(self.index, self.roots, name) {
+            for package in directories_named(self.index, &self.roots, name) {
                 if !packages.contains(&package) {
                     packages.push(package);
                 }
@@ -785,12 +784,17 @@ impl From<PythonResolution> for Outcome {
     }
 }
 
+enum Packages<'s> {
+    Roots,
+    Listed(Vec<&'s str>),
+}
+
 struct Search<'s> {
     index: &'s PythonModuleIndex,
-    roots: &'s [String],
+    roots: &'s PythonRootSet,
     specifier: &'s str,
     names: &'s [&'s str],
-    packages: Vec<&'s str>,
+    packages: Packages<'s>,
     files: BTreeSet<&'s str>,
     compiled: BTreeSet<&'s str>,
     is_first_party: bool,
@@ -807,7 +811,7 @@ struct Matched<'s> {
 impl<'s> Search<'s> {
     fn from_roots(
         index: &'s PythonModuleIndex,
-        roots: &'s [String],
+        roots: &'s PythonRootSet,
         specifier: &'s str,
         names: &'s [&'s str],
     ) -> Self {
@@ -816,7 +820,7 @@ impl<'s> Search<'s> {
             roots,
             specifier,
             names,
-            packages: roots.iter().map(String::as_str).collect(),
+            packages: Packages::Roots,
             files: BTreeSet::new(),
             compiled: BTreeSet::new(),
             is_first_party: false,
@@ -827,7 +831,7 @@ impl<'s> Search<'s> {
 
     fn from_packages(
         index: &'s PythonModuleIndex,
-        roots: &'s [String],
+        roots: &'s PythonRootSet,
         specifier: &'s str,
         names: &'s [&'s str],
         packages: Vec<&'s str>,
@@ -840,7 +844,7 @@ impl<'s> Search<'s> {
             roots,
             specifier,
             names,
-            packages,
+            packages: Packages::Listed(packages),
             files: BTreeSet::new(),
             compiled: BTreeSet::new(),
             is_first_party: true,
@@ -884,7 +888,7 @@ impl<'s> Search<'s> {
         let Some(matched) = self.probe(name) else {
             return false;
         };
-        self.packages = matched.packages;
+        self.packages = Packages::Listed(matched.packages);
         self.target_has_code = matched.has_code;
         true
     }
@@ -892,7 +896,7 @@ impl<'s> Search<'s> {
     fn probe(&mut self, name: &str) -> Option<Matched<'s>> {
         let index = self.index;
         let mut matched: Option<Matched<'s>> = None;
-        for package in &self.packages {
+        for package in self.packages_with(name) {
             let Some(candidates) = index.lookup(package, name) else {
                 continue;
             };
@@ -915,10 +919,36 @@ impl<'s> Search<'s> {
         matched
     }
 
+    fn has_packages(&self) -> bool {
+        match &self.packages {
+            Packages::Roots => !self.roots.is_empty(),
+            Packages::Listed(packages) => !packages.is_empty(),
+        }
+    }
+
+    fn packages_with(&self, name: &str) -> Vec<&'s str> {
+        match &self.packages {
+            Packages::Roots => {
+                let mut directories: Vec<&'s str> = self
+                    .index
+                    .directories_with(name)
+                    .filter(|directory| self.roots.contains(directory))
+                    .collect();
+                directories.sort_unstable();
+                directories.dedup();
+                directories
+            }
+            Packages::Listed(packages) => packages.clone(),
+        }
+    }
+
     fn add_each_submodule(&mut self) {
         let index = self.index;
-        let names: Vec<&'s str> = self
-            .packages
+        let packages: Vec<&str> = match &self.packages {
+            Packages::Roots => self.roots.iter().collect(),
+            Packages::Listed(packages) => packages.clone(),
+        };
+        let names: Vec<&'s str> = packages
             .iter()
             .flat_map(|package| index.module_names(package))
             .filter(|name| *name != PACKAGE_INIT)
@@ -989,7 +1019,7 @@ fn runs_before(importer: &str, importer_packages: &[&str], path: &str) -> bool {
 
 fn package_chain<'i>(
     index: &PythonModuleIndex,
-    roots: &[String],
+    roots: &PythonRootSet,
     importer: &'i str,
 ) -> Vec<&'i str> {
     let Some(root) = deepest_root_containing(roots, importer) else {
@@ -1002,12 +1032,14 @@ fn package_chain<'i>(
     .collect()
 }
 
-fn deepest_root_containing<'r>(roots: &'r [String], path: &str) -> Option<&'r str> {
-    roots
-        .iter()
-        .map(String::as_str)
-        .filter(|root| is_below(path, root))
-        .max_by_key(|root| root.len())
+fn deepest_root_containing<'p>(roots: &PythonRootSet, path: &'p str) -> Option<&'p str> {
+    directories_above(path).find(|root| roots.contains(root))
+}
+
+fn directories_above(path: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(parent_directory(path), |&directory| {
+        parent_directory(directory)
+    })
 }
 
 fn is_regular_package(index: &PythonModuleIndex, directory: &str) -> bool {
@@ -1031,10 +1063,16 @@ fn is_below(path: &str, root: &str) -> bool {
 
 fn directories_named<'s>(
     index: &'s PythonModuleIndex,
-    roots: &'s [String],
+    roots: &PythonRootSet,
     path: &str,
 ) -> Vec<&'s str> {
-    let mut directories: Vec<&'s str> = roots.iter().map(String::as_str).collect();
+    let first = path.split('/').next().unwrap_or(path);
+    let mut directories: Vec<&'s str> = index
+        .directories_with(first)
+        .filter(|directory| roots.contains(directory))
+        .collect();
+    directories.sort_unstable();
+    directories.dedup();
     for name in path.split('/') {
         directories = directories
             .iter()

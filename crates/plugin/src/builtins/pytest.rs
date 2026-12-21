@@ -22,7 +22,8 @@ use soll_graph::reducer::builtins::python::SysPathLookup;
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 use soll_graph::ImportGraph;
-use soll_pytest_config::PytestProjects;
+use soll_pytest_config::{PytestProjects, SysPathPart};
+use soll_resolver::python_index::{PythonRootGroup, PythonRootSet};
 
 use crate::traits::{Plugin, ProjectionContext, ReducerPhase};
 
@@ -155,14 +156,15 @@ pub fn sys_path_lookup(
         tracked,
         projects: Rc::clone(&projects),
     })));
-    let shared: RefCell<HashMap<SysPathKey, Vec<String>>> = RefCell::default();
+    let shared: RefCell<HashMap<SysPathKey, PythonRootSet>> = RefCell::default();
+    let sessions: RefCell<HashMap<String, Rc<PythonRootGroup>>> = RefCell::default();
     Box::new(move |path| {
         let (directory, reaching) = projects.sys_path_key(path);
         let key = (directory.to_string(), reaching);
         if let Some(found) = shared.borrow().get(&key) {
             return found.clone();
         }
-        let found = sys_path_of(&projects, path);
+        let found = sys_path_groups(&projects, path, &mut sessions.borrow_mut());
         shared.borrow_mut().insert(key, found.clone());
         found
     })
@@ -211,6 +213,27 @@ fn sys_path_of(projects: &PytestProjects, path: &str) -> Vec<String> {
             }
         })
         .collect()
+}
+
+fn sys_path_groups(
+    projects: &PytestProjects,
+    path: &str,
+    sessions: &mut HashMap<String, Rc<PythonRootGroup>>,
+) -> PythonRootSet {
+    let groups = projects
+        .sys_path_parts(path)
+        .into_iter()
+        .map(|part| match part {
+            SysPathPart::Own(directories) => Rc::new(PythonRootGroup::new(directories)),
+            SysPathPart::Session {
+                directory,
+                basedirs,
+            } => Rc::clone(sessions.entry(directory).or_insert_with(|| {
+                Rc::new(PythonRootGroup::new(basedirs.iter().cloned().collect()))
+            })),
+        })
+        .collect();
+    PythonRootSet::new(groups)
 }
 
 fn parent(path: &str) -> &str {

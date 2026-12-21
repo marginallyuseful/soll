@@ -18,5 +18,5 @@ mod words;
 pub use addopts::{AddOpts, ImportMode};
 pub use config::{ConfigFile, ConfigKind, Diagnostic};
 pub use entry_points::{classify_entry_points, is_entry_point_manifest, EntryPointDeclarations};
-pub use projects::{PluginModule, PytestProjects, ScopeCache, UnreadEntryPoints};
+pub use projects::{PluginModule, PytestProjects, ScopeCache, SysPathPart, UnreadEntryPoints};
 pub use settings::Settings;
