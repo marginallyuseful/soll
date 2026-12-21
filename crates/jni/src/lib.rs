@@ -111,8 +111,16 @@ impl SollJni {
     ///
     /// `root` is the workspace root directory. `files` are file paths to
     /// include. All filesystem access goes through `vfs`.
-    pub fn build(root: &str, files: &[String], vfs: &dyn Vfs) -> (Self, JniGraphResult) {
+    ///
+    /// Returns `Err` with the parse message when `soll.toml` under `root` does
+    /// not parse.
+    pub fn build(
+        root: &str,
+        files: &[String],
+        vfs: &dyn Vfs,
+    ) -> Result<(Self, JniGraphResult), String> {
         let root_path = PathBuf::from(root);
+        let (config, warnings) = SollConfig::load_or_default(&root_path, vfs)?;
         let file_paths: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
 
         // Build file_set before topology discovery so entry-point probing can
@@ -155,7 +163,6 @@ impl SollJni {
         let (result, _timing) = builder.build(&input, &mut reducer_cache);
 
         let graph_result = to_graph_result(&result);
-        let (config, warnings) = SollConfig::load_or_default(&root_path, vfs);
         for warning in warnings {
             eprintln!("{warning}");
         }
@@ -165,7 +172,7 @@ impl SollJni {
             root: root_path,
             config,
         };
-        (inner, graph_result)
+        Ok((inner, graph_result))
     }
 
     /// Returns all files transitively affected by the given changed files.
@@ -338,25 +345,38 @@ impl SollJni {
 /// Convenience wrapper: builds graph and returns JSON string.
 ///
 /// Used by tests and the JNI layer. Returns a JSON string with the graph
-/// build result (file count, edge count, diagnostics).
+/// build result (file count, edge count, diagnostics). Returns
+/// `{"error": message}` when `soll.toml` does not parse.
 pub fn build_graph_inner(root: &str, files: &[String], vfs: &dyn Vfs) -> String {
-    let (_inner, result) = SollJni::build(root, files, vfs);
-    soll_core::json::to_string(&result).expect("JSON serialization must not fail")
+    match SollJni::build(root, files, vfs) {
+        Ok((_inner, result)) => {
+            soll_core::json::to_string(&result).expect("JSON serialization must not fail")
+        }
+        Err(message) => error_json(&message),
+    }
 }
 
 /// Convenience wrapper: builds graph, computes affected set, returns JSON string.
+///
+/// Returns `{"error": message}` when `soll.toml` does not parse.
 pub fn get_affected_files_inner(
     root: &str,
     files: &[String],
     changed_files: &[String],
     vfs: &dyn Vfs,
 ) -> String {
-    let (inner, _result) = SollJni::build(root, files, vfs);
-    let affected = inner.get_affected_files(changed_files, SelectionTask::default());
-    soll_core::json::to_string(&affected).expect("JSON serialization must not fail")
+    match SollJni::build(root, files, vfs) {
+        Ok((inner, _result)) => {
+            let affected = inner.get_affected_files(changed_files, SelectionTask::default());
+            soll_core::json::to_string(&affected).expect("JSON serialization must not fail")
+        }
+        Err(message) => error_json(&message),
+    }
 }
 
 /// Convenience wrapper: builds graph, computes affected tests, returns JSON string.
+///
+/// Returns `{"error": message}` when `soll.toml` does not parse.
 pub fn get_affected_tests_inner(
     root: &str,
     files: &[String],
@@ -364,9 +384,17 @@ pub fn get_affected_tests_inner(
     test_files: &[String],
     vfs: &dyn Vfs,
 ) -> String {
-    let (inner, _result) = SollJni::build(root, files, vfs);
-    let affected = inner.get_affected_tests(changed_files, test_files);
-    soll_core::json::to_string(&affected).expect("JSON serialization must not fail")
+    match SollJni::build(root, files, vfs) {
+        Ok((inner, _result)) => {
+            let affected = inner.get_affected_tests(changed_files, test_files);
+            soll_core::json::to_string(&affected).expect("JSON serialization must not fail")
+        }
+        Err(message) => error_json(&message),
+    }
+}
+
+fn error_json(message: &str) -> String {
+    soll_core::json::to_string(&serde_json::json!({ "error": message })).unwrap_or_default()
 }
 
 /// Converts a `GraphBuildResult` to a `JniGraphResult`.
@@ -432,6 +460,8 @@ mod jni_exports {
     /// JNI export: builds the graph and stores it in the global instance.
     ///
     /// Returns a JSON string with `{ fileCount, edgeCount, diagnostics }`.
+    /// Returns `{"error": message}` and clears the global instance when
+    /// `soll.toml` does not parse.
     #[no_mangle]
     pub extern "system" fn Java_dev_marginallyuseful_soll_Soll_buildGraph<'local>(
         mut env: JNIEnv<'local>,
@@ -446,14 +476,20 @@ mod jni_exports {
             .unwrap_or_default();
         let files: Vec<String> = serde_json::from_str(&files_str).unwrap_or_default();
 
-        let (inner, result) = SollJni::build(&root, &files, &OsFs);
-
-        // Store the instance globally.
-        if let Ok(mut guard) = INSTANCE.lock() {
-            *guard = Some(inner);
-        }
-
-        let json = soll_core::json::to_string(&result).unwrap_or_default();
+        let json = match SollJni::build(&root, &files, &OsFs) {
+            Ok((inner, result)) => {
+                if let Ok(mut guard) = INSTANCE.lock() {
+                    *guard = Some(inner);
+                }
+                soll_core::json::to_string(&result).unwrap_or_default()
+            }
+            Err(message) => {
+                if let Ok(mut guard) = INSTANCE.lock() {
+                    *guard = None;
+                }
+                error_json(&message)
+            }
+        };
         env.new_string(json)
             .map(|s| s.into_raw())
             .unwrap_or(std::ptr::null_mut())
@@ -475,10 +511,6 @@ mod jni_exports {
             },
             Err(_) => r#"{"error":"lock poisoned"}"#.to_string(),
         }
-    }
-
-    fn error_json(message: &str) -> String {
-        soll_core::json::to_string(&serde_json::json!({ "error": message })).unwrap_or_default()
     }
 
     fn with_task(task_name: &str, query: impl FnOnce(&SollJni, SelectionTask) -> String) -> String {

@@ -51,14 +51,14 @@ mod jni_api {
     #[test]
     fn build_returns_file_count() {
         let (fs, files) = build_ts_project();
-        let (_inner, result) = SollJni::build("project", &files, &fs);
+        let (_inner, result) = SollJni::build("project", &files, &fs).expect("the graph builds");
         assert_eq!(result.file_count, 3);
     }
 
     #[test]
     fn build_returns_edge_count() {
         let (fs, files) = build_ts_project();
-        let (_inner, result) = SollJni::build("project", &files, &fs);
+        let (_inner, result) = SollJni::build("project", &files, &fs).expect("the graph builds");
         assert!(result.edge_count >= 1, "app.ts imports utils.ts");
     }
 
@@ -76,7 +76,7 @@ mod jni_api {
     #[test]
     fn affected_files_includes_dependents() {
         let (fs, files) = build_ts_project();
-        let (inner, _result) = SollJni::build("project", &files, &fs);
+        let (inner, _result) = SollJni::build("project", &files, &fs).expect("the graph builds");
         let affected =
             inner.get_affected_files(&["src/utils.ts".to_string()], SelectionTask::default());
         let paths: Vec<&str> = affected
@@ -91,7 +91,7 @@ mod jni_api {
     #[test]
     fn affected_files_excludes_unrelated() {
         let (fs, files) = build_ts_project();
-        let (inner, _result) = SollJni::build("project", &files, &fs);
+        let (inner, _result) = SollJni::build("project", &files, &fs).expect("the graph builds");
         let affected =
             inner.get_affected_files(&["src/utils.ts".to_string()], SelectionTask::default());
         let paths: Vec<&str> = affected
@@ -123,7 +123,7 @@ mod jni_api {
     #[test]
     fn affected_tests_for_task_selects_with_the_test_task() {
         let (fs, files) = build_ts_project();
-        let (inner, _result) = SollJni::build("project", &files, &fs);
+        let (inner, _result) = SollJni::build("project", &files, &fs).expect("the graph builds");
         let changed = vec!["src/utils.ts".to_string()];
         let test_files = vec!["src/app.ts".to_string(), "src/standalone.ts".to_string()];
 
@@ -142,7 +142,7 @@ mod jni_api {
     #[test]
     fn affected_tests_for_task_rejects_the_typecheck_task() {
         let (fs, files) = build_ts_project();
-        let (inner, _result) = SollJni::build("project", &files, &fs);
+        let (inner, _result) = SollJni::build("project", &files, &fs).expect("the graph builds");
 
         let result = inner.get_affected_tests_for_task(
             &["src/utils.ts".to_string()],
@@ -156,7 +156,7 @@ mod jni_api {
     #[test]
     fn affected_tests_for_task_rejects_an_unknown_task() {
         let (fs, files) = build_ts_project();
-        let (inner, _result) = SollJni::build("project", &files, &fs);
+        let (inner, _result) = SollJni::build("project", &files, &fs).expect("the graph builds");
 
         let result = inner.get_affected_tests_for_task(
             &["src/utils.ts".to_string()],
@@ -170,7 +170,7 @@ mod jni_api {
     #[test]
     fn affected_tests_filters_test_files() {
         let (fs, files) = build_ts_project();
-        let (inner, _result) = SollJni::build("project", &files, &fs);
+        let (inner, _result) = SollJni::build("project", &files, &fs).expect("the graph builds");
         let test_files = vec!["src/app.ts".to_string()];
         let result = inner.get_affected_tests(&["src/utils.ts".to_string()], &test_files);
         assert!(
@@ -182,7 +182,7 @@ mod jni_api {
     #[test]
     fn affected_tests_excludes_non_test_affected_files() {
         let (fs, files) = build_ts_project();
-        let (inner, _result) = SollJni::build("project", &files, &fs);
+        let (inner, _result) = SollJni::build("project", &files, &fs).expect("the graph builds");
         let test_files = vec!["src/standalone.ts".to_string()];
         let result = inner.get_affected_tests(&["src/utils.ts".to_string()], &test_files);
         assert!(
@@ -196,7 +196,7 @@ mod jni_api {
     #[test]
     fn build_supports_kotlin() {
         let (fs, files) = build_kt_project();
-        let (_inner, result) = SollJni::build("project", &files, &fs);
+        let (_inner, result) = SollJni::build("project", &files, &fs).expect("the graph builds");
         assert_eq!(result.file_count, 2);
     }
 
@@ -219,7 +219,7 @@ mod jni_api {
     #[test]
     fn affected_files_default_keeps_a_type_only_edge() {
         let (fs, files) = build_type_only_project();
-        let (inner, _result) = SollJni::build("project", &files, &fs);
+        let (inner, _result) = SollJni::build("project", &files, &fs).expect("the graph builds");
         let affected =
             inner.get_affected_files(&["src/b.ts".to_string()], SelectionTask::default());
         assert!(affected
@@ -231,7 +231,7 @@ mod jni_api {
     #[test]
     fn affected_files_for_the_typecheck_task_keep_a_type_only_edge() {
         let (fs, files) = build_type_only_project();
-        let (inner, _result) = SollJni::build("project", &files, &fs);
+        let (inner, _result) = SollJni::build("project", &files, &fs).expect("the graph builds");
         let affected =
             inner.get_affected_files(&["src/b.ts".to_string()], SelectionTask::Typecheck);
         assert!(affected
@@ -243,7 +243,7 @@ mod jni_api {
     #[test]
     fn affected_files_for_the_test_task_drop_a_type_only_edge() {
         let (fs, files) = build_type_only_project();
-        let (inner, _result) = SollJni::build("project", &files, &fs);
+        let (inner, _result) = SollJni::build("project", &files, &fs).expect("the graph builds");
         let affected = inner.get_affected_files(&["src/b.ts".to_string()], SelectionTask::Test);
         assert!(!affected
             .affected_files
@@ -254,7 +254,7 @@ mod jni_api {
     #[test]
     fn affected_tests_drop_a_type_only_edge() {
         let (fs, files) = build_type_only_project();
-        let (inner, _result) = SollJni::build("project", &files, &fs);
+        let (inner, _result) = SollJni::build("project", &files, &fs).expect("the graph builds");
         let test_files = vec!["src/a.test.ts".to_string()];
         let result = inner.get_affected_tests(&["src/b.ts".to_string()], &test_files);
         assert!(result.affected_tests.is_empty());
@@ -298,7 +298,7 @@ mod jni_api {
     #[test]
     fn affected_files_for_the_typecheck_task_prune_an_unread_barrel_export() {
         let (fs, files) = build_barrel_project();
-        let (inner, _result) = SollJni::build("project", &files, &fs);
+        let (inner, _result) = SollJni::build("project", &files, &fs).expect("the graph builds");
         let affected =
             inner.get_affected_files(&["src/b.ts".to_string()], SelectionTask::Typecheck);
         assert!(!affected
@@ -310,7 +310,7 @@ mod jni_api {
     #[test]
     fn affected_tests_select_through_a_barrel() {
         let (fs, files) = build_barrel_project();
-        let (inner, _result) = SollJni::build("project", &files, &fs);
+        let (inner, _result) = SollJni::build("project", &files, &fs).expect("the graph builds");
         let result =
             inner.get_affected_tests(&["src/b.ts".to_string()], &["src/a.test.ts".to_string()]);
         assert_eq!(result.affected_tests, ["src/a.test.ts"]);

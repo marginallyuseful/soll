@@ -221,30 +221,34 @@ impl SollConfig {
     ///
     /// Reads `{root}/soll.toml` through the provided [`Vfs`]. If the file does
     /// not exist, returns `SollConfig::default()`. If the file exists but
-    /// contains invalid TOML or unknown keys, this function **panics** — a broken
-    /// config file is a hard error that should not be silently ignored.
+    /// contains invalid TOML or unknown keys, returns `Err(String)`: a broken
+    /// config file is a hard error that the caller must report. The message
+    /// names the file and keeps the TOML parser message, with its line and
+    /// column.
     ///
     /// Returns the warnings of the load together with the config. The function
     /// prints nothing.
-    pub fn load_or_default(root: &Path, vfs: &dyn Vfs) -> (Self, Vec<ConfigWarning>) {
+    pub fn load_or_default(
+        root: &Path,
+        vfs: &dyn Vfs,
+    ) -> Result<(Self, Vec<ConfigWarning>), String> {
         let config_path = root.join("soll.toml");
         match vfs.read_to_string(&config_path) {
             Ok(contents) => {
-                let (config, had_deprecated_key) =
-                    Self::parse_toml(&contents).unwrap_or_else(|e| {
-                        panic!(
-                            "failed to parse soll.toml at {}: {e}",
-                            config_path.display()
-                        )
-                    });
+                let (config, had_deprecated_key) = Self::parse_toml(&contents).map_err(|e| {
+                    format!(
+                        "failed to parse soll.toml at {}: {e}",
+                        config_path.display()
+                    )
+                })?;
                 let warnings = if had_deprecated_key {
                     vec![ConfigWarning::TsconfigPathsHasNoEffect]
                 } else {
                     Vec::new()
                 };
-                (config, warnings)
+                Ok((config, warnings))
             }
-            Err(_) => (Self::default(), Vec::new()),
+            Err(_) => Ok((Self::default(), Vec::new())),
         }
     }
 }

@@ -17,7 +17,7 @@ fn build_fresh(
         base_ref: None,
         config: None,
     };
-    SollInner::build(input, fs)
+    SollInner::build(input, fs).expect("the graph builds")
 }
 
 fn sorted_files(scope: &SollInner) -> Vec<String> {

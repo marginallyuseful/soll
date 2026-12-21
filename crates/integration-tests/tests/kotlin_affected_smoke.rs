@@ -220,7 +220,8 @@ mod kotlin_affected_smoke {
             .collect();
 
         let (inner, result) =
-            soll_jni::SollJni::build(&fixture.root.to_string_lossy(), &files_str, &vfs);
+            soll_jni::SollJni::build(&fixture.root.to_string_lossy(), &files_str, &vfs)
+                .expect("the graph builds");
         assert!(result.file_count > 0);
 
         // Collect test file paths (root-relative)
