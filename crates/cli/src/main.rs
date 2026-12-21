@@ -53,6 +53,10 @@ use soll_cli::output::{
     ParseProfile, PhaseTiming, ReducerGroupTiming, ReducerTiming, ResolveData, Timing,
 };
 use soll_cli::python_taint::add_files_that_reach_taint;
+use soll_cli::trace_audit::{
+    audit as audit_trace, render_text, run_traced, static_closure, AuditReport, AuditResponse,
+    TraceSession,
+};
 use soll_cli_inspect::output::{
     DisplayFilter, InspectData, InspectOptions, OutputFormat, StructuralFilter,
 };
@@ -107,6 +111,38 @@ enum Command {
     Config(ConfigArgs),
     /// Auto-detect required provisions and recommend a soll.toml.
     Diagnose(DiagnoseArgs),
+    /// Run one test file under a file-access tracer and compare the traced reads with the static closure.
+    Audit(AuditArgs),
+}
+
+/// Arguments for the `audit` sub-command.
+///
+/// Runs the command after `--` with a Node preload that records module loads
+/// and file reads. The command runs the one test file named by `--test`. The
+/// report lists each traced read outside the static closure of that test and
+/// each closure file that the run did not read. The exit code is 0 when the
+/// audit ran, also with misses, and non-zero when the command cannot start.
+#[derive(Args, Debug)]
+struct AuditArgs {
+    /// The test file that the command runs, relative to the current directory.
+    #[arg(long)]
+    test: PathBuf,
+
+    /// Print the report as a JSON envelope.
+    #[arg(long)]
+    json: bool,
+
+    #[arg(
+        long,
+        value_enum,
+        default_value_t = TaskArg::Typecheck,
+        help = "Task of the static closure: typecheck is the default of `affected` and prunes through barrels, test follows runtime edges and does not prune"
+    )]
+    task: TaskArg,
+
+    /// The command and its arguments.
+    #[arg(last = true, required = true, num_args = 1..)]
+    command: Vec<String>,
 }
 
 /// Arguments for the `diagnose` sub-command.
@@ -495,7 +531,105 @@ fn main() {
                 process::exit(exit_code);
             }
         }
+        Command::Audit(args) => {
+            let json = args.json;
+            if let Err(message) = run_audit(args) {
+                if json {
+                    AuditResponse::err(CliError {
+                        code: "AUDIT_FAILED".to_string(),
+                        message,
+                        file: None,
+                        line: None,
+                        column: None,
+                        help: None,
+                    })
+                    .print();
+                } else {
+                    eprintln!("soll: {message}");
+                }
+                process::exit(1);
+            }
+        }
     }
+}
+
+/// Runs the `audit` sub-command.
+///
+/// Builds the graph, computes the static closure of the test, runs the command
+/// under the tracer and prints the report. Returns `Err` when the graph cannot
+/// be built, the test is not in the graph, or the command cannot start.
+fn run_audit(args: AuditArgs) -> Result<(), String> {
+    let cwd = std::env::current_dir().map_err(|e| format!("cannot determine cwd: {e}"))?;
+    let (config, warnings) = SollConfig::load_or_default(&cwd, &OsFs)?;
+    print_config_warnings(warnings);
+    let plugin_registry = PluginRegistry::new()
+        .with_defaults()
+        .with_config(&config.plugins)?;
+    let git_cache = open_git_cache(&cwd, false);
+    let graph_input = build_graph(
+        &cwd,
+        None,
+        None,
+        GraphBuildOptions {
+            vfs: &OsFs,
+            plugin_registry: &plugin_registry,
+            registry_override: None,
+            git_cache,
+            config,
+        },
+    )?;
+    let root = graph_input.root.clone();
+    let test_path = if args.test.is_absolute() {
+        args.test.clone()
+    } else {
+        cwd.join(&args.test)
+    };
+    let test = soll_core::path::RootRelativePath::from_absolute(&test_path, &root)
+        .map(|relative| relative.as_str().to_owned())
+        .ok_or_else(|| {
+            format!(
+                "test file not under workspace root: {}",
+                args.test.display()
+            )
+        })?;
+    let task: SelectionTask = args.task.into();
+    let closure = static_closure(
+        &graph_input.result.graph,
+        &graph_input.result.interner,
+        &test,
+        task,
+    )
+    .ok_or_else(|| format!("test file not in graph: {test}"))?;
+
+    let session = TraceSession::create()?;
+    let run = run_traced(&session, &args.command, &cwd)?;
+    let mut roots = vec![root.clone()];
+    if let Ok(canonical) = root.canonicalize() {
+        if canonical != root {
+            roots.push(canonical);
+        }
+    }
+    let (misses, over_selections, traced_paths) =
+        audit_trace(&test, &roots, &closure, &session.records());
+    let report = AuditReport {
+        test,
+        command: args.command,
+        exit_code: run.exit_code,
+        task: match args.task {
+            TaskArg::Test => "test".to_string(),
+            TaskArg::Typecheck => "typecheck".to_string(),
+        },
+        traced_paths,
+        misses,
+        over_selections,
+    };
+    if args.json {
+        AuditResponse::ok(report).print();
+    } else {
+        print!("{}", render_text(&report));
+    }
+    graph_input.wait_for_flush();
+    Ok(())
 }
 
 /// Runs the `affected` sub-command and returns an exit code.
