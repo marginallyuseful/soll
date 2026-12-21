@@ -29,10 +29,6 @@ export interface GraphOptions {
   enable?: string[];
 }
 
-export interface AffectedOptions {
-  task?: "test" | "typecheck";
-}
-
 /** A file node in the affected set. */
 export interface AffectedFile {
   /** Git-root-relative file path. */
@@ -156,7 +152,23 @@ interface NativeBindings {
 export interface SollInstance {
   readonly graph: GraphResult;
   rebuild(changedFiles: string[]): GraphResult;
-  getAffectedFiles(changedFiles: string[], options?: AffectedOptions): AffectedResult;
+  /**
+   * Returns all files transitively affected by the changed files.
+   *
+   * Takes `changedFiles` only. A second argument, for example
+   * `{ task: "test" }`, throws an Error that names `getAffectedTestFiles`.
+   * The type of the second parameter is `never`, so passing it is a type error.
+   */
+  getAffectedFiles(changedFiles: string[], removedOptions?: never): AffectedResult;
+  /**
+   * Returns the files that a change affects, selected for running tests.
+   *
+   * Takes no task. A reached barrel passes every export to its importers,
+   * so a test that loads the barrel stays in the result. Test runners call
+   * this method and not `getAffectedFiles`, whose default task prunes
+   * through barrels.
+   */
+  getAffectedTestFiles(changedFiles: string[]): AffectedResult;
   getFiles(): string[];
   /**
    * Returns all file paths identified as test entry points.

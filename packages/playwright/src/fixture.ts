@@ -152,7 +152,7 @@ function selectTest(
 
   // The graph already has test→chunk→source edges from `enable: ['bundler', 'browser-test']`,
   // so BFS naturally finds affected tests.
-  const affected = scope.getAffectedFiles(changedFiles, { task: "test" });
+  const affected = scope.getAffectedTestFiles(changedFiles);
   const affectedPaths = new Set(affected.affectedFiles.map((f) => f.path));
 
   if (affectedPaths.has(testFile)) {

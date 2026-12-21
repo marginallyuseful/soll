@@ -1,10 +1,9 @@
 import { describe, test, expect, vi, beforeEach } from "vitest";
 
 // Mock must be hoisted before the import — vitest hoists vi.mock() calls.
-const mockGetAffectedFiles = vi.fn(
+const mockGetAffectedTestFiles = vi.fn(
   (
     _changedFiles?: string[],
-    _options?: { task?: string },
   ): {
     affectedFiles: { path: string }[];
     diagnostics: unknown[];
@@ -19,7 +18,7 @@ const mockGraph = { fileCount: 0, edgeCount: 0, diagnostics: [] as unknown[] };
 vi.mock("-/crates/napi/src/index.ts", () => ({
   Soll: vi.fn().mockImplementation(() => ({
     graph: mockGraph,
-    getAffectedFiles: mockGetAffectedFiles,
+    getAffectedTestFiles: mockGetAffectedTestFiles,
     getFiles: mockGetFiles,
   })),
 }));
@@ -33,7 +32,7 @@ beforeEach(() => {
   mockGraph.fileCount = 0;
   mockGraph.edgeCount = 0;
   mockGraph.diagnostics = [];
-  mockGetAffectedFiles.mockReturnValue({
+  mockGetAffectedTestFiles.mockReturnValue({
     affectedFiles: [],
     diagnostics: [],
   });
@@ -96,7 +95,7 @@ describe("index_wiring — native addon integration", () => {
     });
   });
 
-  test("index_wiring passes changedFiles to getAffectedFiles", () => {
+  test("index_wiring passes changedFiles to getAffectedTestFiles", () => {
     const config: SollConfig = {
       root: "/repo",
       include: [],
@@ -104,22 +103,11 @@ describe("index_wiring — native addon integration", () => {
       tests: [],
     };
     getAffectedTests(config);
-    expect(mockGetAffectedFiles).toHaveBeenCalledWith(["/repo/src/a.ts"], expect.anything());
-  });
-
-  test("index_wiring selects with the test task", () => {
-    const config: SollConfig = {
-      root: "/repo",
-      include: [],
-      changedFiles: ["/repo/src/a.ts"],
-      tests: [],
-    };
-    getAffectedTests(config);
-    expect(mockGetAffectedFiles).toHaveBeenCalledWith(["/repo/src/a.ts"], { task: "test" });
+    expect(mockGetAffectedTestFiles).toHaveBeenCalledWith(["/repo/src/a.ts"]);
   });
 
   test("index_wiring intersects affected files with tests list (soll)", () => {
-    mockGetAffectedFiles.mockReturnValue({
+    mockGetAffectedTestFiles.mockReturnValue({
       affectedFiles: [{ path: "src/a.test.ts" }, { path: "src/b.test.ts" }, { path: "src/lib.ts" }],
       diagnostics: [],
     });

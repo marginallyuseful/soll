@@ -15,7 +15,7 @@ let addedEdges: Array<{ from: string; to: string }> = [];
 let committed: string[] = [];
 let graphFiles: string[] = [];
 let changedFilesOverride: string[] = [];
-let affectedCalls: Array<{ changedFiles: string[]; options: { task?: string } | undefined }> = [];
+let affectedCalls: unknown[][] = [];
 
 // Mock the NAPI bindings.
 mock.module("-/crates/napi/src/index.ts", () => ({
@@ -23,8 +23,8 @@ mock.module("-/crates/napi/src/index.ts", () => ({
     constructor(opts: { enable?: string[] }) {
       constructorArgs = opts;
     }
-    getAffectedFiles(changedFiles: string[], options?: { task?: string }) {
-      affectedCalls.push({ changedFiles, options });
+    getAffectedTestFiles(...args: unknown[]) {
+      affectedCalls.push(args);
       return {
         affectedFiles: affectedPaths.map((p) => ({ path: p })),
         diagnostics: [],
@@ -156,7 +156,7 @@ describe("sollPageFixture selection", () => {
     );
   });
 
-  test("selects with the test task", async () => {
+  test("selects through getAffectedTestFiles", async () => {
     changedFilesOverride = ["src/cart.ts"];
     const info = mockTestInfo();
     await sollPageFixture(
@@ -166,7 +166,7 @@ describe("sollPageFixture selection", () => {
       info as unknown as TestInfo,
       {},
     );
-    expect(affectedCalls).toEqual([{ changedFiles: ["src/cart.ts"], options: { task: "test" } }]);
+    expect(affectedCalls).toEqual([[["src/cart.ts"]]]);
   });
 
   test("skips test when not in affected set", async () => {

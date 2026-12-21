@@ -1,10 +1,7 @@
 import { describe, test, expect, mock, spyOn, afterAll } from "bun:test";
 
-const mockGetAffectedFiles = mock(
-  (
-    _changedFiles?: string[],
-    _options?: { task?: string },
-  ): { affectedFiles: { path: string }[]; diagnostics: unknown[] } => ({
+const mockGetAffectedTestFiles = mock(
+  (_changedFiles?: string[]): { affectedFiles: { path: string }[]; diagnostics: unknown[] } => ({
     affectedFiles: [],
     diagnostics: [],
   }),
@@ -12,7 +9,7 @@ const mockGetAffectedFiles = mock(
 
 mock.module("-/crates/napi/src/index.ts", () => ({
   Soll: class MockSoll {
-    getAffectedFiles = mockGetAffectedFiles;
+    getAffectedTestFiles = mockGetAffectedTestFiles;
     getTestFiles = (): string[] => [];
     graph = { fileCount: 0, edgeCount: 0, diagnostics: [] };
   },
@@ -31,7 +28,7 @@ afterAll(() => {
 });
 
 describe("preload — task selection", () => {
-  test("selects with the test task", () => {
-    expect(mockGetAffectedFiles).toHaveBeenCalledWith(["src/a.ts"], { task: "test" });
+  test("selects through getAffectedTestFiles", () => {
+    expect(mockGetAffectedTestFiles).toHaveBeenCalledWith(["src/a.ts"]);
   });
 });

@@ -206,6 +206,13 @@ impl SollInner {
         (inner, js_result)
     }
 
+    /// Returns the files that a change affects, selected for running tests.
+    ///
+    /// Selects with [`SelectionTask::Test`]. The caller does not choose the task.
+    pub fn get_affected_test_files(&self, changed_files: &[String]) -> JsAffectedResult {
+        self.get_affected_files(changed_files, SelectionTask::Test)
+    }
+
     /// Returns all files transitively affected by the given changed files.
     ///
     /// Changed file paths may be absolute or root-relative. Absolute paths
@@ -269,6 +276,26 @@ impl SollInner {
             affected_files,
             diagnostics: diagnostics_to_js(&self.result.diagnostics),
         }
+    }
+
+    /// Runs `getAffectedFiles` for the napi wrapper.
+    ///
+    /// `second_argument` is the JS type of the second argument of the call.
+    /// The method takes `changedFiles` only. Any second argument that is not
+    /// `undefined` is an error that names `getAffectedTestFiles`.
+    pub fn call_get_affected_files(
+        &self,
+        changed_files: &[String],
+        second_argument: napi::ValueType,
+    ) -> napi::Result<JsAffectedResult> {
+        if second_argument != napi::ValueType::Undefined {
+            return Err(napi::Error::from_reason(
+                "getAffectedFiles takes changedFiles only and no options. \
+                 Use getAffectedTestFiles(changedFiles) to select tests."
+                    .to_string(),
+            ));
+        }
+        Ok(self.get_affected_files(changed_files, SelectionTask::default()))
     }
 
     /// Resolves changed external packages and conservative-deopt records by
@@ -995,16 +1022,28 @@ impl Soll {
         self.inner.get_graph_result()
     }
 
+    /// Returns the files that a change affects, selected for running tests.
+    ///
+    /// Takes no task. Selection uses `SelectionTask::Test`, so a barrel keeps
+    /// the tests that load it.
+    #[napi]
+    pub fn get_affected_test_files(&self, changed_files: Vec<String>) -> JsAffectedResult {
+        self.inner.get_affected_test_files(&changed_files)
+    }
+
     /// Returns all files transitively affected by the given changed files.
+    ///
+    /// Takes `changedFiles` only. Selection follows every edge, as
+    /// `SelectionTask::default()` does. A second argument that is not
+    /// `undefined` throws an error that names `getAffectedTestFiles`.
     #[napi]
     pub fn get_affected_files(
         &self,
         changed_files: Vec<String>,
-        options: Option<crate::conversions::JsAffectedOptions>,
+        options: napi::JsUnknown,
     ) -> napi::Result<JsAffectedResult> {
-        let task = crate::conversions::selection_task(options.as_ref())
-            .map_err(napi::Error::from_reason)?;
-        Ok(self.inner.get_affected_files(&changed_files, task))
+        self.inner
+            .call_get_affected_files(&changed_files, options.get_type()?)
     }
 
     /// Returns all file paths in the graph.
