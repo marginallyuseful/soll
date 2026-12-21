@@ -46,8 +46,7 @@ pub const PYTHON_DIRECTORY_DEPENDENCIES: AnnotationKey<Vec<String>> = Annotation
     TypeTag::PythonDirectoryDependencies,
 );
 
-/// The largest number of files below a referenced directory that still gives one edge for each file.
-pub const DIRECTORY_EDGE_LIMIT: usize = 16;
+pub use crate::reducer::builtins::directory_limit::DIRECTORY_EDGE_LIMIT;
 
 /// Gives the directories that a test runner puts on `sys.path` for one file. `""` is the repository root.
 pub type SysPathLookup = Box<dyn Fn(&str) -> Vec<String>>;
