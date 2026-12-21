@@ -26,16 +26,7 @@ pub struct TaintedFiles {
 /// Returns each Python file and doctest text file with a site of unknown reach, each Python file
 /// above the parse limit, and each collected or fixture-defining file with an unresolved reader call.
 /// Such a file can import or read any file, so a change anywhere can change its behaviour.
-pub fn tainted_python_files(graph: &ImportGraph) -> Vec<FileId> {
-    let tainted = tainted_python_files_by_scope(graph);
-    tainted
-        .at_import_time
-        .into_iter()
-        .chain(tainted.in_test_functions_only)
-        .collect()
-}
-
-/// Splits the tainted files like [`tainted_python_files`] by the place of their sites.
+/// The result splits the files by the place of their sites.
 /// A site counts as a test function site only when it lies inside the body of a test function or a test-time helper.
 /// Every other site, and every taint without a site, counts as import time.
 #[allow(clippy::disallowed_methods)]
@@ -337,13 +328,10 @@ mod tests {
             graph.add_node(collected_test_with_reader(&mut interner, path, class));
         }
 
-        let tainted: Vec<&str> = tainted_python_files(&graph)
-            .into_iter()
-            .filter_map(|file| graph.node(file))
-            .map(|node| node.path.as_str())
-            .collect();
+        let tainted = tainted_python_files_by_scope(&graph);
 
-        assert_eq!(tainted, [UNBOUNDED_READER]);
+        assert_eq!(paths(&graph, tainted.at_import_time), [UNBOUNDED_READER]);
+        assert!(tainted.in_test_functions_only.is_empty());
     }
 
     const GUARD: &str = "tests/test_guard.py";
