@@ -1306,7 +1306,18 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     let registry_override = build_registry_from_flag(args.collectors.as_deref());
 
     // Load config from soll.toml (or default if missing), then merge CLI flags.
-    let base_config = SollConfig::load_or_default(&cwd, &OsFs).map_err(invalid_config)?;
+    let base_config = SollConfig::load_or_default(&cwd, &OsFs).map_err(|e| {
+        let response: CliResponse<InspectData> = CliResponse::err(vec![CliError {
+            code: "INVALID_CONFIG".to_string(),
+            message: e,
+            file: None,
+            line: None,
+            column: None,
+            help: None,
+        }]);
+        reporter.report_failure(&response);
+        1i32
+    })?;
     let (config, warnings) = merge_config(
         base_config,
         &args.provisions,
