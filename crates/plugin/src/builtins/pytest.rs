@@ -398,6 +398,38 @@ mod tests {
         assert!(directories.contains(&"two".to_string()));
     }
 
+    fn lookup_for(files: &[(&str, &str)]) -> SysPathLookup {
+        let mut fs = MemoryFs::new();
+        for (path, content) in files {
+            fs.add_file(&format!("/repo/{path}"), content);
+        }
+        let tracked: Vec<&str> = files.iter().map(|(path, _)| *path).collect();
+        sys_path_lookup(Path::new("/repo"), &tracked, &fs, &mut ReducerCache::new())
+    }
+
+    fn shared_group_count(first: PythonRootSet, second: PythonRootSet) -> usize {
+        let second = second.into_groups();
+        first
+            .into_groups()
+            .iter()
+            .filter(|group| second.iter().any(|other| Rc::ptr_eq(group, other)))
+            .count()
+    }
+
+    #[test]
+    fn sys_path_lookup_gives_two_files_of_one_session_the_same_session_group() {
+        let lookup = lookup_for(&[
+            ("pytest.ini", "[pytest]\ntestpaths = tests\n"),
+            ("tests/one/test_a.py", ""),
+            ("tests/two/test_b.py", ""),
+        ]);
+
+        let shared =
+            shared_group_count(lookup("tests/one/test_a.py"), lookup("tests/two/test_b.py"));
+
+        assert_eq!(shared, 1);
+    }
+
     #[test]
     fn name_returns_pytest() {
         assert_eq!(PytestPlugin.name(), "pytest");

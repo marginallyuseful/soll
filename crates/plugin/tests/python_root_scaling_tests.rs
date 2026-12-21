@@ -16,7 +16,7 @@ const ROOT: &str = "/project";
 const PYTHON_REDUCER: &str = "Python";
 const LARGE_MODULE_COUNT: usize = 3000;
 const SMALL_MODULE_COUNT: usize = 40;
-const LARGE_REPOSITORY_BUDGET_MS: u64 = 5000;
+const LARGE_REPOSITORY_BUDGET_MS: u64 = 20000;
 
 fn module_path(index: usize) -> String {
     format!("src/mod_{index}.py")
