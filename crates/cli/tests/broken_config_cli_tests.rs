@@ -121,3 +121,24 @@ fn check_reports_an_unknown_key_without_a_panic() {
         "unknown field `bogus`",
     );
 }
+
+#[test]
+fn inspect_paths_reports_a_broken_config_on_stderr_only() {
+    let repository = repository_with_config(UNKNOWN_KEY);
+
+    let output = run_soll(
+        repository.path(),
+        &["inspect", "--no-cache", "a.ts", "--format", "paths"],
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}{stdout}");
+    assert_eq!(stdout, "");
+    assert!(
+        stderr.starts_with("error: failed to parse soll.toml"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("line 2, column 1"), "{stderr}");
+    assert!(stderr.contains("unknown field `bogus`"), "{stderr}");
+}
