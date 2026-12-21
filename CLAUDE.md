@@ -107,6 +107,7 @@ Marked **[enforced]** = wired into a tool that fails the build. **[guidance]** =
 - **[enforced]** When stored facts, graph cache data or annotation tags change, bump `CACHE_SCHEMA_VERSION` in `crates/store/src/types.rs`. In the same commit, update `PINNED_SCHEMA_VERSION` and the golden strings in `crates/store/tests/cache_schema_pin_tests.rs`. The pin test fails in CI until both change. The Python payload shapes of tags 26 to 31 are pinned in `crates/facts/tests/python_annotation_shape_tests.rs`.
 - **[guidance]** A ground-truth driver pins every download (a commit sha and package versions) and runs the tests of a repository with `-m "not network"`. Unit tests reject a clone without a pin and an argument list without the marker.
 - **[guidance]** Do not parse a `tsconfig.json` once for each directory. The inline type import check reads each config once through `InlineTypeImportCache`.
+- **[guidance]** A taint rule that skips an edge needs one test per edge kind into the target file.
 
 ## Workflow
 
