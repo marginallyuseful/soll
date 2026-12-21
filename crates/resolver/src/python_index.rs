@@ -114,24 +114,6 @@ impl From<Vec<String>> for PythonRootSet {
     }
 }
 
-impl From<&[String]> for PythonRootSet {
-    fn from(roots: &[String]) -> Self {
-        roots.to_vec().into()
-    }
-}
-
-impl From<&Vec<String>> for PythonRootSet {
-    fn from(roots: &Vec<String>) -> Self {
-        roots.clone().into()
-    }
-}
-
-impl From<&PythonRootSet> for PythonRootSet {
-    fn from(roots: &PythonRootSet) -> Self {
-        roots.clone()
-    }
-}
-
 /// The files and the directory that one module name has in one directory.
 ///
 /// Python can load each of them for that name. The resolver returns each one.

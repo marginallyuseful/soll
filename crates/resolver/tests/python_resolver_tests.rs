@@ -92,7 +92,7 @@ fn repository_with_contents(
 
 impl Repository {
     fn resolver(&self) -> PythonResolver<'_> {
-        PythonResolver::new(&self.index, &self.roots)
+        PythonResolver::new(&self.index, self.roots.clone().into())
             .reading_files(Path::new(""), &self.contents)
             .with_import_records(&*self.records)
     }
@@ -2574,7 +2574,7 @@ mod python_resolver {
         #[test]
         fn relative_import_without_readable_files_adds_each_package_outside_the_roots() {
             let repository = repository_with_an_extending_package_before_the_importer("", "");
-            let resolver = PythonResolver::new(&repository.index, &repository.roots);
+            let resolver = PythonResolver::new(&repository.index, repository.roots.clone().into());
 
             let found = paths(&resolver.resolve("plugins/acme/core.py", ".", &["ext"]));
 

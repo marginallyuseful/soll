@@ -331,7 +331,7 @@ impl<'a> Repository<'a> {
         let importer = Importer {
             path,
             roots: roots.clone(),
-            resolver: PythonResolver::new(&self.index, &roots)
+            resolver: PythonResolver::new(&self.index, roots.clone())
                 .reading_files(self.root, self.vfs)
                 .with_import_records(&import_records),
         };

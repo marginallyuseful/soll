@@ -475,7 +475,7 @@ fn plugin_module_files(
     for plugin in plugins {
         let mut roots = project_roots.clone();
         roots.extend(sys_path_directories(projects, &plugin.declared_in));
-        let resolver = PythonResolver::new(&index, &roots)
+        let resolver = PythonResolver::new(&index, roots.into())
             .reading_files(ctx.root, ctx.vfs)
             .with_import_records(&import_records);
         match resolver.resolve(NO_IMPORTER, &plugin.module, &[]) {

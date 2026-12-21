@@ -27,7 +27,11 @@ impl Layout {
     }
 
     fn resolve(&self, importer: &str, specifier: &str) -> PythonResolution {
-        PythonResolver::new(&self.index, &self.discovered.roots).resolve(importer, specifier, &[])
+        PythonResolver::new(&self.index, self.discovered.roots.clone().into()).resolve(
+            importer,
+            specifier,
+            &[],
+        )
     }
 
     fn diagnostic_messages(&self) -> Vec<&str> {

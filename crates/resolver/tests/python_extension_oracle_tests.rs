@@ -79,14 +79,14 @@ impl Layout {
 
     fn finds_the_portion(&self) -> bool {
         let provider = |path: &str| self.records.get(path).cloned();
-        let resolver = PythonResolver::new(&self.index, &self.roots)
+        let resolver = PythonResolver::new(&self.index, self.roots.clone().into())
             .reading_files(Path::new(""), &self.contents)
             .with_import_records(&provider);
         self.found_paths(&resolver).contains(PORTION)
     }
 
     fn finds_the_portion_without_a_provider(&self) -> bool {
-        let resolver = PythonResolver::new(&self.index, &self.roots)
+        let resolver = PythonResolver::new(&self.index, self.roots.clone().into())
             .reading_files(Path::new(""), &self.contents);
         self.found_paths(&resolver).contains(PORTION)
     }

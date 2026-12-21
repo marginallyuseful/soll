@@ -154,10 +154,10 @@ impl<'a> PythonResolver<'a> {
     ///
     /// Python puts the directory of a script first on `sys.path`. For a script, the caller adds
     /// that directory to `roots`.
-    pub fn new(index: &'a PythonModuleIndex, roots: impl Into<PythonRootSet>) -> Self {
+    pub fn new(index: &'a PythonModuleIndex, roots: PythonRootSet) -> Self {
         Self {
             index,
-            roots: roots.into(),
+            roots,
             files: None,
             import_records: None,
             extending_packages: RefCell::default(),
@@ -188,7 +188,7 @@ impl<'a> PythonResolver<'a> {
     fn with_roots(&self, roots: &[String]) -> PythonResolver<'a> {
         PythonResolver {
             index: self.index,
-            roots: roots.into(),
+            roots: PythonRootSet::from(roots.to_vec()),
             files: self.files,
             import_records: self.import_records,
             extending_packages: RefCell::default(),
