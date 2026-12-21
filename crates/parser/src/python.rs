@@ -345,6 +345,7 @@ impl LanguageParser for PythonParser {
         };
         let root = tree.root_node();
         let file_name = path.as_str().rsplit('/').next().unwrap_or("");
+        let file_stem = file_name.strip_suffix(".py").unwrap_or(file_name);
         let mut extractor = Extractor {
             analysis: Analysis::build(root, source, file_name),
             interner,
@@ -366,7 +367,12 @@ impl LanguageParser for PythonParser {
         let helper_bodies::TestTimeBodies {
             tests: test_bodies,
             helpers: helper_bodies,
-        } = helper_bodies::test_time_bodies(root, source, test_function_bodies(root, source));
+        } = helper_bodies::test_time_bodies(
+            root,
+            source,
+            file_stem,
+            test_function_bodies(root, source),
+        );
         let is_script = has_main_guard(root, source);
         let fixture_facts = extractor.analysis.fixture_facts(root);
         parsed.imports = extractor.imports;

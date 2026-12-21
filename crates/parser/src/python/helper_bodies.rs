@@ -26,6 +26,9 @@ const DYNAMIC_ACCESS_NAMES: [&str; 16] = [
     "currentframe",
     "stack",
 ];
+const INIT_SUBCLASS: &str = "__init_subclass__";
+const METACLASS_KEYWORD: &str = "metaclass";
+const EXEMPT_BASES: [&str; 2] = ["unittest.TestCase", "object"];
 const PYTEST_MARK_PREFIX: &str = "pytest.mark.";
 const PYTEST_FIXTURE: &str = "pytest.fixture";
 const PATCH_ROOTS: [&str; 2] = ["unittest.mock.patch", "mock.patch"];
@@ -39,10 +42,12 @@ pub(super) struct TestTimeBodies {
 
 /// Returns the bodies of the test functions and helpers that no import-time code reaches, so they run after collection.
 /// A reference is any identifier with the name of the body owner. A decorator outside the allow-list references its owner too.
-/// Dynamic access and frame access reach every body. A file with a syntax error or without a test function has no test-time body.
+/// Dynamic access, frame access and an import of the file itself reach every body. A class with a metaclass, an `__init_subclass__` or a foreign base reaches its bodies.
+/// A file with a syntax error or without a test function has no test-time body.
 pub(super) fn test_time_bodies(
     root: Node<'_>,
     source: &str,
+    file_stem: &str,
     test_bodies: Vec<PythonTestLiteral>,
 ) -> TestTimeBodies {
     if root.has_error() || test_bodies.is_empty() {
@@ -50,7 +55,9 @@ pub(super) fn test_time_bodies(
     }
     let mut collector = Collector {
         source,
+        file_stem,
         imports: import_origins(root, source),
+        class_headers: class_headers(root, source),
         test_body_spans: test_bodies
             .iter()
             .map(|body| (body.start, body.end))
@@ -118,9 +125,16 @@ enum Place {
     Unit(usize),
 }
 
+struct ClassHeader {
+    hazard: bool,
+    bases: Vec<Option<String>>,
+}
+
 struct Collector<'s> {
     source: &'s str,
+    file_stem: &'s str,
     imports: HashMap<String, Vec<String>>,
+    class_headers: HashMap<String, Vec<ClassHeader>>,
     test_body_spans: HashSet<(u32, u32)>,
     units: Vec<Unit>,
     import_time: References,
@@ -136,6 +150,12 @@ impl Collector<'_> {
                 "identifier" => self.reference(text(node, self.source), place),
                 "function_definition" => self.function(node, place, &mut pending),
                 "class_definition" => self.class(node, place, &mut pending),
+                "import_statement" | "import_from_statement" => {
+                    if imports_module_named(node, self.file_stem, self.source) {
+                        self.reach_every_unit(place);
+                    }
+                    push_children(node, place, &mut pending);
+                }
                 "decorated_definition" => {
                     self.reference_decorated_class(node, place);
                     self.reference_definition_that_a_decorator_can_call(node, place);
@@ -154,6 +174,15 @@ impl Collector<'_> {
                 self.import_time.add(name);
             }
             Place::ImportTime | Place::TestClassBody => self.import_time.add(name),
+        }
+    }
+
+    fn reach_every_unit(&mut self, place: Place) {
+        match place {
+            Place::Unit(unit) => self.units[unit].references.reaches_every_unit = true,
+            Place::ImportTime | Place::TestClassBody | Place::ClassBody(_) => {
+                self.import_time.reaches_every_unit = true;
+            }
         }
     }
 
@@ -275,6 +304,11 @@ impl Collector<'_> {
         let name_node = class.child_by_field_name("name");
         let name = name_node.map_or("", |name| text(name, self.source));
         let body = class.child_by_field_name("body");
+        if self.class_runs_import_time_code(name) {
+            for defined in names_defined_within(class, self.source) {
+                self.reference(defined, place);
+            }
+        }
         let body_place = match place {
             Place::ImportTime if name.starts_with(TEST_CLASS_PREFIX) => Place::TestClassBody,
             Place::ImportTime => {
@@ -293,6 +327,50 @@ impl Collector<'_> {
             } else if Some(child) != name_node {
                 pending.push((child, place));
             }
+        }
+    }
+
+    fn class_runs_import_time_code(&self, name: &str) -> bool {
+        let mut visited = HashSet::new();
+        let mut pending = vec![name.to_string()];
+        while let Some(current) = pending.pop() {
+            if !visited.insert(current.clone()) {
+                continue;
+            }
+            let headers = self
+                .class_headers
+                .get(&current)
+                .map_or(&[][..], Vec::as_slice);
+            for header in headers {
+                if header.hazard {
+                    return true;
+                }
+                for base in &header.bases {
+                    match base {
+                        None => return true,
+                        Some(base) if self.class_headers.contains_key(base) => {
+                            pending.push(base.clone());
+                        }
+                        Some(base) if self.is_exempt_base(base) => {}
+                        Some(_) => return true,
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn is_exempt_base(&self, name: &str) -> bool {
+        let (head, rest) = match name.split_once('.') {
+            Some((head, rest)) => (head, Some(rest)),
+            None => (name, None),
+        };
+        match self.imports.get(head) {
+            Some(origins) => origins.iter().all(|origin| match rest {
+                Some(rest) => EXEMPT_BASES.contains(&format!("{origin}.{rest}").as_str()),
+                None => EXEMPT_BASES.contains(&origin.as_str()),
+            }),
+            None => EXEMPT_BASES.contains(&name),
         }
     }
 
@@ -349,6 +427,73 @@ impl Collector<'_> {
         }
         (!every_unit).then_some(reached)
     }
+}
+
+fn class_headers(root: Node<'_>, source: &str) -> HashMap<String, Vec<ClassHeader>> {
+    let mut headers: HashMap<String, Vec<ClassHeader>> = HashMap::new();
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        let name = node
+            .child_by_field_name("name")
+            .filter(|_| node.kind() == "class_definition");
+        if let Some(name) = name {
+            headers
+                .entry(text(name, source).to_string())
+                .or_default()
+                .push(class_header(node, source));
+        }
+        pending.extend(named_children(node));
+    }
+    headers
+}
+
+fn class_header(class: Node<'_>, source: &str) -> ClassHeader {
+    let mut hazard = class
+        .child_by_field_name("body")
+        .is_some_and(|body| mentions_identifier(body, INIT_SUBCLASS, source));
+    let mut bases = Vec::new();
+    let arguments = class
+        .child_by_field_name("superclasses")
+        .map(named_children)
+        .unwrap_or_default();
+    for argument in arguments {
+        if argument.kind() == "keyword_argument" {
+            hazard |= argument
+                .child_by_field_name("name")
+                .is_some_and(|name| text(name, source) == METACLASS_KEYWORD);
+        } else {
+            bases.push(dotted_name(argument, source));
+        }
+    }
+    ClassHeader { hazard, bases }
+}
+
+fn mentions_identifier(node: Node<'_>, name: &str, source: &str) -> bool {
+    let mut pending = vec![node];
+    while let Some(current) = pending.pop() {
+        if current.kind() == "identifier" && text(current, source) == name {
+            return true;
+        }
+        pending.extend(named_children(current));
+    }
+    false
+}
+
+fn imports_module_named(statement: Node<'_>, stem: &str, source: &str) -> bool {
+    let module = statement
+        .child_by_field_name("module_name")
+        .map(|module| text(module, source));
+    let imported = field_children(statement, "name")
+        .into_iter()
+        .filter_map(|imported| match imported.kind() {
+            "aliased_import" => imported.child_by_field_name("name"),
+            _ => Some(imported),
+        })
+        .map(|path| text(path, source));
+    module
+        .into_iter()
+        .chain(imported)
+        .any(|path| path.rsplit('.').next() == Some(stem))
 }
 
 fn is_allow_listed_name(name: &str) -> bool {
