@@ -157,7 +157,23 @@ fn the_barrel_fixture_test_fails_with_the_error_of_b() {
 #[test]
 fn audit_reports_the_module_that_the_barrel_loads_as_a_static_miss() {
     let repo = committed_repo(BARREL_SOURCES);
-    let report = audit_json(repo.path(), "test/a.test.mjs");
+    let output = soll(
+        repo.path(),
+        &[
+            "audit",
+            "--test",
+            "test/a.test.mjs",
+            "--json",
+            "--task",
+            "typecheck",
+            "--",
+            "node",
+            "--test",
+            "test/a.test.mjs",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0));
+    let report = envelope(&output);
     assert_eq!(report["ok"], true);
     assert_eq!(report["data"]["test"], "test/a.test.mjs");
     assert_eq!(miss_paths(&report), vec!["src/b.mjs"]);
@@ -193,6 +209,8 @@ fn audit_prints_a_sorted_text_report_without_json() {
             "audit",
             "--test",
             "test/a.test.mjs",
+            "--task",
+            "typecheck",
             "--",
             "node",
             "--test",

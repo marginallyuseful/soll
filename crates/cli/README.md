@@ -40,7 +40,8 @@ for the rules of the label output.
 
 `soll audit` runs one test file under a Node preload that records module loads,
 file reads and directory listings. It compares the traced reads with the static
-closure that `soll affected` uses for the test.
+closure that `soll affected` uses for the test. The default task is `test`.
+Use `--task typecheck` to inspect the typecheck closure.
 
 ```bash
 soll audit --test test/a.test.mjs -- node --test test/a.test.mjs

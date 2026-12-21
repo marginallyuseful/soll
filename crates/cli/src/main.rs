@@ -122,6 +122,7 @@ enum Command {
 /// report lists each traced read outside the static closure of that test and
 /// each closure file that the run did not read. The exit code is 0 when the
 /// audit ran, also with misses, and non-zero when the command cannot start.
+/// The static closure uses the test task by default.
 #[derive(Args, Debug)]
 struct AuditArgs {
     /// The test file that the command runs, relative to the current directory.
@@ -135,8 +136,8 @@ struct AuditArgs {
     #[arg(
         long,
         value_enum,
-        default_value_t = TaskArg::Typecheck,
-        help = "Task of the static closure: typecheck is the default of `affected` and prunes through barrels, test follows runtime edges and does not prune"
+        default_value_t = TaskArg::Test,
+        help = "Task of the static closure: test follows runtime edges and does not prune; typecheck prunes through barrels"
     )]
     task: TaskArg,
 
