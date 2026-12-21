@@ -204,8 +204,7 @@ jobs:
         run: |
           cargo nextest-soll \
             --base "${{ steps.checkout.outputs.base-ref }}" \
-            --exclude soll-napi \
-            --exclude soll-jni
+            --exclude soll-napi
 
       - name: Check that each nextest override matches one test
         run: bun scripts/check-nextest-overrides.ts
