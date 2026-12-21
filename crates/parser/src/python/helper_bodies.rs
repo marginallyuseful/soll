@@ -2,13 +2,13 @@ use std::collections::{HashMap, HashSet};
 
 use tree_sitter::Node;
 
-use super::syntax::{named_children, text};
+use super::syntax::{field_children, named_children, text};
 use super::PythonTestLiteral;
 
 const TEST_CLASS_PREFIX: &str = "Test";
 const HOOK_PREFIX: &str = "pytest_";
 const MODULE_GETATTR: &str = "__getattr__";
-const DYNAMIC_ACCESS_NAMES: [&str; 11] = [
+const DYNAMIC_ACCESS_NAMES: [&str; 16] = [
     "globals",
     "vars",
     "locals",
@@ -20,7 +20,16 @@ const DYNAMIC_ACCESS_NAMES: [&str; 11] = [
     "__import__",
     "getmodule",
     "f_globals",
+    "f_locals",
+    "f_back",
+    "_getframe",
+    "currentframe",
+    "stack",
 ];
+const PYTEST_MARK_PREFIX: &str = "pytest.mark.";
+const PYTEST_FIXTURE: &str = "pytest.fixture";
+const PATCH_ROOTS: [&str; 2] = ["unittest.mock.patch", "mock.patch"];
+const PATCH_VARIANTS: [&str; 3] = ["", ".object", ".dict"];
 
 #[derive(Default)]
 pub(super) struct TestTimeBodies {
@@ -29,8 +38,8 @@ pub(super) struct TestTimeBodies {
 }
 
 /// Returns the bodies of the test functions and helpers that no import-time code reaches, so they run after collection.
-/// A reference is any identifier with the name of the body owner, so shadowing over-approximates it.
-/// Dynamic access to the module reaches every body. A file with a syntax error or without a test function has no test-time body.
+/// A reference is any identifier with the name of the body owner. A decorator outside the allow-list references its owner too.
+/// Dynamic access and frame access reach every body. A file with a syntax error or without a test function has no test-time body.
 pub(super) fn test_time_bodies(
     root: Node<'_>,
     source: &str,
@@ -41,6 +50,7 @@ pub(super) fn test_time_bodies(
     }
     let mut collector = Collector {
         source,
+        imports: import_origins(root, source),
         test_body_spans: test_bodies
             .iter()
             .map(|body| (body.start, body.end))
@@ -110,6 +120,7 @@ enum Place {
 
 struct Collector<'s> {
     source: &'s str,
+    imports: HashMap<String, Vec<String>>,
     test_body_spans: HashSet<(u32, u32)>,
     units: Vec<Unit>,
     import_time: References,
@@ -127,6 +138,7 @@ impl Collector<'_> {
                 "class_definition" => self.class(node, place, &mut pending),
                 "decorated_definition" => {
                     self.reference_decorated_class(node, place);
+                    self.reference_definition_that_a_decorator_can_call(node, place);
                     push_children(node, place, &mut pending);
                 }
                 _ => push_children(node, place, &mut pending),
@@ -159,6 +171,43 @@ impl Collector<'_> {
             let outer_name = self.units[outer].name.clone();
             self.import_time.add(&outer_name);
         }
+    }
+
+    fn reference_definition_that_a_decorator_can_call(
+        &mut self,
+        decorated: Node<'_>,
+        place: Place,
+    ) {
+        let Some(definition) = decorated.child_by_field_name("definition") else {
+            return;
+        };
+        let has_unknown_decorator = named_children(decorated)
+            .into_iter()
+            .filter(|child| child.kind() == "decorator")
+            .any(|decorator| !self.is_allow_listed(decorator));
+        if has_unknown_decorator {
+            for name in names_defined_within(definition, self.source) {
+                self.reference(name, place);
+            }
+        }
+    }
+
+    fn is_allow_listed(&self, decorator: Node<'_>) -> bool {
+        let Some(name) =
+            decorator_callee(decorator).and_then(|callee| dotted_name(callee, self.source))
+        else {
+            return false;
+        };
+        let (head, rest) = match name.split_once('.') {
+            Some((head, rest)) => (head, Some(rest)),
+            None => (name.as_str(), None),
+        };
+        self.imports.get(head).is_some_and(|origins| {
+            origins.iter().all(|origin| match rest {
+                Some(rest) => is_allow_listed_name(&format!("{origin}.{rest}")),
+                None => is_allow_listed_name(origin),
+            })
+        })
     }
 
     fn function<'t>(&mut self, function: Node<'t>, place: Place, pending: &mut Pending<'t>) {
@@ -299,6 +348,102 @@ impl Collector<'_> {
             }
         }
         (!every_unit).then_some(reached)
+    }
+}
+
+fn is_allow_listed_name(name: &str) -> bool {
+    name.starts_with(PYTEST_MARK_PREFIX)
+        || name == PYTEST_FIXTURE
+        || PATCH_ROOTS.iter().any(|root| {
+            PATCH_VARIANTS
+                .iter()
+                .any(|variant| name.strip_prefix(*root) == Some(*variant))
+        })
+}
+
+fn decorator_callee(decorator: Node<'_>) -> Option<Node<'_>> {
+    let expression = named_children(decorator).into_iter().next()?;
+    if expression.kind() == "call" {
+        expression.child_by_field_name("function")
+    } else {
+        Some(expression)
+    }
+}
+
+fn dotted_name(node: Node<'_>, source: &str) -> Option<String> {
+    match node.kind() {
+        "identifier" => Some(text(node, source).to_string()),
+        "attribute" => {
+            let object = dotted_name(node.child_by_field_name("object")?, source)?;
+            let attribute = text(node.child_by_field_name("attribute")?, source);
+            Some(format!("{object}.{attribute}"))
+        }
+        _ => None,
+    }
+}
+
+fn names_defined_within<'s>(node: Node<'_>, source: &'s str) -> Vec<&'s str> {
+    let mut names = Vec::new();
+    let mut pending = vec![node];
+    while let Some(current) = pending.pop() {
+        if matches!(current.kind(), "function_definition" | "class_definition") {
+            names.extend(
+                current
+                    .child_by_field_name("name")
+                    .map(|name| text(name, source)),
+            );
+        }
+        pending.extend(named_children(current));
+    }
+    names
+}
+
+fn import_origins(root: Node<'_>, source: &str) -> HashMap<String, Vec<String>> {
+    let mut origins: HashMap<String, Vec<String>> = HashMap::new();
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        match node.kind() {
+            "import_statement" | "import_from_statement" => {
+                let module = node
+                    .child_by_field_name("module_name")
+                    .map(|module| text(module, source));
+                for imported in field_children(node, "name") {
+                    if let Some((local, origin)) = import_origin(imported, module, source) {
+                        origins.entry(local).or_default().push(origin);
+                    }
+                }
+            }
+            _ => pending.extend(named_children(node)),
+        }
+    }
+    origins
+}
+
+fn import_origin(
+    imported: Node<'_>,
+    module: Option<&str>,
+    source: &str,
+) -> Option<(String, String)> {
+    let (path, alias) = if imported.kind() == "aliased_import" {
+        (
+            imported.child_by_field_name("name")?,
+            imported.child_by_field_name("alias"),
+        )
+    } else {
+        (imported, None)
+    };
+    let path = text(path, source);
+    let alias = alias.map(|alias| text(alias, source));
+    match (module, alias) {
+        (Some(module), alias) => Some((
+            alias.unwrap_or(path).to_string(),
+            format!("{module}.{path}"),
+        )),
+        (None, Some(alias)) => Some((alias.to_string(), path.to_string())),
+        (None, None) => {
+            let head = path.split('.').next().unwrap_or(path);
+            Some((head.to_string(), head.to_string()))
+        }
     }
 }
 
