@@ -1196,4 +1196,78 @@ mod tests {
         assert_eq!(without_leading_parents("../.."), "");
         assert_eq!(without_leading_parents("a/b"), "a/b");
     }
+    fn package_list(names: &[(&str, &str)]) -> Vec<(String, String)> {
+        names
+            .iter()
+            .map(|(name, path)| (name.to_string(), path.to_string()))
+            .collect()
+    }
+
+    fn matches_at_every_slash<'a, 'l>(
+        packages: &'a [(String, String)],
+        literal: &'l str,
+    ) -> Vec<(usize, &'a str, &'l str)> {
+        let mut matches: Vec<(usize, &'a str, &'l str)> = literal
+            .bytes()
+            .enumerate()
+            .filter(|(_, byte)| *byte == b'/')
+            .flat_map(|(position, _)| {
+                packages
+                    .iter()
+                    .enumerate()
+                    .filter(move |(_, (name, _))| name.as_str() == &literal[..position])
+                    .map(move |(index, (_, path))| (index, path.as_str(), &literal[position + 1..]))
+            })
+            .collect();
+        matches.sort_by_key(|(index, _, _)| *index);
+        matches
+    }
+
+    #[test]
+    fn read_inputs_package_names_match_the_same_packages_as_a_check_at_every_slash() {
+        let packages = package_list(&[
+            ("b", "packages/b"),
+            ("@scope/a", "packages/a"),
+            ("@scope/a-longer-name", "packages/long"),
+            ("b", "packages/b-copy"),
+        ]);
+        let names = PackageNames::new(&packages);
+        for literal in [
+            "",
+            "b",
+            "b/",
+            "b/data.json",
+            "b/c/d",
+            "@scope/a",
+            "@scope/a/",
+            "@scope/a/fixtures/x.json",
+            "@scope/a-longer-name",
+            "@scope/a-longer-name/",
+            "@scope/a-longer-name/data/x",
+            "@scope/a-longer-name-and-more/x",
+            "nope/b/c",
+            "/b/c",
+        ] {
+            assert_eq!(
+                names.matches(literal),
+                matches_at_every_slash(&packages, literal),
+                "literal {literal:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn read_inputs_package_names_match_a_long_literal_with_many_slashes() {
+        let packages = package_list(&[("b", "packages/b"), ("@scope/a", "packages/a")]);
+        let names = PackageNames::new(&packages);
+        let tail = "x/".repeat(500_000);
+        let unmatched = format!("a/{tail}");
+        let matched = format!("@scope/a/{tail}");
+
+        assert!(names.matches(&unmatched).is_empty());
+        assert_eq!(
+            names.matches(&matched),
+            vec![(1, "packages/a", tail.as_str())]
+        );
+    }
 }
