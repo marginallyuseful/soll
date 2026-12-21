@@ -69,7 +69,7 @@ fn build(root: &Path) -> SollInner {
         base_ref: None,
         config: None,
     };
-    let (inner, _result) = SollInner::build(input, &OsFs);
+    let (inner, _result) = SollInner::build(input, &OsFs).expect("the graph builds");
     inner
 }
 
@@ -126,7 +126,7 @@ fn napi_get_affected_files_deopts_to_workspace_for_new_lockfile() {
         base_ref: None,
         config: None,
     };
-    let (scope, _result) = SollInner::build(input, &OsFs);
+    let (scope, _result) = SollInner::build(input, &OsFs).expect("the graph builds");
 
     let result = scope.get_affected_files(
         &["pnpm-lock.yaml".to_string()],
@@ -162,7 +162,7 @@ fn napi_get_affected_files_honours_manifest_deopt_config_toggle() {
         base_ref: None,
         config: Some(config),
     };
-    let (scope, _result) = SollInner::build(input, &OsFs);
+    let (scope, _result) = SollInner::build(input, &OsFs).expect("the graph builds");
 
     let result = scope.get_affected_files(
         &["pnpm-lock.yaml".to_string()],
@@ -262,7 +262,7 @@ fn build_bazel_scope(root: &Path) -> SollInner {
         base_ref: None,
         config: None,
     };
-    SollInner::build(input, &OsFs).0
+    SollInner::build(input, &OsFs).expect("the graph builds").0
 }
 
 #[test]

@@ -61,7 +61,7 @@ fn jni_get_affected_files_selects_importer_of_bumped_lockfile_package() {
 
     let root_str = root.to_string_lossy().to_string();
     let files = vec![root.join("a.ts").to_string_lossy().to_string()];
-    let (scope, _result) = SollJni::build(&root_str, &files, &OsFs);
+    let (scope, _result) = SollJni::build(&root_str, &files, &OsFs).expect("the graph builds");
 
     let result = scope.get_affected_files(
         &["pnpm-lock.yaml".to_string()],
@@ -93,7 +93,7 @@ fn jni_get_affected_files_detects_committed_bump_on_default_branch() {
 
     let root_str = root.to_string_lossy().to_string();
     let files = vec![root.join("a.ts").to_string_lossy().to_string()];
-    let (scope, _result) = SollJni::build(&root_str, &files, &OsFs);
+    let (scope, _result) = SollJni::build(&root_str, &files, &OsFs).expect("the graph builds");
 
     let result = scope.get_affected_files(
         &["pnpm-lock.yaml".to_string()],

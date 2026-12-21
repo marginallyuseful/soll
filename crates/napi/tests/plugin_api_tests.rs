@@ -24,7 +24,7 @@ fn build_with_config(fs: &MemoryFs, root: &str, files: &[&str], config: SollConf
         base_ref: None,
         config: Some(config),
     };
-    let (inner, _result) = SollInner::build(input, fs);
+    let (inner, _result) = SollInner::build(input, fs).expect("the graph builds");
     inner
 }
 

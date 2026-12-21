@@ -117,7 +117,10 @@ fn compute_filter(args: &Args) -> Result<FilterResult, String> {
     let cwd = std::env::current_dir().map_err(|e| format!("cannot determine cwd: {e}"))?;
 
     // Auto-enable rust_test_filters — users don't need to configure soll.toml.
-    let (mut config, warnings) = SollConfig::load_or_default(&cwd, &OsFs);
+    let (mut config, warnings) = SollConfig::load_or_default(&cwd, &OsFs).unwrap_or_else(|e| {
+        eprintln!("nextest-soll: {e}");
+        std::process::exit(1);
+    });
     for warning in warnings {
         eprintln!("{warning}");
     }

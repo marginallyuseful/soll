@@ -539,7 +539,11 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     } else {
         soll_discovery::types::DiscoveryMode::Auto
     };
-    let base_config = SollConfig::load_or_default(&cwd, &OsFs);
+    let base_config = match SollConfig::load_or_default(&cwd, &OsFs) {
+        Ok(loaded) => loaded,
+        Err(e) if args.format == AffectedFormat::BazelLabels => return Err(e),
+        Err(e) => return Ok(invalid_config(e)),
+    };
     let (mut config, mut warnings) = merge_config(
         base_config,
         &args.provisions,
@@ -1007,7 +1011,7 @@ fn run_check(args: CheckArgs) -> Result<(), i32> {
     })?;
 
     // Load config from soll.toml (or default if missing).
-    let (config, warnings) = SollConfig::load_or_default(&cwd, &OsFs);
+    let (config, warnings) = SollConfig::load_or_default(&cwd, &OsFs).map_err(invalid_config)?;
     print_config_warnings(warnings);
 
     // Build the plugin registry with defaults and config-driven overrides.
@@ -1302,7 +1306,7 @@ fn run_inspect(args: InspectArgs) -> Result<(), i32> {
     let registry_override = build_registry_from_flag(args.collectors.as_deref());
 
     // Load config from soll.toml (or default if missing), then merge CLI flags.
-    let base_config = SollConfig::load_or_default(&cwd, &OsFs);
+    let base_config = SollConfig::load_or_default(&cwd, &OsFs).map_err(invalid_config)?;
     let (config, warnings) = merge_config(
         base_config,
         &args.provisions,
@@ -1726,7 +1730,7 @@ fn run_config(args: ConfigArgs) -> Result<(), i32> {
 
 /// Displays the active configuration as JSON (the original `config` behavior).
 fn run_config_display(cwd: &Path, args: &ConfigArgs) -> Result<(), i32> {
-    let base_config = SollConfig::load_or_default(cwd, &OsFs);
+    let base_config = SollConfig::load_or_default(cwd, &OsFs).map_err(invalid_config)?;
 
     // Check if soll.toml exists on disk.
     let config_file = {
@@ -1869,7 +1873,7 @@ fn run_config_generated_status(
     generated_config: &GeneratedConfig,
     args: &ConfigArgs,
 ) -> Result<(), i32> {
-    let base_config = SollConfig::load_or_default(cwd, &OsFs);
+    let base_config = SollConfig::load_or_default(cwd, &OsFs).map_err(invalid_config)?;
     let (config, warnings) = merge_config(
         base_config,
         &args.provisions,
@@ -2017,7 +2021,7 @@ fn run_config_generated_write(
     generated_config: &GeneratedConfig,
     args: &ConfigArgs,
 ) -> Result<(), i32> {
-    let base_config = SollConfig::load_or_default(cwd, &OsFs);
+    let base_config = SollConfig::load_or_default(cwd, &OsFs).map_err(invalid_config)?;
     let (config, warnings) = merge_config(
         base_config,
         &args.provisions,

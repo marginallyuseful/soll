@@ -17,7 +17,7 @@ fn get_graph_end_to_end_json_shape() {
         base_ref: None,
         config: None,
     };
-    let (mut inner, _result) = SollInner::build(input, &fs);
+    let (mut inner, _result) = SollInner::build(input, &fs).expect("the graph builds");
     let entries = inner.get_graph(None, &fs);
 
     let json = serde_json::to_value(&entries).expect("serialise");

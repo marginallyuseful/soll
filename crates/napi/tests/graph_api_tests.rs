@@ -8,7 +8,7 @@ fn build_graph(fs: &MemoryFs, root: &str, files: &[&str]) -> soll_napi::conversi
         base_ref: None,
         config: None,
     };
-    let (_inner, result) = SollInner::build(input, fs);
+    let (_inner, result) = SollInner::build(input, fs).expect("the graph builds");
     result
 }
 

@@ -21,7 +21,7 @@ fn build() -> SollInner {
         base_ref: None,
         config: None,
     };
-    let (inner, _result) = SollInner::build(input, &fs);
+    let (inner, _result) = SollInner::build(input, &fs).expect("the graph builds");
     inner
 }
 
@@ -46,7 +46,7 @@ fn build_barrel() -> SollInner {
         base_ref: None,
         config: None,
     };
-    let (inner, _result) = SollInner::build(input, &fs);
+    let (inner, _result) = SollInner::build(input, &fs).expect("the graph builds");
     inner
 }
 

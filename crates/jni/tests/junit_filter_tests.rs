@@ -57,7 +57,7 @@ mod junit_filter {
     #[test]
     fn change_to_leaf_service_affects_direct_test() {
         let (fs, files) = build_project_with_tests();
-        let (inner, _) = SollJni::build("project", &files, &fs);
+        let (inner, _) = SollJni::build("project", &files, &fs).expect("the graph builds");
 
         let test_files = vec![
             "src/test/kotlin/com/example/UserServiceTest.kt".to_string(),
@@ -81,7 +81,7 @@ mod junit_filter {
     #[test]
     fn change_to_leaf_service_affects_transitive_test() {
         let (fs, files) = build_project_with_tests();
-        let (inner, _) = SollJni::build("project", &files, &fs);
+        let (inner, _) = SollJni::build("project", &files, &fs).expect("the graph builds");
 
         let test_files = vec![
             "src/test/kotlin/com/example/UserServiceTest.kt".to_string(),
@@ -105,7 +105,7 @@ mod junit_filter {
     #[test]
     fn change_to_leaf_service_does_not_affect_unrelated_test() {
         let (fs, files) = build_project_with_tests();
-        let (inner, _) = SollJni::build("project", &files, &fs);
+        let (inner, _) = SollJni::build("project", &files, &fs).expect("the graph builds");
 
         let test_files = vec![
             "src/test/kotlin/com/example/UserServiceTest.kt".to_string(),
@@ -131,7 +131,7 @@ mod junit_filter {
     #[test]
     fn no_changed_files_returns_empty_affected_tests() {
         let (fs, files) = build_project_with_tests();
-        let (inner, _) = SollJni::build("project", &files, &fs);
+        let (inner, _) = SollJni::build("project", &files, &fs).expect("the graph builds");
 
         let test_files = vec!["src/test/kotlin/com/example/UserServiceTest.kt".to_string()];
 
@@ -145,7 +145,7 @@ mod junit_filter {
     #[test]
     fn no_test_files_returns_empty_affected_tests() {
         let (fs, files) = build_project_with_tests();
-        let (inner, _) = SollJni::build("project", &files, &fs);
+        let (inner, _) = SollJni::build("project", &files, &fs).expect("the graph builds");
 
         let result = inner.get_affected_tests(
             &["src/main/kotlin/com/example/UserService.kt".to_string()],

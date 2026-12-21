@@ -257,7 +257,7 @@ barrels = false
     fn load_or_default_missing_file_returns_default() {
         let fs = MemoryFs::new();
         let root = Path::new("/project");
-        let (cfg, _warnings) = SollConfig::load_or_default(root, &fs);
+        let (cfg, _warnings) = SollConfig::load_or_default(root, &fs).unwrap();
         assert_eq!(cfg, SollConfig::default());
     }
 
@@ -266,7 +266,7 @@ barrels = false
         let mut fs = MemoryFs::new();
         fs.add_file("/project/soll.toml", "[resolve]\nworkspaces = false\n");
         let root = Path::new("/project");
-        let (cfg, _warnings) = SollConfig::load_or_default(root, &fs);
+        let (cfg, _warnings) = SollConfig::load_or_default(root, &fs).unwrap();
         assert!(!cfg.resolve.workspaces);
         assert!(cfg.resolve.file_relative);
     }
@@ -276,18 +276,8 @@ barrels = false
         let mut fs = MemoryFs::new();
         fs.add_file("/project/soll.toml", "");
         let root = Path::new("/project");
-        let (cfg, _warnings) = SollConfig::load_or_default(root, &fs);
+        let (cfg, _warnings) = SollConfig::load_or_default(root, &fs).unwrap();
         assert_eq!(cfg, SollConfig::default());
-    }
-
-    #[test]
-    #[should_panic(expected = "soll.toml")]
-    fn load_or_default_invalid_toml_panics() {
-        let mut fs = MemoryFs::new();
-        // Use an unknown key inside [resolve] which still has deny_unknown_fields.
-        fs.add_file("/project/soll.toml", "[resolve]\nbogus-key = true\n");
-        let root = Path::new("/project");
-        let _loaded = SollConfig::load_or_default(root, &fs);
     }
 }
 
@@ -423,7 +413,9 @@ mod config_warnings {
         if let Some(content) = soll_toml {
             fs.add_file("/project/soll.toml", content);
         }
-        SollConfig::load_or_default(Path::new("/project"), &fs).1
+        SollConfig::load_or_default(Path::new("/project"), &fs)
+            .unwrap()
+            .1
     }
 
     #[test]

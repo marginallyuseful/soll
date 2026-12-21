@@ -9,7 +9,7 @@ fn build_with_files(fs: &MemoryFs, root: &str, files: &[&str]) -> SollInner {
         base_ref: None,
         config: None,
     };
-    let (inner, _) = SollInner::build(input, fs);
+    let (inner, _) = SollInner::build(input, fs).expect("the graph builds");
     inner
 }
 

@@ -35,7 +35,7 @@ mod napi_config {
             config: None,
         };
 
-        let (_inner, result) = SollInner::build(input, &fs);
+        let (_inner, result) = SollInner::build(input, &fs).expect("the graph builds");
         assert_eq!(result.file_count, 1);
     }
 
@@ -52,7 +52,7 @@ mod napi_config {
             config: Some(SollConfig::core_only()),
         };
 
-        let (_inner, result) = SollInner::build(input, &fs);
+        let (_inner, result) = SollInner::build(input, &fs).expect("the graph builds");
         assert_eq!(result.file_count, 2);
         // With core_only, ./a is a relative specifier that ExactMatch won't resolve
         // (it strips ./ and looks for "a" in file_set, which has "a.ts")
@@ -90,7 +90,7 @@ mod napi_config {
             config: Some(config),
         };
 
-        let (_inner, result) = SollInner::build(input, &fs);
+        let (_inner, result) = SollInner::build(input, &fs).expect("the graph builds");
         assert_eq!(result.file_count, 2);
     }
 
@@ -105,7 +105,7 @@ mod napi_config {
             config: None,
         };
 
-        let (_inner, result) = SollInner::build(input, &fs);
+        let (_inner, result) = SollInner::build(input, &fs).expect("the graph builds");
         // Empty file list should produce empty graph regardless of config
         assert_eq!(result.file_count, 0);
     }

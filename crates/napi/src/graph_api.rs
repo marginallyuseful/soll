@@ -137,17 +137,23 @@ impl SollInner {
     ///
     /// Cache creation is best-effort: if [`GitCache::open`] fails (e.g.
     /// when using [`MemoryFs`] in tests), the pipeline runs without a cache.
-    pub fn build(input: BuildGraphInput, vfs: &dyn Vfs) -> (Self, JsGraphResult) {
+    ///
+    /// Returns `Err` with the parse message when `input.config` is `None` and
+    /// `soll.toml` under the root does not parse.
+    pub fn build(input: BuildGraphInput, vfs: &dyn Vfs) -> Result<(Self, JsGraphResult), String> {
         let root = PathBuf::from(&input.root);
 
         // Use provided config, or fall back to loading from soll.toml / default.
-        let config = input.config.unwrap_or_else(|| {
-            let (config, warnings) = SollConfig::load_or_default(&root, vfs);
-            for warning in warnings {
-                eprintln!("{warning}");
+        let config = match input.config {
+            Some(config) => config,
+            None => {
+                let (config, warnings) = SollConfig::load_or_default(&root, vfs)?;
+                for warning in warnings {
+                    eprintln!("{warning}");
+                }
+                config
             }
-            config
-        });
+        };
 
         let git_cache = GitCache::open(&root).map(Arc::new);
 
@@ -203,7 +209,7 @@ impl SollInner {
             reducer_cache,
             git_cache,
         };
-        (inner, js_result)
+        Ok((inner, js_result))
     }
 
     /// Returns the files that a change affects, selected for running tests.
@@ -1006,7 +1012,8 @@ impl Soll {
             base_ref: None,
             config: Some(config),
         };
-        let (inner, _initial_result) = SollInner::build(input, &OsFs);
+        let (inner, _initial_result) =
+            SollInner::build(input, &OsFs).map_err(napi::Error::from_reason)?;
         Ok(Self {
             inner,
             plugin_mutations: HashMap::new(),
