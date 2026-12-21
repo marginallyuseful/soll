@@ -692,7 +692,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         match root_relative {
             Some(rel) => match interner.lookup(rel.as_str()) {
                 Some(id) => changed_ids.push(soll_core::FileId::new(id)),
-                None if directory_dependents.covers(rel.as_str()) => {}
+                None if directory_dependents.covers(rel.as_str()) && abs.is_file() => {}
                 None => {
                     errors.push(CliError {
                         code: "CHANGED_FILE_NOT_IN_GRAPH".to_string(),
