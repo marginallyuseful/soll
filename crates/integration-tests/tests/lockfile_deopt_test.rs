@@ -14,23 +14,18 @@
 
 use std::path::{Path, PathBuf};
 
-use soll_core::config::SollConfig;
+use integration_tests::suite::plugin_pipeline_builder;
 use soll_core::{FileId, Interner, MemoryFs, WorkspaceTopology};
 use soll_graph::affected::AffectedSet;
-use soll_graph::compose::compose_pipeline;
-use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
+use soll_graph::facts_pipeline::PipelineInput;
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::types::ImportGraph;
 use soll_graph::SelectionTask;
-use soll_plugin::registry::PluginRegistry;
 
 /// Builds an import graph from fixture files using the full default pipeline
 /// (fact collectors + plugin reducers), same as `bun_config_deps_test.rs`.
 fn build_graph(root: &Path, fs: &MemoryFs, files: &[PathBuf]) -> (ImportGraph, Interner) {
     let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
-    let plugin_registry = PluginRegistry::new().with_defaults();
-    let registry = plugin_registry.build_fact_registry();
-    let plugin_reducers = plugin_registry.build_reducers();
     let input = PipelineInput {
         files,
         root,
@@ -44,10 +39,7 @@ fn build_graph(root: &Path, fs: &MemoryFs, files: &[PathBuf]) -> (ImportGraph, I
         resolved_manifest: None,
         source_hash: None,
     };
-    let (result, _timing) = FactsPipelineBuilder::new()
-        .with_registry(registry)
-        .with_pipeline(compose_pipeline(&SollConfig::default(), plugin_reducers))
-        .build(&input, &mut ReducerCache::new());
+    let (result, _timing) = plugin_pipeline_builder().build(&input, &mut ReducerCache::new());
     (result.graph, result.interner)
 }
 
