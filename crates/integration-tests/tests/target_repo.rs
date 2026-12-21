@@ -13,12 +13,12 @@
 
 use soll_core::vfs::OsFs;
 use soll_graph::affected::AffectedSet;
-use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
+use soll_graph::facts_pipeline::PipelineInput;
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::SelectionTask;
 
 use integration_tests::harness::RepoFixture;
-use integration_tests::suite::{collect_ts_files, discover_workspace};
+use integration_tests::suite::{collect_ts_files, discover_workspace, plugin_pipeline_builder};
 
 /// Returns a [`RepoFixture`] for the target repo, cloning via gh if needed.
 fn target_repo() -> RepoFixture {
@@ -48,7 +48,7 @@ fn build_target(fixture: &RepoFixture) -> soll_graph::GraphBuildResult {
         resolved_manifest: None,
         source_hash: None,
     };
-    let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
+    let (result, _timing) = plugin_pipeline_builder().build(&input, &mut ReducerCache::new());
     result
 }
 
@@ -177,7 +177,7 @@ fn target_repo_performance_under_10s() {
         source_hash: None,
     };
     let start = std::time::Instant::now();
-    let (result, _timing) = FactsPipelineBuilder::new().build(&input, &mut ReducerCache::new());
+    let (result, _timing) = plugin_pipeline_builder().build(&input, &mut ReducerCache::new());
     let elapsed = start.elapsed();
 
     assert!(
