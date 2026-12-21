@@ -416,7 +416,7 @@ mod tests {
         let guard =
             collected_test_with_reader(&mut interner, DECLARING_ONLY, PythonSiteClass::Unbounded);
         graph.add_node(with_test_body(guard, 0, 5));
-        for path in [OTHER, IMPORTER] {
+        for path in [OTHER, JAVASCRIPT_SCAN] {
             graph.add_node(plain_node(&mut interner, path));
         }
         let file = |interner: &mut Interner, path: &str| FileId::new(interner.intern(path));
@@ -429,23 +429,23 @@ mod tests {
             symbol_flow: None,
             raw_specifier: None,
         };
-        let import = FileEdge {
-            from: file(&mut interner, IMPORTER),
+        let scan = FileEdge {
+            from: file(&mut interner, JAVASCRIPT_SCAN),
             to: guard_id,
             kind: EdgeKind::Resolved,
             is_type_only: false,
             symbol_flow: None,
-            raw_specifier: Some(ModuleSpecifier::new(interner.intern(DECLARING_ONLY))),
+            raw_specifier: None,
         };
         graph.add_edge(declaration);
-        graph.add_edge(import);
+        graph.add_edge(scan);
         let mut affected = AffectedSet::compute(&[], &graph, SelectionTask::Typecheck);
 
         add_files_that_reach_taint(&mut affected, &graph);
 
         assert_eq!(
             paths(&graph, affected.all_files().iter().copied()),
-            [DECLARING_ONLY, IMPORTER]
+            [DECLARING_ONLY, JAVASCRIPT_SCAN]
         );
     }
 
