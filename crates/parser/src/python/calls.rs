@@ -120,7 +120,11 @@ impl<'t> Extractor<'_, 't> {
             let looks_like_a_path =
                 !literal.contains([' ', '\t', '\n', '*', '?', '[']) && names_a_file(&literal);
             return match literal_path(&literal) {
-                PathEval::Repo(path) if looks_like_a_path => Some(path),
+                PathEval::Repo(path)
+                    if looks_like_a_path && !path.is_directory_of_the_file_or_an_ancestor() =>
+                {
+                    Some(path)
+                }
                 _ => None,
             };
         }

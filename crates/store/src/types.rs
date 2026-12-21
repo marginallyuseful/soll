@@ -36,7 +36,9 @@ use serde::{Deserialize, Serialize};
 ///   configuration. Resolutions and graphs of v12 are discarded.
 /// - v14: a read of a directory with more than 16 files gives tag 32 on the reader
 ///   instead of one edge for each file. Graphs of v13 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 14;
+/// - v15: a string without a name segment gives no Python path read and no test literal.
+///   Facts of v14 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 15;
 
 /// A single key-value annotation entry in the cached format.
 ///

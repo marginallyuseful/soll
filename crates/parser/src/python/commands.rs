@@ -1214,9 +1214,10 @@ impl<'t> Extractor<'_, 't> {
                 }
             },
             Some(Token::Word(pieces)) => self.word_script(call, pieces, cwd, chain),
-            Some(Token::Literal(_)) => {
+            Some(Token::Literal(program)) => {
                 self.record_program_words(call, segment, cwd);
                 self.record_inherited_program_words(call, &segment[..1], cwd);
+                self.record_directory_read_by_a_tool(call, program, cwd);
                 self.record_module_flags(call, segment);
                 if cd_arguments(segment).is_none() {
                     let end = self
@@ -1228,6 +1229,20 @@ impl<'t> Extractor<'_, 't> {
             _ => {}
         }
         self.file_anchored_arguments(call, segment.get(1..).unwrap_or_default(), chain);
+    }
+
+    fn record_directory_read_by_a_tool(
+        &mut self,
+        call: Node<'t>,
+        program: &str,
+        cwd: &Directory<'t>,
+    ) {
+        let Directory::Known(directory) = cwd else {
+            return;
+        };
+        if !program.contains('/') && directory.is_directory_of_the_file_or_an_ancestor() {
+            self.push_path_ref(call, PythonPathKind::FileRead, directory);
+        }
     }
 
     fn data_arguments(
@@ -1255,7 +1270,8 @@ impl<'t> Extractor<'_, 't> {
                         },
                         None => word.as_str(),
                     };
-                    if let Some(path) = data_path(value, cwd) {
+                    let path = data_path(value, cwd).or_else(|| directory_word(value, cwd));
+                    if let Some(path) = path {
                         self.push_path_ref(call, PythonPathKind::FileRead, &path);
                     }
                 }
@@ -2088,16 +2104,33 @@ fn has_command_substitution(word: &str) -> bool {
 }
 
 fn data_path(word: &str, cwd: &Directory<'_>) -> Option<PathValue> {
+    let path = repository_word(word)?;
+    if path.is_directory_of_the_file_or_an_ancestor() {
+        return None;
+    }
+    placed_in(path, cwd)
+}
+
+fn directory_word(word: &str, cwd: &Directory<'_>) -> Option<PathValue> {
+    let path = repository_word(word)?;
+    if !path.is_directory_of_the_file_or_an_ancestor() {
+        return None;
+    }
+    placed_in(path, cwd)
+}
+
+fn repository_word(word: &str) -> Option<PathValue> {
     let word = word.trim_matches(['(', ')', '"', '\'']);
     if !word.contains(['/', '.']) || has_shell_expansion(word) {
         return None;
     }
-    let PathEval::Repo(path) = literal_path(word) else {
-        return None;
-    };
-    if path.is_directory_of_the_file_or_an_ancestor() {
-        return None;
+    match literal_path(word) {
+        PathEval::Repo(path) => Some(path),
+        PathEval::External | PathEval::Unknown => None,
     }
+}
+
+fn placed_in(path: PathValue, cwd: &Directory<'_>) -> Option<PathValue> {
     match cwd {
         Directory::Inherited => Some(path),
         Directory::Known(base) => Some(path.under(base.clone())),
@@ -2112,11 +2145,7 @@ fn cwd_data_path(path: PathValue, cwd: &Directory<'_>) -> Option<PathValue> {
     if !path.is_proven_relative() {
         return Some(path);
     }
-    match cwd {
-        Directory::Inherited => Some(path),
-        Directory::Known(base) => Some(path.under(base.clone())),
-        Directory::External | Directory::Computed(_) => None,
-    }
+    placed_in(path, cwd)
 }
 
 fn has_shell_expansion(word: &str) -> bool {
