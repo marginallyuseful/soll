@@ -69,7 +69,7 @@ pub const VSCODE: (&str, &str, &str) = ("vscode", "https://github.com/microsoft/
 pub const BACKSTAGE: (&str, &str, &str) = (
     "backstage",
     "https://github.com/backstage/backstage",
-    "main",
+    "62ddcc9a48d5cc06ad8780945eea6657e4df0c68",
 );
 
 /// spring-projects/spring-petclinic — canonical Spring Boot Kotlin sample app.
@@ -91,11 +91,15 @@ pub const SPRING_PETCLINIC: (&str, &str, &str) = (
 pub const LARAVEL_FRAMEWORK: (&str, &str, &str) = (
     "laravel-framework",
     "https://github.com/laravel/framework",
-    "main",
+    "49be9fa4207424902560070094aad8e81493caef",
 );
 
 /// matomo-org/matomo — analytics platform, ~4000 PHP files, mixed PSR-4 + classmap.
 ///
 /// Exercises PHP parsing at scale with a codebase that mixes modern PSR-4
 /// autoloading with legacy classmap patterns.
-pub const MATOMO: (&str, &str, &str) = ("matomo", "https://github.com/matomo-org/matomo", "main");
+pub const MATOMO: (&str, &str, &str) = (
+    "matomo",
+    "https://github.com/matomo-org/matomo",
+    "f87ab20dc91d003f7faf830582c05892498f3970",
+);
