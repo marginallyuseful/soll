@@ -9,6 +9,7 @@ mod commands;
 mod derivation;
 mod extract;
 mod fixtures;
+mod helper_bodies;
 mod helpers;
 mod imports;
 mod literals;
@@ -246,6 +247,19 @@ pub const PYTHON_PATH_REFS: AnnotationKey<Vec<PythonPathRef>> =
 pub const PYTHON_SITES: AnnotationKey<Vec<PythonSite>> =
     AnnotationKey::new("python.sites", TypeTag::VecPythonSite);
 
+/// Annotation key for the body spans of the functions that pytest calls after it imports the file.
+///
+/// A record has the function name and the span of the body. The functions are the module-level `test_*`
+/// functions and the `test_*` methods of the module-level `Test*` classes. No import-time code reaches them. Absent when the file has none.
+pub const PYTHON_TEST_BODIES: AnnotationKey<Vec<PythonTestLiteral>> =
+    AnnotationKey::new("python.test_bodies", TypeTag::VecPythonTestLiteral);
+
+/// Annotation key for the body spans of the helper functions that run only after pytest imports the file.
+/// A record has the function name and the span of the body. No import-time code references the helper, directly or through other helpers.
+/// Methods of a non-test class are helpers of the class. Absent when the file has none.
+pub const PYTHON_HELPER_BODIES: AnnotationKey<Vec<PythonTestLiteral>> =
+    AnnotationKey::new("python.helper_bodies", TypeTag::VecPythonTestLiteral);
+
 /// Annotation key for the module-level `pytest_*` function names. Absent when the file has none.
 pub const PYTHON_HOOKS: AnnotationKey<Vec<String>> =
     AnnotationKey::new("python.hooks", TypeTag::VecString);
@@ -331,6 +345,7 @@ impl LanguageParser for PythonParser {
         };
         let root = tree.root_node();
         let file_name = path.as_str().rsplit('/').next().unwrap_or("");
+        let file_stem = file_name.strip_suffix(".py").unwrap_or(file_name);
         let mut extractor = Extractor {
             analysis: Analysis::build(root, source, file_name),
             interner,
@@ -349,6 +364,15 @@ impl LanguageParser for PythonParser {
 
         let test_literals = literals::test_literals(root, source);
         let hooks = pytest_hooks(root, source);
+        let helper_bodies::TestTimeBodies {
+            tests: test_bodies,
+            helpers: helper_bodies,
+        } = helper_bodies::test_time_bodies(
+            root,
+            source,
+            file_stem,
+            test_function_bodies(root, source),
+        );
         let is_script = has_main_guard(root, source);
         let fixture_facts = extractor.analysis.fixture_facts(root);
         parsed.imports = extractor.imports;
@@ -384,6 +408,12 @@ impl LanguageParser for PythonParser {
             test_literals,
         );
         set_if_not_empty(&mut parsed.annotations, &PYTHON_HOOKS, hooks);
+        set_if_not_empty(&mut parsed.annotations, &PYTHON_TEST_BODIES, test_bodies);
+        set_if_not_empty(
+            &mut parsed.annotations,
+            &PYTHON_HELPER_BODIES,
+            helper_bodies,
+        );
         if is_script {
             parsed.annotations.set(&PYTHON_SCRIPT, &true);
         }
@@ -455,6 +485,57 @@ fn pytest_hooks(root: Node<'_>, source: &str) -> Vec<String> {
         .filter(|name| name.starts_with("pytest_"))
         .map(str::to_string)
         .collect()
+}
+
+fn test_function_bodies(root: Node<'_>, source: &str) -> Vec<PythonTestLiteral> {
+    if root.has_error() {
+        return Vec::new();
+    }
+    let mut bodies = Vec::new();
+    for definition in module_level_statements(root)
+        .into_iter()
+        .filter_map(definition_of)
+    {
+        match definition.kind() {
+            "function_definition" => bodies.extend(test_function_body(definition, source)),
+            "class_definition" => bodies.extend(test_method_bodies(definition, source)),
+            _ => {}
+        }
+    }
+    bodies
+}
+
+fn definition_of(statement: Node<'_>) -> Option<Node<'_>> {
+    match statement.kind() {
+        "function_definition" | "class_definition" => Some(statement),
+        "decorated_definition" => statement.child_by_field_name("definition"),
+        _ => None,
+    }
+}
+
+fn test_method_bodies(class: Node<'_>, source: &str) -> Vec<PythonTestLiteral> {
+    let is_test_class = class
+        .child_by_field_name("name")
+        .is_some_and(|name| text(name, source).starts_with("Test"));
+    let Some(members) = class.child_by_field_name("body").filter(|_| is_test_class) else {
+        return Vec::new();
+    };
+    named_children(members)
+        .into_iter()
+        .filter_map(definition_of)
+        .filter(|member| member.kind() == "function_definition")
+        .filter_map(|method| test_function_body(method, source))
+        .collect()
+}
+
+fn test_function_body(function: Node<'_>, source: &str) -> Option<PythonTestLiteral> {
+    let name = text(function.child_by_field_name("name")?, source);
+    let body = function.child_by_field_name("body")?;
+    name.starts_with("test_").then(|| PythonTestLiteral {
+        value: name.to_string(),
+        start: body.start_byte() as u32,
+        end: body.end_byte() as u32,
+    })
 }
 
 fn has_main_guard(root: Node<'_>, source: &str) -> bool {

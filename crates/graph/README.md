@@ -29,7 +29,7 @@ Downstream: `soll-cli`, `soll-napi`, `soll-jni`
 
 ### The graph
 
-`ImportGraph` holds file nodes and directed edges. Each `FileNode` carries a path, file ID, and annotations. Each `FileEdge` has a kind (`Resolved`, `Unresolved`, `TypeOnly`, `Dynamic`, `SideEffect`) used for filtering and analysis.
+`ImportGraph` holds file nodes and directed edges. Each `FileNode` carries a path, file ID, and annotations. Each `FileEdge` has a kind (`Resolved`, `Unresolved`, `TypeOnly`, `Dynamic`, `SideEffect`, `PluginDeclaration`) used for filtering and analysis.
 
 ### Affected-set computation
 

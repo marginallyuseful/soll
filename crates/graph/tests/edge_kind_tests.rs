@@ -56,9 +56,9 @@ fn edge_kind_default_is_resolved() {
     assert_eq!(EdgeKind::default(), EdgeKind::Resolved);
 }
 
-// ── All five variants exist ───────────────────────────────────────────────
+// ── All six variants exist ────────────────────────────────────────────────
 
-/// Exhaustively exercises all five variants to ensure none are missing.
+/// Exhaustively exercises all six variants to ensure none are missing.
 #[test]
 fn edge_kind_all_variants_are_distinct() {
     let variants = [
@@ -67,6 +67,7 @@ fn edge_kind_all_variants_are_distinct() {
         EdgeKind::TypeOnly,
         EdgeKind::Dynamic,
         EdgeKind::SideEffect,
+        EdgeKind::PluginDeclaration,
     ];
     for i in 0..variants.len() {
         for j in 0..variants.len() {

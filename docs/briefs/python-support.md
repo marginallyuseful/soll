@@ -274,7 +274,7 @@ A candidate must resolve to at least one file or compiled module. The resolver m
   - a `setup.py` without the words `pytest11` and `entry_points` is not detected, for example `setup(**cfg)`;
   - soll does not read a checked-in `entry_points.txt` of an `.egg-info` or `.dist-info` directory. pytest loads it when its directory is on `sys.path`, for example with `python -m pytest`.
 - An edge to the config files. An edge also goes to the config files of the checkers that `addopts` enables, for example `.flake8` and `mypy.ini`. A file that `--mypy-config-file` names gets no edge. That entry has `runAll` with `checkerPlugin`. An edge also goes to each `@file` option file that `addopts` names.
-- pytest imports a `pytest_plugins` module of a test module when it collects that test module. An autouse fixture of the plugin then acts on each test that pytest collects after that test module. It does not act on the tests that pytest collected before. Each test file of each run gets an edge to each test file that sets `pytest_plugins`, and through it to these modules. This is a superset. The CI run collects each test file of the run, also a deselected one, so pytest imports these modules in the same order as in the full run (see Projection).
+- pytest imports a `pytest_plugins` module of a test module when it collects that test module. An autouse fixture of the plugin then acts on each test that pytest collects after that test module. It does not act on the tests that pytest collected before. Each test file of each run gets an edge to each test file that sets `pytest_plugins`, and through it to these modules. This declaration edge has the kind `EdgeKind::PluginDeclaration` and no raw specifier. An import statement or a path reference to the declaring file keeps its own edge. Taint that runs at test time does not cross the declaration edge (see "Site classes"). The edge selection is a superset. The CI run collects each test file of the run, also a deselected one, so pytest imports these modules in the same order as in the full run (see Projection).
 
 #### Fixtures
 
@@ -382,6 +382,29 @@ soll reports each class 3 and class 4 site as one `UnresolvedImport` diagnostic.
 
 Each site belongs to one of four classes. The class sets the taint rule. A tainted file makes each test that reaches it always selected: for each non-empty change, the CLI adds each file that reaches a tainted Python file to the affected set. A text file with a doctest fact counts as a Python file here. A file above the parse limit is also tainted (see "File size").
 
+The taint of a file has one of two places. The place sets which edges the reach follows:
+
+- Import time. A taint site runs when pytest imports the file, or the taint has no site, as for a file above the parse limit. The reach follows each edge into the file.
+- Test time. Every taint site of the file lies in the body of a test function or of a test-time helper. pytest calls these bodies after it collected the session. The reach skips the declaration edge into the file and follows each other edge. The declaration edge has the kind `EdgeKind::PluginDeclaration`. It goes from each test file of a run to each test file that sets `pytest_plugins` (section 3). A plugin declaration cannot run a body that pytest calls after collection.
+
+The parser finds the test-time bodies in `crates/parser/src/python/helper_bodies.rs`. It stores them under the keys `PYTHON_TEST_BODIES` and `PYTHON_HELPER_BODIES`. The rules fail closed. A body counts as import time in each of these cases:
+
+- Import-time code references the body or the class that owns it, directly or through other helpers. Module-level statements, class bodies and default arguments are import-time code.
+- A decorator outside the allow-list decorates the owner. The allow-list has `pytest.mark.*`, `pytest.fixture`, `unittest.mock.patch` and `mock.patch`. The two patch names also count with `.object` and `.dict`.
+- The file uses dynamic access, including frame access, or imports itself. Examples: `globals`, `getattr`, `import_module`, `_getframe`.
+- A class has a metaclass, an `__init_subclass__` method or a foreign base. Only `unittest.TestCase` and `object` are not foreign.
+- Another Python file imports the file. A JavaScript test that scans the package does not count.
+- The file has a syntax error or no test function.
+
+Limits. The rules see one file only. They do not cover these cases, so a body can count as test time although import-time code reaches it:
+
+- A local name shadows an import that the allow-list names, for example a reassigned `pytest`.
+- Inherited test methods of a same-file `Test*` base count as test time when the subclass has a foreign base or a class decorator.
+- A class body calls a foreign name.
+- Module-level code iterates over the `__dict__` of a `Test*` class or calls `inspect.getmembers` on it.
+
+These decorators are not in the allow-list: `staticmethod`, `classmethod`, `property` and `contextmanager`. A body with one of them counts as import time. This gives over-selection only.
+
 | Class                              | Sites                                                                                                                                                      | Rule                                                                                                                                                                                                                         |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1. Bounded computed import         | A literal dotted prefix (f-string or `+`). A package-relative name with a literal or `__package__` anchor. A name from a literal table in the same module. | soll adds edges to each module in the bounded set. No taint.                                                                                                                                                                 |
@@ -389,7 +412,7 @@ Each site belongs to one of four classes. The class sets the taint rule. A taint
 | 3. In-memory execution             | `exec`, `eval` or `compile` of an in-memory string. Writes to `sys.modules`.                                                                               | Reported in `errors`. No taint.                                                                                                                                                                                              |
 | 4. All other sites                 | See the list below.                                                                                                                                        | The site taints its file.                                                                                                                                                                                                    |
 
-Class 4 sites. The list gives the main forms. The parser files `calls.rs`, `commands.rs`, `resources.rs` and `extract.rs` in `crates/parser/src/python/` create the sites. The enum `PythonSiteKind` in `crates/parser/src/python.rs` names their kinds. The function `has_unknown_reach` in `crates/facts/src/python.rs` and the function `tainted_python_files` in `crates/cli/src/python_taint.rs` decide which sites taint.
+Class 4 sites. The list gives the main forms. The parser files `calls.rs`, `commands.rs`, `resources.rs` and `extract.rs` in `crates/parser/src/python/` create the sites. The enum `PythonSiteKind` in `crates/parser/src/python.rs` names their kinds. The function `has_unknown_reach` in `crates/facts/src/python.rs` and the function `tainted_python_files_by_scope` in `crates/cli/src/python_taint.rs` decide which sites taint.
 
 - an unbounded computed import (environment, config, user input);
 - `spec_from_file_location`, `runpy` or `exec` with a computed path;

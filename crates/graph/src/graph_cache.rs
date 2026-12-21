@@ -339,6 +339,7 @@ fn edge_kind_to_str(kind: EdgeKind) -> &'static str {
         EdgeKind::TypeOnly => "TypeOnly",
         EdgeKind::Dynamic => "Dynamic",
         EdgeKind::SideEffect => "SideEffect",
+        EdgeKind::PluginDeclaration => "PluginDeclaration",
     }
 }
 
@@ -353,6 +354,7 @@ fn str_to_edge_kind(s: &str) -> EdgeKind {
         "TypeOnly" => EdgeKind::TypeOnly,
         "Dynamic" => EdgeKind::Dynamic,
         "SideEffect" => EdgeKind::SideEffect,
+        "PluginDeclaration" => EdgeKind::PluginDeclaration,
         _ => EdgeKind::Resolved,
     }
 }
