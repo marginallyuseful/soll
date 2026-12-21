@@ -427,18 +427,9 @@ fn warm_graph_cache_keeps_the_edges_and_records_the_directory_of_3_files() {
 }
 
 #[test]
-fn warm_graph_cache_edge_count_of_the_fixtures() {
-    for (label, repository) in [
-        ("small", warm_repository()),
-        ("directories", directory_repository()),
-    ] {
-        let graph = cached_graph(repository.path());
-        println!(
-            "GRAPH {label} nodes={} edges={}",
-            graph.nodes.len(),
-            graph.edges.len()
-        );
-    }
+fn warm_graph_cache_edge_count_of_the_directories_fixture() {
+    let repository = directory_repository();
+    assert_eq!(cached_graph(repository.path()).edges.len(), 57);
 }
 
 #[test]
