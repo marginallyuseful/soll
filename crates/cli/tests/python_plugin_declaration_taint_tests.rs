@@ -561,3 +561,128 @@ fn read_in_a_test_function_that_another_file_imports_selects_every_test_file() {
 
     assert_eq!(selected, [GUARD, IMPORTER, OTHER]);
 }
+
+const RUN_NOW: &str = "def run_now(function):\n    function()\n    return function\n\n\n";
+const IMPORTED_RUN_NOW: (&str, &str) = (
+    "helpers.py",
+    "def run_now(function):\n    function()\n    return function\n",
+);
+
+fn assert_selects_every_test_file(guard_body: &str) {
+    let selected = run_with_guard(guard_body, UNRELATED_CHANGE);
+
+    assert_eq!(selected, [GUARD, OTHER]);
+}
+
+#[test]
+fn read_in_a_test_function_that_a_local_decorator_calls_selects_every_test_file() {
+    assert_selects_every_test_file(&format!(
+        "{RUN_NOW}@run_now\ndef test_x():\n    return {UNRESOLVED_READ}\n"
+    ));
+}
+
+#[test]
+fn read_in_a_helper_that_a_decorator_calls_selects_every_test_file() {
+    assert_selects_every_test_file(&format!(
+        "{RUN_NOW}@run_now\ndef seed():\n    return {UNRESOLVED_READ}\n\n\ndef test_x():\n    assert seed()\n"
+    ));
+}
+
+#[test]
+fn read_in_a_test_method_that_a_decorator_calls_selects_every_test_file() {
+    assert_selects_every_test_file(&format!(
+        "{RUN_NOW}class TestG:\n    @run_now\n    def test_x(self):\n        return {UNRESOLVED_READ}\n"
+    ));
+}
+
+#[test]
+fn read_in_a_method_of_a_test_class_that_a_decorator_calls_selects_every_test_file() {
+    assert_selects_every_test_file(&format!(
+        "{RUN_NOW}@run_now\nclass TestG:\n    def test_x(self):\n        return {UNRESOLVED_READ}\n"
+    ));
+}
+
+#[test]
+fn read_in_a_body_that_an_imported_decorator_calls_selects_every_test_file() {
+    let (path, content) = guard_with(&format!(
+        "from helpers import run_now\n\n\n@run_now\ndef test_x():\n    return {UNRESOLVED_READ}\n"
+    ));
+    let repository = repository_with(&[IMPORTED_RUN_NOW, (path, content.as_str())]);
+
+    let selected = selected_by(repository.path(), UNRELATED_CHANGE);
+
+    assert_eq!(selected, [GUARD, OTHER]);
+}
+
+fn test_function_with_read() -> String {
+    format!("def test_x():\n    return {UNRESOLVED_READ}\n\n\n")
+}
+
+#[test]
+fn read_in_a_test_function_that_sys_getframe_can_reach_selects_every_test_file() {
+    assert_selects_every_test_file(&format!(
+        "import sys\n\n\n{}sys._getframe(0).f_locals[\"test_x\"]()\n",
+        test_function_with_read()
+    ));
+}
+
+#[test]
+fn read_in_a_test_function_that_inspect_currentframe_can_reach_selects_every_test_file() {
+    assert_selects_every_test_file(&format!(
+        "import inspect\n\n\n{}inspect.currentframe().f_back.f_locals[\"test_x\"]()\n",
+        test_function_with_read()
+    ));
+}
+
+#[test]
+fn read_in_a_test_function_that_inspect_stack_can_reach_selects_every_test_file() {
+    assert_selects_every_test_file(&format!(
+        "import inspect\n\n\n{}inspect.stack()[0].frame.f_globals[\"test_x\"]()\n",
+        test_function_with_read()
+    ));
+}
+
+#[test]
+fn read_in_a_body_with_an_allow_listed_decorator_selects_only_the_declaring_file() {
+    let read = format!("    assert {UNRESOLVED_READ}\n");
+    let cases = [
+        (
+            "pytest.mark with arguments",
+            format!(
+                "import pytest\n\n\n@pytest.mark.parametrize(\"v\", [1, 2])\n@pytest.mark.skipif(False, reason=\"synthetic\")\ndef test_x(v):\n{read}"
+            ),
+        ),
+        (
+            "mock.patch from unittest",
+            format!(
+                "from unittest import mock\n\n\n@mock.patch(\"os.getcwd\")\ndef test_x(patched):\n{read}"
+            ),
+        ),
+        (
+            "patch from unittest.mock",
+            format!(
+                "from unittest.mock import patch\n\n\n@patch(\"os.getcwd\")\n@patch.object(os, \"getcwd\")\n@patch.dict(os.environ, {{}})\ndef test_x(first, second):\n{read}"
+            ),
+        ),
+        (
+            "unittest.mock.patch.dict",
+            format!(
+                "import unittest.mock\n\n\n@unittest.mock.patch.dict(os.environ, {{}})\ndef test_x():\n{read}"
+            ),
+        ),
+        (
+            "fixture with arguments used by a test",
+            format!(
+                "import pytest\n\n\n@pytest.fixture(scope=\"module\")\ndef seeded():\n    return {UNRESOLVED_READ}\n\n\ndef test_x(seeded):\n    assert seeded\n"
+            ),
+        ),
+        (
+            "decorated test method",
+            format!(
+                "import pytest\n\n\nclass TestG:\n    @pytest.mark.skipif(False, reason=\"synthetic\")\n    def test_x(self):\n    {read}"
+            ),
+        ),
+    ];
+
+    assert_each_case_selects(&cases, &[GUARD]);
+}
