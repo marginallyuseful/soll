@@ -247,7 +247,7 @@ impl Importer<'_> {
 struct Repository<'a> {
     root: &'a Path,
     vfs: &'a dyn Vfs,
-    tracked: Vec<&'a str>,
+    files: TrackedFiles<'a>,
     index: PythonModuleIndex,
     roots: Rc<PythonRootGroup>,
     script_directories: FxHashSet<String>,
@@ -270,50 +270,25 @@ impl<'a> Repository<'a> {
             .filter(|importer| importer.annotations.get(&PYTHON_SCRIPT) == Some(true))
             .map(|importer| parent(importer.path.as_str()).to_string())
             .collect();
-        let mut repository = Self {
-            root,
-            vfs,
-            index: PythonModuleIndex::build(&tracked),
-            runner_sys_path: runner_sys_path.map(|discover| discover(root, &tracked, vfs, cache)),
-            tracked,
-            roots: Rc::new(PythonRootGroup::new(discovered.roots.clone())),
-            script_directories,
-        };
+        let index = PythonModuleIndex::build(&tracked);
+        let runner_sys_path = runner_sys_path.map(|discover| discover(root, &tracked, vfs, cache));
+        let files = TrackedFiles { paths: tracked };
         let mut roots = discovered.roots;
-        for directory in repository.sys_path_directories(importers) {
+        for directory in files.sys_path_directories(importers, &roots) {
             if !roots.contains(&directory) {
                 roots.push(directory);
             }
         }
-        repository.roots = Rc::new(PythonRootGroup::new(roots));
+        let repository = Self {
+            root,
+            vfs,
+            files,
+            index,
+            roots: Rc::new(PythonRootGroup::new(roots)),
+            script_directories,
+            runner_sys_path,
+        };
         (repository, discovered.diagnostics)
-    }
-
-    fn sys_path_directories(&self, importers: &[&FileFact]) -> Vec<String> {
-        let mut directories = Vec::new();
-        for importer in importers {
-            let references = importer
-                .annotations
-                .get(&PYTHON_PATH_REFS)
-                .unwrap_or_default();
-            for reference in references
-                .iter()
-                .filter(|reference| reference.kind == PythonPathKind::SysPathInsert)
-            {
-                let paths = self.referenced_paths(
-                    importer.path.as_str(),
-                    &reference.anchor,
-                    &reference.path,
-                    &PythonRootSet::new(vec![Rc::clone(&self.roots)]),
-                );
-                directories.extend(
-                    paths
-                        .into_iter()
-                        .filter(|path| !self.files_below(path).is_empty()),
-                );
-            }
-        }
-        directories
     }
 
     fn reach_of(
@@ -407,7 +382,8 @@ impl<'a> Repository<'a> {
             .filter(|reference| reference.kind != PythonPathKind::SysPathInsert)
         {
             for referenced in
-                self.referenced_paths(path, &reference.anchor, &reference.path, &roots)
+                self.files
+                    .referenced_paths(path, &reference.anchor, &reference.path, roots.iter())
             {
                 self.link_files_at(&mut reach, &referenced);
             }
@@ -446,15 +422,18 @@ impl<'a> Repository<'a> {
         prefix: &PythonPathBase,
         roots: &PythonRootSet,
     ) {
-        for directory in self.referenced_paths(importer, &prefix.anchor, &prefix.path, roots) {
-            if !self.has_file(&directory) && !self.files_below(&directory).is_empty() {
+        for directory in
+            self.files
+                .referenced_paths(importer, &prefix.anchor, &prefix.path, roots.iter())
+        {
+            if !self.files.has_file(&directory) && !self.files.files_below(&directory).is_empty() {
                 reach.directories.insert(directory);
             }
         }
     }
 
     fn link_files_at(&self, reach: &mut Reach, path: &str) {
-        let files = self.files_at(path);
+        let files = self.files.files_at(path);
         if files.len() > DIRECTORY_EDGE_LIMIT {
             reach.directories.insert(path.to_string());
             return;
@@ -507,7 +486,7 @@ impl<'a> Repository<'a> {
     fn add_own_package_modules(&self, reach: &mut Reach, importer: &Importer<'_>) {
         let regular_packages: Vec<&str> = ancestors(parent(importer.path))
             .take_while(|directory| !directory.is_empty())
-            .take_while(|directory| self.has_file(&format!("{directory}/{PACKAGE_INIT}")))
+            .take_while(|directory| self.files.has_file(&format!("{directory}/{PACKAGE_INIT}")))
             .collect();
         let Some(top_level) = regular_packages.last() else {
             let namespace_packages: Vec<&str> = importer
@@ -525,7 +504,7 @@ impl<'a> Repository<'a> {
             .iter()
             .map(|package| format!("{package}/{PACKAGE_INIT}"))
             .collect();
-        for file in self.files_below(top_level) {
+        for file in self.files.files_below(top_level) {
             if is_module_file(file) && !own_inits.iter().any(|init| init == file) {
                 reach.link(file.to_string(), BOUNDED_IMPORT);
             }
@@ -542,7 +521,8 @@ impl<'a> Repository<'a> {
                 format!("{root}/{path_prefix}")
             };
             modules.extend(
-                self.files_starting_with(&start)
+                self.files
+                    .files_starting_with(&start)
                     .iter()
                     .filter(|file| is_module_file(file))
                     .filter_map(|file| module_name(path_below(file, root)?)),
@@ -550,13 +530,46 @@ impl<'a> Repository<'a> {
         }
         modules
     }
+}
 
-    fn referenced_paths(
+struct TrackedFiles<'a> {
+    paths: Vec<&'a str>,
+}
+
+impl<'a> TrackedFiles<'a> {
+    fn sys_path_directories(&self, importers: &[&FileFact], roots: &[String]) -> Vec<String> {
+        let mut directories = Vec::new();
+        for importer in importers {
+            let references = importer
+                .annotations
+                .get(&PYTHON_PATH_REFS)
+                .unwrap_or_default();
+            for reference in references
+                .iter()
+                .filter(|reference| reference.kind == PythonPathKind::SysPathInsert)
+            {
+                let paths = self.referenced_paths(
+                    importer.path.as_str(),
+                    &reference.anchor,
+                    &reference.path,
+                    roots.iter().map(String::as_str),
+                );
+                directories.extend(
+                    paths
+                        .into_iter()
+                        .filter(|path| !self.files_below(path).is_empty()),
+                );
+            }
+        }
+        directories
+    }
+
+    fn referenced_paths<'r>(
         &self,
         importer: &str,
         anchor: &PythonPathAnchor,
         relative: &str,
-        roots: &PythonRootSet,
+        roots: impl IntoIterator<Item = &'r str>,
     ) -> Vec<String> {
         let bases: Vec<String> = match anchor {
             PythonPathAnchor::FileDir => vec![parent(importer).to_string()],
@@ -571,11 +584,16 @@ impl<'a> Repository<'a> {
             .collect()
     }
 
-    fn module_files(&self, importer: &str, module: &str, roots: &PythonRootSet) -> Vec<String> {
+    fn module_files<'r>(
+        &self,
+        importer: &str,
+        module: &str,
+        roots: impl IntoIterator<Item = &'r str>,
+    ) -> Vec<String> {
         let name = module.trim_start_matches('.');
         let level = module.len() - name.len();
         let bases: Vec<&str> = match level {
-            0 => roots.iter().collect(),
+            0 => roots.into_iter().collect(),
             _ => ancestors(parent(importer))
                 .nth(level - 1)
                 .into_iter()
@@ -598,28 +616,28 @@ impl<'a> Repository<'a> {
     }
 
     fn has_file(&self, path: &str) -> bool {
-        self.tracked.binary_search(&path).is_ok()
+        self.paths.binary_search(&path).is_ok()
     }
 
     fn files_at(&self, path: &str) -> &[&'a str] {
-        match self.tracked.binary_search(&path) {
-            Ok(position) => &self.tracked[position..=position],
+        match self.paths.binary_search(&path) {
+            Ok(position) => &self.paths[position..=position],
             Err(_) => self.files_below(path),
         }
     }
 
     fn files_below(&self, directory: &str) -> &[&'a str] {
         if directory.is_empty() {
-            &self.tracked
+            &self.paths
         } else {
             self.files_starting_with(&format!("{directory}/"))
         }
     }
 
     fn files_starting_with(&self, prefix: &str) -> &[&'a str] {
-        let start = self.tracked.partition_point(|path| *path < prefix);
-        let count = self.tracked[start..].partition_point(|path| path.starts_with(prefix));
-        &self.tracked[start..start + count]
+        let start = self.paths.partition_point(|path| *path < prefix);
+        let count = self.paths[start..].partition_point(|path| path.starts_with(prefix));
+        &self.paths[start..start + count]
     }
 }
 
