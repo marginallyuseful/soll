@@ -1357,6 +1357,7 @@ dependencies = [
  "soll-discovery",
  "soll-graph",
  "soll-plugin",
+ "tempfile",
 ]
 
 [[package]]
