@@ -1106,3 +1106,56 @@ fn test_inputs_small_directory_deleted_file_selects_the_reader() {
         assert_wide_selection(repository.path(), &deleted, readers);
     }
 }
+
+const DELETED_MODULE: &str = "packages/wide/src/assets/data/format.ts";
+const DELETED_MODULE_IMPORTER: &str = "packages/wide/src/consumer.ts";
+
+fn affected_envelope(root: &Path, changed: &str) -> serde_json::Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(["affected", "--no-cache", "--changed", changed])
+        .current_dir(root)
+        .output()
+        .expect("soll runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("soll printed no JSON envelope: {error}: {stdout}"))
+}
+
+#[test]
+fn test_inputs_deleted_module_in_a_read_directory_selects_its_importer_or_reports_the_path() {
+    let repository = directory_repository(SMALL_FILES);
+    let root = repository.path();
+    add_file(
+        root,
+        DELETED_MODULE,
+        "export const format = (value: string) => value;\n",
+    );
+    add_file(
+        root,
+        DELETED_MODULE_IMPORTER,
+        "import { format } from \"./assets/data/format\";\n\nexport const shown = format(\"x\");\n",
+    );
+    git(root, &["rm", "--quiet", "--force", DELETED_MODULE]);
+
+    let envelope = affected_envelope(root, DELETED_MODULE);
+    let selected: BTreeSet<&str> = envelope["data"]["files"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the envelope has no files: {envelope}"))
+        .iter()
+        .filter_map(|file| file["path"].as_str())
+        .collect();
+    let reported = envelope["errors"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|error| {
+            error["code"] == "CHANGED_FILE_NOT_IN_GRAPH"
+                && error["file"]
+                    .as_str()
+                    .is_some_and(|file| file.ends_with(DELETED_MODULE))
+        });
+    assert!(
+        selected.contains(DELETED_MODULE_IMPORTER) || reported,
+        "the deleted {DELETED_MODULE} neither selects {DELETED_MODULE_IMPORTER} nor reports CHANGED_FILE_NOT_IN_GRAPH: {envelope}"
+    );
+}
