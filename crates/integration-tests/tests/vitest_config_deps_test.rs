@@ -12,21 +12,19 @@
 
 use std::path::{Path, PathBuf};
 
-use soll_core::config::SollConfig;
+use integration_tests::suite::plugin_pipeline_builder;
 use soll_core::{FileId, MemoryFs, WorkspaceTopology};
 use soll_graph::affected::AffectedSet;
-use soll_graph::compose::compose_pipeline;
-use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
+use soll_graph::facts_pipeline::PipelineInput;
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::types::ImportGraph;
 use soll_graph::SelectionTask;
-use soll_plugin::registry::PluginRegistry;
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
 /// Builds an import graph from fixture files using the full pipeline.
 ///
-/// Uses `PluginRegistry::with_defaults()` to obtain both the fact collector
+/// Uses `plugin_pipeline_builder()` to obtain both the fact collector
 /// registry and plugin reducers (including `VitestConfigReducer`). Returns the
 /// graph and interner for subsequent assertions.
 fn build_graph(
@@ -35,9 +33,6 @@ fn build_graph(
     files: &[PathBuf],
 ) -> (ImportGraph, soll_core::Interner) {
     let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
-    let plugin_registry = PluginRegistry::new().with_defaults();
-    let registry = plugin_registry.build_fact_registry();
-    let plugin_reducers = plugin_registry.build_reducers();
     let input = PipelineInput {
         files,
         root,
@@ -51,10 +46,7 @@ fn build_graph(
         resolved_manifest: None,
         source_hash: None,
     };
-    let (result, _timing) = FactsPipelineBuilder::new()
-        .with_registry(registry)
-        .with_pipeline(compose_pipeline(&SollConfig::default(), plugin_reducers))
-        .build(&input, &mut ReducerCache::new());
+    let (result, _timing) = plugin_pipeline_builder().build(&input, &mut ReducerCache::new());
     (result.graph, result.interner)
 }
 
@@ -70,9 +62,6 @@ fn build_graph_with_file_set(
     file_set: &rustc_hash::FxHashSet<String>,
 ) -> (ImportGraph, soll_core::Interner) {
     let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
-    let plugin_registry = PluginRegistry::new().with_defaults();
-    let registry = plugin_registry.build_fact_registry();
-    let plugin_reducers = plugin_registry.build_reducers();
     let input = PipelineInput {
         files,
         root,
@@ -86,10 +75,7 @@ fn build_graph_with_file_set(
         resolved_manifest: None,
         source_hash: None,
     };
-    let (result, _timing) = FactsPipelineBuilder::new()
-        .with_registry(registry)
-        .with_pipeline(compose_pipeline(&SollConfig::default(), plugin_reducers))
-        .build(&input, &mut ReducerCache::new());
+    let (result, _timing) = plugin_pipeline_builder().build(&input, &mut ReducerCache::new());
     (result.graph, result.interner)
 }
 

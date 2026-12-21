@@ -4,17 +4,15 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use soll_core::config::SollConfig;
+use integration_tests::suite::plugin_pipeline_builder;
 use soll_core::vfs::OsFs;
 use soll_core::{FileId, WorkspaceDiscovery};
 use soll_discovery::CargoWorkspaceDiscovery;
 use soll_graph::affected::AffectedSet;
-use soll_graph::compose::compose_pipeline;
-use soll_graph::facts_pipeline::{FactsPipelineBuilder, PipelineInput};
+use soll_graph::facts_pipeline::PipelineInput;
 use soll_graph::reducer::builtins::rust_test_filter::NEXTEST_FILTER;
 use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::SelectionTask;
-use soll_plugin::registry::PluginRegistry;
 use tempfile::TempDir;
 
 const TEST_FN: &str = "#[test]\nfn it_works() {}\n";
@@ -78,7 +76,6 @@ fn affected_filters(root: &Path, changed: &str) -> Vec<(String, String)> {
     let mut files = Vec::new();
     collect(&root.join("crates"), &mut files);
     let topology = CargoWorkspaceDiscovery.discover(root, &OsFs).unwrap();
-    let registry = PluginRegistry::new().with_defaults();
     let input = PipelineInput {
         files: &files,
         root,
@@ -92,13 +89,7 @@ fn affected_filters(root: &Path, changed: &str) -> Vec<(String, String)> {
         resolved_manifest: None,
         source_hash: None,
     };
-    let (result, _) = FactsPipelineBuilder::new()
-        .with_registry(registry.build_fact_registry())
-        .with_pipeline(compose_pipeline(
-            &SollConfig::default(),
-            registry.build_reducers(),
-        ))
-        .build(&input, &mut ReducerCache::new());
+    let (result, _) = plugin_pipeline_builder().build(&input, &mut ReducerCache::new());
     let changed_id = result
         .interner
         .lookup(changed)
