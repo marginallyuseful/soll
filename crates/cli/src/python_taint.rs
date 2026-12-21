@@ -346,6 +346,7 @@ mod tests {
     const DECLARING_ONLY: &str = "tests/test_declaring_only.py";
     const OTHER: &str = "tests/test_other.py";
     const IMPORTER: &str = "tests/test_importer.py";
+    const JAVASCRIPT_SCAN: &str = "web/read.test.mjs";
 
     fn with_test_body(mut node: FileNode, start: u32, end: u32) -> FileNode {
         node.annotations.set(
@@ -444,14 +445,17 @@ mod tests {
         );
     }
 
-    fn graph_with_helper_read(interner: &mut Interner, importer: Option<EdgeKind>) -> ImportGraph {
+    fn graph_with_helper_read(
+        interner: &mut Interner,
+        importer: Option<(&str, EdgeKind)>,
+    ) -> ImportGraph {
         let mut graph = ImportGraph::new();
         let guard = collected_test_with_reader(interner, GUARD, PythonSiteClass::Unbounded);
         graph.add_node(with_helper_body(guard, 0, 5));
-        graph.add_node(plain_node(interner, IMPORTER));
-        if let Some(kind) = importer {
+        if let Some((path, kind)) = importer {
+            graph.add_node(plain_node(interner, path));
             graph.add_edge(FileEdge {
-                from: FileId::new(interner.intern(IMPORTER)),
+                from: FileId::new(interner.intern(path)),
                 to: FileId::new(interner.intern(GUARD)),
                 kind,
                 is_type_only: false,
@@ -476,11 +480,23 @@ mod tests {
     #[test]
     fn read_inside_a_helper_body_taints_at_import_time_when_another_file_imports_the_file() {
         let mut interner = Interner::new();
-        let graph = graph_with_helper_read(&mut interner, Some(EdgeKind::Resolved));
+        let graph = graph_with_helper_read(&mut interner, Some((IMPORTER, EdgeKind::Resolved)));
 
         let tainted = tainted_python_files_by_scope(&graph);
 
         assert_eq!(paths(&graph, tainted.at_import_time), [GUARD]);
         assert!(tainted.in_test_functions_only.is_empty());
+    }
+
+    #[test]
+    fn read_inside_a_helper_body_ignores_a_javascript_reader_of_the_file() {
+        let mut interner = Interner::new();
+        let graph =
+            graph_with_helper_read(&mut interner, Some((JAVASCRIPT_SCAN, EdgeKind::Resolved)));
+
+        let tainted = tainted_python_files_by_scope(&graph);
+
+        assert_eq!(paths(&graph, tainted.in_test_functions_only), [GUARD]);
+        assert!(tainted.at_import_time.is_empty());
     }
 }

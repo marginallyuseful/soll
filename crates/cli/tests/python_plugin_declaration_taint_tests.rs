@@ -24,6 +24,11 @@ const BASE: [(&str, &str); 4] = [
     (OTHER, PASSING_TEST),
 ];
 
+const SCANNING_JAVASCRIPT_TEST: (&str, &str) = (
+    "read.test.mjs",
+    "import { readFileSync } from \"node:fs\";\n\nexport function read(name) {\n  return readFileSync(name, \"utf8\");\n}\n",
+);
+
 const COMPUTED_IMPORT_HELPER: (&str, &str) = (
     "app/helper.py",
     "import importlib\nimport os\n\n\ndef load():\n    return importlib.import_module(os.environ[\"X\"])\n",
@@ -87,6 +92,24 @@ fn selected_by(repository: &Path, changed: &str) -> Vec<String> {
         .iter()
         .filter_map(Value::as_str)
         .map(str::to_string)
+        .collect()
+}
+
+fn resolved_targets(repository: &Path, from: &str) -> Vec<String> {
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(["inspect", from])
+        .current_dir(repository)
+        .output()
+        .expect("soll runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let envelope: Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("soll printed no JSON envelope: {error}: {stdout}"));
+    envelope["data"]["edges"]
+        .as_array()
+        .expect("the data has edges")
+        .iter()
+        .filter(|edge| edge["from"] == from && edge["kind"] == "Resolved")
+        .filter_map(|edge| edge["to"].as_str().map(str::to_string))
         .collect()
 }
 
@@ -350,6 +373,40 @@ fn read_in_a_helper_that_another_file_imports_selects_every_test_file() {
 
         assert_eq!(selected, [GUARD, IMPORTER, OTHER], "case: {name}");
     }
+}
+
+#[test]
+fn read_in_a_test_only_helper_ignores_a_javascript_test_that_scans_the_package() {
+    let guard = guard_with_helper("def test_x():\n    assert seed()\n");
+    let (path, content) = guard_with(&guard);
+    let repository = repository_with(&[(path, content.as_str()), SCANNING_JAVASCRIPT_TEST]);
+
+    let javascript_edges = resolved_targets(repository.path(), SCANNING_JAVASCRIPT_TEST.0);
+    let selected = selected_by(repository.path(), UNRELATED_CHANGE);
+
+    assert!(
+        javascript_edges.iter().any(|target| target == GUARD),
+        "no edge from the JavaScript test to the guard: {javascript_edges:?}"
+    );
+    assert_eq!(selected, [GUARD]);
+}
+
+#[test]
+fn read_in_a_helper_that_a_python_test_file_imports_stays_import_time_beside_a_javascript_scan() {
+    let guard = guard_with_helper("def test_x():\n    assert seed()\n");
+    let (path, content) = guard_with(&guard);
+    let repository = repository_with(&[
+        (path, content.as_str()),
+        (
+            OTHER,
+            "from tests.test_guard import seed\n\n\ndef test_other():\n    assert seed\n",
+        ),
+        SCANNING_JAVASCRIPT_TEST,
+    ]);
+
+    let selected = selected_by(repository.path(), UNRELATED_CHANGE);
+
+    assert_eq!(selected, [GUARD, OTHER]);
 }
 
 #[test]
