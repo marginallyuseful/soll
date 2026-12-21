@@ -415,3 +415,23 @@ fn bazel_labels_print_only_the_workspace_label_when_a_macro_and_a_source_change(
         assert_eq!(labels, "//...\n", "{config:?}");
     }
 }
+
+#[test]
+fn bazel_labels_map_the_files_of_a_deleted_build_file_to_the_nearest_remaining_package() {
+    for config in BOTH_CONFIGS {
+        let repo = init_bazel_repo(&[
+            ("soll.toml", config),
+            ("a/BUILD.bazel", "# targets\n"),
+            ("a/sub/BUILD.bazel", "# targets\n"),
+            ("a/sub/x.ts", "export const x = 1;\n"),
+            ("a/sub/x.test.ts", "import { x } from './x';\nx;\n"),
+        ]);
+        git(repo.path(), &["rm", "-q", "a/sub/BUILD.bazel"]);
+        commit_changes(repo.path(), &[("a/sub/x.ts", "export const x = 2;\n")]);
+
+        let output = run_labels_with(repo.path(), &["--task", "test"]);
+
+        assert!(output.status.success(), "stderr: {}", stderr_of(&output));
+        assert_eq!(stdout_of(&output), "//a:all\n", "{config:?}");
+    }
+}
