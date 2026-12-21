@@ -686,3 +686,141 @@ fn read_in_a_body_with_an_allow_listed_decorator_selects_only_the_declaring_file
 
     assert_each_case_selects(&cases, &[GUARD]);
 }
+
+const IMPORTED_BASE: (&str, &str) = ("helpers.py", "class SomeBase:\n    pass\n");
+
+fn class_test_with_read(header: &str) -> String {
+    format!("{header}\n    def test_x(self):\n        assert {UNRESOLVED_READ}\n")
+}
+
+#[test]
+fn read_in_a_method_of_a_class_with_a_metaclass_selects_every_test_file() {
+    assert_selects_every_test_file(&format!(
+        "class Runner(type):\n    pass\n\n\n{}",
+        class_test_with_read("class TestG(metaclass=Runner):")
+    ));
+}
+
+#[test]
+fn read_in_a_method_of_a_class_that_inherits_a_metaclass_selects_every_test_file() {
+    assert_selects_every_test_file(&format!(
+        "class Runner(type):\n    pass\n\n\nclass Base(metaclass=Runner):\n    pass\n\n\n{}",
+        class_test_with_read("class TestG(Base):")
+    ));
+}
+
+#[test]
+fn read_in_a_method_of_a_class_with_a_same_file_init_subclass_base_selects_every_test_file() {
+    assert_selects_every_test_file(&format!(
+        "class Base:\n    def __init_subclass__(cls):\n        pass\n\n\n{}",
+        class_test_with_read("class TestG(Base):")
+    ));
+}
+
+#[test]
+fn read_in_a_method_of_a_class_with_a_base_from_another_module_selects_every_test_file() {
+    let (path, content) = guard_with(&format!(
+        "from helpers import SomeBase\n\n\n{}",
+        class_test_with_read("class TestG(SomeBase):")
+    ));
+    let repository = repository_with(&[IMPORTED_BASE, (path, content.as_str())]);
+
+    let selected = selected_by(repository.path(), UNRELATED_CHANGE);
+
+    assert_eq!(selected, [GUARD, OTHER]);
+}
+
+#[test]
+fn read_in_a_method_of_a_class_that_inherits_a_foreign_base_selects_every_test_file() {
+    let (path, content) = guard_with(&format!(
+        "from helpers import SomeBase\n\n\nclass Base(SomeBase):\n    pass\n\n\n{}",
+        class_test_with_read("class TestG(Base):")
+    ));
+    let repository = repository_with(&[IMPORTED_BASE, (path, content.as_str())]);
+
+    let selected = selected_by(repository.path(), UNRELATED_CHANGE);
+
+    assert_eq!(selected, [GUARD, OTHER]);
+}
+
+#[test]
+fn read_in_a_helper_method_of_a_class_with_a_metaclass_selects_every_test_file() {
+    assert_selects_every_test_file(&format!(
+        "class Runner(type):\n    pass\n\n\nclass Helper(metaclass=Runner):\n    def seed(self):\n        return {UNRESOLVED_READ}\n\n\ndef test_x():\n    assert Helper().seed()\n"
+    ));
+}
+
+#[test]
+fn read_in_a_method_of_a_class_with_an_exempt_base_selects_only_the_declaring_file() {
+    let cases = [
+        (
+            "unittest.TestCase",
+            format!(
+                "import unittest\n\n\n{}",
+                class_test_with_read("class TestG(unittest.TestCase):")
+            ),
+        ),
+        (
+            "TestCase from unittest",
+            format!(
+                "from unittest import TestCase\n\n\n{}",
+                class_test_with_read("class TestG(TestCase):")
+            ),
+        ),
+        (
+            "TestCase from unittest with an alias",
+            format!(
+                "from unittest import TestCase as Case\n\n\n{}",
+                class_test_with_read("class TestG(Case):")
+            ),
+        ),
+        ("object", class_test_with_read("class TestG(object):")),
+        ("no base", class_test_with_read("class TestG:")),
+    ];
+    assert_each_case_selects(&cases, &[GUARD]);
+}
+
+#[test]
+fn read_in_a_test_function_of_a_file_that_imports_itself_selects_every_test_file() {
+    let read = test_function_with_read();
+    let cases = [
+        (
+            "import with an alias",
+            format!("import tests.test_guard as me\n\n\n{read}"),
+        ),
+        (
+            "import without an alias",
+            format!("import tests.test_guard\n\n\n{read}"),
+        ),
+        (
+            "import of the bare stem",
+            format!("import test_guard\n\n\n{read}"),
+        ),
+        (
+            "from a package import the stem",
+            format!("from tests import test_guard\n\n\n{read}"),
+        ),
+        (
+            "from the module import a name",
+            format!("from tests.test_guard import test_x\n\n\n{read}"),
+        ),
+        (
+            "relative import of the stem",
+            format!("from . import test_guard\n\n\n{read}"),
+        ),
+    ];
+
+    assert_each_case_selects(&cases, &[GUARD, OTHER]);
+}
+
+#[test]
+fn read_in_a_test_function_of_a_file_that_imports_another_module_selects_only_the_declaring_file() {
+    let body = format!(
+        "import tests.test_other as other\n\n\n{}",
+        test_function_with_read()
+    );
+
+    let selected = run_with_guard(&body, UNRELATED_CHANGE);
+
+    assert_eq!(selected, [GUARD]);
+}
