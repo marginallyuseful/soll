@@ -115,6 +115,15 @@ fn miss_paths(report: &serde_json::Value) -> Vec<String> {
         .collect()
 }
 
+fn miss_classes(report: &serde_json::Value) -> Vec<String> {
+    report["data"]["misses"]
+        .as_array()
+        .expect("misses array")
+        .iter()
+        .map(|miss| miss["class"].as_str().expect("miss class").to_string())
+        .collect()
+}
+
 #[test]
 fn affected_for_a_change_of_b_skips_the_test_that_loads_b_through_the_barrel() {
     let repo = committed_repo(BARREL_SOURCES);
@@ -152,6 +161,7 @@ fn audit_reports_the_module_that_the_barrel_loads_as_a_static_miss() {
     assert_eq!(report["ok"], true);
     assert_eq!(report["data"]["test"], "test/a.test.mjs");
     assert_eq!(miss_paths(&report), vec!["src/b.mjs"]);
+    assert_eq!(miss_classes(&report), vec!["module"]);
     assert_eq!(strings(&report["data"]["overSelections"]).len(), 0);
 }
 
@@ -257,6 +267,7 @@ fn audit_keeps_only_the_manifest_of_a_dependency_and_drops_files_outside_the_rep
     let report = audit_json(&root, "test/filter.test.mjs");
     assert_eq!(report["data"]["exitCode"], 0);
     assert_eq!(miss_paths(&report), vec!["node_modules/dep/package.json"]);
+    assert_eq!(miss_classes(&report), vec!["config"]);
 }
 
 #[test]
@@ -311,4 +322,60 @@ fn audit_prints_the_failure_as_a_json_envelope_with_json() {
     let report = envelope(&output);
     assert_eq!(report["ok"], false);
     assert_eq!(report["data"], serde_json::Value::Null);
+}
+
+const CLASS_SOURCES: &[(&str, &str)] = &[
+    ("soll.toml", SOLL_TOML),
+    ("package.json", PACKAGE_JSON),
+    ("package-lock.json", "{\"lockfileVersion\": 3}\n"),
+    ("rollup.config.mjs", "export default {};\n"),
+    ("fixtures/input.txt", "input\n"),
+    ("src/helper.mjs", "export const helper = 1;\n"),
+    (
+        "test/classes.test.mjs",
+        "import test from \"node:test\";\nimport fs from \"node:fs\";\nimport path from \"node:path\";\n\nconst root = path.dirname(import.meta.dirname);\nconst at = (...parts) => path.join(root, parts.join(\"\"));\n\ntest(\"classes\", () => {\n  fs.readFileSync(at(\"rollup\", \".config.mjs\"));\n  fs.readFileSync(at(\"package-lock\", \".json\"));\n  fs.readFileSync(at(\"package\", \".json\"));\n  fs.readFileSync(at(\"fixt\", \"ures\", \"/input.txt\"));\n  fs.readFileSync(at(\"src\", \"/helper.mjs\"));\n  fs.readdirSync(at(\"fixt\", \"ures\"));\n});\n",
+    ),
+];
+
+#[test]
+fn audit_classifies_each_miss_as_module_config_discovery_or_data() {
+    let repo = committed_repo(CLASS_SOURCES);
+    let report = audit_json(repo.path(), "test/classes.test.mjs");
+    assert_eq!(report["data"]["exitCode"], 0);
+    let classes: Vec<(String, String)> = miss_paths(&report)
+        .into_iter()
+        .zip(miss_classes(&report))
+        .collect();
+    let expected: Vec<(String, String)> = [
+        ("fixtures", "discovery"),
+        ("fixtures/input.txt", "data"),
+        ("package-lock.json", "config"),
+        ("package.json", "config"),
+        ("rollup.config.mjs", "config"),
+        ("src/helper.mjs", "module"),
+    ]
+    .iter()
+    .map(|(path, class)| (path.to_string(), class.to_string()))
+    .collect();
+    assert_eq!(classes, expected);
+}
+
+#[test]
+fn audit_text_report_names_the_class_of_each_miss() {
+    let repo = committed_repo(CLASS_SOURCES);
+    let output = soll(
+        repo.path(),
+        &[
+            "audit",
+            "--test",
+            "test/classes.test.mjs",
+            "--",
+            "node",
+            "--test",
+            "test/classes.test.mjs",
+        ],
+    );
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("  discovery fixtures\n"), "{text}");
+    assert!(text.contains("  config rollup.config.mjs\n"), "{text}");
 }
