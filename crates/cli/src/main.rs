@@ -828,6 +828,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         let result = soll_cli::bazel_labels::affected_bazel_labels(
             &affected,
             &deopts,
+            &bazel_changes,
             graph,
             &graph_input.root,
         );
