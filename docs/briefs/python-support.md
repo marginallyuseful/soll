@@ -4,7 +4,7 @@ This document is the design. The code and its tests are the authority: when the 
 
 ## Problem Statement
 
-soll supports TypeScript and JavaScript, Kotlin, PHP and Rust. It cannot analyse Python projects. A Python team cannot use soll to select the pytest tests that a change affects.
+soll supports TypeScript and JavaScript, Kotlin, PHP, Rust and GitHub Actions workflows. It cannot analyse Python projects. A Python team cannot use soll to select the pytest tests that a change affects.
 
 Python is harder to analyse than the current languages. An import runs code in each package on the path. pytest loads files that no import names, such as `conftest.py` files and plugins. Test code often uses computed imports, string mock targets and file reads. soll must find these dependencies, or it must report the sites that it cannot analyse.
 
@@ -45,7 +45,7 @@ Python is harder to analyse than the current languages. An import runs code in e
 
 ### 1. Import forms (parser)
 
-**Location:** `crates/parser/src/python.rs`
+**Location:** `crates/parser/src/python.rs` and the modules in `crates/parser/src/python/` (`extract.rs`, `analysis.rs` and `calls.rs` are the main ones)
 
 The parser makes an import record for each of these forms:
 
@@ -145,6 +145,8 @@ Discovery gives the error `WorkspaceDiscoveryFailed` in these cases:
 - a `setup.py` has the text `package_dir`, because soll does not run `setup.py`;
 - a package setting maps a package to a directory with another name;
 - a `pyproject.toml` or a `hatch.toml` does not parse, or a workspace member pattern does not parse.
+
+A relative root setting that goes above the repository root adds no root and gives no error. An absolute root setting is read as relative to the project directory.
 
 A project file that soll cannot read gives the error `IoError`, not `WorkspaceDiscoveryFailed`.
 
@@ -251,7 +253,7 @@ A candidate must resolve to at least one file or compiled module. The resolver m
 - `test*.txt` files are doctest items by default, also without `--doctest-modules`.
 - With `--doctest-modules`, each module is a test file. `conftest.py` is also a doctest source. `__main__.py` is not a doctest source. A `setup.py` whose text has `setuptools` or `distutils` is not one either.
 - A run does not walk a directory that `norecursedirs` matches surely. A pattern without `/` matches surely when it matches the directory name. A relative pattern with `/` matches surely when it matches the end of the path. This means the last whole components of the path relative to the repository root. The `*` can cross `/`. An absolute pattern never counts. A run does not walk a virtualenv directory either: a directory with `pyvenv.cfg` or `conda-meta/history`, unless `--collect-in-virtualenv` is set. A file below such a directory is not collected.
-- A `norecursedirs` match does not stop the walk of an initial path that is a directory. It stops only the directories below it, as in pytest. A file that is itself an initial path is collected, also when its directory is not walked. A `.py` file that is an initial path is a test file whatever `python_files` says. A `.txt` or `.rst` file that is an initial path is a doctest file.
+- A `norecursedirs` match does not stop the walk of an initial path that is a directory. It stops only the directories below it, as in pytest. A file that is itself an initial path is collected, also when its directory is not walked. A `.py` file that is an initial path is a test file whatever `python_files` says. pytest can collect a file that is an initial path inside a directory that is also an initial path only when `python_files` matches it. soll lists it anyway. This is a superset. A `.txt` or `.rst` file that is an initial path is a doctest file.
 - soll takes the union of pytest 8 and pytest 9. pytest 8 reads only `pytest.ini`, `.pytest.ini`, `[tool.pytest.ini_options]`, `tox.ini` and `setup.cfg`. pytest 9 also reads `pytest.toml`, `.pytest.toml` and `[tool.pytest]`. A file is a test file when either version collects it.
 - soll reads `-o` and `--override-ini` in `addopts` as a second settings set. A file is a test file when the settings with the override or the settings without it collect it.
 
@@ -289,7 +291,7 @@ A root `tox.ini` without `[pytest]` and a root `setup.cfg` without `[tool:pytest
 
 A test file is in the entry of each run that collects it:
 
-- the run of its governing config (`config_for`): the config in the nearest directory with a config. A `pyproject.toml` without a pytest table counts only when no real config exists above it. A file of the governing config that its run does not collect is listed, and the run deselects all items;
+- the run of its governing config (`config_for`): the config in the nearest directory with a config. A `pyproject.toml` without a pytest table counts only when no real config exists above it. A file of the governing config that its run does not collect is listed, and the run deselects all items. An entry with the reason `unparsedConfig` lists no test file of its own config, and it has `runAll`;
 - the run of each config above it whose run collects it;
 - the run of each config whose `testpaths` reach it;
 - the default run at the repository root, when the root has no config and that run collects the file.
@@ -412,6 +414,7 @@ Known gaps of this decision:
 
 - Class 2: a caller that passes a computed value (issue #181, see "Known limits").
 - Class 3: an import inside the executed string.
+- Class 2 literal: a test file with the literal `"data"` is also selected for a change of another file that matches the literal, for example `--changed tests/data/e.bin`. This is over-selection. It follows the class 2 literal rule.
 
 The ground-truth corpus has mutations for these gaps. The mutation check measures them.
 
@@ -420,7 +423,7 @@ The ground-truth corpus has mutations for these gaps. The mutation check measure
 - The reader calls are these main forms:
   - `open` and `io.open`;
   - `os.open`;
-  - `read_text` and `read_bytes` on a path;
+  - `read_text` and `read_bytes` on any receiver;
   - `open`, `glob`, `rglob`, `iterdir` and `walk` on a path;
   - `glob.glob`, `glob.iglob`, `os.listdir`, `os.scandir` and `os.walk`;
   - `shutil.copy`, `shutil.copy2`, `shutil.copyfile`, `shutil.copytree` and `shutil.unpack_archive`;
@@ -428,10 +431,10 @@ The ground-truth corpus has mutations for these gaps. The mutation check measure
   - `numpy.load` and `pandas.read_csv`;
   - `importlib.resources.as_file`.
 
-  The full list is `reader_call`, `directory_scan_call` and `OPENER_FUNCTIONS` in `crates/parser/src/python/calls.rs`. The methods `open`, `glob`, `rglob`, `iterdir` and `walk` give a record or a site only when soll can show that the receiver is a path (limit L17). `read_text` and `read_bytes` need no path-like receiver: they give a record or a site by the rules below.
+  The full list is `reader_call`, `directory_scan_call` and `OPENER_FUNCTIONS` in `crates/parser/src/python/calls.rs`. The methods `open`, `glob`, `rglob`, `iterdir` and `walk` give a record or a site only when soll can show that the receiver is a path (limit L17). `read_text` and `read_bytes` need no path-like receiver: they give a record or a site by the rules below. A temporary receiver or an absolute path outside the repository gives no record and no site.
 
-- soll turns an evaluable path into a file or directory edge. Evaluable means a string literal (soll decodes the Python escapes), or a path built from a literal or from `__file__` with `os.path.join`, `os.path.dirname`, `Path`, `/`, `.parent`, `.resolve()` or `.joinpath()`. A name assigned once to one of these is evaluable. So is a tuple target of such a value, and the return value of a helper function of the same file (two calls deep).
-- A concatenation of string literals in a part of a path join evaluates as a literal. An f-string with only literal parts also evaluates as a literal.
+- soll turns an evaluable path into a file or directory edge. Evaluable means a string literal (soll decodes the Python escapes), or a path built from a literal or from `__file__` with `os.path.join`, `os.path.dirname`, `Path`, `PurePath`, `PosixPath`, `PurePosixPath`, `/`, `.parent`, `.resolve()` or `.joinpath()`. A name assigned once to one of these is evaluable. So is a tuple target of such a value, and the return value of a helper function of the same file (two calls deep).
+- A concatenation of string literals in a part of a path join evaluates as a literal. An f-string with no brace also evaluates as a literal. An f-string with a replacement field does not evaluate, also when the field holds a literal, for example `f"{'a'}.txt"`.
 - A directory edge to a directory with more than 16 files (`DIRECTORY_EDGE_LIMIT`) becomes the annotation `python.directory_dependencies` (tag 31) of the reading file. It replaces one edge for each file. For each non-empty change, the CLI adds each file that reads a directory above an affected file or above a changed path that exists and has no node. A deleted path adds no reader. It gets `deletedFile` instead. It also adds the files that reach such a reader. It repeats this step until it finds no new reader.
 - A Param site of a reader call or of a program word can have a prefix: the constant directory that the path of the helper starts with. soll reads the prefix from a join, an f-string, a concatenation and a `+` chain (`crates/parser/src/python/paths.rs`). Examples: `os.path.join(FIXTURES, name)`, `f"{FIXTURES}/{name}"`, `"tests/fixtures/" + name` and `DATA + "/" + name`. The rules are:
   - a first expression that evaluates to a repository path is the base;
@@ -446,8 +449,8 @@ The ground-truth corpus has mutations for these gaps. The mutation check measure
 - A path value has an absolute flag. `os.path.abspath`, `os.path.realpath`, `resolve()`, `absolute()`, `Path.cwd()` and `os.getcwd()` set the flag. `Path.cwd()` and `os.getcwd()` give the working directory anchor. `os.path.normpath` keeps the value as it is.
 - The path evaluator stops at a nesting depth of 24 (`MAX_DEPTH` in `paths.rs` and `writes.rs`). The name and value evaluators stop at a depth of 64 (`values.rs` and `derivation.rs`). Above the limit, a path is Unknown, a derivation is Opaque and a name has no value. So the expression keeps its site. In `writes.rs`, a write target at the cut counts as temporary, so soll checks the written text. A text at the cut counts as path text and gives a site. The path-like check, the `files()` check and the string-shape check answer yes at the cut.
 - soll re-anchors a value only when the value is proven relative. This applies to a join base, the `cwd=` keyword and a shell `cd`. A proven relative value has the working directory anchor and no absolute flag.
-- A path below `tmp_path`, `tmp_path_factory`, `tmpdir`, `tmpdir_factory` or a `tempfile` function is not a repository read. It gives no record and no site. This holds also when the path passes through a tuple target, a helper return value or a `with` target. A copy from a repository file into such a path keeps the record of the source. `symlink_to` and `hardlink_to` give a read record of their argument.
-- The built-in temporary names apply only to a parameter of a fixture or of a test function in a file named `test_*.py` or `*_test.py`. The function name starts with `test`. The function is at module level or in a class named `Test*`. soll does not read `python_files`, `python_functions` or `python_classes` here. In another collected file, such a parameter gives the Param class. A helper parameter named `tmp_path` gives the Param class of the helper. A parameter with a default in a collected test or a fixture has the value of its default, because pytest does not fill it.
+- A path below `tmp_path`, `tmp_path_factory`, `tmpdir`, `tmpdir_factory` or a `tempfile` function is not a repository read. It gives no record and no site. This holds also when the path passes through a tuple target, a helper return value or a `with` target. A copy from a repository file into such a path keeps the record of the source. `symlink_to` and `hardlink_to` give a read record of their argument. An absolute path outside the repository also gives no record and no site (`PathEval::External` in `crates/parser/src/python/calls.rs`).
+- The built-in temporary names apply only to a parameter of a fixture in any file, or of a test function in a file named `test_*.py` or `*_test.py`. The name of the test function starts with `test`. The test function is at module level or in a class named `Test*`. soll does not read `python_files`, `python_functions` or `python_classes` here. A test function in another collected file gives the Param class for such a parameter. A helper parameter named `tmp_path` gives the Param class of the helper. A parameter with a default in a collected test or a fixture has the value of its default, because pytest does not fill it.
 - A free name `tmp_path`, `tmpdir`, `tmp_path_factory` or `tmpdir_factory` with no binding in the file is Unknown. Example: `tmp_path` from `from helpers import *`. So a path below it gives a site.
 - A function or method on a temporary value keeps the value temporary only when it is on a fixed list:
   - `str`, `os.fspath`, `os.path.dirname`, `os.path.abspath`, `os.path.realpath` and `os.path.normpath`;
@@ -498,29 +501,33 @@ The ground-truth corpus has mutations for these gaps. The mutation check measure
   The decision reads the facts of all files, so it runs on each soll run with a non-empty change. A fixture parameter that fails one condition keeps the site of its file, with the taint rules of its class. This site (`FixtureParam`) taints its file and gives no report.
 
 - Binding rule: a fixture name is temp-derived only when each binding of the name is temp-derived. A binding that soll cannot read is not temp-derived. The bindings are these:
-  - A fixture definition. It is temp-derived when each return and yield value is a temporary path, or a parameter that names a temp-derived fixture of the repository. A bare parameter counts only when the repository defines a temp-derived fixture of that name. A definition whose values differ in kind is not temp-derived.
+  - A fixture definition. It is temp-derived when each return and yield value is a temporary path, or a parameter that names a temp-derived fixture of the repository. A bare parameter counts only when the repository defines a temp-derived fixture of that name. Example: `return tmp_path / "w"` is temp-derived. `return tmp_path` is not, because the repository defines no fixture named `tmp_path`. A definition whose values differ in kind is not temp-derived.
   - Another module-level binding in a `conftest.py` or a test module, for example an import, an import alias or an assignment. It is never temp-derived.
   - A `parametrize` call, also through a one-step alias (`P = pytest.mark.parametrize` or an import alias). It disables the name.
   - A built-in temporary name (`tmp_path`, `tmpdir` and their factories) counts only when the repository does not bind it. When the repository binds it, each file whose parameters read that name as a temporary path (`python.temp_param_uses`) is tainted. When any file sets the computed fixture names flag, all built-in temporary names count as bound. Then each file that reads such a name as a temporary path is tainted. Example: a star import in a `conftest.py` sets the flag, so a test that uses `tmp_path` is tainted.
 - The binding rule reads only these places: the module scope of a file with a fixed test name (`test_*.py`, `*_test.py` or `conftest.py`), and the module namespace writes below outside a nested scope. `setattr` counts only through `sys.modules[...]`. A binding in another place is not seen. This is limit L1 (see "Known limits"). Example: `class TestB: X = repo_method` in a test module. Effect: soll reads X as temporary, and a test that reads a repository path through X can be missed.
 - A fixture definition is temporary only under an allow list:
-  - each decorator is a dotted name that ends in `fixture` or `yield_fixture`, for example `pytest.fixture`, with or without keyword arguments;
+  - each decorator is a dotted name that ends in `fixture` or `yield_fixture`, for example `pytest.fixture`, with or without arguments (keyword or positional);
   - each call in the body is on the allowed call list. The list has the known path functions, the functions of the same file that the rule follows, `os.makedirs` and `os.fspath`. It also has the methods `mkdir`, `touch`, `write_text`, `write_bytes`, `joinpath`, `with_name`, `with_suffix`, `resolve` and `absolute`;
-  - an allowed method call has a temporary receiver, and its arguments have no path anchored at the file, the working directory or a module. A constant string is not such a path;
+  - an allowed method call has a temporary receiver, and its arguments have no path anchored at the file, the working directory or a module. A constant string is not such a path. An allowed method that writes path text makes the fixture not temporary;
   - the body has no link call (`symlink_to`, `hardlink_to`, `os.symlink`, `os.link`).
 
   A fixture can request the built-in fixtures `tmp_path`, `tmpdir`, `tmp_path_factory`, `tmpdir_factory`, `monkeypatch` and `request`. A fixture can also request repository fixtures. Then each requested fixture, except the returned parameter, must be a temporary fixture of the same file. The returned parameter follows the binding rule. Each other fixture has the value Other. An autouse fixture with the value Other sets the annotation `python.autouse_other` of its file. The parser writes this annotation. No step reads it yet.
 
 - A module namespace write in a `conftest.py` or a test module sets the computed fixture names flag. The flag also comes from a computed fixture name, from a `parametrize` call with names that soll cannot read and from an undecorated `fixture(...)` call. The writes are these: a reference to `vars`, `locals` or `globals` (also an alias), a `__dict__` attribute, `setattr(sys.modules[...], ...)`, a star import and a module-level `exec` or `eval`.
 
-- In another file, such as production code, a reader call with an unresolved path gives no report. It taints the file only when a pytest run collects the file or when the file defines a fixture.
+- In another file, such as production code, a reader call with an unresolved path gives no report. It taints the file only when a pytest run collects the file or when the file defines a fixture with a literal name. The read does not have to be inside the fixture. A `Bounded` site never taints the file.
 - A file that only a custom `python_files` pattern collects gets no class 2 literal edges. These edges come only from the three file names above.
 - The examples of a doctest follow the same rules as the code of their file (see "Doctest examples"). An unresolved read in a doctest text file is a class 4 site. It taints the file and gives a report.
 - Reads with an unresolved path in production code are a documented gap. The mutation check shows this gap.
 
 #### Subprocess calls
 
-A subprocess call of a repository script with a literal or `__file__` path becomes an edge. soll reads command strings (`shell=True`), argv lists and `-c` scripts of these shells: `sh`, `bash`, `zsh`, `dash` and `ksh`. soll skips these wrapper programs to find a Python interpreter after them:
+A subprocess call of a repository script with a literal or `__file__` path becomes an edge. The launch calls are `PROCESS_CALLS` in `crates/parser/src/python/commands.rs`.
+
+For `os.exec*`, `os.spawn*` and `os.posix_spawn*`, the parser reads the argument words of the call. It does not read the program path argument or the mode of `os.spawn*` (limit L18, see "Known limits").
+
+soll reads command strings (`shell=True`), argv lists and `-c` scripts of these shells: `sh`, `bash`, `zsh`, `dash` and `ksh`. soll skips these wrapper programs to find a Python interpreter after them:
 
 - `env`
 - `uv run`
@@ -553,7 +560,7 @@ After another program, literal or computed, soll also finds an interpreter at an
 - A literal or a working-directory value that names the working directory, the directory of the file or one of their ancestors gives no record (L7). Examples: `.`, `..` and `Path.cwd()`.
 - A computed value anchored at `__file__` or at a module gives a subprocess record. This also applies to a value that names such a directory, for example `os.path.dirname(__file__)`. The record is of that directory.
 - A computed value below a temporary directory gives no record.
-- A computed value that does not evaluate gives a site. In an argv list, the site is a reader site and follows D2: outside a test file, it gives no report. It taints the file only when a pytest run collects the file or when the file defines a fixture. In a test file, it is a class 4 site, or class 2 for a parameter. In test code, a read through a parameter taints the file. A narrower rule (taint only when the parameter is not a temporary fixture) is issue 206. In a shell word, it is a subprocess site with class 2 for a parameter, else class 4. A parameter inside a longer word gives class 4 (see the shell word rule below). A class 4 site gives a report and taints its file.
+- A computed value that does not evaluate gives a site. In an argv list, the site is a reader site and follows D2: outside a test file, it gives no report. It taints the file only when a pytest run collects the file or when the file defines a fixture with a literal name. The read does not have to be inside the fixture. In a test file, it is a class 4 site, or class 2 for a parameter. In test code, a read through a parameter taints the file. A narrower rule (taint only when the parameter is not a temporary fixture) is issue 206. In a shell word, it is a subprocess site with class 2 for a parameter, else class 4. A parameter inside a longer word gives class 4 (see the shell word rule below). A class 4 site gives a report and taints its file.
 - A redirection target is a read for every program. This covers shells and interpreters.
 
 **Argv lists built in steps.** soll reads these forms word by word:
@@ -580,6 +587,7 @@ A dict view must be the iterable of a loop. A nested function that binds the sam
 - soll evaluates the words of a shell script in each directory that a subset of its `cd` commands gives. A script with more than 4 `cd` commands gives a class 4 site. soll then uses the starting directory and the directory after all `cd` commands.
 - A `-c` script of a shell (`sh`, `bash`, `zsh`, `dash` or `ksh`) is scanned from its pieces. The scan follows nested `-c` scripts up to depth 8. A `-c` script at the limit gives a class 4 site. A `python -c` script gives a class 4 site.
 - soll decodes the full Python escapes of a string before the shell reads it. A `\N{name}` escape gives a class 4 site, because soll does not decode names.
+- The shell tokenizer ignores backslashes: a quote ends at the next quote character of the same kind. Example: the shell text `bash -c "sh -c \"python tools/e.py\""` gives no edge and no report. Only a constructed input reaches this form.
 
 #### Cost bound
 
@@ -588,15 +596,17 @@ The analysis of names in one file has a bound on its cost:
 - a memo of the results for names;
 - a stop at the first Opaque value;
 - a budget of 100 000 binding visits for each file;
-- the depth limits 24 and 64 of the evaluators (see "File reads").
+- the depth limits 24 and 64 of the evaluators (see "File reads");
+- a budget of passes for each loop nest (`LOOP_PASS_BUDGET` in `crates/parser/src/python/analysis.rs`) and a budget for each file (`FILE_LOOP_PASS_BUDGET` in the same file), see "Loops over literals";
+- a depth limit for nested shell `-c` scripts (`MAX_SHELL_DEPTH` in `crates/parser/src/python/commands.rs`).
 
-A file that uses the whole budget gets Unknown or Opaque for the names that remain. This gives an unbounded site, so the file stays safe.
+A file that uses the whole binding budget gets Unknown or Opaque for the names that remain. This gives an unbounded site, so the file stays safe.
 
 #### File size
 
 soll parses Python files up to 2 MiB, as for JS and TS. The limit is 100 KiB when a fact collector claims the file. A file above the limit gets the fact `python.oversized` and taints its file, because soll does not know its imports. It gets the `OversizedFile` report only when no fact collector claims the file. A doctest text file (`.txt`, `.rst` or `.md`) above the limit with the text `>>>` anywhere in the file gets the same fact. The report rule is the same.
 
-A `.py` file or a doctest text file with `>>>` that is not valid UTF-8 gets the opaque Python fact. It taints its file and gives `IO_ERROR`. A doctest text file above the limit gets the `OversizedFile` report instead.
+A `.py` file or a doctest text file with `>>>` that is not valid UTF-8 gets the opaque Python fact. It taints its file and gives `IO_ERROR`. A file of this kind above the limit gets the `OversizedFile` report and no `IO_ERROR`.
 
 Replaced rules of section 4:
 
@@ -639,7 +649,7 @@ These rules let soll select fewer tests. Each rule has a gain, a cost, a check a
 - **Rule:** a `conftest.py` imports only pytest, plugins and test-support modules. Tests import the application modules.
 - **Gain:** each test has an edge to each `conftest.py` above it. A module that the root `conftest.py` imports reaches every test. With the rule, a change in that module selects only its importers.
 - **Cost:** fixtures that build application objects move into the tests, or into a `conftest.py` next to the tests that use them.
-- **Check:** a soll check on the number of application files in the closure of each `conftest.py`. No ruff rule exists.
+- **Check:** planned, not built. The check counts the application files in the closure of each `conftest.py`. No soll check and no ruff rule exists.
 - **Baseline:** the closure size of each `conftest.py` today. The check fails when a closure grows.
 
 #### C2. Test-support code that soll can analyse
@@ -657,9 +667,9 @@ These rules let soll select fewer tests. Each rule has a gain, a cost, a check a
 #### C3. Tool configuration outside pyproject.toml
 
 - **Rule:** pytest config goes in `pytest.ini` (or `pytest.toml`), ruff config goes in `ruff.toml`, and the other `[tool.*]` tables go in their own files. `pyproject.toml` keeps the project metadata and the dependencies.
-- **Gain:** with D3 A, each `pyproject.toml` change selects all tests of the project. With the rule, a change of a ruff setting or of another non-pytest `[tool.*]` table does not. A pytest setting change still selects all tests of that project, because `pytest.ini` and `pytest.toml` are in the D3 list. D3 B gives the same gain without the rule.
+- **Gain:** with D3 A, each `pyproject.toml` change selects all tests of the project. With the rule, a change of a ruff setting or of another non-pytest `[tool.*]` table does not. A pytest setting change still selects all tests of that project, because `pytest.ini` and `pytest.toml` are in the D3 list. A tool section in `setup.cfg` or `tox.ini` also gives `runAll`, because both files are in the D3 list. D3 B gives the same gain without the rule.
 - **Cost:** one move per project.
-- **Check:** a soll check for `[tool.*]` tables in `pyproject.toml`. No ruff rule exists.
+- **Check:** planned, not built. The check finds `[tool.*]` tables in `pyproject.toml`. No soll check and no ruff rule exists.
 - **Baseline:** not necessary. The move is one change per project.
 
 #### C4. `__init__.py` files have no imports and no code
@@ -668,7 +678,7 @@ These rules let soll select fewer tests. Each rule has a gain, a cost, a check a
 - **Gain:** importing `pkg.sub.mod` runs `pkg/__init__.py`. A re-export there makes each importer of any module in `pkg` depend on each re-exported module. With the rule, an importer depends only on the modules it names.
 - Symbol-level filtering through a re-exporting `__init__.py` is not safe. An import-time failure in any re-exported module breaks every importer. So this rule is the only safe way to remove that fan-out.
 - **Cost:** call sites change from `from pkg import X` to `from pkg.mod import X`. A codemod does most of it. Public library packages need a deprecation step.
-- **Check:** a soll check. ruff has no rule for it (F401 flags only unused imports).
+- **Check:** planned, not built. No soll check exists. ruff has no rule for it (F401 flags only unused imports).
 - **Baseline:** the list of `__init__.py` files with imports today.
 
 #### C5. No import cycles
@@ -735,7 +745,7 @@ For flask, the range is the last 20 non-merge commits at HEAD 49943b5a. A manife
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `core`             | `Language::Python`. `annotations.rs` adds the annotation tag 31 (`PythonDirectoryDependencies`)                                                                                                                                                                                                                                                                                                                          |
 | `annotations-json` | `decode.rs` decodes the tag 31                                                                                                                                                                                                                                                                                                                                                                                           |
-| `store`            | `CachedLanguage::Python`, appended to the enum. `types.rs` sets the cache schema version to 11                                                                                                                                                                                                                                                                                                                           |
+| `store`            | `CachedLanguage::Python`, appended to the enum. `types.rs` sets the constant `CACHE_SCHEMA_VERSION`                                                                                                                                                                                                                                                                                                                      |
 | `facts`            | `extract.rs` dispatches Python files, parses them in a block next to the other languages, makes the doctest facts and sets the size limit. `python.rs` (new file) reads the doctest examples and builds the fact annotations. `cache_convert.rs` has 2 match arms. `lib.rs` exports the module `python`. `custom/non_literal.rs` adds `NonLiteralSpecifier::located`, the report entry of a site that the parser located |
 | `parser`           | `python.rs` and the modules in `python/`                                                                                                                                                                                                                                                                                                                                                                                 |
 | `resolver`         | `python.rs`, `python_index.rs` and `python_startup.rs`                                                                                                                                                                                                                                                                                                                                                                   |
@@ -745,7 +755,7 @@ For flask, the range is the last 20 non-merge commits at HEAD 49943b5a. A manife
 | `lockfile`         | No change. `plugin/src/builtins/pytest/manifest.rs` classifies the Python manifests                                                                                                                                                                                                                                                                                                                                      |
 | `cli`              | `diagnose` detects a Python project. `python_taint.rs` adds the taint. `main.rs` and `output.rs` add the `warnings` array                                                                                                                                                                                                                                                                                                |
 
-The rows name the main files. `git diff --stat origin/main origin/python/s4-wiring` gives the full list of the S4 files. The files of S1 to S3 are on `main`.
+The rows name the main files. The S4 files are in #203 on `main`. The files of S1 to S3 are on `main`.
 
 The safety work also changes `facts` and `graph`. Coordinate the line ranges with it before a change in these crates.
 
@@ -770,7 +780,7 @@ The safety work also changes `facts` and `graph`. Coordinate the line ranges wit
   - production reads with an unresolved path;
   - `sys.modules` alias installs;
   - test order (a deselected test no longer runs before a selected one).
-- The full pytest run gives the failed test files F. `soll affected` gives the selection S.
+- The full pytest run gives the failed test files F. `soll affected pytest --base HEAD~1` gives the selection S.
 - The check builds a new git repository for each mutation, with the corpus as `HEAD~1` and the mutation as `HEAD`. So soll runs on a clean checkout.
 - The check judges each mutation by the CI command of the plugin README. CI runs the initial paths of the entry and deselects the files that the printed `--deselect` arguments name.
 - A miss is a failing file that these arguments deselect, or a failing file whose entry gives no run.
@@ -783,7 +793,7 @@ The safety work also changes `facts` and `graph`. Coordinate the line ranges wit
 
 - A fixture with a cycle through a function-level import fails (D8).
 - The same fixture with the cycle in the baseline passes (D7).
-- A new member in that cycle fails.
+- A new member in a baselined cycle fails. The test `new_member_fails` in `crates/cli/tests/python_cycles_cli_tests.rs` uses top-level imports. It does not use a cycle through a function-level import.
 
 #### Public repositories
 
@@ -793,7 +803,7 @@ The mutation check runs on 2 or 3 public Python repositories at pinned commits.
 
 Each slice is a draft PR to `main`. There are no stacked PRs.
 
-Status: S1 (#148), S2 (#147), S3 (#145) and the corpus with the mutation check (#144, #163) are merged.
+Status: S1 (#148), S2 (#147), S3 (#145), S4 (#203), the fix of the program word (#213) and the corpus with the mutation check (#144, #163) are merged.
 
 | Slice                  | Content                                                                                                                                                                             | Dependencies                       |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
@@ -846,7 +856,10 @@ The owner decided that a form that only a constructed input reaches is a named l
 - **L12. The prefix of a parameter path** (see "File reads"). One form gives a wrong prefix: a prefix that starts with a name of the file directory and has more text before the next `/`, for example `f"{HERE}x/{name}"`. Effect: the directory dependency can name another directory, and a change of a data file can miss the test.
 - **L13. A path constant that another module defines** (see "File reads"). Example: `from helpers import TOOL` with `TOOL = Path(__file__).parent.parent / "scripts" / "zqtool.py"` in `tests/helpers.py`, then `script.write_text(f"python3 {TOOL}\n")`. The walk treats an imported name as harmless. Effect: a test that runs the written script can be missed. The fix needs a rule for imported values, and it adds sites in public repositories. So it is a limit of the class 2 gap family (issue #181).
 - **L14. A bare directory word in a data argument** (see "Data arguments"). A word without a slash or a dot is not read as a path. Example: `["ls", "data"]` in a helper module, with a change of `data/f.txt`. Effect: the word gives no record, and a test that depends on that file can be missed. `["ls", "./data"]` gives the record.
+- **L15. A reader in a helper module that is not a test-named file, with no prefix or no bound** (see "File reads"). Examples: `open("%s/%s" % (FIXTURES, name))`, and a path constant built with `+` in a helper (`DATA = os.path.dirname(__file__) + "/data"`, then `open(DATA + "/" + name + ".txt")`). The site is Param without a prefix, or Unbounded. A helper module gets no report (D2). Effect: a change of the data file can miss the test. An Unbounded site in a test-named file or in a `conftest.py` gives a report and a taint. A Param site in a collected test file gives a taint.
 - **L17. A path method on an object that soll cannot show to be a path** (see "File reads"). The methods are `open`, `glob`, `rglob`, `iterdir` and `walk`. Example: `DATA.open()` with `DATA` imported from `tests/helpers.py`. Effect: the call gives no record and no site, so a test that reads a file this way can be missed. The methods `read_text` and `read_bytes` are not part of this limit: they follow the rules of "File reads" for each receiver. This limit belongs to the class 2 gap family (issue #181) and to L13.
+- **L18. The program path argument of `os.execv` and `os.spawnv`** (see "Subprocess calls"). Example: `os.spawnv(os.P_WAIT, f"scripts/{name}.sh", ["x"])`. The parser reads only the argv list of the launch call (`PROCESS_CALLS` in `crates/parser/src/python/commands.rs`), not the path argument. Effect: a change of the script can miss the test. The same word in argv[0] (`[f"scripts/{name}.sh"]`) selects the test.
+- **L19. A prefix directory that has no tracked file** (see "File reads"). Example: a helper runs `f"newdir/{name}.sh"`, and `newdir/build.sh` exists only in the working tree, untracked. With `--base` or `--changed`, and without `--include-untracked`, the directory dependency sees tracked files only. Effect: the test is missed until the file is tracked. After a commit it selects the test.
 
 These limits are also named in the text:
 
@@ -854,7 +867,7 @@ These limits are also named in the text:
 - **The program word forms** (issue #189, see "Program words"). A program word that joins a parameter and a relative literal gives an Unbounded site, not Param. Example: `def run(directory): subprocess.run([str(Path(directory) / "tool")])`. Effect: each test file that reaches the module is selected for each change. A whole-word parameter with a default, `def run(program="bin/tool")` with the call `run()`, gives no record at the caller. A change of `bin/tool` can then miss the test.
 - **The depth limits of the evaluators** (see "File reads"). The path evaluator stops at depth 24 (`paths.rs`, `writes.rs`). The name and derivation evaluators stop at depth 64 (`values.rs`, `derivation.rs`). Example: a path built from 30 nested `os.path.join` calls. Effect: the expression keeps its site, so soll selects more tests. No test file is missed.
 
-The code closes three more gaps of review round 10: a free temporary name, a computed interpreter in an argv list and a computed shell word anchored at the working directory. Limit L3 of issue #194, an oversized doctest text file, is also closed (see "File size").
+The code closes three more gaps of review round 10: a free temporary name, a computed interpreter in an argv list and a computed shell word anchored at the working directory. Limit L3 of issue #194, an oversized doctest text file, is also closed (see "File size"). L16 is closed (PR 203): the taint step taints test code with a Param read (see "File reads"). The cost is false taint for a test that reads through a helper parameter that holds a temporary path. The narrower rule is issue 206.
 
 A script with more than 4 `cd` commands is a rule, not a limit (see "Loops over literals").
 
@@ -868,7 +881,7 @@ A script with more than 4 `cd` commands is a rule, not a limit (see "Loops over 
 | D4  | Precision                                        | A. File-level edges only. No symbol filter through `__init__.py` re-exports.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | D5  | Consumer interface                               | A. The consumer interface is `soll affected pytest`. No PyPI plugin package.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | D6  | Measurement on application code                  | A. A read-only measurement ran on private application code. Its numbers stay private.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| D7  | Existing Python import cycles                    | A. Existing cycles go into a baseline. CI fails on a new cycle or a new member.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| D7  | Existing Python import cycles                    | A. Existing cycles go into a baseline. With `--strict`, CI fails on a cycle that is not inside one baseline cycle: a new cycle, or a cycle with a new member. A baseline cycle that is not a current cycle goes into `removable` and does not fail the check.                                                                                                                                                                                                                                                                                                                                                                                     |
 | D8  | Edges in the cycle check                         | A. The cycle check counts each runtime import, also imports inside functions.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 ### D3. Changes to Python manifests and config files
@@ -915,10 +928,10 @@ The public measurements come from libraries. They do not predict application cod
 
 ### D7. Existing Python import cycles
 
-- **Decision:** A. Existing cycles go into a baseline. CI fails on a new cycle or a new member.
+- **Decision:** A. Existing cycles go into a baseline. With `--strict`, CI fails on a cycle that is not inside one baseline cycle: a new cycle, or a cycle with a new member. A baseline cycle that is not a current cycle goes into `removable` and does not fail the check.
 - **Reason:** The check can start now, and the baseline stops new cycles while teams fix the old cycles.
 
-- **A:** a baseline with the member set of each cycle. CI fails on a new cycle or a new member. A cycle that loses members updates the baseline.
+- **A:** a baseline with the member set of each cycle. With `--strict`, CI fails on a cycle that is not inside one baseline cycle: a new cycle, or a cycle with a new member. A baseline cycle that is not a current cycle goes into `removable` and does not fail the check. A cycle that loses members goes into `removable`. The team then removes it from the baseline.
 - **B:** fix first. The Python cycle check starts after each cycle is removed.
 
 ### D8. Edges in the cycle check
