@@ -494,6 +494,65 @@ mod python_resolver {
         }
     }
 
+    mod root_order {
+        use super::*;
+
+        const TWO_ROOTS_WITH_THE_SAME_PACKAGE: &[&str] = &[
+            "z/pkg/__init__.py",
+            "z/pkg/mod.py",
+            "a/pkg/__init__.py",
+            "a/pkg/mod.py",
+            "x/main.py",
+        ];
+
+        const BOTH_PACKAGES_AND_MODULES: &[&str] = &[
+            "a/pkg/__init__.py",
+            "a/pkg/mod.py",
+            "z/pkg/__init__.py",
+            "z/pkg/mod.py",
+        ];
+
+        #[test]
+        fn absolute_import_links_the_package_of_each_root_when_the_roots_are_z_then_a() {
+            let repository = repository(TWO_ROOTS_WITH_THE_SAME_PACKAGE, &["z", "a"]);
+
+            assert_eq!(
+                paths(&repository.resolve("x/main.py", "pkg.mod", &[])),
+                path_set(BOTH_PACKAGES_AND_MODULES)
+            );
+        }
+
+        #[test]
+        fn absolute_import_links_the_package_of_each_root_when_the_roots_are_a_then_z() {
+            let repository = repository(TWO_ROOTS_WITH_THE_SAME_PACKAGE, &["a", "z"]);
+
+            assert_eq!(
+                paths(&repository.resolve("x/main.py", "pkg.mod", &[])),
+                path_set(BOTH_PACKAGES_AND_MODULES)
+            );
+        }
+
+        #[test]
+        fn from_import_of_a_submodule_links_the_module_of_each_root() {
+            let repository = repository(TWO_ROOTS_WITH_THE_SAME_PACKAGE, &["z", "a"]);
+
+            assert_eq!(
+                paths(&repository.resolve("x/main.py", "pkg", &["mod"])),
+                path_set(BOTH_PACKAGES_AND_MODULES)
+            );
+        }
+
+        #[test]
+        fn relative_import_links_the_module_of_each_root_that_has_the_package() {
+            let repository = repository(TWO_ROOTS_WITH_THE_SAME_PACKAGE, &["z", "a"]);
+
+            assert_eq!(
+                paths(&repository.resolve("z/pkg/__init__.py", ".", &["mod"])),
+                path_set(&["a/pkg/mod.py", "z/pkg/mod.py"])
+            );
+        }
+    }
+
     mod script_importer {
         use super::*;
 
