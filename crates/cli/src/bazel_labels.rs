@@ -54,7 +54,7 @@ pub fn bazel_labels<'a>(
 /// A deopt with workspace scope, or a change of kind workspace or macro,
 /// gives the single label [`WORKSPACE_LABEL`]. Otherwise each file maps to
 /// its package under `root`, as in [`bazel_labels`]. A change of kind build
-/// adds the label of its package.
+/// adds the label of its package while the package still has a BUILD file.
 pub fn affected_bazel_labels(
     affected: &AffectedSet,
     deopts: &[Deopt],
@@ -83,7 +83,9 @@ pub fn affected_bazel_labels(
     result.labels.extend(
         bazel_changes
             .iter()
-            .filter(|change| change.kind == BazelChangeKind::Build)
+            .filter(|change| {
+                change.kind == BazelChangeKind::Build && is_bazel_package_dir(root, &change.package)
+            })
             .map(|change| label_of(&change.package)),
     );
     result
