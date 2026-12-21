@@ -9,6 +9,7 @@ mod commands;
 mod derivation;
 mod extract;
 mod fixtures;
+mod helper_bodies;
 mod helpers;
 mod imports;
 mod literals;
@@ -253,6 +254,12 @@ pub const PYTHON_SITES: AnnotationKey<Vec<PythonSite>> =
 pub const PYTHON_TEST_BODIES: AnnotationKey<Vec<PythonTestLiteral>> =
     AnnotationKey::new("python.test_bodies", TypeTag::VecPythonTestLiteral);
 
+/// Annotation key for the body spans of the helper functions that run only after pytest imports the file.
+/// A record has the function name and the span of the body. No import-time code references the helper, directly or through other helpers.
+/// Methods of a non-test class are helpers of the class. Absent when the file has none.
+pub const PYTHON_HELPER_BODIES: AnnotationKey<Vec<PythonTestLiteral>> =
+    AnnotationKey::new("python.helper_bodies", TypeTag::VecPythonTestLiteral);
+
 /// Annotation key for the module-level `pytest_*` function names. Absent when the file has none.
 pub const PYTHON_HOOKS: AnnotationKey<Vec<String>> =
     AnnotationKey::new("python.hooks", TypeTag::VecString);
@@ -357,6 +364,7 @@ impl LanguageParser for PythonParser {
         let test_literals = literals::test_literals(root, source);
         let hooks = pytest_hooks(root, source);
         let test_bodies = test_function_bodies(root, source);
+        let helper_bodies = helper_bodies::test_time_helper_bodies(root, source, &test_bodies);
         let is_script = has_main_guard(root, source);
         let fixture_facts = extractor.analysis.fixture_facts(root);
         parsed.imports = extractor.imports;
@@ -393,6 +401,11 @@ impl LanguageParser for PythonParser {
         );
         set_if_not_empty(&mut parsed.annotations, &PYTHON_HOOKS, hooks);
         set_if_not_empty(&mut parsed.annotations, &PYTHON_TEST_BODIES, test_bodies);
+        set_if_not_empty(
+            &mut parsed.annotations,
+            &PYTHON_HELPER_BODIES,
+            helper_bodies,
+        );
         if is_script {
             parsed.annotations.set(&PYTHON_SCRIPT, &true);
         }

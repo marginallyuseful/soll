@@ -2,15 +2,16 @@
 
 use std::collections::{HashMap, HashSet};
 
-use soll_core::FileId;
+use soll_core::{AnnotationKey, FileId};
 use soll_facts::custom::non_literal::NON_LITERAL_IMPORTS;
 use soll_facts::python::{is_python_or_doctest_text, PYTHON_OVERSIZED};
 use soll_graph::affected::{AffectedSet, SelectionTask};
 use soll_graph::types::FileNode;
 use soll_graph::ImportGraph;
 use soll_parser::python::{
-    PythonFixtureValue, PythonSiteClass, PythonSiteKind, PYTHON_COMPUTED_FIXTURE_NAMES,
-    PYTHON_FIXTURES, PYTHON_PARAMETRIZED, PYTHON_SITES, PYTHON_TEMP_PARAM_USES, PYTHON_TEST_BODIES,
+    PythonFixtureValue, PythonSiteClass, PythonSiteKind, PythonTestLiteral,
+    PYTHON_COMPUTED_FIXTURE_NAMES, PYTHON_FIXTURES, PYTHON_HELPER_BODIES, PYTHON_PARAMETRIZED,
+    PYTHON_SITES, PYTHON_TEMP_PARAM_USES, PYTHON_TEST_BODIES,
 };
 use soll_plugin::builtins::pytest::{is_plugin_declaration_edge, PYTEST_TEST};
 
@@ -48,7 +49,7 @@ pub fn tainted_python_files_by_scope(graph: &ImportGraph) -> TaintedFiles {
         .nodes()
         .filter(|node| is_python_or_doctest_text(node.path.as_str()))
     {
-        match taint_scope(node, &fixtures) {
+        match taint_scope(node, &fixtures, graph) {
             Some(TaintScope::ImportTime) => tainted.at_import_time.push(node.file_id),
             Some(TaintScope::TestFunctionsOnly) => {
                 tainted.in_test_functions_only.push(node.file_id)
@@ -101,11 +102,15 @@ enum TaintScope {
 
 type Span = (u32, u32);
 
-fn taint_scope(node: &FileNode, fixtures: &TemporaryFixtures) -> Option<TaintScope> {
+fn taint_scope(
+    node: &FileNode,
+    fixtures: &TemporaryFixtures,
+    graph: &ImportGraph,
+) -> Option<TaintScope> {
     let imports = non_literal_import_spans(node);
     let reads = unresolved_read_spans(node);
-    let test_bodies = test_body_spans(node);
-    let is_outside_test_bodies = |span: &Span| !is_inside_any(&test_bodies, *span);
+    let test_time_bodies = test_time_body_spans(node, graph);
+    let is_outside_test_bodies = |span: &Span| !is_inside_any(&test_time_bodies, *span);
     let runs_at_import = node.annotations.get(&PYTHON_OVERSIZED).unwrap_or_default()
         || fixtures.has_an_unresolved_parameter_site(node)
         || fixtures.uses_a_repository_bound_temporary_name(node)
@@ -135,13 +140,27 @@ fn non_literal_import_spans(node: &FileNode) -> Vec<Span> {
         .collect()
 }
 
-fn test_body_spans(node: &FileNode) -> Vec<Span> {
+fn test_time_body_spans(node: &FileNode, graph: &ImportGraph) -> Vec<Span> {
+    let mut spans = body_spans(node, &PYTHON_TEST_BODIES);
+    if !is_imported_by_another_file(node, graph) {
+        spans.extend(body_spans(node, &PYTHON_HELPER_BODIES));
+    }
+    spans
+}
+
+fn body_spans(node: &FileNode, key: &AnnotationKey<Vec<PythonTestLiteral>>) -> Vec<Span> {
     node.annotations
-        .get(&PYTHON_TEST_BODIES)
+        .get(key)
         .unwrap_or_default()
         .iter()
         .map(|body| (body.start, body.end))
         .collect()
+}
+
+fn is_imported_by_another_file(node: &FileNode, graph: &ImportGraph) -> bool {
+    graph
+        .imported_by(node.file_id)
+        .any(|edge| !is_plugin_declaration_edge(edge))
 }
 
 fn is_test_code(node: &FileNode) -> bool {
@@ -272,7 +291,7 @@ mod tests {
     use super::*;
     use soll_core::{Annotations, Interner, ModuleSpecifier, RootRelativePath};
     use soll_graph::types::{EdgeKind, FileEdge};
-    use soll_parser::python::{PythonBound, PythonSite, PythonTestLiteral};
+    use soll_parser::python::{PythonBound, PythonSite};
 
     const BOUNDED_READER: &str = "tests/test_bounded.py";
     const UNBOUNDED_READER: &str = "tests/test_unbounded.py";
@@ -333,6 +352,18 @@ mod tests {
             &PYTHON_TEST_BODIES,
             &vec![PythonTestLiteral {
                 value: "test_x".to_string(),
+                start,
+                end,
+            }],
+        );
+        node
+    }
+
+    fn with_helper_body(mut node: FileNode, start: u32, end: u32) -> FileNode {
+        node.annotations.set(
+            &PYTHON_HELPER_BODIES,
+            &vec![PythonTestLiteral {
+                value: "seed".to_string(),
                 start,
                 end,
             }],
@@ -411,5 +442,45 @@ mod tests {
             paths(&graph, affected.all_files().iter().copied()),
             [DECLARING_ONLY, IMPORTER]
         );
+    }
+
+    fn graph_with_helper_read(interner: &mut Interner, importer: Option<EdgeKind>) -> ImportGraph {
+        let mut graph = ImportGraph::new();
+        let guard = collected_test_with_reader(interner, GUARD, PythonSiteClass::Unbounded);
+        graph.add_node(with_helper_body(guard, 0, 5));
+        graph.add_node(plain_node(interner, IMPORTER));
+        if let Some(kind) = importer {
+            graph.add_edge(FileEdge {
+                from: FileId::new(interner.intern(IMPORTER)),
+                to: FileId::new(interner.intern(GUARD)),
+                kind,
+                is_type_only: false,
+                symbol_flow: None,
+                raw_specifier: Some(ModuleSpecifier::new(interner.intern(GUARD))),
+            });
+        }
+        graph
+    }
+
+    #[test]
+    fn read_inside_a_helper_body_taints_in_test_functions_only_without_an_importer() {
+        let mut interner = Interner::new();
+        let graph = graph_with_helper_read(&mut interner, None);
+
+        let tainted = tainted_python_files_by_scope(&graph);
+
+        assert_eq!(paths(&graph, tainted.in_test_functions_only), [GUARD]);
+        assert!(tainted.at_import_time.is_empty());
+    }
+
+    #[test]
+    fn read_inside_a_helper_body_taints_at_import_time_when_another_file_imports_the_file() {
+        let mut interner = Interner::new();
+        let graph = graph_with_helper_read(&mut interner, Some(EdgeKind::Resolved));
+
+        let tainted = tainted_python_files_by_scope(&graph);
+
+        assert_eq!(paths(&graph, tainted.at_import_time), [GUARD]);
+        assert!(tainted.in_test_functions_only.is_empty());
     }
 }
