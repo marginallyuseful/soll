@@ -1,6 +1,7 @@
 //! `RustPathRefCollector` records the paths that a Rust file names without a top-level `use`.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use soll_core::{category::Language, AnnotationKey, DiagnosticBag, Interner, TypeTag};
 use tree_sitter::Node;
@@ -108,7 +109,7 @@ struct Walker<'a> {
 
 struct Frame<'t> {
     node: Node<'t>,
-    depth: usize,
+    modules: Rc<Vec<String>>,
     in_attribute: bool,
 }
 
@@ -116,15 +117,16 @@ impl Walker<'_> {
     fn walk(&self, root: Node<'_>, refs: &mut HashMap<String, String>) {
         let mut stack = vec![Frame {
             node: root,
-            depth: 0,
+            modules: Rc::new(Vec::new()),
             in_attribute: false,
         }];
         while let Some(Frame {
             node,
-            depth,
+            mut modules,
             in_attribute,
         }) = stack.pop()
         {
+            let depth = modules.len();
             match node.kind() {
                 "use_declaration" => {
                     if node.parent().is_some_and(|p| p.kind() != "source_file") {
@@ -146,20 +148,30 @@ impl Walker<'_> {
                     self.record_bin_exe(node, refs);
                     continue;
                 }
+                "mod_item" => {
+                    let Some(name) = node
+                        .child_by_field_name("name")
+                        .and_then(|name| self.text(name))
+                    else {
+                        continue;
+                    };
+                    if node.child_by_field_name("body").is_none() {
+                        record_module_file(&modules, name, refs);
+                        continue;
+                    }
+                    let mut inner = modules.as_ref().clone();
+                    inner.push(name.to_owned());
+                    modules = Rc::new(inner);
+                }
                 _ => {}
             }
-            let child_depth = if node.kind() == "mod_item" {
-                depth + 1
-            } else {
-                depth
-            };
             let child_in_attribute =
                 in_attribute || matches!(node.kind(), "attribute_item" | "inner_attribute_item");
             let mut cursor = node.walk();
             for child in node.children(&mut cursor) {
                 stack.push(Frame {
                     node: child,
-                    depth: child_depth,
+                    modules: Rc::clone(&modules),
                     in_attribute: child_in_attribute,
                 });
             }
@@ -324,6 +336,19 @@ impl Walker<'_> {
             );
         }
     }
+}
+
+fn record_module_file(modules: &[String], name: &str, refs: &mut HashMap<String, String>) {
+    if modules.is_empty() {
+        return;
+    }
+    let path = ["self"]
+        .into_iter()
+        .chain(modules.iter().map(String::as_str))
+        .chain([name])
+        .collect::<Vec<_>>()
+        .join("::");
+    refs.insert(path, "SelfRelative".to_owned());
 }
 
 fn record(mut segments: Vec<String>, depth: usize, refs: &mut HashMap<String, String>) {
