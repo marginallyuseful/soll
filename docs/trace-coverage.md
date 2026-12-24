@@ -10,6 +10,9 @@ The trace format is documented on `soll_cli::trace_audit::TraceRecord`.
 |---|---|---|
 | `readFile`, `readFileSync`, `fs.promises.readFile` | yes, as `read` | The tracer wraps each call. |
 | `createReadStream` | yes, as `read` | The tracer wraps the call. |
+| `fs.openAsBlob` | yes, as `read` | The tracer wraps the call. |
+| `process.loadEnvFile` | yes, as `read` | The tracer wraps the call. A call without an argument records `.env` in the working directory. |
+| `node --env-file=<path>` and `--env-file-if-exists=<path>`, also with the path as the next argument | yes, as `read` | Node reads the file before it loads a preload. The tracer reads the flags from `process.execArgv` and records the path at startup. Node refuses these flags in `NODE_OPTIONS`. |
 | `open`, `openSync`, `fs.promises.open` with flags that can read: `r`, `rs`, `r+`, `w+`, `a+`, `O_RDWR`, `O_RDONLY`, no flags, or a callback in place of the flags | yes, as `read` | The tracer wraps each call. A file that is opened with `w+` or `a+` can be read. |
 | `open`, `openSync` with write-only flags: `w`, `wx`, `a`, `ax`, `as`, `O_WRONLY` | no, by design | The file is not read. |
 | `readdir`, `readdirSync`, `fs.promises.readdir` | yes, as `readdir` | The tracer wraps each call. |

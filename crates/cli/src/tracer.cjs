@@ -79,7 +79,24 @@ if (active && isSupported(process.versions.node)) {
   wrap(fs, "readdirSync", "readdir");
   wrap(fs, "openSync", "read", canRead);
   wrap(fs, "createReadStream", "read", streamCanRead);
+  wrap(fs, "openAsBlob", "read");
   nodeModule.syncBuiltinESMExports();
+
+  const loadEnvFile = process.loadEnvFile;
+  if (typeof loadEnvFile === "function") {
+    process.loadEnvFile = function (target = ".env") {
+      record("read", target);
+      return loadEnvFile.call(this, target);
+    };
+  }
+
+  const envFileFlags = ["--env-file", "--env-file-if-exists"];
+  process.execArgv.forEach((argument, index, argv) => {
+    for (const flag of envFileFlags) {
+      if (argument === flag) record("read", argv[index + 1]);
+      if (argument.startsWith(`${flag}=`)) record("read", argument.slice(flag.length + 1));
+    }
+  });
 
   if (typeof nodeModule.registerHooks === "function") {
     nodeModule.registerHooks({
