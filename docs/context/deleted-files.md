@@ -17,10 +17,22 @@ A build with restored paths reads no graph cache, resolution cache, topology or 
 - No content and no importer and no directory reader: the output is the error envelope (`ok` false, `data` null, `CHANGED_FILE_NOT_IN_GRAPH`) and the exit code is 1, with or without `--strict`. With `--format bazel-labels` the message goes to stderr and the exit code is 1. A caller cannot read the result as nothing affected. Pass `--base` with a revision that has the file to select its importers.
 - `--plugin` and `affected pytest` restore nothing. The pytest projection reads a changed path without a node as `deletedFile` and runs everything.
 
+## napi and jni
+
+`soll-napi` and `soll-jni` build the graph before they get the changed paths. `getAffectedFiles` and the test query find the changed paths that have no node and are gone from the working tree (`unknown_deleted_paths`). They rebuild the graph with those paths restored and select as `soll affected` does. The revision is `HEAD` or the merge base with the default branch, whichever has more of the deleted paths (`revision_of_deleted_paths`).
+
+- napi rebuilds with `CachedGraphBuilder`, with the explicit file list of the constructor when there is one.
+- jni rebuilds with the file list of `buildGraph` and `RestoredPathsVfs`.
+- A path with no file, no content, no importer and no directory reader selects every file of the graph. napi adds the diagnostic `CHANGED_FILE_NOT_IN_GRAPH`. jni selects every test of the list.
+- A changed path that exists on disk and has no node is still dropped.
+
+napi tests do not link with `cargo test`. `crates/napi/tests/deleted_files.node.test.mjs` loads the built `.node` file: copy `libsoll_napi.so` to a `.node` file and run `SOLL_NODE=<file> node --test crates/napi/tests/deleted_files.node.test.mjs`.
+
 ## Not covered
 
-- `soll-napi` and `soll-jni` build the graph before they get the changed paths. A deleted path is not in the graph, and `getAffectedFiles` drops it.
+- The jni rebuild at query time reads the real file system and the real git repository, whatever file system view `build` got. A deleted path in a repository that git cannot open has no content, so every importer is selected.
+- The napi `Soll` constructor passes no base ref, so the restore reads `HEAD` or the merge base only.
 
 ## Tests
 
-`crates/cli/tests/deleted_files_affected_tests.rs`.
+`crates/cli/tests/deleted_files_affected_tests.rs`, `crates/jni/tests/deleted_files_tests.rs` and `crates/napi/tests/deleted_files.node.test.mjs`.
