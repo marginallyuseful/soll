@@ -216,22 +216,29 @@ pub fn run_traced(
 const NODE_OPTIONS_ENV: &str = "NODE_OPTIONS";
 
 /// Returns an error when `version` (the output of `node --version`) is a Node
-/// that cannot record module loads: `module.registerHooks` needs 22.15 or 23.5
-/// and later.
+/// that cannot run the tracer without breaking the traced test.
+///
+/// The accepted versions are 22.23.0 and later 22, 24.12.0 and later 24,
+/// 25.1.0 and later 25, and 26.0.0 and later. `module.registerHooks` on an
+/// older release removes `require.cache`, `require.extensions` and
+/// `require.resolve.paths` from CommonJS code and makes a `module.register`
+/// loader fail with `ERR_INVALID_RETURN_PROPERTY_VALUE`. The probes failed on
+/// each 23 release from 23.5.0 to 23.11.1, so the gate refuses Node 23.
 pub fn check_node_version(version: &str) -> Result<(), String> {
     let mut parts = version.trim_start_matches('v').split('.');
     let mut number = || parts.next().and_then(|part| part.parse::<u32>().ok());
     let supported = match (number(), number()) {
-        (Some(major), Some(minor)) => {
-            major >= 24 || (major == 23 && minor >= 5) || (major == 22 && minor >= 15)
-        }
+        (Some(22), Some(minor)) => minor >= 23,
+        (Some(24), Some(minor)) => minor >= 12,
+        (Some(25), Some(minor)) => minor >= 1,
+        (Some(major), Some(_)) => major >= 26,
         _ => false,
     };
     if supported {
         Ok(())
     } else {
         Err(format!(
-            "soll audit needs node >= 22.15 or >= 23.5; found {version}"
+            "soll audit needs node >= 22.23.0 on 22, >= 24.12.0 on 24, >= 25.1.0 on 25, or >= 26.0.0; found {version}"
         ))
     }
 }
