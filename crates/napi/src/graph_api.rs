@@ -106,12 +106,31 @@ pub struct SollInner {
     /// resolved topology lookups). Creating a fresh `ReducerCache` on each
     /// rebuild would defeat the purpose.
     reducer_cache: ReducerCache,
-    files: Vec<PathBuf>,
     /// Git-aware cache for blob lookups and manifest support.
     ///
     /// Opened once during build, reused across rebuilds to provide
     /// content-addressed parse avoidance via the [`BlobCache`] trait.
     git_cache: Option<Arc<GitCache>>,
+    /// Edge and node changes that callers made to the live graph, in order.
+    ///
+    /// A graph that a query builds for restored paths replays them.
+    mutations: Vec<GraphMutation>,
+}
+
+#[derive(Debug, Clone)]
+enum GraphMutation {
+    AddNode {
+        path: String,
+        annotations: Option<HashMap<String, String>>,
+    },
+    AddEdge {
+        from: String,
+        to: String,
+    },
+    RemoveEdge {
+        from: String,
+        to: String,
+    },
 }
 
 /// Parsed header data returned by [`SollInner::get_generated_header`].
@@ -211,8 +230,8 @@ impl SollInner {
             extension_index: cached_result.extension_index,
             snapshot: cached_result.snapshot,
             reducer_cache,
-            files: input.files.iter().map(PathBuf::from).collect(),
             git_cache,
+            mutations: Vec::new(),
         };
         Ok((inner, js_result))
     }
@@ -239,7 +258,11 @@ impl SollInner {
         });
         let restored_build = (!missing.is_empty())
             .then(|| self.restored_build(&missing))
-            .flatten();
+            .flatten()
+            .map(|mut cached| {
+                self.replay_mutations(&mut cached.result);
+                cached
+            });
         let (result, restored) = match &restored_build {
             Some(cached) => (&cached.result, cached.restored.as_slice()),
             None => (&self.result, &[][..]),
@@ -306,12 +329,29 @@ impl SollInner {
             soll_graph::cached_builder::CachedGraphBuilder::new(&self.root, self.config.clone())
                 .with_manifest_write(false)
                 .with_restore_candidates(missing.to_vec(), None);
-        if !self.files.is_empty() {
-            builder = builder.with_files(self.files.clone());
-        }
+        let live_files: Vec<PathBuf> = self
+            .file_set
+            .iter()
+            .map(|relative| self.root.join(relative))
+            .collect();
+        builder = builder.with_files(live_files);
         builder
             .build(&soll_core::vfs::OsFs, &mut ReducerCache::new())
             .ok()
+    }
+
+    fn replay_mutations(&self, result: &mut GraphBuildResult) {
+        for mutation in &self.mutations {
+            match mutation {
+                GraphMutation::AddNode { path, annotations } => {
+                    insert_node(result, &self.root, path, annotations.as_ref());
+                }
+                GraphMutation::AddEdge { from, to } => insert_edge(result, &self.root, from, to),
+                GraphMutation::RemoveEdge { from, to } => {
+                    delete_edge(result, &self.root, from, to);
+                }
+            }
+        }
     }
 
     fn affected_in(
@@ -667,16 +707,10 @@ impl SollInner {
     /// Both `from` and `to` may be absolute or root-relative paths. If a path
     /// is not yet in the graph, a new [`FileNode`] is created for it.
     pub fn add_edge(&mut self, from: &str, to: &str) {
-        let from_id = self.resolve_or_create_node(from);
-        let to_id = self.resolve_or_create_node(to);
-
-        self.result.graph.add_edge(FileEdge {
-            from: from_id,
-            to: to_id,
-            kind: Default::default(),
-            is_type_only: false,
-            symbol_flow: None,
-            raw_specifier: None,
+        insert_edge(&mut self.result, &self.root, from, to);
+        self.mutations.push(GraphMutation::AddEdge {
+            from: from.to_owned(),
+            to: to.to_owned(),
         });
     }
 
@@ -685,16 +719,11 @@ impl SollInner {
     /// Both paths may be absolute or root-relative. If either path is not
     /// in the graph, this is a no-op.
     pub fn remove_edge(&mut self, from: &str, to: &str) {
-        let from_id = match self.resolve_file_id(from) {
-            Some(id) => id,
-            None => return,
-        };
-        let to_id = match self.resolve_file_id(to) {
-            Some(id) => id,
-            None => return,
-        };
-
-        self.result.graph.remove_edge(from_id, to_id);
+        delete_edge(&mut self.result, &self.root, from, to);
+        self.mutations.push(GraphMutation::RemoveEdge {
+            from: from.to_owned(),
+            to: to.to_owned(),
+        });
     }
 
     /// Adds a file node to the graph with optional annotations and returns its [`FileId`].
@@ -707,29 +736,11 @@ impl SollInner {
         path: &str,
         annotations: Option<&HashMap<String, String>>,
     ) -> FileId {
-        let file_id = self.resolve_or_create_node(path);
-
-        if let Some(ann_map) = annotations {
-            if let Some(node) = self.result.graph.node_mut(file_id) {
-                let raw_entries: Vec<Annotation> = ann_map
-                    .iter()
-                    .map(|(key, value)| {
-                        let payload = postcard::to_allocvec(value)
-                            .expect("postcard serialization must not fail");
-                        let mut bytes = Vec::with_capacity(1 + payload.len());
-                        bytes.push(TypeTag::String as u8);
-                        bytes.extend_from_slice(&payload);
-                        Annotation {
-                            key: key.clone(),
-                            value: bytes,
-                        }
-                    })
-                    .collect();
-                node.annotations.merge(Annotations::from_raw(raw_entries));
-            }
-        }
-
-        file_id
+        self.mutations.push(GraphMutation::AddNode {
+            path: path.to_owned(),
+            annotations: annotations.cloned(),
+        });
+        insert_node(&mut self.result, &self.root, path, annotations)
     }
 
     /// Writes a plugin snapshot to the plugin store on disk.
@@ -748,29 +759,6 @@ impl SollInner {
             soll_store::plugin_store::write_snapshot(&self.root, plugin_name, snapshot)
                 .map_err(|e| e.to_string())
         }
-    }
-
-    /// Resolves a path to an existing [`FileId`], or returns `None`.
-    fn resolve_file_id(&self, path: &str) -> Option<FileId> {
-        let rel = to_root_relative(path, &self.root);
-        self.result.interner.lookup(rel.as_str()).map(FileId::new)
-    }
-
-    /// Resolves a path to a [`FileId`], creating the node if it does not exist.
-    fn resolve_or_create_node(&mut self, path: &str) -> FileId {
-        let rel = to_root_relative(path, &self.root);
-        let rel_path = RootRelativePath::new(rel);
-        let file_id = FileId::from_root_relative(&rel_path, &mut self.result.interner);
-
-        if self.result.graph.node(file_id).is_none() {
-            self.result.graph.add_node(FileNode {
-                file_id,
-                path: rel_path,
-                annotations: Annotations::new(),
-            });
-        }
-
-        file_id
     }
 
     /// Computes the full input hash for a generated dist file.
@@ -1012,6 +1000,77 @@ impl SollInner {
         }
 
         crate::get_graph::build_entries(&self.result)
+    }
+}
+
+fn create_node(result: &mut GraphBuildResult, root: &Path, path: &str) -> FileId {
+    let rel = to_root_relative(path, root);
+    let rel_path = RootRelativePath::new(rel);
+    let file_id = FileId::from_root_relative(&rel_path, &mut result.interner);
+
+    if result.graph.node(file_id).is_none() {
+        result.graph.add_node(FileNode {
+            file_id,
+            path: rel_path,
+            annotations: Annotations::new(),
+        });
+    }
+
+    file_id
+}
+
+fn insert_node(
+    result: &mut GraphBuildResult,
+    root: &Path,
+    path: &str,
+    annotations: Option<&HashMap<String, String>>,
+) -> FileId {
+    let file_id = create_node(result, root, path);
+
+    if let Some(ann_map) = annotations {
+        if let Some(node) = result.graph.node_mut(file_id) {
+            let raw_entries: Vec<Annotation> = ann_map
+                .iter()
+                .map(|(key, value)| {
+                    let payload =
+                        postcard::to_allocvec(value).expect("postcard serialization must not fail");
+                    let mut bytes = Vec::with_capacity(1 + payload.len());
+                    bytes.push(TypeTag::String as u8);
+                    bytes.extend_from_slice(&payload);
+                    Annotation {
+                        key: key.clone(),
+                        value: bytes,
+                    }
+                })
+                .collect();
+            node.annotations.merge(Annotations::from_raw(raw_entries));
+        }
+    }
+
+    file_id
+}
+
+fn insert_edge(result: &mut GraphBuildResult, root: &Path, from: &str, to: &str) {
+    let from_id = create_node(result, root, from);
+    let to_id = create_node(result, root, to);
+
+    result.graph.add_edge(FileEdge {
+        from: from_id,
+        to: to_id,
+        kind: Default::default(),
+        is_type_only: false,
+        symbol_flow: None,
+        raw_specifier: None,
+    });
+}
+
+fn delete_edge(result: &mut GraphBuildResult, root: &Path, from: &str, to: &str) {
+    let lookup = |path: &str| {
+        let rel = to_root_relative(path, root);
+        result.interner.lookup(rel.as_str()).map(FileId::new)
+    };
+    if let (Some(from_id), Some(to_id)) = (lookup(from), lookup(to)) {
+        result.graph.remove_edge(from_id, to_id);
     }
 }
 

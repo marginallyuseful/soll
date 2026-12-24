@@ -22,7 +22,7 @@ A build with restored paths reads no graph cache, resolution cache, topology or 
 
 `soll-napi` and `soll-jni` build the graph before they get the changed paths. `getAffectedFiles` and the test query find the changed paths that have no node and are gone from the working tree (`unknown_deleted_paths`). They rebuild the graph with those paths restored and select as `soll affected` does. Each path reads at `HEAD`, then at the merge base with the default branch (`restore_contents`).
 
-- napi rebuilds with `CachedGraphBuilder`, with the explicit file list of the constructor when there is one.
+- napi rebuilds with `CachedGraphBuilder` and the live file set (the discovered files with the changes of `rebuild`). It then replays the calls of `addEdge`, `removeEdge` and `enable` in order, so the rebuilt graph has the edges that the live graph has.
 - jni rebuilds with the file list of `buildGraph` and `RestoredPathsVfs`.
 - A path with no file, no content, no importer and no directory reader selects every file of the graph. napi adds the diagnostic `CHANGED_FILE_NOT_IN_GRAPH`. jni selects every test of the list.
 - A changed path that exists on disk and has no node is still dropped.
