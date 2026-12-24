@@ -403,6 +403,15 @@ struct ScriptRun {
 }
 
 fn run_script(files: &[(&str, &str)], entry: &str, traced: bool) -> ScriptRun {
+    run_script_with_args(files, &[], entry, traced)
+}
+
+fn run_script_with_args(
+    files: &[(&str, &str)],
+    node_args: &[&str],
+    entry: &str,
+    traced: bool,
+) -> ScriptRun {
     let dir = TempDir::new().expect("create temp dir");
     for (name, content) in files {
         std::fs::write(dir.path().join(name), content).unwrap();
@@ -411,6 +420,7 @@ fn run_script(files: &[(&str, &str)], entry: &str, traced: bool) -> ScriptRun {
     let mut command = Command::new("node");
     command
         .arg("--no-warnings")
+        .args(node_args)
         .arg(dir.path().join(entry))
         .current_dir(dir.path());
     if traced {
@@ -539,4 +549,66 @@ fn the_tracer_does_not_see_access() {
             "await new Promise((resolve, reject) => fs.access(file, (error) => error ? reject(error) : resolve()));",
         ],
     );
+}
+
+fn assert_read_record(run: &ScriptRun, name: &str) {
+    assert!(
+        run.records
+            .iter()
+            .any(|record| record.path == format!("{}/{name}", run.dir)
+                && record.kind == TraceKind::Read),
+        "no read record for {name}: {:?}\n{}",
+        run.records,
+        run.output
+    );
+}
+
+#[test]
+fn the_tracer_sees_open_as_blob() {
+    let body = format!(
+        "const blob = await fs.openAsBlob(file);\nconst text = await blob.text();\n{FIXTURE_CHECK}"
+    );
+    assert_traced("openAsBlob", &body);
+}
+
+#[test]
+fn the_tracer_sees_load_env_file_with_a_path() {
+    assert_traced(
+        "process.loadEnvFile with a path",
+        "process.loadEnvFile(file);",
+    );
+}
+
+const ENV_FILES: [(&str, &str); 2] = [
+    (".env", "SOLL_ENV_VALUE=1\n"),
+    ("entry.mjs", "process.loadEnvFile();\n"),
+];
+
+#[test]
+fn the_tracer_sees_load_env_file_without_a_path_as_the_env_file_of_the_working_directory() {
+    let run = run_script(&ENV_FILES, "entry.mjs", true);
+    assert!(run.success, "{}", run.output);
+    assert_read_record(&run, ".env");
+}
+
+const ENV_ENTRY: [(&str, &str); 2] = [
+    (".env", "SOLL_ENV_VALUE=1\n"),
+    (
+        "entry.mjs",
+        "if (process.env.SOLL_ENV_VALUE !== '1') throw new Error('env file not loaded');\n",
+    ),
+];
+
+#[test]
+fn the_tracer_sees_the_env_file_of_the_env_file_option() {
+    for args in [
+        vec!["--env-file=.env"],
+        vec!["--env-file", ".env"],
+        vec!["--env-file-if-exists=.env"],
+        vec!["--env-file-if-exists", ".env"],
+    ] {
+        let run = run_script_with_args(&ENV_ENTRY, &args, "entry.mjs", true);
+        assert!(run.success, "{args:?}: {}", run.output);
+        assert_read_record(&run, ".env");
+    }
 }
