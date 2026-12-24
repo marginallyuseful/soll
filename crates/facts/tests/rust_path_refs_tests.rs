@@ -254,3 +254,45 @@ fn rust_path_refs_are_empty_for_a_file_without_paths() {
 
     assert_eq!(found, refs(&[]));
 }
+
+#[test]
+fn rust_path_refs_record_the_binary_of_an_env_macro() {
+    let found = path_refs("fn t() { let p = env!(\"CARGO_BIN_EXE_alpha\"); }");
+
+    assert_eq!(found, refs(&[("CARGO_BIN_EXE_alpha", "BinExe")]));
+}
+
+#[test]
+fn rust_path_refs_record_the_binary_of_an_option_env_macro() {
+    let found = path_refs("fn t() { let p = option_env!(\"CARGO_BIN_EXE_alpha\"); }");
+
+    assert_eq!(found, refs(&[("CARGO_BIN_EXE_alpha", "BinExe")]));
+}
+
+#[test]
+fn rust_path_refs_record_the_binary_of_an_env_macro_in_the_argument_of_a_macro() {
+    let found = path_refs(
+        "fn t() { assert!(std::process::Command::new(env!(\"CARGO_BIN_EXE_my-tool\")).status().is_ok()); }",
+    );
+
+    assert_eq!(found, refs(&[("CARGO_BIN_EXE_my-tool", "BinExe")]));
+}
+
+#[test]
+fn rust_path_refs_record_the_binary_of_an_env_macro_in_a_macro_rules_body() {
+    let found = path_refs(
+        "macro_rules! exe { () => { env!(\"CARGO_BIN_EXE_alpha\") }; }\nfn t() { let _ = exe!(); }",
+    );
+
+    assert_eq!(found, refs(&[("CARGO_BIN_EXE_alpha", "BinExe")]));
+}
+
+#[test]
+fn rust_path_refs_record_no_binary_for_other_env_macros_or_strings() {
+    let found = path_refs(
+        "fn t() {\n    let a = env!(\"CARGO_MANIFEST_DIR\");\n    let b = \"alpha\";\n    \
+         let c = option_env!(\"CARGO_BIN_NAME\");\n    let d = \"CARGO_BIN_EXE_\";\n}\n",
+    );
+
+    assert_eq!(found, refs(&[]));
+}
