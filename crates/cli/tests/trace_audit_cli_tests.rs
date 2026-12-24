@@ -531,3 +531,55 @@ fn audit_follows_the_sources_that_a_configured_generated_file_names() {
     assert_eq!(report["data"]["exitCode"], 0);
     assert_eq!(miss_paths(&report), Vec::<String>::new());
 }
+
+fn audit_with_tmpdir(root: &Path, test: &str, tmpdir_name: &str) -> serde_json::Value {
+    let parent = TempDir::new().expect("create temp dir");
+    let tmpdir = parent.path().join(tmpdir_name);
+    std::fs::create_dir(&tmpdir).expect("create TMPDIR");
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args([
+            "audit", "--test", test, "--json", "--", "node", "--test", test,
+        ])
+        .current_dir(root)
+        .env("TMPDIR", &tmpdir)
+        .output()
+        .expect("spawn soll binary");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    envelope(&output)
+}
+
+#[test]
+fn audit_loads_the_tracer_from_a_tmpdir_with_non_ascii_characters() {
+    let repo = committed_repo(BARREL_SOURCES);
+    let report = audit_with_tmpdir(
+        repo.path(),
+        "test/lazy.test.mjs",
+        "t\u{e9}mp-\u{fc}-\u{65e5}\u{672c}",
+    );
+    assert_eq!(report["data"]["exitCode"], 0);
+    assert_eq!(
+        strings(&report["data"]["overSelections"]),
+        vec!["src/lazy.mjs"]
+    );
+}
+
+#[test]
+fn audit_loads_the_tracer_from_a_tmpdir_with_url_special_characters() {
+    let repo = committed_repo(BARREL_SOURCES);
+    let report = audit_with_tmpdir(
+        repo.path(),
+        "test/lazy.test.mjs",
+        "tmp with space #1 %41 ?x",
+    );
+    assert_eq!(report["data"]["exitCode"], 0);
+    assert_eq!(
+        strings(&report["data"]["overSelections"]),
+        vec!["src/lazy.mjs"]
+    );
+}
