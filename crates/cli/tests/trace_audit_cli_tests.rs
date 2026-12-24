@@ -402,25 +402,53 @@ fn audit_with_fake_node(version: &str, command: &[&str]) -> Output {
 #[test]
 fn audit_refuses_a_node_that_cannot_record_module_loads() {
     let versions = [
-        "v20.19.0", "v21.7.3", "v22.14.9", "v22.15.0", "v22.22.0", "v22.22.2", "v23.4.0",
-        "v23.5.0", "v23.11.1", "v24.0.0", "v24.11.0", "v25.0.0",
+        "v20.19.0",
+        "v21.7.3",
+        "v22.14.9",
+        "v22.15.0",
+        "v22.22.0",
+        "v22.22.2",
+        "v23.4.0",
+        "v23.5.0",
+        "v23.11.1",
+        "v23.99.99",
+        "v24.0.0",
+        "v24.11.0",
+        "v25.0.0",
+        "v25.0.9",
     ];
     for version in versions {
         let output = audit_with_fake_node(version, &["/bin/true"]);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_ne!(output.status.code(), Some(0), "{version}: {stderr}");
-        let expected = format!(
-            "soll audit needs node >= 22.23.0 on 22, >= 24.12.0 on 24, >= 25.1.0 on 25, or >= 26.0.0; found {version}"
+        assert!(
+            stderr.contains("soll audit needs node"),
+            "{version}: {stderr}"
         );
-        assert!(stderr.contains(&expected), "{version}: {stderr}");
+        assert!(
+            stderr.contains(&format!("found {version}")),
+            "{version}: {stderr}"
+        );
     }
 }
 
 #[test]
 fn audit_accepts_a_node_that_can_record_module_loads() {
     let versions = [
-        "v22.23.0", "v22.24.0", "v24.12.0", "v24.13.0", "v24.24.0", "v25.1.0", "v25.9.0",
-        "v26.0.0", "v26.15.1",
+        "v22.22.3",
+        "v22.22.4",
+        "v22.23.0",
+        "v22.24.0",
+        "v24.11.1",
+        "v24.11.2",
+        "v24.12.0",
+        "v24.13.0",
+        "v24.24.0",
+        "v25.1.0",
+        "v25.9.0",
+        "v26.0.0",
+        "v26.8.0-alpha.0.0.0",
+        "v26.15.1",
     ];
     for version in versions {
         let output = audit_with_fake_node(version, &["/bin/true"]);
@@ -431,6 +459,14 @@ fn audit_accepts_a_node_that_can_record_module_loads() {
             "{version}: {stderr}"
         );
     }
+}
+
+#[test]
+fn audit_names_the_patch_borders_in_the_refusal() {
+    let output = audit_with_fake_node("v22.22.2", &["/bin/true"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let expected = "soll audit needs node >= 22.22.3 on 22, >= 24.11.1 on 24, >= 25.1.0 on 25, or >= 26.0.0; found v22.22.2";
+    assert!(stderr.contains(expected), "{stderr}");
 }
 
 #[test]
