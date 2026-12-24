@@ -214,12 +214,15 @@ pub fn run_traced(
 const NODE_OPTIONS_ENV: &str = "NODE_OPTIONS";
 
 /// Returns an error when the audit cannot rely on the trace: a Node process
-/// that the tracer refuses, or no module load at all.
+/// that the tracer refuses, no module load at all, or no module or read record
+/// of the test file.
 ///
 /// The tracer checks the version of each Node process that starts and records
 /// a refusal. A run without a module record did not run the tracer in a
-/// supported Node.
-pub fn check_trace(records: &[TraceRecord]) -> Result<(), String> {
+/// supported Node. A run with module records but none of the test file traced
+/// a parent process only, for example `npm`, while the process that ran the
+/// test did not load the tracer.
+pub fn check_trace(test: &str, roots: &[PathBuf], records: &[TraceRecord]) -> Result<(), String> {
     if let Some(refusal) = records
         .iter()
         .find(|record| record.kind == TraceKind::Unsupported)
@@ -231,6 +234,15 @@ pub fn check_trace(records: &[TraceRecord]) -> Result<(), String> {
         .any(|record| record.kind == TraceKind::Module)
     {
         return Err("no module loads were traced".to_string());
+    }
+    let traced_test = records.iter().any(|record| {
+        matches!(record.kind, TraceKind::Module | TraceKind::Read)
+            && repository_path(roots, &record.path).as_deref() == Some(test)
+    });
+    if !traced_test {
+        return Err(format!(
+            "no module or read record of the test file {test}: the process that runs the test was not traced"
+        ));
     }
     Ok(())
 }

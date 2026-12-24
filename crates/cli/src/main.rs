@@ -608,7 +608,7 @@ fn run_audit(args: AuditArgs) -> Result<(), String> {
         }
     }
     let records = session.records();
-    check_trace(&records)?;
+    check_trace(&test, &roots, &records)?;
     let (misses, over_selections, traced_paths) = audit_trace(&test, &roots, &closure, &records);
     let report = AuditReport {
         test,
