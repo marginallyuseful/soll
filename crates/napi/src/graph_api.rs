@@ -24,6 +24,7 @@ use soll_core::FileId;
 use soll_core::{Diagnostic, ErrorCode};
 use soll_discovery::GitSourceDiscovery;
 use soll_discovery::SourceSnapshot;
+use soll_graph::cached_builder::{revision_of_deleted_paths, unknown_deleted_paths, RestoredPath};
 use soll_graph::directory_dependents::DirectoryDependents;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
@@ -46,7 +47,8 @@ use soll_store::traits::BlobCache;
 use soll_store::types::CachedAnnotation;
 
 use crate::conversions::{
-    diagnostics_to_js, JsAffectedFile, JsAffectedResult, JsAnnotation, JsBazelChange, JsGraphResult,
+    diagnostics_to_js, JsAffectedFile, JsAffectedResult, JsAnnotation, JsBazelChange, JsDiagnostic,
+    JsGraphResult,
 };
 
 /// Input for graph construction, used by both the napi wrapper and tests.
@@ -104,6 +106,7 @@ pub struct SollInner {
     /// resolved topology lookups). Creating a fresh `ReducerCache` on each
     /// rebuild would defeat the purpose.
     reducer_cache: ReducerCache,
+    files: Vec<PathBuf>,
     /// Git-aware cache for blob lookups and manifest support.
     ///
     /// Opened once during build, reused across rebuilds to provide
@@ -208,6 +211,7 @@ impl SollInner {
             extension_index: cached_result.extension_index,
             snapshot: cached_result.snapshot,
             reducer_cache,
+            files: input.files.iter().map(PathBuf::from).collect(),
             git_cache,
         };
         Ok((inner, js_result))
@@ -230,52 +234,40 @@ impl SollInner {
         changed_files: &[String],
         task: SelectionTask,
     ) -> JsAffectedResult {
-        let changed_ids: Vec<soll_core::FileId> = changed_files
-            .iter()
-            .filter_map(|path| {
-                let lookup_key = to_root_relative(path, &self.root);
-                self.result
-                    .interner
-                    .lookup(lookup_key.as_str())
-                    .map(soll_core::FileId::new)
-            })
-            .collect();
+        let missing = unknown_deleted_paths(&self.root, changed_files, |path| {
+            self.result.interner.lookup(path).is_some()
+        });
+        let restored_build = (!missing.is_empty())
+            .then(|| self.restored_build(&missing))
+            .flatten();
+        let (result, restored) = match &restored_build {
+            Some(cached) => (&cached.result, cached.restored.as_slice()),
+            None => (&self.result, &[][..]),
+        };
+        let (affected, restored_ids, unresolved) =
+            self.affected_in(result, restored, changed_files, task);
+        let select_all = unresolved || (!missing.is_empty() && restored_build.is_none());
+        let mut diagnostics = diagnostics_to_js(&result.diagnostics);
+        if select_all {
+            diagnostics.extend(missing.iter().map(|path| JsDiagnostic {
+                code: "CHANGED_FILE_NOT_IN_GRAPH".to_owned(),
+                message: format!(
+                    "changed path {path} has no file, no content at the revision and no importer: every file is selected"
+                ),
+                file: Some(path.clone()),
+                help: None,
+            }));
+        }
 
-        // F-1: auto-detect dependency-manifest changes among changed_files
-        // (lockfiles, package.json, ...). This is the napi counterpart of
-        // the CLI's resolve_changed_packages -- the native binding is the
-        // path @soll/jest, @soll/vitest, @soll/bun, and @soll/playwright
-        // actually call, so it needs the same F-1 handling as the CLI.
-        let (changed_packages, deopts) = self.resolve_manifest_changes(changed_files);
-
-        let mut affected = soll_graph::affected::AffectedSet::compute_with_deps(
-            &changed_ids,
-            &changed_packages,
-            &self.result.graph,
-            task,
-        );
-        let changed_relative: Vec<String> = changed_files
-            .iter()
-            .map(|path| to_root_relative(path, &self.root))
-            .collect();
-        DirectoryDependents::of(&self.result.graph).add_readers_of_changed(
-            &mut affected,
-            &self.result.graph,
-            &self.result.interner,
-            &changed_relative,
-            task,
-        );
-        affected.apply_deopts_with_packages(
-            &self.result.graph,
-            &deopts,
-            &|dir| soll_lockfile::manifest::is_bazel_package_dir(&self.root, dir),
-            task,
-        );
-
-        let affected_files: Vec<JsAffectedFile> = affected
-            .all_files()
-            .iter()
-            .filter_map(|&id| self.result.graph.node(id))
+        let ids: Vec<soll_core::FileId> = if select_all {
+            result.graph.nodes_by_path().map(|n| n.file_id).collect()
+        } else {
+            affected.all_files().iter().copied().collect()
+        };
+        let affected_files: Vec<JsAffectedFile> = ids
+            .into_iter()
+            .filter(|id| !restored_ids.contains(id))
+            .filter_map(|id| result.graph.node(id))
             .map(|node| {
                 let annotations = node
                     .annotations
@@ -302,8 +294,99 @@ impl SollInner {
         JsAffectedResult {
             affected_files,
             bazel_changes,
-            diagnostics: diagnostics_to_js(&self.result.diagnostics),
+            diagnostics,
         }
+    }
+
+    fn restored_build(
+        &self,
+        missing: &[String],
+    ) -> Option<soll_graph::cached_builder::CachedBuildResult> {
+        let revision = revision_of_deleted_paths(&self.root, missing);
+        let mut builder =
+            soll_graph::cached_builder::CachedGraphBuilder::new(&self.root, self.config.clone())
+                .with_manifest_write(false)
+                .with_restore_candidates(missing.to_vec(), Some(revision));
+        if !self.files.is_empty() {
+            builder = builder.with_files(self.files.clone());
+        }
+        builder
+            .build(&soll_core::vfs::OsFs, &mut ReducerCache::new())
+            .ok()
+    }
+
+    fn affected_in(
+        &self,
+        result: &GraphBuildResult,
+        restored: &[RestoredPath],
+        changed_files: &[String],
+        task: SelectionTask,
+    ) -> (
+        soll_graph::affected::AffectedSet,
+        HashSet<soll_core::FileId>,
+        bool,
+    ) {
+        let changed_ids: Vec<soll_core::FileId> = changed_files
+            .iter()
+            .filter_map(|path| {
+                let lookup_key = to_root_relative(path, &self.root);
+                result
+                    .interner
+                    .lookup(lookup_key.as_str())
+                    .map(soll_core::FileId::new)
+            })
+            .collect();
+        let restored_ids: HashSet<soll_core::FileId> = restored
+            .iter()
+            .filter_map(|restored| result.interner.lookup(&restored.path))
+            .map(soll_core::FileId::new)
+            .collect();
+        let directory_dependents = DirectoryDependents::of(&result.graph);
+        let unresolved = restored.iter().any(|restored| {
+            !restored.in_revision
+                && result
+                    .interner
+                    .lookup(&restored.path)
+                    .map(soll_core::FileId::new)
+                    .is_none_or(|id| result.graph.imported_by(id).next().is_none())
+                && !directory_dependents.covers(&restored.path)
+        });
+
+        let (changed_packages, deopts) = self.resolve_manifest_changes(changed_files);
+        let mut affected = if restored_ids.is_empty() {
+            soll_graph::affected::AffectedSet::compute_with_deps(
+                &changed_ids,
+                &changed_packages,
+                &result.graph,
+                task,
+            )
+        } else {
+            soll_graph::affected::AffectedSet::compute_with_deps_overlaid(
+                &changed_ids,
+                &changed_packages,
+                &restored_ids,
+                &result.graph,
+                task,
+            )
+        };
+        let changed_relative: Vec<String> = changed_files
+            .iter()
+            .map(|path| to_root_relative(path, &self.root))
+            .collect();
+        directory_dependents.add_readers_of_changed(
+            &mut affected,
+            &result.graph,
+            &result.interner,
+            &changed_relative,
+            task,
+        );
+        affected.apply_deopts_with_packages(
+            &result.graph,
+            &deopts,
+            &|dir| soll_lockfile::manifest::is_bazel_package_dir(&self.root, dir),
+            task,
+        );
+        (affected, restored_ids, unresolved)
     }
 
     /// Runs `getAffectedFiles` for the napi wrapper.
