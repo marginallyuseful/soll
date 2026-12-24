@@ -134,8 +134,10 @@ fn file_url(path: &Path) -> String {
     let mut url = String::from("file://");
     for byte in path.to_string_lossy().bytes() {
         match byte {
-            b'%' | b' ' | b'#' | b'?' | b'"' | b'\'' => url.push_str(&format!("%{byte:02X}")),
-            _ => url.push(char::from(byte)),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
+                url.push(char::from(byte));
+            }
+            _ => url.push_str(&format!("%{byte:02X}")),
         }
     }
     url
