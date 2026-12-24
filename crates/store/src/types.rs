@@ -46,7 +46,9 @@ use serde::{Deserialize, Serialize};
 ///   v16 are discarded.
 /// - v18: Rust facts of a source file above the parse limit get the key `rust.oversized`. Facts and
 ///   graphs of v17 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 18;
+/// - v19: A Rust source file up to 2 MiB is parsed. The limit was 100 KiB. Facts and graphs of v18
+///   are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 19;
 
 /// A single key-value annotation entry in the cached format.
 ///
