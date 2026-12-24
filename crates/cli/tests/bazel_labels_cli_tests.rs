@@ -224,12 +224,12 @@ fn explicit_json_format_prints_the_json_envelope() {
 const GHOST_FILE_ERROR: &str = "soll: changed file not in graph: ghost.ts\n";
 
 #[test]
-fn bazel_labels_print_soft_errors_on_stderr_without_strict_and_exit_zero() {
+fn bazel_labels_print_an_unknown_changed_path_on_stderr_and_exit_one_without_strict() {
     let repo = init_bazel_repo(&[]);
 
     let output = run_labels_with(repo.path(), &["--changed", "ghost.ts"]);
 
-    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.status.code(), Some(1));
     assert_eq!(stdout_of(&output), "");
     assert_eq!(stderr_of(&output), GHOST_FILE_ERROR);
 }
