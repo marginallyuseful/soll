@@ -124,6 +124,37 @@ fn the_tracer_records_a_read_stream_and_a_read_file() {
     }
 }
 
+#[test]
+fn the_tracer_keeps_its_records_when_a_test_stubs_the_file_writer() {
+    let body = "fs.writeFileSync = () => {};\nfs.readFileSync(file);";
+    let run = probe(body, false);
+    assert!(
+        run.reads(&run.file),
+        "the stub of writeFileSync dropped the record: {:?}",
+        run.records
+    );
+}
+
+#[test]
+fn the_tracer_does_not_call_a_function_that_a_test_counts() {
+    let body = r#"const counts = {};
+for (const name of ['writeFileSync', 'appendFileSync', 'writeSync', 'openSync']) {
+  const original = fs[name];
+  fs[name] = (...args) => {
+    if (args[0] !== file) counts[name] = (counts[name] ?? 0) + 1;
+    return original(...args);
+  };
+}
+fs.readFileSync(file);
+if (Object.keys(counts).length > 0) throw new Error('the tracer called a patched function: ' + JSON.stringify(counts));"#;
+    let run = probe(body, false);
+    assert!(
+        run.reads(&run.file),
+        "no read record with the counting stubs: {:?}",
+        run.records
+    );
+}
+
 fn assert_untraced(name: &str, body: &str) {
     let without_control = probe(body, false);
     assert!(
