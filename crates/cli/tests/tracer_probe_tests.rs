@@ -270,6 +270,45 @@ fn the_tracer_sees_a_read_in_a_worker_thread_that_runs_eval_code() {
 }
 
 #[test]
+fn the_tracer_does_not_see_a_read_in_a_worker_thread_with_an_empty_env() {
+    let body = worker_body(WORKER_SOURCE, "{ eval: false, workerData: file, env: {} }");
+    assert_untraced(
+        "a read in a worker that runs a file with an empty env",
+        &body,
+    );
+}
+
+#[test]
+fn the_tracer_does_not_see_a_child_process_that_sets_its_own_node_options() {
+    let body = format!(
+        r#"const {{ spawnSync }} = await import('node:child_process');
+const script = "process.stdout.write(require('node:fs').readFileSync(process.argv[1], 'utf8'))";
+const child = spawnSync(process.execPath, ['-e', script, file], {{ encoding: 'utf8', env: {{ ...process.env, NODE_OPTIONS: '--no-warnings' }} }});
+const text = child.stdout;
+{FIXTURE_CHECK}"#
+    );
+    assert_untraced("a Node child with its own NODE_OPTIONS", &body);
+}
+
+const LOADER_SOURCE: &str = "import fs from 'node:fs'; export async function load(url, context, next) { if (url.endsWith('/loaded.mjs')) { const text = fs.readFileSync(process.env.SOLL_PROBE_FILE, 'utf8'); return { format: 'module', source: 'export default ' + JSON.stringify(text), shortCircuit: true }; } return next(url, context); }";
+
+#[test]
+fn the_tracer_does_not_see_a_read_in_the_thread_of_a_module_register_loader() {
+    let body = format!(
+        r#"const {{ register }} = await import('node:module');
+const {{ pathToFileURL }} = await import('node:url');
+const dir = file.slice(0, file.lastIndexOf('/'));
+fs.writeFileSync(dir + '/loader.mjs', {LOADER_SOURCE:?});
+fs.writeFileSync(dir + '/loaded.mjs', 'export default null;');
+process.env.SOLL_PROBE_FILE = file;
+register(pathToFileURL(dir + '/loader.mjs'));
+const text = (await import(pathToFileURL(dir + '/loaded.mjs').href)).default;
+{FIXTURE_CHECK}"#
+    );
+    assert_untraced("a read in a module.register loader thread", &body);
+}
+
+#[test]
 fn the_tracer_sees_a_directory_listing() {
     let bodies = [
         "fs.readdirSync(require_dir);",
