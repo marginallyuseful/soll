@@ -222,3 +222,53 @@ it("selects every file for a mistyped path on a pull request branch", () => {
     result.diagnostics.some((diagnostic) => diagnostic.code === "CHANGED_FILE_NOT_IN_GRAPH"),
   );
 });
+
+for (const explicitFiles of [false, true]) {
+  describe(`graph changes made before the query, explicit file list: ${explicitFiles}`, () => {
+    function repositoryWithDeletedFile() {
+      const root = repository();
+      git(root, "rm", "--quiet", "src/b.ts");
+      return root;
+    }
+
+    it("selects the file of an edge from addEdge", () => {
+      const root = repositoryWithDeletedFile();
+      const soll = open(root, explicitFiles);
+      soll.addEdge("test/manual.spec.ts", "src/a.ts");
+      assert.deepEqual(paths(soll.getAffectedFiles(["src/b.ts"])), [
+        "src/a.ts",
+        "test/a.test.ts",
+        "test/manual.spec.ts",
+      ]);
+    });
+
+    it("selects the file of an edge from enable", () => {
+      const root = repositoryWithDeletedFile();
+      const recorder = open(root, explicitFiles);
+      recorder.addEdge("test/e2e.spec.ts", "src/a.ts", { plugin: "playwright" });
+      recorder.commit("playwright");
+      const soll = open(root, explicitFiles);
+      soll.enable("playwright");
+      assert.deepEqual(paths(soll.getAffectedFiles(["src/b.ts"])), [
+        "src/a.ts",
+        "test/a.test.ts",
+        "test/e2e.spec.ts",
+      ]);
+    });
+
+    it("selects the file that rebuild added", () => {
+      const root = repositoryWithDeletedFile();
+      const soll = open(root, explicitFiles);
+      writeFileSync(
+        join(root, "test/late.test.ts"),
+        'import { y } from "../src/a.js";\nconsole.log(y);\n',
+      );
+      soll.rebuild([join(root, "test/late.test.ts")]);
+      assert.deepEqual(paths(soll.getAffectedFiles(["src/b.ts"])), [
+        "src/a.ts",
+        "test/a.test.ts",
+        "test/late.test.ts",
+      ]);
+    });
+  });
+}
