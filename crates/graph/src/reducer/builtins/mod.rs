@@ -57,6 +57,7 @@ pub mod resolve_utils;
 /// Rust module-path import resolution.
 pub mod rust;
 /// Nextest filter expression enrichment for Rust test files.
+pub mod rust_path_edges;
 pub mod rust_test_filter;
 /// TypeScript module resolution, replayed with oxc_resolver.
 pub mod ts_replay;
