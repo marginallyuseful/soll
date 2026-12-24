@@ -17,6 +17,7 @@ The trace format is documented on `soll_cli::trace_audit::TraceRecord`.
 | `opendir`, `opendirSync`, `fs.promises.opendir` | no | The tracer does not wrap them. The probes record no listing, and a `readdirSync` control records one. |
 | `readFileSync`, `fs.promises.readFile` and `readFile` on a file that does not exist | yes, as `read`, before the call runs | The tracer records the path at the call and does not see the result. A file that a later change creates at the path changes the run, so the path is a dependency. The report lists it as a miss when the path is outside the static closure. |
 | ESM and CommonJS module loads | yes, as `module` | `module.registerHooks` reports each load. `soll audit` refuses a Node that breaks the traced test, see [Node versions](#node-versions). |
+| Read through a workspace symlink, for example `node_modules/lib` that links to `packages/lib` | yes, at the real path | The report maps the real path of the file before it applies the `node_modules` rule. A symlink that leads outside the repository keeps its traced path. |
 | Worker thread that runs a file | yes | The worker loads the preload through `NODE_OPTIONS`. |
 | Preload of the command: `--require`, `--import`, or `--require` in `NODE_OPTIONS` | yes | The tracer loads with `--require` and runs before each preload. Node runs every `--require` before any `--import`. |
 | Worker thread that runs code with `eval: true` | yes | The worker loads the preload through `NODE_OPTIONS` before the eval code runs. |

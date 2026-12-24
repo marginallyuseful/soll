@@ -376,10 +376,28 @@ pub struct AuditReport {
 
 /// Maps an absolute traced path to a repository path.
 ///
+/// The real path of the file counts first, so a read through a workspace
+/// symlink such as `node_modules/lib` maps to the file in the package. A path
+/// whose real path maps to no repository path keeps its traced form.
+///
 /// Returns `None` for a path outside the repository, and for a path in a
 /// `node_modules` directory unless it is a `package.json` or a lockfile.
 pub fn repository_path(roots: &[PathBuf], absolute: &str) -> Option<String> {
     let path = Path::new(absolute);
+    real_path(path)
+        .and_then(|real| lexical_repository_path(roots, &real))
+        .or_else(|| lexical_repository_path(roots, path))
+}
+
+fn real_path(path: &Path) -> Option<PathBuf> {
+    if let Ok(real) = path.canonicalize() {
+        return Some(real);
+    }
+    let parent = path.parent()?.canonicalize().ok()?;
+    Some(parent.join(path.file_name()?))
+}
+
+fn lexical_repository_path(roots: &[PathBuf], path: &Path) -> Option<String> {
     let relative = roots
         .iter()
         .find_map(|root| RootRelativePath::from_absolute(path, root))?;
