@@ -313,10 +313,26 @@ fn rust_macro_tests_change_of_source_macro_definition_selects_the_package() {
     );
 }
 
-const TEST_ATTRIBUTES: [(&str, &str, &str); 3] = [
+const TEST_ATTRIBUTES: [(&str, &str, &str); 7] = [
     ("tokio", "#[tokio::test]", "async fn"),
     ("rstest", "#[rstest]", "fn"),
     ("test_case", "#[test_case(1)]", "fn"),
+    (
+        "cfg_attr_tokio",
+        "#[cfg_attr(test, tokio::test)]",
+        "async fn",
+    ),
+    (
+        "cfg_attr_list",
+        "#[cfg_attr(all(test, unix), allow(unused), tokio::test(flavor = \"multi_thread\"))]",
+        "async fn",
+    ),
+    (
+        "cfg_attr_nested",
+        "#[cfg_attr(unix, cfg_attr(test, rstest))]",
+        "fn",
+    ),
+    ("wasm", "#[wasm_bindgen_test]", "fn"),
 ];
 
 fn test_source(kind: &str, name: &str, attribute: &str, keyword: &str, crate_name: &str) -> String {
@@ -366,7 +382,7 @@ fn attribute_fixture() -> TempDir {
             );
         }
     }
-    modules.push_str("mod unit_control;\n");
+    modules.push_str("mod unit_control;\nmod unit_control_cfg_attr;\n");
     write(root, "crates/alpha/src/lib.rs", &modules);
     write(
         root,
@@ -377,6 +393,16 @@ fn attribute_fixture() -> TempDir {
         root,
         "crates/alpha/src/unit_control/tests.rs",
         "use crate::dep;\n\nmacro_rules! gen_control {\n    ($name:ident) => {\n        #[derive(Debug)]\n        #[allow(dead_code)]\n        #[cfg(test)]\n        #[should_panic]\n        #[ignore]\n        #[contest]\n        #[rstest_helper]\n        #[test_cases]\n        fn $name() {}\n    };\n}\n\ngen_control!(first);\n\nfn uses() {\n    dep::helper();\n}\n",
+    );
+    write(
+        root,
+        "crates/alpha/src/unit_control_cfg_attr.rs",
+        "#[cfg(test)]\nmod tests;\n",
+    );
+    write(
+        root,
+        "crates/alpha/src/unit_control_cfg_attr/tests.rs",
+        "use crate::dep;\n\nmacro_rules! gen_control {\n    ($name:ident) => {\n        #[cfg_attr(test, derive(Debug))]\n        #[cfg_attr(test, allow(dead_code))]\n        #[cfg_attr(feature = \"test\", inline)]\n        fn $name() {}\n    };\n}\n\ngen_control!(first);\n\n#[cfg_attr(test, derive(Debug))]\n#[cfg_attr(all(test, unix), allow(dead_code), inline)]\n#[cfg_attr(test, should_panic)]\nfn plain() {}\n\nfn uses() {\n    dep::helper();\n}\n",
     );
     dir
 }
@@ -464,6 +490,48 @@ fn rust_test_attributes_target_rstest_outside_macro_gets_binary_filter() {
 #[test]
 fn rust_test_attributes_target_test_case_outside_macro_gets_binary_filter() {
     assert_dependency_change_selects("crates/alpha/tests/plain_test_case.rs", true);
+}
+
+fn assert_attribute_selected_everywhere(name: &str) {
+    let dir = attribute_fixture();
+    let selected = affected_filters(dir.path(), "crates/alpha/src/dep.rs");
+    let missing: Vec<String> = [
+        (
+            format!("crates/alpha/src/unit_macro_{name}/tests.rs"),
+            false,
+        ),
+        (
+            format!("crates/alpha/src/unit_plain_{name}/tests.rs"),
+            false,
+        ),
+        (format!("crates/alpha/tests/macro_{name}.rs"), true),
+        (format!("crates/alpha/tests/plain_{name}.rs"), true),
+    ]
+    .into_iter()
+    .filter(|(path, binary)| !selected.contains(&attribute_filter(path, *binary)))
+    .map(|(path, _)| path)
+    .collect();
+    assert!(missing.is_empty(), "missing {missing:?} from {selected:?}");
+}
+
+#[test]
+fn rust_test_attributes_cfg_attr_with_tokio_test_is_counted() {
+    assert_attribute_selected_everywhere("cfg_attr_tokio");
+}
+
+#[test]
+fn rust_test_attributes_cfg_attr_with_a_test_attribute_in_a_list_is_counted() {
+    assert_attribute_selected_everywhere("cfg_attr_list");
+}
+
+#[test]
+fn rust_test_attributes_nested_cfg_attr_with_rstest_is_counted() {
+    assert_attribute_selected_everywhere("cfg_attr_nested");
+}
+
+#[test]
+fn rust_test_attributes_wasm_bindgen_test_is_counted() {
+    assert_attribute_selected_everywhere("wasm");
 }
 
 #[test]

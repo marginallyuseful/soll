@@ -555,7 +555,7 @@ mod tests {
         assert_eq!(annotations.get(&RUST_TEST_FN_COUNT), None);
     }
 
-    const TEST_ATTRIBUTES: [&str; 10] = [
+    const TEST_ATTRIBUTES: [&str; 18] = [
         "#[tokio::test]",
         "#[tokio::test(flavor = \"multi_thread\")]",
         "#[::tokio::test]",
@@ -566,9 +566,17 @@ mod tests {
         "#[test_case(1, 2)]",
         "#[test_case::test_case(1)]",
         "#[test_case(1 ; \"named\")]",
+        "#[cfg_attr(test, tokio::test)]",
+        "#[cfg_attr(test, test)]",
+        "#[cfg_attr(all(test, unix), tokio::test(flavor = \"multi_thread\"))]",
+        "#[cfg_attr(feature = \"a,b\", allow(unused), rstest)]",
+        "#[cfg_attr(unix, cfg_attr(test, rstest))]",
+        "#[wasm_bindgen_test]",
+        "#[wasm_bindgen_test::wasm_bindgen_test]",
+        "#[wasm_bindgen_test(async)]",
     ];
 
-    const OTHER_ATTRIBUTES: [&str; 9] = [
+    const OTHER_ATTRIBUTES: [&str; 17] = [
         "#[cfg(test)]",
         "#[contest]",
         "#[test_cases]",
@@ -578,6 +586,14 @@ mod tests {
         "#[tokio::main]",
         "#[my::tester]",
         "#[ignore]",
+        "#[cfg_attr(test, derive(Debug))]",
+        "#[cfg_attr(test, allow(dead_code))]",
+        "#[cfg_attr(feature = \"test\", inline)]",
+        "#[cfg_attr(test, should_panic)]",
+        "#[cfg_attr(test)]",
+        "#[cfg_attr(all(test, unix), cfg_attr(test, derive(Clone)))]",
+        "#[wasm_bindgen_testing]",
+        "#[wasm_bindgen]",
     ];
 
     #[test]
