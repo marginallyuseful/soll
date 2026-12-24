@@ -52,6 +52,15 @@ When a changed path classifies as a dependency manifest (`pnpm-lock.yaml`,
   A change of an importer field outside its dependency groups, a link
   dependency, or an importer without a `package.json` deopts that importer's
   directory. A change outside the importers keeps the workspace deopt.
+- **Ambient types.** A changed `@types/*` package, or a changed package that
+  the importer's `tsconfig.json` lists in `compilerOptions.types`, selects
+  every file under the importer directory, also files that import nothing
+  from it. This holds for a pnpm importer change and for a `package.json`
+  dependency edit. `tsconfig.json` is read as JSONC. A relative `extends` is
+  followed (the last array entry that lists `types` wins, and a `types` list
+  of the child replaces the list of the extended config). An `extends` of a
+  package is not read: it matches only a change of that package. An
+  unparsable `tsconfig.json` selects every file of the importer.
 - **`package.json`** is diffed by field: a registry dependency edit feeds
   the changed name into `compute_with_deps`, and a changed `name` feeds the
   old and the new name. A `workspace:`, `link:`, `file:` or `portal:`
