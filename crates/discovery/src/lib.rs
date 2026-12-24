@@ -35,6 +35,7 @@ pub mod gradle;
 pub mod ignored;
 pub mod maven;
 pub mod pack_vfs;
+pub mod revision_tree;
 pub mod traits;
 pub mod types;
 
@@ -47,5 +48,6 @@ pub use gradle::GradleWorkspaceDiscovery;
 pub use ignored::IgnoreRules;
 pub use maven::MavenWorkspaceDiscovery;
 pub use pack_vfs::GitPackVfs;
+pub use revision_tree::RevisionTree;
 pub use traits::SourceDiscovery;
 pub use types::{DiscoveryMode, DiscoveryOptions, SourceSnapshot};
