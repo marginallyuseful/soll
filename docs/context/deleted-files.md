@@ -14,7 +14,7 @@ A build with restored paths reads no graph cache, resolution cache, topology or 
 ## Fail closed
 
 - No content at the revision: the exports are unknown. Every importer is selected, and `warnings` has `DELETED_FILE_NOT_IN_REVISION`.
-- No content and no importer and no directory reader: the error `changed file not in graph` stays, so that a mistyped path is visible.
+- No content and no importer and no directory reader: the output is the error envelope (`ok` false, `data` null, `CHANGED_FILE_NOT_IN_GRAPH`) and the exit code is 1, with or without `--strict`. With `--format bazel-labels` the message goes to stderr and the exit code is 1. A caller cannot read the result as nothing affected. Pass `--base` with a revision that has the file to select its importers.
 - `--plugin` and `affected pytest` restore nothing. The pytest projection reads a changed path without a node as `deletedFile` and runs everything.
 
 ## Not covered

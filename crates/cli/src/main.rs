@@ -693,6 +693,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     // each changed file to a root-relative path before looking it up.
     let mut changed_ids: Vec<soll_core::FileId> = Vec::new();
     let mut changed_root_relative: Vec<String> = Vec::new();
+    let mut unresolved_deleted = false;
     let directory_dependents = DirectoryDependents::of(graph);
     for path in &changed_file_paths {
         let abs = if path.is_absolute() {
@@ -717,13 +718,17 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
                             && !directory_dependents.covers(rel.as_str())
                     });
                     if unknown_and_unused {
+                        unresolved_deleted = true;
                         errors.push(CliError {
                             code: "CHANGED_FILE_NOT_IN_GRAPH".to_string(),
                             message: format!("changed file not in graph: {}", path.display()),
                             file: Some(path.display().to_string()),
                             line: None,
                             column: None,
-                            help: None,
+                            help: Some(
+                                "the path has no file, no content at the revision and no importer, so soll cannot tell what it affected; pass --base with a revision that has the file"
+                                    .to_string(),
+                            ),
                         });
                     } else {
                         if restored_path.is_some_and(|restored| !restored.in_revision) {
@@ -766,6 +771,20 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
                 });
             }
         }
+    }
+
+    if unresolved_deleted {
+        if args.format == AffectedFormat::BazelLabels {
+            for error in &errors {
+                eprintln!("soll: {}", error.message);
+            }
+        } else {
+            CliResponse::<AffectedData>::err(errors).print();
+        }
+        if let Some(handle) = flush_handle {
+            let _ = handle.join();
+        }
+        return Ok(1);
     }
 
     // Compute the affected set from changed files and changed packages — time it.
