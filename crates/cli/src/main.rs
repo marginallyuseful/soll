@@ -555,9 +555,15 @@ fn run_audit(args: AuditArgs) -> Result<(), String> {
     let cwd = std::env::current_dir().map_err(|e| format!("cannot determine cwd: {e}"))?;
     let (config, warnings) = SollConfig::load_or_default(&cwd, &OsFs)?;
     print_config_warnings(warnings);
-    let plugin_registry = PluginRegistry::new()
+    let generated_config = load_generated_config(&cwd).ok();
+    let mut plugin_registry = PluginRegistry::new()
         .with_defaults()
         .with_config(&config.plugins)?;
+    if let Some(gc) = generated_config {
+        if !gc.files.is_empty() {
+            plugin_registry = plugin_registry.replace(GeneratedPlugin::new().with_config(gc));
+        }
+    }
     let git_cache = open_git_cache(&cwd, false);
     let graph_input = build_graph(
         &cwd,
