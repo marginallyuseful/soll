@@ -773,3 +773,175 @@ fn a_deleted_file_selects_its_importers_with_an_explicit_file_list() {
     let files = files_of(&soll_affected(root.path(), &args));
     assert_eq!(files, set(&["src/a.ts", "test/a.test.ts"]));
 }
+
+const NEVER_IN_GRAPH: &[&str] = &[
+    "README.md",
+    "docs/guide.md",
+    "docs/logo.png",
+    "config/unused.yaml",
+    "packages/lib/README.md",
+];
+
+const PULL_REQUEST_FILES: &[(&str, &str)] = &[
+    ("soll.toml", "[resolve]\nfile-relative = true\n"),
+    ("README.md", "# fixture\n"),
+    ("docs/guide.md", "# guide\n"),
+    ("docs/logo.png", "\u{89}PNG\r\n\u{1a}\n"),
+    ("config/unused.yaml", "key: value\n"),
+    ("packages/lib/package.json", "{\"name\":\"@fx/lib\"}\n"),
+    ("packages/lib/README.md", "# lib\n"),
+    ("src/b.ts", "export const x = 1;\n"),
+    (
+        "src/a.ts",
+        "import { x } from \"./b.js\";\nexport const y = x;\n",
+    ),
+    (
+        "test/a.test.ts",
+        "import { y } from \"../src/a.js\";\nconsole.log(y);\n",
+    ),
+];
+
+fn pull_request_branch() -> TempDir {
+    let root = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    for (path, content) in PULL_REQUEST_FILES {
+        write_file(root.path(), path, content);
+    }
+    git(
+        root.path(),
+        &["init", "--quiet", "--initial-branch", "main"],
+    );
+    git(root.path(), &["add", "--all"]);
+    git(root.path(), &["commit", "--quiet", "-m", "fixture"]);
+    git(root.path(), &["checkout", "--quiet", "-b", "pr"]);
+    root
+}
+
+fn assert_exit_zero_and_nothing_selected(root: &Path, args: &[&str], context: &str) {
+    let (envelope, status) = soll_affected_with_status(root, args);
+    let report = format!(
+        "{context}: status {status:?}, ok {}, errors {}",
+        envelope["ok"], envelope["errors"]
+    );
+    assert_eq!(status, Some(0), "{report}");
+    assert_eq!(envelope["ok"], Value::Bool(true), "{report}");
+    assert_eq!(files_of(&envelope), set(&[]), "{report}");
+}
+
+#[test]
+fn a_committed_deletion_of_a_path_that_was_never_in_the_graph_exits_zero_with_changed_and_no_base()
+{
+    let root = pull_request_branch();
+    commit_deletion(root.path(), NEVER_IN_GRAPH);
+    for path in NEVER_IN_GRAPH {
+        for task in ["test", "typecheck"] {
+            for strict in [&[][..], &["--strict"][..]] {
+                let mut args = vec!["--changed", path, "--task", task];
+                args.extend_from_slice(strict);
+                assert_exit_zero_and_nothing_selected(
+                    root.path(),
+                    &args,
+                    &format!("{path} {args:?}"),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_pull_request_run_with_every_never_in_graph_path_and_an_edit_exits_zero() {
+    let root = pull_request_branch();
+    write_file(root.path(), "src/b.ts", "export const x = 2;\n");
+    git(root.path(), &["add", "--all"]);
+    for path in NEVER_IN_GRAPH {
+        git(root.path(), &["rm", "--quiet", "--force", path]);
+    }
+    git(root.path(), &["commit", "--quiet", "-m", "pull request"]);
+    let mut args = vec!["--task", "test", "--strict", "--changed", "src/b.ts"];
+    args.extend(
+        NEVER_IN_GRAPH
+            .iter()
+            .copied()
+            .flat_map(|path| ["--changed", path]),
+    );
+    let (envelope, status) = soll_affected_with_status(root.path(), &args);
+    assert_eq!(status, Some(0), "errors {}", envelope["errors"]);
+    assert_eq!(
+        files_of(&envelope),
+        set(&["src/a.ts", "src/b.ts", "test/a.test.ts"])
+    );
+}
+
+#[test]
+fn a_committed_deletion_of_a_path_that_was_never_in_the_graph_exits_zero_with_bazel_labels() {
+    let root = pull_request_branch();
+    commit_deletion(root.path(), NEVER_IN_GRAPH);
+    for path in NEVER_IN_GRAPH {
+        let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+            .args([
+                "affected",
+                "--format",
+                "bazel-labels",
+                "--strict",
+                "--changed",
+                path,
+            ])
+            .current_dir(root.path())
+            .output()
+            .expect("soll runs");
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{path}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn a_mistyped_path_on_a_pull_request_branch_still_fails_closed() {
+    let root = pull_request_branch();
+    commit_deletion(root.path(), NEVER_IN_GRAPH);
+    let (envelope, status) = soll_affected_with_status(
+        root.path(),
+        &["--changed", "docs/gide.md", "--task", "test"],
+    );
+    assert_eq!(status, Some(1), "errors {}", envelope["errors"]);
+    assert_eq!(envelope["ok"], Value::Bool(false));
+}
+
+#[test]
+fn a_committed_deletion_with_an_importer_on_a_pull_request_branch_selects_the_importers() {
+    let root = pull_request_branch();
+    commit_deletion(root.path(), &["src/b.ts"]);
+    let files = files_of(&soll_affected(
+        root.path(),
+        &["--changed", "src/b.ts", "--task", "test"],
+    ));
+    assert_eq!(files, set(&["src/a.ts", "test/a.test.ts"]));
+}
+
+#[test]
+fn a_deletion_of_a_path_that_was_never_in_the_graph_exits_zero_with_a_base() {
+    let root = pull_request_branch();
+    commit_deletion(root.path(), NEVER_IN_GRAPH);
+    assert_exit_zero_and_nothing_selected(
+        root.path(),
+        &["--base", "main", "--task", "test", "--strict"],
+        "base only",
+    );
+    for path in NEVER_IN_GRAPH {
+        assert_exit_zero_and_nothing_selected(
+            root.path(),
+            &[
+                "--base",
+                "main",
+                "--changed",
+                path,
+                "--task",
+                "test",
+                "--strict",
+            ],
+            path,
+        );
+    }
+}
