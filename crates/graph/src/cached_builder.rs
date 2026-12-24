@@ -26,11 +26,14 @@ use serde::Serialize;
 use xxhash_rust::xxh3::xxh3_64;
 
 use soll_core::config::SollConfig;
+use soll_core::path::RootRelativePath;
 use soll_core::vfs::Vfs;
 use soll_core::WorkspaceTopology;
 use soll_core::{DiagnosticBag, ErrorCode};
 use soll_discovery::types::{DiscoveryMode, SourceSnapshot};
-use soll_discovery::{DiscoveryOptions, ExplicitSources, GitSourceDiscovery, SourceDiscovery};
+use soll_discovery::{
+    DiscoveryOptions, ExplicitSources, GitSourceDiscovery, RevisionTree, SourceDiscovery,
+};
 use soll_facts::collection::{effective_fingerprint, FACTS_EXTRACTION_VERSION};
 use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_git_index::{scan_working_tree_recorded, CacheValidator, GitIndex, WorkingTreeScan};
@@ -50,6 +53,7 @@ use crate::reducer::builtins::resolve_utils::is_relative_specifier;
 use crate::reducer::cache::ReducerCache;
 use crate::reducer::pipeline::Pipeline;
 use crate::reducer::types::{CacheScope, SpecifierResolution};
+use crate::restored_paths_vfs::RestoredPathsVfs;
 
 use soll_resolver::composite_discovery::discover_topology_with_files;
 use soll_resolver::extension_probing::build_extension_index;
@@ -109,6 +113,7 @@ pub struct CachedGraphBuilder {
     /// the result via [`with_plugin_reducers`](Self::with_plugin_reducers).
     plugin_reducers: Option<PluginReducers>,
     dirty_overlay: OverlayPolicy,
+    restore: Option<(Vec<String>, Option<String>)>,
     #[cfg(test)]
     pub(crate) after_early_scan: Option<Box<dyn FnOnce() + Send>>,
 }
@@ -155,6 +160,26 @@ pub struct CachedBuildResult {
     /// `None` when the overlay path was taken, when the tree has no dirty
     /// tracked path, or when the caller did not allow the overlay.
     pub overlay_fallback: Option<OverlayFallback>,
+    /// Deleted paths that the build restored as files, sorted by path.
+    ///
+    /// The graph has a node for each of them, with the edges that point at
+    /// it. A caller that computes an affected set must treat each of them as
+    /// changed and must follow no symbol pruning through them. A restored
+    /// path is not a file of the working tree, so a caller leaves it out of a
+    /// list of files to run.
+    pub restored: Vec<RestoredPath>,
+}
+
+/// A deleted path that the build restored as a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoredPath {
+    /// Root-relative path with forward slashes.
+    pub path: String,
+    /// Whether the revision that the build reads has a file at `path`.
+    ///
+    /// When `false` the restored file is empty, and the build knows nothing
+    /// about it except that the caller reports it as changed.
+    pub in_revision: bool,
 }
 
 /// Heap-heavy build intermediates handed back to the caller to drop when convenient.
@@ -200,6 +225,7 @@ impl CachedBuildResult {
             discard: Discard::default(),
             overlay_dirty: Vec::new(),
             overlay_fallback: None,
+            restored: Vec::new(),
         }
     }
 
@@ -369,6 +395,7 @@ impl CachedGraphBuilder {
             source_hash: None,
             plugin_reducers: None,
             dirty_overlay: OverlayPolicy::Disabled,
+            restore: None,
             #[cfg(test)]
             after_early_scan: None,
         }
@@ -470,6 +497,23 @@ impl CachedGraphBuilder {
         self
     }
 
+    /// Restores deleted changed paths in the build.
+    ///
+    /// `paths` are root-relative paths that the caller reports as changed and
+    /// that may be deleted. `revision` holds their last content. Without this
+    /// call the build restores nothing and a deleted path has no node.
+    ///
+    /// A path that is gone from the working tree and from the file list is
+    /// restored for this build: it is a file again, with its content at
+    /// `revision` (the base ref, or `HEAD` when none is set) or empty when
+    /// the revision has none. The changed paths of the base ref diff are
+    /// candidates without this call. A restored build reads no graph cache
+    /// and writes no manifest, because its file set is not that of a commit.
+    pub fn with_restore_candidates(mut self, paths: Vec<String>, revision: Option<String>) -> Self {
+        self.restore = Some((paths, revision));
+        self
+    }
+
     /// Builds the import graph with full multi-tier caching.
     ///
     /// Runs discovery, workspace topology, extension index, cache validation,
@@ -500,12 +544,33 @@ impl CachedGraphBuilder {
 
         // Phase 1: Discover source files.
         let discovery_start = Instant::now();
-        let snapshot = discover_sources(
+        let explicit_files = self.files_override.is_some();
+        let mut snapshot = discover_sources(
             &self.root,
             self.files_override,
             self.base_ref.as_deref(),
             self.discovery_mode,
         )?;
+        let restored_contents = match &self.restore {
+            Some((candidates, revision)) if !explicit_files => restore_deleted_paths(
+                &self.root,
+                &mut snapshot,
+                candidates,
+                revision
+                    .as_deref()
+                    .or(self.base_ref.as_deref())
+                    .unwrap_or("HEAD"),
+            ),
+            _ => Vec::new(),
+        };
+        let restored: Vec<RestoredPath> = restored_contents
+            .iter()
+            .map(|(path, content)| RestoredPath {
+                path: path.clone(),
+                in_revision: content.is_some(),
+            })
+            .collect();
+        let has_restored = !restored.is_empty();
         phases.discovery_us = since_us(discovery_start);
 
         // Phase 2: Build a normalized file set for O(1) extension-probe lookups
@@ -537,6 +602,21 @@ impl CachedGraphBuilder {
             dirty_paths_vfs =
                 DirtyPathsVfs::new(vfs, self.root.clone(), dirty_tracked_paths.clone());
             &dirty_paths_vfs
+        };
+
+        let restored_paths_vfs;
+        let vfs: &dyn Vfs = if has_restored {
+            restored_paths_vfs = RestoredPathsVfs::new(
+                vfs,
+                self.root.clone(),
+                restored_contents
+                    .into_iter()
+                    .map(|(path, content)| (path, content.unwrap_or_default()))
+                    .collect(),
+            );
+            &restored_paths_vfs
+        } else {
+            vfs
         };
 
         // Resolve the best available manifest from the git-aware cache.
@@ -616,6 +696,7 @@ impl CachedGraphBuilder {
             _ if dirty_tracked_paths.is_empty() => None,
             OverlayPolicy::Disabled => None,
             OverlayPolicy::Blocked(reason) => Some(Err(*reason)),
+            OverlayPolicy::Seeds(_) if has_restored => Some(Err(OverlayFallback::NotSourceEdit)),
             OverlayPolicy::Seeds(seeds) => Some(overlay_dirty_paths(
                 &self.root,
                 &file_set,
@@ -629,7 +710,7 @@ impl CachedGraphBuilder {
         let overlay_candidate = matches!(overlay_decision, Some(Ok(_)));
 
         let mut discard = Discard::default();
-        let mut cached_graph = (working_tree_matches_index || overlay_candidate)
+        let mut cached_graph = (!has_restored && (working_tree_matches_index || overlay_candidate))
             .then(|| cached_graph_file(resolved_manifest.as_ref(), graph_inv_key))
             .flatten();
         if let (Some(Ok(paths)), Some(graph)) = (&overlay_decision, &cached_graph) {
@@ -646,7 +727,8 @@ impl CachedGraphBuilder {
             Some(Err(reason)) => (Vec::new(), Some(reason)),
             None => (Vec::new(), None),
         };
-        let state_from_manifest = dirty_tracked_paths.is_empty() || !overlay_dirty.is_empty();
+        let state_from_manifest =
+            !has_restored && (dirty_tracked_paths.is_empty() || !overlay_dirty.is_empty());
         phases.graph_cache_us = since_us(graph_cache_start);
 
         // Phase 3: Discover workspace topology.
@@ -706,6 +788,7 @@ impl CachedGraphBuilder {
                 discard,
                 overlay_dirty,
                 overlay_fallback,
+                restored,
             });
         }
 
@@ -727,11 +810,15 @@ impl CachedGraphBuilder {
 
         // Load and invalidate the resolution cache.
         let resolution_cache_start = Instant::now();
-        let pre_resolved = resolve_resolution_cache(
-            resolved_manifest.as_ref(),
-            &file_set,
-            !dirty_tracked_paths.is_empty(),
-        );
+        let pre_resolved = if has_restored {
+            None
+        } else {
+            resolve_resolution_cache(
+                resolved_manifest.as_ref(),
+                &file_set,
+                !dirty_tracked_paths.is_empty(),
+            )
+        };
         phases.resolution_cache_us = since_us(resolution_cache_start);
 
         let pipeline_input = PipelineInput {
@@ -758,7 +845,7 @@ impl CachedGraphBuilder {
             .any(|path| !file_set.contains(path));
         let manifest_interner = resolved_manifest
             .as_ref()
-            .filter(|_| !tracked_path_deleted)
+            .filter(|_| !tracked_path_deleted && !has_restored)
             .and_then(|m| m.interner_strings.as_ref())
             .map(|strings| {
                 let mut map = rustc_hash::FxHashMap::default();
@@ -850,7 +937,7 @@ impl CachedGraphBuilder {
             }
             phases.oid_snapshot_us = since_us(oid_snapshot_start);
 
-            if self.write_manifest && tree_clean {
+            if self.write_manifest && tree_clean && !has_restored {
                 let manifest_encode_start = Instant::now();
                 // Build resolution cache entries for the manifest.
                 let manifest_res_entries = build_resolution_cache_entries(
@@ -966,8 +1053,59 @@ impl CachedGraphBuilder {
             discard,
             overlay_dirty: Vec::new(),
             overlay_fallback,
+            restored,
         })
     }
+}
+
+/// Finds the deleted paths among the changed paths and adds them to the file list.
+///
+/// A path is deleted when it is a candidate or a changed path of the snapshot
+/// and the working tree has nothing at it. Each one joins `all_files` and
+/// `all_files_relative` when the list does not hold it, and the result gives
+/// its content at `revision`.
+fn restore_deleted_paths(
+    root: &Path,
+    snapshot: &mut SourceSnapshot,
+    candidates: &[String],
+    revision: &str,
+) -> Vec<(String, Option<Vec<u8>>)> {
+    let mut paths: std::collections::BTreeSet<String> = candidates
+        .iter()
+        .filter_map(|candidate| root_relative_candidate(candidate))
+        .collect();
+    for changed in snapshot.changed_files.iter().flatten() {
+        if let Some(relative) = RootRelativePath::from_absolute(changed, root) {
+            paths.insert(relative.as_str().to_owned());
+        }
+    }
+    paths.retain(|path| std::fs::symlink_metadata(root.join(path)).is_err());
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let tree = RevisionTree::open(root, revision);
+    let listed: FxHashSet<String> = snapshot.all_files_relative.iter().cloned().collect();
+    paths
+        .into_iter()
+        .map(|path| {
+            if !listed.contains(&path) {
+                snapshot.all_files.push(root.join(&path));
+                snapshot.all_files_relative.push(path.clone());
+            }
+            let content = tree.as_ref().and_then(|tree| tree.blob(&path));
+            (path, content)
+        })
+        .collect()
+}
+
+fn root_relative_candidate(candidate: &str) -> Option<String> {
+    let trimmed = candidate.trim_start_matches("./");
+    let clean = !trimmed.is_empty()
+        && !trimmed.starts_with('/')
+        && trimmed
+            .split('/')
+            .all(|part| !part.is_empty() && part != "..");
+    clean.then(|| trimmed.to_owned())
 }
 
 /// Discovers source files using either explicit overrides or git.

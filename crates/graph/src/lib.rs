@@ -20,6 +20,7 @@ pub mod file_set_hash;
 pub mod graph_cache;
 pub mod reducer;
 pub mod resolution_stamp;
+mod restored_paths_vfs;
 pub mod types;
 
 pub use affected::{AffectedSet, SelectionTask};
