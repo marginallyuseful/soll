@@ -12,11 +12,18 @@ use crate::custom::traits::{
 /// Annotation key of the Rust path references of a file.
 ///
 /// The value maps each full path (`crate::a::f`, `basec::util::f`) to its kind
-/// (`CrateRelative`, `SuperRelative`, `SelfRelative`, `ExternCrate`). A `super::`
+/// (`CrateRelative`, `SuperRelative`, `SelfRelative`, `ExternCrate`). A string literal
+/// `CARGO_BIN_EXE_<name>` adds the entry `CARGO_BIN_EXE_<name>` of kind `BinExe`. A `super::`
 /// prefix counts from the module of the file, so a path in an inline module drops
 /// the steps that stay inside the file.
 pub const RUST_PATH_REFS: AnnotationKey<HashMap<String, String>> =
     AnnotationKey::new("rust.path_refs", TypeTag::HashMapStringString);
+
+/// Prefix of the environment variable that Cargo sets for each binary of a package.
+pub const BIN_EXE_PREFIX: &str = "CARGO_BIN_EXE_";
+
+/// Kind of a reference to a binary target through `CARGO_BIN_EXE_<name>`.
+pub const BIN_EXE_KIND: &str = "BinExe";
 
 static RUST_LANGUAGES: &[Language] = &[Language::Rust];
 
@@ -133,6 +140,10 @@ impl Walker<'_> {
                 }
                 "token_tree" => {
                     self.scan_token_tree(node, depth, in_attribute, refs);
+                    continue;
+                }
+                "string_literal" | "raw_string_literal" => {
+                    self.record_bin_exe(node, refs);
                     continue;
                 }
                 _ => {}
@@ -263,11 +274,32 @@ impl Walker<'_> {
             after_separator = false;
             match child.kind() {
                 "token_tree" => self.scan_token_tree(child, depth, in_attribute, refs),
-                "string_literal" if in_attribute => self.record_string_path(child, depth, refs),
+                "string_literal" | "raw_string_literal" => {
+                    self.record_bin_exe(child, refs);
+                    if in_attribute {
+                        self.record_string_path(child, depth, refs);
+                    }
+                }
                 _ => {}
             }
         }
         record(current, depth, refs);
+    }
+
+    fn record_bin_exe(&self, node: Node<'_>, refs: &mut HashMap<String, String>) {
+        let Some(text) = self.text(node) else {
+            return;
+        };
+        let literal = text
+            .trim_start_matches('r')
+            .trim_matches('#')
+            .trim_matches('"');
+        let is_binary = literal
+            .strip_prefix(BIN_EXE_PREFIX)
+            .is_some_and(|name| !name.is_empty() && !name.contains(char::is_whitespace));
+        if is_binary {
+            refs.insert(literal.to_owned(), BIN_EXE_KIND.to_owned());
+        }
     }
 
     fn record_string_path(&self, node: Node<'_>, depth: usize, refs: &mut HashMap<String, String>) {

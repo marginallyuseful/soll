@@ -1,11 +1,12 @@
 //! `RustPathEdgeReducer` adds import edges for the Rust paths that a file names without a `use`.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use soll_core::path::{normalize_path, RootRelativePath};
 use soll_core::{FileCategory, FileId, Language};
-use soll_facts::custom::rust_path_refs::RUST_PATH_REFS;
+use soll_facts::custom::rust_path_refs::{BIN_EXE_KIND, BIN_EXE_PREFIX, RUST_PATH_REFS};
+use soll_resolver::cargo_targets::{cargo_targets, package_dir_of, TargetKind};
 use soll_resolver::rust::{DepScope, RustImportKind, RustResolver};
 use soll_resolver::types::ResolvedModule;
 
@@ -80,12 +81,24 @@ fn add_edges(
     let from_abs = ctx.root.join(&item.from_rel);
     let mut targets: Vec<FileId> = Vec::new();
     for (path, kind) in &item.refs {
-        let Some((kind, specifier)) = classify(path, kind, crates) else {
-            continue;
+        let resolved = if kind == BIN_EXE_KIND {
+            bin_target_root(ctx, &from_abs, path)
+        } else {
+            classify(path, kind, crates).and_then(|(kind, specifier)| {
+                match resolver.resolve_with_kind(
+                    specifier,
+                    &from_abs,
+                    kind,
+                    None,
+                    ctx.interner,
+                    ctx.vfs,
+                ) {
+                    Ok(ResolvedModule::Source { path, .. }) => Some(path),
+                    _ => None,
+                }
+            })
         };
-        let Ok(ResolvedModule::Source { path, .. }) =
-            resolver.resolve_with_kind(specifier, &from_abs, kind, None, ctx.interner, ctx.vfs)
-        else {
+        let Some(path) = resolved else {
             continue;
         };
         let Some(rel) = RootRelativePath::from_absolute(&normalize_path(&path), ctx.root) else {
@@ -109,6 +122,15 @@ fn add_edges(
             raw_specifier: None,
         });
     }
+}
+
+fn bin_target_root(ctx: &ReducerContext<'_>, from_abs: &Path, reference: &str) -> Option<PathBuf> {
+    let name = reference.strip_prefix(BIN_EXE_PREFIX)?;
+    let package_dir = package_dir_of(from_abs, ctx.root, ctx.vfs)?;
+    cargo_targets(&package_dir, ctx.vfs)
+        .into_iter()
+        .find(|target| target.kind == TargetKind::Bin && target.name == name)
+        .map(|target| target.root)
 }
 
 fn resolver_of(
