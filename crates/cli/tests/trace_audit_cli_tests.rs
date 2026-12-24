@@ -797,3 +797,30 @@ fn audit_traces_a_preload_that_node_options_names_with_require() {
     );
     assert_eq!(paths, PRELOAD_MISSES);
 }
+
+const SYMLINK_TEST: &str = "import test from \"node:test\";\nimport fs from \"node:fs\";\n\ntest(\"link\", () => {\n  fs.readFileSync(new URL(\"../node_modules/lib/data.json\", import.meta.url));\n  try {\n    fs.readFileSync(new URL(\"../node_modules/lib/missing.json\", import.meta.url));\n  } catch {}\n});\n";
+
+fn repo_with_workspace_symlink() -> TempDir {
+    let repo = committed_repo(&[
+        ("soll.toml", SOLL_TOML),
+        ("package.json", PACKAGE_JSON),
+        (".gitignore", "node_modules\n"),
+        ("test/link.test.mjs", SYMLINK_TEST),
+        ("packages/lib/data.json", "{}\n"),
+    ]);
+    std::fs::create_dir_all(repo.path().join("node_modules")).unwrap();
+    std::os::unix::fs::symlink("../packages/lib", repo.path().join("node_modules/lib")).unwrap();
+    repo
+}
+
+#[test]
+fn audit_keeps_a_read_through_a_workspace_symlink_at_its_real_path() {
+    let repo = repo_with_workspace_symlink();
+    let report = audit_json(repo.path(), "test/link.test.mjs");
+    assert_eq!(report["data"]["exitCode"], 0);
+    assert_eq!(
+        miss_paths(&report),
+        vec!["packages/lib/data.json", "packages/lib/missing.json"]
+    );
+    assert_eq!(miss_classes(&report), vec!["data", "data"]);
+}
