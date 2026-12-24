@@ -32,14 +32,16 @@ The trace format is documented on `soll_cli::trace_audit::TraceRecord`.
 
 ## Node versions
 
-`soll audit` refuses a Node release on which `module.registerHooks` breaks the traced test. The error text of `soll audit` states the accepted versions. The rule is in `check_node_version` in `crates/cli/src/trace_audit.rs`.
+`soll audit` refuses a Node release on which the tracer cannot trace the test. The tracer checks `process.versions.node` in each Node process that starts. The rule is at the top of `crates/cli/src/tracer.cjs`. The error text of `soll audit` states the accepted versions. A refused node can be on the `PATH`, at an absolute path, or a child of the command.
 
-A release that the gate refuses breaks the traced test in two ways:
+A run without a module record fails too. `soll audit` exits non-zero and prints `no module loads were traced`.
 
-- CommonJS code sees `require.cache`, `require.extensions` and `require.resolve.paths` as `undefined`. A test that runs `delete require.cache[...]` throws a `TypeError`.
-- A `module.register` loader, for example `node --import tsx --test`, fails with `ERR_INVALID_RETURN_PROPERTY_VALUE` when an ESM file imports a CommonJS file. The audit then reports a truncated run.
+Two kinds of release are refused:
 
-Two tests in `crates/cli/tests/tracer_probe_tests.rs` run these cases with the tracer:
+- A release with a `module.registerHooks` defect. On 24.11.0, a `module.register` loader, for example `node --import tsx --test`, fails with `ERR_INVALID_RETURN_PROPERTY_VALUE` when an ESM file imports a CommonJS file. The audit then reports a truncated run. On 24.11.0, an earlier tracer that loaded with `--import` also made `delete require.cache[...]` throw a `TypeError` in a CommonJS entry file.
+- A release without `module.registerHooks`. On 20.19.5, `typeof require('node:module').registerHooks` is `undefined`. The traced test does not break there, but the tracer cannot record a module load.
+
+Two tests in `crates/cli/tests/tracer_probe_tests.rs` run the first kind of case with the tracer:
 
 - `a_commonjs_file_keeps_require_cache_extensions_and_resolve_paths_under_the_tracer`
 - `an_esm_import_of_a_commonjs_file_works_with_a_module_register_loader_under_the_tracer`

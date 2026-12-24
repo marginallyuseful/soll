@@ -61,12 +61,14 @@ sets `incomplete` to `true` (the text report prints an `incomplete:` line). The
 run can stop before it reads all files, so the lists of misses and
 over-selections can be incomplete.
 
-`soll audit` refuses a node on which `module.registerHooks` breaks the traced
-test. The error text states the accepted versions. A refused node shows two
-symptoms: `require.cache`, `require.extensions` and `require.resolve.paths` are
-`undefined` in CommonJS code, and an ESM import of a CommonJS file fails with
-`ERR_INVALID_RETURN_PROPERTY_VALUE` under a `module.register` loader. Two probe
-tests in `crates/cli/tests/tracer_probe_tests.rs` run both cases, see
+`soll audit` refuses a node on which the tracer cannot trace the test. The
+tracer checks the version of each node process that starts, also a node at an
+absolute path. The error text states the accepted versions. A run without a
+module load exits non-zero. Node 20 has no `module.registerHooks`, so the
+tracer cannot record a module load there. On 24.11.0, a `module.register`
+loader fails with `ERR_INVALID_RETURN_PROPERTY_VALUE` when an ESM file imports
+a CommonJS file. Two probe tests in `crates/cli/tests/tracer_probe_tests.rs`
+run the registerHooks cases, see
 [trace coverage](../../docs/trace-coverage.md#node-versions).
 
 The command exits 0 when the audit ran, also with misses. It exits non-zero when
