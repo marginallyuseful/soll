@@ -221,7 +221,8 @@ const NODE_OPTIONS_ENV: &str = "NODE_OPTIONS";
 /// a refusal. A run without a module record did not run the tracer in a
 /// supported Node. A run with module records but none of the test file traced
 /// a parent process only, for example `npm`, while the process that ran the
-/// test did not load the tracer.
+/// test did not load the tracer. Node records a symlinked test file at its real
+/// path, so the check accepts the real path of `test` as well.
 pub fn check_trace(test: &str, roots: &[PathBuf], records: &[TraceRecord]) -> Result<(), String> {
     if let Some(refusal) = records
         .iter()
@@ -235,11 +236,15 @@ pub fn check_trace(test: &str, roots: &[PathBuf], records: &[TraceRecord]) -> Re
     {
         return Err("no module loads were traced".to_string());
     }
+    let test_paths = roots
+        .first()
+        .map(|root| repository_paths(roots, &root.join(test).to_string_lossy()))
+        .unwrap_or_default();
     let traced_test = records.iter().any(|record| {
         matches!(record.kind, TraceKind::Module | TraceKind::Read)
             && repository_paths(roots, &record.path)
                 .iter()
-                .any(|path| path == test)
+                .any(|path| path == test || test_paths.contains(path))
     });
     if !traced_test {
         return Err(format!(
