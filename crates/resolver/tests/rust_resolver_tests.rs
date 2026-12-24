@@ -352,11 +352,11 @@ mod rust_resolver {
 
     #[test]
     fn super_relative_from_nested_file_resolves_in_parent_module() {
-        // from src/foo/bar.rs, super::util resolves to src/util.rs
         let mut vfs = MemoryFs::new();
         vfs.add_file("/repo/src/lib.rs", "");
+        vfs.add_file("/repo/src/foo.rs", "mod bar;\nmod util;");
         vfs.add_file("/repo/src/foo/bar.rs", "use super::util;");
-        vfs.add_file("/repo/src/util.rs", "pub fn util() {}");
+        vfs.add_file("/repo/src/foo/util.rs", "pub fn util() {}");
 
         let resolver = make_resolver("/repo/src/lib.rs", "/repo/src");
         let mut interner = Interner::new();
@@ -371,6 +371,57 @@ mod rust_resolver {
                 &vfs,
             )
             .expect("should resolve super::util");
+
+        assert_eq!(
+            resolved_path(result),
+            PathBuf::from("/repo/src/foo/util.rs")
+        );
+    }
+
+    #[test]
+    fn super_relative_from_a_crate_level_file_resolves_in_the_crate_root_dir() {
+        let mut vfs = MemoryFs::new();
+        vfs.add_file("/repo/src/lib.rs", "mod foo;\nmod util;");
+        vfs.add_file("/repo/src/foo.rs", "use super::util;");
+        vfs.add_file("/repo/src/util.rs", "pub fn util() {}");
+
+        let resolver = make_resolver("/repo/src/lib.rs", "/repo/src");
+        let mut interner = Interner::new();
+
+        let result = resolver
+            .resolve_with_kind(
+                "util",
+                Path::new("/repo/src/foo.rs"),
+                RustImportKind::SuperRelative,
+                None,
+                &mut interner,
+                &vfs,
+            )
+            .expect("should resolve super::util from src/foo.rs");
+
+        assert_eq!(resolved_path(result), PathBuf::from("/repo/src/util.rs"));
+    }
+
+    #[test]
+    fn super_relative_with_a_second_super_resolves_two_modules_up() {
+        let mut vfs = MemoryFs::new();
+        vfs.add_file("/repo/src/lib.rs", "");
+        vfs.add_file("/repo/src/foo/bar.rs", "use super::super::util;");
+        vfs.add_file("/repo/src/util.rs", "pub fn util() {}");
+
+        let resolver = make_resolver("/repo/src/lib.rs", "/repo/src");
+        let mut interner = Interner::new();
+
+        let result = resolver
+            .resolve_with_kind(
+                "super::util",
+                Path::new("/repo/src/foo/bar.rs"),
+                RustImportKind::SuperRelative,
+                None,
+                &mut interner,
+                &vfs,
+            )
+            .expect("should resolve super::super::util");
 
         assert_eq!(resolved_path(result), PathBuf::from("/repo/src/util.rs"));
     }
@@ -613,5 +664,162 @@ mod rust_resolver_target_roots {
             resolve_mod(&resolver, &vfs, "/repo/tests/paths.rs", "support"),
             PathBuf::from("/repo/tests/paths/support.rs")
         );
+    }
+}
+
+mod rust_resolver_item_paths {
+    use super::*;
+
+    fn resolve(
+        vfs: &MemoryFs,
+        from: &str,
+        kind: RustImportKind,
+        specifier: &str,
+    ) -> Result<PathBuf, String> {
+        let resolver = RustResolver::new(
+            PathBuf::from("/repo/src/lib.rs"),
+            PathBuf::from("/repo/src"),
+            HashMap::new(),
+            DepScope::Prod,
+        );
+        let mut interner = Interner::new();
+        match resolver.resolve_with_kind(specifier, Path::new(from), kind, None, &mut interner, vfs)
+        {
+            Ok(ResolvedModule::Source { path, .. }) => Ok(path),
+            Ok(other) => Err(format!("{other:?}")),
+            Err(diagnostic) => Err(diagnostic.message),
+        }
+    }
+
+    #[test]
+    fn crate_relative_item_of_a_module_file_resolves_to_the_module_file() {
+        let mut vfs = MemoryFs::new();
+        vfs.add_file("/repo/src/lib.rs", "");
+        vfs.add_file("/repo/src/helper.rs", "pub fn h() {}");
+
+        let resolved = resolve(
+            &vfs,
+            "/repo/src/unit.rs",
+            RustImportKind::CrateRelative,
+            "helper::h",
+        );
+
+        assert_eq!(resolved, Ok(PathBuf::from("/repo/src/helper.rs")));
+    }
+
+    #[test]
+    fn crate_relative_item_of_a_directory_module_resolves_to_its_mod_rs() {
+        let mut vfs = MemoryFs::new();
+        vfs.add_file("/repo/src/lib.rs", "");
+        vfs.add_file("/repo/src/helper/mod.rs", "pub fn h() {}");
+
+        let resolved = resolve(
+            &vfs,
+            "/repo/src/unit.rs",
+            RustImportKind::CrateRelative,
+            "helper::h",
+        );
+
+        assert_eq!(resolved, Ok(PathBuf::from("/repo/src/helper/mod.rs")));
+    }
+
+    #[test]
+    fn crate_relative_item_resolves_to_the_deepest_module_file() {
+        let mut vfs = MemoryFs::new();
+        vfs.add_file("/repo/src/lib.rs", "");
+        vfs.add_file("/repo/src/a.rs", "pub mod b;");
+        vfs.add_file("/repo/src/a/b.rs", "pub struct Item;");
+
+        let resolved = resolve(
+            &vfs,
+            "/repo/src/unit.rs",
+            RustImportKind::CrateRelative,
+            "a::b::Item",
+        );
+
+        assert_eq!(resolved, Ok(PathBuf::from("/repo/src/a/b.rs")));
+    }
+
+    #[test]
+    fn crate_relative_module_file_wins_over_a_shorter_prefix() {
+        let mut vfs = MemoryFs::new();
+        vfs.add_file("/repo/src/lib.rs", "");
+        vfs.add_file("/repo/src/a.rs", "");
+        vfs.add_file("/repo/src/a/b.rs", "");
+
+        let resolved = resolve(
+            &vfs,
+            "/repo/src/unit.rs",
+            RustImportKind::CrateRelative,
+            "a::b",
+        );
+
+        assert_eq!(resolved, Ok(PathBuf::from("/repo/src/a/b.rs")));
+    }
+
+    #[test]
+    fn crate_relative_item_of_an_inline_module_resolves_to_the_enclosing_file() {
+        let mut vfs = MemoryFs::new();
+        vfs.add_file("/repo/src/lib.rs", "");
+        vfs.add_file("/repo/src/a.rs", "pub mod inline { pub fn f() {} }");
+
+        let resolved = resolve(
+            &vfs,
+            "/repo/src/unit.rs",
+            RustImportKind::CrateRelative,
+            "a::inline::f",
+        );
+
+        assert_eq!(resolved, Ok(PathBuf::from("/repo/src/a.rs")));
+    }
+
+    #[test]
+    fn crate_relative_path_without_any_module_file_stays_unresolved() {
+        let mut vfs = MemoryFs::new();
+        vfs.add_file("/repo/src/lib.rs", "");
+
+        let resolved = resolve(
+            &vfs,
+            "/repo/src/unit.rs",
+            RustImportKind::CrateRelative,
+            "missing::f",
+        );
+
+        assert!(resolved.is_err(), "{resolved:?}");
+    }
+
+    #[test]
+    fn self_relative_item_of_a_child_module_resolves_to_the_child_file() {
+        let mut vfs = MemoryFs::new();
+        vfs.add_file("/repo/src/lib.rs", "");
+        vfs.add_file("/repo/src/foo.rs", "");
+        vfs.add_file("/repo/src/foo/child.rs", "pub fn c() {}");
+
+        let resolved = resolve(
+            &vfs,
+            "/repo/src/foo.rs",
+            RustImportKind::SelfRelative,
+            "child::c",
+        );
+
+        assert_eq!(resolved, Ok(PathBuf::from("/repo/src/foo/child.rs")));
+    }
+
+    #[test]
+    fn super_relative_item_of_a_sibling_module_resolves_to_the_sibling_file() {
+        let mut vfs = MemoryFs::new();
+        vfs.add_file("/repo/src/lib.rs", "");
+        vfs.add_file("/repo/src/p/mod.rs", "");
+        vfs.add_file("/repo/src/p/child.rs", "");
+        vfs.add_file("/repo/src/p/sib.rs", "pub fn f() {}");
+
+        let resolved = resolve(
+            &vfs,
+            "/repo/src/p/child.rs",
+            RustImportKind::SuperRelative,
+            "sib::f",
+        );
+
+        assert_eq!(resolved, Ok(PathBuf::from("/repo/src/p/sib.rs")));
     }
 }
