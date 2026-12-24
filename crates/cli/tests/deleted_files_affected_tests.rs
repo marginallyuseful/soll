@@ -758,3 +758,18 @@ fn a_deletion_with_content_at_the_revision_and_no_importer_exits_zero() {
         envelope["ok"]
     );
 }
+
+#[test]
+fn a_deleted_file_selects_its_importers_with_an_explicit_file_list() {
+    let root = repository(RELATIVE_FILES);
+    git(root.path(), &["rm", "--quiet", "src/b.ts"]);
+    let listed: Vec<String> = ["soll.toml", "src/a.ts", "test/a.test.ts", "src/other.ts"]
+        .iter()
+        .map(|path| root.path().join(path).to_string_lossy().into_owned())
+        .collect();
+    let mut args = vec!["--files"];
+    args.extend(listed.iter().map(String::as_str));
+    args.extend(["--changed", "src/b.ts", "--task", "test"]);
+    let files = files_of(&soll_affected(root.path(), &args));
+    assert_eq!(files, set(&["src/a.ts", "test/a.test.ts"]));
+}
