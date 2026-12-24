@@ -10,7 +10,9 @@ if (traceDir && !globalThis.__sollTraceInstalled) {
   globalThis.__sollTraceInstalled = true;
   const pid = process.pid;
   const outFile = path.join(traceDir, `${pid}.jsonl`);
-  const append = fs.appendFileSync.bind(fs);
+  const openSync = fs.openSync;
+  const writeSync = fs.writeSync;
+  let outFd = null;
   const seen = new Set();
 
   const absolute = (target) => {
@@ -28,7 +30,8 @@ if (traceDir && !globalThis.__sollTraceInstalled) {
       const key = `${kind}\0${file}`;
       if (seen.has(key)) return;
       seen.add(key);
-      append(outFile, `${JSON.stringify({ pid, kind, path: file })}\n`);
+      outFd ??= openSync(outFile, "a");
+      writeSync(outFd, `${JSON.stringify({ pid, kind, path: file })}\n`);
     } catch {}
   };
 
