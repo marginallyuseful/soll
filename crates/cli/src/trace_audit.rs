@@ -80,7 +80,7 @@ impl TraceSession {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_nanos());
         let dir = std::env::temp_dir().join(format!("soll-trace-{}-{nanos}", std::process::id()));
-        std::fs::create_dir(&dir)
+        create_private_dir(&dir)
             .map_err(|e| format!("cannot create trace directory {}: {e}", dir.display()))?;
         let session = Self { dir };
         std::fs::write(session.tracer_path(), TRACER_SOURCE)
@@ -118,6 +118,16 @@ impl Drop for TraceSession {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
+}
+
+fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(dir)
 }
 
 fn file_url(path: &Path) -> String {
