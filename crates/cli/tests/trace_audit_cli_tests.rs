@@ -682,3 +682,81 @@ fn audit_loads_the_tracer_from_a_tmpdir_with_url_special_characters() {
         vec!["src/lazy.mjs"]
     );
 }
+
+const PRELOAD_SOURCES: &[(&str, &str)] = &[
+    ("soll.toml", SOLL_TOML),
+    ("package.json", PACKAGE_JSON),
+    (
+        "test/a.test.mjs",
+        "import test from \"node:test\";\n\ntest(\"a\", () => {});\n",
+    ),
+    (
+        "test/setup.cjs",
+        "const fs = require('node:fs');\nfs.readFileSync(__dirname + '/../src/fixture.json');\nrequire('../src/dep.cjs');\n",
+    ),
+    ("src/fixture.json", "{}\n"),
+    ("src/dep.cjs", "module.exports = 1;\n"),
+];
+
+const PRELOAD_MISSES: [&str; 3] = ["src/dep.cjs", "src/fixture.json", "test/setup.cjs"];
+
+fn audit_preload(command: &[&str], node_options: Option<&str>) -> Vec<String> {
+    let repo = committed_repo(PRELOAD_SOURCES);
+    let mut args = vec!["audit", "--test", "test/a.test.mjs", "--json", "--"];
+    args.extend_from_slice(command);
+    let mut run = Command::new(env!("CARGO_BIN_EXE_soll"));
+    run.args(args).current_dir(repo.path());
+    if let Some(options) = node_options {
+        run.env("NODE_OPTIONS", options);
+    }
+    let output = run.output().expect("spawn soll binary");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let mut paths = miss_paths(&envelope(&output));
+    paths.sort();
+    paths
+}
+
+#[test]
+fn audit_traces_a_preload_that_the_command_names_with_import() {
+    let paths = audit_preload(
+        &[
+            "node",
+            "--import",
+            "./test/setup.cjs",
+            "--test",
+            "test/a.test.mjs",
+        ],
+        None,
+    );
+    assert_eq!(paths, PRELOAD_MISSES);
+}
+
+#[test]
+fn audit_traces_a_preload_that_the_command_names_with_require() {
+    let paths = audit_preload(
+        &[
+            "node",
+            "--require",
+            "./test/setup.cjs",
+            "--test",
+            "test/a.test.mjs",
+        ],
+        None,
+    );
+    assert_eq!(paths, PRELOAD_MISSES);
+}
+
+#[test]
+fn audit_traces_a_preload_that_node_options_names_with_require() {
+    let paths = audit_preload(
+        &["node", "--test", "test/a.test.mjs"],
+        Some("--require ./test/setup.cjs"),
+    );
+    assert_eq!(paths, PRELOAD_MISSES);
+}
