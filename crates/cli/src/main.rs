@@ -54,8 +54,8 @@ use soll_cli::output::{
 };
 use soll_cli::python_taint::add_files_that_reach_taint;
 use soll_cli::trace_audit::{
-    audit as audit_trace, render_text, run_traced, static_closure, AuditReport, AuditResponse,
-    TraceKind, TraceSession,
+    audit as audit_trace, render_text, run_traced, static_closure, AuditReport, TraceKind,
+    TraceSession,
 };
 use soll_cli_inspect::output::{
     DisplayFilter, InspectData, InspectOptions, OutputFormat, StructuralFilter,
@@ -528,14 +528,14 @@ fn main() {
             let json = args.json;
             if let Err(message) = run_audit(args) {
                 if json {
-                    AuditResponse::err(CliError {
+                    CliResponse::<AuditReport>::err(vec![CliError {
                         code: "AUDIT_FAILED".to_string(),
                         message,
                         file: None,
                         line: None,
                         column: None,
                         help: None,
-                    })
+                    }])
                     .print();
                 } else {
                     eprintln!("soll: {message}");
@@ -617,7 +617,7 @@ fn run_audit(args: AuditArgs) -> Result<(), String> {
         over_selections,
     };
     if args.json {
-        AuditResponse::ok(report).print();
+        CliResponse::ok(report, Vec::new(), Timing::default()).print();
     } else {
         print!("{}", render_text(&report));
     }

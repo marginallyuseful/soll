@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::output::CliError;
 use serde::{Deserialize, Serialize};
 use soll_core::{FileId, Interner, RootRelativePath};
 use soll_graph::affected::{AffectedSet, SelectionTask};
@@ -361,45 +360,6 @@ pub struct AuditReport {
     pub misses: Vec<Miss>,
     /// Closure files that the run did not read, sorted.
     pub over_selections: Vec<String>,
-}
-
-/// The JSON envelope of `soll audit --json`: `ok`, `data` and `errors`, with the
-/// same shape as the envelope of the other commands, without the timing block.
-#[derive(Debug, Serialize)]
-pub struct AuditResponse {
-    /// Whether the audit ran.
-    pub ok: bool,
-    /// The report, `null` when the audit did not run.
-    pub data: Option<AuditReport>,
-    /// The reason that the audit did not run.
-    pub errors: Vec<CliError>,
-}
-
-impl AuditResponse {
-    /// An envelope for an audit that ran.
-    pub fn ok(report: AuditReport) -> Self {
-        Self {
-            ok: true,
-            data: Some(report),
-            errors: Vec::new(),
-        }
-    }
-
-    /// An envelope for an audit that did not run.
-    pub fn err(error: CliError) -> Self {
-        Self {
-            ok: false,
-            data: None,
-            errors: vec![error],
-        }
-    }
-
-    /// Prints the envelope to stdout with sorted keys.
-    pub fn print(&self) {
-        let json =
-            soll_core::json::to_string(self).expect("audit response serialisation must not fail");
-        println!("{json}");
-    }
 }
 
 /// Maps an absolute traced path to a repository path.
