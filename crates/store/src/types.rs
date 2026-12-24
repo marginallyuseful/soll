@@ -39,7 +39,9 @@ use serde::{Deserialize, Serialize};
 /// - v15: Python facts get the keys `python.test_bodies` and `python.helper_bodies`. The edge from a
 ///   test file to a test file that declares `pytest_plugins` has the kind `PluginDeclaration`. Facts
 ///   and graphs of v14 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 15;
+/// - v16: Rust facts get the keys `rust.macro_test_count`, `rust.test_macro_defs` and
+///   `rust.item_macro_calls`. Facts and graphs of v15 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 16;
 
 /// A single key-value annotation entry in the cached format.
 ///

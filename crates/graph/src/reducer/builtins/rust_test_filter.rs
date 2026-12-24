@@ -1,9 +1,9 @@
 //! EnrichmentReducer that computes nextest filter expressions for Rust test files.
 //!
-//! For each `.rs` graph node annotated with `rust.has_test_module = true` (set
-//! by [`RustTestDetector`]), this reducer derives the Rust module path from the
-//! file's root-relative path and writes a `rust.nextest_filter` annotation
-//! containing the nextest filter expression.
+//! For each `.rs` graph node with a test signal from [`RustTestDetector`] and for
+//! each root file of a Cargo test target, this reducer derives the Rust module
+//! path from the file's root-relative path and writes a `rust.nextest_filter`
+//! annotation containing the nextest filter expression.
 //!
 //! This enables downstream consumers (NAPI adapters, CI tooling) to build
 //! precise `cargo nextest run -E '<filter>'` commands that scope test execution
@@ -12,10 +12,14 @@
 //! [`RustTestDetector`]: soll_facts::custom::rust_test::RustTestDetector
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use soll_core::{AnnotationKey, FileId, TypeTag, Vfs};
+use soll_facts::custom::rust_test::{
+    RUST_ITEM_MACRO_CALLS, RUST_MACRO_TEST_COUNT, RUST_TEST_MACRO_DEFS,
+};
+use soll_facts::types::FileFact;
 use soll_resolver::cargo_targets::{
     cargo_targets, package_dir_of, package_name, CargoTarget, TargetKind,
 };
@@ -85,13 +89,20 @@ impl EnrichmentReducer for RustTestFilterEnricher {
     ///
     /// Handles two kinds of test files:
     /// - **Source modules** (`src/**/*.rs`): derives a module path and builds a
-    ///   `test()` filter scoped to that module.
+    ///   `test()` filter scoped to that module. A file has tests when the detector
+    ///   saw a test module, a `#[test]` function, a `#[test]` inside a macro, or an
+    ///   item-level call of a macro that another file defines with a `#[test]`.
     /// - **Integration tests** (the root file of a Cargo test target): takes the
     ///   binary name from [`cargo_targets`] and builds a `binary()` filter
-    ///   targeting that test binary.
+    ///   targeting that test binary. The filter does not depend on the detector,
+    ///   because the tests of a target can come from a macro or sit in a file
+    ///   that is too large to parse.
     fn enrich(&self, ctx: &mut ReducerContext<'_>) {
         let target_cache: RefCell<HashMap<PathBuf, Vec<CargoTarget>>> =
             RefCell::new(HashMap::new());
+        let package_dir_cache: RefCell<HashMap<PathBuf, Option<PathBuf>>> =
+            RefCell::new(HashMap::new());
+        let test_macros = test_macro_names(ctx.facts.iter().map(|(_, fact)| fact));
         let entries: Vec<(FileId, String, Option<String>)> = ctx
             .facts
             .iter()
@@ -101,20 +112,27 @@ impl EnrichmentReducer for RustTestFilterEnricher {
                     return None;
                 }
 
-                let has_tests: bool = fact.annotations.get(&RUST_HAS_TEST_MODULE).unwrap_or(false);
-                let test_count: u32 = fact.annotations.get(&RUST_TEST_FN_COUNT).unwrap_or(0);
-                if !has_tests && test_count == 0 {
-                    return None;
-                }
-
-                let package = find_package(path, ctx);
-                let binary = package.as_ref().and_then(|(dir, _)| {
+                let file = ctx.root.join(path);
+                let package_dir = file.parent().and_then(|parent| {
+                    package_dir_cache
+                        .borrow_mut()
+                        .entry(parent.to_path_buf())
+                        .or_insert_with(|| package_dir_of(&file, ctx.root, ctx.vfs))
+                        .clone()
+                });
+                let binary = package_dir.as_ref().and_then(|dir| {
                     let mut cache = target_cache.borrow_mut();
                     let targets = cache
                         .entry(dir.clone())
                         .or_insert_with(|| cargo_targets(dir, ctx.vfs));
-                    test_target_name(targets, &ctx.root.join(path))
+                    test_target_name(targets, &file)
                 });
+                if binary.is_none() && !has_test_signal(fact, &test_macros) {
+                    return None;
+                }
+
+                let package =
+                    package_dir.and_then(|dir| package_name(&dir, ctx.vfs).map(|name| (dir, name)));
 
                 if let Some(binary) = binary {
                     let filter = package
@@ -146,6 +164,26 @@ impl EnrichmentReducer for RustTestFilterEnricher {
             }
         }
     }
+}
+
+fn test_macro_names<'a>(facts: impl Iterator<Item = &'a FileFact>) -> HashSet<String> {
+    facts
+        .filter_map(|fact| fact.annotations.get(&RUST_TEST_MACRO_DEFS))
+        .flatten()
+        .collect()
+}
+
+fn has_test_signal(fact: &FileFact, test_macros: &HashSet<String>) -> bool {
+    let has_module: bool = fact.annotations.get(&RUST_HAS_TEST_MODULE).unwrap_or(false);
+    let test_count: u32 = fact.annotations.get(&RUST_TEST_FN_COUNT).unwrap_or(0);
+    let macro_test_count: u32 = fact.annotations.get(&RUST_MACRO_TEST_COUNT).unwrap_or(0);
+    has_module
+        || test_count > 0
+        || macro_test_count > 0
+        || fact
+            .annotations
+            .get(&RUST_ITEM_MACRO_CALLS)
+            .is_some_and(|calls| calls.iter().any(|call| test_macros.contains(call)))
 }
 
 /// Derives the Rust module path from a root-relative file path.
@@ -215,15 +253,6 @@ fn test_target_name(targets: &[CargoTarget], file: &Path) -> Option<String> {
         .iter()
         .find(|t| t.kind == TargetKind::Test && t.root == file)
         .map(|t| t.name.clone())
-}
-
-/// Finds the package directory and Cargo package name for a file by reading
-/// the `Cargo.toml` of the nearest enclosing package.
-fn find_package(root_relative_path: &str, ctx: &ReducerContext<'_>) -> Option<(PathBuf, String)> {
-    let file = ctx.root.join(root_relative_path);
-    let dir = package_dir_of(&file, ctx.root, ctx.vfs)?;
-    let name = package_name(&dir, ctx.vfs)?;
-    Some((dir, name))
 }
 
 #[cfg(test)]

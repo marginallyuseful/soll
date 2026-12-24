@@ -6,6 +6,12 @@
 //!   one `#[cfg(test)] mod ... { ... }` block.
 //! - `"rust.test_fn_count"` (`u32`) — total count of `#[test]` function items
 //!   anywhere in the file (including inside test modules).
+//! - `"rust.macro_test_count"` (`u32`) — count of `#[test]` attributes inside
+//!   macro bodies and macro invocations, where no function item is visible.
+//! - `"rust.test_macro_defs"` (`Vec<String>`) — names of `macro_rules!`
+//!   definitions whose body holds a `#[test]` attribute.
+//! - `"rust.item_macro_calls"` (`Vec<String>`) — names of macros invoked at item
+//!   position, so that a consumer can match them to test macros of other files.
 //!
 //! These annotations enable downstream tools to quickly identify test files
 //! without re-parsing the source.
@@ -28,6 +34,26 @@ pub const RUST_HAS_TEST_MODULE: AnnotationKey<bool> =
 /// The value is a `u32`. A count of zero means no test functions were found.
 pub const RUST_TEST_FN_COUNT: AnnotationKey<u32> =
     AnnotationKey::new("rust.test_fn_count", TypeTag::U32);
+
+/// Typed annotation key for the count of `#[test]` attributes inside macro token trees.
+///
+/// The value is a `u32`. It covers `macro_rules!` bodies and macro invocations such
+/// as `proptest!`, where the tree has no `function_item` for the test.
+pub const RUST_MACRO_TEST_COUNT: AnnotationKey<u32> =
+    AnnotationKey::new("rust.macro_test_count", TypeTag::U32);
+
+/// Typed annotation key for the names of `macro_rules!` definitions that generate tests.
+///
+/// The value is a sorted `Vec<String>` without duplicates.
+pub const RUST_TEST_MACRO_DEFS: AnnotationKey<Vec<String>> =
+    AnnotationKey::new("rust.test_macro_defs", TypeTag::VecString);
+
+/// Typed annotation key for the names of macros invoked at item position.
+///
+/// The value is a sorted `Vec<String>` without duplicates. A scoped path such as
+/// `crate::gen_tests!` is recorded by its last segment.
+pub const RUST_ITEM_MACRO_CALLS: AnnotationKey<Vec<String>> =
+    AnnotationKey::new("rust.item_macro_calls", TypeTag::VecString);
 
 /// The languages handled by `RustTestDetector`.
 ///
@@ -103,15 +129,35 @@ impl FactCollector for RustTestDetector {
         // Count all #[test] function items anywhere in the file.
         let test_fn_count = count_test_fns(&root, source);
 
-        if !has_test_module && test_fn_count == 0 {
+        let macros = scan_macros(&root, source);
+
+        let has_test_signal = has_test_module || test_fn_count > 0 || macros.test_count > 0;
+        if !has_test_signal && macros.calls.is_empty() {
             return CollectorOutput::default();
         }
 
         let mut output = CollectorOutput::default();
-        output
-            .annotations
-            .set(&RUST_HAS_TEST_MODULE, &has_test_module);
-        output.annotations.set(&RUST_TEST_FN_COUNT, &test_fn_count);
+        if has_test_signal {
+            output
+                .annotations
+                .set(&RUST_HAS_TEST_MODULE, &has_test_module);
+            output.annotations.set(&RUST_TEST_FN_COUNT, &test_fn_count);
+        }
+        if macros.test_count > 0 {
+            output
+                .annotations
+                .set(&RUST_MACRO_TEST_COUNT, &macros.test_count);
+        }
+        if !macros.test_defs.is_empty() {
+            output
+                .annotations
+                .set(&RUST_TEST_MACRO_DEFS, &macros.test_defs);
+        }
+        if !macros.calls.is_empty() {
+            output
+                .annotations
+                .set(&RUST_ITEM_MACRO_CALLS, &macros.calls);
+        }
         output
     }
 }
@@ -119,6 +165,101 @@ impl FactCollector for RustTestDetector {
 // ---------------------------------------------------------------------------
 // AST walking helpers
 // ---------------------------------------------------------------------------
+
+#[derive(Default)]
+struct MacroScan {
+    test_count: u32,
+    test_defs: Vec<String>,
+    calls: Vec<String>,
+}
+
+/// Walks the tree once and collects the macro facts of the file.
+///
+/// Counts `#[test]` attribute token pairs inside token trees, names the
+/// `macro_rules!` definitions that hold one, and names the macros invoked at item
+/// position (children of the source file or of a module body).
+fn scan_macros(root: &tree_sitter::Node<'_>, source: &[u8]) -> MacroScan {
+    let mut scan = MacroScan::default();
+    scan_macros_in_node(root, source, &mut scan);
+    scan.test_defs.sort();
+    scan.test_defs.dedup();
+    scan.calls.sort();
+    scan.calls.dedup();
+    scan
+}
+
+fn scan_macros_in_node(node: &tree_sitter::Node<'_>, source: &[u8], scan: &mut MacroScan) {
+    match node.kind() {
+        "token_tree" | "token_tree_pattern" => {
+            scan.test_count += count_test_attribute_tokens(node, source);
+        }
+        "macro_definition" => {
+            let before = scan.test_count;
+            scan_children(node, source, scan);
+            if scan.test_count > before {
+                if let Some(name) = node
+                    .child_by_field_name("name")
+                    .and_then(|n| n.utf8_text(source).ok())
+                {
+                    scan.test_defs.push(name.to_owned());
+                }
+            }
+            return;
+        }
+        "macro_invocation" => {
+            let item_position = is_item_position(node);
+            if item_position {
+                if let Some(name) = node
+                    .child_by_field_name("macro")
+                    .and_then(|n| n.utf8_text(source).ok())
+                    .and_then(|path| path.rsplit("::").next())
+                {
+                    scan.calls.push(name.trim().to_owned());
+                }
+            }
+        }
+        _ => {}
+    }
+    scan_children(node, source, scan);
+}
+
+fn is_item_position(invocation: &tree_sitter::Node<'_>) -> bool {
+    let mut parent = invocation.parent();
+    if parent.is_some_and(|p| p.kind() == "expression_statement") {
+        parent = parent.and_then(|p| p.parent());
+    }
+    parent.is_some_and(|p| matches!(p.kind(), "source_file" | "declaration_list"))
+}
+
+fn scan_children(node: &tree_sitter::Node<'_>, source: &[u8], scan: &mut MacroScan) {
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        scan_macros_in_node(&child, source, scan);
+    }
+}
+
+/// Counts the `#` tokens in `tree` that are followed by a `[test]` token tree.
+fn count_test_attribute_tokens(tree: &tree_sitter::Node<'_>, source: &[u8]) -> u32 {
+    let children: Vec<tree_sitter::Node<'_>> = {
+        let mut cursor = tree.walk();
+        tree.children(&mut cursor).collect()
+    };
+    let mut count = 0;
+    for pair in children.windows(2) {
+        let [hash, bracket] = pair else { continue };
+        let is_test = hash.kind() == "#"
+            && bracket.kind() == "token_tree"
+            && bracket.utf8_text(source).is_ok_and(|text| {
+                text.chars()
+                    .filter(|c| !c.is_whitespace())
+                    .eq("[test]".chars())
+            });
+        if is_test {
+            count += 1;
+        }
+    }
+    count
+}
 
 /// Returns `true` when the file has at least one top-level `#[cfg(test)] mod { ... }` block.
 ///
