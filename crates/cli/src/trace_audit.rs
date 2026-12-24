@@ -401,6 +401,10 @@ pub struct AuditReport {
     pub misses: Vec<Miss>,
     /// Closure files that the run did not read, sorted.
     pub over_selections: Vec<String>,
+    /// The number of inputs that `--record` stored. It is 0 when the run
+    /// failed and the stored trace was removed. Absent without `--record`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recorded_inputs: Option<usize>,
 }
 
 /// Maps an absolute traced path to its repository paths.
@@ -543,6 +547,9 @@ pub fn render_text(report: &AuditReport) -> String {
     ));
     for path in &report.over_selections {
         out.push_str(&format!("  {path}\n"));
+    }
+    if let Some(recorded) = report.recorded_inputs {
+        out.push_str(&format!("recorded inputs: {recorded}\n"));
     }
     out
 }

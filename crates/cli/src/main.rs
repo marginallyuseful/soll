@@ -58,6 +58,9 @@ use soll_cli::trace_audit::{
     TraceSession,
 };
 use soll_cli::trace_batch::{read_trace_in_order, split_by_test, write_test_list, AuditBatchData};
+use soll_cli::trace_skip::{
+    record_run, select_tests, SelectionMode, TestSelection, TracedAffectedData,
+};
 use soll_cli_inspect::output::{
     DisplayFilter, InspectData, InspectOptions, OutputFormat, StructuralFilter,
 };
@@ -135,6 +138,13 @@ struct AuditArgs {
     /// Print the report as a JSON envelope.
     #[arg(long)]
     json: bool,
+
+    /// Store the traced inputs of each test with a content hash when the command exits 0.
+    ///
+    /// A command that fails removes the stored trace of each test. `affected --trace`
+    /// reads the store.
+    #[arg(long)]
+    record: bool,
 
     /// The command and its arguments.
     #[arg(last = true, required = true, num_args = 1..)]
@@ -333,6 +343,19 @@ struct AffectedArgs {
     /// The resulting pipeline uses ExactMatchReducer and the TypeScript replay with no collectors.
     #[arg(long)]
     core_only: bool,
+
+    /// Add `data.tests`: the test files to run, each with its reasons.
+    ///
+    /// The list is the union of the static answer and the trace rule. The trace
+    /// rule selects a test file that has no stored trace or whose traced
+    /// inputs changed since the traced run. Record a trace with
+    /// `soll audit --record`.
+    #[arg(long)]
+    trace: bool,
+
+    /// Like `--trace`, with the trace rule alone in `data.tests`.
+    #[arg(long)]
+    trace_only: bool,
 
     #[arg(
         long,
@@ -638,6 +661,14 @@ fn run_audit(args: AuditArgs) -> Result<(), String> {
     for ((test, closure), records) in tests.into_iter().zip(&closures).zip(&record_lists) {
         check_trace(&test, &roots, records)?;
         let (misses, over_selections, traced_paths) = audit_trace(&test, &roots, closure, records);
+        let recorded_inputs = if args.record {
+            Some(
+                record_run(&root, &roots, &test, run.exit_code, records)
+                    .map_err(|e| format!("cannot record the trace of {test}: {e}"))?,
+            )
+        } else {
+            None
+        };
         reports.push(AuditReport {
             test,
             command: args.command.clone(),
@@ -646,6 +677,7 @@ fn run_audit(args: AuditArgs) -> Result<(), String> {
             traced_paths,
             misses,
             over_selections,
+            recorded_inputs,
         });
     }
     if batched {
@@ -1205,13 +1237,42 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
 
     let has_errors = !errors.is_empty();
 
-    let response = CliResponse::ok(
-        data,
-        errors,
-        phase_timing(timing_to_output(&timing, affected_ms)),
-    )
-    .with_warnings(warnings);
-    response.print_timed(output_start);
+    let trace_tests: Option<Vec<TestSelection>> = if args.trace || args.trace_only {
+        let mode = if args.trace_only {
+            SelectionMode::TraceOnly
+        } else {
+            SelectionMode::Union
+        };
+        let static_selected: std::collections::HashSet<String> = affected
+            .all_files()
+            .iter()
+            .filter_map(|&fid| graph.node(fid))
+            .map(|node| node.path.as_str().to_owned())
+            .collect();
+        let graph_paths = graph.nodes_by_path().map(|node| node.path.as_str());
+        Some(
+            select_tests(&graph_input.root, graph_paths, &static_selected, mode)
+                .map_err(|e| format!("cannot read the trace store: {e}"))?,
+        )
+    } else {
+        None
+    };
+    let timing_output = phase_timing(timing_to_output(&timing, affected_ms));
+    match trace_tests {
+        Some(tests) => CliResponse::ok(
+            TracedAffectedData {
+                affected: data,
+                tests,
+            },
+            errors,
+            timing_output,
+        )
+        .with_warnings(warnings)
+        .print_timed(output_start),
+        None => CliResponse::ok(data, errors, timing_output)
+            .with_warnings(warnings)
+            .print_timed(output_start),
+    }
 
     // Wait for the background cache flush to finish before the process exits.
     if let Some(handle) = flush_handle {
