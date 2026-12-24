@@ -92,6 +92,9 @@ impl EnrichmentReducer for RustTestFilterEnricher {
     ///   `test()` filter scoped to that module. A file has tests when the detector
     ///   saw a test module, a `#[test]` function, a `#[test]` inside a macro, or an
     ///   item-level call of a macro that another file defines with a `#[test]`.
+    ///   A file that defines such a macro, and another file invokes it, gets the
+    ///   whole-package filter, because a textual macro scope has no import edge to
+    ///   the files that invoke the macro.
     /// - **Integration tests** (the root file of a Cargo test target): takes the
     ///   binary name from [`cargo_targets`] and builds a `binary()` filter
     ///   targeting that test binary. The filter does not depend on the detector,
@@ -102,7 +105,8 @@ impl EnrichmentReducer for RustTestFilterEnricher {
             RefCell::new(HashMap::new());
         let package_dir_cache: RefCell<HashMap<PathBuf, Option<PathBuf>>> =
             RefCell::new(HashMap::new());
-        let test_macros = test_macro_names(ctx.facts.iter().map(|(_, fact)| fact));
+        let all_facts: Vec<&FileFact> = ctx.facts.iter().map(|(_, fact)| fact).collect();
+        let test_macros = TestMacros::collect(&all_facts);
         let entries: Vec<(FileId, String, Option<String>)> = ctx
             .facts
             .iter()
@@ -141,7 +145,7 @@ impl EnrichmentReducer for RustTestFilterEnricher {
                     Some((fact.file_id, String::new(), filter))
                 } else if let Some(module_path) = derive_module_path(path) {
                     let filter = package.as_ref().map(|(_, pkg)| {
-                        if module_path.is_empty() {
+                        if module_path.is_empty() || test_macros.defined_in_use_elsewhere(fact) {
                             format!("package({pkg})")
                         } else {
                             format!("package({pkg}) & test(/^{module_path}::/)")
@@ -166,14 +170,52 @@ impl EnrichmentReducer for RustTestFilterEnricher {
     }
 }
 
-fn test_macro_names<'a>(facts: impl Iterator<Item = &'a FileFact>) -> HashSet<String> {
-    facts
-        .filter_map(|fact| fact.annotations.get(&RUST_TEST_MACRO_DEFS))
-        .flatten()
-        .collect()
+struct TestMacros {
+    defined: HashSet<String>,
+    foreign_callers: HashSet<String>,
 }
 
-fn has_test_signal(fact: &FileFact, test_macros: &HashSet<String>) -> bool {
+impl TestMacros {
+    fn collect(facts: &[&FileFact]) -> Self {
+        let defined: HashSet<String> = facts
+            .iter()
+            .filter_map(|fact| fact.annotations.get(&RUST_TEST_MACRO_DEFS))
+            .flatten()
+            .collect();
+        let mut foreign_callers: HashSet<String> = HashSet::new();
+        for fact in facts {
+            let own_defs = fact
+                .annotations
+                .get(&RUST_TEST_MACRO_DEFS)
+                .unwrap_or_default();
+            foreign_callers.extend(
+                fact.annotations
+                    .get(&RUST_ITEM_MACRO_CALLS)
+                    .into_iter()
+                    .flatten()
+                    .filter(|call| defined.contains(call) && !own_defs.contains(call)),
+            );
+        }
+        Self {
+            defined,
+            foreign_callers,
+        }
+    }
+
+    fn is_defined(&self, name: &str) -> bool {
+        self.defined.contains(name)
+    }
+
+    fn defined_in_use_elsewhere(&self, fact: &FileFact) -> bool {
+        fact.annotations
+            .get(&RUST_TEST_MACRO_DEFS)
+            .into_iter()
+            .flatten()
+            .any(|name| self.foreign_callers.contains(&name))
+    }
+}
+
+fn has_test_signal(fact: &FileFact, test_macros: &TestMacros) -> bool {
     let has_module: bool = fact.annotations.get(&RUST_HAS_TEST_MODULE).unwrap_or(false);
     let test_count: u32 = fact.annotations.get(&RUST_TEST_FN_COUNT).unwrap_or(0);
     let macro_test_count: u32 = fact.annotations.get(&RUST_MACRO_TEST_COUNT).unwrap_or(0);
@@ -183,7 +225,7 @@ fn has_test_signal(fact: &FileFact, test_macros: &HashSet<String>) -> bool {
         || fact
             .annotations
             .get(&RUST_ITEM_MACRO_CALLS)
-            .is_some_and(|calls| calls.iter().any(|call| test_macros.contains(call)))
+            .is_some_and(|calls| calls.iter().any(|call| test_macros.is_defined(call)))
 }
 
 /// Derives the Rust module path from a root-relative file path.
