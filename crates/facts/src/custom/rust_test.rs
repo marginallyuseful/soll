@@ -190,7 +190,7 @@ fn scan_macros(root: &tree_sitter::Node<'_>, source: &[u8]) -> MacroScan {
 
 fn scan_macros_in_node(node: &tree_sitter::Node<'_>, source: &[u8], scan: &mut MacroScan) {
     match node.kind() {
-        "token_tree" | "token_tree_pattern" => {
+        "token_tree" | "token_tree_pattern" | "token_repetition" | "token_repetition_pattern" => {
             scan.test_count += count_test_attribute_tokens(node, source);
         }
         "macro_definition" => {
