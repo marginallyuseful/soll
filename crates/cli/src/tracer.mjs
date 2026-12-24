@@ -32,10 +32,11 @@ if (traceDir && !globalThis.__sollTraceInstalled) {
     } catch {}
   };
 
-  const readsOnly = (flags) => {
-    if (flags === undefined || flags === null) return true;
-    if (typeof flags === "number") return (flags & 3) === fs.constants.O_RDONLY;
-    return flags === "r" || flags === "rs" || flags === "sr";
+  const canRead = (flags) => {
+    if (typeof flags === "function" || flags === undefined || flags === null) return true;
+    if (typeof flags === "number") return (flags & 3) !== fs.constants.O_WRONLY;
+    if (typeof flags === "string") return flags.includes("r") || flags.includes("+");
+    return true;
   };
 
   const wrap = (owner, name, kind, accepts = () => true) => {
@@ -47,17 +48,17 @@ if (traceDir && !globalThis.__sollTraceInstalled) {
     };
   };
 
-  const streamReadsOnly = (options) => readsOnly(typeof options === "object" ? options?.flags : undefined);
+  const streamCanRead = (options) => canRead(typeof options === "object" ? options?.flags : undefined);
 
   for (const owner of [fs, fsp]) {
     wrap(owner, "readFile", "read");
     wrap(owner, "readdir", "readdir");
-    wrap(owner, "open", "read", readsOnly);
+    wrap(owner, "open", "read", canRead);
   }
   wrap(fs, "readFileSync", "read");
   wrap(fs, "readdirSync", "readdir");
-  wrap(fs, "openSync", "read", readsOnly);
-  wrap(fs, "createReadStream", "read", streamReadsOnly);
+  wrap(fs, "openSync", "read", canRead);
+  wrap(fs, "createReadStream", "read", streamCanRead);
   syncBuiltinESMExports();
 
   if (typeof module.registerHooks === "function") {
