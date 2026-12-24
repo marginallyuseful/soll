@@ -159,23 +159,28 @@ pub fn entry_from_records(
     TraceEntry::new(test.to_owned(), inputs)
 }
 
-/// Stores the trace of a run that passed, and removes the stored trace of a
-/// run that failed, so that the test is untraced until a run passes. Returns
-/// the number of stored inputs.
+/// Stores the trace of a run that `passed` with a complete trace, and removes
+/// the stored trace otherwise, so that the test is untraced until a run passes.
+/// Returns the number of stored inputs.
 pub fn record_run(
     root: &Path,
     roots: &[PathBuf],
     test: &str,
-    exit_code: Option<i32>,
+    passed: bool,
     records: &[TraceRecord],
 ) -> io::Result<usize> {
-    if exit_code != Some(0) {
+    if !passed {
         remove_entry(root, test)?;
         return Ok(0);
     }
     let entry = entry_from_records(root, roots, test, records);
     write_entry(root, &entry)?;
     Ok(entry.inputs.len())
+}
+
+/// Removes the stored trace of each test, so that each test is untraced.
+pub fn forget_tests(root: &Path, tests: &[String]) -> io::Result<()> {
+    tests.iter().try_for_each(|test| remove_entry(root, test))
 }
 
 fn has_test_name(path: &str) -> bool {

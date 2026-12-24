@@ -57,9 +57,11 @@ use soll_cli::trace_audit::{
     audit as audit_trace, check_trace, render_text, run_traced, static_closure, AuditReport,
     TraceSession,
 };
-use soll_cli::trace_batch::{read_trace_in_order, split_by_test, write_test_list, AuditBatchData};
+use soll_cli::trace_batch::{
+    read_trace_in_order, split_by_test, test_runs, write_test_list, AuditBatchData, TestRun,
+};
 use soll_cli::trace_skip::{
-    record_run, select_tests, SelectionMode, TestSelection, TracedAffectedData,
+    forget_tests, record_run, select_tests, SelectionMode, TestSelection, TracedAffectedData,
 };
 use soll_cli_inspect::output::{
     DisplayFilter, InspectData, InspectOptions, OutputFormat, StructuralFilter,
@@ -652,18 +654,35 @@ fn run_audit(args: AuditArgs) -> Result<(), String> {
             roots.push(canonical);
         }
     }
-    let record_lists = if batched {
-        split_by_test(&read_trace_in_order(session.trace_dir()), &roots, &tests)
-    } else {
-        vec![session.records()]
+    let trace = batched.then(|| read_trace_in_order(session.trace_dir()));
+    let record_lists = match &trace {
+        Some(trace) => split_by_test(trace, &roots, &tests),
+        None => vec![session.records()],
     };
+    let runs: Vec<TestRun> = match &trace {
+        Some(trace) => test_runs(trace, &roots, &tests),
+        None => Vec::new(),
+    };
+    if let Err(message) = verify_traces(&tests, &roots, &record_lists, &runs) {
+        if args.record {
+            forget_tests(&root, &tests)
+                .map_err(|e| format!("{message}; cannot remove the stored traces: {e}"))?;
+        }
+        return Err(message);
+    }
     let mut reports = Vec::new();
-    for ((test, closure), records) in tests.into_iter().zip(&closures).zip(&record_lists) {
-        check_trace(&test, &roots, records)?;
+    for (index, ((test, closure), records)) in tests
+        .into_iter()
+        .zip(&closures)
+        .zip(&record_lists)
+        .enumerate()
+    {
         let (misses, over_selections, traced_paths) = audit_trace(&test, &roots, closure, records);
         let recorded_inputs = if args.record {
+            let complete = runs.get(index).is_none_or(|run| !run.shares_unit);
+            let passed = run.exit_code == Some(0) && complete;
             Some(
-                record_run(&root, &roots, &test, run.exit_code, records)
+                record_run(&root, &roots, &test, passed, records)
                     .map_err(|e| format!("cannot record the trace of {test}: {e}"))?,
             )
         } else {
@@ -695,6 +714,23 @@ fn run_audit(args: AuditArgs) -> Result<(), String> {
         }
     }
     graph_input.wait_for_flush();
+    Ok(())
+}
+
+fn verify_traces(
+    tests: &[String],
+    roots: &[PathBuf],
+    record_lists: &[Vec<soll_cli::trace_audit::TraceRecord>],
+    runs: &[TestRun],
+) -> Result<(), String> {
+    for (index, (test, records)) in tests.iter().zip(record_lists).enumerate() {
+        check_trace(test, roots, records)?;
+        if runs.get(index).is_some_and(|run| !run.started) {
+            return Err(format!(
+                "no start record of the test file {test}: the batched run did not start it in a traced process"
+            ));
+        }
+    }
     Ok(())
 }
 

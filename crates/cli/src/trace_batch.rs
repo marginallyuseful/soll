@@ -70,20 +70,8 @@ pub fn split_by_test(
     roots: &[PathBuf],
     tests: &[String],
 ) -> Vec<Vec<TraceRecord>> {
-    let mut units: BTreeMap<(u32, u32), Vec<&TraceRecord>> = BTreeMap::new();
-    for record in records {
-        units
-            .entry((record.pid, record.tid))
-            .or_default()
-            .push(record);
-    }
-    let started_test = |record: &TraceRecord| -> Option<usize> {
-        if record.kind != TraceKind::Test {
-            return None;
-        }
-        let paths = repository_paths(roots, &record.path);
-        tests.iter().position(|test| paths.contains(test))
-    };
+    let units = group_units(records);
+    let started_test = |record: &TraceRecord| started_test(record, roots, tests);
     let mut per_test: Vec<Vec<TraceRecord>> = vec![Vec::new(); tests.len()];
     let mut shared: Vec<&TraceRecord> = Vec::new();
     for unit in units.values() {
@@ -154,6 +142,61 @@ pub fn split_by_test(
         }
     }
     per_test
+}
+
+fn group_units(records: &[TraceRecord]) -> BTreeMap<(u32, u32), Vec<&TraceRecord>> {
+    let mut units: BTreeMap<(u32, u32), Vec<&TraceRecord>> = BTreeMap::new();
+    for record in records {
+        units
+            .entry((record.pid, record.tid))
+            .or_default()
+            .push(record);
+    }
+    units
+}
+
+fn started_test(record: &TraceRecord, roots: &[PathBuf], tests: &[String]) -> Option<usize> {
+    if record.kind != TraceKind::Test {
+        return None;
+    }
+    let paths = repository_paths(roots, &record.path);
+    tests.iter().position(|test| paths.contains(test))
+}
+
+/// How a batched run started one test file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TestRun {
+    /// A process or worker thread wrote a `test` record of the file.
+    pub started: bool,
+    /// The unit that ran the file also ran another listed test file. The
+    /// files share one module cache, so a module that the first file loaded is
+    /// missing from the records of the later files.
+    pub shares_unit: bool,
+}
+
+/// Reports for each entry of `tests` how the run started it, in the order of
+/// `tests`.
+pub fn test_runs(records: &[TraceRecord], roots: &[PathBuf], tests: &[String]) -> Vec<TestRun> {
+    let mut runs = vec![
+        TestRun {
+            started: false,
+            shares_unit: false,
+        };
+        tests.len()
+    ];
+    for unit in group_units(records).values() {
+        let mut ran: Vec<usize> = unit
+            .iter()
+            .filter_map(|record| started_test(record, roots, tests))
+            .collect();
+        ran.sort_unstable();
+        ran.dedup();
+        for &index in &ran {
+            runs[index].started = true;
+            runs[index].shares_unit |= ran.len() > 1;
+        }
+    }
+    runs
 }
 
 fn module_paths<'a>(
