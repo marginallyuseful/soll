@@ -945,3 +945,124 @@ fn a_deletion_of_a_path_that_was_never_in_the_graph_exits_zero_with_a_base() {
         );
     }
 }
+
+fn clone_of(source: &Path) -> TempDir {
+    let clone = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    git(
+        clone.path(),
+        &["clone", "--quiet", &source.to_string_lossy(), "."],
+    );
+    clone
+}
+
+fn detached_checkout_with_only_origin_main(
+    keep_origin_head: bool,
+    deleted: &[&str],
+) -> (TempDir, TempDir) {
+    let origin = pull_request_branch();
+    git(origin.path(), &["checkout", "--quiet", "main"]);
+    let checkout = clone_of(origin.path());
+    git(checkout.path(), &["checkout", "--quiet", "-b", "pr"]);
+    commit_deletion(checkout.path(), deleted);
+    git(checkout.path(), &["checkout", "--quiet", "--detach"]);
+    git(
+        checkout.path(),
+        &["branch", "--quiet", "--delete", "main", "pr"],
+    );
+    if !keep_origin_head {
+        git(
+            checkout.path(),
+            &["remote", "set-head", "origin", "--delete"],
+        );
+    }
+    (origin, checkout)
+}
+
+#[test]
+fn a_deleted_readme_in_a_detached_checkout_with_only_origin_main_exits_zero() {
+    for keep_origin_head in [true, false] {
+        let (_origin, checkout) =
+            detached_checkout_with_only_origin_main(keep_origin_head, &["README.md"]);
+        assert_exit_zero_and_nothing_selected(
+            checkout.path(),
+            &["--changed", "README.md", "--task", "test", "--strict"],
+            &format!("origin head kept: {keep_origin_head}"),
+        );
+    }
+}
+
+#[test]
+fn a_deleted_readme_in_a_linked_worktree_exits_zero() {
+    let main_checkout = pull_request_branch();
+    git(main_checkout.path(), &["checkout", "--quiet", "main"]);
+    let worktrees = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let worktree = worktrees.path().join("linked");
+    git(
+        main_checkout.path(),
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "feature",
+            &worktree.to_string_lossy(),
+        ],
+    );
+    commit_deletion(&worktree, &["README.md"]);
+    assert_exit_zero_and_nothing_selected(
+        &worktree,
+        &["--changed", "README.md", "--task", "test", "--strict"],
+        "linked worktree",
+    );
+}
+
+#[test]
+fn a_deleted_readme_and_a_deleted_file_with_importers_in_a_detached_checkout_select_the_importers()
+{
+    let (_origin, checkout) =
+        detached_checkout_with_only_origin_main(true, &["README.md", "src/b.ts"]);
+    let (envelope, status) = soll_affected_with_status(
+        checkout.path(),
+        &[
+            "--changed",
+            "README.md",
+            "--changed",
+            "src/b.ts",
+            "--task",
+            "test",
+        ],
+    );
+    assert_eq!(status, Some(0), "errors {}", envelope["errors"]);
+    assert_eq!(files_of(&envelope), set(&["src/a.ts", "test/a.test.ts"]));
+}
+
+#[test]
+fn an_unresolved_path_next_to_a_deleted_file_keeps_the_selection_and_fails_closed() {
+    let (_origin, checkout) =
+        detached_checkout_with_only_origin_main(true, &["README.md", "src/b.ts"]);
+    let (envelope, status) = soll_affected_with_status(
+        checkout.path(),
+        &[
+            "--changed",
+            "src/b.ts",
+            "--changed",
+            "src/ghost.ts",
+            "--task",
+            "test",
+        ],
+    );
+    let report = format!("errors {}, ok {}", envelope["errors"], envelope["ok"]);
+    assert_eq!(status, Some(1), "{report}");
+    assert_eq!(envelope["ok"], Value::Bool(false), "{report}");
+    assert_eq!(
+        files_of(&envelope),
+        set(&["src/a.ts", "test/a.test.ts"]),
+        "{report}"
+    );
+    let errors = envelope["errors"].to_string();
+    assert!(
+        errors.contains("CHANGED_FILE_NOT_IN_GRAPH") && errors.contains("src/ghost.ts"),
+        "{report}"
+    );
+    assert!(!errors.contains("src/b.ts"), "{report}");
+}
