@@ -122,7 +122,7 @@ enum Command {
 /// report lists each traced read outside the static closure of that test and
 /// each closure file that the run did not read. The exit code is 0 when the
 /// audit ran, also with misses, and non-zero when the command cannot start.
-/// The static closure uses the test task by default.
+/// The static closure is the closure that test selection uses.
 #[derive(Args, Debug)]
 struct AuditArgs {
     /// The test file that the command runs, relative to the current directory.
@@ -132,14 +132,6 @@ struct AuditArgs {
     /// Print the report as a JSON envelope.
     #[arg(long)]
     json: bool,
-
-    #[arg(
-        long,
-        value_enum,
-        default_value_t = TaskArg::Test,
-        help = "Task of the static closure: test follows runtime edges and does not prune; typecheck prunes through barrels"
-    )]
-    task: TaskArg,
 
     /// The command and its arguments.
     #[arg(last = true, required = true, num_args = 1..)]
@@ -593,12 +585,10 @@ fn run_audit(args: AuditArgs) -> Result<(), String> {
                 args.test.display()
             )
         })?;
-    let task: SelectionTask = args.task.into();
     let closure = static_closure(
         &graph_input.result.graph,
         &graph_input.result.interner,
         &test,
-        task,
     )
     .ok_or_else(|| format!("test file not in graph: {test}"))?;
 
@@ -622,10 +612,6 @@ fn run_audit(args: AuditArgs) -> Result<(), String> {
         test,
         command: args.command,
         exit_code: run.exit_code,
-        task: match args.task {
-            TaskArg::Test => "test".to_string(),
-            TaskArg::Typecheck => "typecheck".to_string(),
-        },
         traced_paths,
         misses,
         over_selections,

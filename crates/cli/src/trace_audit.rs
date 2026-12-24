@@ -225,9 +225,9 @@ pub fn check_node_version(version: &str) -> Result<(), String> {
 }
 
 /// Returns the static closure of `test`: the files whose change makes
-/// `AffectedSet::compute` select the test, and the test itself.
+/// `AffectedSet::compute_for_tests` select the test, and the test itself.
 ///
-/// The closure follows the graph edges that `task` follows. It leaves out the
+/// The closure follows the graph edges that test selection follows. It leaves out the
 /// directory dependents, the manifest deopts and the Python taint rule that
 /// `soll affected` applies after the graph step. Returns `None` when the test
 /// is not a node of the graph.
@@ -235,14 +235,16 @@ pub fn static_closure(
     graph: &ImportGraph,
     interner: &Interner,
     test: &str,
-    task: SelectionTask,
 ) -> Option<BTreeSet<String>> {
     let test_id = FileId::new(interner.lookup(test)?);
     graph.node(test_id)?;
     let mut candidates: HashSet<FileId> = HashSet::from([test_id]);
     let mut queue: VecDeque<FileId> = VecDeque::from([test_id]);
     while let Some(current) = queue.pop_front() {
-        for edge in graph.imports(current).filter(|e| task.follows(e)) {
+        for edge in graph
+            .imports(current)
+            .filter(|e| SelectionTask::Test.follows(e))
+        {
             if graph.node(edge.to).is_some() && candidates.insert(edge.to) {
                 queue.push_back(edge.to);
             }
@@ -252,7 +254,7 @@ pub fn static_closure(
         .into_iter()
         .filter(|&candidate| {
             candidate == test_id
-                || AffectedSet::compute(&[candidate], graph, task).is_affected(test_id)
+                || AffectedSet::compute_for_tests(&[candidate], graph).is_affected(test_id)
         })
         .filter_map(|candidate| graph.node(candidate))
         .map(|node| node.path.as_str().to_owned())
@@ -353,8 +355,6 @@ pub struct AuditReport {
     pub command: Vec<String>,
     /// The exit code of the command, `null` when a signal ended it.
     pub exit_code: Option<i32>,
-    /// The selection task of the static closure.
-    pub task: String,
     /// The number of distinct repository paths that the run accessed.
     pub traced_paths: usize,
     /// Traced reads outside the static closure, sorted by path.
@@ -477,7 +477,6 @@ pub fn render_text(report: &AuditReport) -> String {
         .exit_code
         .map_or_else(|| "signal".to_string(), |c| c.to_string());
     out.push_str(&format!("exit code: {code}\n"));
-    out.push_str(&format!("selection task: {}\n", report.task));
     out.push_str(&format!("traced paths: {}\n", report.traced_paths));
     out.push_str(&format!("static misses: {}\n", report.misses.len()));
     for miss in &report.misses {
