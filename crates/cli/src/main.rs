@@ -120,7 +120,8 @@ enum Command {
 /// Runs the command after `--` with a Node preload that records module loads
 /// and file reads. The command runs the one test file named by `--test`. The
 /// report lists each traced read outside the static closure of that test and
-/// each closure file that the run did not read. The exit code is 0 when the
+/// each closure file that the run did not read. The report has `incomplete`
+/// set when the command does not exit with 0. The exit code is 0 when the
 /// audit ran, also with misses, and non-zero when the command cannot start.
 /// The static closure is the closure that test selection uses.
 #[derive(Args, Debug)]
@@ -618,6 +619,7 @@ fn run_audit(args: AuditArgs) -> Result<(), String> {
         test,
         command: args.command,
         exit_code: run.exit_code,
+        incomplete: run.exit_code != Some(0),
         traced_paths,
         misses,
         over_selections,

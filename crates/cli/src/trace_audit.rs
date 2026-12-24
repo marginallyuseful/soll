@@ -370,6 +370,10 @@ pub struct AuditReport {
     pub command: Vec<String>,
     /// The exit code of the command, `null` when a signal ended it.
     pub exit_code: Option<i32>,
+    /// `true` when the command did not exit with code 0. The run can stop
+    /// before it reads all files, so the lists of misses and over-selections
+    /// can be incomplete.
+    pub incomplete: bool,
     /// The number of distinct repository paths that the run accessed.
     pub traced_paths: usize,
     /// Traced reads outside the static closure, sorted by path.
@@ -453,6 +457,15 @@ pub fn render_text(report: &AuditReport) -> String {
         .exit_code
         .map_or_else(|| "signal".to_string(), |c| c.to_string());
     out.push_str(&format!("exit code: {code}\n"));
+    if report.incomplete {
+        let cause = report.exit_code.map_or_else(
+            || "a signal ended the command".to_string(),
+            |c| format!("the command exited with {c}"),
+        );
+        out.push_str(&format!(
+            "incomplete: {cause}, so the lists can miss files\n"
+        ));
+    }
     out.push_str(&format!("traced paths: {}\n", report.traced_paths));
     out.push_str(&format!("static misses: {}\n", report.misses.len()));
     for miss in &report.misses {

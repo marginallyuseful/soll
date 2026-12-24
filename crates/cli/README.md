@@ -56,6 +56,15 @@ miss has one class:
 - `discovery`: a directory listing.
 - `data`: any other file, for example a fixture.
 
+When the command exits with a non-zero code or a signal ends it, the report
+sets `incomplete` to `true` (the text report prints an `incomplete:` line). The
+run can stop before it reads all files, so the lists of misses and
+over-selections can be incomplete.
+
+`soll audit` runs on node 22.23.0 and later 22, 24.12.0 and later 24, 25.1.0 and
+later 25, and 26.0.0 and later. It refuses other versions, see
+[trace coverage](../../docs/trace-coverage.md).
+
 The command exits 0 when the audit ran, also with misses. It exits non-zero when
 node or the command cannot start. The trace format is documented on
 `soll_cli::trace_audit::TraceRecord`.
