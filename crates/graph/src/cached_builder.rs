@@ -544,7 +544,6 @@ impl CachedGraphBuilder {
 
         // Phase 1: Discover source files.
         let discovery_start = Instant::now();
-        let explicit_files = self.files_override.is_some();
         let mut snapshot = discover_sources(
             &self.root,
             self.files_override,
@@ -552,7 +551,7 @@ impl CachedGraphBuilder {
             self.discovery_mode,
         )?;
         let restored_contents = match &self.restore {
-            Some((candidates, revision)) if !explicit_files => restore_deleted_paths(
+            Some((candidates, revision)) => restore_deleted_paths(
                 &self.root,
                 &mut snapshot,
                 candidates,
@@ -1094,6 +1093,70 @@ fn restore_deleted_paths(
             }
             let content = tree.as_ref().and_then(|tree| tree.blob(&path));
             (path, content)
+        })
+        .collect()
+}
+
+/// Returns the root-relative paths of `changed` that the graph does not know and that are gone from the working tree.
+///
+/// A path may be absolute or root-relative. `is_known` tells whether the graph
+/// has a node for a root-relative path. The result is sorted and has no duplicate.
+pub fn unknown_deleted_paths(
+    root: &Path,
+    changed: &[String],
+    is_known: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let paths: std::collections::BTreeSet<String> = changed
+        .iter()
+        .filter_map(|path| {
+            let path = Path::new(path);
+            if path.is_absolute() {
+                RootRelativePath::from_absolute(&soll_core::path::normalize_path(path), root)
+                    .map(|relative| relative.as_str().to_owned())
+            } else {
+                root_relative_candidate(&path.to_string_lossy())
+            }
+        })
+        .filter(|path| !is_known(path) && std::fs::symlink_metadata(root.join(path)).is_err())
+        .collect();
+    paths.into_iter().collect()
+}
+
+/// Chooses the revision that holds the last content of the most of `paths`.
+///
+/// The candidates are `HEAD` and the merge base with the default branch.
+/// `HEAD` wins a tie. A path that the chosen revision lacks restores empty,
+/// so every importer of it stays selected.
+pub fn revision_of_deleted_paths(root: &Path, paths: &[String]) -> String {
+    let count_in = |revision: &str| {
+        RevisionTree::open(root, revision).map_or(0, |tree| {
+            paths
+                .iter()
+                .filter(|path| tree.blob(path.as_str()).is_some())
+                .count()
+        })
+    };
+    let merge_base = GitSourceDiscovery::detect_default_branch(root)
+        .ok()
+        .and_then(|branch| GitSourceDiscovery::compute_merge_base(root, &branch).ok());
+    match merge_base {
+        Some(base) if count_in(&base) > count_in("HEAD") => base,
+        _ => "HEAD".to_owned(),
+    }
+}
+
+/// Reads the content of each of `paths` at `revision`. A path that the revision lacks has `None`.
+pub fn restored_contents(
+    root: &Path,
+    paths: &[String],
+    revision: &str,
+) -> Vec<(String, Option<Vec<u8>>)> {
+    let tree = RevisionTree::open(root, revision);
+    paths
+        .iter()
+        .map(|path| {
+            let content = tree.as_ref().and_then(|tree| tree.blob(path));
+            (path.clone(), content)
         })
         .collect()
 }
