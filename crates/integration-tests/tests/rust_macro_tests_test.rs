@@ -12,6 +12,9 @@ use soll_graph::reducer::cache::ReducerCache;
 use soll_graph::SelectionTask;
 use tempfile::TempDir;
 
+const OVERSIZED_BYTES: usize = 2 * 1024 * 1024 + 1024;
+const LARGE_BYTES: usize = 150 * 1024;
+
 const LOCAL_MACRO: &str = "macro_rules! gen {\n    ($name:ident) => {\n        #[test]\n        fn $name() {}\n    };\n}\n\ngen!(first);\ngen!(second);\n";
 const REPETITION_MACRO: &str = "macro_rules! gen_all {\n    ($($name:ident),*) => {\n        $(\n            #[test]\n            fn $name() {}\n        )*\n    };\n}\n\ngen_all!(first, second);\n";
 const PROPTEST: &str = "proptest::proptest! {\n    #[test]\n    fn bounded(x in 0..5u8) {\n        assert!(x < 5);\n    }\n}\n";
@@ -89,20 +92,26 @@ fn fixture() -> TempDir {
     write(
         root,
         "crates/alpha/tests/oversized.rs",
-        &format!("#[test]\nfn runs() {{}}\n\n// {}\n", "x".repeat(110 * 1024)),
+        &format!(
+            "#[test]\nfn runs() {{}}\n\n// {}\n",
+            "x".repeat(OVERSIZED_BYTES)
+        ),
     );
     write(
         root,
         "crates/alpha/src/oversized_unit.rs",
         &format!(
             "#[cfg(test)]\nmod tests {{\n    #[test]\n    fn only_test() {{}}\n}}\n\n// {}\n",
-            "x".repeat(110 * 1024)
+            "x".repeat(OVERSIZED_BYTES)
         ),
     );
     write(
         root,
         "crates/alpha/src/oversized_plain.rs",
-        &format!("pub fn plain() {{}}\n\n// {}\n", "x".repeat(110 * 1024)),
+        &format!(
+            "pub fn plain() {{}}\n\n// {}\n",
+            "x".repeat(OVERSIZED_BYTES)
+        ),
     );
     write(
         root,
@@ -487,5 +496,71 @@ fn rust_oversized_source_file_without_a_visible_test_gets_the_package_filter() {
     assert_eq!(
         affected_filters(dir.path(), changed),
         expect(changed, "package(alpha-pkg)")
+    );
+}
+
+fn large_fixture() -> TempDir {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crates/*\"]\nresolver = \"2\"\n",
+    );
+    write(
+        root,
+        "crates/alpha/Cargo.toml",
+        "[package]\nname = \"alpha-pkg\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    write(
+        root,
+        "crates/alpha/src/lib.rs",
+        "pub mod dep;\nmod large_unit;\n",
+    );
+    write(root, "crates/alpha/src/dep.rs", "pub fn helper() {}\n");
+    write(
+        root,
+        "crates/alpha/src/large_unit.rs",
+        "#[cfg(test)]\nmod tests;\n",
+    );
+    let padding = "x".repeat(LARGE_BYTES);
+    write(
+        root,
+        "crates/alpha/src/large_unit/tests.rs",
+        &format!(
+            "use crate::dep;\n\n#[test]\nfn runs() {{\n    dep::helper();\n}}\n\n// {padding}\n"
+        ),
+    );
+    write(
+        root,
+        "crates/alpha/tests/large_target.rs",
+        &format!("use alpha_pkg::dep;\n\n#[test]\nfn runs() {{\n    dep::helper();\n}}\n\n// {padding}\n"),
+    );
+    dir
+}
+
+#[test]
+fn rust_large_source_unit_module_above_100_kib_is_selected_by_a_changed_import() {
+    let dir = large_fixture();
+    let selected = affected_filters(dir.path(), "crates/alpha/src/dep.rs");
+    assert!(
+        selected.contains(&(
+            "crates/alpha/src/large_unit/tests.rs".to_owned(),
+            "package(alpha-pkg) & test(/^large_unit::tests::/)".to_owned()
+        )),
+        "unit module missing from {selected:?}"
+    );
+}
+
+#[test]
+fn rust_large_source_test_target_above_100_kib_is_selected_by_a_changed_import() {
+    let dir = large_fixture();
+    let selected = affected_filters(dir.path(), "crates/alpha/src/dep.rs");
+    assert!(
+        selected.contains(&(
+            "crates/alpha/tests/large_target.rs".to_owned(),
+            "package(alpha-pkg) & binary(large_target)".to_owned()
+        )),
+        "test target missing from {selected:?}"
     );
 }

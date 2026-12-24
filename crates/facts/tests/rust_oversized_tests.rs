@@ -8,7 +8,7 @@ use soll_facts::types::FileFact;
 
 const RUST_OVERSIZED_KEY: AnnotationKey<bool> = AnnotationKey::new("rust.oversized", TypeTag::Bool);
 
-const PARSE_LIMIT_BYTES: usize = 100 * 1024;
+const PARSE_LIMIT_BYTES: usize = 2 * 1024 * 1024;
 
 fn source_of_size(size: usize) -> String {
     let head = "#[cfg(test)]\nmod tests {\n    #[test]\n    fn only_test() {}\n}\n// ";

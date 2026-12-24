@@ -6,7 +6,7 @@ use std::process::{Command, Output};
 
 use tempfile::TempDir;
 
-const BIG_SOURCE_BYTES: usize = 110 * 1024;
+const BIG_SOURCE_BYTES: usize = 2 * 1024 * 1024 + 1024;
 
 fn git(repository: &Path, args: &[&str]) {
     let status = Command::new("git")
