@@ -1,0 +1,486 @@
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::process::Command;
+
+use serde_json::Value;
+use tempfile::TempDir;
+
+fn git(root: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "commit.gpgsign")
+        .env("GIT_CONFIG_VALUE_0", "false")
+        .env("GIT_AUTHOR_NAME", "Fixture")
+        .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Fixture")
+        .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
+        .output()
+        .expect("git runs");
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn write_file(root: &Path, relative: &str, content: &str) {
+    let path = root.join(relative);
+    std::fs::create_dir_all(path.parent().expect("a parent directory")).expect("directories");
+    std::fs::write(path, content).expect("a fixture file");
+}
+
+fn repository(files: &[(&str, &str)]) -> TempDir {
+    let repository = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    for (path, content) in files {
+        write_file(repository.path(), path, content);
+    }
+    git(repository.path(), &["init", "--quiet"]);
+    git(repository.path(), &["add", "--all"]);
+    git(repository.path(), &["commit", "--quiet", "-m", "fixture"]);
+    repository
+}
+
+fn commit_deletion(root: &Path, paths: &[&str]) {
+    for path in paths {
+        git(root, &["rm", "--quiet", path]);
+    }
+    git(root, &["commit", "--quiet", "-m", "delete"]);
+}
+
+fn soll_affected(root: &Path, args: &[&str]) -> Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .arg("affected")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .expect("soll runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("soll printed no JSON envelope: {error}: {stdout}"))
+}
+
+fn files_of(envelope: &Value) -> BTreeSet<String> {
+    envelope["data"]["files"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the envelope has no files: {envelope}"))
+        .iter()
+        .filter_map(|file| file["path"].as_str())
+        .map(str::to_string)
+        .collect()
+}
+
+fn set(paths: &[&str]) -> BTreeSet<String> {
+    paths.iter().map(|path| (*path).to_string()).collect()
+}
+
+fn selected_since_head_parent(root: &Path, task: &str, extra: &[&str]) -> BTreeSet<String> {
+    let mut args = vec!["--base", "HEAD~1", "--task", task];
+    args.extend_from_slice(extra);
+    files_of(&soll_affected(root, &args))
+}
+
+fn assert_selected_since_head_parent(root: &Path, expected: &[&str]) {
+    for task in ["test", "typecheck"] {
+        for extra in [&[][..], &["--no-cache"][..]] {
+            let files = selected_since_head_parent(root, task, extra);
+            assert_eq!(files, set(expected), "task {task}, flags {extra:?}");
+        }
+    }
+}
+
+const RELATIVE_FILES: &[(&str, &str)] = &[
+    ("soll.toml", "[resolve]\nfile-relative = true\n"),
+    ("src/b.ts", "export const x = 1;\n"),
+    (
+        "src/a.ts",
+        "import { x } from \"./b.js\";\nexport const y = x;\n",
+    ),
+    (
+        "test/a.test.ts",
+        "import { y } from \"../src/a.js\";\nconsole.log(y);\n",
+    ),
+    ("src/unused.ts", "export const unused = 1;\n"),
+    ("src/other.ts", "export const other = 2;\n"),
+    (
+        "test/other.test.ts",
+        "import { other } from \"../src/other.js\";\nconsole.log(other);\n",
+    ),
+];
+
+#[test]
+fn a_deleted_file_selects_the_files_that_import_it_by_a_relative_path() {
+    let root = repository(RELATIVE_FILES);
+    commit_deletion(root.path(), &["src/b.ts"]);
+    assert_selected_since_head_parent(root.path(), &["src/a.ts", "test/a.test.ts"]);
+}
+
+#[test]
+fn a_deleted_file_with_no_importer_selects_no_test() {
+    let root = repository(RELATIVE_FILES);
+    commit_deletion(root.path(), &["src/unused.ts"]);
+    assert_selected_since_head_parent(root.path(), &[]);
+}
+
+#[test]
+fn a_deleted_file_does_not_select_a_test_of_another_module() {
+    let root = repository(RELATIVE_FILES);
+    commit_deletion(root.path(), &["src/b.ts"]);
+    let files = selected_since_head_parent(root.path(), "test", &[]);
+    assert!(!files.contains("test/other.test.ts"), "selected: {files:?}");
+}
+
+#[test]
+fn a_deleted_file_that_nothing_imports_raises_no_error() {
+    let root = repository(RELATIVE_FILES);
+    commit_deletion(root.path(), &["src/unused.ts"]);
+    let envelope = soll_affected(root.path(), &["--base", "HEAD~1", "--task", "test"]);
+    assert_eq!(envelope["errors"], Value::Array(Vec::new()));
+}
+
+#[test]
+fn a_deleted_file_selects_importers_through_a_tsconfig_path_alias() {
+    let root = repository(&[
+        (
+            "tsconfig.json",
+            r#"{"compilerOptions":{"baseUrl":".","paths":{"@lib/*":["src/lib/*"]}}}"#,
+        ),
+        ("src/lib/b.ts", "export const x = 1;\n"),
+        (
+            "src/a.ts",
+            "import { x } from \"@lib/b\";\nexport const y = x;\n",
+        ),
+        (
+            "test/a.test.ts",
+            "import { y } from \"../src/a\";\nconsole.log(y);\n",
+        ),
+        ("test/other.test.ts", "console.log(1);\n"),
+    ]);
+    commit_deletion(root.path(), &["src/lib/b.ts"]);
+    assert_selected_since_head_parent(root.path(), &["src/a.ts", "test/a.test.ts"]);
+}
+
+#[test]
+fn a_deleted_file_selects_importers_through_a_workspace_package_subpath() {
+    let root = repository(&[
+        (
+            "package.json",
+            r#"{"name":"acme","private":true,"workspaces":["packages/*"]}"#,
+        ),
+        (
+            "packages/lib/package.json",
+            r#"{"name":"@acme/lib","version":"1.0.0"}"#,
+        ),
+        ("packages/lib/src/util.ts", "export const util = 1;\n"),
+        ("packages/lib/src/keep.ts", "export const keep = 1;\n"),
+        (
+            "packages/app/package.json",
+            r#"{"name":"@acme/app","version":"1.0.0","dependencies":{"@acme/lib":"1.0.0"}}"#,
+        ),
+        (
+            "packages/app/src/main.ts",
+            "import { util } from \"@acme/lib/src/util\";\nexport const m = util;\n",
+        ),
+        (
+            "packages/app/test/main.test.ts",
+            "import { m } from \"../src/main\";\nconsole.log(m);\n",
+        ),
+        (
+            "packages/app/test/keep.test.ts",
+            "import { keep } from \"@acme/lib/src/keep\";\nconsole.log(keep);\n",
+        ),
+    ]);
+    commit_deletion(root.path(), &["packages/lib/src/util.ts"]);
+    assert_selected_since_head_parent(
+        root.path(),
+        &["packages/app/src/main.ts", "packages/app/test/main.test.ts"],
+    );
+}
+
+#[test]
+fn a_deleted_python_module_selects_the_tests_that_import_it() {
+    let root = repository(&[
+        ("pkg/__init__.py", ""),
+        ("pkg/mod.py", "def value():\n    return 1\n"),
+        ("pkg/other.py", "OTHER = 2\n"),
+        (
+            "tests/test_direct.py",
+            "from pkg.mod import value\n\n\ndef test_value():\n    assert value() == 1\n",
+        ),
+        (
+            "tests/test_module.py",
+            "from pkg import mod\n\n\ndef test_value():\n    assert mod.value() == 1\n",
+        ),
+        (
+            "tests/test_other.py",
+            "from pkg import other\n\n\ndef test_other():\n    assert other.OTHER == 2\n",
+        ),
+    ]);
+    commit_deletion(root.path(), &["pkg/mod.py"]);
+    let files = selected_since_head_parent(root.path(), "test", &[]);
+    assert!(
+        files.contains("tests/test_direct.py"),
+        "selected: {files:?}"
+    );
+    assert!(
+        files.contains("tests/test_module.py"),
+        "selected: {files:?}"
+    );
+    assert!(
+        !files.contains("tests/test_other.py"),
+        "selected: {files:?}"
+    );
+    assert!(!files.contains("pkg/mod.py"), "selected: {files:?}");
+}
+
+const DATA_TEST: &str = r#"import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+
+it("reads the data", () => {
+  expect(readFileSync(join(process.cwd(), "fixtures", "data.json"), "utf8")).toContain("kit");
+});
+"#;
+
+const LISTING_TEST: &str = r#"import { readdirSync } from "node:fs";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+
+it("lists the fixtures", () => {
+  expect(readdirSync(join(process.cwd(), "listed")).length).toBeGreaterThan(0);
+});
+"#;
+
+const DATA_FILES: &[(&str, &str)] = &[
+    ("fixtures/data.json", "{ \"kit\": true }\n"),
+    ("fixtures/keep.json", "{ \"keep\": true }\n"),
+    ("listed/one.json", "{ \"one\": 1 }\n"),
+    ("listed/two.json", "{ \"two\": 2 }\n"),
+    ("test/data.test.ts", DATA_TEST),
+    ("test/listing.test.ts", LISTING_TEST),
+    ("test/plain.test.ts", "console.log(1);\n"),
+];
+
+#[test]
+fn a_deleted_data_file_selects_the_test_that_reads_it() {
+    let root = repository(DATA_FILES);
+    commit_deletion(root.path(), &["fixtures/data.json"]);
+    let files = selected_since_head_parent(root.path(), "test", &[]);
+    assert!(files.contains("test/data.test.ts"), "selected: {files:?}");
+    assert!(!files.contains("test/plain.test.ts"), "selected: {files:?}");
+    assert!(!files.contains("fixtures/data.json"), "selected: {files:?}");
+}
+
+#[test]
+fn a_deleted_file_in_a_listed_directory_selects_the_test_that_lists_it() {
+    let root = repository(DATA_FILES);
+    commit_deletion(root.path(), &["listed/two.json"]);
+    let files = selected_since_head_parent(root.path(), "test", &[]);
+    assert!(
+        files.contains("test/listing.test.ts"),
+        "selected: {files:?}"
+    );
+    assert!(!files.contains("test/plain.test.ts"), "selected: {files:?}");
+    assert!(!files.contains("test/data.test.ts"), "selected: {files:?}");
+}
+
+#[test]
+fn a_renamed_file_selects_the_files_that_import_the_old_path() {
+    let root = repository(RELATIVE_FILES);
+    git(root.path(), &["mv", "src/b.ts", "src/renamed.ts"]);
+    git(root.path(), &["commit", "--quiet", "-m", "rename"]);
+    let files = selected_since_head_parent(root.path(), "test", &[]);
+    assert!(files.contains("src/a.ts"), "selected: {files:?}");
+    assert!(files.contains("test/a.test.ts"), "selected: {files:?}");
+    assert!(files.contains("src/renamed.ts"), "selected: {files:?}");
+    assert!(!files.contains("src/b.ts"), "selected: {files:?}");
+    assert!(!files.contains("test/other.test.ts"), "selected: {files:?}");
+}
+
+#[test]
+fn a_staged_deletion_passed_with_changed_selects_the_importers() {
+    let root = repository(RELATIVE_FILES);
+    git(root.path(), &["rm", "--quiet", "src/b.ts"]);
+    for task in ["test", "typecheck"] {
+        let files = files_of(&soll_affected(
+            root.path(),
+            &["--changed", "src/b.ts", "--task", task],
+        ));
+        assert_eq!(files, set(&["src/a.ts", "test/a.test.ts"]), "task {task}");
+    }
+}
+
+#[test]
+fn an_unstaged_deletion_passed_with_changed_selects_the_importers() {
+    let root = repository(RELATIVE_FILES);
+    std::fs::remove_file(root.path().join("src/b.ts")).expect("the file is removed");
+    for task in ["test", "typecheck"] {
+        let files = files_of(&soll_affected(
+            root.path(),
+            &["--changed", "src/b.ts", "--task", task],
+        ));
+        assert_eq!(files, set(&["src/a.ts", "test/a.test.ts"]), "task {task}");
+    }
+}
+
+#[test]
+fn a_committed_deletion_passed_with_changed_and_no_base_selects_the_importers() {
+    let root = repository(RELATIVE_FILES);
+    commit_deletion(root.path(), &["src/b.ts"]);
+    let files = files_of(&soll_affected(
+        root.path(),
+        &["--changed", "src/b.ts", "--task", "test"],
+    ));
+    assert_eq!(files, set(&["src/a.ts", "test/a.test.ts"]));
+}
+
+#[test]
+fn a_changed_path_that_never_existed_keeps_the_not_in_graph_error() {
+    let root = repository(RELATIVE_FILES);
+    let envelope = soll_affected(
+        root.path(),
+        &["--changed", "src/ghost.ts", "--task", "test"],
+    );
+    let errors = envelope["errors"].to_string();
+    assert!(
+        errors.contains("changed file not in graph"),
+        "errors: {errors}"
+    );
+}
+
+#[test]
+fn deleting_every_file_of_a_listed_directory_selects_the_test_that_lists_it() {
+    let root = repository(DATA_FILES);
+    commit_deletion(root.path(), &["listed/one.json", "listed/two.json"]);
+    let files = selected_since_head_parent(root.path(), "test", &[]);
+    assert!(
+        files.contains("test/listing.test.ts"),
+        "selected: {files:?}"
+    );
+    assert!(!files.contains("test/plain.test.ts"), "selected: {files:?}");
+}
+
+#[test]
+fn a_deleted_file_in_a_listed_directory_passed_with_changed_selects_the_test_that_lists_it() {
+    let root = repository(DATA_FILES);
+    git(root.path(), &["rm", "--quiet", "listed/two.json"]);
+    let files = files_of(&soll_affected(
+        root.path(),
+        &["--changed", "listed/two.json", "--task", "test"],
+    ));
+    assert!(
+        files.contains("test/listing.test.ts"),
+        "selected: {files:?}"
+    );
+    assert!(!files.contains("test/plain.test.ts"), "selected: {files:?}");
+}
+
+#[test]
+fn a_deleted_workspace_package_selects_the_files_that_import_it() {
+    let root = repository(&[
+        (
+            "package.json",
+            r#"{"name":"acme","private":true,"workspaces":["packages/*"]}"#,
+        ),
+        (
+            "packages/lib/package.json",
+            r#"{"name":"@acme/lib","version":"1.0.0"}"#,
+        ),
+        ("packages/lib/src/util.ts", "export const util = 1;\n"),
+        (
+            "packages/app/package.json",
+            r#"{"name":"@acme/app","version":"1.0.0","dependencies":{"@acme/lib":"1.0.0"}}"#,
+        ),
+        (
+            "packages/app/src/main.ts",
+            "import { util } from \"@acme/lib/src/util\";\nexport const m = util;\n",
+        ),
+        (
+            "packages/app/test/main.test.ts",
+            "import { m } from \"../src/main\";\nconsole.log(m);\n",
+        ),
+        ("packages/app/test/plain.test.ts", "console.log(1);\n"),
+    ]);
+    git(root.path(), &["rm", "--quiet", "-r", "packages/lib"]);
+    git(
+        root.path(),
+        &["commit", "--quiet", "-m", "delete the package"],
+    );
+    for task in ["test", "typecheck"] {
+        let files = selected_since_head_parent(root.path(), task, &[]);
+        assert!(
+            files.contains("packages/app/test/main.test.ts"),
+            "task {task}, selected: {files:?}"
+        );
+        assert!(
+            !files.contains("packages/app/test/plain.test.ts"),
+            "task {task}, selected: {files:?}"
+        );
+    }
+}
+
+#[test]
+fn a_deletion_query_leaves_the_cache_of_the_head_commit_unchanged() {
+    let root = repository(RELATIVE_FILES);
+    commit_deletion(root.path(), &["src/b.ts"]);
+    for _ in 0..2 {
+        selected_since_head_parent(root.path(), "test", &[]);
+    }
+    let counts = |extra: &[&str]| {
+        let mut args = vec!["--changed", "src/a.ts", "--task", "test"];
+        args.extend_from_slice(extra);
+        let envelope = soll_affected(root.path(), &args);
+        (
+            files_of(&envelope),
+            envelope["data"]["nodeCount"].clone(),
+            envelope["data"]["edgeCount"].clone(),
+        )
+    };
+    let fresh = counts(&["--no-cache"]);
+    assert_eq!(counts(&[]), fresh);
+    assert_eq!(counts(&[]), fresh);
+}
+
+#[test]
+fn a_deleted_file_without_content_in_the_revision_selects_its_importers_and_says_why() {
+    let root = repository(RELATIVE_FILES);
+    commit_deletion(root.path(), &["src/b.ts"]);
+    let envelope = soll_affected(
+        root.path(),
+        &["--changed", "src/b.ts", "--task", "typecheck"],
+    );
+    assert_eq!(files_of(&envelope), set(&["src/a.ts", "test/a.test.ts"]));
+    let warnings = envelope["warnings"].to_string();
+    assert!(
+        warnings.contains("DELETED_FILE_NOT_IN_REVISION") && warnings.contains("src/b.ts"),
+        "warnings: {warnings}"
+    );
+}
+
+#[test]
+fn a_deleted_file_with_content_in_the_revision_raises_no_warning() {
+    let root = repository(RELATIVE_FILES);
+    commit_deletion(root.path(), &["src/b.ts"]);
+    let envelope = soll_affected(root.path(), &["--base", "HEAD~1", "--task", "test"]);
+    assert!(envelope["warnings"].is_null(), "envelope: {envelope}");
+}
+
+#[test]
+fn a_deleted_file_passed_with_changed_and_a_base_reads_the_base_content() {
+    let root = repository(RELATIVE_FILES);
+    commit_deletion(root.path(), &["src/b.ts"]);
+    let envelope = soll_affected(
+        root.path(),
+        &[
+            "--changed",
+            "src/b.ts",
+            "--base",
+            "HEAD~1",
+            "--task",
+            "test",
+        ],
+    );
+    assert_eq!(files_of(&envelope), set(&["src/a.ts", "test/a.test.ts"]));
+    assert!(envelope["warnings"].is_null(), "envelope: {envelope}");
+}
