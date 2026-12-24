@@ -314,3 +314,200 @@ fn a_new_test_file_is_selected_as_untraced() {
         expect(&[("test/new.test.mjs", &["untraced"])])
     );
 }
+
+const SERIAL_RUNNER: &str = "import path from \"node:path\";\nimport { pathToFileURL } from \"node:url\";\n\nfor (const file of process.argv.slice(2)) {\n  await import(pathToFileURL(path.resolve(file)).href);\n}\n";
+
+fn record_batch(root: &Path, tests: &[&str], command: &[&str]) -> Output {
+    let mut args = vec!["audit"];
+    for test in tests {
+        args.extend(["--test", test]);
+    }
+    args.extend(["--record", "--json", "--"]);
+    args.extend_from_slice(command);
+    soll(root, &args)
+}
+
+fn untraced_tests(root: &Path) -> Vec<String> {
+    let report = affected(root, "src/unused.mjs", &["--trace-only"]);
+    selected_tests(&report)
+        .into_iter()
+        .filter(|(_, reasons)| reasons == &["untraced"])
+        .map(|(test, _)| test)
+        .collect()
+}
+
+fn spoofed_node(dir: &Path, version: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = dir.join("spoofed-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let spoof = bin.join("spoof.cjs");
+    std::fs::write(
+        &spoof,
+        format!(
+            "Object.defineProperty(process, 'versions', {{ value: {{ ...process.versions, node: '{version}' }} }});\nObject.defineProperty(process, 'version', {{ value: 'v{version}' }});\n"
+        ),
+    )
+    .unwrap();
+    let node = bin.join("node");
+    std::fs::write(
+        &node,
+        format!(
+            "#!/bin/sh\nNODE_OPTIONS=\"--require {} $NODE_OPTIONS\" exec node \"$@\"\n",
+            spoof.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o755)).unwrap();
+    node
+}
+
+#[test]
+fn a_refused_run_removes_the_stored_trace_so_the_test_runs_again() {
+    let repo = recorded_repo();
+    let node = spoofed_node(repo.path(), "22.22.2");
+    let node = node.to_string_lossy();
+    let output = soll(
+        repo.path(),
+        &[
+            "audit",
+            "--test",
+            "test/a.test.mjs",
+            "--record",
+            "--",
+            &node,
+            "--test",
+            "test/a.test.mjs",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(untraced_tests(repo.path()), vec!["test/a.test.mjs"]);
+}
+
+#[test]
+fn a_run_without_a_record_of_the_test_file_removes_the_stored_trace() {
+    let repo = recorded_repo();
+    let output = soll(
+        repo.path(),
+        &[
+            "audit",
+            "--test",
+            "test/a.test.mjs",
+            "--record",
+            "--",
+            "node",
+            "-e",
+            "import('./test/lazy.test.mjs')",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(untraced_tests(repo.path()), vec!["test/a.test.mjs"]);
+}
+
+#[test]
+fn tests_that_share_one_thread_are_not_recorded() {
+    let repo = committed_repo(&sources(B_OK));
+    write(repo.path(), "runner.mjs", SERIAL_RUNNER);
+    let tests = ["test/a.test.mjs", "test/lazy.test.mjs"];
+    let output = record_batch(
+        repo.path(),
+        &tests,
+        &["node", "runner.mjs", tests[0], tests[1]],
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        untraced_tests(repo.path()),
+        vec![
+            "test/a.test.mjs",
+            "test/classes.test.mjs",
+            "test/lazy.test.mjs"
+        ]
+    );
+}
+
+#[test]
+fn a_batched_run_that_did_not_start_a_test_file_exits_1() {
+    let repo = committed_repo(&sources(B_OK));
+    let output = record_batch(
+        repo.path(),
+        &["test/a.test.mjs", "test/lazy.test.mjs"],
+        &[
+            "node",
+            "-e",
+            "import('./src/a.mjs').then(() => { require('node:fs').readFileSync('test/lazy.test.mjs'); const url = require('node:url').pathToFileURL(require('node:path').resolve('test/a.test.mjs')).href; new (require('node:worker_threads').Worker)('import(process.argv[2])', { eval: true, argv: [url] }); })",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .contains("no start record of the test file test/lazy.test.mjs"),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(untraced_tests(repo.path()).contains(&"test/a.test.mjs".to_string()));
+}
+
+#[test]
+fn a_failing_batched_run_removes_each_stored_trace() {
+    let repo = recorded_repo();
+    write(repo.path(), "src/b.mjs", B_THROWS);
+    let tests = ["test/a.test.mjs", "test/lazy.test.mjs"];
+    let output = record_batch(repo.path(), &tests, &["node", "--test", tests[0], tests[1]]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        untraced_tests(repo.path()),
+        vec!["test/a.test.mjs", "test/lazy.test.mjs"]
+    );
+}
+
+#[test]
+fn a_batched_run_stores_the_inputs_of_each_test_file() {
+    let repo = committed_repo(&sources(B_OK));
+    let tests = [
+        "test/a.test.mjs",
+        "test/lazy.test.mjs",
+        "test/classes.test.mjs",
+    ];
+    let output = record_batch(
+        repo.path(),
+        &tests,
+        &["node", "--test", tests[0], tests[1], tests[2]],
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(untraced_tests(repo.path()), Vec::<String>::new());
+    write(repo.path(), "fixtures/input.txt", "changed\n");
+    let report = affected(repo.path(), "src/unused.mjs", &["--trace-only"]);
+    assert_eq!(
+        selected_tests(&report),
+        expect(&[("test/classes.test.mjs", &["trace-changed"])])
+    );
+}
+
+#[test]
+fn a_stored_trace_that_does_not_decode_leaves_the_tests_untraced() {
+    let repo = recorded_repo();
+    let traces = repo.path().join(".git/soll/traces");
+    let stored: Vec<_> = std::fs::read_dir(&traces).unwrap().flatten().collect();
+    assert_eq!(stored.len(), 3);
+    for entry in stored {
+        std::fs::write(entry.path(), [0xff, 0xff, 0xff]).unwrap();
+    }
+    assert_eq!(
+        untraced_tests(repo.path()),
+        vec![
+            "test/a.test.mjs",
+            "test/classes.test.mjs",
+            "test/lazy.test.mjs"
+        ]
+    );
+}
+
+#[test]
+fn a_deleted_input_selects_the_test_that_read_it() {
+    let repo = recorded_repo();
+    std::fs::remove_file(repo.path().join("src/b.mjs")).unwrap();
+    let report = affected(repo.path(), "src/unused.mjs", &["--trace-only"]);
+    assert_eq!(
+        selected_tests(&report),
+        expect(&[("test/a.test.mjs", &["trace-changed"])])
+    );
+}
