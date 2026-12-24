@@ -507,3 +507,27 @@ fn audit_failure_envelope_has_the_keys_of_the_affected_envelope() {
     assert_eq!(failure["errors"][0]["code"], "AUDIT_FAILED");
     assert_eq!(envelope_keys(&failure), envelope_keys(&affected));
 }
+
+const GENERATED_SOLL_TOML: &str = "[resolve]\nfile-relative = true\nworkspaces = false\npackage-manager = false\n\n[analysis]\nbarrels = true\n\n[plugins.generated]\nfiles = [\"dist/*.mjs\"]\n";
+
+const GENERATED_SOURCES: &[(&str, &str)] = &[
+    ("soll.toml", GENERATED_SOLL_TOML),
+    ("package.json", PACKAGE_JSON),
+    ("src/entry.mjs", "export const entry = 5;\n"),
+    (
+        "dist/bundle.mjs",
+        "// @soll-generated\n// @soll-source src/entry.mjs\n// @soll-hash 0000\n// @end-soll-generated\nimport fs from \"node:fs\";\nimport path from \"node:path\";\n\nconst name = [\"entry\", \"mjs\"].join(\".\");\n\nexport const bundled = fs.readFileSync(path.join(process.cwd(), \"src\", name), \"utf8\").length;\n",
+    ),
+    (
+        "test/bundle.test.mjs",
+        "import test from \"node:test\";\nimport assert from \"node:assert/strict\";\nimport { bundled } from \"../dist/bundle.mjs\";\n\ntest(\"bundle\", () => {\n  assert.ok(bundled > 0);\n});\n",
+    ),
+];
+
+#[test]
+fn audit_follows_the_sources_that_a_configured_generated_file_names() {
+    let repo = committed_repo(GENERATED_SOURCES);
+    let report = audit_json(repo.path(), "test/bundle.test.mjs");
+    assert_eq!(report["data"]["exitCode"], 0);
+    assert_eq!(miss_paths(&report), Vec::<String>::new());
+}
