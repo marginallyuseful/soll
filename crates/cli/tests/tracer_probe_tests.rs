@@ -287,6 +287,72 @@ fn the_tracer_sees_a_directory_listing() {
     }
 }
 
+fn probe_directory(body: &str, control: bool) -> (ProbeRun, String) {
+    let body = format!("const dir = file.slice(0, file.lastIndexOf('/'));\n{body}");
+    let run = probe(&body, control);
+    let dir = run.file[..run.file.rfind('/').unwrap()].to_string();
+    (run, dir)
+}
+
+#[test]
+fn the_tracer_sees_a_glob_as_a_directory_listing() {
+    let bodies = [
+        "fs.globSync('*.txt', { cwd: dir });",
+        "await new Promise((resolve, reject) => fs.glob('*.txt', { cwd: dir }, (error) => error ? reject(error) : resolve()));",
+        "for await (const entry of fsp.glob('*.txt', { cwd: dir })) { void entry; }",
+    ];
+    for body in bodies {
+        let (run, dir) = probe_directory(body, false);
+        assert!(
+            run.kinds_of(&dir).contains(&TraceKind::Readdir),
+            "a glob is not traced now: {body}"
+        );
+        assert!(
+            !run.reads(&run.file),
+            "a glob records a read of a match: {body}"
+        );
+    }
+}
+
+#[test]
+fn the_tracer_does_not_see_opendir() {
+    let bodies = [
+        "const handle = fs.opendirSync(dir); handle.readSync(); handle.closeSync();",
+        "await new Promise((resolve, reject) => fs.opendir(dir, (error, handle) => error ? reject(error) : handle.close(resolve)));",
+        "const handle = await fsp.opendir(dir); for await (const entry of handle) { void entry; }",
+    ];
+    for body in bodies {
+        let (without_control, dir) = probe_directory(body, false);
+        assert!(
+            without_control.kinds_of(&dir).is_empty(),
+            "opendir is traced now: move its row in docs/trace-coverage.md to traced: {body}"
+        );
+        let (with_control, dir) = probe_directory(&format!("{body}\nfs.readdirSync(dir);"), false);
+        assert!(
+            with_control.kinds_of(&dir).contains(&TraceKind::Readdir),
+            "positive control: readdirSync is not traced: {body}"
+        );
+    }
+}
+
+#[test]
+fn the_tracer_records_a_read_of_a_file_that_does_not_exist() {
+    let bodies = [
+        "try { fs.readFileSync(missing); } catch {}",
+        "await fsp.readFile(missing).catch(() => {});",
+        "await new Promise((resolve) => fs.readFile(missing, () => resolve()));",
+    ];
+    for body in bodies {
+        let body = format!("const missing = file + '.missing';\n{body}");
+        let run = probe(&body, false);
+        let missing = format!("{}.missing", run.file);
+        assert!(
+            run.reads(&missing),
+            "a failed read is not recorded now: move its row in docs/trace-coverage.md: {body}"
+        );
+    }
+}
+
 #[test]
 fn the_tracer_records_the_module_loads_of_esm_and_commonjs_files() {
     let body = r#"const dir = file.slice(0, file.lastIndexOf('/'));
