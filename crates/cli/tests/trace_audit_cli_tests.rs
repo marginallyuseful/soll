@@ -824,3 +824,78 @@ fn audit_keeps_a_read_through_a_workspace_symlink_at_its_real_path() {
     );
     assert_eq!(miss_classes(&report), vec!["data", "data"]);
 }
+
+const WRAPPER_SETUP: &str = "globalThis.setupRan = true;\n";
+
+fn wrapper_script(shell: &str) -> String {
+    format!(
+        "const {{ spawnSync }} = require(\"node:child_process\");\nconst child = spawnSync(\"sh\", [\"-c\", {shell:?}], {{ stdio: \"inherit\" }});\nprocess.exit(child.status ?? 1);\n"
+    )
+}
+
+fn repo_with_wrapper(shell: &str) -> TempDir {
+    let wrapper = wrapper_script(shell);
+    let mut sources: Vec<(&str, &str)> = BARREL_SOURCES.to_vec();
+    sources.push(("test/setup.cjs", WRAPPER_SETUP));
+    sources.push(("wrapper.cjs", &wrapper));
+    committed_repo(&sources)
+}
+
+fn audit_wrapper(repo: &Path) -> Output {
+    soll(
+        repo,
+        &[
+            "audit",
+            "--test",
+            "test/lazy.test.mjs",
+            "--",
+            "node",
+            "wrapper.cjs",
+        ],
+    )
+}
+
+const UNTRACED_CHILD: &str =
+    "NODE_OPTIONS=--no-warnings node --require ./test/setup.cjs --test test/lazy.test.mjs";
+
+const TRACED_CHILD: &str =
+    "NODE_OPTIONS=\"$NODE_OPTIONS --no-warnings\" node --require ./test/setup.cjs --test test/lazy.test.mjs";
+
+#[test]
+fn audit_exits_non_zero_when_the_child_of_a_traced_parent_replaces_node_options() {
+    let repo = repo_with_wrapper(UNTRACED_CHILD);
+    let output = audit_wrapper(repo.path());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_ne!(output.status.code(), Some(0), "{stderr}");
+    assert!(
+        stderr.contains("no module or read record of the test file test/lazy.test.mjs"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn audit_exits_non_zero_when_a_refused_node_runs_behind_a_traced_parent() {
+    let repo = repo_with_wrapper(UNTRACED_CHILD);
+    let node = spoofed_node(repo.path(), "20.19.5");
+    let shell = format!(
+        "NODE_OPTIONS=--no-warnings {} --test test/lazy.test.mjs",
+        node.to_string_lossy()
+    );
+    std::fs::write(repo.path().join("wrapper.cjs"), wrapper_script(&shell)).unwrap();
+    let output = audit_wrapper(repo.path());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_ne!(output.status.code(), Some(0), "{stderr}");
+    assert!(
+        stderr.contains("no module or read record of the test file test/lazy.test.mjs"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn audit_accepts_a_child_of_a_traced_parent_that_keeps_the_tracer() {
+    let repo = repo_with_wrapper(TRACED_CHILD);
+    let output = audit_wrapper(repo.path());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert!(!stderr.contains("no module or read record"), "{stderr}");
+}
