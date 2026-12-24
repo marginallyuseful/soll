@@ -469,3 +469,41 @@ fn audit_rejects_the_task_flag() {
     let without_flag = audit_json(repo.path(), "test/lazy.test.mjs");
     assert_eq!(without_flag["ok"], true);
 }
+
+fn envelope_keys(value: &serde_json::Value) -> Vec<String> {
+    soll_core::json::sorted_entries(value.as_object().expect("object"))
+        .into_iter()
+        .map(|(key, _)| key.clone())
+        .collect()
+}
+
+#[test]
+fn audit_envelope_has_the_keys_of_the_affected_envelope() {
+    let repo = committed_repo(BARREL_SOURCES);
+    let audit = audit_json(repo.path(), "test/lazy.test.mjs");
+    let affected = envelope(&soll(repo.path(), &["affected", "--changed", "src/a.mjs"]));
+    assert_eq!(affected["ok"], true);
+    assert_eq!(envelope_keys(&audit), envelope_keys(&affected));
+}
+
+#[test]
+fn audit_failure_envelope_has_the_keys_of_the_affected_envelope() {
+    let repo = committed_repo(BARREL_SOURCES);
+    let affected = envelope(&soll(repo.path(), &["affected", "--changed", "src/a.mjs"]));
+    let output = soll(
+        repo.path(),
+        &[
+            "audit",
+            "--test",
+            "test/missing.test.mjs",
+            "--json",
+            "--",
+            "node",
+            "--version",
+        ],
+    );
+    let failure = envelope(&output);
+    assert_eq!(failure["ok"], false);
+    assert_eq!(failure["errors"][0]["code"], "AUDIT_FAILED");
+    assert_eq!(envelope_keys(&failure), envelope_keys(&affected));
+}
