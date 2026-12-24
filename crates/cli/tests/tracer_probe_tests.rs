@@ -496,3 +496,47 @@ fn an_esm_import_of_a_commonjs_file_works_with_a_module_register_loader_under_th
     assert!(run.success, "the traced probe fails: {}", run.output);
     assert_module_record(&run, "dep.cjs");
 }
+
+fn assert_all_untraced(name: &str, bodies: &[&str]) {
+    for body in bodies {
+        assert_untraced(&format!("{name}: {body}"), body);
+    }
+}
+
+#[test]
+fn the_tracer_does_not_see_exists_sync() {
+    assert_all_untraced(
+        "existsSync",
+        &[
+            "fs.existsSync(file);",
+            "await new Promise((resolve) => fs.exists(file, () => resolve()));",
+        ],
+    );
+}
+
+#[test]
+fn the_tracer_does_not_see_stat() {
+    assert_all_untraced(
+        "stat",
+        &[
+            "fs.statSync(file);",
+            "fs.lstatSync(file);",
+            "await fsp.stat(file);",
+            "await fsp.lstat(file);",
+            "await new Promise((resolve, reject) => fs.stat(file, (error) => error ? reject(error) : resolve()));",
+            "await new Promise((resolve, reject) => fs.lstat(file, (error) => error ? reject(error) : resolve()));",
+        ],
+    );
+}
+
+#[test]
+fn the_tracer_does_not_see_access() {
+    assert_all_untraced(
+        "access",
+        &[
+            "fs.accessSync(file);",
+            "await fsp.access(file);",
+            "await new Promise((resolve, reject) => fs.access(file, (error) => error ? reject(error) : resolve()));",
+        ],
+    );
+}
