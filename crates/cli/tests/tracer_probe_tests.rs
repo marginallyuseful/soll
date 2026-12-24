@@ -394,3 +394,105 @@ await import('dep');"#;
         "package.json is traced now: move its row in docs/trace-coverage.md to traced"
     );
 }
+
+struct ScriptRun {
+    success: bool,
+    output: String,
+    records: Vec<TraceRecord>,
+    dir: String,
+}
+
+fn run_script(files: &[(&str, &str)], entry: &str, traced: bool) -> ScriptRun {
+    let dir = TempDir::new().expect("create temp dir");
+    for (name, content) in files {
+        std::fs::write(dir.path().join(name), content).unwrap();
+    }
+    let session = TraceSession::create().expect("create trace session");
+    let mut command = Command::new("node");
+    command
+        .arg("--no-warnings")
+        .arg(dir.path().join(entry))
+        .current_dir(dir.path());
+    if traced {
+        command
+            .env("SOLL_TRACE_DIR", session.trace_dir())
+            .env("NODE_OPTIONS", session.node_options(None));
+    }
+    let output = command.output().expect("spawn node");
+    ScriptRun {
+        success: output.status.success(),
+        output: format!(
+            "stdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        ),
+        records: session.records(),
+        dir: dir.path().to_string_lossy().into_owned(),
+    }
+}
+
+fn assert_module_record(run: &ScriptRun, name: &str) {
+    let path = format!("{}/{name}", run.dir);
+    assert!(
+        run.records
+            .iter()
+            .any(|record| record.path.ends_with(&format!("/{name}"))
+                && record.kind == TraceKind::Module),
+        "no module record for {path}: {:?}",
+        run.records
+    );
+}
+
+const COMMONJS_CACHE_FILES: [(&str, &str); 2] = [
+    ("dep.cjs", "module.exports = { value: 1 };\n"),
+    (
+        "entry.cjs",
+        r#"const dep = require.resolve('./dep.cjs');
+require('./dep.cjs');
+for (const name of ['cache', 'extensions']) {
+  if (typeof require[name] !== 'object') throw new Error('require.' + name + ' is ' + typeof require[name]);
+}
+if (typeof require.resolve.paths !== 'function') throw new Error('require.resolve.paths is ' + typeof require.resolve.paths);
+delete require.cache[dep];
+require('./dep.cjs');
+"#,
+    ),
+];
+
+#[test]
+fn a_commonjs_file_keeps_require_cache_extensions_and_resolve_paths_under_the_tracer() {
+    let control = run_script(&COMMONJS_CACHE_FILES, "entry.cjs", false);
+    assert!(
+        control.success,
+        "the probe fails without the tracer: {}",
+        control.output
+    );
+    let run = run_script(&COMMONJS_CACHE_FILES, "entry.cjs", true);
+    assert!(run.success, "the traced probe fails: {}", run.output);
+    assert_module_record(&run, "dep.cjs");
+}
+
+const REGISTER_LOADER_FILES: [(&str, &str); 3] = [
+    ("dep.cjs", "module.exports = { value: 1 };\n"),
+    (
+        "loader.mjs",
+        "export async function load(url, context, nextLoad) {\n  return nextLoad(url, context);\n}\n",
+    ),
+    (
+        "entry.mjs",
+        "import { register } from 'node:module';\nregister('./loader.mjs', import.meta.url);\nconst dep = await import('./dep.cjs');\nif (dep.default.value !== 1) throw new Error('wrong export');\n",
+    ),
+];
+
+#[test]
+fn an_esm_import_of_a_commonjs_file_works_with_a_module_register_loader_under_the_tracer() {
+    let control = run_script(&REGISTER_LOADER_FILES, "entry.mjs", false);
+    assert!(
+        control.success,
+        "the probe fails without the tracer: {}",
+        control.output
+    );
+    let run = run_script(&REGISTER_LOADER_FILES, "entry.mjs", true);
+    assert!(run.success, "the traced probe fails: {}", run.output);
+    assert_module_record(&run, "dep.cjs");
+}
