@@ -773,7 +773,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         }
     }
 
-    if unresolved_deleted {
+    if unresolved_deleted && changed_ids.is_empty() {
         if args.format == AffectedFormat::BazelLabels {
             for error in &errors {
                 eprintln!("soll: {}", error.message);
@@ -879,7 +879,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
             Some(data) => {
                 let json_value = serde_json::to_value(&*data).map_err(|e| e.to_string())?;
                 let envelope = serde_json::json!({
-                    "ok": true,
+                    "ok": !unresolved_deleted,
                     "data": json_value,
                     "errors": errors.iter().map(|e| serde_json::to_value(e).unwrap()).collect::<Vec<_>>(),
                     "warnings": warnings.iter().map(|w| serde_json::to_value(w).unwrap()).collect::<Vec<_>>(),
@@ -897,11 +897,13 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         if let Some(handle) = flush_handle {
             let _ = handle.join();
         }
-        return Ok(if args.strict && !errors.is_empty() {
-            1
-        } else {
-            0
-        });
+        return Ok(
+            if unresolved_deleted || (args.strict && !errors.is_empty()) {
+                1
+            } else {
+                0
+            },
+        );
     }
 
     if args.format == AffectedFormat::BazelLabels {
@@ -927,11 +929,13 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         for error in &errors {
             eprintln!("soll: {}", error.message);
         }
-        return Ok(if args.strict && !errors.is_empty() {
-            1
-        } else {
-            0
-        });
+        return Ok(
+            if unresolved_deleted || (args.strict && !errors.is_empty()) {
+                1
+            } else {
+                0
+            },
+        );
     }
 
     let output_start = Instant::now();
@@ -1037,12 +1041,13 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
 
     let has_errors = !errors.is_empty();
 
-    let response = CliResponse::ok(
+    let mut response = CliResponse::ok(
         data,
         errors,
         phase_timing(timing_to_output(&timing, affected_ms)),
     )
     .with_warnings(warnings);
+    response.ok = !unresolved_deleted;
     response.print_timed(output_start);
 
     // Wait for the background cache flush to finish before the process exits.
@@ -1050,7 +1055,11 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         let _ = handle.join();
     }
 
-    let exit_code = if args.strict && has_errors { 1 } else { 0 };
+    let exit_code = if unresolved_deleted || (args.strict && has_errors) {
+        1
+    } else {
+        0
+    };
     process::exit(exit_code)
 }
 

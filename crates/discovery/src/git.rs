@@ -420,34 +420,30 @@ impl GitSourceDiscovery {
         }
     }
 
-    /// Detects the default branch of the repository (`main` or `master`).
+    /// Detects the default branch of the repository.
     ///
-    /// Checks local branch refs — returns `"main"` if it exists, otherwise
-    /// falls back to `"master"`.
+    /// Returns the first name of this list that resolves to a commit: the
+    /// local `main`, the branch that `refs/remotes/origin/HEAD` names,
+    /// `origin/main`, `origin/master` and the local `master`. A linked
+    /// worktree reads the refs of its common git directory. When no name
+    /// resolves, the result is `"master"`.
     pub fn detect_default_branch(root: &Path) -> Result<String, DiscoveryError> {
-        let git_dir = resolve_git_dir(root)
-            .ok_or_else(|| DiscoveryError::Git("not a git repository".into()))?;
+        let odb =
+            GitOdb::open(root).ok_or_else(|| DiscoveryError::Git("not a git repository".into()))?;
 
-        // Check loose ref first.
-        if git_dir.join("refs/heads/main").exists() {
-            return Ok("main".to_string());
-        }
+        let mut candidates = vec!["main".to_string()];
+        candidates.extend(origin_head_branch(&odb.git_common_dir()));
+        candidates.extend(["origin/main", "origin/master", "master"].map(String::from));
 
-        // Check packed-refs.
-        if let Ok(packed) = std::fs::read_to_string(git_dir.join("packed-refs")) {
-            for line in packed.lines() {
-                if line.starts_with('#') {
-                    continue;
-                }
-                if let Some((_oid, name)) = line.split_once(' ') {
-                    if name == "refs/heads/main" {
-                        return Ok("main".to_string());
-                    }
-                }
-            }
-        }
-
-        Ok("master".to_string())
+        let found = candidates.into_iter().find(|name| {
+            let refname = if name.starts_with("origin/") {
+                format!("refs/remotes/{name}")
+            } else {
+                format!("refs/heads/{name}")
+            };
+            odb.resolve_ref(&refname).is_some()
+        });
+        Ok(found.unwrap_or_else(|| "master".to_string()))
     }
 
     /// Computes the merge-base (common ancestor) between HEAD and a branch.
@@ -716,6 +712,12 @@ fn collect_untracked_files(root: &Path) -> Result<Vec<PathBuf>, DiscoveryError> 
 /// If `.git` is a directory, returns it directly. If `.git` is a file
 /// containing `gitdir: <path>`, resolves to the actual git directory.
 /// Returns `None` if `.git` does not exist.
+fn origin_head_branch(common_dir: &Path) -> Option<String> {
+    let content = std::fs::read_to_string(common_dir.join("refs/remotes/origin/HEAD")).ok()?;
+    let target = content.trim().strip_prefix("ref: refs/remotes/")?;
+    target.starts_with("origin/").then(|| target.to_string())
+}
+
 pub(crate) fn resolve_git_dir(root: &Path) -> Option<PathBuf> {
     let dot_git = root.join(".git");
     if dot_git.is_dir() {

@@ -13,9 +13,9 @@ A build with restored paths reads no graph cache, resolution cache, topology or 
 
 ## Fail closed
 
-- With no `--base`, a README or docs file that a pull request branch deleted has its content at the merge base, so a run with `--changed README.md` exits 0 and selects nothing. In a repository with one branch, the merge base is `HEAD` and the path has no content.
+- With no `--base`, a README or docs file that a pull request branch deleted has its content at the merge base, so a run with `--changed README.md` exits 0 and selects nothing. In a repository with one branch, the merge base is `HEAD` and the path has no content. The default branch is the local `main`, the branch that `refs/remotes/origin/HEAD` names, `origin/main`, `origin/master` or the local `master`, in this order. A linked worktree reads these refs from its common git directory, so a detached checkout with only `origin/main` and a linked worktree find the merge base.
 - No content at the revision: the exports are unknown. Every importer is selected, and `warnings` has `DELETED_FILE_NOT_IN_REVISION`.
-- No content and no importer and no directory reader: the output is the error envelope (`ok` false, `data` null, `CHANGED_FILE_NOT_IN_GRAPH`) and the exit code is 1, with or without `--strict`. With `--format bazel-labels` the message goes to stderr and the exit code is 1. A caller cannot read the result as nothing affected. Pass `--base` with a revision that has the file to select its importers.
+- No content and no importer and no directory reader: the path is unresolved, and the exit code is 1 with or without `--strict`. When no other changed path resolves, the output is the error envelope (`ok` false, `data` null, `CHANGED_FILE_NOT_IN_GRAPH`). When another changed path resolves, the output keeps its selection in `data`, with `ok` false and the error `CHANGED_FILE_NOT_IN_GRAPH` for the unresolved path. With `--format bazel-labels` the message goes to stderr and the exit code is 1. A caller cannot read the result as nothing affected. Pass `--base` with a revision that has the file to select its importers.
 - `--plugin` and `affected pytest` restore nothing. The pytest projection reads a changed path without a node as `deletedFile` and runs everything.
 
 ## napi and jni
