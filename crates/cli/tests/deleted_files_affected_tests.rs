@@ -1066,3 +1066,65 @@ fn an_unresolved_path_next_to_a_deleted_file_keeps_the_selection_and_fails_close
     );
     assert!(!errors.contains("src/b.ts"), "{report}");
 }
+
+fn rev_parse(root: &Path, revision: &str) -> String {
+    let output = Command::new("git")
+        .args(["rev-parse", "--short=12", revision])
+        .current_dir(root)
+        .output()
+        .expect("git runs");
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+#[test]
+fn the_help_of_an_unresolved_path_names_the_base_that_the_run_got() {
+    let root = repository(RELATIVE_FILES);
+    commit_deletion(root.path(), &["src/unused.ts"]);
+    let (envelope, status) = soll_affected_with_status(
+        root.path(),
+        &[
+            "--changed",
+            "src/ghost.ts",
+            "--base",
+            "HEAD~1",
+            "--task",
+            "test",
+        ],
+    );
+    assert_eq!(status, Some(1), "errors {}", envelope["errors"]);
+    let errors = envelope["errors"].to_string();
+    assert!(errors.contains("HEAD~1"), "errors: {errors}");
+    assert!(!errors.contains("pass --base"), "errors: {errors}");
+}
+
+#[test]
+fn the_warning_for_a_deleted_file_names_the_merge_base_when_the_run_read_it() {
+    let root = pull_request_branch();
+    write_file(root.path(), "src/new.ts", "export const n = 1;\n");
+    write_file(
+        root.path(),
+        "src/c.ts",
+        "import { n } from \"./new.js\";\nexport const m = n;\n",
+    );
+    git(root.path(), &["add", "--all"]);
+    git(root.path(), &["commit", "--quiet", "-m", "add"]);
+    commit_deletion(root.path(), &["README.md", "src/new.ts"]);
+    let envelope = soll_affected(
+        root.path(),
+        &[
+            "--changed",
+            "README.md",
+            "--changed",
+            "src/new.ts",
+            "--task",
+            "typecheck",
+        ],
+    );
+    assert_eq!(files_of(&envelope), set(&["src/c.ts"]));
+    let warnings = envelope["warnings"].to_string();
+    let merge_base = rev_parse(root.path(), "main");
+    assert!(
+        warnings.contains("DELETED_FILE_NOT_IN_REVISION") && warnings.contains(&merge_base),
+        "merge base {merge_base}, warnings: {warnings}"
+    );
+}
