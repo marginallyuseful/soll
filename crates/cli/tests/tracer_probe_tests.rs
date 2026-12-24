@@ -264,9 +264,9 @@ fn the_tracer_sees_a_read_in_a_worker_thread_that_runs_a_file() {
 }
 
 #[test]
-fn the_tracer_does_not_see_a_read_in_a_worker_thread_that_runs_eval_code() {
+fn the_tracer_sees_a_read_in_a_worker_thread_that_runs_eval_code() {
     let body = worker_body(WORKER_SOURCE, "{ eval: true, workerData: file }");
-    assert_untraced("a read in a worker that runs eval code", &body);
+    assert_traced("a read in a worker that runs eval code", &body);
 }
 
 #[test]

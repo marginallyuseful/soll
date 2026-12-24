@@ -13,12 +13,12 @@ use soll_graph::types::ImportGraph;
 use soll_lockfile::manifest::{classify, ManifestKind};
 
 /// The source of the Node preload that records the trace. The binary embeds it.
-pub const TRACER_SOURCE: &str = include_str!("tracer.mjs");
+pub const TRACER_SOURCE: &str = include_str!("tracer.cjs");
 
 /// The environment variable that names the directory of the trace files.
 pub const TRACE_DIR_ENV: &str = "SOLL_TRACE_DIR";
 
-const TRACER_FILE: &str = "tracer.mjs";
+const TRACER_FILE: &str = "tracer.cjs";
 const TRACE_EXTENSION: &str = "jsonl";
 
 /// What a traced process did with a path.
@@ -100,12 +100,14 @@ impl TraceSession {
     }
 
     /// The value of `NODE_OPTIONS` that loads the tracer in each Node process,
-    /// after the options in `existing`.
+    /// before the options in `existing`. Node runs each `--require` before any
+    /// `--import`, so the tracer loads with `--require` and runs before every
+    /// preload of the command.
     pub fn node_options(&self, existing: Option<&str>) -> String {
-        let import = format!("--import {}", file_url(&self.tracer_path()));
+        let require = format!("--require {}", quote_option(&self.tracer_path()));
         match existing {
-            Some(options) if !options.trim().is_empty() => format!("{options} {import}"),
-            _ => import,
+            Some(options) if !options.trim().is_empty() => format!("{require} {options}"),
+            _ => require,
         }
     }
 
@@ -131,17 +133,16 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     builder.create(dir)
 }
 
-fn file_url(path: &Path) -> String {
-    let mut url = String::from("file://");
-    for byte in path.to_string_lossy().bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
-                url.push(char::from(byte));
-            }
-            _ => url.push_str(&format!("%{byte:02X}")),
+fn quote_option(path: &Path) -> String {
+    let mut quoted = String::from("\"");
+    for character in path.to_string_lossy().chars() {
+        if character == '"' || character == '\\' {
+            quoted.push('\\');
         }
+        quoted.push(character);
     }
-    url
+    quoted.push('"');
+    quoted
 }
 
 /// Reads each `*.jsonl` file of `dir` and returns the sorted records without

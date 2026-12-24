@@ -1,12 +1,13 @@
-import fs from "node:fs";
-import fsp from "node:fs/promises";
-import module, { syncBuiltinESMExports } from "node:module";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+const fs = require("node:fs");
+const fsp = require("node:fs/promises");
+const nodeModule = require("node:module");
+const path = require("node:path");
+const { fileURLToPath } = require("node:url");
+const { isInternalThread } = require("node:worker_threads");
 
 const traceDir = process.env.SOLL_TRACE_DIR;
 
-if (traceDir && !globalThis.__sollTraceInstalled) {
+if (traceDir && !isInternalThread && !globalThis.__sollTraceInstalled) {
   globalThis.__sollTraceInstalled = true;
   const pid = process.pid;
   const outFile = path.join(traceDir, `${pid}.jsonl`);
@@ -62,10 +63,10 @@ if (traceDir && !globalThis.__sollTraceInstalled) {
   wrap(fs, "readdirSync", "readdir");
   wrap(fs, "openSync", "read", canRead);
   wrap(fs, "createReadStream", "read", streamCanRead);
-  syncBuiltinESMExports();
+  nodeModule.syncBuiltinESMExports();
 
-  if (typeof module.registerHooks === "function") {
-    module.registerHooks({
+  if (typeof nodeModule.registerHooks === "function") {
+    nodeModule.registerHooks({
       load(url, context, nextLoad) {
         if (url.startsWith("file:")) record("module", url);
         return nextLoad(url, context);
