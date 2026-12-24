@@ -64,7 +64,8 @@ over-selections can be incomplete.
 `soll audit` refuses a node on which the tracer cannot trace the test. The
 tracer checks the version of each node process that starts, also a node at an
 absolute path. The error text states the accepted versions. A run without a
-module load exits non-zero. Node 20 has no `module.registerHooks`, so the
+module load exits non-zero. A run without a module or read record of the test
+file exits non-zero too. Node 20 has no `module.registerHooks`, so the
 tracer cannot record a module load there. On 24.11.0, a `module.register`
 loader fails with `ERR_INVALID_RETURN_PROPERTY_VALUE` when an ESM file imports
 a CommonJS file. Two probe tests in `crates/cli/tests/tracer_probe_tests.rs`

@@ -20,13 +20,17 @@ The trace format is documented on `soll_cli::trace_audit::TraceRecord`.
 | `opendir`, `opendirSync`, `fs.promises.opendir` | no | The tracer does not wrap them. The probes record no listing, and a `readdirSync` control records one. |
 | `readFileSync`, `fs.promises.readFile` and `readFile` on a file that does not exist | yes, as `read`, before the call runs | The tracer records the path at the call and does not see the result. A file that a later change creates at the path changes the run, so the path is a dependency. The report lists it as a miss when the path is outside the static closure. |
 | ESM and CommonJS module loads | yes, as `module` | `module.registerHooks` reports each load. `soll audit` refuses a Node that breaks the traced test, see [Node versions](#node-versions). |
-| Read through a workspace symlink, for example `node_modules/lib` that links to `packages/lib` | yes, at the real path | The report maps the real path of the file before it applies the `node_modules` rule. A symlink that leads outside the repository keeps its traced path. |
-| Worker thread that runs a file | yes | The worker loads the preload through `NODE_OPTIONS`. |
+| Read through a workspace symlink, for example `node_modules/lib` that links to `packages/lib` | yes, at the real path | The report maps the real path of the file and applies the `node_modules` rule to the traced path, so the report lists the file in the package. A symlink that leads outside the repository keeps its traced path. |
+| Read of a symlink inside the repository, for example `src/active.json` that links to `src/variant-a.json` | yes, at the traced path and at the real path | The report lists both paths. A change of the link or of its target changes the run. |
+| Worker thread that runs a file, with the default `env` | yes | The worker loads the preload through `NODE_OPTIONS`. |
+| Worker thread with its own `env`, for example `new Worker(file, { env: {} })` | no | The worker has no `NODE_OPTIONS` and no `SOLL_TRACE_DIR`, so it does not load the preload. `soll audit` exits 0 when another process traced the test file, and the reads of the worker are missing from the report. |
 | Preload of the command: `--require`, `--import`, or `--require` in `NODE_OPTIONS` | yes | The tracer loads with `--require` and runs before each preload. Node runs every `--require` before any `--import`. |
 | Worker thread that runs code with `eval: true` | yes | The worker loads the preload through `NODE_OPTIONS` before the eval code runs. |
 | `readSync` or `readFileSync` on a descriptor from a traced `open` | the path is recorded at the `open` | The descriptor call has no path. |
 | Read on a descriptor that a parent process opened and passed on | no | No traced `open` gives the path. |
 | Non-Node child process | no | Only a Node process loads the preload. |
+| Node child process that the test starts with its own `NODE_OPTIONS` | no | The child does not load the preload and does not pass the version check. `soll audit` exits 0 when another process traced the test file, and the reads of the child are missing from the report. |
+| Thread of a `module.register` loader | no | The tracer does not run in internal threads (`isInternalThread` in `tracer.cjs`). A read in a `load` or `resolve` hook of the loader is missing from the report. The tracer does not change this yet. |
 | Native code, for example `node:sqlite` | no | Native code opens the file without the wrapped calls. |
 | `copyFile`, `copyFileSync`, `cp`, `cpSync` and the `fs.promises` forms | no | The probes record no read of the source. |
 | `package.json` that module resolution reads | no | Node reads the file inside the resolver. An explicit read of the file is recorded. |
@@ -38,7 +42,12 @@ The trace format is documented on `soll_cli::trace_audit::TraceRecord`.
 
 `soll audit` refuses a Node release on which the tracer cannot trace the test. The tracer checks `process.versions.node` in each Node process that starts. The rule is at the top of `crates/cli/src/tracer.cjs`. The error text of `soll audit` states the accepted versions. A refused node can be on the `PATH`, at an absolute path, or a child of the command.
 
-A run without a module record fails too. `soll audit` exits non-zero and prints `no module loads were traced`.
+Two more checks run on the trace. Each exits non-zero:
+
+- A run without a module record prints `no module loads were traced`.
+- A run without a module or read record of the test file prints `no module or read record of the test file <path>`. A traced parent process, for example `npm`, gives module records, but a child that replaces `NODE_OPTIONS` does not load the tracer and does not pass the version check. The test file record shows that the process that ran the test was traced.
+
+The test file record does not show that every process of the run was traced, see the rows for a worker with its own `env` and for a child with its own `NODE_OPTIONS`.
 
 Two kinds of release are refused:
 
