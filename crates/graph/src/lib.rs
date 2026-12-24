@@ -18,6 +18,7 @@ mod dirty_paths_vfs;
 pub mod facts_pipeline;
 pub mod file_set_hash;
 pub mod graph_cache;
+mod importer_seeds;
 pub mod reducer;
 pub mod resolution_stamp;
 pub mod types;
@@ -25,6 +26,7 @@ pub mod types;
 pub use affected::{AffectedSet, SelectionTask};
 pub use base_build::BaseGraphBuilder;
 pub use facts_pipeline::{FactsPipelineBuilder, GraphBuildResult};
+pub use importer_seeds::{importer_seed_files, seed_ids_with_importers};
 pub use types::{EdgeKind, ExternalNode, FileEdge, FileNode, ImportGraph};
 
 /// Re-export ContentHash from the facts crate (canonical source).

@@ -12,10 +12,13 @@
 //! The diff output feeds into [`soll_graph`]'s affected-set BFS so that
 //! source files importing changed packages are correctly included in the result.
 
+mod ambient_types;
 pub mod composite;
 pub mod diff;
 pub mod error;
+mod importers;
 pub mod manifest;
+mod package_json;
 pub mod parser;
 pub mod parsers;
 pub mod types;

@@ -107,14 +107,14 @@ fn package_json_edit_deopts_to_package_scope() {
 
     let changed = vec![PathBuf::from("packages/foo/package.json")];
     let read_base = |_: &Path| Some("{}".to_string());
-    let read_current = |_: &Path| Some("{}".to_string());
+    let read_current = |_: &Path| Some(r#"{"main":"index.ts"}"#.to_string());
     let resolution =
         soll_lockfile::manifest::resolve_manifest_changes(&changed, &read_base, &read_current);
 
     assert_eq!(
         resolution.deopts.len(),
         1,
-        "package.json edits always deopt"
+        "a package.json resolution-field edit deopts"
     );
     assert_eq!(
         resolution.deopts[0].scope,
@@ -160,14 +160,14 @@ fn package_json_edit_propagates_to_cross_package_importers() {
 
     let changed = vec![PathBuf::from("packages/foo/package.json")];
     let read_base = |_: &Path| Some("{}".to_string());
-    let read_current = |_: &Path| Some("{}".to_string());
+    let read_current = |_: &Path| Some(r#"{"main":"index.ts"}"#.to_string());
     let resolution =
         soll_lockfile::manifest::resolve_manifest_changes(&changed, &read_base, &read_current);
 
     assert_eq!(
         resolution.deopts.len(),
         1,
-        "package.json edits always deopt"
+        "a package.json resolution-field edit deopts"
     );
     assert_eq!(
         resolution.deopts[0].scope,

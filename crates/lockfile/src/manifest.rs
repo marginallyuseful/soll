@@ -5,13 +5,16 @@
 //! pipeline can treat them specially instead of as inert, un-importable
 //! source files (see `docs/briefs/f1-lockfile-deopt.md`, F-1).
 
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::collections::{BTreeSet, HashSet};
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Serialize, Serializer};
 use soll_core::path::RootRelativePath;
 
+use crate::ambient_types::ambient_names;
 use crate::diff::diff_lockfiles;
+use crate::importers::{diff_importers, ImporterDiff, ProjectDiff};
+use crate::package_json::diff_package_json;
 
 /// The kind of dependency manifest a changed path represents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -24,7 +27,12 @@ pub enum ManifestKind {
     YarnLock,
     /// `bun.lock`.
     BunLock,
-    /// `package.json` — dependency-field edits are not diffed precisely.
+    /// `package.json` — diffed by field. Dependency sections select the
+    /// changed dependency names, except a workspace, link, file or portal
+    /// spec, which deopts. A changed `name` selects the old and the new name.
+    /// Every field outside the inert list (`version`, `description`,
+    /// `keywords`, `license`, `author`, `contributors`, `repository`,
+    /// `homepage`, `bugs`, `funding`, `private`) deopts.
     PackageJson,
     /// `Cargo.lock` — recognised for deopt, not precisely diffed (yet).
     CargoLock,
@@ -40,9 +48,8 @@ impl ManifestKind {
     /// `Cargo.lock`), `false` for `PackageJson`.
     ///
     /// Lockfiles are generated, composite-hashable snapshots of the resolved
-    /// dependency tree; `package.json` is a hand-edited manifest whose
-    /// dependency-field edits this module does not diff precisely (see
-    /// [`ManifestKind::is_precise_diff_supported`]).
+    /// dependency tree; `package.json` is a hand-edited manifest that is
+    /// diffed by field instead of by composite hash.
     pub fn is_lockfile(self) -> bool {
         matches!(
             self,
@@ -65,8 +72,9 @@ impl ManifestKind {
     /// Returns `true` iff `soll_lockfile::parser::parser_for_path` has an
     /// adapter for this kind, i.e. precise composite-hash diffing is possible.
     ///
-    /// This is true for exactly the four JS lockfile formats; `package.json`
-    /// and `Cargo.lock` always fall back to the conservative deopt path.
+    /// This is true for exactly the four JS lockfile formats. `package.json`
+    /// has its own field diff, and `Cargo.lock` always falls back to the
+    /// conservative deopt path.
     pub fn is_precise_diff_supported(self) -> bool {
         matches!(
             self,
@@ -283,6 +291,23 @@ fn parent_dir(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// Dependency names that changed in one importer of a lockfile.
+///
+/// An importer is a workspace package. A name is in the set when its group,
+/// specifier or resolved version changed, or when it was added or removed.
+/// The caller selects the files under `dir` that use the names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImporterChange {
+    /// The repo-relative directory of the importer. The empty string is the
+    /// repository root.
+    pub dir: String,
+    /// The changed dependency names.
+    pub names: BTreeSet<String>,
+    /// `true` when the change selects every file under `dir`, whether the file
+    /// uses a name or not.
+    pub all_files: bool,
+}
+
 /// The result of resolving a set of changed paths for manifest handling:
 /// the external packages whose composite hash changed (precise diffs), plus
 /// any manifests that could not be diffed precisely (conservative deopts).
@@ -290,8 +315,147 @@ fn parent_dir(path: &Path) -> String {
 pub struct ManifestResolution {
     /// Package names to feed into `AffectedSet::compute_with_deps`.
     pub changed_packages: HashSet<String>,
+    /// Dependency names that changed in one importer, ordered by directory.
+    pub importer_changes: Vec<ImporterChange>,
     /// Manifests that fell back to the conservative deopt path.
     pub deopts: Vec<Deopt>,
+}
+
+fn manifest_deopt(path: &Path, kind: ManifestKind, reason: String) -> Deopt {
+    Deopt {
+        reason,
+        path: path.display().to_string(),
+        scope: deopt_scope_for(path),
+        kind,
+        precise: false,
+    }
+}
+
+fn importer_dir(lockfile: &Path, importer: &str) -> Option<String> {
+    let joined = lockfile.parent().unwrap_or(Path::new("")).join(importer);
+    let mut dir = PathBuf::new();
+    for component in joined.components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(part) => dir.push(part),
+            _ => return None,
+        }
+    }
+    Some(dir.display().to_string())
+}
+
+fn has_workspace_package(
+    dir: &str,
+    read_base: &dyn Fn(&Path) -> Option<String>,
+    read_current: &dyn Fn(&Path) -> Option<String>,
+) -> bool {
+    let manifest = Path::new(dir).join("package.json");
+    read_current(&manifest).is_some() || read_base(&manifest).is_some()
+}
+
+fn importer_scope(dir: &str) -> DeoptScope {
+    if dir.is_empty() {
+        DeoptScope::Workspace
+    } else {
+        DeoptScope::Package(dir.to_string())
+    }
+}
+
+fn resolve_importers(
+    lockfile: &Path,
+    kind: ManifestKind,
+    diffs: Vec<ImporterDiff>,
+    read_base: &dyn Fn(&Path) -> Option<String>,
+    read_current: &dyn Fn(&Path) -> Option<String>,
+    resolution: &mut ManifestResolution,
+) {
+    for diff in diffs {
+        let Some(dir) = importer_dir(lockfile, &diff.dir) else {
+            resolution.deopts.push(manifest_deopt(
+                lockfile,
+                kind,
+                format!(
+                    "pnpm importer {} is outside the lockfile directory",
+                    diff.dir
+                ),
+            ));
+            continue;
+        };
+        if !has_workspace_package(&dir, read_base, read_current) {
+            resolution.deopts.push(Deopt {
+                scope: importer_scope(&dir),
+                ..manifest_deopt(
+                    lockfile,
+                    kind,
+                    format!("pnpm importer {dir} is not a workspace package"),
+                )
+            });
+            continue;
+        }
+        if !diff.unattributed.is_empty() {
+            resolution.deopts.push(Deopt {
+                scope: importer_scope(&dir),
+                ..manifest_deopt(
+                    lockfile,
+                    kind,
+                    format!(
+                        "pnpm importer {dir} changed {}",
+                        diff.unattributed.join(", ")
+                    ),
+                )
+            });
+        }
+        if !diff.names.is_empty() {
+            let all_files = !ambient_names(&dir, &diff.names, read_base, read_current).is_empty();
+            resolution.importer_changes.push(ImporterChange {
+                dir,
+                names: diff.names,
+                all_files,
+            });
+        }
+    }
+}
+
+fn resolve_package_json(
+    path: &Path,
+    read_base: &dyn Fn(&Path) -> Option<String>,
+    read_current: &dyn Fn(&Path) -> Option<String>,
+    resolution: &mut ManifestResolution,
+) {
+    let deopt = |reason: String| manifest_deopt(path, ManifestKind::PackageJson, reason);
+    let (Some(base), Some(current)) = (read_base(path), read_current(path)) else {
+        resolution.deopts.push(deopt(
+            "precise diffing not supported for this manifest kind".to_string(),
+        ));
+        return;
+    };
+    let Some(change) = diff_package_json(&base, &current) else {
+        resolution
+            .deopts
+            .push(deopt("failed to parse package.json".to_string()));
+        return;
+    };
+    let dir = parent_dir(path);
+    let ambient = ambient_names(&dir, &change.dependencies, read_base, read_current);
+    if !ambient.is_empty() {
+        resolution.importer_changes.push(ImporterChange {
+            dir,
+            names: ambient,
+            all_files: true,
+        });
+    }
+    resolution.changed_packages.extend(change.dependencies);
+    resolution.changed_packages.extend(change.package_names);
+    for name in change.workspace_links {
+        resolution.deopts.push(deopt(format!(
+            "package.json dependency {name} is a workspace link"
+        )));
+    }
+    for field in change.changed_fields {
+        resolution
+            .deopts
+            .push(deopt(format!("package.json field {field} changed")));
+    }
 }
 
 /// Parses a lockfile at `path` from `content` and returns its composite
@@ -347,6 +511,10 @@ pub fn resolve_manifest_changes(
                 });
                 continue;
             }
+            ManifestKind::PackageJson => {
+                resolve_package_json(path, read_base, read_current, &mut resolution);
+                continue;
+            }
             _ => {}
         }
         if !kind.is_precise_diff_supported() {
@@ -387,12 +555,28 @@ pub fn resolve_manifest_changes(
         };
 
         let diff = diff_lockfiles(&old_hashes, &new_hashes);
+        let project_diff = match kind {
+            ManifestKind::PnpmLock => {
+                diff_importers(&base_content, &current_content).unwrap_or_default()
+            }
+            _ => ProjectDiff::default(),
+        };
+        let only_importers_changed =
+            !project_diff.importers.is_empty() && !project_diff.other_changed;
+        resolve_importers(
+            path,
+            kind,
+            project_diff.importers,
+            read_base,
+            read_current,
+            &mut resolution,
+        );
 
         // Bug 2 fix: when lockfile content differs but produces no precise diff
         // (e.g., formatting-only change), emit a conservative deopt rather than
         // silently dropping the change. Only skip the deopt when content is
         // byte-identical (genuinely unchanged).
-        if diff.is_empty() && base_content != current_content {
+        if diff.is_empty() && base_content != current_content && !only_importers_changed {
             resolution.deopts.push(Deopt {
                 reason: "lockfile changed but no package-level diff detected".to_string(),
                 path: path.display().to_string(),
@@ -662,7 +846,7 @@ mod tests {
     fn resolve_manifest_changes_package_json_deopts_to_package_scope() {
         let changed = vec![std::path::PathBuf::from("packages/foo/package.json")];
         let read_base = |_: &Path| Some("{}".to_string());
-        let read_current = |_: &Path| Some("{}".to_string());
+        let read_current = |_: &Path| Some("{\"main\":\"index.js\"}".to_string());
         let resolution = resolve_manifest_changes(&changed, &read_base, &read_current);
         assert_eq!(resolution.deopts.len(), 1);
         assert_eq!(
@@ -791,8 +975,9 @@ mod tests {
     #[test]
     fn deopt_keeps_the_kind_of_its_manifest() {
         let changed = vec![PathBuf::from("pkg/BUILD"), PathBuf::from("package.json")];
-        let read = |_: &Path| Some("{}".to_string());
-        let deopts = resolve_manifest_changes(&changed, &read, &read).deopts;
+        let read_base = |_: &Path| Some("{}".to_string());
+        let read_current = |_: &Path| Some("{\"main\":\"index.js\"}".to_string());
+        let deopts = resolve_manifest_changes(&changed, &read_base, &read_current).deopts;
         assert_eq!(deopts.len(), 2);
         assert_eq!(deopts[0].kind, ManifestKind::BazelBuild);
         assert_eq!(deopts[1].kind, ManifestKind::PackageJson);

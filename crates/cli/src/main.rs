@@ -652,7 +652,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     let deopts_start = Instant::now();
     let task: SelectionTask = args.task.into();
     let root_relative_changed = root_relative_paths(&changed_file_paths, &graph_input.root, &cwd);
-    let (changed_packages, deopts) = resolve_changed_packages(
+    let (changed_packages, importer_changes, deopts) = resolve_changed_packages(
         &root_relative_changed,
         args.base.as_deref(),
         manifest_deopt_enabled,
@@ -730,8 +730,9 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         .filter_map(|path| interner.lookup(path))
         .map(soll_core::FileId::new)
         .collect();
+    let seed_ids = soll_graph::seed_ids_with_importers(graph, &changed_ids, &importer_changes);
     let mut affected = AffectedSet::compute_with_deps_overlaid(
-        &changed_ids,
+        &seed_ids,
         &changed_packages,
         &dirty_ids,
         graph,
@@ -859,7 +860,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     // Build the files list — always annotated, with optional explain reason.
     let files: Vec<AffectedFileEntry> = if args.explain {
         let explained = explain_affected(
-            &changed_ids,
+            &seed_ids,
             &changed_packages,
             graph,
             interner,
@@ -2607,8 +2608,13 @@ fn resolve_changed_packages(
     base: Option<&str>,
     manifest_deopt_enabled: bool,
     root: &Path,
-) -> (HashSet<String>, Vec<soll_lockfile::manifest::Deopt>) {
+) -> (
+    HashSet<String>,
+    Vec<soll_lockfile::manifest::ImporterChange>,
+    Vec<soll_lockfile::manifest::Deopt>,
+) {
     let mut changed_packages = HashSet::new();
+    let mut importer_changes = Vec::new();
     let mut deopts: Vec<soll_lockfile::manifest::Deopt> = Vec::new();
 
     if manifest_deopt_enabled && !changed.is_empty() {
@@ -2620,10 +2626,11 @@ fn resolve_changed_packages(
         let resolution =
             soll_lockfile::manifest::resolve_manifest_changes(changed, &read_base, &read_current);
         changed_packages.extend(resolution.changed_packages);
+        importer_changes.extend(resolution.importer_changes);
         deopts.extend(resolution.deopts);
     }
 
-    (changed_packages, deopts)
+    (changed_packages, importer_changes, deopts)
 }
 
 /// Reads the text of a root-relative file before the change, like the manifest rule of F-1.

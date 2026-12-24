@@ -288,10 +288,15 @@ impl SollJni {
             })
             .collect();
 
-        let (changed_packages, deopts) = self.resolve_manifest_changes(changed_files);
-        let mut affected = AffectedSet::compute_with_deps(
+        let resolution = self.resolve_manifest_changes(changed_files);
+        let seed_ids = soll_graph::seed_ids_with_importers(
+            &self.result.graph,
             &changed_ids,
-            &changed_packages,
+            &resolution.importer_changes,
+        );
+        let mut affected = AffectedSet::compute_with_deps(
+            &seed_ids,
+            &resolution.changed_packages,
             &self.result.graph,
             task,
         );
@@ -308,7 +313,7 @@ impl SollJni {
         );
         affected.apply_deopts_with_packages(
             &self.result.graph,
-            &deopts,
+            &resolution.deopts,
             &|dir| soll_lockfile::manifest::is_bazel_package_dir(&self.root, dir),
             task,
         );
@@ -321,12 +326,9 @@ impl SollJni {
     fn resolve_manifest_changes(
         &self,
         changed_files: &[String],
-    ) -> (
-        std::collections::HashSet<String>,
-        Vec<soll_lockfile::manifest::Deopt>,
-    ) {
+    ) -> soll_lockfile::manifest::ManifestResolution {
         if !self.config.affected.manifest_deopt {
-            return (std::collections::HashSet::new(), Vec::new());
+            return soll_lockfile::manifest::ManifestResolution::default();
         }
 
         let manifest_paths: Vec<PathBuf> = changed_files
@@ -336,7 +338,7 @@ impl SollJni {
             .collect();
 
         if manifest_paths.is_empty() {
-            return (std::collections::HashSet::new(), Vec::new());
+            return soll_lockfile::manifest::ManifestResolution::default();
         }
 
         let merge_base = GitSourceDiscovery::detect_default_branch(&self.root)
@@ -367,12 +369,11 @@ impl SollJni {
         };
         let read_current = |p: &Path| std::fs::read_to_string(self.root.join(p)).ok();
 
-        let resolution = soll_lockfile::manifest::resolve_manifest_changes(
+        soll_lockfile::manifest::resolve_manifest_changes(
             &manifest_paths,
             &read_base,
             &read_current,
-        );
-        (resolution.changed_packages, resolution.deopts)
+        )
     }
 }
 
