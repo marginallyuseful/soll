@@ -435,6 +435,15 @@ fn real_path(path: &Path) -> Option<PathBuf> {
 }
 
 fn lexical_repository_path(roots: &[PathBuf], path: &Path) -> Option<String> {
+    let text = root_relative_text(roots, path)?;
+    let in_node_modules = text.split('/').any(|part| part == "node_modules");
+    if in_node_modules && !is_manifest(Path::new(&text)) {
+        return None;
+    }
+    Some(text)
+}
+
+fn root_relative_text(roots: &[PathBuf], path: &Path) -> Option<String> {
     let relative = roots
         .iter()
         .find_map(|root| RootRelativePath::from_absolute(path, root))?;
@@ -442,11 +451,22 @@ fn lexical_repository_path(roots: &[PathBuf], path: &Path) -> Option<String> {
     if text.is_empty() {
         return Some(".".to_string());
     }
-    let in_node_modules = text.split('/').any(|part| part == "node_modules");
-    if in_node_modules && !is_manifest(Path::new(text)) {
-        return None;
-    }
     Some(text.to_owned())
+}
+
+/// Maps an absolute traced path to its paths below the repository root, the
+/// real path first and the traced path second, without duplicates. Unlike
+/// [`repository_paths`], the result keeps the files in `node_modules`.
+pub(crate) fn root_relative_paths(roots: &[PathBuf], absolute: &str) -> Vec<String> {
+    let path = Path::new(absolute);
+    let real = real_path(path).and_then(|real| root_relative_text(roots, &real));
+    let mut paths: Vec<String> = Vec::new();
+    for candidate in real.into_iter().chain(root_relative_text(roots, path)) {
+        if !paths.contains(&candidate) {
+            paths.push(candidate);
+        }
+    }
+    paths
 }
 
 pub(crate) fn is_manifest(path: &Path) -> bool {

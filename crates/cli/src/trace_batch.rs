@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::trace_audit::{
-    is_manifest, repository_paths, AuditReport, TraceKind, TraceRecord, TRACE_EXTENSION,
+    is_manifest, repository_paths, root_relative_paths, AuditReport, TraceKind, TraceRecord,
+    TRACE_EXTENSION,
 };
 use serde::Serialize;
 
@@ -59,8 +60,11 @@ pub fn read_trace_in_order(dir: &Path) -> Vec<TraceRecord> {
 ///   a test runner. Its records go to each test file.
 /// - A shared `read` of a file that a unit evaluated as a module goes only to
 ///   the test files of that unit. A test runner that transforms the sources in
-///   its main process reads each source there for the worker that runs it. A
-///   manifest or lockfile stays shared.
+///   its main process reads each source there for the worker that runs it.
+/// - A shared read of the `package.json` of a dependency in `node_modules`
+///   goes only to the test files that evaluated a module of that package. A
+///   package that a shared unit loaded, such as the test runner, a package that
+///   no test file evaluated, and any other manifest or lockfile stay shared.
 pub fn split_by_test(
     records: &[TraceRecord],
     roots: &[PathBuf],
@@ -106,25 +110,69 @@ pub fn split_by_test(
             }
         }
     }
-    let evaluated: HashSet<String> = per_test
+    let evaluated_by_test: Vec<HashSet<String>> = per_test
         .iter()
-        .flatten()
-        .filter(|record| record.kind == TraceKind::Module)
-        .flat_map(|record| repository_paths(roots, &record.path))
+        .map(|list| module_paths(list.iter(), roots))
         .collect();
+    let evaluated: HashSet<&String> = evaluated_by_test.iter().flatten().collect();
+    let shared_modules = module_paths(shared.iter().copied(), roots);
     for record in shared {
-        let is_source_read = record.kind == TraceKind::Read
-            && repository_paths(roots, &record.path)
-                .iter()
-                .any(|path| evaluated.contains(path) && !is_manifest(Path::new(path)));
-        if record.kind == TraceKind::Test || is_source_read {
+        if record.kind == TraceKind::Test {
             continue;
+        }
+        let paths = repository_paths(roots, &record.path);
+        let is_read = record.kind == TraceKind::Read;
+        let is_manifest_read = is_read && paths.iter().any(|path| is_manifest(Path::new(path)));
+        if is_read
+            && !is_manifest_read
+            && root_relative_paths(roots, &record.path)
+                .iter()
+                .any(|path| evaluated.contains(path))
+        {
+            continue;
+        }
+        if is_manifest_read {
+            let package_dirs: Vec<String> = root_relative_paths(roots, &record.path)
+                .iter()
+                .filter_map(|path| dependency_dir(path))
+                .collect();
+            let in_package =
+                |module: &String| package_dirs.iter().any(|dir| module.starts_with(dir));
+            if evaluated.iter().any(|module| in_package(module))
+                && !shared_modules.iter().any(in_package)
+            {
+                for (list, modules) in per_test.iter_mut().zip(&evaluated_by_test) {
+                    if modules.iter().any(in_package) {
+                        list.push(record.clone());
+                    }
+                }
+                continue;
+            }
         }
         for list in &mut per_test {
             list.push(record.clone());
         }
     }
     per_test
+}
+
+fn module_paths<'a>(
+    records: impl Iterator<Item = &'a TraceRecord>,
+    roots: &[PathBuf],
+) -> HashSet<String> {
+    records
+        .filter(|record| record.kind == TraceKind::Module)
+        .flat_map(|record| root_relative_paths(roots, &record.path))
+        .collect()
+}
+
+fn dependency_dir(manifest: &str) -> Option<String> {
+    let path = Path::new(manifest);
+    if path.file_name()? != "package.json" || !manifest.contains("node_modules/") {
+        return None;
+    }
+    let dir = path.parent()?.to_str()?;
+    Some(format!("{dir}/"))
 }
 
 /// The `data` of the JSON envelope of a batched audit: one report for each test
