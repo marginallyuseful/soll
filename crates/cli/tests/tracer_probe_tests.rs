@@ -123,3 +123,177 @@ fn the_tracer_records_a_read_stream_and_a_read_file() {
         assert!(run.reads(&run.file), "no read record for: {body}");
     }
 }
+
+fn assert_untraced(name: &str, body: &str) {
+    let without_control = probe(body, false);
+    assert!(
+        without_control.kinds_of(&without_control.file).is_empty(),
+        "{name} is traced now: move its row in docs/trace-coverage.md to traced"
+    );
+    let with_control = probe(body, true);
+    assert!(
+        with_control.reads(&with_control.file),
+        "{name}: the positive control did not record the read"
+    );
+}
+
+fn assert_traced(name: &str, body: &str) {
+    let run = probe(body, false);
+    assert!(
+        run.reads(&run.file),
+        "{name} is not traced: move its row in docs/trace-coverage.md to not traced"
+    );
+}
+
+const FIXTURE_CHECK: &str =
+    "if (text !== 'fixture contents\\n') throw new Error('operation did not read the fixture');";
+
+#[test]
+fn the_tracer_does_not_see_a_non_node_child_process() {
+    let body = format!(
+        r#"const {{ spawnSync }} = await import('node:child_process');
+const child = spawnSync('/bin/cat', [file], {{ encoding: 'utf8' }});
+const text = child.stdout;
+{FIXTURE_CHECK}"#
+    );
+    assert_untraced("a non-Node child process", &body);
+}
+
+#[test]
+fn the_tracer_does_not_see_native_code() {
+    let body = r#"fs.rmSync(file);
+const { DatabaseSync } = await import('node:sqlite');
+const writer = new DatabaseSync(file);
+writer.exec("CREATE TABLE items (value TEXT); INSERT INTO items VALUES ('fixture contents');");
+writer.close();
+const reader = new DatabaseSync(file, { readOnly: true });
+const value = reader.prepare('SELECT value FROM items').get().value;
+reader.close();
+if (value !== 'fixture contents') throw new Error('sqlite did not read the fixture');"#;
+    assert_untraced("native code", body);
+}
+
+#[test]
+fn the_tracer_does_not_see_a_file_copy() {
+    let copies = [
+        ("copyFileSync", "fs.copyFileSync(file, copy);"),
+        ("cpSync", "fs.cpSync(file, copy);"),
+        ("fs.copyFile", "await new Promise((resolve, reject) => fs.copyFile(file, copy, (error) => error ? reject(error) : resolve()));"),
+        ("fs.cp", "await new Promise((resolve, reject) => fs.cp(file, copy, (error) => error ? reject(error) : resolve()));"),
+        ("fs.promises.copyFile", "await fsp.copyFile(file, copy);"),
+        ("fs.promises.cp", "await fsp.cp(file, copy);"),
+    ];
+    for (name, copy) in copies {
+        let body = format!(
+            "const copy = file + '.copy';\n{copy}\nconst text = fs.readFileSync(copy, 'utf8');\n{FIXTURE_CHECK}"
+        );
+        assert_untraced(name, &body);
+    }
+}
+
+#[test]
+fn the_tracer_does_not_see_a_read_through_an_inherited_descriptor() {
+    let body = r#"const { spawnSync } = await import('node:child_process');
+const script = "process.stdout.write(require('node:fs').readFileSync(3, 'utf8'))";
+const child = spawnSync('/bin/sh', ['-c', 'exec "$0" -e "$1" 3< "$2"', process.execPath, script, file], { encoding: 'utf8' });
+const text = child.stdout;
+if (text !== 'fixture contents\n') throw new Error('descriptor read failed');"#;
+    assert_untraced("a read through an inherited descriptor", body);
+}
+
+#[test]
+fn the_tracer_records_the_path_when_a_traced_open_gives_the_descriptor() {
+    let body = format!(
+        "const fd = fs.openSync(file, 'r');\nconst buffer = Buffer.alloc(64);\nconst size = fs.readSync(fd, buffer, 0, buffer.length, 0);\nfs.closeSync(fd);\nconst text = buffer.subarray(0, size).toString();\n{FIXTURE_CHECK}"
+    );
+    assert_traced("a read through a descriptor of a traced open", &body);
+}
+
+fn worker_body(source: &str, options: &str) -> String {
+    format!(
+        r#"const {{ Worker }} = await import('node:worker_threads');
+const dir = file.slice(0, file.lastIndexOf('/'));
+const source = {source};
+const target = {options};
+const text = await new Promise((resolve, reject) => {{
+  const worker = target.eval ? new Worker(source, target) : new Worker((fs.writeFileSync(dir + '/worker.cjs', source), dir + '/worker.cjs'), target);
+  worker.on('message', resolve);
+  worker.on('error', reject);
+}});
+{FIXTURE_CHECK}"#
+    )
+}
+
+const WORKER_SOURCE: &str = r#""const { workerData, parentPort } = require('node:worker_threads'); parentPort.postMessage(require('node:fs').readFileSync(workerData, 'utf8'));""#;
+
+#[test]
+fn the_tracer_sees_a_read_in_a_worker_thread_that_runs_a_file() {
+    let body = worker_body(WORKER_SOURCE, "{ eval: false, workerData: file }");
+    assert_traced("a read in a worker that runs a file", &body);
+}
+
+#[test]
+fn the_tracer_does_not_see_a_read_in_a_worker_thread_that_runs_eval_code() {
+    let body = worker_body(WORKER_SOURCE, "{ eval: true, workerData: file }");
+    assert_untraced("a read in a worker that runs eval code", &body);
+}
+
+#[test]
+fn the_tracer_sees_a_directory_listing() {
+    let bodies = [
+        "fs.readdirSync(require_dir);",
+        "await fsp.readdir(require_dir);",
+        "await new Promise((resolve, reject) => fs.readdir(require_dir, (error) => error ? reject(error) : resolve()));",
+    ];
+    for body in bodies {
+        let body = format!("const require_dir = file.slice(0, file.lastIndexOf('/'));\n{body}");
+        let run = probe(&body, false);
+        let dir = run.file[..run.file.rfind('/').unwrap()].to_string();
+        assert!(
+            run.kinds_of(&dir).contains(&TraceKind::Readdir),
+            "no readdir record for: {body}"
+        );
+    }
+}
+
+#[test]
+fn the_tracer_records_the_module_loads_of_esm_and_commonjs_files() {
+    let body = r#"const dir = file.slice(0, file.lastIndexOf('/'));
+fs.writeFileSync(dir + '/dep.mjs', 'export const value = 1;\n');
+fs.writeFileSync(dir + '/dep.cjs', 'module.exports = { value: 2 };\n');
+await import(dir + '/dep.mjs');
+const { createRequire } = await import('node:module');
+createRequire(import.meta.url)(dir + '/dep.cjs');"#;
+    let run = probe(body, false);
+    let dir = run.file[..run.file.rfind('/').unwrap()].to_string();
+    for name in ["dep.mjs", "dep.cjs"] {
+        let path = format!("{dir}/{name}");
+        assert!(
+            run.kinds_of(&path).contains(&TraceKind::Module),
+            "no module record for {name}: {:?}",
+            run.records
+        );
+    }
+}
+
+#[test]
+fn the_tracer_does_not_record_the_package_json_that_module_resolution_reads() {
+    let body = r#"const dir = file.slice(0, file.lastIndexOf('/'));
+fs.mkdirSync(dir + '/node_modules/dep', { recursive: true });
+fs.writeFileSync(dir + '/node_modules/dep/package.json', '{"name":"dep","main":"index.js"}\n');
+fs.writeFileSync(dir + '/node_modules/dep/index.js', 'module.exports = 1;\n');
+await import('dep');"#;
+    let run = probe(body, false);
+    let dir = run.file[..run.file.rfind('/').unwrap()].to_string();
+    assert!(
+        run.kinds_of(&format!("{dir}/node_modules/dep/index.js"))
+            .contains(&TraceKind::Module),
+        "positive control: the loaded module has no record: {:?}",
+        run.records
+    );
+    assert!(
+        run.kinds_of(&format!("{dir}/node_modules/dep/package.json"))
+            .is_empty(),
+        "package.json is traced now: move its row in docs/trace-coverage.md to traced"
+    );
+}
