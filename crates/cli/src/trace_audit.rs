@@ -19,7 +19,7 @@ pub const TRACER_SOURCE: &str = include_str!("tracer.cjs");
 pub const TRACE_DIR_ENV: &str = "SOLL_TRACE_DIR";
 
 const TRACER_FILE: &str = "tracer.cjs";
-const TRACE_EXTENSION: &str = "jsonl";
+pub(crate) const TRACE_EXTENSION: &str = "jsonl";
 
 /// What a traced process did with a path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -38,20 +38,27 @@ pub enum TraceKind {
     /// record is the refusal text, which states the accepted versions. The
     /// tracer installs no hook in that process.
     Unsupported,
+    /// The process or worker thread started to run a test file of a batched
+    /// run. The records of the same process and thread that follow belong to
+    /// that test file.
+    Test,
 }
 
 /// One line of a trace file.
 ///
 /// The trace format is JSON Lines. The tracer writes one file for each process
 /// to `$SOLL_TRACE_DIR/<pid>.jsonl`, and a worker thread appends to the file of
-/// its process. A line is one JSON object with three keys:
+/// its process. A line is one JSON object with four keys:
 ///
 /// ```text
-/// {"pid":4242,"kind":"module","path":"/repo/src/a.mjs"}
+/// {"pid":4242,"tid":0,"kind":"module","path":"/repo/src/a.mjs"}
 /// ```
 ///
 /// - `pid`: the process id that made the access.
-/// - `kind`: `module`, `read`, `readdir` or `unsupported`, see [`TraceKind`].
+/// - `tid`: the worker thread id, 0 for the main thread. A line without it
+///   reads as 0.
+/// - `kind`: `module`, `read`, `readdir`, `unsupported` or `test`, see
+///   [`TraceKind`].
 /// - `path`: the absolute path. A `file:` URL becomes its file path and a
 ///   relative path is resolved against the working directory of the process.
 ///
@@ -65,6 +72,9 @@ pub enum TraceKind {
 pub struct TraceRecord {
     /// The process id that made the access.
     pub pid: u32,
+    /// The worker thread id that made the access, 0 for the main thread.
+    #[serde(default)]
+    pub tid: u32,
     /// What the process did with the path.
     pub kind: TraceKind,
     /// The absolute path of the access.
@@ -439,7 +449,7 @@ fn lexical_repository_path(roots: &[PathBuf], path: &Path) -> Option<String> {
     Some(text.to_owned())
 }
 
-fn is_manifest(path: &Path) -> bool {
+pub(crate) fn is_manifest(path: &Path) -> bool {
     classify(path).is_some_and(|kind| kind == ManifestKind::PackageJson || kind.is_lockfile())
 }
 

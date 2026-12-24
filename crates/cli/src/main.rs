@@ -57,6 +57,7 @@ use soll_cli::trace_audit::{
     audit as audit_trace, check_trace, render_text, run_traced, static_closure, AuditReport,
     TraceSession,
 };
+use soll_cli::trace_batch::{read_trace_in_order, split_by_test, write_test_list, AuditBatchData};
 use soll_cli_inspect::output::{
     DisplayFilter, InspectData, InspectOptions, OutputFormat, StructuralFilter,
 };
@@ -118,17 +119,18 @@ enum Command {
 /// Arguments for the `audit` sub-command.
 ///
 /// Runs the command after `--` with a Node preload that records module loads
-/// and file reads. The command runs the one test file named by `--test`. The
-/// report lists each traced read outside the static closure of that test and
-/// each closure file that the run did not read. The report has `incomplete`
+/// and file reads. The command runs the test files named by `--test`. The
+/// report lists each traced read outside the static closure of a test and
+/// each closure file that the run did not read. With more than one `--test`,
+/// one run gives one report for each test file. The report has `incomplete`
 /// set when the command does not exit with 0. The exit code is 0 when the
 /// audit ran, also with misses, and non-zero when the command cannot start.
 /// The static closure is the closure that test selection uses.
 #[derive(Args, Debug)]
 struct AuditArgs {
-    /// The test file that the command runs, relative to the current directory.
-    #[arg(long)]
-    test: PathBuf,
+    /// A test file that the command runs, relative to the current directory. Repeat the option for a batched run.
+    #[arg(long, required = true)]
+    test: Vec<PathBuf>,
 
     /// Print the report as a JSON envelope.
     #[arg(long)]
@@ -579,27 +581,47 @@ fn run_audit(args: AuditArgs) -> Result<(), String> {
         },
     )?;
     let root = graph_input.root.clone();
-    let test_path = if args.test.is_absolute() {
-        args.test.clone()
-    } else {
-        cwd.join(&args.test)
-    };
-    let test = soll_core::path::RootRelativePath::from_absolute(&test_path, &root)
-        .map(|relative| relative.as_str().to_owned())
-        .ok_or_else(|| {
-            format!(
-                "test file not under workspace root: {}",
-                args.test.display()
-            )
-        })?;
-    let closure = static_closure(
-        &graph_input.result.graph,
-        &graph_input.result.interner,
-        &test,
-    )
-    .ok_or_else(|| format!("test file not in graph: {test}"))?;
+    let mut tests = Vec::new();
+    let mut closures = Vec::new();
+    for requested in &args.test {
+        let test_path = if requested.is_absolute() {
+            requested.clone()
+        } else {
+            cwd.join(requested)
+        };
+        let test = soll_core::path::RootRelativePath::from_absolute(&test_path, &root)
+            .map(|relative| relative.as_str().to_owned())
+            .ok_or_else(|| {
+                format!(
+                    "test file not under workspace root: {}",
+                    requested.display()
+                )
+            })?;
+        let closure = static_closure(
+            &graph_input.result.graph,
+            &graph_input.result.interner,
+            &test,
+        )
+        .ok_or_else(|| format!("test file not in graph: {test}"))?;
+        tests.push(test);
+        closures.push(closure);
+    }
 
     let session = TraceSession::create()?;
+    let batched = tests.len() > 1;
+    if batched {
+        let mut listed = Vec::new();
+        for test in &tests {
+            let absolute = root.join(test);
+            if let Ok(canonical) = absolute.canonicalize() {
+                if canonical != absolute {
+                    listed.push(canonical);
+                }
+            }
+            listed.push(absolute);
+        }
+        write_test_list(session.trace_dir(), &listed)?;
+    }
     let run = run_traced(&session, &args.command, &cwd)?;
     let mut roots = vec![root.clone()];
     if let Ok(canonical) = root.canonicalize() {
@@ -607,22 +629,38 @@ fn run_audit(args: AuditArgs) -> Result<(), String> {
             roots.push(canonical);
         }
     }
-    let records = session.records();
-    check_trace(&test, &roots, &records)?;
-    let (misses, over_selections, traced_paths) = audit_trace(&test, &roots, &closure, &records);
-    let report = AuditReport {
-        test,
-        command: args.command,
-        exit_code: run.exit_code,
-        incomplete: run.exit_code != Some(0),
-        traced_paths,
-        misses,
-        over_selections,
-    };
-    if args.json {
-        CliResponse::ok(report, Vec::new(), Timing::default()).print();
+    let record_lists = if batched {
+        split_by_test(&read_trace_in_order(session.trace_dir()), &roots, &tests)
     } else {
-        print!("{}", render_text(&report));
+        vec![session.records()]
+    };
+    let mut reports = Vec::new();
+    for ((test, closure), records) in tests.into_iter().zip(&closures).zip(&record_lists) {
+        check_trace(&test, &roots, records)?;
+        let (misses, over_selections, traced_paths) = audit_trace(&test, &roots, closure, records);
+        reports.push(AuditReport {
+            test,
+            command: args.command.clone(),
+            exit_code: run.exit_code,
+            incomplete: run.exit_code != Some(0),
+            traced_paths,
+            misses,
+            over_selections,
+        });
+    }
+    if batched {
+        if args.json {
+            CliResponse::ok(AuditBatchData { reports }, Vec::new(), Timing::default()).print();
+        } else {
+            let texts: Vec<String> = reports.iter().map(render_text).collect();
+            print!("{}", texts.join("\n"));
+        }
+    } else if let Some(report) = reports.into_iter().next() {
+        if args.json {
+            CliResponse::ok(report, Vec::new(), Timing::default()).print();
+        } else {
+            print!("{}", render_text(&report));
+        }
     }
     graph_input.wait_for_flush();
     Ok(())

@@ -3,7 +3,8 @@ const fsp = require("node:fs/promises");
 const nodeModule = require("node:module");
 const path = require("node:path");
 const { fileURLToPath } = require("node:url");
-const { isInternalThread } = require("node:worker_threads");
+const vm = require("node:vm");
+const { isInternalThread, threadId } = require("node:worker_threads");
 
 const traceDir = process.env.SOLL_TRACE_DIR;
 
@@ -31,6 +32,14 @@ if (active && isSupported(process.versions.node)) {
   const writeSync = fs.writeSync;
   let outFd = null;
   const seen = new Set();
+  const tests = new Set();
+  let markers = 0;
+  let currentTest = null;
+
+  try {
+    const list = fs.readFileSync(path.join(traceDir, "tests.txt"), "utf8");
+    for (const line of list.split("\n")) if (line) tests.add(line);
+  } catch {}
 
   const absolute = (target) => {
     if (target instanceof URL) return target.protocol === "file:" ? fileURLToPath(target) : null;
@@ -40,15 +49,27 @@ if (active && isSupported(process.versions.node)) {
     return path.resolve(target);
   };
 
+  const write = (kind, file) => {
+    outFd ??= openSync(outFile, "a");
+    writeSync(outFd, `${JSON.stringify({ pid, tid: threadId, kind, path: file })}\n`);
+  };
+
+  const markTest = (file) => {
+    if (!tests.has(file) || file === currentTest) return;
+    currentTest = file;
+    if (markers++ > 0) seen.clear();
+    write("test", file);
+  };
+
   const record = (kind, target) => {
     try {
       const file = absolute(target);
       if (file === null) return;
+      if (kind === "module") markTest(file);
       const key = `${kind}\0${file}`;
       if (seen.has(key)) return;
       seen.add(key);
-      outFd ??= openSync(outFile, "a");
-      writeSync(outFd, `${JSON.stringify({ pid, kind, path: file })}\n`);
+      write(kind, file);
     } catch {}
   };
 
@@ -81,6 +102,13 @@ if (active && isSupported(process.versions.node)) {
   wrap(fs, "createReadStream", "read", streamCanRead);
   wrap(fs, "openAsBlob", "read");
   nodeModule.syncBuiltinESMExports();
+
+  const runInThisContext = vm.runInThisContext;
+  vm.runInThisContext = function (code, options) {
+    const filename = typeof options === "string" ? options : options?.filename;
+    if (typeof filename === "string" && path.isAbsolute(filename)) record("module", filename.split("?")[0]);
+    return runInThisContext.call(this, code, options);
+  };
 
   const loadEnvFile = process.loadEnvFile;
   if (typeof loadEnvFile === "function") {
