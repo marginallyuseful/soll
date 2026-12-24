@@ -88,10 +88,7 @@ for (const explicitFiles of [false, true]) {
       const root = repository();
       git(root, "rm", "--quiet", "src/b.ts");
       const soll = open(root, explicitFiles);
-      assert.deepEqual(paths(soll.getAffectedFiles(["src/b.ts"])), [
-        "src/a.ts",
-        "test/a.test.ts",
-      ]);
+      assert.deepEqual(paths(soll.getAffectedFiles(["src/b.ts"])), ["src/a.ts", "test/a.test.ts"]);
       assert.deepEqual(paths(soll.getAffectedTestFiles(["src/b.ts"])), [
         "src/a.ts",
         "test/a.test.ts",
@@ -103,10 +100,7 @@ for (const explicitFiles of [false, true]) {
       git(root, "rm", "--quiet", "src/b.ts");
       git(root, "commit", "--quiet", "-m", "delete");
       const soll = open(root, explicitFiles);
-      assert.deepEqual(paths(soll.getAffectedFiles(["src/b.ts"])), [
-        "src/a.ts",
-        "test/a.test.ts",
-      ]);
+      assert.deepEqual(paths(soll.getAffectedFiles(["src/b.ts"])), ["src/a.ts", "test/a.test.ts"]);
     });
 
     it("selects the importers of a deleted file given by an absolute path", () => {
