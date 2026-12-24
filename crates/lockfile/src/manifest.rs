@@ -5,7 +5,7 @@
 //! pipeline can treat them specially instead of as inert, un-importable
 //! source files (see `docs/briefs/f1-lockfile-deopt.md`, F-1).
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Serialize, Serializer};
@@ -289,6 +289,20 @@ fn parent_dir(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// Dependency names that changed in one importer of a lockfile.
+///
+/// An importer is a workspace package. A name is in the set when its group,
+/// specifier or resolved version changed, or when it was added or removed.
+/// The caller selects the files under `dir` that use the names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImporterChange {
+    /// The repo-relative directory of the importer. The empty string is the
+    /// repository root.
+    pub dir: String,
+    /// The changed dependency names.
+    pub names: BTreeSet<String>,
+}
+
 /// The result of resolving a set of changed paths for manifest handling:
 /// the external packages whose composite hash changed (precise diffs), plus
 /// any manifests that could not be diffed precisely (conservative deopts).
@@ -296,6 +310,8 @@ fn parent_dir(path: &Path) -> String {
 pub struct ManifestResolution {
     /// Package names to feed into `AffectedSet::compute_with_deps`.
     pub changed_packages: HashSet<String>,
+    /// Dependency names that changed in one importer, ordered by directory.
+    pub importer_changes: Vec<ImporterChange>,
     /// Manifests that fell back to the conservative deopt path.
     pub deopts: Vec<Deopt>,
 }
