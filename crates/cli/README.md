@@ -61,9 +61,13 @@ sets `incomplete` to `true` (the text report prints an `incomplete:` line). The
 run can stop before it reads all files, so the lists of misses and
 over-selections can be incomplete.
 
-`soll audit` runs on node 22.23.0 and later 22, 24.12.0 and later 24, 25.1.0 and
-later 25, and 26.0.0 and later. It refuses other versions, see
-[trace coverage](../../docs/trace-coverage.md).
+`soll audit` refuses a node on which `module.registerHooks` breaks the traced
+test. The error text states the accepted versions. A refused node shows two
+symptoms: `require.cache`, `require.extensions` and `require.resolve.paths` are
+`undefined` in CommonJS code, and an ESM import of a CommonJS file fails with
+`ERR_INVALID_RETURN_PROPERTY_VALUE` under a `module.register` loader. Two probe
+tests in `crates/cli/tests/tracer_probe_tests.rs` run both cases, see
+[trace coverage](../../docs/trace-coverage.md#node-versions).
 
 The command exits 0 when the audit ran, also with misses. It exits non-zero when
 node or the command cannot start. The trace format is documented on
