@@ -290,3 +290,169 @@ fn rust_macro_tests_change_of_source_macro_definition_selects_the_package() {
         expect(changed, "package(alpha-pkg)")
     );
 }
+
+const TEST_ATTRIBUTES: [(&str, &str, &str); 3] = [
+    ("tokio", "#[tokio::test]", "async fn"),
+    ("rstest", "#[rstest]", "fn"),
+    ("test_case", "#[test_case(1)]", "fn"),
+];
+
+fn test_source(kind: &str, name: &str, attribute: &str, keyword: &str, crate_name: &str) -> String {
+    let header = format!("use {crate_name}::dep;\n\n");
+    if kind == "macro" {
+        format!(
+            "{header}macro_rules! gen_{name} {{\n    ($name:ident) => {{\n        {attribute}\n        {keyword} $name() {{}}\n    }};\n}}\n\ngen_{name}!(first);\n\nfn uses() {{\n    dep::helper();\n}}\n"
+        )
+    } else {
+        format!("{header}{attribute}\n{keyword} runs() {{\n    dep::helper();\n}}\n")
+    }
+}
+
+fn attribute_fixture() -> TempDir {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crates/*\"]\nresolver = \"2\"\n",
+    );
+    write(
+        root,
+        "crates/alpha/Cargo.toml",
+        "[package]\nname = \"alpha-pkg\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    let mut modules = String::from("pub mod dep;\n");
+    write(root, "crates/alpha/src/dep.rs", "pub fn helper() {}\n");
+    for (name, attribute, keyword) in TEST_ATTRIBUTES {
+        for kind in ["macro", "plain"] {
+            let module = format!("unit_{kind}_{name}");
+            modules.push_str(&format!("mod {module};\n"));
+            write(
+                root,
+                &format!("crates/alpha/src/{module}.rs"),
+                "#[cfg(test)]\nmod tests;\n",
+            );
+            write(
+                root,
+                &format!("crates/alpha/src/{module}/tests.rs"),
+                &test_source(kind, name, attribute, keyword, "crate"),
+            );
+            write(
+                root,
+                &format!("crates/alpha/tests/{kind}_{name}.rs"),
+                &test_source(kind, name, attribute, keyword, "alpha_pkg"),
+            );
+        }
+    }
+    modules.push_str("mod unit_control;\n");
+    write(root, "crates/alpha/src/lib.rs", &modules);
+    write(
+        root,
+        "crates/alpha/src/unit_control.rs",
+        "#[cfg(test)]\nmod tests;\n",
+    );
+    write(
+        root,
+        "crates/alpha/src/unit_control/tests.rs",
+        "use crate::dep;\n\nmacro_rules! gen_control {\n    ($name:ident) => {\n        #[derive(Debug)]\n        #[allow(dead_code)]\n        #[cfg(test)]\n        #[should_panic]\n        #[ignore]\n        #[contest]\n        #[rstest_helper]\n        #[test_cases]\n        fn $name() {}\n    };\n}\n\ngen_control!(first);\n\nfn uses() {\n    dep::helper();\n}\n",
+    );
+    dir
+}
+
+fn attribute_filter(path: &str, binary: bool) -> (String, String) {
+    let filter = if binary {
+        let target = path
+            .trim_start_matches("crates/alpha/tests/")
+            .trim_end_matches(".rs");
+        format!("package(alpha-pkg) & binary({target})")
+    } else {
+        let module = path
+            .trim_start_matches("crates/alpha/src/")
+            .trim_end_matches(".rs")
+            .replace('/', "::");
+        format!("package(alpha-pkg) & test(/^{module}::/)")
+    };
+    (path.to_owned(), filter)
+}
+
+fn assert_dependency_change_selects(path: &str, binary: bool) {
+    let dir = attribute_fixture();
+    let selected = affected_filters(dir.path(), "crates/alpha/src/dep.rs");
+    assert!(
+        selected.contains(&attribute_filter(path, binary)),
+        "{path} missing from {selected:?}"
+    );
+}
+
+#[test]
+fn rust_test_attributes_unit_module_tokio_test_in_macro_gets_module_filter() {
+    assert_dependency_change_selects("crates/alpha/src/unit_macro_tokio/tests.rs", false);
+}
+
+#[test]
+fn rust_test_attributes_unit_module_rstest_in_macro_gets_module_filter() {
+    assert_dependency_change_selects("crates/alpha/src/unit_macro_rstest/tests.rs", false);
+}
+
+#[test]
+fn rust_test_attributes_unit_module_test_case_in_macro_gets_module_filter() {
+    assert_dependency_change_selects("crates/alpha/src/unit_macro_test_case/tests.rs", false);
+}
+
+#[test]
+fn rust_test_attributes_unit_module_tokio_test_outside_macro_gets_module_filter() {
+    assert_dependency_change_selects("crates/alpha/src/unit_plain_tokio/tests.rs", false);
+}
+
+#[test]
+fn rust_test_attributes_unit_module_rstest_outside_macro_gets_module_filter() {
+    assert_dependency_change_selects("crates/alpha/src/unit_plain_rstest/tests.rs", false);
+}
+
+#[test]
+fn rust_test_attributes_unit_module_test_case_outside_macro_gets_module_filter() {
+    assert_dependency_change_selects("crates/alpha/src/unit_plain_test_case/tests.rs", false);
+}
+
+#[test]
+fn rust_test_attributes_target_tokio_test_in_macro_gets_binary_filter() {
+    assert_dependency_change_selects("crates/alpha/tests/macro_tokio.rs", true);
+}
+
+#[test]
+fn rust_test_attributes_target_rstest_in_macro_gets_binary_filter() {
+    assert_dependency_change_selects("crates/alpha/tests/macro_rstest.rs", true);
+}
+
+#[test]
+fn rust_test_attributes_target_test_case_in_macro_gets_binary_filter() {
+    assert_dependency_change_selects("crates/alpha/tests/macro_test_case.rs", true);
+}
+
+#[test]
+fn rust_test_attributes_target_tokio_test_outside_macro_gets_binary_filter() {
+    assert_dependency_change_selects("crates/alpha/tests/plain_tokio.rs", true);
+}
+
+#[test]
+fn rust_test_attributes_target_rstest_outside_macro_gets_binary_filter() {
+    assert_dependency_change_selects("crates/alpha/tests/plain_rstest.rs", true);
+}
+
+#[test]
+fn rust_test_attributes_target_test_case_outside_macro_gets_binary_filter() {
+    assert_dependency_change_selects("crates/alpha/tests/plain_test_case.rs", true);
+}
+
+#[test]
+fn rust_test_attributes_macro_without_test_attribute_selects_nothing_extra() {
+    let dir = attribute_fixture();
+    let selected = affected_filters(dir.path(), "crates/alpha/src/dep.rs");
+    assert!(!selected.is_empty(), "nothing selected");
+    assert!(
+        selected
+            .iter()
+            .all(|(path, _)| !path.contains("unit_control")),
+        "selected {selected:?}"
+    );
+}

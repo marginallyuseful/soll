@@ -555,6 +555,97 @@ mod tests {
         assert_eq!(annotations.get(&RUST_TEST_FN_COUNT), None);
     }
 
+    const TEST_ATTRIBUTES: [&str; 10] = [
+        "#[tokio::test]",
+        "#[tokio::test(flavor = \"multi_thread\")]",
+        "#[::tokio::test]",
+        "#[async_std::test]",
+        "#[rstest]",
+        "#[rstest::rstest]",
+        "#[rstest(a, b)]",
+        "#[test_case(1, 2)]",
+        "#[test_case::test_case(1)]",
+        "#[test_case(1 ; \"named\")]",
+    ];
+
+    const OTHER_ATTRIBUTES: [&str; 9] = [
+        "#[cfg(test)]",
+        "#[contest]",
+        "#[test_cases]",
+        "#[rstest_helper]",
+        "#[should_panic]",
+        "#[derive(Debug)]",
+        "#[tokio::main]",
+        "#[my::tester]",
+        "#[ignore]",
+    ];
+
+    #[test]
+    fn counts_function_with_a_test_attribute_path() {
+        for attribute in TEST_ATTRIBUTES {
+            let source = format!("{attribute}\nasync fn runs() {{}}\n");
+            let (annotations, _) = collect_rust(&make_collector(), &source);
+
+            assert_eq!(
+                annotations.get(&RUST_TEST_FN_COUNT),
+                Some(1),
+                "{attribute} not counted"
+            );
+        }
+    }
+
+    #[test]
+    fn counts_test_attribute_path_in_macro_rules_body() {
+        for attribute in TEST_ATTRIBUTES {
+            let source = format!(
+                "macro_rules! gen {{\n    ($n:ident) => {{\n        {attribute}\n        fn $n() {{}}\n    }};\n}}\n"
+            );
+            let (annotations, _) = collect_rust(&make_collector(), &source);
+
+            assert_eq!(
+                annotations.get(&MACRO_TEST_COUNT),
+                Some(1),
+                "{attribute} not counted"
+            );
+            assert_eq!(
+                annotations.get(&TEST_MACRO_DEFS),
+                Some(vec!["gen".to_string()]),
+                "{attribute} did not name the macro"
+            );
+        }
+    }
+
+    #[test]
+    fn counts_test_attribute_path_in_macro_invocation_tokens() {
+        for attribute in TEST_ATTRIBUTES {
+            let source = format!("cases! {{\n    {attribute}\n    fn runs() {{}}\n}}\n");
+            let (annotations, _) = collect_rust(&make_collector(), &source);
+
+            assert_eq!(
+                annotations.get(&MACRO_TEST_COUNT),
+                Some(1),
+                "{attribute} not counted"
+            );
+        }
+    }
+
+    #[test]
+    fn other_attributes_set_no_test_signal() {
+        for attribute in OTHER_ATTRIBUTES {
+            let plain = format!("{attribute}\nfn runs() {{}}\n");
+            let in_macro = format!(
+                "macro_rules! gen {{\n    ($n:ident) => {{\n        {attribute}\n        fn $n() {{}}\n    }};\n}}\n"
+            );
+            for source in [plain, in_macro] {
+                let (annotations, _) = collect_rust(&make_collector(), &source);
+
+                assert_eq!(annotations.get(&RUST_TEST_FN_COUNT), None, "{attribute}");
+                assert_eq!(annotations.get(&MACRO_TEST_COUNT), None, "{attribute}");
+                assert_eq!(annotations.get(&TEST_MACRO_DEFS), None, "{attribute}");
+            }
+        }
+    }
+
     #[test]
     fn plain_source_still_emits_no_annotation() {
         let (annotations, _) = collect_rust(&make_collector(), "pub fn plain() {}\n");
