@@ -48,7 +48,9 @@ use serde::{Deserialize, Serialize};
 ///   graphs of v17 are discarded.
 /// - v19: A Rust source file up to 2 MiB is parsed. The limit was 100 KiB. Facts and graphs of v18
 ///   are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 19;
+/// - v20: Rust facts count `wasm_bindgen_test` and a `cfg_attr` of a test attribute as a test.
+///   Facts and graphs of v19 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 20;
 
 /// A single key-value annotation entry in the cached format.
 ///

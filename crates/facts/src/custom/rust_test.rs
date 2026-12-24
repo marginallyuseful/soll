@@ -10,9 +10,11 @@
 //!   macro bodies and macro invocations, where no function item is visible.
 //!
 //! An attribute is a test attribute when the last segment of its path is `test`,
-//! `rstest` or `test_case`. This covers `#[test]`, `#[tokio::test]`, `#[rstest]`
-//! and `#[test_case(..)]`. A path such as `cfg`, `contest` or `tokio::main` is not
-//! a test attribute.
+//! `rstest`, `test_case` or `wasm_bindgen_test`. This covers `#[test]`,
+//! `#[tokio::test]`, `#[rstest]`, `#[test_case(..)]` and `#[wasm_bindgen_test]`.
+//! `#[cfg_attr(<predicate>, ..)]` is a test attribute when any attribute after the
+//! predicate is one. A path such as `cfg`, `contest` or `tokio::main` is not a test
+//! attribute.
 //! - `"rust.test_macro_defs"` (`Vec<String>`) — names of `macro_rules!`
 //!   definitions whose body holds a `#[test]` attribute.
 //! - `"rust.item_macro_calls"` (`Vec<String>`) — names of macros invoked at item
@@ -324,9 +326,10 @@ fn count_test_fns_in_node(node: &tree_sitter::Node<'_>, source: &[u8]) -> u32 {
 /// `attribute_item`.
 ///
 /// Scans backward through contiguous `attribute_item` siblings. An attribute is a
-/// test attribute when the last segment of its path is `test`, `rstest` or
-/// `test_case`, as in `#[test]`, `#[tokio::test(flavor = "multi_thread")]`,
-/// `#[rstest]` and `#[test_case(1, 2)]`.
+/// test attribute when the last segment of its path is `test`, `rstest`, `test_case`
+/// or `wasm_bindgen_test`, or when it is a `cfg_attr` of such an attribute, as in
+/// `#[test]`, `#[tokio::test(flavor = "multi_thread")]`, `#[rstest]`,
+/// `#[test_case(1, 2)]`, `#[wasm_bindgen_test]` and `#[cfg_attr(test, tokio::test)]`.
 fn has_test_attribute(nodes: &[tree_sitter::Node<'_>], idx: usize, source: &[u8]) -> bool {
     let mut i = idx;
     while i > 0 {
@@ -354,17 +357,63 @@ fn bracketed_content(text: &str) -> Option<&str> {
         .and_then(|rest| rest.strip_suffix(']'))
 }
 
-const TEST_ATTRIBUTE_NAMES: [&str; 3] = ["test", "rstest", "test_case"];
+const TEST_ATTRIBUTE_NAMES: [&str; 4] = ["test", "rstest", "test_case", "wasm_bindgen_test"];
 
-fn is_test_attribute_content(content: &str) -> bool {
+fn attribute_path(content: &str) -> (String, &str) {
     let path_end = content.find(['(', '=', '[', '{']).unwrap_or(content.len());
-    let path: String = content[..path_end]
+    let path = content[..path_end]
         .chars()
         .filter(|c| !c.is_whitespace())
         .collect();
+    (path, &content[path_end..])
+}
+
+fn is_test_attribute_content(content: &str) -> bool {
+    let (path, rest) = attribute_path(content.trim());
+    if path == "cfg_attr" {
+        return cfg_attr_arguments(rest)
+            .skip(1)
+            .any(is_test_attribute_content);
+    }
     path.rsplit("::")
         .next()
         .is_some_and(|last| TEST_ATTRIBUTE_NAMES.contains(&last))
+}
+
+fn cfg_attr_arguments(rest: &str) -> impl Iterator<Item = &str> {
+    let inner = rest
+        .trim()
+        .strip_prefix('(')
+        .and_then(|text| text.strip_suffix(')'))
+        .unwrap_or("");
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut start = 0;
+    let mut parts = Vec::new();
+    for (index, c) in inner.char_indices() {
+        if in_string {
+            match (escaped, c) {
+                (true, _) => escaped = false,
+                (false, '\\') => escaped = true,
+                (false, '"') => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' => in_string = true,
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                parts.push(&inner[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&inner[start..]);
+    parts.into_iter()
 }
 
 /// Returns `true` when the `mod_item` at `idx` is immediately preceded by an
