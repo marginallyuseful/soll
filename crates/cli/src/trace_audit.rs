@@ -74,7 +74,8 @@ pub struct TraceSession {
 }
 
 impl TraceSession {
-    /// Creates the temporary directory and writes the embedded tracer into it.
+    /// Creates the temporary directory with mode 0700 on Unix and writes the
+    /// embedded tracer into it.
     pub fn create() -> Result<Self, String> {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
