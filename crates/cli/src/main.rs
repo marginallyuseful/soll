@@ -55,7 +55,7 @@ use soll_cli::output::{
 use soll_cli::python_taint::add_files_that_reach_taint;
 use soll_cli::trace_audit::{
     audit as audit_trace, render_text, run_traced, static_closure, AuditReport, AuditResponse,
-    TraceSession,
+    TraceKind, TraceSession,
 };
 use soll_cli_inspect::output::{
     DisplayFilter, InspectData, InspectOptions, OutputFormat, StructuralFilter,
@@ -610,8 +610,14 @@ fn run_audit(args: AuditArgs) -> Result<(), String> {
             roots.push(canonical);
         }
     }
-    let (misses, over_selections, traced_paths) =
-        audit_trace(&test, &roots, &closure, &session.records());
+    let records = session.records();
+    if !records
+        .iter()
+        .any(|record| record.kind == TraceKind::Module)
+    {
+        eprintln!("soll: no module loads were traced");
+    }
+    let (misses, over_selections, traced_paths) = audit_trace(&test, &roots, &closure, &records);
     let report = AuditReport {
         test,
         command: args.command,

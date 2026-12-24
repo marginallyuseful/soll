@@ -183,6 +183,7 @@ pub fn run_traced(
     if !node.status.success() {
         return Err(format!("node exited with {}", node.status));
     }
+    check_node_version(String::from_utf8_lossy(&node.stdout).trim())?;
     let existing = std::env::var(NODE_OPTIONS_ENV).ok();
     let output = Command::new(program)
         .args(args)
@@ -201,6 +202,27 @@ pub fn run_traced(
 }
 
 const NODE_OPTIONS_ENV: &str = "NODE_OPTIONS";
+
+/// Returns an error when `version` (the output of `node --version`) is a Node
+/// that cannot record module loads: `module.registerHooks` needs 22.15 or 23.5
+/// and later.
+pub fn check_node_version(version: &str) -> Result<(), String> {
+    let mut parts = version.trim_start_matches('v').split('.');
+    let mut number = || parts.next().and_then(|part| part.parse::<u32>().ok());
+    let supported = match (number(), number()) {
+        (Some(major), Some(minor)) => {
+            major >= 24 || (major == 23 && minor >= 5) || (major == 22 && minor >= 15)
+        }
+        _ => false,
+    };
+    if supported {
+        Ok(())
+    } else {
+        Err(format!(
+            "soll audit needs node >= 22.15 or >= 23.5; found {version}"
+        ))
+    }
+}
 
 /// Returns the static closure of `test`: the files whose change makes
 /// `AffectedSet::compute` select the test, and the test itself.
