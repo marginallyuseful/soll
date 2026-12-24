@@ -23,14 +23,14 @@ The trace format is documented on `soll_cli::trace_audit::TraceRecord`.
 | Read through a workspace symlink, for example `node_modules/lib` that links to `packages/lib` | yes, at the real path | The report maps the real path of the file and applies the `node_modules` rule to the traced path, so the report lists the file in the package. A symlink that leads outside the repository keeps its traced path. |
 | Read of a symlink inside the repository, for example `src/active.json` that links to `src/variant-a.json` | yes, at the traced path and at the real path | The report lists both paths. A change of the link or of its target changes the run. |
 | Worker thread that runs a file, with the default `env` | yes | The worker loads the preload through `NODE_OPTIONS`. |
-| Worker thread with its own `env`, for example `new Worker(file, { env: {} })` | no | The worker has no `NODE_OPTIONS` and no `SOLL_TRACE_DIR`, so it does not load the preload. `soll audit` exits 0 when another process traced the test file, and the reads of the worker are missing from the report. |
+| Worker thread with its own `env` that has no `SOLL_TRACE_DIR`, for example `new Worker(file, { env: {} })` | no | The worker is untraced when its `env` has no `SOLL_TRACE_DIR`. A worker with an `env` of `{}`, `{ FOO: 1 }` or only `NODE_OPTIONS` is untraced. A worker with `{ ...process.env, FOO: 1 }` or with only `SOLL_TRACE_DIR` is traced. `soll audit` exits 0 when another process traced the test file, and the reads of the worker are missing from the report. |
 | Preload of the command: `--require`, `--import`, or `--require` in `NODE_OPTIONS` | yes | The tracer loads with `--require` and runs before each preload. Node runs every `--require` before any `--import`. |
 | Worker thread that runs code with `eval: true` | yes | The worker loads the preload through `NODE_OPTIONS` before the eval code runs. |
 | `readSync` or `readFileSync` on a descriptor from a traced `open` | the path is recorded at the `open` | The descriptor call has no path. |
 | Read on a descriptor that a parent process opened and passed on | no | No traced `open` gives the path. |
 | Non-Node child process | no | Only a Node process loads the preload. |
-| Node child process that the test starts with its own `NODE_OPTIONS` | no | The child does not load the preload and does not pass the version check. `soll audit` exits 0 when another process traced the test file, and the reads of the child are missing from the report. |
-| Thread of a `module.register` loader | no | The tracer does not run in internal threads (`isInternalThread` in `tracer.cjs`). A read in a `load` or `resolve` hook of the loader is missing from the report. The tracer does not change this yet. |
+| Node child process that the test starts with an `env` that replaces `NODE_OPTIONS`, for example `{ ...process.env, NODE_OPTIONS: '--no-warnings' }` | no | The child does not load the preload and does not pass the version check. `soll audit` exits 0 when another process traced the test file, and the reads of the child are missing from the report. A child that appends to `NODE_OPTIONS`, for example `` `${process.env.NODE_OPTIONS} --no-warnings` ``, is traced. |
+| Thread of a `module.register` loader | no | The tracer does not run in internal threads (`isInternalThread` in `tracer.cjs`). A read in a `load` or `resolve` hook of the loader is missing from the report. The load of the loader module itself is also missing from the report. The tracer does not change this yet. |
 | Native code, for example `node:sqlite` | no | Native code opens the file without the wrapped calls. |
 | `copyFile`, `copyFileSync`, `cp`, `cpSync` and the `fs.promises` forms | no | The probes record no read of the source. |
 | `package.json` that module resolution reads | no | Node reads the file inside the resolver. An explicit read of the file is recorded. |
@@ -45,9 +45,9 @@ The trace format is documented on `soll_cli::trace_audit::TraceRecord`.
 Two more checks run on the trace. Each exits non-zero:
 
 - A run without a module record prints `no module loads were traced`.
-- A run without a module or read record of the test file prints `no module or read record of the test file <path>`. A traced parent process, for example `npm`, gives module records, but a child that replaces `NODE_OPTIONS` does not load the tracer and does not pass the version check. The test file record shows that the process that ran the test was traced.
+- A run without a module or read record of the test file prints `no module or read record of the test file <path>`. A traced parent process, for example `npm`, gives module records, but a child that replaces `NODE_OPTIONS` does not load the tracer and does not pass the version check. The test file record does not show that the process that ran the test was traced: the record can come from another traced process that reads the file. For example, in `prettier --check test/a.test.mjs && NODE_OPTIONS=--no-warnings node --test test/a.test.mjs` the traced first process reads the test file, the test runs untraced, and the audit exits 0 with no warning.
 
-The test file record does not show that every process of the run was traced, see the rows for a worker with its own `env` and for a child with its own `NODE_OPTIONS`.
+The test file record does not show that every process of the run was traced, see the rows for a worker with its own `env` and for a child that replaces `NODE_OPTIONS`.
 
 Two kinds of release are refused:
 
