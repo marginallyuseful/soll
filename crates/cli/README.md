@@ -36,6 +36,46 @@ bazel test $(soll affected --base main --format bazel-labels)
 [getting started guide](../../docs/guides/getting-started.md#run-the-affected-tests-with-bazel)
 for the rules of the label output.
 
+## Trace audit
+
+`soll audit` runs one test file under a Node preload that records module loads,
+file reads and directory listings. It compares the traced reads with the static
+closure that test selection uses for the test.
+
+```bash
+soll audit --test test/a.test.mjs -- node --test test/a.test.mjs
+soll audit --test test/a.test.mjs --json -- npx vitest run test/a.test.mjs
+```
+
+The report lists each static miss (a traced read outside the closure) with its
+class, and each over-selection (a closure file that the run did not read). A
+miss has one class:
+
+- `module`: a source module outside the closure.
+- `config`: a test-runner config, a `package.json` or a lockfile.
+- `discovery`: a directory listing.
+- `data`: any other file, for example a fixture.
+
+When the command exits with a non-zero code or a signal ends it, the report
+sets `incomplete` to `true` (the text report prints an `incomplete:` line). The
+run can stop before it reads all files, so the lists of misses and
+over-selections can be incomplete.
+
+`soll audit` refuses a node on which the tracer cannot trace the test. The
+tracer checks the version of each node process that starts, also a node at an
+absolute path. The error text states the accepted versions. A run without a
+module load exits non-zero. A run without a module or read record of the test
+file exits non-zero too. Node 20 has no `module.registerHooks`, so the
+tracer cannot record a module load there. On 24.11.0, a `module.register`
+loader fails with `ERR_INVALID_RETURN_PROPERTY_VALUE` when an ESM file imports
+a CommonJS file. Two probe tests in `crates/cli/tests/tracer_probe_tests.rs`
+run the registerHooks cases, see
+[trace coverage](../../docs/trace-coverage.md#node-versions).
+
+The command exits 0 when the audit ran, also with misses. It exits non-zero when
+node or the command cannot start. The trace format is documented on
+`soll_cli::trace_audit::TraceRecord`.
+
 ## Lockfile / manifest handling
 
 When a changed path classifies as a dependency manifest (`pnpm-lock.yaml`,

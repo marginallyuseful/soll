@@ -27,16 +27,18 @@ use rustc_hash::FxHashSet;
 use serde::Serialize;
 use soll_core::config::SollConfig;
 use soll_core::path::{normalize_path, RootRelativePath};
-#[cfg(not(test))]
-use soll_core::vfs::OsFs;
-use soll_core::vfs::Vfs;
+use soll_core::vfs::{OsFs, Vfs};
 use soll_core::FileId;
 use soll_discovery::GitSourceDiscovery;
 use soll_graph::affected::{AffectedSet, SelectionTask};
+use soll_graph::cached_builder::{
+    restored_contents, revision_of_deleted_paths, unknown_deleted_paths, RestoredPath,
+};
 use soll_graph::compose::compose_pipeline;
 use soll_graph::directory_dependents::DirectoryDependents;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
+use soll_graph::restored_paths_vfs::RestoredPathsVfs;
 use soll_lockfile::manifest::BazelChange;
 use soll_plugin::registry::PluginRegistry;
 use soll_resolver::composite_discovery::discover_topology_with_files;
@@ -113,6 +115,14 @@ pub struct SollJni {
     /// Resolved `soll.toml` configuration, used to gate F-1 manifest-deopt
     /// auto-detection (`config.affected.manifest_deopt`).
     config: SollConfig,
+    files: Vec<String>,
+}
+
+struct Selection {
+    restored_build: Option<GraphBuildResult>,
+    affected: AffectedSet,
+    restored_ids: std::collections::HashSet<FileId>,
+    select_all: bool,
 }
 
 impl SollJni {
@@ -130,46 +140,7 @@ impl SollJni {
     ) -> Result<(Self, JniGraphResult), String> {
         let root_path = PathBuf::from(root);
         let (config, warnings) = SollConfig::load_or_default(&root_path, vfs)?;
-        let file_paths: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
-
-        // Build file_set before topology discovery so entry-point probing can
-        // use O(1) set lookups instead of VFS is_file() calls.
-        let mut file_set: FxHashSet<String> =
-            FxHashSet::with_capacity_and_hasher(file_paths.len(), Default::default());
-        for p in &file_paths {
-            if let Some(rel) = RootRelativePath::from_absolute(&normalize_path(p), &root_path) {
-                file_set.insert(rel.as_str().to_owned());
-            }
-        }
-
-        let topology =
-            discover_topology_with_files(&root_path, vfs, Some(&file_paths), Some(&file_set));
-
-        let extension_index = build_extension_index(&file_set);
-
-        let plugin_registry = PluginRegistry::new().with_defaults();
-        let fact_registry = plugin_registry.build_fact_registry();
-        let pipeline = compose_pipeline(&SollConfig::default(), plugin_registry.build_reducers());
-
-        let mut reducer_cache = ReducerCache::new();
-        let builder = FactsPipelineBuilder::new()
-            .with_registry(fact_registry)
-            .with_pipeline(pipeline);
-
-        let input = PipelineInput {
-            files: &file_paths,
-            root: &root_path,
-            topology: &topology,
-            vfs,
-            file_set: Some(&file_set),
-            extension_index: Some(&extension_index),
-            cache_validator: None,
-            index_sizes: None,
-            blob_cache: None,
-            resolved_manifest: None,
-            source_hash: None,
-        };
-        let (result, _timing) = builder.build(&input, &mut reducer_cache);
+        let result = build_result(&root_path, files, vfs, &[]);
 
         let graph_result = to_graph_result(&result);
         for warning in warnings {
@@ -180,6 +151,7 @@ impl SollJni {
             result,
             root: root_path,
             config,
+            files: files.to_vec(),
         };
         Ok((inner, graph_result))
     }
@@ -192,12 +164,18 @@ impl SollJni {
         changed_files: &[String],
         task: SelectionTask,
     ) -> JniAffectedResult {
-        let affected = self.compute_affected(changed_files, task);
+        let selection = self.compute_affected(changed_files, task);
+        let graph = &self.result_of(&selection).graph;
 
-        let affected_files: Vec<JniAffectedFile> = affected
-            .all_files()
-            .iter()
-            .filter_map(|&id| self.result.graph.node(id))
+        let ids: Vec<FileId> = if selection.select_all {
+            graph.nodes_by_path().map(|node| node.file_id).collect()
+        } else {
+            selection.affected.all_files().iter().copied().collect()
+        };
+        let affected_files: Vec<JniAffectedFile> = ids
+            .into_iter()
+            .filter(|id| !selection.restored_ids.contains(id))
+            .filter_map(|id| graph.node(id))
             .map(|node| JniAffectedFile {
                 path: node.path.as_str().to_owned(),
                 annotations: annotations_to_json(&node.annotations),
@@ -220,17 +198,20 @@ impl SollJni {
         changed_files: &[String],
         test_files: &[String],
     ) -> JniAffectedTestsResult {
-        let affected = self.compute_affected(changed_files, SelectionTask::Test);
+        let selection = self.compute_affected(changed_files, SelectionTask::Test);
+        let interner = &self.result_of(&selection).interner;
 
         let affected_tests: Vec<String> = test_files
             .iter()
             .filter(|test_path| {
-                let lookup_key = to_root_relative(test_path, &self.root);
-                self.result
-                    .interner
-                    .lookup(lookup_key.as_str())
-                    .map(FileId::new)
-                    .is_some_and(|id| affected.is_affected(id))
+                selection.select_all
+                    || interner
+                        .lookup(to_root_relative(test_path, &self.root).as_str())
+                        .map(FileId::new)
+                        .is_some_and(|id| {
+                            selection.affected.is_affected(id)
+                                && !selection.restored_ids.contains(&id)
+                        })
             })
             .cloned()
             .collect();
@@ -276,43 +257,103 @@ impl SollJni {
     /// the CLI reads `--base`/`HEAD` (with a `~1` degenerate fallback), while
     /// napi and jni read the merge-base with the default branch (also with a
     /// `~1` degenerate fallback) -- see `resolve_manifest_changes`.
-    fn compute_affected(&self, changed_files: &[String], task: SelectionTask) -> AffectedSet {
+    fn compute_affected(&self, changed_files: &[String], task: SelectionTask) -> Selection {
+        let missing = unknown_deleted_paths(&self.root, changed_files, |path| {
+            self.result.interner.lookup(path).is_some()
+        });
+        if missing.is_empty() {
+            let (affected, _, _) = self.affected_in(&self.result, &[], changed_files, task);
+            return Selection {
+                restored_build: None,
+                affected,
+                restored_ids: Default::default(),
+                select_all: false,
+            };
+        }
+        let revision = revision_of_deleted_paths(&self.root, &missing);
+        let contents = restored_contents(&self.root, &missing, &revision);
+        let restored: Vec<RestoredPath> = contents
+            .iter()
+            .map(|(path, content)| RestoredPath {
+                path: path.clone(),
+                in_revision: content.is_some(),
+            })
+            .collect();
+        let build = build_result(&self.root, &self.files, &OsFs, &contents);
+        let (affected, restored_ids, unresolved) =
+            self.affected_in(&build, &restored, changed_files, task);
+        Selection {
+            restored_build: Some(build),
+            affected,
+            restored_ids,
+            select_all: unresolved,
+        }
+    }
+
+    fn result_of<'a>(&'a self, selection: &'a Selection) -> &'a GraphBuildResult {
+        selection.restored_build.as_ref().unwrap_or(&self.result)
+    }
+
+    fn affected_in(
+        &self,
+        result: &GraphBuildResult,
+        restored: &[RestoredPath],
+        changed_files: &[String],
+        task: SelectionTask,
+    ) -> (AffectedSet, std::collections::HashSet<FileId>, bool) {
         let changed_ids: Vec<FileId> = changed_files
             .iter()
             .filter_map(|path| {
                 let lookup_key = to_root_relative(path, &self.root);
-                self.result
-                    .interner
-                    .lookup(lookup_key.as_str())
-                    .map(FileId::new)
+                result.interner.lookup(lookup_key.as_str()).map(FileId::new)
             })
             .collect();
+        let restored_ids: std::collections::HashSet<FileId> = restored
+            .iter()
+            .filter_map(|restored| result.interner.lookup(&restored.path))
+            .map(FileId::new)
+            .collect();
+        let directory_dependents = DirectoryDependents::of(&result.graph);
+        let unresolved = restored.iter().any(|restored| {
+            !restored.in_revision
+                && result
+                    .interner
+                    .lookup(&restored.path)
+                    .map(FileId::new)
+                    .is_none_or(|id| result.graph.imported_by(id).next().is_none())
+                && !directory_dependents.covers(&restored.path)
+        });
 
         let (changed_packages, deopts) = self.resolve_manifest_changes(changed_files);
-        let mut affected = AffectedSet::compute_with_deps(
-            &changed_ids,
-            &changed_packages,
-            &self.result.graph,
-            task,
-        );
+        let mut affected = if restored_ids.is_empty() {
+            AffectedSet::compute_with_deps(&changed_ids, &changed_packages, &result.graph, task)
+        } else {
+            AffectedSet::compute_with_deps_overlaid(
+                &changed_ids,
+                &changed_packages,
+                &restored_ids,
+                &result.graph,
+                task,
+            )
+        };
         let changed_relative: Vec<String> = changed_files
             .iter()
             .map(|path| to_root_relative(path, &self.root))
             .collect();
-        DirectoryDependents::of(&self.result.graph).add_readers_of_changed(
+        directory_dependents.add_readers_of_changed(
             &mut affected,
-            &self.result.graph,
-            &self.result.interner,
+            &result.graph,
+            &result.interner,
             &changed_relative,
             task,
         );
         affected.apply_deopts_with_packages(
-            &self.result.graph,
+            &result.graph,
             &deopts,
             &|dir| soll_lockfile::manifest::is_bazel_package_dir(&self.root, dir),
             task,
         );
-        affected
+        (affected, restored_ids, unresolved)
     }
 
     /// Resolves changed external packages and conservative-deopt records by
@@ -425,6 +466,65 @@ pub fn get_affected_tests_inner(
         }
         Err(message) => error_json(&message),
     }
+}
+
+fn build_result(
+    root_path: &Path,
+    files: &[String],
+    vfs: &dyn Vfs,
+    restored: &[(String, Option<Vec<u8>>)],
+) -> GraphBuildResult {
+    let mut file_paths: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
+    file_paths.extend(restored.iter().map(|(path, _)| root_path.join(path)));
+    let restored_vfs = RestoredPathsVfs::new(
+        vfs,
+        root_path.to_path_buf(),
+        restored
+            .iter()
+            .map(|(path, content)| (path.clone(), content.clone().unwrap_or_default()))
+            .collect(),
+    );
+    let vfs: &dyn Vfs = if restored.is_empty() {
+        vfs
+    } else {
+        &restored_vfs
+    };
+
+    let mut file_set: FxHashSet<String> =
+        FxHashSet::with_capacity_and_hasher(file_paths.len(), Default::default());
+    for p in &file_paths {
+        if let Some(rel) = RootRelativePath::from_absolute(&normalize_path(p), root_path) {
+            file_set.insert(rel.as_str().to_owned());
+        }
+    }
+
+    let topology = discover_topology_with_files(root_path, vfs, Some(&file_paths), Some(&file_set));
+    let extension_index = build_extension_index(&file_set);
+
+    let plugin_registry = PluginRegistry::new().with_defaults();
+    let fact_registry = plugin_registry.build_fact_registry();
+    let pipeline = compose_pipeline(&SollConfig::default(), plugin_registry.build_reducers());
+
+    let mut reducer_cache = ReducerCache::new();
+    let builder = FactsPipelineBuilder::new()
+        .with_registry(fact_registry)
+        .with_pipeline(pipeline);
+
+    let input = PipelineInput {
+        files: &file_paths,
+        root: root_path,
+        topology: &topology,
+        vfs,
+        file_set: Some(&file_set),
+        extension_index: Some(&extension_index),
+        cache_validator: None,
+        index_sizes: None,
+        blob_cache: None,
+        resolved_manifest: None,
+        source_hash: None,
+    };
+    let (result, _timing) = builder.build(&input, &mut reducer_cache);
+    result
 }
 
 fn error_json(message: &str) -> String {
