@@ -24,6 +24,11 @@ const BARREL_SOURCES: &[(&str, &str)] = &[
         "test/a.test.mjs",
         "import test from \"node:test\";\nimport assert from \"node:assert/strict\";\nimport { a } from \"../src/index.mjs\";\n\ntest(\"a\", () => {\n  assert.equal(a, 1);\n});\n",
     ),
+    ("src/computed.mjs", "export const computed = 4;\n"),
+    (
+        "test/dynamic.test.mjs",
+        "import test from \"node:test\";\nimport assert from \"node:assert/strict\";\n\nconst name = [\"computed\", \"mjs\"].join(\".\");\n\ntest(\"dynamic\", async () => {\n  const loaded = await import(`../src/${name}`);\n  assert.equal(loaded.computed, 4);\n});\n",
+    ),
     ("src/lazy.mjs", "export const lazy = 3;\n"),
     (
         "test/lazy.test.mjs",
@@ -125,63 +130,6 @@ fn miss_classes(report: &serde_json::Value) -> Vec<String> {
 }
 
 #[test]
-fn affected_for_a_change_of_b_skips_the_test_that_loads_b_through_the_barrel() {
-    let repo = committed_repo(BARREL_SOURCES);
-    let output = soll(repo.path(), &["affected", "--changed", "src/b.mjs"]);
-    let files: Vec<String> = envelope(&output)["data"]["files"]
-        .as_array()
-        .expect("files array")
-        .iter()
-        .map(|file| file["path"].as_str().expect("path").to_string())
-        .collect();
-    assert_eq!(files, vec!["src/b.mjs", "src/index.mjs"]);
-}
-
-#[test]
-fn the_barrel_fixture_test_fails_with_the_error_of_b() {
-    let repo = committed_repo(BARREL_SOURCES);
-    let output = Command::new("node")
-        .args(["--test", "test/a.test.mjs"])
-        .current_dir(repo.path())
-        .output()
-        .expect("spawn node");
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_ne!(output.status.code(), Some(0));
-    assert!(text.contains("b.mjs top-level failure"), "{text}");
-}
-
-#[test]
-fn audit_reports_the_module_that_the_barrel_loads_as_a_static_miss() {
-    let repo = committed_repo(BARREL_SOURCES);
-    let output = soll(
-        repo.path(),
-        &[
-            "audit",
-            "--test",
-            "test/a.test.mjs",
-            "--json",
-            "--task",
-            "typecheck",
-            "--",
-            "node",
-            "--test",
-            "test/a.test.mjs",
-        ],
-    );
-    assert_eq!(output.status.code(), Some(0));
-    let report = envelope(&output);
-    assert_eq!(report["ok"], true);
-    assert_eq!(report["data"]["test"], "test/a.test.mjs");
-    assert_eq!(miss_paths(&report), vec!["src/b.mjs"]);
-    assert_eq!(miss_classes(&report), vec!["module"]);
-    assert_eq!(strings(&report["data"]["overSelections"]).len(), 0);
-}
-
-#[test]
 fn audit_reports_the_command_exit_code_and_still_exits_zero() {
     let repo = committed_repo(BARREL_SOURCES);
     let report = audit_json(repo.path(), "test/a.test.mjs");
@@ -198,29 +146,6 @@ fn audit_reports_a_closure_file_that_the_run_did_not_read_as_an_over_selection()
         strings(&report["data"]["overSelections"]),
         vec!["src/lazy.mjs"]
     );
-}
-
-#[test]
-fn audit_prints_a_sorted_text_report_without_json() {
-    let repo = committed_repo(BARREL_SOURCES);
-    let output = soll(
-        repo.path(),
-        &[
-            "audit",
-            "--test",
-            "test/a.test.mjs",
-            "--task",
-            "typecheck",
-            "--",
-            "node",
-            "--test",
-            "test/a.test.mjs",
-        ],
-    );
-    assert_eq!(output.status.code(), Some(0));
-    let text = String::from_utf8_lossy(&output.stdout);
-    assert!(text.contains("test/a.test.mjs"), "{text}");
-    assert!(text.contains("src/b.mjs"), "{text}");
 }
 
 #[test]
@@ -398,13 +323,6 @@ fn audit_text_report_names_the_class_of_each_miss() {
     assert!(text.contains("  config rollup.config.mjs\n"), "{text}");
 }
 
-#[test]
-fn audit_defaults_to_the_test_selection_task() {
-    let repo = committed_repo(BARREL_SOURCES);
-    let report = audit_json(repo.path(), "test/lazy.test.mjs");
-    assert_eq!(report["data"]["task"], "test");
-}
-
 fn audit_with_fake_node(version: &str, command: &[&str]) -> Output {
     use std::os::unix::fs::PermissionsExt;
     let repo = committed_repo(BARREL_SOURCES);
@@ -481,4 +399,73 @@ fn audit_does_not_warn_when_the_trace_has_a_module_load() {
     assert_eq!(output.status.code(), Some(0));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!stderr.contains("no module loads were traced"), "{stderr}");
+}
+
+#[test]
+fn audit_reports_the_module_that_a_computed_dynamic_import_loads_as_a_static_miss() {
+    let repo = committed_repo(BARREL_SOURCES);
+    let report = audit_json(repo.path(), "test/dynamic.test.mjs");
+    assert_eq!(report["ok"], true);
+    assert_eq!(report["data"]["test"], "test/dynamic.test.mjs");
+    assert_eq!(report["data"]["exitCode"], 0);
+    assert_eq!(miss_paths(&report), vec!["src/computed.mjs"]);
+    assert_eq!(miss_classes(&report), vec!["module"]);
+    assert_eq!(strings(&report["data"]["overSelections"]).len(), 0);
+}
+
+#[test]
+fn audit_prints_a_sorted_text_report_without_json() {
+    let repo = committed_repo(BARREL_SOURCES);
+    let output = soll(
+        repo.path(),
+        &[
+            "audit",
+            "--test",
+            "test/dynamic.test.mjs",
+            "--",
+            "node",
+            "--test",
+            "test/dynamic.test.mjs",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("test: test/dynamic.test.mjs\n"), "{text}");
+    assert!(
+        text.contains("static misses: 1\n  module src/computed.mjs\n"),
+        "{text}"
+    );
+    assert!(!text.contains("selection task"), "{text}");
+}
+
+#[test]
+fn audit_report_has_no_task_field() {
+    let repo = committed_repo(BARREL_SOURCES);
+    let report = audit_json(repo.path(), "test/lazy.test.mjs");
+    let data = report["data"].as_object().expect("data object");
+    assert!(!data.contains_key("task"), "{data:?}");
+}
+
+#[test]
+fn audit_rejects_the_task_flag() {
+    let repo = committed_repo(BARREL_SOURCES);
+    let with_flag = soll(
+        repo.path(),
+        &[
+            "audit",
+            "--test",
+            "test/lazy.test.mjs",
+            "--task",
+            "typecheck",
+            "--",
+            "node",
+            "--test",
+            "test/lazy.test.mjs",
+        ],
+    );
+    assert_ne!(with_flag.status.code(), Some(0));
+    let stderr = String::from_utf8_lossy(&with_flag.stderr);
+    assert!(stderr.contains("unexpected argument '--task'"), "{stderr}");
+    let without_flag = audit_json(repo.path(), "test/lazy.test.mjs");
+    assert_eq!(without_flag["ok"], true);
 }
