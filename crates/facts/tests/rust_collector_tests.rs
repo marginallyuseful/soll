@@ -482,4 +482,71 @@ mod tests {
             "should count test fns both inside and outside mod blocks"
         );
     }
+
+    // --- macro-generated tests ---
+
+    const MACRO_TEST_COUNT: soll_core::AnnotationKey<u32> =
+        soll_core::AnnotationKey::new("rust.macro_test_count", soll_core::TypeTag::U32);
+    const TEST_MACRO_DEFS: soll_core::AnnotationKey<Vec<String>> =
+        soll_core::AnnotationKey::new("rust.test_macro_defs", soll_core::TypeTag::VecString);
+    const ITEM_MACRO_CALLS: soll_core::AnnotationKey<Vec<String>> =
+        soll_core::AnnotationKey::new("rust.item_macro_calls", soll_core::TypeTag::VecString);
+
+    #[test]
+    fn counts_test_attribute_in_macro_rules_body_and_names_the_macro() {
+        let source = "macro_rules! gen {\n    ($n:ident) => {\n        #[test]\n        fn $n() {}\n    };\n}\n";
+        let (annotations, _) = collect_rust(&make_collector(), source);
+
+        assert_eq!(annotations.get(&MACRO_TEST_COUNT), Some(1));
+        assert_eq!(
+            annotations.get(&TEST_MACRO_DEFS),
+            Some(vec!["gen".to_string()])
+        );
+    }
+
+    #[test]
+    fn counts_test_attribute_in_macro_invocation_tokens() {
+        let source = "proptest! {\n    #[test]\n    fn bounded(x in 0..5u8) {\n        assert!(x < 5);\n    }\n}\n";
+        let (annotations, _) = collect_rust(&make_collector(), source);
+
+        assert_eq!(annotations.get(&MACRO_TEST_COUNT), Some(1));
+        assert_eq!(annotations.get(&TEST_MACRO_DEFS), None);
+    }
+
+    #[test]
+    fn counts_test_attribute_in_scoped_macro_invocation_tokens() {
+        let source = "proptest::proptest! {\n    #[test]\n    fn bounded(x in 0..5u8) {}\n}\n";
+        let (annotations, _) = collect_rust(&make_collector(), source);
+
+        assert_eq!(annotations.get(&MACRO_TEST_COUNT), Some(1));
+    }
+
+    #[test]
+    fn records_names_of_item_level_macro_invocations_only() {
+        let source = "gen!(first);\nmod inner {\n    crate::other::gen_more!(second);\n}\nfn body() {\n    println!(\"x\");\n}\n";
+        let (annotations, _) = collect_rust(&make_collector(), source);
+
+        assert_eq!(
+            annotations.get(&ITEM_MACRO_CALLS),
+            Some(vec!["gen".to_string(), "gen_more".to_string()])
+        );
+    }
+
+    #[test]
+    fn macro_without_test_attribute_sets_no_test_signal() {
+        let source = "macro_rules! twice {\n    ($e:expr) => {\n        $e + $e\n    };\n}\n\nthread_local! {\n    static VALUE: u8 = 1;\n}\n";
+        let (annotations, _) = collect_rust(&make_collector(), source);
+
+        assert_eq!(annotations.get(&MACRO_TEST_COUNT), None);
+        assert_eq!(annotations.get(&TEST_MACRO_DEFS), None);
+        assert_eq!(annotations.get(&RUST_HAS_TEST_MODULE), None);
+        assert_eq!(annotations.get(&RUST_TEST_FN_COUNT), None);
+    }
+
+    #[test]
+    fn plain_source_still_emits_no_annotation() {
+        let (annotations, _) = collect_rust(&make_collector(), "pub fn plain() {}\n");
+
+        assert!(annotations.is_empty());
+    }
 }

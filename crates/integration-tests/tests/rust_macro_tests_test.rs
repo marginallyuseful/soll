@@ -77,6 +77,11 @@ fn fixture() -> TempDir {
     );
     write(
         root,
+        "crates/alpha/tests/oversized.rs",
+        &format!("#[test]\nfn runs() {{}}\n\n// {}\n", "x".repeat(110 * 1024)),
+    );
+    write(
+        root,
         "crates/alpha/tests/no_visible_test.rs",
         "fn helper() {}\n",
     );
@@ -239,5 +244,15 @@ fn rust_macro_tests_source_file_with_macro_without_test_selects_nothing() {
     assert_eq!(
         affected_filters(dir.path(), "crates/alpha/src/plain_macro.rs"),
         Vec::<(String, String)>::new()
+    );
+}
+
+#[test]
+fn rust_macro_tests_oversized_target_without_parse_is_kept() {
+    let dir = fixture();
+    let changed = "crates/alpha/tests/oversized.rs";
+    assert_eq!(
+        affected_filters(dir.path(), changed),
+        expect(changed, "package(alpha-pkg) & binary(oversized)")
     );
 }
