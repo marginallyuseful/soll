@@ -24,7 +24,7 @@ use soll_core::FileId;
 use soll_core::{Diagnostic, ErrorCode};
 use soll_discovery::GitSourceDiscovery;
 use soll_discovery::SourceSnapshot;
-use soll_graph::cached_builder::{revision_of_deleted_paths, unknown_deleted_paths, RestoredPath};
+use soll_graph::cached_builder::{unknown_deleted_paths, RestoredPath};
 use soll_graph::directory_dependents::DirectoryDependents;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
@@ -302,11 +302,10 @@ impl SollInner {
         &self,
         missing: &[String],
     ) -> Option<soll_graph::cached_builder::CachedBuildResult> {
-        let revision = revision_of_deleted_paths(&self.root, missing);
         let mut builder =
             soll_graph::cached_builder::CachedGraphBuilder::new(&self.root, self.config.clone())
                 .with_manifest_write(false)
-                .with_restore_candidates(missing.to_vec(), Some(revision));
+                .with_restore_candidates(missing.to_vec(), None);
         if !self.files.is_empty() {
             builder = builder.with_files(self.files.clone());
         }

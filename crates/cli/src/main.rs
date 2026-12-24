@@ -733,7 +733,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
                                 };
                                 format!(
                                     "the path has no file, no content at {} and no importer, so soll cannot tell what it affected; {advice}",
-                                    revision_label(&restored.revision),
+                                    revision_label(&restored.searched),
                                 )
                             }),
                         });
@@ -745,7 +745,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
                                     "deleted file {} has no content at {}: its exports are unknown, so every file that imports it is selected",
                                     rel.as_str(),
                                     restored_path
-                                        .map(|restored| revision_label(&restored.revision))
+                                        .map(|restored| revision_label(&restored.searched))
                                         .unwrap_or_default(),
                                 ),
                                 file: Some(rel.as_str().to_string()),
@@ -1072,13 +1072,20 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     process::exit(exit_code)
 }
 
-fn revision_label(revision: &str) -> String {
-    let is_commit_id = revision.len() == 40 && revision.bytes().all(|b| b.is_ascii_hexdigit());
-    if is_commit_id {
-        format!("the merge base {}", &revision[..12])
-    } else {
-        revision.to_string()
-    }
+fn revision_label(searched: &[String]) -> String {
+    searched
+        .iter()
+        .map(|revision| {
+            let is_commit_id =
+                revision.len() == 40 && revision.bytes().all(|b| b.is_ascii_hexdigit());
+            if is_commit_id {
+                format!("the merge base {}", &revision[..12])
+            } else {
+                revision.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" or ")
 }
 
 fn cli_error_of_diagnostic(diagnostic: &Diagnostic) -> CliError {

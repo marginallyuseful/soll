@@ -5,7 +5,7 @@ The graph builds from the head tree, so a deleted path has no node and an import
 ## Mechanism
 
 1. A candidate is a path of `--changed`, or a path of the `--base` diff. It is deleted when the working tree has nothing at it.
-2. The candidate joins the file list and the file set. A file system view reads its content at the base revision (`--base`, else `HEAD` or the merge base with the default branch, whichever has more of the deleted paths), or empty when the revision has none. The view also lists the path and its parent directories.
+2. The candidate joins the file list and the file set. A file system view reads its content at the base revision (`--base`), or when there is no `--base`, for each path at `HEAD` and then at the merge base with the default branch, where the first revision that has the file gives the content. It reads empty when no revision has the file (`restore_contents`). The view also lists the path and its parent directories.
 3. Every resolver, the topology, the workspace links, the Python import roots, the read-input reducers and the directory dependencies see the file as they did at the base. No code matches specifiers.
 4. The caller treats each restored path as changed with no symbol pruning through it (the `dirty` argument of `AffectedSet::compute_with_deps_overlaid`) and leaves it out of `files`.
 
@@ -20,7 +20,7 @@ A build with restored paths reads no graph cache, resolution cache, topology or 
 
 ## napi and jni
 
-`soll-napi` and `soll-jni` build the graph before they get the changed paths. `getAffectedFiles` and the test query find the changed paths that have no node and are gone from the working tree (`unknown_deleted_paths`). They rebuild the graph with those paths restored and select as `soll affected` does. The revision is `HEAD` or the merge base with the default branch, whichever has more of the deleted paths (`revision_of_deleted_paths`).
+`soll-napi` and `soll-jni` build the graph before they get the changed paths. `getAffectedFiles` and the test query find the changed paths that have no node and are gone from the working tree (`unknown_deleted_paths`). They rebuild the graph with those paths restored and select as `soll affected` does. Each path reads at `HEAD`, then at the merge base with the default branch (`restore_contents`).
 
 - napi rebuilds with `CachedGraphBuilder`, with the explicit file list of the constructor when there is one.
 - jni rebuilds with the file list of `buildGraph` and `RestoredPathsVfs`.

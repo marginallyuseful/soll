@@ -180,10 +180,32 @@ pub struct RestoredPath {
     /// When `false` the restored file is empty, and the build knows nothing
     /// about it except that the caller reports it as changed.
     pub in_revision: bool,
-    /// The revision that the build read for the restored file.
+    /// The revisions that the build read for the path, in order.
     ///
-    /// A full commit id names the merge base with the default branch.
-    pub revision: String,
+    /// The last one gave the content when `in_revision` is `true`. A full
+    /// commit id names the merge base with the default branch.
+    pub searched: Vec<String>,
+}
+
+impl From<&RestoredContent> for RestoredPath {
+    fn from(restored: &RestoredContent) -> Self {
+        Self {
+            path: restored.path.clone(),
+            in_revision: restored.content.is_some(),
+            searched: restored.searched.clone(),
+        }
+    }
+}
+
+/// The last content of a deleted path and the revisions that were read for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoredContent {
+    /// Root-relative path with forward slashes.
+    pub path: String,
+    /// The content, or `None` when no revision that was read has the file.
+    pub content: Option<Vec<u8>>,
+    /// The revisions that were read, in order. The last one gave the content.
+    pub searched: Vec<String>,
 }
 
 /// Heap-heavy build intermediates handed back to the caller to drop when convenient.
@@ -509,9 +531,9 @@ impl CachedGraphBuilder {
     ///
     /// A path that is gone from the working tree and from the file list is
     /// restored for this build: it is a file again, with its content at
-    /// `revision` (the base ref, else the revision of
-    /// [`revision_of_deleted_paths`]) or empty when the revision has none. The changed paths of the base ref diff are
-    /// candidates without this call. A restored build reads no graph cache
+    /// `revision` (the base ref, else the revisions that [`restore_contents`]
+    /// reads for each path) or empty when no revision has it. The changed
+    /// paths of the base ref diff are candidates without this call. A restored build reads no graph cache
     /// and writes no manifest, because its file set is not that of a commit.
     pub fn with_restore_candidates(mut self, paths: Vec<String>, revision: Option<String>) -> Self {
         self.restore = Some((paths, revision));
@@ -554,23 +576,17 @@ impl CachedGraphBuilder {
             self.base_ref.as_deref(),
             self.discovery_mode,
         )?;
-        let (restored_revision, restored_contents) = match &self.restore {
+        let restored_contents = match &self.restore {
             Some((candidates, revision)) => restore_deleted_paths(
                 &self.root,
                 &mut snapshot,
                 candidates,
                 revision.as_deref().or(self.base_ref.as_deref()),
             ),
-            _ => (String::new(), Vec::new()),
+            _ => Vec::new(),
         };
-        let restored: Vec<RestoredPath> = restored_contents
-            .iter()
-            .map(|(path, content)| RestoredPath {
-                path: path.clone(),
-                in_revision: content.is_some(),
-                revision: restored_revision.clone(),
-            })
-            .collect();
+        let restored: Vec<RestoredPath> =
+            restored_contents.iter().map(RestoredPath::from).collect();
         let has_restored = !restored.is_empty();
         phases.discovery_us = since_us(discovery_start);
 
@@ -612,7 +628,7 @@ impl CachedGraphBuilder {
                 self.root.clone(),
                 restored_contents
                     .into_iter()
-                    .map(|(path, content)| (path, content.unwrap_or_default()))
+                    .map(|restored| (restored.path, restored.content.unwrap_or_default()))
                     .collect(),
             );
             &restored_paths_vfs
@@ -1064,14 +1080,13 @@ impl CachedGraphBuilder {
 /// A path is deleted when it is a candidate or a changed path of the snapshot
 /// and the working tree has nothing at it. Each one joins `all_files` and
 /// `all_files_relative` when the list does not hold it, and the result gives
-/// its content at `revision`, or at the revision that
-/// [`revision_of_deleted_paths`] chooses when `revision` is `None`.
+/// its content as [`restore_contents`] reads it for `revision`.
 fn restore_deleted_paths(
     root: &Path,
     snapshot: &mut SourceSnapshot,
     candidates: &[String],
     revision: Option<&str>,
-) -> (String, Vec<(String, Option<Vec<u8>>)>) {
+) -> Vec<RestoredContent> {
     let mut paths: std::collections::BTreeSet<String> = candidates
         .iter()
         .filter_map(|candidate| root_relative_candidate(candidate))
@@ -1083,26 +1098,16 @@ fn restore_deleted_paths(
     }
     paths.retain(|path| std::fs::symlink_metadata(root.join(path)).is_err());
     if paths.is_empty() {
-        return (String::new(), Vec::new());
+        return Vec::new();
     }
-    let revision = revision.map_or_else(
-        || revision_of_deleted_paths(root, &paths.iter().cloned().collect::<Vec<_>>()),
-        str::to_owned,
-    );
-    let tree = RevisionTree::open(root, &revision);
     let listed: FxHashSet<String> = snapshot.all_files_relative.iter().cloned().collect();
-    let contents = paths
-        .into_iter()
-        .map(|path| {
-            if !listed.contains(&path) {
-                snapshot.all_files.push(root.join(&path));
-                snapshot.all_files_relative.push(path.clone());
-            }
-            let content = tree.as_ref().and_then(|tree| tree.blob(&path));
-            (path, content)
-        })
-        .collect();
-    (revision, contents)
+    for path in &paths {
+        if !listed.contains(path) {
+            snapshot.all_files.push(root.join(path));
+            snapshot.all_files_relative.push(path.clone());
+        }
+    }
+    restore_contents(root, &paths.into_iter().collect::<Vec<_>>(), revision)
 }
 
 /// Returns the root-relative paths of `changed` that the graph does not know and that are gone from the working tree.
@@ -1130,42 +1135,54 @@ pub fn unknown_deleted_paths(
     paths.into_iter().collect()
 }
 
-/// Chooses the revision that holds the last content of the most of `paths`.
+/// Reads the last content of each of `paths`.
 ///
-/// The candidates are `HEAD` and the merge base with the default branch.
-/// `HEAD` wins a tie. A path that the chosen revision lacks restores empty,
-/// so every importer of it stays selected.
-pub fn revision_of_deleted_paths(root: &Path, paths: &[String]) -> String {
-    let count_in = |revision: &str| {
-        RevisionTree::open(root, revision).map_or(0, |tree| {
-            paths
-                .iter()
-                .filter(|path| tree.blob(path.as_str()).is_some())
-                .count()
-        })
-    };
-    let merge_base = GitSourceDiscovery::detect_default_branch(root)
-        .ok()
-        .and_then(|branch| GitSourceDiscovery::compute_merge_base(root, &branch).ok());
-    match merge_base {
-        Some(base) if count_in(&base) > count_in("HEAD") => base,
-        _ => "HEAD".to_owned(),
-    }
-}
-
-/// Reads the content of each of `paths` at `revision`. A path that the revision lacks has `None`.
-pub fn restored_contents(
+/// With `revision` every path reads at that revision. Without it each path
+/// reads at `HEAD` and then at the merge base with the default branch, and
+/// the first revision that has the file gives the content. A path that no
+/// revision has restores empty, so every importer of it stays selected.
+pub fn restore_contents(
     root: &Path,
     paths: &[String],
-    revision: &str,
-) -> Vec<(String, Option<Vec<u8>>)> {
-    let tree = RevisionTree::open(root, revision);
+    revision: Option<&str>,
+) -> Vec<RestoredContent> {
+    let revisions = match revision {
+        Some(revision) => vec![revision.to_owned()],
+        None => revisions_of_deleted_paths(root),
+    };
+    let trees: Vec<Option<RevisionTree>> = revisions
+        .iter()
+        .map(|revision| RevisionTree::open(root, revision))
+        .collect();
     paths
         .iter()
         .map(|path| {
-            let content = tree.as_ref().and_then(|tree| tree.blob(path));
-            (path.clone(), content)
+            let mut searched = Vec::new();
+            let mut content = None;
+            for (revision, tree) in revisions.iter().zip(&trees) {
+                searched.push(revision.clone());
+                content = tree.as_ref().and_then(|tree| tree.blob(path));
+                if content.is_some() {
+                    break;
+                }
+            }
+            RestoredContent {
+                path: path.clone(),
+                content,
+                searched,
+            }
         })
+        .collect()
+}
+
+fn revisions_of_deleted_paths(root: &Path) -> Vec<String> {
+    let head = GitSourceDiscovery::compute_merge_base(root, "HEAD").ok();
+    let merge_base = GitSourceDiscovery::detect_default_branch(root)
+        .ok()
+        .and_then(|branch| GitSourceDiscovery::compute_merge_base(root, &branch).ok())
+        .filter(|base| Some(base) != head.as_ref());
+    std::iter::once("HEAD".to_owned())
+        .chain(merge_base)
         .collect()
 }
 

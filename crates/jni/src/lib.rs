@@ -32,7 +32,7 @@ use soll_core::FileId;
 use soll_discovery::GitSourceDiscovery;
 use soll_graph::affected::{AffectedSet, SelectionTask};
 use soll_graph::cached_builder::{
-    restored_contents, revision_of_deleted_paths, unknown_deleted_paths, RestoredPath,
+    restore_contents, unknown_deleted_paths, RestoredContent, RestoredPath,
 };
 use soll_graph::compose::compose_pipeline;
 use soll_graph::directory_dependents::DirectoryDependents;
@@ -270,16 +270,8 @@ impl SollJni {
                 select_all: false,
             };
         }
-        let revision = revision_of_deleted_paths(&self.root, &missing);
-        let contents = restored_contents(&self.root, &missing, &revision);
-        let restored: Vec<RestoredPath> = contents
-            .iter()
-            .map(|(path, content)| RestoredPath {
-                path: path.clone(),
-                in_revision: content.is_some(),
-                revision: revision.clone(),
-            })
-            .collect();
+        let contents = restore_contents(&self.root, &missing, None);
+        let restored: Vec<RestoredPath> = contents.iter().map(RestoredPath::from).collect();
         let build = build_result(&self.root, &self.files, &OsFs, &contents);
         let (affected, restored_ids, unresolved) =
             self.affected_in(&build, &restored, changed_files, task);
@@ -473,16 +465,25 @@ fn build_result(
     root_path: &Path,
     files: &[String],
     vfs: &dyn Vfs,
-    restored: &[(String, Option<Vec<u8>>)],
+    restored: &[RestoredContent],
 ) -> GraphBuildResult {
     let mut file_paths: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
-    file_paths.extend(restored.iter().map(|(path, _)| root_path.join(path)));
+    file_paths.extend(
+        restored
+            .iter()
+            .map(|restored| root_path.join(&restored.path)),
+    );
     let restored_vfs = RestoredPathsVfs::new(
         vfs,
         root_path.to_path_buf(),
         restored
             .iter()
-            .map(|(path, content)| (path.clone(), content.clone().unwrap_or_default()))
+            .map(|restored| {
+                (
+                    restored.path.clone(),
+                    restored.content.clone().unwrap_or_default(),
+                )
+            })
             .collect(),
     );
     let vfs: &dyn Vfs = if restored.is_empty() {
