@@ -143,3 +143,74 @@ for (const explicitFiles of [false, true]) {
     });
   });
 }
+
+const NEVER_IN_GRAPH = [
+  "README.md",
+  "docs/guide.md",
+  "docs/logo.png",
+  "config/unused.yaml",
+  "packages/lib/README.md",
+];
+
+function pullRequestBranch() {
+  const root = mkdtempSync(join(tmpdir(), "soll-napi-pr-"));
+  roots.push(root);
+  const files = {
+    ...FILES,
+    "docs/guide.md": "# guide\n",
+    "docs/logo.png": Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    "config/unused.yaml": "key: value\n",
+    "packages/lib/package.json": '{"name":"@fx/lib"}\n',
+    "packages/lib/README.md": "# lib\n",
+  };
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), content);
+  }
+  git(root, "init", "--quiet", "--initial-branch", "main");
+  git(root, "add", "--all");
+  git(root, "commit", "--quiet", "-m", "fixture");
+  git(root, "checkout", "--quiet", "-b", "pr");
+  return root;
+}
+
+const DELETIONS = {
+  committed: (root) => {
+    git(root, "rm", "--quiet", ...NEVER_IN_GRAPH);
+    git(root, "commit", "--quiet", "-m", "delete");
+  },
+  staged: (root) => git(root, "rm", "--quiet", ...NEVER_IN_GRAPH),
+  unstaged: (root) => {
+    for (const path of NEVER_IN_GRAPH) rmSync(join(root, path));
+  },
+};
+
+for (const explicitFiles of [false, true]) {
+  for (const [state, delete_] of Object.entries(DELETIONS)) {
+    const title = `a deleted path that was never in the graph, ${state}`;
+    describe(`${title}, explicit file list: ${explicitFiles}`, () => {
+      it("selects no file and no test", () => {
+        const root = pullRequestBranch();
+        delete_(root);
+        const soll = open(root, explicitFiles);
+        for (const path of NEVER_IN_GRAPH) {
+          const files = soll.getAffectedFiles([path]);
+          assert.deepEqual(paths(files).filter((file) => file !== path), [], path);
+          assert.deepEqual(files.diagnostics, [], path);
+          const tests = paths(soll.getAffectedTestFiles([path]));
+          assert.deepEqual(tests.filter((file) => file !== path), [], path);
+        }
+      });
+    });
+  }
+}
+
+it("selects every file for a mistyped path on a pull request branch", () => {
+  const root = pullRequestBranch();
+  const soll = open(root, false);
+  const result = soll.getAffectedFiles(["docs/gide.md"]);
+  assert.deepEqual(paths(result), soll.getFiles().sort());
+  assert.ok(
+    result.diagnostics.some((diagnostic) => diagnostic.code === "CHANGED_FILE_NOT_IN_GRAPH"),
+  );
+});
