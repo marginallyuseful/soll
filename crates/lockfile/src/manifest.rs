@@ -330,6 +330,10 @@ fn manifest_deopt(path: &Path, kind: ManifestKind, reason: String) -> Deopt {
     }
 }
 
+fn is_types_package(name: &str) -> bool {
+    name.starts_with("@types/")
+}
+
 fn importer_dir(lockfile: &Path, importer: &str) -> Option<String> {
     let joined = lockfile.parent().unwrap_or(Path::new("")).join(importer);
     let mut dir = PathBuf::new();
@@ -405,10 +409,11 @@ fn resolve_importers(
             });
         }
         if !diff.names.is_empty() {
+            let all_files = diff.names.iter().any(|name| is_types_package(name));
             resolution.importer_changes.push(ImporterChange {
                 dir,
                 names: diff.names,
-                all_files: false,
+                all_files,
             });
         }
     }
@@ -433,6 +438,19 @@ fn resolve_package_json(
             .push(deopt("failed to parse package.json".to_string()));
         return;
     };
+    let types: BTreeSet<String> = change
+        .dependencies
+        .iter()
+        .filter(|name| is_types_package(name))
+        .cloned()
+        .collect();
+    if !types.is_empty() {
+        resolution.importer_changes.push(ImporterChange {
+            dir: parent_dir(path),
+            names: types,
+            all_files: true,
+        });
+    }
     resolution.changed_packages.extend(change.dependencies);
     resolution.changed_packages.extend(change.package_names);
     for name in change.workspace_links {
