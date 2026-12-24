@@ -60,7 +60,7 @@ pub mod rust_test;
 /// `RustMacroUseCollector` — detects `#[macro_use]` on mod and extern crate declarations.
 pub mod rust_macro_use;
 
-/// `RustPathRefCollector` — records the paths that a Rust file names without a top-level `use`.
+/// `RustPathRefCollector` records the paths that a Rust file names without a top-level `use`.
 pub mod rust_path_refs;
 
 /// `RustVisibilityCollector` — extracts visibility modifiers from items inside inline mod bodies.

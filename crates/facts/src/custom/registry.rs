@@ -20,6 +20,7 @@ use crate::custom::{
     read_inputs::ReadInputsCollector,
     rust_cfg::RustCfgCollector,
     rust_macro_use::RustMacroUseCollector,
+    rust_path_refs::RustPathRefCollector,
     rust_test::RustTestDetector,
     rust_visibility::RustVisibilityCollector,
     traits::{AstRequirement, FactCollector},
@@ -104,6 +105,7 @@ impl FactCollectorRegistry {
     /// 16. [`RustMacroUseCollector`] — detects `#[macro_use]` on mod and extern crate items
     /// 17. [`RustVisibilityCollector`] — extracts visibility modifiers from nested module bodies
     /// 18. [`ReadInputsCollector`]: records the files that a test or a source module reads without an import
+    /// 19. [`RustPathRefCollector`]: records the paths that a Rust file names without a top-level `use`
     ///
     /// This is the recommended setup for the CLI and full-featured adapters.
     pub fn with_defaults(self) -> Self {
@@ -125,6 +127,7 @@ impl FactCollectorRegistry {
             .add(RustMacroUseCollector::new())
             .add(RustVisibilityCollector::new())
             .add(ReadInputsCollector::new())
+            .add(RustPathRefCollector::new())
     }
 
     /// Returns a slice of all registered collectors.

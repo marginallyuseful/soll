@@ -8,10 +8,12 @@ use std::collections::HashSet;
 
 use soll_facts::custom::rust_cfg::RustCfgCollector;
 use soll_facts::custom::rust_macro_use::RustMacroUseCollector;
+use soll_facts::custom::rust_path_refs::RustPathRefCollector;
 use soll_facts::custom::rust_test::RustTestDetector;
 use soll_facts::custom::rust_visibility::RustVisibilityCollector;
 use soll_facts::custom::traits::FactCollector;
 use soll_graph::reducer::builtins::rust::RustReducer;
+use soll_graph::reducer::builtins::rust_path_edges::RustPathEdgeReducer;
 use soll_graph::reducer::builtins::rust_test_filter::RustTestFilterEnricher;
 use soll_graph::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 
@@ -54,6 +56,12 @@ impl Plugin for RustPlugin {
                 default_enabled: true,
             },
             PluginFeature {
+                name: "path-edges".to_string(),
+                description: "Add import edges for Rust paths named without a top-level use"
+                    .to_string(),
+                default_enabled: true,
+            },
+            PluginFeature {
                 name: "test-filters".to_string(),
                 description: "Enrich graph nodes with Rust test-filter metadata".to_string(),
                 default_enabled: true,
@@ -75,6 +83,9 @@ impl Plugin for RustPlugin {
         if enabled.contains("visibility") {
             collectors.push(Box::new(RustVisibilityCollector::new()));
         }
+        if enabled.contains("path-edges") {
+            collectors.push(Box::new(RustPathRefCollector::new()));
+        }
         collectors
     }
 
@@ -85,8 +96,12 @@ impl Plugin for RustPlugin {
         vec![(ReducerPhase::Early, Box::new(RustReducer::new()))]
     }
 
-    fn graph_reducers(&self, _enabled: &HashSet<String>) -> Vec<Box<dyn GraphReducer>> {
-        vec![]
+    fn graph_reducers(&self, enabled: &HashSet<String>) -> Vec<Box<dyn GraphReducer>> {
+        let mut reducers: Vec<Box<dyn GraphReducer>> = Vec::new();
+        if enabled.contains("path-edges") {
+            reducers.push(Box::new(RustPathEdgeReducer::new()));
+        }
+        reducers
     }
 
     fn enrichment_reducers(&self, enabled: &HashSet<String>) -> Vec<Box<dyn EnrichmentReducer>> {

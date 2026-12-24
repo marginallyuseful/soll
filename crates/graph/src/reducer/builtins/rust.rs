@@ -54,35 +54,35 @@ const RUST_PATH_OVERRIDE: AnnotationKey<HashMap<String, String>> =
 /// Entries are keyed by a directory prefix string (root-relative) that is used
 /// to find the owning crate for any given source file.
 #[derive(Debug)]
-struct CrateInfo {
+pub(super) struct CrateInfo {
     /// Absolute path to the crate's entry file (`src/lib.rs` or `src/main.rs`).
     ///
     /// Passed to [`RustResolver`] so it can identify the crate root (which has
     /// `src/` as its module directory rather than a sibling directory).
-    crate_root: PathBuf,
+    pub(super) crate_root: PathBuf,
 
     /// Absolute path to the crate's source directory (e.g. `/repo/src`).
     ///
     /// Passed to [`RustResolver`] as the starting point for `crate::…` paths.
-    crate_src_dir: PathBuf,
+    pub(super) crate_src_dir: PathBuf,
 
     /// Absolute paths of all Cargo target roots of the package.
     ///
     /// Passed to [`RustResolver`] so that `mod` declarations in test, bench,
     /// example and extra binary targets resolve from the target's directory.
-    target_roots: Vec<PathBuf>,
+    pub(super) target_roots: Vec<PathBuf>,
 
     /// Path-based production dependencies, keyed by normalised crate name.
     ///
     /// Maps crate name (underscored) → absolute path to the dependency's root
     /// directory. Only path-based deps are included; registry and git deps are
     /// excluded because they have no on-disk source to trace.
-    prod_deps: HashMap<String, PathBuf>,
+    pub(super) prod_deps: HashMap<String, PathBuf>,
 
     /// Path-based dev dependencies, keyed by normalised crate name.
     ///
     /// Same shape as `prod_deps` but sourced from `[dev-dependencies]`.
-    dev_deps: HashMap<String, PathBuf>,
+    pub(super) dev_deps: HashMap<String, PathBuf>,
 }
 
 /// Crate map used by [`RustReducer`] to locate the owning crate for any `.rs`
@@ -92,7 +92,7 @@ struct CrateInfo {
 /// in a linear scan is always the most specific owning crate, even in workspaces
 /// with nested crate directories.
 #[derive(Debug)]
-struct CrateMap {
+pub(super) struct CrateMap {
     /// Each entry: (`<root-relative-prefix>/`, `CrateInfo`).
     ///
     /// Prefix strings end with `/` so that `starts_with` tests do not
@@ -112,7 +112,11 @@ impl CrateMap {
     ///
     /// The resulting entries are sorted by descending prefix length so that
     /// `find_owning_crate` always matches the most specific crate first.
-    fn build(root: &Path, topology: &WorkspaceTopology, vfs: &dyn soll_core::Vfs) -> Self {
+    pub(super) fn build(
+        root: &Path,
+        topology: &WorkspaceTopology,
+        vfs: &dyn soll_core::Vfs,
+    ) -> Self {
         let cargo_map = build_cargo_crate_map(root, vfs);
         let mut entries: Vec<(String, CrateInfo)> = Vec::new();
 
@@ -179,7 +183,7 @@ impl CrateMap {
     /// Uses a linear longest-prefix match over `entries`. Returns `None` when
     /// no crate directory is a prefix of the given path (e.g. orphaned files
     /// outside any registered crate).
-    fn find_owning_crate(&self, root_relative_path: &str) -> Option<&CrateInfo> {
+    pub(super) fn find_owning_crate(&self, root_relative_path: &str) -> Option<&CrateInfo> {
         for (prefix, info) in &self.entries {
             if prefix.is_empty() || root_relative_path.starts_with(prefix.as_str()) {
                 return Some(info);
@@ -187,6 +191,33 @@ impl CrateMap {
         }
         None
     }
+}
+
+/// Maps the crate names that a file of `crate_info` can name to their root directories.
+///
+/// Holds every package of the workspace, so that `use beta::Foo` resolves to
+/// `beta/src/lib.rs`, plus the path-based production and development
+/// dependencies of the owning crate, which include renamed dependencies.
+pub(super) fn workspace_crates_of(
+    topology: &WorkspaceTopology,
+    root: &Path,
+    crate_info: &CrateInfo,
+) -> HashMap<String, PathBuf> {
+    let mut workspace_crates: HashMap<String, PathBuf> = HashMap::new();
+    for pkg in topology.packages() {
+        let pkg_dir = if pkg.path.as_os_str().is_empty() || pkg.path == Path::new(".") {
+            root.to_path_buf()
+        } else {
+            root.join(&pkg.path)
+        };
+        workspace_crates.insert(pkg.name.replace('-', "_"), pkg_dir);
+    }
+    for (name, path) in crate_info.prod_deps.iter().chain(&crate_info.dev_deps) {
+        workspace_crates
+            .entry(name.clone())
+            .or_insert_with(|| path.clone());
+    }
+    workspace_crates
 }
 
 // ── RustReducer ──────────────────────────────────────────────────────────────
@@ -350,34 +381,7 @@ impl SpecifierReducer for RustReducer {
             .map(String::as_str);
 
         // 8. Build workspace_crates map for cross-crate resolution.
-        //    For Prod scope, include prod_deps; for queries from inside the crate
-        //    itself, also include all workspace crates (topology packages).
-        //    We include all topology packages as potential cross-crate targets
-        //    so that `use beta::Foo` can resolve to beta/src/lib.rs.
-        let mut workspace_crates: HashMap<String, PathBuf> = HashMap::new();
-
-        // Include all workspace packages as potential cross-crate targets.
-        for pkg in ctx.topology.packages() {
-            let pkg_dir = if pkg.path.as_os_str().is_empty() || pkg.path == Path::new(".") {
-                ctx.root.to_path_buf()
-            } else {
-                ctx.root.join(&pkg.path)
-            };
-            let normalised = pkg.name.replace('-', "_");
-            workspace_crates.insert(normalised, pkg_dir);
-        }
-
-        // Supplement with path-based prod and dev deps from Cargo metadata.
-        for (name, path) in &crate_info.prod_deps {
-            workspace_crates
-                .entry(name.clone())
-                .or_insert_with(|| path.clone());
-        }
-        for (name, path) in &crate_info.dev_deps {
-            workspace_crates
-                .entry(name.clone())
-                .or_insert_with(|| path.clone());
-        }
+        let workspace_crates = workspace_crates_of(ctx.topology, ctx.root, crate_info);
 
         // 9. Build resolver and delegate.
         let resolver = RustResolver::new(
