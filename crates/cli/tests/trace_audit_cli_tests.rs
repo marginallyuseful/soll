@@ -918,3 +918,34 @@ fn audit_reports_the_symlink_path_and_its_real_path_of_a_traced_read() {
         vec!["src/active.json", "src/variant-a.json"]
     );
 }
+
+#[test]
+fn audit_accepts_a_symlinked_test_file_that_node_records_at_its_real_path() {
+    let repo = committed_repo(&[
+        ("soll.toml", SOLL_TOML),
+        ("package.json", PACKAGE_JSON),
+        ("src/a.mjs", "export const a = 1;\n"),
+        (
+            "test/a.test.mjs",
+            "import test from \"node:test\";\nimport assert from \"node:assert/strict\";\nimport { a } from \"../src/a.mjs\";\n\ntest(\"a\", () => {\n  assert.equal(a, 1);\n});\n",
+        ),
+    ]);
+    std::os::unix::fs::symlink("a.test.mjs", repo.path().join("test/link.test.mjs")).unwrap();
+    git(repo.path(), &["add", "."]);
+    git(repo.path(), &["commit", "-m", "link"]);
+    let output = soll(
+        repo.path(),
+        &[
+            "audit",
+            "--test",
+            "test/link.test.mjs",
+            "--",
+            "node",
+            "--test",
+            "test/link.test.mjs",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert!(!stderr.contains("no module or read record"), "{stderr}");
+}
