@@ -46,6 +46,12 @@ When a changed path classifies as a dependency manifest (`pnpm-lock.yaml`,
   pre-image (`--base`, defaulting to `HEAD`): the changed packages feed into
   `AffectedSet::compute_with_deps`, so files importing a bumped dependency
   are correctly included.
+- **A pnpm lockfile** is also diffed by importer (a workspace package). A
+  specifier change or an added or removed dependency in one importer selects
+  only the files under that importer's directory that use the changed names.
+  A change of an importer field outside its dependency groups, a link
+  dependency, or an importer without a `package.json` deopts that importer's
+  directory. A change outside the importers keeps the workspace deopt.
 - **`package.json`** is diffed by field: a registry dependency edit feeds
   the changed name into `compute_with_deps`, and a changed `name` feeds the
   old and the new name. A `workspace:`, `link:`, `file:` or `portal:`

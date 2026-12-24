@@ -6,12 +6,13 @@
 //! source files (see `docs/briefs/f1-lockfile-deopt.md`, F-1).
 
 use std::collections::{BTreeSet, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Serialize, Serializer};
 use soll_core::path::RootRelativePath;
 
 use crate::diff::diff_lockfiles;
+use crate::importers::{diff_importers, ImporterDiff, ProjectDiff};
 use crate::package_json::diff_package_json;
 
 /// The kind of dependency manifest a changed path represents.
@@ -326,6 +327,89 @@ fn manifest_deopt(path: &Path, kind: ManifestKind, reason: String) -> Deopt {
     }
 }
 
+fn importer_dir(lockfile: &Path, importer: &str) -> Option<String> {
+    let joined = lockfile.parent().unwrap_or(Path::new("")).join(importer);
+    let mut dir = PathBuf::new();
+    for component in joined.components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(part) => dir.push(part),
+            _ => return None,
+        }
+    }
+    Some(dir.display().to_string())
+}
+
+fn has_workspace_package(
+    dir: &str,
+    read_base: &dyn Fn(&Path) -> Option<String>,
+    read_current: &dyn Fn(&Path) -> Option<String>,
+) -> bool {
+    let manifest = Path::new(dir).join("package.json");
+    read_current(&manifest).is_some() || read_base(&manifest).is_some()
+}
+
+fn importer_scope(dir: &str) -> DeoptScope {
+    if dir.is_empty() {
+        DeoptScope::Workspace
+    } else {
+        DeoptScope::Package(dir.to_string())
+    }
+}
+
+fn resolve_importers(
+    lockfile: &Path,
+    kind: ManifestKind,
+    diffs: Vec<ImporterDiff>,
+    read_base: &dyn Fn(&Path) -> Option<String>,
+    read_current: &dyn Fn(&Path) -> Option<String>,
+    resolution: &mut ManifestResolution,
+) {
+    for diff in diffs {
+        let Some(dir) = importer_dir(lockfile, &diff.dir) else {
+            resolution.deopts.push(manifest_deopt(
+                lockfile,
+                kind,
+                format!(
+                    "pnpm importer {} is outside the lockfile directory",
+                    diff.dir
+                ),
+            ));
+            continue;
+        };
+        if !has_workspace_package(&dir, read_base, read_current) {
+            resolution.deopts.push(Deopt {
+                scope: importer_scope(&dir),
+                ..manifest_deopt(
+                    lockfile,
+                    kind,
+                    format!("pnpm importer {dir} is not a workspace package"),
+                )
+            });
+            continue;
+        }
+        if !diff.unattributed.is_empty() {
+            resolution.deopts.push(Deopt {
+                scope: importer_scope(&dir),
+                ..manifest_deopt(
+                    lockfile,
+                    kind,
+                    format!(
+                        "pnpm importer {dir} changed {}",
+                        diff.unattributed.join(", ")
+                    ),
+                )
+            });
+        }
+        if !diff.names.is_empty() {
+            resolution.importer_changes.push(ImporterChange {
+                dir,
+                names: diff.names,
+            });
+        }
+    }
+}
+
 fn resolve_package_json(
     path: &Path,
     read_base: &dyn Fn(&Path) -> Option<String>,
@@ -456,12 +540,28 @@ pub fn resolve_manifest_changes(
         };
 
         let diff = diff_lockfiles(&old_hashes, &new_hashes);
+        let project_diff = match kind {
+            ManifestKind::PnpmLock => {
+                diff_importers(&base_content, &current_content).unwrap_or_default()
+            }
+            _ => ProjectDiff::default(),
+        };
+        let only_importers_changed =
+            !project_diff.importers.is_empty() && !project_diff.other_changed;
+        resolve_importers(
+            path,
+            kind,
+            project_diff.importers,
+            read_base,
+            read_current,
+            &mut resolution,
+        );
 
         // Bug 2 fix: when lockfile content differs but produces no precise diff
         // (e.g., formatting-only change), emit a conservative deopt rather than
         // silently dropping the change. Only skip the deopt when content is
         // byte-identical (genuinely unchanged).
-        if diff.is_empty() && base_content != current_content {
+        if diff.is_empty() && base_content != current_content && !only_importers_changed {
             resolution.deopts.push(Deopt {
                 reason: "lockfile changed but no package-level diff detected".to_string(),
                 path: path.display().to_string(),

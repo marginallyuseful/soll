@@ -246,11 +246,16 @@ impl SollInner {
         // the CLI's resolve_changed_packages -- the native binding is the
         // path @soll/jest, @soll/vitest, @soll/bun, and @soll/playwright
         // actually call, so it needs the same F-1 handling as the CLI.
-        let (changed_packages, deopts) = self.resolve_manifest_changes(changed_files);
+        let resolution = self.resolve_manifest_changes(changed_files);
+        let seed_ids = soll_graph::seed_ids_with_importers(
+            &self.result.graph,
+            &changed_ids,
+            &resolution.importer_changes,
+        );
 
         let mut affected = soll_graph::affected::AffectedSet::compute_with_deps(
-            &changed_ids,
-            &changed_packages,
+            &seed_ids,
+            &resolution.changed_packages,
             &self.result.graph,
             task,
         );
@@ -267,7 +272,7 @@ impl SollInner {
         );
         affected.apply_deopts_with_packages(
             &self.result.graph,
-            &deopts,
+            &resolution.deopts,
             &|dir| soll_lockfile::manifest::is_bazel_package_dir(&self.root, dir),
             task,
         );
@@ -346,9 +351,9 @@ impl SollInner {
     fn resolve_manifest_changes(
         &self,
         changed_files: &[String],
-    ) -> (HashSet<String>, Vec<soll_lockfile::manifest::Deopt>) {
+    ) -> soll_lockfile::manifest::ManifestResolution {
         if !self.config.affected.manifest_deopt {
-            return (HashSet::new(), Vec::new());
+            return soll_lockfile::manifest::ManifestResolution::default();
         }
 
         let manifest_paths: Vec<PathBuf> = changed_files
@@ -358,7 +363,7 @@ impl SollInner {
             .collect();
 
         if manifest_paths.is_empty() {
-            return (HashSet::new(), Vec::new());
+            return soll_lockfile::manifest::ManifestResolution::default();
         }
 
         let merge_base = GitSourceDiscovery::detect_default_branch(&self.root)
@@ -389,12 +394,11 @@ impl SollInner {
         };
         let read_current = |p: &Path| std::fs::read_to_string(self.root.join(p)).ok();
 
-        let resolution = soll_lockfile::manifest::resolve_manifest_changes(
+        soll_lockfile::manifest::resolve_manifest_changes(
             &manifest_paths,
             &read_base,
             &read_current,
-        );
-        (resolution.changed_packages, resolution.deopts)
+        )
     }
 
     /// Returns current graph build statistics.
