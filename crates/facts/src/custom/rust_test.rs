@@ -4,10 +4,15 @@
 //!
 //! - `"rust.has_test_module"` (`bool`) — `true` when the file contains at least
 //!   one `#[cfg(test)] mod ... { ... }` block.
-//! - `"rust.test_fn_count"` (`u32`) — total count of `#[test]` function items
+//! - `"rust.test_fn_count"` (`u32`) — total count of test function items
 //!   anywhere in the file (including inside test modules).
-//! - `"rust.macro_test_count"` (`u32`) — count of `#[test]` attributes inside
+//! - `"rust.macro_test_count"` (`u32`) — count of test attributes inside
 //!   macro bodies and macro invocations, where no function item is visible.
+//!
+//! An attribute is a test attribute when the last segment of its path is `test`,
+//! `rstest` or `test_case`. This covers `#[test]`, `#[tokio::test]`, `#[rstest]`
+//! and `#[test_case(..)]`. A path such as `cfg`, `contest` or `tokio::main` is not
+//! a test attribute.
 //! - `"rust.test_macro_defs"` (`Vec<String>`) — names of `macro_rules!`
 //!   definitions whose body holds a `#[test]` attribute.
 //! - `"rust.item_macro_calls"` (`Vec<String>`) — names of macros invoked at item
@@ -243,11 +248,11 @@ fn count_test_attribute_tokens(tree: &tree_sitter::Node<'_>, source: &[u8]) -> u
         let [hash, bracket] = pair else { continue };
         let is_test = hash.kind() == "#"
             && bracket.kind() == "token_tree"
-            && bracket.utf8_text(source).is_ok_and(|text| {
-                text.chars()
-                    .filter(|c| !c.is_whitespace())
-                    .eq("[test]".chars())
-            });
+            && bracket
+                .utf8_text(source)
+                .ok()
+                .and_then(bracketed_content)
+                .is_some_and(is_test_attribute_content);
         if is_test {
             count += 1;
         }
@@ -309,11 +314,13 @@ fn count_test_fns_in_node(node: &tree_sitter::Node<'_>, source: &[u8]) -> u32 {
     count
 }
 
-/// Returns `true` when the node at `idx` is immediately preceded by an
-/// `attribute_item` containing `#[test]`.
+/// Returns `true` when the node at `idx` is immediately preceded by a test
+/// `attribute_item`.
 ///
-/// Scans backward through contiguous `attribute_item` siblings looking for an
-/// exact `#[test]` text match.
+/// Scans backward through contiguous `attribute_item` siblings. An attribute is a
+/// test attribute when the last segment of its path is `test`, `rstest` or
+/// `test_case`, as in `#[test]`, `#[tokio::test(flavor = "multi_thread")]`,
+/// `#[rstest]` and `#[test_case(1, 2)]`.
 fn has_test_attribute(nodes: &[tree_sitter::Node<'_>], idx: usize, source: &[u8]) -> bool {
     let mut i = idx;
     while i > 0 {
@@ -324,13 +331,34 @@ fn has_test_attribute(nodes: &[tree_sitter::Node<'_>], idx: usize, source: &[u8]
         }
         if node
             .utf8_text(source)
-            .map(|t| t.trim() == "#[test]")
-            .unwrap_or(false)
+            .ok()
+            .and_then(|text| text.trim().strip_prefix('#'))
+            .and_then(bracketed_content)
+            .is_some_and(is_test_attribute_content)
         {
             return true;
         }
     }
     false
+}
+
+fn bracketed_content(text: &str) -> Option<&str> {
+    text.trim()
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+}
+
+const TEST_ATTRIBUTE_NAMES: [&str; 3] = ["test", "rstest", "test_case"];
+
+fn is_test_attribute_content(content: &str) -> bool {
+    let path_end = content.find(['(', '=', '[', '{']).unwrap_or(content.len());
+    let path: String = content[..path_end]
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    path.rsplit("::")
+        .next()
+        .is_some_and(|last| TEST_ATTRIBUTE_NAMES.contains(&last))
 }
 
 /// Returns `true` when the `mod_item` at `idx` is immediately preceded by an

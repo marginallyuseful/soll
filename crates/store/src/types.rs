@@ -41,7 +41,10 @@ use serde::{Deserialize, Serialize};
 ///   and graphs of v14 are discarded.
 /// - v16: Rust facts get the keys `rust.macro_test_count`, `rust.test_macro_defs` and
 ///   `rust.item_macro_calls`. Facts and graphs of v15 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 16;
+/// - v17: Rust facts count a function or macro body with an attribute whose last path segment is
+///   `test`, `rstest` or `test_case` as a test, not only an exact `#[test]`. Facts and graphs of
+///   v16 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 17;
 
 /// A single key-value annotation entry in the cached format.
 ///
