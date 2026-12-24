@@ -375,8 +375,15 @@ impl<T: Serialize> CliResponse<T> {
             soll_core::json::to_string(&self.errors).expect("errors serialisation must not fail");
         let timing =
             soll_core::json::to_string(&self.timing).expect("timing serialisation must not fail");
+        let warnings = if self.warnings.is_empty() {
+            String::new()
+        } else {
+            let warnings = soll_core::json::to_string(&self.warnings)
+                .expect("warnings serialisation must not fail");
+            format!(",\"warnings\":{warnings}")
+        };
         println!(
-            "{{\"data\":{data},\"errors\":{errors},\"ok\":{},\"timing\":{timing}}}",
+            "{{\"data\":{data},\"errors\":{errors},\"ok\":{},\"timing\":{timing}{warnings}}}",
             self.ok
         );
     }

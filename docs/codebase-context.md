@@ -25,3 +25,4 @@ All paths are git-root-relative (`RootRelativePath`), never absolute.
 | Tree-sitter | [context/tree-sitter.md](context/tree-sitter.md) | Grammar submodule, patching workflow, language support |
 | Scripts | [context/scripts.md](context/scripts.md) | Navigation helpers, benchmark scripts, conventions |
 | Overlay | [context/overlay.md](context/overlay.md) | Preconditions of the cached-graph overlay for `soll affected`, cross-file annotations, tests |
+| Deleted files | [context/deleted-files.md](context/deleted-files.md) | How `soll affected` restores a deleted changed path, fail-closed cases, limits |

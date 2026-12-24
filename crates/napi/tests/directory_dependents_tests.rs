@@ -68,7 +68,5 @@ fn napi_change_outside_a_wide_directory_selects_no_reader() {
     for task in [SelectionTask::Test, SelectionTask::Typecheck] {
         let paths = affected(&inner, "src/other.ts", task);
         assert!(!paths.contains(&READER.to_string()), "{task:?}: {paths:?}");
-        let paths = affected(&inner, "src/missing.ts", task);
-        assert!(!paths.contains(&READER.to_string()), "{task:?}: {paths:?}");
     }
 }
