@@ -280,3 +280,13 @@ fn rust_macro_tests_unit_module_with_test_inside_macro_repetition_gets_module_fi
         )
     );
 }
+
+#[test]
+fn rust_macro_tests_change_of_source_macro_definition_selects_the_package() {
+    let dir = fixture();
+    let changed = "crates/alpha/src/macros.rs";
+    assert_eq!(
+        affected_filters(dir.path(), changed),
+        expect(changed, "package(alpha-pkg)")
+    );
+}
