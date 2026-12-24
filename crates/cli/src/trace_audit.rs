@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use soll_core::{FileId, Interner, RootRelativePath};
-use soll_graph::affected::{AffectedSet, SelectionTask};
+use soll_graph::affected::SelectionTask;
 use soll_graph::types::ImportGraph;
 use soll_lockfile::manifest::{classify, ManifestKind};
 
@@ -237,24 +237,20 @@ pub fn static_closure(
 ) -> Option<BTreeSet<String>> {
     let test_id = FileId::new(interner.lookup(test)?);
     graph.node(test_id)?;
-    let mut candidates: HashSet<FileId> = HashSet::from([test_id]);
+    let mut reached: HashSet<FileId> = HashSet::from([test_id]);
     let mut queue: VecDeque<FileId> = VecDeque::from([test_id]);
     while let Some(current) = queue.pop_front() {
         for edge in graph
             .imports(current)
             .filter(|e| SelectionTask::Test.follows(e))
         {
-            if graph.node(edge.to).is_some() && candidates.insert(edge.to) {
+            if graph.node(edge.to).is_some() && reached.insert(edge.to) {
                 queue.push_back(edge.to);
             }
         }
     }
-    let closure = candidates
+    let closure = reached
         .into_iter()
-        .filter(|&candidate| {
-            candidate == test_id
-                || AffectedSet::compute_for_tests(&[candidate], graph).is_affected(test_id)
-        })
         .filter_map(|candidate| graph.node(candidate))
         .map(|node| node.path.as_str().to_owned())
         .collect();
