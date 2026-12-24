@@ -40,7 +40,7 @@ fn fixture() -> TempDir {
     write(
         root,
         "crates/alpha/src/lib.rs",
-        "#[macro_use]\nmod macros;\nmod inline;\nmod plain;\nmod plain_macro;\nmod unit_local;\nmod unit_proptest;\nmod unit_shared;\nmod unit_repetition;\n",
+        "#[macro_use]\nmod macros;\nmod inline;\nmod plain;\nmod plain_macro;\nmod unit_local;\nmod unit_proptest;\nmod unit_shared;\nmod unit_repetition;\nmod oversized_unit;\nmod oversized_plain;\n",
     );
     write(root, "crates/alpha/src/macros.rs", SHARED_MACRO);
     write(root, "crates/alpha/src/inline.rs", INLINE_MODULE);
@@ -90,6 +90,19 @@ fn fixture() -> TempDir {
         root,
         "crates/alpha/tests/oversized.rs",
         &format!("#[test]\nfn runs() {{}}\n\n// {}\n", "x".repeat(110 * 1024)),
+    );
+    write(
+        root,
+        "crates/alpha/src/oversized_unit.rs",
+        &format!(
+            "#[cfg(test)]\nmod tests {{\n    #[test]\n    fn only_test() {{}}\n}}\n\n// {}\n",
+            "x".repeat(110 * 1024)
+        ),
+    );
+    write(
+        root,
+        "crates/alpha/src/oversized_plain.rs",
+        &format!("pub fn plain() {{}}\n\n// {}\n", "x".repeat(110 * 1024)),
     );
     write(
         root,
@@ -454,5 +467,25 @@ fn rust_test_attributes_macro_without_test_attribute_selects_nothing_extra() {
             .iter()
             .all(|(path, _)| !path.contains("unit_control")),
         "selected {selected:?}"
+    );
+}
+
+#[test]
+fn rust_oversized_source_file_with_the_only_test_of_a_module_gets_the_package_filter() {
+    let dir = fixture();
+    let changed = "crates/alpha/src/oversized_unit.rs";
+    assert_eq!(
+        affected_filters(dir.path(), changed),
+        expect(changed, "package(alpha-pkg)")
+    );
+}
+
+#[test]
+fn rust_oversized_source_file_without_a_visible_test_gets_the_package_filter() {
+    let dir = fixture();
+    let changed = "crates/alpha/src/oversized_plain.rs";
+    assert_eq!(
+        affected_filters(dir.path(), changed),
+        expect(changed, "package(alpha-pkg)")
     );
 }
