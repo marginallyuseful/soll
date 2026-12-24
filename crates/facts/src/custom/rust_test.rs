@@ -173,11 +173,6 @@ struct MacroScan {
     calls: Vec<String>,
 }
 
-/// Walks the tree once and collects the macro facts of the file.
-///
-/// Counts `#[test]` attribute token pairs inside token trees, names the
-/// `macro_rules!` definitions that hold one, and names the macros invoked at item
-/// position (children of the source file or of a module body).
 fn scan_macros(root: &tree_sitter::Node<'_>, source: &[u8]) -> MacroScan {
     let mut scan = MacroScan::default();
     scan_macros_in_node(root, source, &mut scan);
@@ -238,7 +233,6 @@ fn scan_children(node: &tree_sitter::Node<'_>, source: &[u8], scan: &mut MacroSc
     }
 }
 
-/// Counts the `#` tokens in `tree` that are followed by a `[test]` token tree.
 fn count_test_attribute_tokens(tree: &tree_sitter::Node<'_>, source: &[u8]) -> u32 {
     let children: Vec<tree_sitter::Node<'_>> = {
         let mut cursor = tree.walk();
