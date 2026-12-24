@@ -505,6 +505,18 @@ mod tests {
     }
 
     #[test]
+    fn counts_test_attribute_inside_macro_repetition() {
+        let source = "macro_rules! gen_all {\n    ($($n:ident),*) => {\n        $(\n            #[test]\n            fn $n() {}\n        )*\n    };\n}\n";
+        let (annotations, _) = collect_rust(&make_collector(), source);
+
+        assert_eq!(annotations.get(&MACRO_TEST_COUNT), Some(1));
+        assert_eq!(
+            annotations.get(&TEST_MACRO_DEFS),
+            Some(vec!["gen_all".to_string()])
+        );
+    }
+
+    #[test]
     fn counts_test_attribute_in_macro_invocation_tokens() {
         let source = "proptest! {\n    #[test]\n    fn bounded(x in 0..5u8) {\n        assert!(x < 5);\n    }\n}\n";
         let (annotations, _) = collect_rust(&make_collector(), source);

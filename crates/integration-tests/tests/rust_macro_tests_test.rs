@@ -13,6 +13,7 @@ use soll_graph::SelectionTask;
 use tempfile::TempDir;
 
 const LOCAL_MACRO: &str = "macro_rules! gen {\n    ($name:ident) => {\n        #[test]\n        fn $name() {}\n    };\n}\n\ngen!(first);\ngen!(second);\n";
+const REPETITION_MACRO: &str = "macro_rules! gen_all {\n    ($($name:ident),*) => {\n        $(\n            #[test]\n            fn $name() {}\n        )*\n    };\n}\n\ngen_all!(first, second);\n";
 const PROPTEST: &str = "proptest::proptest! {\n    #[test]\n    fn bounded(x in 0..5u8) {\n        assert!(x < 5);\n    }\n}\n";
 const SHARED_MACRO: &str = "#[macro_export]\nmacro_rules! gen_tests {\n    ($name:ident) => {\n        #[test]\n        fn $name() {}\n    };\n}\n";
 const INLINE_MODULE: &str = "pub fn run() {}\n\n#[cfg(test)]\nmod tests {\n    macro_rules! gen {\n        ($name:ident) => {\n            #[test]\n            fn $name() {}\n        };\n    }\n    gen!(inside);\n}\n";
@@ -39,7 +40,7 @@ fn fixture() -> TempDir {
     write(
         root,
         "crates/alpha/src/lib.rs",
-        "#[macro_use]\nmod macros;\nmod inline;\nmod plain;\nmod plain_macro;\nmod unit_local;\nmod unit_proptest;\nmod unit_shared;\n",
+        "#[macro_use]\nmod macros;\nmod inline;\nmod plain;\nmod plain_macro;\nmod unit_local;\nmod unit_proptest;\nmod unit_shared;\nmod unit_repetition;\n",
     );
     write(root, "crates/alpha/src/macros.rs", SHARED_MACRO);
     write(root, "crates/alpha/src/inline.rs", INLINE_MODULE);
@@ -56,6 +57,16 @@ fn fixture() -> TempDir {
             "#[cfg(test)]\nmod tests;\n",
         );
     }
+    write(
+        root,
+        "crates/alpha/src/unit_repetition.rs",
+        "#[cfg(test)]\nmod tests;\n",
+    );
+    write(
+        root,
+        "crates/alpha/src/unit_repetition/tests.rs",
+        REPETITION_MACRO,
+    );
     write(root, "crates/alpha/src/unit_local/tests.rs", LOCAL_MACRO);
     write(root, "crates/alpha/src/unit_proptest/tests.rs", PROPTEST);
     write(
@@ -254,5 +265,18 @@ fn rust_macro_tests_oversized_target_without_parse_is_kept() {
     assert_eq!(
         affected_filters(dir.path(), changed),
         expect(changed, "package(alpha-pkg) & binary(oversized)")
+    );
+}
+
+#[test]
+fn rust_macro_tests_unit_module_with_test_inside_macro_repetition_gets_module_filter() {
+    let dir = fixture();
+    let changed = "crates/alpha/src/unit_repetition/tests.rs";
+    assert_eq!(
+        affected_filters(dir.path(), changed),
+        expect(
+            changed,
+            "package(alpha-pkg) & test(/^unit_repetition::tests::/)"
+        )
     );
 }
