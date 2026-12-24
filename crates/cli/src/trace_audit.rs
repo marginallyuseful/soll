@@ -33,6 +33,11 @@ pub enum TraceKind {
     /// The process listed the directory: `readdir`, `readdirSync` or
     /// `fs.promises.readdir`.
     Readdir,
+    /// The process runs a Node release that the tracer refuses, because
+    /// `module.registerHooks` breaks the traced test on it. The `path` of the
+    /// record is the refusal text, which states the accepted versions. The
+    /// tracer installs no hook in that process.
+    Unsupported,
 }
 
 /// One line of a trace file.
@@ -46,7 +51,7 @@ pub enum TraceKind {
 /// ```
 ///
 /// - `pid`: the process id that made the access.
-/// - `kind`: `module`, `read` or `readdir`, see [`TraceKind`].
+/// - `kind`: `module`, `read`, `readdir` or `unsupported`, see [`TraceKind`].
 /// - `path`: the absolute path. A `file:` URL becomes its file path and a
 ///   relative path is resolved against the working directory of the process.
 ///
@@ -179,8 +184,8 @@ pub struct CommandRun {
 /// process. The output of the command goes to stderr, so stdout stays free for
 /// the report.
 ///
-/// Returns an error when Node or the command cannot start. A command that
-/// exits with a non-zero code is not an error.
+/// Returns an error when the command cannot start. A command that exits with a
+/// non-zero code is not an error.
 pub fn run_traced(
     session: &TraceSession,
     command: &[String],
@@ -189,14 +194,6 @@ pub fn run_traced(
     let (program, args) = command
         .split_first()
         .ok_or_else(|| "no command to run".to_string())?;
-    let node = Command::new("node")
-        .arg("--version")
-        .output()
-        .map_err(|e| format!("failed to spawn node: {e}"))?;
-    if !node.status.success() {
-        return Err(format!("node exited with {}", node.status));
-    }
-    check_node_version(String::from_utf8_lossy(&node.stdout).trim())?;
     let existing = std::env::var(NODE_OPTIONS_ENV).ok();
     let output = Command::new(program)
         .args(args)
@@ -216,35 +213,26 @@ pub fn run_traced(
 
 const NODE_OPTIONS_ENV: &str = "NODE_OPTIONS";
 
-/// Returns an error when `version` (the output of `node --version`) is a Node
-/// that cannot run the tracer without breaking the traced test.
+/// Returns an error when the audit cannot rely on the trace: a Node process
+/// that the tracer refuses, or no module load at all.
 ///
-/// The accepted versions are 22.22.3 and later 22, 24.11.1 and later 24,
-/// 25.1.0 and later 25, and 26.0.0 and later. The gate refuses all other
-/// versions, including every 23 release.
-pub fn check_node_version(version: &str) -> Result<(), String> {
-    let mut parts = version.trim_start_matches('v').split('.');
-    let mut number = || {
-        let part = parts.next()?;
-        part.split(|c: char| !c.is_ascii_digit())
-            .next()?
-            .parse::<u32>()
-            .ok()
-    };
-    let supported = match (number(), number(), number()) {
-        (Some(22), Some(minor), Some(patch)) => (minor, patch) >= (22, 3),
-        (Some(24), Some(minor), Some(patch)) => (minor, patch) >= (11, 1),
-        (Some(25), Some(minor), Some(_)) => minor >= 1,
-        (Some(major), Some(_), Some(_)) => major >= 26,
-        _ => false,
-    };
-    if supported {
-        Ok(())
-    } else {
-        Err(format!(
-            "soll audit needs node >= 22.22.3 on 22, >= 24.11.1 on 24, >= 25.1.0 on 25, or >= 26.0.0; found {version}"
-        ))
+/// The tracer checks the version of each Node process that starts and records
+/// a refusal. A run without a module record did not run the tracer in a
+/// supported Node.
+pub fn check_trace(records: &[TraceRecord]) -> Result<(), String> {
+    if let Some(refusal) = records
+        .iter()
+        .find(|record| record.kind == TraceKind::Unsupported)
+    {
+        return Err(refusal.path.clone());
     }
+    if !records
+        .iter()
+        .any(|record| record.kind == TraceKind::Module)
+    {
+        return Err("no module loads were traced".to_string());
+    }
+    Ok(())
 }
 
 /// Returns the static closure of `test`: the files whose change makes

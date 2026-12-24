@@ -181,7 +181,7 @@ fn audit_report_says_the_lists_are_incomplete_when_a_signal_ends_the_command() {
             "--",
             "sh",
             "-c",
-            "kill -9 $$",
+            "node --test test/lazy.test.mjs; kill -9 $$",
         ],
     );
     let report = envelope(&output);

@@ -7,7 +7,23 @@ const { isInternalThread } = require("node:worker_threads");
 
 const traceDir = process.env.SOLL_TRACE_DIR;
 
-if (traceDir && !isInternalThread && !globalThis.__sollTraceInstalled) {
+const isSupported = (version) => {
+  const [major, minor, patch] = version.split(".").map((part) => Number.parseInt(part, 10));
+  if (major === 22) return minor > 22 || (minor === 22 && patch >= 3);
+  if (major === 24) return minor > 11 || (minor === 11 && patch >= 1);
+  if (major === 25) return minor >= 1;
+  return major >= 26;
+};
+
+const active = Boolean(traceDir) && !isInternalThread && !globalThis.__sollTraceInstalled;
+
+if (active && !isSupported(process.versions.node)) {
+  const message = `soll audit needs node >= 22.22.3 on 22, >= 24.11.1 on 24, >= 25.1.0 on 25, or >= 26.0.0; found ${process.version}`;
+  const line = JSON.stringify({ pid: process.pid, kind: "unsupported", path: message });
+  fs.appendFileSync(path.join(traceDir, `${process.pid}.jsonl`), `${line}\n`);
+}
+
+if (active && isSupported(process.versions.node)) {
   globalThis.__sollTraceInstalled = true;
   const pid = process.pid;
   const outFile = path.join(traceDir, `${pid}.jsonl`);
