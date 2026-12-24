@@ -180,6 +180,10 @@ pub struct RestoredPath {
     /// When `false` the restored file is empty, and the build knows nothing
     /// about it except that the caller reports it as changed.
     pub in_revision: bool,
+    /// The revision that the build read for the restored file.
+    ///
+    /// A full commit id names the merge base with the default branch.
+    pub revision: String,
 }
 
 /// Heap-heavy build intermediates handed back to the caller to drop when convenient.
@@ -550,20 +554,21 @@ impl CachedGraphBuilder {
             self.base_ref.as_deref(),
             self.discovery_mode,
         )?;
-        let restored_contents = match &self.restore {
+        let (restored_revision, restored_contents) = match &self.restore {
             Some((candidates, revision)) => restore_deleted_paths(
                 &self.root,
                 &mut snapshot,
                 candidates,
                 revision.as_deref().or(self.base_ref.as_deref()),
             ),
-            _ => Vec::new(),
+            _ => (String::new(), Vec::new()),
         };
         let restored: Vec<RestoredPath> = restored_contents
             .iter()
             .map(|(path, content)| RestoredPath {
                 path: path.clone(),
                 in_revision: content.is_some(),
+                revision: restored_revision.clone(),
             })
             .collect();
         let has_restored = !restored.is_empty();
@@ -1066,7 +1071,7 @@ fn restore_deleted_paths(
     snapshot: &mut SourceSnapshot,
     candidates: &[String],
     revision: Option<&str>,
-) -> Vec<(String, Option<Vec<u8>>)> {
+) -> (String, Vec<(String, Option<Vec<u8>>)>) {
     let mut paths: std::collections::BTreeSet<String> = candidates
         .iter()
         .filter_map(|candidate| root_relative_candidate(candidate))
@@ -1078,7 +1083,7 @@ fn restore_deleted_paths(
     }
     paths.retain(|path| std::fs::symlink_metadata(root.join(path)).is_err());
     if paths.is_empty() {
-        return Vec::new();
+        return (String::new(), Vec::new());
     }
     let revision = revision.map_or_else(
         || revision_of_deleted_paths(root, &paths.iter().cloned().collect::<Vec<_>>()),
@@ -1086,7 +1091,7 @@ fn restore_deleted_paths(
     );
     let tree = RevisionTree::open(root, &revision);
     let listed: FxHashSet<String> = snapshot.all_files_relative.iter().cloned().collect();
-    paths
+    let contents = paths
         .into_iter()
         .map(|path| {
             if !listed.contains(&path) {
@@ -1096,7 +1101,8 @@ fn restore_deleted_paths(
             let content = tree.as_ref().and_then(|tree| tree.blob(&path));
             (path, content)
         })
-        .collect()
+        .collect();
+    (revision, contents)
 }
 
 /// Returns the root-relative paths of `changed` that the graph does not know and that are gone from the working tree.

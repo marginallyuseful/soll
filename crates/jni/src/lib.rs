@@ -277,6 +277,7 @@ impl SollJni {
             .map(|(path, content)| RestoredPath {
                 path: path.clone(),
                 in_revision: content.is_some(),
+                revision: revision.clone(),
             })
             .collect();
         let build = build_result(&self.root, &self.files, &OsFs, &contents);
