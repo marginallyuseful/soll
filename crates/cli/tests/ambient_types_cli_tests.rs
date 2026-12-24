@@ -205,3 +205,71 @@ fn types_package_added_to_package_json_selects_every_file_of_that_package() {
         "{envelope:#}"
     );
 }
+
+#[test]
+fn package_that_tsconfig_lists_in_types_selects_every_file_of_the_importer() {
+    let tsconfig = "{\n  // ambient globals\n  \"compilerOptions\": {\n    /* test globals */\n    \"types\": [\"vitest/globals\",],\n  },\n}\n";
+    let lock =
+        |importer_a: &str| lockfile(importer_a, BARE_IMPORTER, &[("vitest@1.0.0", "vitest100")]);
+    let dir = repo(&lock(BARE_IMPORTER), Some(tsconfig));
+    commit_all(
+        dir.path(),
+        &[("pnpm-lock.yaml", &lock(&dev_dependency("vitest", "1.0.0")))],
+    );
+
+    let envelope = affected(dir.path());
+
+    assert_eq!(
+        selected_sources(&envelope),
+        expected(&FILES_OF_A),
+        "{envelope:#}"
+    );
+}
+
+#[test]
+fn package_that_tsconfig_does_not_list_selects_no_file_without_an_import() {
+    let tsconfig = "{\"compilerOptions\":{\"types\":[\"vitest/globals\"]}}\n";
+    let lock = |importer_a: &str| {
+        lockfile(
+            importer_a,
+            BARE_IMPORTER,
+            &[("left-pad@1.3.0", "leftpad130")],
+        )
+    };
+    let dir = repo(&lock(BARE_IMPORTER), Some(tsconfig));
+    commit_all(
+        dir.path(),
+        &[(
+            "pnpm-lock.yaml",
+            &lock(&dev_dependency("left-pad", "1.3.0")),
+        )],
+    );
+
+    let envelope = affected(dir.path());
+
+    assert!(selected_sources(&envelope).is_empty(), "{envelope:#}");
+}
+
+#[test]
+fn package_listed_in_types_of_an_extended_tsconfig_selects_every_file_of_the_importer() {
+    let tsconfig = "{\"extends\":\"./tsconfig.base\",\"include\":[\"src\"]}\n";
+    let base = "{\n  \"compilerOptions\": {\"types\": [\"vitest/globals\"]},\n}\n";
+    let lock =
+        |importer_a: &str| lockfile(importer_a, BARE_IMPORTER, &[("vitest@1.0.0", "vitest100")]);
+    let dir = repo(&lock(BARE_IMPORTER), Some(tsconfig));
+    commit_all(
+        dir.path(),
+        &[
+            ("packages/a/tsconfig.base.json", base),
+            ("pnpm-lock.yaml", &lock(&dev_dependency("vitest", "1.0.0"))),
+        ],
+    );
+
+    let envelope = affected(dir.path());
+
+    let selected = selected_sources(&envelope);
+    for file in FILES_OF_A {
+        assert!(selected.contains(file), "{file}: {envelope:#}");
+    }
+    assert!(!selected.iter().any(|p| p.starts_with("packages/b/")));
+}
