@@ -899,3 +899,22 @@ fn audit_accepts_a_child_of_a_traced_parent_that_keeps_the_tracer() {
     assert_eq!(output.status.code(), Some(0), "{stderr}");
     assert!(!stderr.contains("no module or read record"), "{stderr}");
 }
+
+const SYMLINK_JSON_TEST: &str = "import test from \"node:test\";\nimport fs from \"node:fs\";\n\ntest(\"active\", () => {\n  fs.readFileSync(new URL(\"../src/active.json\", import.meta.url));\n});\n";
+
+#[test]
+fn audit_reports_the_symlink_path_and_its_real_path_of_a_traced_read() {
+    let repo = committed_repo(&[
+        ("soll.toml", SOLL_TOML),
+        ("package.json", PACKAGE_JSON),
+        ("test/active.test.mjs", SYMLINK_JSON_TEST),
+        ("src/variant-a.json", "{}\n"),
+    ]);
+    std::os::unix::fs::symlink("variant-a.json", repo.path().join("src/active.json")).unwrap();
+    let report = audit_json(repo.path(), "test/active.test.mjs");
+    assert_eq!(report["data"]["exitCode"], 0);
+    assert_eq!(
+        miss_paths(&report),
+        vec!["src/active.json", "src/variant-a.json"]
+    );
+}
