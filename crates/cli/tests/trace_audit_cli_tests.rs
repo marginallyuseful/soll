@@ -404,3 +404,81 @@ fn audit_defaults_to_the_test_selection_task() {
     let report = audit_json(repo.path(), "test/lazy.test.mjs");
     assert_eq!(report["data"]["task"], "test");
 }
+
+fn audit_with_fake_node(version: &str, command: &[&str]) -> Output {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = committed_repo(BARREL_SOURCES);
+    let bin = repo.path().join("fake-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let node = bin.join("node");
+    std::fs::write(&node, format!("#!/bin/sh\necho {version}\n")).unwrap();
+    std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let mut args = vec!["audit", "--test", "test/lazy.test.mjs", "--"];
+    args.extend_from_slice(command);
+    Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(args)
+        .current_dir(repo.path())
+        .env("PATH", path)
+        .output()
+        .expect("spawn soll binary")
+}
+
+#[test]
+fn audit_refuses_a_node_that_cannot_record_module_loads() {
+    for version in ["v20.19.0", "v21.7.3", "v22.14.9", "v23.4.0"] {
+        let output = audit_with_fake_node(version, &["/bin/true"]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_ne!(output.status.code(), Some(0), "{version}: {stderr}");
+        let expected = format!("soll audit needs node >= 22.15 or >= 23.5; found {version}");
+        assert!(stderr.contains(&expected), "{version}: {stderr}");
+    }
+}
+
+#[test]
+fn audit_accepts_a_node_that_can_record_module_loads() {
+    for version in ["v22.15.0", "v22.22.1", "v23.5.0", "v24.0.0", "v25.1.0"] {
+        let output = audit_with_fake_node(version, &["/bin/true"]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{version}: {stderr}");
+        assert!(
+            !stderr.contains("soll audit needs node"),
+            "{version}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn audit_warns_when_the_trace_has_no_module_load() {
+    let output = audit_with_fake_node("v24.0.0", &["/bin/true"]);
+    assert_eq!(output.status.code(), Some(0));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("soll: no module loads were traced"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn audit_does_not_warn_when_the_trace_has_a_module_load() {
+    let repo = committed_repo(BARREL_SOURCES);
+    let output = soll(
+        repo.path(),
+        &[
+            "audit",
+            "--test",
+            "test/lazy.test.mjs",
+            "--",
+            "node",
+            "--test",
+            "test/lazy.test.mjs",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("no module loads were traced"), "{stderr}");
+}
