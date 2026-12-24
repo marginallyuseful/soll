@@ -348,18 +348,28 @@ fn audit_with_fake_node(version: &str, command: &[&str]) -> Output {
 
 #[test]
 fn audit_refuses_a_node_that_cannot_record_module_loads() {
-    for version in ["v20.19.0", "v21.7.3", "v22.14.9", "v23.4.0"] {
+    let versions = [
+        "v20.19.0", "v21.7.3", "v22.14.9", "v22.15.0", "v22.22.0", "v22.22.2", "v23.4.0",
+        "v23.5.0", "v23.11.1", "v24.0.0", "v24.11.0", "v25.0.0",
+    ];
+    for version in versions {
         let output = audit_with_fake_node(version, &["/bin/true"]);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_ne!(output.status.code(), Some(0), "{version}: {stderr}");
-        let expected = format!("soll audit needs node >= 22.15 or >= 23.5; found {version}");
+        let expected = format!(
+            "soll audit needs node >= 22.23.0 on 22, >= 24.12.0 on 24, >= 25.1.0 on 25, or >= 26.0.0; found {version}"
+        );
         assert!(stderr.contains(&expected), "{version}: {stderr}");
     }
 }
 
 #[test]
 fn audit_accepts_a_node_that_can_record_module_loads() {
-    for version in ["v22.15.0", "v22.22.1", "v23.5.0", "v24.0.0", "v25.1.0"] {
+    let versions = [
+        "v22.23.0", "v22.24.0", "v24.12.0", "v24.13.0", "v24.24.0", "v25.1.0", "v25.9.0",
+        "v26.0.0", "v26.15.1",
+    ];
+    for version in versions {
         let output = audit_with_fake_node(version, &["/bin/true"]);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(0), "{version}: {stderr}");
@@ -372,7 +382,7 @@ fn audit_accepts_a_node_that_can_record_module_loads() {
 
 #[test]
 fn audit_warns_when_the_trace_has_no_module_load() {
-    let output = audit_with_fake_node("v24.0.0", &["/bin/true"]);
+    let output = audit_with_fake_node("v24.13.0", &["/bin/true"]);
     assert_eq!(output.status.code(), Some(0));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
