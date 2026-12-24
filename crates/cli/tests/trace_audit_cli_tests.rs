@@ -136,6 +136,59 @@ fn audit_reports_the_command_exit_code_and_still_exits_zero() {
     assert_eq!(report["data"]["exitCode"], 1);
 }
 
+fn audit_text(root: &Path, test: &str) -> String {
+    let output = soll(
+        root,
+        &["audit", "--test", test, "--", "node", "--test", test],
+    );
+    assert_eq!(output.status.code(), Some(0));
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn audit_json_report_says_the_lists_are_incomplete_when_the_command_fails() {
+    let repo = committed_repo(BARREL_SOURCES);
+    let failed = audit_json(repo.path(), "test/a.test.mjs");
+    assert_eq!(failed["data"]["exitCode"], 1);
+    assert_eq!(failed["data"]["incomplete"], true);
+    let passed = audit_json(repo.path(), "test/lazy.test.mjs");
+    assert_eq!(passed["data"]["exitCode"], 0);
+    assert_eq!(passed["data"]["incomplete"], false);
+}
+
+#[test]
+fn audit_text_report_says_the_lists_are_incomplete_when_the_command_fails() {
+    let repo = committed_repo(BARREL_SOURCES);
+    let failed = audit_text(repo.path(), "test/a.test.mjs");
+    assert!(
+        failed.contains("incomplete: the command exited with 1, so the lists can miss files\n"),
+        "{failed}"
+    );
+    let passed = audit_text(repo.path(), "test/lazy.test.mjs");
+    assert!(!passed.contains("incomplete"), "{passed}");
+}
+
+#[test]
+fn audit_report_says_the_lists_are_incomplete_when_a_signal_ends_the_command() {
+    let repo = committed_repo(BARREL_SOURCES);
+    let output = soll(
+        repo.path(),
+        &[
+            "audit",
+            "--test",
+            "test/lazy.test.mjs",
+            "--json",
+            "--",
+            "sh",
+            "-c",
+            "kill -9 $$",
+        ],
+    );
+    let report = envelope(&output);
+    assert_eq!(report["data"]["exitCode"], serde_json::Value::Null);
+    assert_eq!(report["data"]["incomplete"], true);
+}
+
 #[test]
 fn audit_reports_a_closure_file_that_the_run_did_not_read_as_an_over_selection() {
     let repo = committed_repo(BARREL_SOURCES);
