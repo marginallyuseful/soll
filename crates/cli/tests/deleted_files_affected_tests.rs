@@ -1128,3 +1128,38 @@ fn the_warning_for_a_deleted_file_names_the_merge_base_when_the_run_read_it() {
         "merge base {merge_base}, warnings: {warnings}"
     );
 }
+
+#[test]
+fn two_deleted_files_read_their_content_at_different_revisions() {
+    let root = pull_request_branch();
+    write_file(root.path(), "src/new.ts", "export const n = 1;\n");
+    write_file(
+        root.path(),
+        "src/c.ts",
+        "import { n } from \"./new.js\";\nexport const m = n;\n",
+    );
+    git(root.path(), &["add", "--all"]);
+    git(root.path(), &["commit", "--quiet", "-m", "add"]);
+    commit_deletion(root.path(), &["src/b.ts"]);
+    git(root.path(), &["rm", "--quiet", "src/new.ts"]);
+    let envelope = soll_affected(
+        root.path(),
+        &[
+            "--changed",
+            "src/b.ts",
+            "--changed",
+            "src/new.ts",
+            "--task",
+            "typecheck",
+        ],
+    );
+    assert_eq!(
+        files_of(&envelope),
+        set(&["src/a.ts", "src/c.ts", "test/a.test.ts"])
+    );
+    assert!(
+        envelope["warnings"].is_null(),
+        "warnings: {}",
+        envelope["warnings"]
+    );
+}
