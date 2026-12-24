@@ -46,7 +46,7 @@ use soll_cli::explain::{explain_affected, resolve_path};
 use soll_cli::generated_setup::{merge_into_existing, setup_notes, GeneratedSetup};
 use soll_cli::graph_builder::{
     build_graph, build_graph_with_mode, build_graph_with_overlay, DiagnoseInputs,
-    GraphBuildOptions, GraphTiming,
+    GraphBuildOptions, GraphTiming, RestoreRequest,
 };
 use soll_cli::output::{
     AnalysisData, CliError, CliResponse, ConfigData, FactsCacheTiming, FileTimingEntry,
@@ -752,6 +752,17 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
             config,
         },
         overlay_policy,
+        args.plugin.is_none().then(|| RestoreRequest {
+            candidates: args
+                .changed
+                .iter()
+                .filter_map(|path| {
+                    soll_core::path::RootRelativePath::from_absolute(&cwd.join(path), &cwd)
+                })
+                .map(|relative| relative.as_str().to_owned())
+                .collect(),
+            revision: args.base.clone(),
+        }),
     )?;
     let overlay_dirty = graph_input.overlay_dirty;
     let overlay_fallback = graph_input.overlay_fallback.map(OverlayFallback::as_str);
@@ -803,7 +814,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
             .diagnostics()
             .iter()
             .partition(|d| is_selection_neutral(d));
-    let warnings: Vec<CliError> = warning_diagnostics
+    let mut warnings: Vec<CliError> = warning_diagnostics
         .into_iter()
         .map(cli_error_of_diagnostic)
         .collect();
@@ -817,6 +828,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     // each changed file to a root-relative path before looking it up.
     let mut changed_ids: Vec<soll_core::FileId> = Vec::new();
     let mut changed_root_relative: Vec<String> = Vec::new();
+    let mut unresolved_deleted = false;
     let directory_dependents = DirectoryDependents::of(graph);
     for path in &changed_file_paths {
         let abs = if path.is_absolute() {
@@ -829,7 +841,48 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         changed_root_relative.extend(root_relative.iter().map(|rel| rel.as_str().to_string()));
         match root_relative {
             Some(rel) => match interner.lookup(rel.as_str()) {
-                Some(id) => changed_ids.push(soll_core::FileId::new(id)),
+                Some(id) => {
+                    let file_id = soll_core::FileId::new(id);
+                    let restored_path = graph_input
+                        .restored
+                        .iter()
+                        .find(|restored| restored.path == rel.as_str());
+                    let unknown_and_unused = restored_path.is_some_and(|restored| {
+                        !restored.in_revision
+                            && graph.imported_by(file_id).next().is_none()
+                            && !directory_dependents.covers(rel.as_str())
+                    });
+                    if unknown_and_unused {
+                        unresolved_deleted = true;
+                        errors.push(CliError {
+                            code: "CHANGED_FILE_NOT_IN_GRAPH".to_string(),
+                            message: format!("changed file not in graph: {}", path.display()),
+                            file: Some(path.display().to_string()),
+                            line: None,
+                            column: None,
+                            help: Some(
+                                "the path has no file, no content at the revision and no importer, so soll cannot tell what it affected; pass --base with a revision that has the file"
+                                    .to_string(),
+                            ),
+                        });
+                    } else {
+                        if restored_path.is_some_and(|restored| !restored.in_revision) {
+                            warnings.push(CliError {
+                                code: "DELETED_FILE_NOT_IN_REVISION".to_string(),
+                                message: format!(
+                                    "deleted file {} has no content at {}: its exports are unknown, so every file that imports it is selected",
+                                    rel.as_str(),
+                                    args.base.as_deref().unwrap_or("HEAD"),
+                                ),
+                                file: Some(rel.as_str().to_string()),
+                                line: None,
+                                column: None,
+                                help: None,
+                            });
+                        }
+                        changed_ids.push(file_id);
+                    }
+                }
                 None if directory_dependents.covers(rel.as_str()) && abs.is_file() => {}
                 None => {
                     errors.push(CliError {
@@ -855,6 +908,20 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         }
     }
 
+    if unresolved_deleted {
+        if args.format == AffectedFormat::BazelLabels {
+            for error in &errors {
+                eprintln!("soll: {}", error.message);
+            }
+        } else {
+            CliResponse::<AffectedData>::err(errors).print();
+        }
+        if let Some(handle) = flush_handle {
+            let _ = handle.join();
+        }
+        return Ok(1);
+    }
+
     // Compute the affected set from changed files and changed packages — time it.
     let affected_start = Instant::now();
     let changed_files_us = (affected_start - changed_files_start)
@@ -862,7 +929,20 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         .saturating_sub(deopts_us as u128) as u64;
     let dirty_ids: std::collections::HashSet<soll_core::FileId> = overlay_dirty
         .iter()
+        .map(String::as_str)
+        .chain(
+            graph_input
+                .restored
+                .iter()
+                .map(|restored| restored.path.as_str()),
+        )
         .filter_map(|path| interner.lookup(path))
+        .map(soll_core::FileId::new)
+        .collect();
+    let restored_ids: std::collections::HashSet<soll_core::FileId> = graph_input
+        .restored
+        .iter()
+        .filter_map(|restored| interner.lookup(&restored.path))
         .map(soll_core::FileId::new)
         .collect();
     let mut affected = AffectedSet::compute_with_deps_overlaid(
@@ -1004,6 +1084,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         );
         let mut entries: Vec<AffectedFileEntry> = explained
             .into_iter()
+            .filter(|(fid, _)| !restored_ids.contains(fid))
             .map(|(fid, reason)| {
                 let path = resolve_path(fid, graph, interner, &cwd);
                 let mut annotations = annotations_for_file(fid, graph);
@@ -1033,6 +1114,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         let mut entries: Vec<AffectedFileEntry> = affected
             .all_files()
             .iter()
+            .filter(|fid| !restored_ids.contains(fid))
             .map(|&fid| {
                 let path = resolve_path(fid, graph, interner, &cwd);
                 let mut annotations = annotations_for_file(fid, graph);
