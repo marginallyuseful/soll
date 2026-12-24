@@ -12,6 +12,7 @@ use serde::{Serialize, Serializer};
 use soll_core::path::RootRelativePath;
 
 use crate::diff::diff_lockfiles;
+use crate::package_json::diff_package_json;
 
 /// The kind of dependency manifest a changed path represents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -24,7 +25,12 @@ pub enum ManifestKind {
     YarnLock,
     /// `bun.lock`.
     BunLock,
-    /// `package.json` — dependency-field edits are not diffed precisely.
+    /// `package.json` — diffed by field. Dependency sections select the
+    /// changed dependency names, except a workspace, link, file or portal
+    /// spec, which deopts. A changed `name` selects the old and the new name.
+    /// Every field outside the inert list (`version`, `description`,
+    /// `keywords`, `license`, `author`, `contributors`, `repository`,
+    /// `homepage`, `bugs`, `funding`, `private`) deopts.
     PackageJson,
     /// `Cargo.lock` — recognised for deopt, not precisely diffed (yet).
     CargoLock,
@@ -40,9 +46,8 @@ impl ManifestKind {
     /// `Cargo.lock`), `false` for `PackageJson`.
     ///
     /// Lockfiles are generated, composite-hashable snapshots of the resolved
-    /// dependency tree; `package.json` is a hand-edited manifest whose
-    /// dependency-field edits this module does not diff precisely (see
-    /// [`ManifestKind::is_precise_diff_supported`]).
+    /// dependency tree; `package.json` is a hand-edited manifest that is
+    /// diffed by field instead of by composite hash.
     pub fn is_lockfile(self) -> bool {
         matches!(
             self,
@@ -65,8 +70,9 @@ impl ManifestKind {
     /// Returns `true` iff `soll_lockfile::parser::parser_for_path` has an
     /// adapter for this kind, i.e. precise composite-hash diffing is possible.
     ///
-    /// This is true for exactly the four JS lockfile formats; `package.json`
-    /// and `Cargo.lock` always fall back to the conservative deopt path.
+    /// This is true for exactly the four JS lockfile formats. `package.json`
+    /// has its own field diff, and `Cargo.lock` always falls back to the
+    /// conservative deopt path.
     pub fn is_precise_diff_supported(self) -> bool {
         matches!(
             self,
@@ -294,6 +300,49 @@ pub struct ManifestResolution {
     pub deopts: Vec<Deopt>,
 }
 
+fn manifest_deopt(path: &Path, kind: ManifestKind, reason: String) -> Deopt {
+    Deopt {
+        reason,
+        path: path.display().to_string(),
+        scope: deopt_scope_for(path),
+        kind,
+        precise: false,
+    }
+}
+
+fn resolve_package_json(
+    path: &Path,
+    read_base: &dyn Fn(&Path) -> Option<String>,
+    read_current: &dyn Fn(&Path) -> Option<String>,
+    resolution: &mut ManifestResolution,
+) {
+    let deopt = |reason: String| manifest_deopt(path, ManifestKind::PackageJson, reason);
+    let (Some(base), Some(current)) = (read_base(path), read_current(path)) else {
+        resolution.deopts.push(deopt(
+            "precise diffing not supported for this manifest kind".to_string(),
+        ));
+        return;
+    };
+    let Some(change) = diff_package_json(&base, &current) else {
+        resolution
+            .deopts
+            .push(deopt("failed to parse package.json".to_string()));
+        return;
+    };
+    resolution.changed_packages.extend(change.dependencies);
+    resolution.changed_packages.extend(change.package_names);
+    for name in change.workspace_links {
+        resolution.deopts.push(deopt(format!(
+            "package.json dependency {name} is a workspace link"
+        )));
+    }
+    for field in change.changed_fields {
+        resolution
+            .deopts
+            .push(deopt(format!("package.json field {field} changed")));
+    }
+}
+
 /// Parses a lockfile at `path` from `content` and returns its composite
 /// package hashes, or `None` if parsing fails.
 fn hash_lockfile(
@@ -345,6 +394,10 @@ pub fn resolve_manifest_changes(
                     kind,
                     precise: false,
                 });
+                continue;
+            }
+            ManifestKind::PackageJson => {
+                resolve_package_json(path, read_base, read_current, &mut resolution);
                 continue;
             }
             _ => {}
@@ -662,7 +715,7 @@ mod tests {
     fn resolve_manifest_changes_package_json_deopts_to_package_scope() {
         let changed = vec![std::path::PathBuf::from("packages/foo/package.json")];
         let read_base = |_: &Path| Some("{}".to_string());
-        let read_current = |_: &Path| Some("{}".to_string());
+        let read_current = |_: &Path| Some("{\"main\":\"index.js\"}".to_string());
         let resolution = resolve_manifest_changes(&changed, &read_base, &read_current);
         assert_eq!(resolution.deopts.len(), 1);
         assert_eq!(
@@ -791,8 +844,9 @@ mod tests {
     #[test]
     fn deopt_keeps_the_kind_of_its_manifest() {
         let changed = vec![PathBuf::from("pkg/BUILD"), PathBuf::from("package.json")];
-        let read = |_: &Path| Some("{}".to_string());
-        let deopts = resolve_manifest_changes(&changed, &read, &read).deopts;
+        let read_base = |_: &Path| Some("{}".to_string());
+        let read_current = |_: &Path| Some("{\"main\":\"index.js\"}".to_string());
+        let deopts = resolve_manifest_changes(&changed, &read_base, &read_current).deopts;
         assert_eq!(deopts.len(), 2);
         assert_eq!(deopts[0].kind, ManifestKind::BazelBuild);
         assert_eq!(deopts[1].kind, ManifestKind::PackageJson);
