@@ -237,7 +237,9 @@ pub fn check_trace(test: &str, roots: &[PathBuf], records: &[TraceRecord]) -> Re
     }
     let traced_test = records.iter().any(|record| {
         matches!(record.kind, TraceKind::Module | TraceKind::Read)
-            && repository_path(roots, &record.path).as_deref() == Some(test)
+            && repository_paths(roots, &record.path)
+                .iter()
+                .any(|path| path == test)
     });
     if !traced_test {
         return Err(format!(
@@ -386,19 +388,27 @@ pub struct AuditReport {
     pub over_selections: Vec<String>,
 }
 
-/// Maps an absolute traced path to a repository path.
+/// Maps an absolute traced path to its repository paths.
 ///
-/// The real path of the file counts first, so a read through a workspace
-/// symlink such as `node_modules/lib` maps to the file in the package. A path
-/// whose real path maps to no repository path keeps its traced form.
+/// The result holds the real path of the file and the traced path, in that
+/// order, without duplicates. A read through a workspace symlink such as
+/// `node_modules/lib` gives the file in the package, because the
+/// `node_modules` rule drops the traced path. A read of a symlink inside the
+/// repository gives both the link and its target. A path whose real path maps
+/// to no repository path keeps its traced form.
 ///
-/// Returns `None` for a path outside the repository, and for a path in a
+/// The result is empty for a path outside the repository, and for a path in a
 /// `node_modules` directory unless it is a `package.json` or a lockfile.
-pub fn repository_path(roots: &[PathBuf], absolute: &str) -> Option<String> {
+pub fn repository_paths(roots: &[PathBuf], absolute: &str) -> Vec<String> {
     let path = Path::new(absolute);
-    real_path(path)
-        .and_then(|real| lexical_repository_path(roots, &real))
-        .or_else(|| lexical_repository_path(roots, path))
+    let mut paths: Vec<String> = Vec::new();
+    let real = real_path(path).and_then(|real| lexical_repository_path(roots, &real));
+    for candidate in real.into_iter().chain(lexical_repository_path(roots, path)) {
+        if !paths.contains(&candidate) {
+            paths.push(candidate);
+        }
+    }
+    paths
 }
 
 fn real_path(path: &Path) -> Option<PathBuf> {
@@ -441,12 +451,11 @@ pub fn audit(
 ) -> (Vec<Miss>, Vec<String>, usize) {
     let mut accessed: BTreeMap<String, Vec<TraceKind>> = BTreeMap::new();
     for record in records {
-        let Some(path) = repository_path(roots, &record.path) else {
-            continue;
-        };
-        let kinds = accessed.entry(path).or_default();
-        if !kinds.contains(&record.kind) {
-            kinds.push(record.kind);
+        for path in repository_paths(roots, &record.path) {
+            let kinds = accessed.entry(path).or_default();
+            if !kinds.contains(&record.kind) {
+                kinds.push(record.kind);
+            }
         }
     }
     let misses = accessed
