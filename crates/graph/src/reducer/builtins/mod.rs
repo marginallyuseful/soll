@@ -61,6 +61,7 @@ pub mod rust;
 /// Import edges for the files that a Rust file pulls in with an include macro.
 pub mod rust_include_edges;
 /// Nextest filter expression enrichment for Rust test files.
+pub mod rust_path_edges;
 pub mod rust_test_filter;
 /// TypeScript module resolution, replayed with oxc_resolver.
 pub mod ts_replay;

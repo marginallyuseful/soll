@@ -200,3 +200,319 @@ fn rust_item_use_of_a_re_exported_item_in_a_pub_use_chain_selects_the_test_for_a
         "appa/tests/use_item.rs",
     );
 }
+
+const APPA_LIB_WITH_UNIT: &str = "pub mod a;\npub mod helper;\nmod unit;\n";
+
+const APPA_RENAMED_DEPENDENCY: &str =
+    "[package]\nname = \"appa\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+     [dependencies]\nbc = { package = \"basec\", path = \"../basec\" }\n";
+
+const APPA_DEV_DEPENDENCY: &str =
+    "[package]\nname = \"appa\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+     [dev-dependencies]\nbasec = { path = \"../basec\" }\n";
+
+fn assert_test_target_selected_by_util_change(test_source: &str) {
+    assert_change_selects(
+        &[("appa/tests/t.rs", test_source)],
+        "basec/src/util.rs",
+        "appa/tests/t.rs",
+    );
+}
+
+fn assert_unit_selected(unit_source: &str, changed: &str) {
+    assert_change_selects(
+        &[
+            ("appa/src/lib.rs", APPA_LIB_WITH_UNIT),
+            ("appa/src/unit.rs", unit_source),
+        ],
+        changed,
+        "appa/src/unit.rs",
+    );
+}
+
+#[test]
+fn rust_path_without_use_in_a_function_selects_the_test_for_a_change_of_the_module() {
+    assert_test_target_selected_by_util_change(
+        "#[test]\nfn t() {\n    let x = basec::util::f();\n    assert_eq!(x, 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_in_an_assert_macro_selects_the_test_for_a_change_of_the_module() {
+    assert_test_target_selected_by_util_change(
+        "#[test]\nfn t() {\n    assert_eq!(basec::util::f(), 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_in_a_vec_macro_selects_the_test_for_a_change_of_the_module() {
+    assert_test_target_selected_by_util_change(
+        "#[test]\nfn t() {\n    let v = vec![basec::util::f()];\n    assert_eq!(v.len(), 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_in_a_local_macro_rules_selects_the_test_for_a_change_of_the_module() {
+    assert_test_target_selected_by_util_change(
+        "macro_rules! call_it {\n    () => {\n        basec::util::f()\n    };\n}\n\n\
+         #[test]\nfn t() {\n    assert_eq!(call_it!(), 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_in_a_type_position_selects_the_test_for_a_change_of_the_module() {
+    assert_test_target_selected_by_util_change(
+        "#[test]\nfn t() {\n    let _x: Option<basec::util::U> = None;\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_of_a_trait_in_an_impl_selects_the_test_for_a_change_of_the_module() {
+    assert_test_target_selected_by_util_change(
+        "struct X;\nimpl basec::util::Tr for X {}\n\n#[test]\nfn t() {}\n",
+    );
+}
+
+#[test]
+fn rust_path_in_a_derive_selects_the_test_for_a_change_of_the_module() {
+    assert_test_target_selected_by_util_change(
+        "#[derive(basec::util::Derive)]\nstruct S;\n\n#[test]\nfn t() {}\n",
+    );
+}
+
+#[test]
+fn rust_path_in_an_attribute_selects_the_test_for_a_change_of_the_module() {
+    assert_test_target_selected_by_util_change(
+        "#[basec::util::attr]\nfn marked() {}\n\n#[test]\nfn t() {}\n",
+    );
+}
+
+#[test]
+fn rust_path_in_a_string_argument_of_an_attribute_selects_the_test_for_a_change_of_the_module() {
+    assert_test_target_selected_by_util_change(
+        "struct S {\n    #[serde(with = \"basec::util\")]\n    v: i32,\n}\n\n#[test]\nfn t() {}\n",
+    );
+}
+
+#[test]
+fn rust_path_in_a_test_case_argument_selects_the_test_for_a_change_of_the_module() {
+    assert_test_target_selected_by_util_change(
+        "#[test_case(basec::util::f() => 1)]\nfn t(x: i32) -> i32 {\n    x\n}\n\n#[test]\nfn other() {}\n",
+    );
+}
+
+#[test]
+fn rust_path_in_an_inline_module_selects_the_test_for_a_change_of_the_module() {
+    assert_test_target_selected_by_util_change(
+        "mod inner {\n    pub fn go() -> i32 {\n        basec::util::f()\n    }\n}\n\n\
+         #[test]\nfn t() {\n    assert_eq!(inner::go(), 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_through_a_re_export_of_the_crate_root_selects_the_test_for_a_change_of_the_module() {
+    assert_change_selects(
+        &[
+            (
+                "basec/src/lib.rs",
+                "pub mod chain;\npub mod util;\npub use chain::f;\n",
+            ),
+            ("basec/src/chain.rs", "pub use crate::util::f;\n"),
+            (
+                "appa/tests/t.rs",
+                "#[test]\nfn t() {\n    assert_eq!(basec::f(), 1);\n}\n",
+            ),
+        ],
+        "basec/src/util.rs",
+        "appa/tests/t.rs",
+    );
+}
+
+#[test]
+fn rust_path_of_a_renamed_dependency_selects_the_test_for_a_change_of_the_module() {
+    assert_change_selects(
+        &[
+            ("appa/Cargo.toml", APPA_RENAMED_DEPENDENCY),
+            (
+                "appa/tests/t.rs",
+                "#[test]\nfn t() {\n    assert_eq!(bc::util::f(), 1);\n}\n",
+            ),
+        ],
+        "basec/src/util.rs",
+        "appa/tests/t.rs",
+    );
+}
+
+#[test]
+fn rust_path_of_a_dev_dependency_selects_the_test_for_a_change_of_the_module() {
+    assert_change_selects(
+        &[
+            ("appa/Cargo.toml", APPA_DEV_DEPENDENCY),
+            (
+                "appa/tests/t.rs",
+                "#[test]\nfn t() {\n    assert_eq!(basec::util::f(), 1);\n}\n",
+            ),
+        ],
+        "basec/src/util.rs",
+        "appa/tests/t.rs",
+    );
+}
+
+#[test]
+fn rust_path_through_an_aliased_extern_crate_keeps_the_test_selected() {
+    assert_test_target_selected_by_util_change(
+        "extern crate basec as b;\n\n#[test]\nfn t() {\n    assert_eq!(b::util::f(), 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_through_an_extern_crate_declaration_keeps_the_test_selected() {
+    assert_test_target_selected_by_util_change(
+        "extern crate basec;\n\n#[test]\nfn t() {\n    assert_eq!(basec::util::f(), 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_crate_path_without_use_selects_the_unit_for_a_change_of_the_module() {
+    assert_unit_selected(
+        "fn go() -> i32 {\n    crate::a::f()\n}\n\n#[test]\nfn t() {\n    assert_eq!(go(), 3);\n}\n",
+        "appa/src/a.rs",
+    );
+}
+
+#[test]
+fn rust_crate_path_in_an_inline_test_module_selects_the_unit_for_a_change_of_the_module() {
+    assert_unit_selected(
+        "#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {\n        assert_eq!(crate::a::f(), 3);\n    }\n}\n",
+        "appa/src/a.rs",
+    );
+}
+
+#[test]
+fn rust_item_use_in_an_inline_test_module_selects_the_unit_for_a_change_of_the_module() {
+    assert_unit_selected(
+        "#[cfg(test)]\nmod tests {\n    use crate::helper::h;\n\n    #[test]\n    fn t() {\n        assert_eq!(h(), 2);\n    }\n}\n",
+        "appa/src/helper.rs",
+    );
+}
+
+#[test]
+fn rust_item_use_in_a_function_body_selects_the_unit_for_a_change_of_the_module() {
+    assert_unit_selected(
+        "#[test]\nfn t() {\n    use crate::helper::h;\n    assert_eq!(h(), 2);\n}\n",
+        "appa/src/helper.rs",
+    );
+}
+
+#[test]
+fn rust_super_super_path_in_an_inline_test_module_selects_the_unit_for_a_change_of_the_module() {
+    assert_unit_selected(
+        "#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {\n        assert_eq!(super::super::a::f(), 3);\n    }\n}\n",
+        "appa/src/a.rs",
+    );
+}
+
+#[test]
+fn rust_super_path_of_a_sibling_module_selects_the_test_for_a_change_of_the_sibling() {
+    assert_change_selects(
+        &[
+            (
+                "appa/src/lib.rs",
+                "pub mod a;\npub mod helper;\nmod unit_p;\n",
+            ),
+            ("appa/src/unit_p/mod.rs", "mod child;\nmod sib;\n"),
+            (
+                "appa/src/unit_p/child.rs",
+                "#[test]\nfn t() {\n    assert_eq!(super::sib::f(), 1);\n}\n",
+            ),
+            ("appa/src/unit_p/sib.rs", "pub fn f() -> i32 {\n    1\n}\n"),
+        ],
+        "appa/src/unit_p/sib.rs",
+        "appa/src/unit_p/child.rs",
+    );
+}
+
+#[test]
+fn rust_super_path_from_a_mod_rs_file_selects_the_test_for_a_change_of_the_parent_child() {
+    assert_change_selects(
+        &[
+            (
+                "appa/src/lib.rs",
+                "pub mod a;\npub mod helper;\nmod unit_q;\n",
+            ),
+            (
+                "appa/src/unit_q/mod.rs",
+                "#[test]\nfn t() {\n    assert_eq!(super::a::f(), 3);\n}\n",
+            ),
+        ],
+        "appa/src/a.rs",
+        "appa/src/unit_q/mod.rs",
+    );
+}
+
+#[test]
+fn rust_self_path_selects_the_test_for_a_change_of_the_child_module() {
+    assert_change_selects(
+        &[
+            (
+                "appa/src/lib.rs",
+                "pub mod a;\npub mod helper;\nmod unit_s;\n",
+            ),
+            (
+                "appa/src/unit_s/mod.rs",
+                "#[test]\nfn t() {\n    assert_eq!(self::sib::f(), 1);\n}\n",
+            ),
+            ("appa/src/unit_s/sib.rs", "pub fn f() -> i32 {\n    1\n}\n"),
+        ],
+        "appa/src/unit_s/sib.rs",
+        "appa/src/unit_s/mod.rs",
+    );
+}
+
+const PATHS_WITHOUT_AN_EDGE: &str = "use std::collections::HashMap;\n\n#[derive(serde::Serialize, Clone)]\n\
+     struct S;\n\nenum Color {\n    Red,\n}\n\n#[test]\nfn t() {\n    let basec = 1;\n    \
+     let util = basec + 1;\n    let mut m = HashMap::new();\n    m.insert(util, Color::Red as i32);\n    \
+     let v: Vec<u32> = (0..util).collect::<Vec<_>>();\n    let _ = (std::mem::size_of::<u8>(), \
+     u32::MAX, f64::from(1u8), Option::Some(v.len()), Self::new());\n    \
+     let _ = tokio::spawn(async {});\n    let _ = serde_json::to_string(&1);\n    \
+     assert_eq!(core::cmp::max(1, 2), 2);\n    let _ = vec![serde::de::value::Error::custom(\"x\")];\n}\n";
+
+fn affected_edge_count(root: &Path, changed: &str) -> u64 {
+    envelope(root, &["affected", "--changed", changed])["data"]["edgeCount"]
+        .as_u64()
+        .expect("edgeCount must be a number")
+}
+
+#[test]
+fn rust_path_of_an_external_crate_or_a_local_variable_adds_no_edge() {
+    let plain = workspace(&[("appa/tests/t.rs", "#[test]\nfn t() {}\n")]);
+    let with_paths = workspace(&[("appa/tests/t.rs", PATHS_WITHOUT_AN_EDGE)]);
+    let with_workspace_path = workspace(&[(
+        "appa/tests/t.rs",
+        "#[test]\nfn t() {\n    let _ = basec::util::f();\n}\n",
+    )]);
+
+    let plain_edges = affected_edge_count(plain.path(), "appa/tests/t.rs");
+    let path_edges = affected_edge_count(with_paths.path(), "appa/tests/t.rs");
+    let workspace_edges = affected_edge_count(with_workspace_path.path(), "appa/tests/t.rs");
+
+    assert_eq!(path_edges, plain_edges, "paths that name no workspace file");
+    assert_eq!(
+        workspace_edges,
+        plain_edges + 1,
+        "a path of a workspace crate adds one edge to its entry file"
+    );
+}
+
+#[test]
+fn rust_path_of_an_external_crate_adds_no_edge_in_inspect() {
+    let repo = workspace(&[("appa/tests/t.rs", PATHS_WITHOUT_AN_EDGE)]);
+
+    let inspected = envelope(repo.path(), &["inspect", "appa/tests/t.rs"]);
+
+    assert_eq!(
+        inspected["data"]["edges"],
+        serde_json::json!([]),
+        "{inspected}"
+    );
+}

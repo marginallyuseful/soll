@@ -124,10 +124,10 @@ mod tests {
     }
 
     #[test]
-    fn features_returns_six_with_correct_defaults() {
+    fn features_returns_seven_with_correct_defaults() {
         let plugin = RustPlugin;
         let features = plugin.features();
-        assert_eq!(features.len(), 6);
+        assert_eq!(features.len(), 7);
 
         let names: Vec<&str> = features.iter().map(|f| f.name.as_str()).collect();
         assert!(names.contains(&"cfg-propagation"));
@@ -136,6 +136,7 @@ mod tests {
         assert!(names.contains(&"visibility"));
         assert!(names.contains(&"test-filters"));
         assert!(names.contains(&"include-edges"));
+        assert!(names.contains(&"path-edges"));
 
         // All features are enabled by default.
         for feat in &features {
@@ -152,10 +153,20 @@ mod tests {
         let plugin = RustPlugin;
         let all: HashSet<String> = plugin.features().into_iter().map(|f| f.name).collect();
 
-        assert_eq!(plugin.fact_collectors(&all).len(), 5);
+        assert_eq!(plugin.fact_collectors(&all).len(), 6);
         assert_eq!(plugin.specifier_reducers(&all).len(), 1);
-        assert_eq!(plugin.graph_reducers(&all).len(), 1);
+        assert_eq!(plugin.graph_reducers(&all).len(), 2);
         assert_eq!(plugin.enrichment_reducers(&all).len(), 1);
+    }
+
+    #[test]
+    fn path_edges_disabled_drops_its_collector_and_its_graph_reducer() {
+        let plugin = RustPlugin;
+        let mut enabled: HashSet<String> = plugin.features().into_iter().map(|f| f.name).collect();
+        enabled.remove("path-edges");
+
+        assert_eq!(plugin.fact_collectors(&enabled).len(), 5);
+        assert_eq!(plugin.graph_reducers(&enabled).len(), 1);
     }
 
     #[test]
