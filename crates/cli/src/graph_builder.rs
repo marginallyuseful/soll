@@ -32,7 +32,7 @@ use soll_discovery::types::{DiscoveryMode, SourceSnapshot};
 use soll_discovery::{DiscoveryOptions, ExplicitSources, GitSourceDiscovery, SourceDiscovery};
 use soll_facts::custom::registry::FactCollectorRegistry;
 use soll_git_index::CacheValidator;
-use soll_graph::cached_builder::{BuildPhases, CachedGraphBuilder};
+use soll_graph::cached_builder::{BuildPhases, CachedGraphBuilder, RestoredPath};
 use soll_graph::compose::compose_pipeline;
 use soll_graph::dirty_overlay::{OverlayFallback, OverlayPolicy};
 use soll_graph::facts_pipeline::{
@@ -45,6 +45,19 @@ use soll_resolver::composite_discovery::discover_topology_with_files;
 use soll_resolver::extension_probing::{build_extension_index, ExtensionIndex};
 use soll_store::git_cache::GitCache;
 use soll_store::traits::BlobCache;
+
+/// Deleted paths that the caller reports as changed.
+///
+/// [`build_graph_with_overlay`] restores each candidate that is gone from the
+/// working tree, with its content at `revision`, so that the files that import
+/// it keep an edge to it. `revision` defaults to the base ref, then to `HEAD`.
+#[derive(Debug, Clone)]
+pub struct RestoreRequest {
+    /// Root-relative paths of the changed files.
+    pub candidates: Vec<String>,
+    /// Revision that holds the last content of a deleted path.
+    pub revision: Option<String>,
+}
 
 /// Output of a single graph construction run.
 ///
@@ -73,6 +86,8 @@ pub struct GraphInput {
     pub overlay_dirty: Vec<String>,
     /// Reason that a dirty working tree did not take the overlay path.
     pub overlay_fallback: Option<OverlayFallback>,
+    /// Deleted paths that the build restored as files.
+    pub restored: Vec<RestoredPath>,
 }
 
 impl GraphInput {
@@ -215,6 +230,7 @@ pub fn build_graph_with_mode(
         mode,
         opts,
         OverlayPolicy::Disabled,
+        None,
     )
 }
 
@@ -225,6 +241,10 @@ pub fn build_graph_with_mode(
 /// that the caller seeds its closure with, [`GraphInput::overlay_dirty`] lists
 /// the edited paths when the overlay path was taken. Each of them is in the
 /// seeds. The caller must follow no symbol pruning through them.
+///
+/// With `restore` set, [`GraphInput::restored`] lists the deleted paths of
+/// `restore` and of the base ref diff that the graph has as files. The caller treats them like the
+/// dirty paths of the overlay.
 pub fn build_graph_with_overlay(
     root: &Path,
     files_override: Option<Vec<PathBuf>>,
@@ -232,6 +252,7 @@ pub fn build_graph_with_overlay(
     mode: DiscoveryMode,
     opts: GraphBuildOptions<'_>,
     overlay: OverlayPolicy,
+    restore: Option<RestoreRequest>,
 ) -> Result<GraphInput, String> {
     let setup_start = std::time::Instant::now();
     // Derive fact collector registry: use the legacy --collectors override if
@@ -252,6 +273,9 @@ pub fn build_graph_with_overlay(
         .with_plugin_reducers(plugin_reducers);
 
     builder = builder.with_overlay(overlay);
+    if let Some(restore) = restore {
+        builder = builder.with_restore_candidates(restore.candidates, restore.revision);
+    }
 
     if let Some(gc) = opts.git_cache {
         builder = builder.with_git_cache(gc);
@@ -300,6 +324,7 @@ pub fn build_graph_with_overlay(
         discard: cached.discard,
         overlay_dirty: cached.overlay_dirty,
         overlay_fallback: cached.overlay_fallback,
+        restored: cached.restored,
     })
 }
 
