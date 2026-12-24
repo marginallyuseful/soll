@@ -195,10 +195,18 @@ for (const explicitFiles of [false, true]) {
         const soll = open(root, explicitFiles);
         for (const path of NEVER_IN_GRAPH) {
           const files = soll.getAffectedFiles([path]);
-          assert.deepEqual(paths(files).filter((file) => file !== path), [], path);
+          assert.deepEqual(
+            paths(files).filter((file) => file !== path),
+            [],
+            path,
+          );
           assert.deepEqual(files.diagnostics, [], path);
           const tests = paths(soll.getAffectedTestFiles([path]));
-          assert.deepEqual(tests.filter((file) => file !== path), [], path);
+          assert.deepEqual(
+            tests.filter((file) => file !== path),
+            [],
+            path,
+          );
         }
       });
     });
