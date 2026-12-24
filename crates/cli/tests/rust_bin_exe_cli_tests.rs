@@ -235,3 +235,76 @@ fn bin_exe_of_another_binary_is_not_selected_for_a_change_of_the_main_file() {
         "alpha/tests/second.rs",
     );
 }
+
+#[test]
+fn use_in_an_inline_module_of_a_test_selects_it_for_a_change_of_the_library_module() {
+    assert_change_selects(
+        &[(
+            "alpha/tests/inline_use.rs",
+            "mod m {\n    use alpha::dep::a;\n\n    #[test]\n    fn t() {\n        assert_eq!(a(), 1);\n    }\n}\n",
+        )],
+        "alpha/src/dep.rs",
+        "alpha/tests/inline_use.rs",
+    );
+}
+
+#[test]
+fn super_use_in_a_nested_inline_module_selects_the_test_for_a_change_of_the_helper() {
+    assert_change_selects(
+        &[
+            (
+                "alpha/tests/nested_super.rs",
+                "mod helper;\n\nmod m {\n    mod n {\n        use super::super::helper::h;\n\n        #[test]\n        fn t() {\n            h();\n        }\n    }\n}\n",
+            ),
+            ("alpha/tests/helper.rs", "pub fn h() {}\n"),
+        ],
+        "alpha/tests/helper.rs",
+        "alpha/tests/nested_super.rs",
+    );
+}
+
+#[test]
+fn file_module_in_an_inline_module_of_a_test_selects_it_for_a_change_of_the_file() {
+    assert_change_selects(
+        &[
+            (
+                "alpha/tests/inline_file.rs",
+                "mod m {\n    mod file_mod;\n\n    #[test]\n    fn t() {\n        file_mod::f();\n    }\n}\n",
+            ),
+            ("alpha/tests/m/file_mod.rs", "pub fn f() {}\n"),
+        ],
+        "alpha/tests/m/file_mod.rs",
+        "alpha/tests/inline_file.rs",
+    );
+}
+
+#[test]
+fn file_module_in_a_nested_inline_module_selects_the_test_for_a_change_of_the_file() {
+    assert_change_selects(
+        &[
+            (
+                "alpha/tests/nested_file.rs",
+                "mod m {\n    mod n {\n        mod deep;\n\n        #[test]\n        fn t() {\n            deep::f();\n        }\n    }\n}\n",
+            ),
+            ("alpha/tests/m/n/deep.rs", "pub fn f() {}\n"),
+        ],
+        "alpha/tests/m/n/deep.rs",
+        "alpha/tests/nested_file.rs",
+    );
+}
+
+#[test]
+fn file_module_in_an_inline_module_of_a_library_file_selects_the_file_for_a_change_of_the_module() {
+    assert_change_selects(
+        &[
+            ("alpha/src/lib.rs", "pub mod dep;\nmod unit;\n"),
+            (
+                "alpha/src/unit.rs",
+                "mod m {\n    mod f;\n\n    #[test]\n    fn t() {\n        f::g();\n    }\n}\n",
+            ),
+            ("alpha/src/unit/m/f.rs", "pub fn g() {}\n"),
+        ],
+        "alpha/src/unit/m/f.rs",
+        "alpha/src/unit.rs",
+    );
+}

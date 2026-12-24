@@ -296,3 +296,24 @@ fn rust_path_refs_record_no_binary_for_other_env_macros_or_strings() {
 
     assert_eq!(found, refs(&[]));
 }
+
+#[test]
+fn rust_path_refs_record_a_file_module_declared_in_an_inline_module() {
+    let found = path_refs("mod m {\n    mod file_mod;\n}\n");
+
+    assert_eq!(found, refs(&[("self::m::file_mod", "SelfRelative")]));
+}
+
+#[test]
+fn rust_path_refs_record_a_file_module_declared_in_a_nested_inline_module() {
+    let found = path_refs("mod m {\n    pub mod n {\n        mod deep;\n    }\n}\n");
+
+    assert_eq!(found, refs(&[("self::m::n::deep", "SelfRelative")]));
+}
+
+#[test]
+fn rust_path_refs_record_no_module_for_a_top_level_declaration_or_an_inline_body() {
+    let found = path_refs("mod file_mod;\nmod m {\n    fn f() {}\n    mod n {}\n}\n");
+
+    assert_eq!(found, refs(&[]));
+}
