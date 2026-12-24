@@ -26,6 +26,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::custom::non_literal::report_non_literal_specifiers;
 use crate::custom::registry::FactCollectorRegistry;
+use crate::custom::rust_test::RUST_OVERSIZED;
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector, ImportAction,
 };
@@ -516,6 +517,9 @@ fn extract_file_fact_in_pass(
             }
             if language.is_python() {
                 annotations.set(&PYTHON_OVERSIZED, &true);
+            }
+            if language.is_rust() {
+                annotations.set(&RUST_OVERSIZED, &true);
             }
 
             return Some(FileFact {

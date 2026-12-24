@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use soll_core::{AnnotationKey, FileId, TypeTag, Vfs};
 use soll_facts::custom::rust_test::{
-    RUST_ITEM_MACRO_CALLS, RUST_MACRO_TEST_COUNT, RUST_TEST_MACRO_DEFS,
+    RUST_ITEM_MACRO_CALLS, RUST_MACRO_TEST_COUNT, RUST_OVERSIZED, RUST_TEST_MACRO_DEFS,
 };
 use soll_facts::types::FileFact;
 use soll_resolver::cargo_targets::{
@@ -94,7 +94,8 @@ impl EnrichmentReducer for RustTestFilterEnricher {
     ///   item-level call of a macro that another file defines with a `#[test]`.
     ///   A file that defines such a macro, and another file invokes it, gets the
     ///   whole-package filter, because a textual macro scope has no import edge to
-    ///   the files that invoke the macro.
+    ///   the files that invoke the macro. A file above the parse limit also gets the
+    ///   whole-package filter, because the detector did not read it.
     /// - **Integration tests** (the root file of a Cargo test target): takes the
     ///   binary name from [`cargo_targets`] and builds a `binary()` filter
     ///   targeting that test binary. The filter does not depend on the detector,
@@ -145,7 +146,10 @@ impl EnrichmentReducer for RustTestFilterEnricher {
                     Some((fact.file_id, String::new(), filter))
                 } else if let Some(module_path) = derive_module_path(path) {
                     let filter = package.as_ref().map(|(_, pkg)| {
-                        if module_path.is_empty() || test_macros.defined_in_use_elsewhere(fact) {
+                        if module_path.is_empty()
+                            || is_oversized(fact)
+                            || test_macros.defined_in_use_elsewhere(fact)
+                        {
                             format!("package({pkg})")
                         } else {
                             format!("package({pkg}) & test(/^{module_path}::/)")
@@ -215,11 +219,16 @@ impl TestMacros {
     }
 }
 
+fn is_oversized(fact: &FileFact) -> bool {
+    fact.annotations.get(&RUST_OVERSIZED).unwrap_or(false)
+}
+
 fn has_test_signal(fact: &FileFact, test_macros: &TestMacros) -> bool {
     let has_module: bool = fact.annotations.get(&RUST_HAS_TEST_MODULE).unwrap_or(false);
     let test_count: u32 = fact.annotations.get(&RUST_TEST_FN_COUNT).unwrap_or(0);
     let macro_test_count: u32 = fact.annotations.get(&RUST_MACRO_TEST_COUNT).unwrap_or(0);
     has_module
+        || is_oversized(fact)
         || test_count > 0
         || macro_test_count > 0
         || fact

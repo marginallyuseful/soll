@@ -60,6 +60,12 @@ pub const RUST_TEST_MACRO_DEFS: AnnotationKey<Vec<String>> =
 pub const RUST_ITEM_MACRO_CALLS: AnnotationKey<Vec<String>> =
     AnnotationKey::new("rust.item_macro_calls", TypeTag::VecString);
 
+/// Typed annotation key for a Rust source file that is above the parse limit.
+///
+/// The value is a `bool`. The extractor sets it without running the detector, so the
+/// file has no test annotation. A consumer treats the file as one that can hold tests.
+pub const RUST_OVERSIZED: AnnotationKey<bool> = AnnotationKey::new("rust.oversized", TypeTag::Bool);
+
 /// The languages handled by `RustTestDetector`.
 ///
 /// Only Rust files are processed; all other languages short-circuit to

@@ -44,7 +44,9 @@ use serde::{Deserialize, Serialize};
 /// - v17: Rust facts count a function or macro body with an attribute whose last path segment is
 ///   `test`, `rstest` or `test_case` as a test, not only an exact `#[test]`. Facts and graphs of
 ///   v16 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 17;
+/// - v18: Rust facts of a source file above the parse limit get the key `rust.oversized`. Facts and
+///   graphs of v17 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 18;
 
 /// A single key-value annotation entry in the cached format.
 ///
