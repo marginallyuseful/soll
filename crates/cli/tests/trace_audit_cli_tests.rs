@@ -376,49 +376,57 @@ fn audit_text_report_names_the_class_of_each_miss() {
     assert!(text.contains("  config rollup.config.mjs\n"), "{text}");
 }
 
-fn audit_with_fake_node(version: &str, command: &[&str]) -> Output {
+fn spoofed_node(dir: &Path, version: &str) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
-    let repo = committed_repo(BARREL_SOURCES);
-    let bin = repo.path().join("fake-bin");
+    let bin = dir.join("spoofed-bin");
     std::fs::create_dir_all(&bin).unwrap();
+    let spoof = bin.join("spoof.cjs");
+    std::fs::write(
+        &spoof,
+        format!(
+            "Object.defineProperty(process, 'versions', {{ value: {{ ...process.versions, node: '{version}' }} }});\nObject.defineProperty(process, 'version', {{ value: 'v{version}' }});\n"
+        ),
+    )
+    .unwrap();
     let node = bin.join("node");
-    std::fs::write(&node, format!("#!/bin/sh\necho {version}\n")).unwrap();
+    std::fs::write(
+        &node,
+        format!(
+            "#!/bin/sh\nNODE_OPTIONS=\"--require {} $NODE_OPTIONS\" exec node \"$@\"\n",
+            spoof.display()
+        ),
+    )
+    .unwrap();
     std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let path = format!(
-        "{}:{}",
-        bin.display(),
-        std::env::var("PATH").unwrap_or_default()
-    );
-    let mut args = vec!["audit", "--test", "test/lazy.test.mjs", "--"];
-    args.extend_from_slice(command);
-    Command::new(env!("CARGO_BIN_EXE_soll"))
-        .args(args)
-        .current_dir(repo.path())
-        .env("PATH", path)
-        .output()
-        .expect("spawn soll binary")
+    node
+}
+
+fn audit_with_spoofed_node(version: &str) -> Output {
+    let repo = committed_repo(BARREL_SOURCES);
+    let node = spoofed_node(repo.path(), version);
+    let node = node.to_string_lossy();
+    soll(
+        repo.path(),
+        &[
+            "audit",
+            "--test",
+            "test/lazy.test.mjs",
+            "--",
+            &node,
+            "--test",
+            "test/lazy.test.mjs",
+        ],
+    )
 }
 
 #[test]
 fn audit_refuses_a_node_that_cannot_record_module_loads() {
     let versions = [
-        "v20.19.0",
-        "v21.7.3",
-        "v22.14.9",
-        "v22.15.0",
-        "v22.22.0",
-        "v22.22.2",
-        "v23.4.0",
-        "v23.5.0",
-        "v23.11.1",
-        "v23.99.99",
-        "v24.0.0",
-        "v24.11.0",
-        "v25.0.0",
-        "v25.0.9",
+        "20.19.5", "21.7.3", "22.14.9", "22.15.0", "22.22.0", "22.22.2", "23.4.0", "23.5.0",
+        "23.11.1", "23.99.99", "24.0.0", "24.11.0", "25.0.0", "25.0.9",
     ];
     for version in versions {
-        let output = audit_with_fake_node(version, &["/bin/true"]);
+        let output = audit_with_spoofed_node(version);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_ne!(output.status.code(), Some(0), "{version}: {stderr}");
         assert!(
@@ -426,7 +434,7 @@ fn audit_refuses_a_node_that_cannot_record_module_loads() {
             "{version}: {stderr}"
         );
         assert!(
-            stderr.contains(&format!("found {version}")),
+            stderr.contains(&format!("found v{version}")),
             "{version}: {stderr}"
         );
     }
@@ -435,23 +443,23 @@ fn audit_refuses_a_node_that_cannot_record_module_loads() {
 #[test]
 fn audit_accepts_a_node_that_can_record_module_loads() {
     let versions = [
-        "v22.22.3",
-        "v22.22.4",
-        "v22.23.0",
-        "v22.24.0",
-        "v24.11.1",
-        "v24.11.2",
-        "v24.12.0",
-        "v24.13.0",
-        "v24.24.0",
-        "v25.1.0",
-        "v25.9.0",
-        "v26.0.0",
-        "v26.8.0-alpha.0.0.0",
-        "v26.15.1",
+        "22.22.3",
+        "22.22.4",
+        "22.23.0",
+        "22.24.0",
+        "24.11.1",
+        "24.11.2",
+        "24.12.0",
+        "24.13.0",
+        "24.24.0",
+        "25.1.0",
+        "25.9.0",
+        "26.0.0",
+        "26.8.0-alpha.0",
+        "26.15.1",
     ];
     for version in versions {
-        let output = audit_with_fake_node(version, &["/bin/true"]);
+        let output = audit_with_spoofed_node(version);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(0), "{version}: {stderr}");
         assert!(
@@ -463,17 +471,46 @@ fn audit_accepts_a_node_that_can_record_module_loads() {
 
 #[test]
 fn audit_names_the_patch_borders_in_the_refusal() {
-    let output = audit_with_fake_node("v22.22.2", &["/bin/true"]);
+    let output = audit_with_spoofed_node("22.22.2");
     let stderr = String::from_utf8_lossy(&output.stderr);
     let expected = "soll audit needs node >= 22.22.3 on 22, >= 24.11.1 on 24, >= 25.1.0 on 25, or >= 26.0.0; found v22.22.2";
     assert!(stderr.contains(expected), "{stderr}");
 }
 
 #[test]
-fn audit_warns_when_the_trace_has_no_module_load() {
-    let output = audit_with_fake_node("v24.13.0", &["/bin/true"]);
-    assert_eq!(output.status.code(), Some(0));
+fn audit_refuses_a_refused_node_that_starts_after_a_supported_node() {
+    let repo = committed_repo(BARREL_SOURCES);
+    let node = spoofed_node(repo.path(), "24.11.0");
+    let script = format!(
+        "node --test test/lazy.test.mjs; {} -e 0",
+        node.to_string_lossy()
+    );
+    let output = soll(
+        repo.path(),
+        &[
+            "audit",
+            "--test",
+            "test/lazy.test.mjs",
+            "--",
+            "sh",
+            "-c",
+            &script,
+        ],
+    );
     let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_ne!(output.status.code(), Some(0), "{stderr}");
+    assert!(stderr.contains("found v24.11.0"), "{stderr}");
+}
+
+#[test]
+fn audit_exits_non_zero_when_the_trace_has_no_module_load() {
+    let repo = committed_repo(BARREL_SOURCES);
+    let output = soll(
+        repo.path(),
+        &["audit", "--test", "test/lazy.test.mjs", "--", "/bin/true"],
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_ne!(output.status.code(), Some(0), "{stderr}");
     assert!(
         stderr.contains("soll: no module loads were traced"),
         "{stderr}"
