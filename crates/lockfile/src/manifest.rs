@@ -302,6 +302,9 @@ pub struct ImporterChange {
     pub dir: String,
     /// The changed dependency names.
     pub names: BTreeSet<String>,
+    /// `true` when the change selects every file under `dir`, whether the file
+    /// uses a name or not.
+    pub all_files: bool,
 }
 
 /// The result of resolving a set of changed paths for manifest handling:
@@ -405,6 +408,7 @@ fn resolve_importers(
             resolution.importer_changes.push(ImporterChange {
                 dir,
                 names: diff.names,
+                all_files: false,
             });
         }
     }
