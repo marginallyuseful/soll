@@ -50,7 +50,7 @@ use soll_store::traits::BlobCache;
 ///
 /// [`build_graph_with_overlay`] restores each candidate that is gone from the
 /// working tree, with its content at `revision`, so that the files that import
-/// it keep an edge to it. `revision` defaults to the base ref, then to `HEAD`.
+/// it keep an edge to it. `revision` defaults to the base ref, then to `HEAD` or the merge base with the default branch.
 #[derive(Debug, Clone)]
 pub struct RestoreRequest {
     /// Root-relative paths of the changed files.

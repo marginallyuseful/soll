@@ -505,8 +505,8 @@ impl CachedGraphBuilder {
     ///
     /// A path that is gone from the working tree and from the file list is
     /// restored for this build: it is a file again, with its content at
-    /// `revision` (the base ref, or `HEAD` when none is set) or empty when
-    /// the revision has none. The changed paths of the base ref diff are
+    /// `revision` (the base ref, else the revision of
+    /// [`revision_of_deleted_paths`]) or empty when the revision has none. The changed paths of the base ref diff are
     /// candidates without this call. A restored build reads no graph cache
     /// and writes no manifest, because its file set is not that of a commit.
     pub fn with_restore_candidates(mut self, paths: Vec<String>, revision: Option<String>) -> Self {
@@ -555,10 +555,7 @@ impl CachedGraphBuilder {
                 &self.root,
                 &mut snapshot,
                 candidates,
-                revision
-                    .as_deref()
-                    .or(self.base_ref.as_deref())
-                    .unwrap_or("HEAD"),
+                revision.as_deref().or(self.base_ref.as_deref()),
             ),
             _ => Vec::new(),
         };
@@ -1062,12 +1059,13 @@ impl CachedGraphBuilder {
 /// A path is deleted when it is a candidate or a changed path of the snapshot
 /// and the working tree has nothing at it. Each one joins `all_files` and
 /// `all_files_relative` when the list does not hold it, and the result gives
-/// its content at `revision`.
+/// its content at `revision`, or at the revision that
+/// [`revision_of_deleted_paths`] chooses when `revision` is `None`.
 fn restore_deleted_paths(
     root: &Path,
     snapshot: &mut SourceSnapshot,
     candidates: &[String],
-    revision: &str,
+    revision: Option<&str>,
 ) -> Vec<(String, Option<Vec<u8>>)> {
     let mut paths: std::collections::BTreeSet<String> = candidates
         .iter()
@@ -1082,7 +1080,11 @@ fn restore_deleted_paths(
     if paths.is_empty() {
         return Vec::new();
     }
-    let tree = RevisionTree::open(root, revision);
+    let revision = revision.map_or_else(
+        || revision_of_deleted_paths(root, &paths.iter().cloned().collect::<Vec<_>>()),
+        str::to_owned,
+    );
+    let tree = RevisionTree::open(root, &revision);
     let listed: FxHashSet<String> = snapshot.all_files_relative.iter().cloned().collect();
     paths
         .into_iter()
