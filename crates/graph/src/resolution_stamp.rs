@@ -15,10 +15,27 @@ use xxhash_rust::xxh3::{xxh3_64, Xxh3};
 use crate::file_set_hash::order_independent_hash;
 
 /// Returns true for files a resolver reads straight from disk.
-fn is_resolution_config(name: &str) -> bool {
+pub(crate) fn is_resolution_config(name: &str) -> bool {
     matches!(name, "package.json" | "Cargo.toml" | "pnpm-workspace.yaml")
         || ((name.contains("tsconfig") || name.contains("jsconfig"))
             && (name.ends_with(".json") || name.ends_with(".jsonc")))
+}
+
+pub(crate) fn packages_digest(root: &Path, topology: &WorkspaceTopology) -> u64 {
+    let mut packages: u64 = 0;
+    for pkg in topology.packages() {
+        let mut p = Xxh3::new();
+        p.update(pkg.name.as_bytes());
+        p.update(&[0]);
+        let rel = pkg.path.strip_prefix(root).unwrap_or(&pkg.path);
+        p.update(rel.to_string_lossy().as_bytes());
+        p.update(&[0]);
+        p.update(pkg.main_entry.as_deref().unwrap_or("").as_bytes());
+        p.update(&[0]);
+        p.update(pkg.source_entry.as_deref().unwrap_or("").as_bytes());
+        packages = packages.wrapping_add(p.digest());
+    }
+    packages
 }
 
 /// Everything the stamp is computed from.
@@ -39,6 +56,8 @@ pub struct StampInputs<'a> {
     pub reducer_names: &'a [&'a str],
     /// Compile-time source hash of soll, when cache keys are source-versioned.
     pub source_hash: Option<&'a str>,
+    /// Digest of the configuration files that the file listing does not cover.
+    pub input_digest: u64,
 }
 
 /// Hashes the file listing, workspace packages, vitest alias configuration,
@@ -59,21 +78,8 @@ pub fn resolution_stamp(inputs: &StampInputs<'_>) -> [u8; 8] {
         }
     };
     hasher.update(&listing);
-
-    let mut packages: u64 = 0;
-    for pkg in inputs.topology.packages() {
-        let mut p = Xxh3::new();
-        p.update(pkg.name.as_bytes());
-        p.update(&[0]);
-        let rel = pkg.path.strip_prefix(inputs.root).unwrap_or(&pkg.path);
-        p.update(rel.to_string_lossy().as_bytes());
-        p.update(&[0]);
-        p.update(pkg.main_entry.as_deref().unwrap_or("").as_bytes());
-        p.update(&[0]);
-        p.update(pkg.source_entry.as_deref().unwrap_or("").as_bytes());
-        packages = packages.wrapping_add(p.digest());
-    }
-    hasher.update(&packages.to_le_bytes());
+    hasher.update(&packages_digest(inputs.root, inputs.topology).to_le_bytes());
+    hasher.update(&inputs.input_digest.to_le_bytes());
 
     let config_files: Vec<&std::path::PathBuf> = inputs
         .files

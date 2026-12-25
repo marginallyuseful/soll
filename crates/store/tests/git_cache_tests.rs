@@ -376,3 +376,21 @@ fn resolve_manifest_rejects_an_ancestor_manifest_of_schema_version_12() {
         .resolve_manifest(100, CACHE_SCHEMA_VERSION, &fp, 0)
         .is_none());
 }
+
+#[test]
+fn resolve_manifest_rejects_an_exact_manifest_of_schema_version_21() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    run(root, &["git", "init"]);
+    std::fs::write(root.join("a.ts"), "export const a = 1;").unwrap();
+    run(root, &["git", "add", "."]);
+    run(root, &["git", "commit", "-m", "c1"]);
+
+    let fp = [0xAA; 8];
+    let cache = GitCache::open(root).unwrap();
+    write_manifest_of_schema_version_for_head(&cache, fp, 21, Some(vec![1, 2, 3]));
+
+    assert!(cache
+        .resolve_manifest(100, CACHE_SCHEMA_VERSION, &fp, 0)
+        .is_none());
+}

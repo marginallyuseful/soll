@@ -16,6 +16,7 @@ fn graph_key(config: &SollConfig, source_hash: &str) -> [u8; 8] {
         Some("0123456789abcdef"),
         Some(source_hash),
         Path::new("/nonexistent"),
+        0,
     )
 }
 
@@ -77,6 +78,7 @@ fn browser_test_graph_key(
         Some("0123456789abcdef"),
         None,
         root,
+        0,
     )
 }
 

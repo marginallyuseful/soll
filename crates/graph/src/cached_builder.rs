@@ -49,6 +49,7 @@ use crate::file_set_hash::order_independent_hash;
 use crate::graph_cache::{
     diagnostics_from_cached, diagnostics_to_cached, graph_from_cached, graph_to_cached,
 };
+use crate::input_digest::{input_digest, RunInputs};
 use crate::reducer::builtins::resolve_utils::is_relative_specifier;
 use crate::reducer::cache::ReducerCache;
 use crate::reducer::pipeline::Pipeline;
@@ -572,7 +573,8 @@ impl CachedGraphBuilder {
         // Phase 2: Build a normalized file set for O(1) extension-probe lookups
         // and topology entry-point probing.
         let file_set_start = Instant::now();
-        let file_set: FxHashSet<String> = snapshot.all_files_relative.iter().cloned().collect();
+        let file_set: Arc<FxHashSet<String>> =
+            Arc::new(snapshot.all_files_relative.iter().cloned().collect());
         let file_set_ms = file_set_start.elapsed().as_millis() as u64;
         phases.file_set_us = since_us(file_set_start);
 
@@ -652,6 +654,25 @@ impl CachedGraphBuilder {
         let head_rev = resolve_head_rev(&self.root);
         phases.head_rev_us = since_us(head_rev_start);
 
+        let topology_start = Instant::now();
+        let topology = discover_topology_with_files(
+            &self.root,
+            vfs,
+            Some(&snapshot.all_files),
+            Some(&file_set),
+        );
+        let digest = input_digest(&RunInputs {
+            root: &self.root,
+            files: &snapshot.all_files,
+            relative: &snapshot.all_files_relative,
+            listed: &file_set,
+            index: snapshot.git_index.as_ref(),
+            topology: &topology,
+            vfs,
+        });
+        let topology_ms = topology_start.elapsed().as_millis() as u64;
+        phases.topology_us = since_us(topology_start);
+
         let graph_cache_start = Instant::now();
 
         // Graph cache check: on exact manifest hit with no OID changes, try to
@@ -669,6 +690,7 @@ impl CachedGraphBuilder {
             head_rev.as_deref(),
             self.source_hash.as_deref(),
             &self.root,
+            digest.graph,
         );
         let has_oid_changes = cache_validator.as_ref().is_none_or(|v| v.has_oid_changes());
 
@@ -727,18 +749,6 @@ impl CachedGraphBuilder {
             !has_restored && (dirty_tracked_paths.is_empty() || !overlay_dirty.is_empty());
         phases.graph_cache_us = since_us(graph_cache_start);
 
-        // Phase 3: Discover workspace topology.
-        let topology_start = Instant::now();
-        let (topology, _topology_changed) = resolve_topology(
-            &self.root,
-            vfs,
-            &snapshot,
-            &file_set,
-            resolved_manifest.as_ref().filter(|_| state_from_manifest),
-        );
-        let topology_ms = topology_start.elapsed().as_millis() as u64;
-        phases.topology_us = since_us(topology_start);
-
         // Build the extension index for single-lookup resolution.
         let ext_index_start = Instant::now();
         let extension_index: FxHashMap<String, String> =
@@ -758,7 +768,7 @@ impl CachedGraphBuilder {
                 root: self.root,
                 snapshot,
                 topology,
-                file_set,
+                file_set: Arc::unwrap_or_clone(file_set),
                 extension_index,
                 timing: CachedBuildTiming {
                     phases,
@@ -859,7 +869,10 @@ impl CachedGraphBuilder {
             self.registry,
             self.config.clone(),
             reducer_cache,
-            pre_resolved,
+            ResolutionReuse {
+                pre_resolved,
+                input_digest: digest.resolution,
+            },
             manifest_interner,
             pipeline,
         );
@@ -1023,7 +1036,7 @@ impl CachedGraphBuilder {
             root: self.root,
             snapshot,
             topology,
-            file_set,
+            file_set: Arc::unwrap_or_clone(file_set),
             extension_index,
             timing: CachedBuildTiming {
                 phases,
@@ -1210,18 +1223,24 @@ fn discover_sources(
 ///
 /// Returns `(result, build_timing)` where `build_timing` contains per-phase
 /// and per-reducer breakdowns from the full facts pipeline.
+struct ResolutionReuse {
+    pre_resolved: Option<StampedResolutions>,
+    input_digest: u64,
+}
+
 fn run_pipeline(
     input: &PipelineInput<'_>,
     registry: Option<FactCollectorRegistry>,
     config: SollConfig,
     reducer_cache: &mut ReducerCache,
-    pre_resolved: Option<StampedResolutions>,
+    reuse: ResolutionReuse,
     manifest_interner: Option<soll_core::interner::Interner>,
     pipeline: Pipeline,
 ) -> (GraphBuildResult, BuildTiming) {
     let mut builder = FactsPipelineBuilder::new()
         .with_config(config)
-        .with_pipeline(pipeline);
+        .with_pipeline(pipeline)
+        .with_input_digest(reuse.input_digest);
     if let Some(registry) = registry {
         builder = builder.with_registry(registry);
     }
@@ -1229,7 +1248,7 @@ fn run_pipeline(
     if let Some(interner) = manifest_interner {
         builder = builder.with_base_interner(interner);
     }
-    if let Some(resolutions) = pre_resolved {
+    if let Some(resolutions) = reuse.pre_resolved {
         builder = builder.with_pre_resolved(resolutions);
     }
     builder.build(input, reducer_cache)
@@ -1261,44 +1280,6 @@ fn build_cache_validator(
 
 fn is_topology_manifest(path: &str) -> bool {
     path.ends_with("package.json") || path.ends_with("Cargo.toml")
-}
-
-/// Resolves workspace topology from the manifest or full discovery.
-///
-/// Priority:
-/// 1. Manifest exact hit -> use topology_bytes directly
-/// 2. Manifest ancestor hit with no package.json or Cargo.toml changes -> use topology_bytes
-/// 3. Full discovery
-///
-/// Returns `(topology, topology_changed)` where `topology_changed` is true
-/// when the topology was freshly discovered (not loaded from cache).
-fn resolve_topology(
-    root: &Path,
-    vfs: &dyn Vfs,
-    snapshot: &SourceSnapshot,
-    file_set: &FxHashSet<String>,
-    manifest: Option<&ResolvedManifest>,
-) -> (WorkspaceTopology, bool) {
-    // Try manifest first.
-    if let Some(m) = manifest {
-        if let Some(ref topo_bytes) = m.topology_bytes {
-            let is_exact = m.changed_since.is_none();
-            let manifest_changed = m
-                .changed_since
-                .as_ref()
-                .is_some_and(|cs| cs.iter().any(|p| is_topology_manifest(p)));
-
-            if is_exact || !manifest_changed {
-                if let Ok(topo) = postcard::from_bytes::<WorkspaceTopology>(topo_bytes) {
-                    return (topo, false);
-                }
-            }
-        }
-    }
-
-    // Full discovery.
-    let topo = discover_topology_with_files(root, vfs, Some(&snapshot.all_files), Some(file_set));
-    (topo, true)
 }
 
 /// Resolves the extension index from the manifest or full rebuild.
@@ -1565,8 +1546,10 @@ fn graph_invalidation_key(
     head_rev: Option<&str>,
     source_hash: Option<&str>,
     root: &Path,
+    input_digest: u64,
 ) -> [u8; 8] {
     let mut input = Vec::new();
+    input.extend_from_slice(&input_digest.to_le_bytes());
     if let Some(rev) = head_rev {
         input.extend_from_slice(rev.as_bytes());
     }

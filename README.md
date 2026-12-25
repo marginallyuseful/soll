@@ -31,6 +31,15 @@ Earlier versions resolved the imports of script files through the TypeScript rep
 - Graphs and resolutions that older versions cached are not read (cache schema version 13).
 - `soll diagnose` no longer writes the `tsconfig-paths` key.
 
+## Cache limits
+
+soll keeps its graph cache in `.git/soll/`. These inputs are not part of the cache key:
+
+- an ignored `tsconfig.json`, or an ignored file that it extends. soll reads it to decide whether a type-only import stays at run time.
+- an ignored file that soll reads by its path and that changes no package, for example an ignored lockfile.
+
+Run with `--no-cache` after a change of such a file.
+
 ## Getting started
 
 ```bash
