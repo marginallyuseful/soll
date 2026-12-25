@@ -436,26 +436,24 @@ impl SpecifierReducer for RustReducer {
             .map(String::as_str);
 
         // 8. Build workspace_crates map for cross-crate resolution.
-        //    For Prod scope, include prod_deps; for queries from inside the crate
-        //    itself, also include all workspace crates (topology packages).
-        //    We include all topology packages as potential cross-crate targets
-        //    so that `use beta::Foo` can resolve to beta/src/lib.rs.
-        let mut workspace_crates: HashMap<String, PathBuf> = HashMap::new();
-
-        // Include all workspace packages as potential cross-crate targets.
-        for pkg in ctx
+        let topology_crates: Vec<(String, PathBuf)> = ctx
             .topology
             .packages()
             .iter()
-            .filter(|_| !crate_info.standalone)
-        {
-            let pkg_dir = if pkg.path.as_os_str().is_empty() || pkg.path == Path::new(".") {
-                ctx.root.to_path_buf()
-            } else {
-                ctx.root.join(&pkg.path)
-            };
-            let normalised = pkg.name.replace('-', "_");
-            workspace_crates.insert(normalised, pkg_dir);
+            .map(|pkg| {
+                let pkg_dir = if pkg.path.as_os_str().is_empty() || pkg.path == Path::new(".") {
+                    ctx.root.to_path_buf()
+                } else {
+                    ctx.root.join(&pkg.path)
+                };
+                (pkg.name.replace('-', "_"), pkg_dir)
+            })
+            .collect();
+
+        let mut workspace_crates: HashMap<String, PathBuf> = HashMap::new();
+
+        if !crate_info.standalone {
+            workspace_crates.extend(topology_crates.iter().cloned());
         }
 
         if let Some(name) = &crate_info.own_name {
@@ -472,6 +470,12 @@ impl SpecifierReducer for RustReducer {
             workspace_crates
                 .entry(name.clone())
                 .or_insert_with(|| path.clone());
+        }
+
+        if crate_info.standalone {
+            for (name, dir) in topology_crates {
+                workspace_crates.entry(name).or_insert(dir);
+            }
         }
 
         // 9. Build resolver and delegate.
