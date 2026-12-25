@@ -265,6 +265,34 @@ pub(crate) const MAX_PARSE_SIZE: usize = 100 * 1024;
 /// Size in bytes above which a JavaScript, TypeScript, Python or Rust source is not parsed.
 pub const MAX_TYPESCRIPT_PARSE_SIZE: usize = 2 * 1024 * 1024;
 
+/// Depth of the syntax tree above which a Rust source is not analysed.
+///
+/// The Rust collectors and the Rust parser walk the tree with recursion, so a deep tree
+/// can overflow a worker stack. A file above this depth gets the same fallback as a file
+/// above [`MAX_TYPESCRIPT_PARSE_SIZE`]: a leaf node, an [`ErrorCode::OversizedFile`]
+/// diagnostic and the [`RUST_OVERSIZED`] annotation.
+pub const MAX_RUST_SYNTAX_DEPTH: usize = 512;
+
+fn exceeds_syntax_depth(tree: &tree_sitter::Tree, limit: usize) -> bool {
+    let mut cursor = tree.walk();
+    let mut depth = 0usize;
+    loop {
+        if depth > limit {
+            return true;
+        }
+        if cursor.goto_first_child() {
+            depth += 1;
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return false;
+            }
+            depth -= 1;
+        }
+    }
+}
+
 fn source_parse_limit(
     language: Language,
     rel_path: &RootRelativePath,
@@ -685,6 +713,42 @@ fn extract_file_fact_in_pass(
     // Step 5d (Rust): Rust files use tree-sitter-rust via RustParser.
     // Collectors that declare Language::Rust run when needs_deep_parse returns true.
     if matches!(language, Language::Rust) {
+        let mut ts_parser = tree_sitter::Parser::new();
+        ts_parser
+            .set_language(&tree_sitter_rust::LANGUAGE.into())
+            .expect("tree-sitter-rust grammar must load successfully");
+        let tree = ts_parser
+            .parse(content.as_bytes(), None)
+            .expect("tree-sitter::Parser::parse must return a tree");
+
+        if exceeds_syntax_depth(&tree, MAX_RUST_SYNTAX_DEPTH) {
+            let rel_str = rel_path.as_str();
+            diagnostics.push(
+                Diagnostic::new(
+                    ErrorCode::OversizedFile,
+                    format!(
+                        "included {rel_str} without parsing (syntax tree is deeper than {MAX_RUST_SYNTAX_DEPTH} levels)"
+                    ),
+                )
+                .with_file(rel_str.to_owned()),
+            );
+            let mut annotations = Annotations::new();
+            annotations.set(&RUST_OVERSIZED, &true);
+            return Some(FileFact {
+                file_id,
+                path: rel_path,
+                category,
+                content_hash,
+                parsed: soll_parser::types::ParsedFile {
+                    file_id,
+                    imports: vec![],
+                    exports: vec![],
+                    annotations: soll_core::annotations::Annotations::new(),
+                },
+                annotations,
+            });
+        }
+
         let rust_parser = soll_parser::RustParser;
         let mut parsed = soll_parser::traits::LanguageParser::parse(
             &rust_parser,
@@ -700,14 +764,6 @@ fn extract_file_fact_in_pass(
         // Run Rust-aware collectors if any registered collector needs AST for
         // this specific file. Re-parse with tree-sitter-rust to obtain the tree.
         if source_pass.needs_deep_parse(registry, &rel_path, language) {
-            let mut ts_parser = tree_sitter::Parser::new();
-            ts_parser
-                .set_language(&tree_sitter_rust::LANGUAGE.into())
-                .expect("tree-sitter-rust grammar must load successfully");
-            let tree = ts_parser
-                .parse(content.as_bytes(), None)
-                .expect("tree-sitter::Parser::parse must return a tree");
-
             let ctx = CollectorContext {
                 ast: AstContext::Rust { tree: &tree },
                 source: &content,

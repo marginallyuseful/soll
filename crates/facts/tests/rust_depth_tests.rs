@@ -296,3 +296,8 @@ fn every_shape_above_the_depth_limit_gets_the_oversized_fallback() {
         assert_opaque(name, n, build(n));
     }
 }
+
+#[test]
+fn a_sum_of_400000_ones_gets_the_oversized_fallback() {
+    assert_opaque("sum_of_ones", 400_000, sum_of_ones(400_000));
+}
