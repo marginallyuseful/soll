@@ -225,6 +225,8 @@ fn is_package_dir(dir: &Path, vfs: &dyn Vfs) -> bool {
 ///
 /// A component `**` matches the directory itself and every directory below it,
 /// except at the end of the pattern, where it matches only the directories below.
+/// It follows a symlinked directory, as Cargo does, and skips a directory that is
+/// already one of its own ancestors, so a symlink loop ends.
 fn expand_member_pattern(root: &Path, pattern: &str, vfs: &dyn Vfs) -> Vec<PathBuf> {
     let components: Vec<&str> = pattern
         .split('/')
@@ -243,7 +245,8 @@ fn expand_member_pattern(root: &Path, pattern: &str, vfs: &dyn Vfs) -> Vec<PathB
                 if !is_last && vfs.is_dir(dir) {
                     matched.push(dir.clone());
                 }
-                collect_descendant_dirs(dir, vfs, &mut matched);
+                let mut ancestors = vec![canonical_dir(dir)];
+                collect_descendant_dirs(dir, vfs, &mut ancestors, &mut matched);
             }
             dirs = matched;
             continue;
@@ -270,16 +273,32 @@ fn expand_member_pattern(root: &Path, pattern: &str, vfs: &dyn Vfs) -> Vec<PathB
     dirs.iter().map(|dir| normalize_path(dir)).collect()
 }
 
-fn collect_descendant_dirs(dir: &Path, vfs: &dyn Vfs, found: &mut Vec<PathBuf>) {
+fn canonical_dir(dir: &Path) -> PathBuf {
+    std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
+}
+
+fn collect_descendant_dirs(
+    dir: &Path,
+    vfs: &dyn Vfs,
+    ancestors: &mut Vec<PathBuf>,
+    found: &mut Vec<PathBuf>,
+) {
     let Ok(mut entries) = vfs.read_dir(dir) else {
         return;
     };
     entries.sort();
     for entry in entries {
-        if vfs.is_dir(&entry) {
-            found.push(entry.clone());
-            collect_descendant_dirs(&entry, vfs, found);
+        if !vfs.is_dir(&entry) {
+            continue;
         }
+        let canonical = canonical_dir(&entry);
+        if ancestors.contains(&canonical) {
+            continue;
+        }
+        found.push(entry.clone());
+        ancestors.push(canonical);
+        collect_descendant_dirs(&entry, vfs, ancestors, found);
+        ancestors.pop();
     }
 }
 
