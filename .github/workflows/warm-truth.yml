@@ -1,8 +1,8 @@
-name: warm cache truth
+name: truth 264
 
 on:
   push:
-    branches: [scratch/warm-cache-truth]
+    branches: [scratch/truth-264]
 
 permissions:
   contents: read
@@ -24,7 +24,7 @@ jobs:
         run: |
           mkdir -p "$WORK/bin"
           cp .github/warm-truth/measure.py "$WORK/measure.py"
-          for side in main:78198f7b head:7aeeb931; do
+          for side in main:9fa630ce head:5f1a7e1e; do
             git checkout -qf "${side#*:}"
             cargo build --bin soll
             cp target/debug/soll "$WORK/bin/${side%:*}"
