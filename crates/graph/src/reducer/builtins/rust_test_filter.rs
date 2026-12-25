@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use soll_core::path::normalize_path;
 use soll_core::{AnnotationKey, FileId, TypeTag, Vfs};
-use soll_discovery::cargo::cargo_member_dirs;
+use soll_discovery::cargo::{canonical_dir, cargo_member_dirs};
 use soll_facts::custom::rust_test::{
     RUST_ITEM_MACRO_CALLS, RUST_MACRO_TEST_COUNT, RUST_OVERSIZED, RUST_TEST_MACRO_DEFS,
 };
@@ -122,7 +122,11 @@ impl EnrichmentReducer for RustTestFilterEnricher {
         let all_facts: Vec<&FileFact> = ctx.facts.iter().map(|(_, fact)| fact).collect();
         let test_macros = TestMacros::collect(&all_facts);
         let member_dirs: Option<HashSet<PathBuf>> =
-            cargo_member_dirs(ctx.root, ctx.vfs).map(|dirs| dirs.into_iter().collect());
+            cargo_member_dirs(ctx.root, ctx.vfs).map(|dirs| {
+                dirs.into_iter()
+                    .flat_map(|dir| [canonical_dir(&dir), dir])
+                    .collect()
+            });
         let entries: Vec<(FileId, String, Option<String>)> = ctx
             .facts
             .iter()
@@ -141,9 +145,10 @@ impl EnrichmentReducer for RustTestFilterEnricher {
                         .clone()
                 });
                 let package_dir = package_dir.filter(|dir| {
-                    member_dirs
-                        .as_ref()
-                        .is_none_or(|members| members.contains(&normalize_path(dir)))
+                    member_dirs.as_ref().is_none_or(|members| {
+                        members.contains(&normalize_path(dir))
+                            || members.contains(&canonical_dir(dir))
+                    })
                 });
                 let (binary, harness_root) = package_dir
                     .as_ref()

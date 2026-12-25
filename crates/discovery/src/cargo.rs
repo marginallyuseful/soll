@@ -273,7 +273,7 @@ fn expand_member_pattern(root: &Path, pattern: &str, vfs: &dyn Vfs) -> Vec<PathB
     dirs.iter().map(|dir| normalize_path(dir)).collect()
 }
 
-fn canonical_dir(dir: &Path) -> PathBuf {
+pub fn canonical_dir(dir: &Path) -> PathBuf {
     std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
 }
 
