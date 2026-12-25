@@ -25,7 +25,7 @@ jobs:
           mkdir -p "$WORK/bin"
           cp -r .github/manifest-cost "$WORK/scripts"
           for side in 3e2cc0a4 d8461eb4; do
-            git checkout -q "$side"
+            git checkout -qf "$side"
             cargo build --bin cargo-nextest-soll
             cp target/debug/cargo-nextest-soll "$WORK/bin/$side"
           done
