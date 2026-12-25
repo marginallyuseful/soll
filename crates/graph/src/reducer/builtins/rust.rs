@@ -323,6 +323,8 @@ pub struct RustReducer {
     /// Nearest package directory per source directory.
     package_dirs: Mutex<HashMap<PathBuf, Option<PathBuf>>>,
 
+    candidates: Mutex<HashMap<(CandidateSet, usize), Vec<Candidate>>>,
+
     /// Crate info per package directory that is not a workspace member.
     standalone_crates: Mutex<HashMap<PathBuf, Option<Arc<CrateInfo>>>>,
 }
@@ -336,6 +338,7 @@ impl RustReducer {
             member_topology: OnceLock::new(),
             mode: LookupMode::from_env(),
             package_dirs: Mutex::new(HashMap::new()),
+            candidates: Mutex::new(HashMap::new()),
             standalone_crates: Mutex::new(HashMap::new()),
         }
     }
@@ -479,9 +482,17 @@ struct Request {
     path_override: Option<String>,
 }
 
+#[derive(Debug, Clone)]
 struct Candidate {
     info: Arc<CrateInfo>,
-    workspace_crates: HashMap<String, PathBuf>,
+    workspace_crates: Arc<HashMap<String, PathBuf>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum CandidateSet {
+    Main,
+    New,
+    MainDependenciesFirst,
 }
 
 impl RustReducer {
@@ -569,13 +580,30 @@ impl RustReducer {
         let info = lookup
             .crate_map
             .find_owning_crate(request.from_rel.as_str())?;
-        let mut workspace_crates: HashMap<String, PathBuf> =
-            lookup.topology_crates.iter().cloned().collect();
-        add_dependencies(&mut workspace_crates, info);
-        Some(Candidate {
-            info: Arc::clone(info),
-            workspace_crates,
+        self.cached_candidates(CandidateSet::Main, info, || {
+            let mut workspace_crates: HashMap<String, PathBuf> =
+                lookup.topology_crates.iter().cloned().collect();
+            add_dependencies(&mut workspace_crates, info);
+            vec![Candidate {
+                info: Arc::clone(info),
+                workspace_crates: Arc::new(workspace_crates),
+            }]
         })
+        .pop()
+    }
+
+    fn cached_candidates(
+        &self,
+        set: CandidateSet,
+        info: &Arc<CrateInfo>,
+        build: impl FnOnce() -> Vec<Candidate>,
+    ) -> Vec<Candidate> {
+        self.candidates
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry((set, Arc::as_ptr(info) as usize))
+            .or_insert_with(build)
+            .clone()
     }
 
     fn new_candidates(&self, request: &Request, ctx: &ReducerContext<'_>) -> Vec<Candidate> {
@@ -593,43 +621,9 @@ impl RustReducer {
         else {
             return Vec::new();
         };
-        let topology = topology_crates(ctx.root, member_topology);
-
-        let mut topology_first: HashMap<String, PathBuf> = HashMap::new();
-        if !info.standalone {
-            topology_first.extend(topology.iter().cloned());
-        }
-        if let Some(name) = &info.own_name {
-            topology_first.insert(name.clone(), info.crate_dir.clone());
-        }
-        add_dependencies(&mut topology_first, &info);
-        if info.standalone {
-            for (name, dir) in &topology {
-                topology_first
-                    .entry(name.clone())
-                    .or_insert_with(|| dir.clone());
-            }
-        }
-
-        let mut dependencies_first: HashMap<String, PathBuf> = HashMap::new();
-        if let Some(name) = &info.own_name {
-            dependencies_first.insert(name.clone(), info.crate_dir.clone());
-        }
-        add_dependencies(&mut dependencies_first, &info);
-        for (name, dir) in topology {
-            dependencies_first.entry(name).or_insert(dir);
-        }
-
-        vec![
-            Candidate {
-                info: Arc::clone(&info),
-                workspace_crates: topology_first,
-            },
-            Candidate {
-                info,
-                workspace_crates: dependencies_first,
-            },
-        ]
+        self.cached_candidates(CandidateSet::New, &info, || {
+            build_new_candidates(&info, topology_crates(ctx.root, member_topology))
+        })
     }
 
     fn main_candidate_with_dependencies_first(
@@ -641,17 +635,24 @@ impl RustReducer {
         let info = lookup
             .crate_map
             .find_owning_crate(request.from_rel.as_str())?;
-        let mut workspace_crates: HashMap<String, PathBuf> = HashMap::new();
-        add_dependencies(&mut workspace_crates, info);
-        for (name, dir) in &lookup.topology_crates {
-            workspace_crates
-                .entry(name.clone())
-                .or_insert_with(|| dir.clone());
-        }
-        Some(Candidate {
-            info: Arc::clone(info),
-            workspace_crates,
+        let main = self.main_candidate(request, ctx);
+        self.cached_candidates(CandidateSet::MainDependenciesFirst, info, || {
+            let mut workspace_crates: HashMap<String, PathBuf> = HashMap::new();
+            add_dependencies(&mut workspace_crates, info);
+            for (name, dir) in &lookup.topology_crates {
+                workspace_crates
+                    .entry(name.clone())
+                    .or_insert_with(|| dir.clone());
+            }
+            if main.is_some_and(|main| *main.workspace_crates == workspace_crates) {
+                return Vec::new();
+            }
+            vec![Candidate {
+                info: Arc::clone(info),
+                workspace_crates: Arc::new(workspace_crates),
+            }]
         })
+        .pop()
     }
 
     fn resolve_candidate(
@@ -663,7 +664,7 @@ impl RustReducer {
         let resolver = RustResolver::new(
             candidate.info.crate_root.clone(),
             candidate.info.crate_src_dir.clone(),
-            candidate.workspace_crates.clone(),
+            Arc::clone(&candidate.workspace_crates),
             DepScope::Prod,
         )
         .with_target_roots(candidate.info.target_roots.clone());
@@ -692,6 +693,46 @@ impl RustReducer {
             Err(_) => SpecifierResolution::Unresolved,
         }
     }
+}
+
+fn build_new_candidates(info: &Arc<CrateInfo>, topology: Vec<(String, PathBuf)>) -> Vec<Candidate> {
+    let mut topology_first: HashMap<String, PathBuf> = HashMap::new();
+    if !info.standalone {
+        topology_first.extend(topology.iter().cloned());
+    }
+    if let Some(name) = &info.own_name {
+        topology_first.insert(name.clone(), info.crate_dir.clone());
+    }
+    add_dependencies(&mut topology_first, info);
+    if info.standalone {
+        for (name, dir) in &topology {
+            topology_first
+                .entry(name.clone())
+                .or_insert_with(|| dir.clone());
+        }
+    }
+
+    let mut dependencies_first: HashMap<String, PathBuf> = HashMap::new();
+    if let Some(name) = &info.own_name {
+        dependencies_first.insert(name.clone(), info.crate_dir.clone());
+    }
+    add_dependencies(&mut dependencies_first, info);
+    for (name, dir) in topology {
+        dependencies_first.entry(name).or_insert(dir);
+    }
+
+    let same = topology_first == dependencies_first;
+    let mut candidates = vec![Candidate {
+        info: Arc::clone(info),
+        workspace_crates: Arc::new(topology_first),
+    }];
+    if !same {
+        candidates.push(Candidate {
+            info: Arc::clone(info),
+            workspace_crates: Arc::new(dependencies_first),
+        });
+    }
+    candidates
 }
 
 fn add_dependencies(workspace_crates: &mut HashMap<String, PathBuf>, info: &CrateInfo) {
