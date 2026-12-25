@@ -26,6 +26,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::custom::non_literal::report_non_literal_specifiers;
 use crate::custom::registry::FactCollectorRegistry;
+use crate::custom::rust_test::RUST_OVERSIZED;
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector, ImportAction,
 };
@@ -257,19 +258,49 @@ fn collect_matching(
 /// Size in bytes above which a file is included without parsing.
 ///
 /// Files above this limit are leaf nodes with a content hash but no imports or
-/// exports. JavaScript, TypeScript and Python sources use [`MAX_TYPESCRIPT_PARSE_SIZE`]
+/// exports. JavaScript, TypeScript, Python and Rust sources use [`MAX_TYPESCRIPT_PARSE_SIZE`]
 /// unless a collector claims them as bundled output.
 pub(crate) const MAX_PARSE_SIZE: usize = 100 * 1024;
 
-/// Size in bytes above which a JavaScript, TypeScript or Python source is not parsed.
+/// Size in bytes above which a JavaScript, TypeScript, Python or Rust source is not parsed.
 pub const MAX_TYPESCRIPT_PARSE_SIZE: usize = 2 * 1024 * 1024;
+
+/// Depth of the syntax tree above which a Rust source is not analysed.
+///
+/// The Rust parser and the Rust collectors walk a deep tree with an explicit stack, so a
+/// file above this depth keeps its imports, exports and annotations. The test detection
+/// cannot tell the tests of such a file apart, so the file gets an
+/// [`ErrorCode::OversizedFile`] diagnostic and the [`RUST_OVERSIZED`] annotation. A consumer
+/// treats the file as one that can hold tests.
+pub const MAX_RUST_SYNTAX_DEPTH: usize = 512;
+
+fn exceeds_syntax_depth(tree: &tree_sitter::Tree, limit: usize) -> bool {
+    let mut cursor = tree.walk();
+    let mut depth = 0usize;
+    loop {
+        if depth > limit {
+            return true;
+        }
+        if cursor.goto_first_child() {
+            depth += 1;
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return false;
+            }
+            depth -= 1;
+        }
+    }
+}
 
 fn source_parse_limit(
     language: Language,
     rel_path: &RootRelativePath,
     registry: &FactCollectorRegistry,
 ) -> usize {
-    let has_large_limit = language.is_typescript_family() || language.is_python();
+    let has_large_limit =
+        language.is_typescript_family() || language.is_python() || language.is_rust();
     if has_large_limit && !registry.needs_oversized_file_collect(rel_path) {
         MAX_TYPESCRIPT_PARSE_SIZE
     } else {
@@ -312,7 +343,7 @@ pub(crate) fn report_oversized_file(
 /// diagnostic and an opaque fact with [`PYTHON_OVERSIZED`], so the taint step selects it.
 ///
 /// Files above their parse limit ([`MAX_PARSE_SIZE`], or
-/// [`MAX_TYPESCRIPT_PARSE_SIZE`] for JavaScript, TypeScript and Python sources) are
+/// [`MAX_TYPESCRIPT_PARSE_SIZE`] for JavaScript, TypeScript, Python and Rust sources) are
 /// included as leaf nodes: they get a content hash for change detection but
 /// have empty `imports` and `exports`.
 /// An [`ErrorCode::OversizedFile`] diagnostic is pushed and `Some(FileFact)`
@@ -517,6 +548,9 @@ fn extract_file_fact_in_pass(
             if language.is_python() {
                 annotations.set(&PYTHON_OVERSIZED, &true);
             }
+            if language.is_rust() {
+                annotations.set(&RUST_OVERSIZED, &true);
+            }
 
             return Some(FileFact {
                 file_id,
@@ -680,6 +714,28 @@ fn extract_file_fact_in_pass(
     // Step 5d (Rust): Rust files use tree-sitter-rust via RustParser.
     // Collectors that declare Language::Rust run when needs_deep_parse returns true.
     if matches!(language, Language::Rust) {
+        let mut ts_parser = tree_sitter::Parser::new();
+        ts_parser
+            .set_language(&tree_sitter_rust::LANGUAGE.into())
+            .expect("tree-sitter-rust grammar must load successfully");
+        let tree = ts_parser
+            .parse(content.as_bytes(), None)
+            .expect("tree-sitter::Parser::parse must return a tree");
+
+        let too_deep = exceeds_syntax_depth(&tree, MAX_RUST_SYNTAX_DEPTH);
+        if too_deep {
+            let rel_str = rel_path.as_str();
+            diagnostics.push(
+                Diagnostic::new(
+                    ErrorCode::OversizedFile,
+                    format!(
+                        "included {rel_str} without test detection (syntax tree is deeper than {MAX_RUST_SYNTAX_DEPTH} levels)"
+                    ),
+                )
+                .with_file(rel_str.to_owned()),
+            );
+        }
+
         let rust_parser = soll_parser::RustParser;
         let mut parsed = soll_parser::traits::LanguageParser::parse(
             &rust_parser,
@@ -695,14 +751,6 @@ fn extract_file_fact_in_pass(
         // Run Rust-aware collectors if any registered collector needs AST for
         // this specific file. Re-parse with tree-sitter-rust to obtain the tree.
         if source_pass.needs_deep_parse(registry, &rel_path, language) {
-            let mut ts_parser = tree_sitter::Parser::new();
-            ts_parser
-                .set_language(&tree_sitter_rust::LANGUAGE.into())
-                .expect("tree-sitter-rust grammar must load successfully");
-            let tree = ts_parser
-                .parse(content.as_bytes(), None)
-                .expect("tree-sitter::Parser::parse must return a tree");
-
             let ctx = CollectorContext {
                 ast: AstContext::Rust { tree: &tree },
                 source: &content,
@@ -728,6 +776,10 @@ fn extract_file_fact_in_pass(
             }
 
             apply_import_actions(merged_actions, &mut parsed.imports, interner);
+        }
+
+        if too_deep {
+            annotations.set(&RUST_OVERSIZED, &true);
         }
 
         return Some(FileFact {

@@ -147,15 +147,35 @@ fn large_source_typescript_file_above_the_upper_bound_is_a_leaf_with_a_diagnosti
     );
 }
 
-#[test]
-fn large_source_rust_file_above_100_kib_is_still_a_leaf() {
+fn rust_source_of(len: usize) -> String {
     let mut content = String::from("use std::fmt;\n");
-    while content.len() <= LEGACY_PARSE_LIMIT + 1024 {
-        content.push_str("// filler line to grow the file past the legacy limit\n");
+    while content.len() <= len {
+        content.push_str("// filler line to grow the file past the limit\n");
     }
+    content
+}
+
+#[test]
+fn large_source_rust_file_above_100_kib_is_parsed() {
+    let content = rust_source_of(LEGACY_PARSE_LIMIT + 1024);
 
     let (fact, _interner, diagnostics) = extract(
         "/project/src/big.rs",
+        &content,
+        &FactCollectorRegistry::new(),
+    );
+
+    let fact = fact.expect("expected a parsed fact");
+    assert_eq!(fact.parsed.imports.len(), 1);
+    assert!(!has_oversized_diagnostic(&diagnostics));
+}
+
+#[test]
+fn large_source_rust_file_above_the_upper_bound_is_a_leaf_with_a_diagnostic() {
+    let content = rust_source_of(TYPESCRIPT_PARSE_LIMIT + 1);
+
+    let (fact, _interner, diagnostics) = extract(
+        "/project/src/huge.rs",
         &content,
         &FactCollectorRegistry::new(),
     );
