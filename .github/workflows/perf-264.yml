@@ -24,7 +24,7 @@ jobs:
         run: |
           mkdir -p "$WORK/bin"
           cp -r .github/perf264 "$WORK/scripts"
-          for v in main:origin/main before:7aeeb931 head:5f1a7e1e; do
+          for v in main:d07a5f3b before:2a83d042 head:6cc687d8; do
             git checkout -qf "${v#*:}"
             cargo build --release -p soll-cli --bin soll
             cp target/release/soll "$WORK/bin/${v%%:*}"
