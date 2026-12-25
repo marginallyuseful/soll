@@ -93,6 +93,7 @@ struct Frame<'t> {
     node: Node<'t>,
     depth: usize,
     in_attribute: bool,
+    top_level: bool,
 }
 
 impl Walker<'_> {
@@ -101,16 +102,18 @@ impl Walker<'_> {
             node: root,
             depth: 0,
             in_attribute: false,
+            top_level: false,
         }];
         while let Some(Frame {
             node,
             depth,
             in_attribute,
+            top_level,
         }) = stack.pop()
         {
             match node.kind() {
                 "use_declaration" => {
-                    if node.parent().is_some_and(|p| p.kind() != "source_file") {
+                    if !top_level {
                         self.record_use(node, depth, refs);
                     }
                     continue;
@@ -118,8 +121,17 @@ impl Walker<'_> {
                 "scoped_identifier" | "scoped_type_identifier" => {
                     if let Some(segments) = self.segments(node) {
                         record(segments, depth, refs);
-                        continue;
+                    } else {
+                        for rest in unresolved_path_rest(node) {
+                            stack.push(Frame {
+                                node: rest,
+                                depth,
+                                in_attribute,
+                                top_level: false,
+                            });
+                        }
                     }
+                    continue;
                 }
                 "token_tree" => {
                     self.scan_token_tree(node, depth, in_attribute, refs);
@@ -138,12 +150,14 @@ impl Walker<'_> {
             };
             let child_in_attribute =
                 in_attribute || matches!(node.kind(), "attribute_item" | "inner_attribute_item");
+            let child_top_level = node.kind() == "source_file";
             let mut cursor = node.walk();
             for child in node.children(&mut cursor) {
                 stack.push(Frame {
                     node: child,
                     depth: child_depth,
                     in_attribute: child_in_attribute,
+                    top_level: child_top_level,
                 });
             }
         }
@@ -154,68 +168,77 @@ impl Walker<'_> {
     }
 
     fn segments(&self, node: Node<'_>) -> Option<Vec<String>> {
-        match node.kind() {
-            "identifier" | "type_identifier" | "crate" | "self" | "super" => {
-                Some(vec![self.text(node)?.to_owned()])
+        let mut names = Vec::new();
+        let mut current = node;
+        while matches!(
+            current.kind(),
+            "scoped_identifier" | "scoped_type_identifier"
+        ) {
+            names.push(self.text(current.child_by_field_name("name")?)?);
+            match current.child_by_field_name("path") {
+                Some(path) => current = path,
+                None => {
+                    names.reverse();
+                    return Some(names.into_iter().map(str::to_owned).collect());
+                }
             }
-            "scoped_identifier" | "scoped_type_identifier" => {
-                let mut segments = match node.child_by_field_name("path") {
-                    Some(path) => self.segments(path)?,
-                    None => Vec::new(),
-                };
-                segments.push(self.text(node.child_by_field_name("name")?)?.to_owned());
-                Some(segments)
-            }
-            _ => None,
         }
+        if !matches!(
+            current.kind(),
+            "identifier" | "type_identifier" | "crate" | "self" | "super"
+        ) {
+            return None;
+        }
+        names.push(self.text(current)?);
+        names.reverse();
+        Some(names.into_iter().map(str::to_owned).collect())
     }
 
     fn record_use(&self, node: Node<'_>, depth: usize, refs: &mut HashMap<String, String>) {
         if let Some(argument) = node.child_by_field_name("argument") {
             let mut leaves = Vec::new();
-            self.use_leaves(argument, &[], &mut leaves);
+            self.use_leaves(argument, &mut leaves);
             for leaf in leaves {
                 record(leaf, depth, refs);
             }
         }
     }
 
-    fn use_leaves(&self, node: Node<'_>, prefix: &[String], out: &mut Vec<Vec<String>>) {
-        match node.kind() {
-            "scoped_use_list" => {
-                let Some(path) = node
-                    .child_by_field_name("path")
-                    .and_then(|n| self.segments(n))
-                else {
-                    return;
-                };
-                let Some(list) = node.child_by_field_name("list") else {
-                    return;
-                };
-                let joined = [prefix, &path].concat();
-                self.use_leaves(list, &joined, out);
-            }
-            "use_list" => {
-                let mut cursor = node.walk();
-                for child in node.named_children(&mut cursor) {
-                    self.use_leaves(child, prefix, out);
+    fn use_leaves(&self, root: Node<'_>, out: &mut Vec<Vec<String>>) {
+        let mut prefix: Vec<String> = Vec::new();
+        let mut stack = vec![(root, 0usize)];
+        while let Some((node, prefix_len)) = stack.pop() {
+            prefix.truncate(prefix_len);
+            match node.kind() {
+                "scoped_use_list" => {
+                    let Some(path) = node
+                        .child_by_field_name("path")
+                        .and_then(|n| self.segments(n))
+                    else {
+                        continue;
+                    };
+                    let Some(list) = node.child_by_field_name("list") else {
+                        continue;
+                    };
+                    prefix.extend(path);
+                    stack.push((list, prefix.len()));
                 }
-            }
-            "use_as_clause" => {
-                if let Some(path) = node.child_by_field_name("path") {
-                    self.use_leaves(path, prefix, out);
+                "use_list" | "use_wildcard" => {
+                    let mut cursor = node.walk();
+                    for child in node.named_children(&mut cursor) {
+                        stack.push((child, prefix_len));
+                    }
                 }
-            }
-            "use_wildcard" => {
-                let mut cursor = node.walk();
-                for child in node.named_children(&mut cursor) {
-                    self.use_leaves(child, prefix, out);
+                "use_as_clause" => {
+                    if let Some(path) = node.child_by_field_name("path") {
+                        stack.push((path, prefix_len));
+                    }
                 }
-            }
-            "self" => out.push(prefix.to_vec()),
-            _ => {
-                if let Some(segments) = self.segments(node) {
-                    out.push([prefix, &segments].concat());
+                "self" => out.push(prefix.clone()),
+                _ => {
+                    if let Some(segments) = self.segments(node) {
+                        out.push([prefix.as_slice(), &segments].concat());
+                    }
                 }
             }
         }
@@ -223,50 +246,54 @@ impl Walker<'_> {
 
     fn scan_token_tree(
         &self,
-        node: Node<'_>,
+        root: Node<'_>,
         depth: usize,
         in_attribute: bool,
         refs: &mut HashMap<String, String>,
     ) {
-        let mut current: Vec<String> = Vec::new();
-        let mut after_separator = false;
-        let mut cursor = node.walk();
-        let children: Vec<Node<'_>> = node.children(&mut cursor).collect();
-        for child in children {
-            let segment = match child.kind() {
-                "identifier" | "crate" | "self" | "super" => self.text(child).map(str::to_owned),
-                "metavariable" => self
-                    .text(child)
-                    .filter(|text| *text == "$crate")
-                    .map(|_| "crate".to_owned()),
-                _ => None,
-            };
-            if let Some(segment) = segment {
-                if !current.is_empty() && !after_separator {
-                    record(std::mem::take(&mut current), depth, refs);
-                }
-                current.push(segment);
-                after_separator = false;
-                continue;
-            }
-            if child.kind() == "::" && !current.is_empty() {
-                after_separator = true;
-                continue;
-            }
-            record(std::mem::take(&mut current), depth, refs);
-            after_separator = false;
-            match child.kind() {
-                "token_tree" => self.scan_token_tree(child, depth, in_attribute, refs),
-                "string_literal" | "raw_string_literal" => {
-                    self.record_bin_exe(child, refs);
-                    if in_attribute {
-                        self.record_string_path(child, depth, refs);
+        let mut trees = vec![root];
+        while let Some(node) = trees.pop() {
+            let mut current: Vec<String> = Vec::new();
+            let mut after_separator = false;
+            let mut cursor = node.walk();
+            for child in node.children(&mut cursor) {
+                let segment = match child.kind() {
+                    "identifier" | "crate" | "self" | "super" => {
+                        self.text(child).map(str::to_owned)
                     }
+                    "metavariable" => self
+                        .text(child)
+                        .filter(|text| *text == "$crate")
+                        .map(|_| "crate".to_owned()),
+                    _ => None,
+                };
+                if let Some(segment) = segment {
+                    if !current.is_empty() && !after_separator {
+                        record(std::mem::take(&mut current), depth, refs);
+                    }
+                    current.push(segment);
+                    after_separator = false;
+                    continue;
                 }
-                _ => {}
+                if child.kind() == "::" && !current.is_empty() {
+                    after_separator = true;
+                    continue;
+                }
+                record(std::mem::take(&mut current), depth, refs);
+                after_separator = false;
+                match child.kind() {
+                    "token_tree" => trees.push(child),
+                    "string_literal" | "raw_string_literal" => {
+                        self.record_bin_exe(child, refs);
+                        if in_attribute {
+                            self.record_string_path(child, depth, refs);
+                        }
+                    }
+                    _ => {}
+                }
             }
+            record(current, depth, refs);
         }
-        record(current, depth, refs);
     }
 
     fn record_bin_exe(&self, node: Node<'_>, refs: &mut HashMap<String, String>) {
@@ -305,6 +332,30 @@ impl Walker<'_> {
                 depth,
                 refs,
             );
+        }
+    }
+}
+
+fn is_scoped_path(node: Node<'_>) -> bool {
+    matches!(node.kind(), "scoped_identifier" | "scoped_type_identifier")
+}
+
+fn unresolved_path_rest(node: Node<'_>) -> Vec<Node<'_>> {
+    let mut current = node;
+    loop {
+        let path = current.child_by_field_name("path");
+        match path {
+            Some(path) if current.child_by_field_name("name").is_some() => {
+                if is_scoped_path(path) {
+                    current = path;
+                } else {
+                    return vec![path];
+                }
+            }
+            _ => {
+                let mut cursor = current.walk();
+                return current.children(&mut cursor).collect();
+            }
         }
     }
 }
