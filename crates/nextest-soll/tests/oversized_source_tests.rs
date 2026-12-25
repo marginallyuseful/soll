@@ -235,7 +235,7 @@ fn an_oversized_bench_file_runs_its_package_and_the_warning_says_so() {
     );
     assert_eq!(
         warnings(&output),
-        "nextest-soll: warning: crates/alpha/benches/b.rs was not parsed (above 2097152 bytes or deeper than 512 syntax levels), so soll sees none of its tests or imports; running every test of its package"
+        "nextest-soll: warning: crates/alpha/benches/b.rs is above 2097152 bytes or deeper than 512 syntax levels, so soll sees none of its tests; running every test of its package"
     );
 }
 
@@ -254,7 +254,7 @@ fn an_oversized_test_binary_root_runs_only_its_binary_and_the_warning_says_so() 
     );
     assert_eq!(
         warnings(&output),
-        "nextest-soll: warning: crates/alpha/tests/it.rs was not parsed (above 2097152 bytes or deeper than 512 syntax levels), so soll sees none of its tests or imports; running only its test binary"
+        "nextest-soll: warning: crates/alpha/tests/it.rs is above 2097152 bytes or deeper than 512 syntax levels, so soll sees none of its tests; running only its test binary"
     );
 }
 
@@ -273,7 +273,7 @@ fn an_oversized_test_helper_runs_the_binaries_that_import_it_and_the_warning_say
     );
     assert_eq!(
         warnings(&output),
-        "nextest-soll: warning: crates/alpha/tests/common/mod.rs was not parsed (above 2097152 bytes or deeper than 512 syntax levels), so soll sees none of its tests or imports; it has no filter of its own, so only the tests of the files that import it run"
+        "nextest-soll: warning: crates/alpha/tests/common/mod.rs is above 2097152 bytes or deeper than 512 syntax levels, so soll sees none of its tests; it has no filter of its own, so only the tests of the files that import it run"
     );
 }
 
@@ -283,7 +283,7 @@ fn an_oversized_source_file_warning_says_that_every_test_of_the_package_runs() {
 
     assert_eq!(
         warnings(&output),
-        "nextest-soll: warning: crates/alpha/src/big.rs was not parsed (above 2097152 bytes or deeper than 512 syntax levels), so soll sees none of its tests or imports; running every test of its package"
+        "nextest-soll: warning: crates/alpha/src/big.rs is above 2097152 bytes or deeper than 512 syntax levels, so soll sees none of its tests; running every test of its package"
     );
 }
 
@@ -302,6 +302,6 @@ fn a_changed_source_file_that_is_too_deep_runs_its_package_and_warns() {
     );
     assert_eq!(
         warnings(&output),
-        "nextest-soll: warning: crates/alpha/src/big.rs was not parsed (above 2097152 bytes or deeper than 512 syntax levels), so soll sees none of its tests or imports; running every test of its package"
+        "nextest-soll: warning: crates/alpha/src/big.rs is above 2097152 bytes or deeper than 512 syntax levels, so soll sees none of its tests; running every test of its package"
     );
 }

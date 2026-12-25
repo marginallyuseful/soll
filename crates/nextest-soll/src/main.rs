@@ -294,7 +294,7 @@ fn oversized_warning(path: &str, filter: Option<&str>) -> String {
         Some(_) => "running every test of its package",
     };
     format!(
-        "{path} was not parsed (above {MAX_TYPESCRIPT_PARSE_SIZE} bytes or deeper than {MAX_RUST_SYNTAX_DEPTH} syntax levels), so soll sees none of its tests or imports; {consequence}"
+        "{path} is above {MAX_TYPESCRIPT_PARSE_SIZE} bytes or deeper than {MAX_RUST_SYNTAX_DEPTH} syntax levels, so soll sees none of its tests; {consequence}"
     )
 }
 
