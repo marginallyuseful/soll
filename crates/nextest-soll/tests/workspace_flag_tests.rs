@@ -169,7 +169,15 @@ fn real_nextest_enabled() -> bool {
 }
 
 fn command_line(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .split(' ')
+        .map(|word| match word.split_once('#') {
+            Some((source, name)) if source.starts_with("path+file://") => name,
+            _ => word,
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn stderr_of(output: &Output) -> String {
@@ -539,6 +547,133 @@ fn the_exclude_flag_of_soll_still_covers_the_workspace() {
             "",
         ),
     );
+}
+
+#[test]
+fn a_filtered_run_of_a_reused_build_adds_no_package_argument() {
+    for user_args in [
+        ["--archive-file", "x.tar.zst"].as_slice(),
+        &["--archive-file=x.tar.zst"],
+        &["--binaries-metadata", "b.json"],
+        &["--cargo-metadata=c.json"],
+    ] {
+        let output = root_change_with_user_args(user_args);
+
+        assert_command(
+            &output,
+            &filtered("", ROOT_FILTER, &format!(" {}", user_args.join(" "))),
+        );
+    }
+}
+
+#[test]
+fn a_package_flag_joined_to_other_flags_keeps_the_choice_of_the_user() {
+    for flags in ["-rp", "-vp"] {
+        let output = root_change_with_user_args(&[flags, "m"]);
+
+        assert_command(&output, &filtered("", ROOT_FILTER, &format!(" {flags} m")));
+    }
+}
+
+#[test]
+fn the_exclude_flag_of_soll_keeps_the_workspace_flag_in_a_workspace() {
+    let output = root_change_with(&["--exclude", "m"]);
+
+    assert_command(
+        &output,
+        &filtered("--workspace --exclude m ", ROOT_FILTER, ""),
+    );
+}
+
+#[test]
+fn a_filter_with_a_package_outside_the_members_covers_the_workspace() {
+    let mut files = virtual_workspace("exclude = [\"tools/x\"]\n");
+    files.push((
+        "tools/x/Cargo.toml".into(),
+        manifest("x", "\n[workspace]\n"),
+    ));
+    files.push(("tools/x/src/lib.rs".into(), "pub mod dep;\n".into()));
+    files.push((
+        "tools/x/src/dep.rs".into(),
+        format!("pub fn value() {{}}\n{UNIT_TESTS}"),
+    ));
+    let repository = repository(&files);
+
+    let output = run_with_fake_cargo(repository.path(), &["--changed", "tools/x/src/dep.rs"]);
+
+    assert_command(
+        &output,
+        &filtered("--workspace ", "package(x) & test(/^dep::/)", ""),
+    );
+}
+
+#[test]
+fn a_real_run_keeps_the_tests_that_feature_unification_would_compile_out() {
+    if !real_nextest_enabled() {
+        return;
+    }
+    let repository = repository(&[
+        (
+            "Cargo.toml".into(),
+            manifest(
+                "rootpkg",
+                "\n[features]\nstrict = []\n\n[workspace]\nresolver = \"2\"\nmembers = [\"crates/m\"]\n",
+            ),
+        ),
+        ("src/lib.rs".into(), "pub mod dep;\n".into()),
+        (
+            "src/dep.rs".into(),
+            "pub fn value() -> u32 {\n    1\n}\n\n#[cfg(all(test, not(feature = \"strict\")))]\nmod tests {\n    #[test]\n    fn lenient() {\n        assert_eq!(super::value(), 2);\n    }\n}\n"
+                .into(),
+        ),
+        (
+            "crates/m/Cargo.toml".into(),
+            manifest(
+                "m",
+                "\n[dependencies]\nrootpkg = { path = \"../..\", features = [\"strict\"] }\n",
+            ),
+        ),
+        ("crates/m/src/lib.rs".into(), String::new()),
+    ]);
+    write(
+        &repository.path().join("src/dep.rs"),
+        "pub fn value() -> u32 {\n    3\n}\n\n#[cfg(all(test, not(feature = \"strict\")))]\nmod tests {\n    #[test]\n    fn lenient() {\n        assert_eq!(super::value(), 2);\n    }\n}\n",
+    );
+
+    let output = run_with_real_cargo(repository.path(), &["--changed", "src/dep.rs"]);
+
+    let stderr = stderr_of(&output);
+    assert!(stderr.contains("FAIL"), "{stderr}");
+    assert!(stderr.contains("tests::lenient"), "{stderr}");
+}
+
+#[test]
+fn a_real_run_does_not_build_a_member_without_a_selected_test() {
+    if !real_nextest_enabled() {
+        return;
+    }
+    let mut files = virtual_workspace("default-members = [\"crates/a\", \"crates/b\"]\n")
+        .into_iter()
+        .map(|(path, content)| {
+            (
+                path,
+                content.replace(
+                    "members = [\"crates/a\", \"crates/b\"]\n",
+                    "members = [\"crates/a\", \"crates/b\", \"crates/c\"]\n",
+                ),
+            )
+        })
+        .collect::<Vec<_>>();
+    files.push(("crates/c/Cargo.toml".into(), manifest("c", "")));
+    files.push((
+        "crates/c/src/lib.rs".into(),
+        "compile_error!(\"c does not build\");\n".into(),
+    ));
+    let repository = repository(&files);
+
+    let output = run_with_real_cargo(repository.path(), &["--changed", "crates/a/src/dep.rs"]);
+
+    assert!(output.status.success(), "{}", stderr_of(&output));
 }
 
 #[test]
