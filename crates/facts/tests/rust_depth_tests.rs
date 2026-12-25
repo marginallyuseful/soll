@@ -238,3 +238,61 @@ fn a_shallow_file_is_parsed_and_not_marked() {
         assert!(diagnostics.is_empty(), "{name}");
     }
 }
+
+const DEPTH_LIMIT: usize = 512;
+
+fn syntax_depth(source: &str) -> usize {
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .expect("grammar");
+    let tree = parser.parse(source, None).expect("tree");
+    let mut cursor = tree.walk();
+    let (mut depth, mut deepest) = (0usize, 0usize);
+    loop {
+        deepest = deepest.max(depth);
+        if cursor.goto_first_child() {
+            depth += 1;
+        } else {
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    return deepest;
+                }
+                depth -= 1;
+            }
+        }
+    }
+}
+
+fn largest_count_within(build: fn(usize) -> String, depth: usize) -> usize {
+    let per_level = (syntax_depth(&build(100)) as f64 - syntax_depth(&build(50)) as f64) / 50.0;
+    let mut n = (depth as f64 / per_level) as usize;
+    while syntax_depth(&build(n)) > depth {
+        n -= 1;
+    }
+    n
+}
+
+#[test]
+fn every_shape_at_the_depth_limit_is_parsed_without_a_stack_overflow() {
+    for (name, build) in SHAPES {
+        let n = largest_count_within(*build, DEPTH_LIMIT);
+        let (fact, diagnostics) = extract(build(n));
+        let fact = fact.unwrap_or_else(|| panic!("{name} {n}: a fact"));
+        assert_eq!(
+            fact.annotations.get(&RUST_OVERSIZED_KEY),
+            None,
+            "{name} {n} reaches depth {}",
+            syntax_depth(&build(n))
+        );
+        assert!(diagnostics.is_empty(), "{name} {n}");
+    }
+}
+
+#[test]
+fn every_shape_above_the_depth_limit_gets_the_oversized_fallback() {
+    for (name, build) in SHAPES {
+        let n = largest_count_within(*build, DEPTH_LIMIT) + 10;
+        assert_opaque(name, n, build(n));
+    }
+}
