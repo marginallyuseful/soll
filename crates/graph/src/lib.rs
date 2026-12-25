@@ -18,6 +18,7 @@ mod dirty_paths_vfs;
 pub mod facts_pipeline;
 pub mod file_set_hash;
 pub mod graph_cache;
+mod input_digest;
 pub mod reducer;
 pub mod resolution_stamp;
 pub mod restored_paths_vfs;

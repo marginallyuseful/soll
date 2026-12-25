@@ -139,6 +139,7 @@ pub struct FactsPipelineBuilder {
     /// [`build`](Self::build) / [`build_with_attribution`](Self::build_with_attribution)
     /// where the interner can re-intern resolved paths.
     pre_resolved: Option<StampedResolutions>,
+    input_digest: u64,
     /// Pre-populated interner loaded from a manifest's string table.
     ///
     /// When set, the parallel extraction phase in [`collect_facts`] seeds its
@@ -211,6 +212,7 @@ impl FactsPipelineBuilder {
             registry: FactCollectorRegistry::new().with_defaults(),
             config: SollConfig::default(),
             pre_resolved: None,
+            input_digest: 0,
             base_interner: None,
             pipeline: None,
         }
@@ -238,6 +240,11 @@ impl FactsPipelineBuilder {
     /// resolution input cannot be served from the persistent cache.
     pub fn with_pre_resolved(mut self, resolutions: StampedResolutions) -> Self {
         self.pre_resolved = Some(resolutions);
+        self
+    }
+
+    pub fn with_input_digest(mut self, input_digest: u64) -> Self {
+        self.input_digest = input_digest;
         self
     }
 
@@ -324,6 +331,7 @@ impl FactsPipelineBuilder {
             vfs: input.vfs,
             reducer_names: &reducer_names,
             source_hash: input.source_hash,
+            input_digest: self.input_digest,
         });
         let map = self
             .pre_resolved
