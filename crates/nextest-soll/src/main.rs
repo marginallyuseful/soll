@@ -28,14 +28,16 @@ use std::path::{Path, PathBuf};
 use clap::Parser;
 
 use nextest_soll::{
-    compose_nextest_filter, extract_package_name, filter_packages, needs_every_package,
-    package_spec, user_chose_packages, FilterFragment, RunDecision,
+    compose_nextest_filter, extract_package_name, filter_packages, user_chose_packages,
+    FilterFragment, RunDecision,
 };
 use soll_cli::graph_builder::{build_graph_with_mode, GraphBuildOptions};
 use soll_core::config::SollConfig;
 use soll_core::vfs::OsFs;
 use soll_core::FileId;
-use soll_discovery::cargo::{cargo_member_dirs, cargo_member_packages, cargo_root_has_workspace};
+use soll_discovery::cargo::{
+    cargo_default_member_packages, cargo_member_dirs, cargo_root_has_workspace,
+};
 use soll_facts::custom::rust_test::RUST_OVERSIZED;
 use soll_facts::extract::{MAX_RUST_SYNTAX_DEPTH, MAX_TYPESCRIPT_PARSE_SIZE};
 use soll_graph::affected::AffectedSet;
@@ -339,26 +341,16 @@ fn package_args(filter: Option<&str>, exclude: &[String], nextest_args: &[String
     let chose = user_chose_packages(nextest_args, &root);
     let has_workspace = || cargo_root_has_workspace(&root, &OsFs);
     let chose_workspace = passes("--workspace") || passes("--all");
-    let adds_workspace = match filter {
-        None => !chose_workspace && (!exclude.is_empty() || !chose),
-        Some(_) if chose && !chose_workspace && exclude.is_empty() => return Vec::new(),
-        Some(filter) => {
-            if !chose
-                && !passes("--exclude")
-                && exclude.is_empty()
-                && !needs_every_package(nextest_args)
-                && has_workspace()
-            {
-                if let Some(specs) = member_specs(&root, filter) {
-                    return specs
-                        .into_iter()
-                        .flat_map(|spec| ["-p".to_string(), spec])
-                        .collect();
-                }
+    let adds_workspace = !chose_workspace
+        && match filter {
+            None => !exclude.is_empty() || !chose,
+            Some(filter) => {
+                !exclude.is_empty()
+                    || !chose
+                        && has_workspace()
+                        && (passes("--exclude") || !main_builds_every_package(&root, filter))
             }
-            !chose_workspace && (!exclude.is_empty() || has_workspace())
-        }
-    };
+        };
     let mut args = Vec::new();
     if adds_workspace {
         args.push("--workspace".to_string());
@@ -369,20 +361,11 @@ fn package_args(filter: Option<&str>, exclude: &[String], nextest_args: &[String
     args
 }
 
-fn member_specs(root: &Path, filter: &str) -> Option<Vec<String>> {
-    let members = cargo_member_packages(root, &OsFs);
+fn main_builds_every_package(root: &Path, filter: &str) -> bool {
+    let built = cargo_default_member_packages(root, &OsFs);
     filter_packages(filter)
         .into_iter()
-        .map(|name| {
-            members
-                .iter()
-                .find(|member| member.name == name)
-                .map(|member| {
-                    let dir: PathBuf = root.join(&member.path).components().collect();
-                    package_spec(&dir, name)
-                })
-        })
-        .collect()
+        .all(|name| built.iter().any(|package| package.name == name))
 }
 
 /// Builds and execs the `cargo nextest run` command.
