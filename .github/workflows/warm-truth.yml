@@ -24,7 +24,7 @@ jobs:
         run: |
           mkdir -p "$WORK/bin"
           cp .github/warm-truth/measure.py "$WORK/measure.py"
-          for side in main:9fa630ce head:5f1a7e1e; do
+          for side in main:d07a5f3b head:6cc687d8; do
             git checkout -qf "${side#*:}"
             cargo build --bin soll
             cp target/debug/soll "$WORK/bin/${side%:*}"
