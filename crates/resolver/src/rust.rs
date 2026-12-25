@@ -318,6 +318,9 @@ impl RustResolver {
     /// - `<module_dir>/<name>.rs` — the inline module file.
     /// - `<module_dir>/<name>/mod.rs` — the directory module file.
     ///
+    /// A `name` of the form `a::b` is a `mod b;` inside the inline module `a`,
+    /// and its module directory is `<module_dir>/a`.
+    ///
     /// When a `#[path]` override is present the relative `path_override` value is
     /// joined to the *module directory* instead of probing the two conventional
     /// candidates.
@@ -333,7 +336,13 @@ impl RustResolver {
         interner: &mut Interner,
         vfs: &dyn Vfs,
     ) -> Result<ResolvedModule, Diagnostic> {
-        let module_dir = self.module_dir_of(from_file);
+        let (inline_modules, name) = name.rsplit_once("::").unwrap_or(("", name));
+        let module_dir = inline_modules
+            .split("::")
+            .filter(|segment| !segment.is_empty())
+            .fold(self.module_dir_of(from_file), |dir, segment| {
+                dir.join(segment)
+            });
 
         // #[path] override: resolve the given relative path inside module_dir.
         if let Some(override_path) = path_override {
