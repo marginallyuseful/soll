@@ -74,8 +74,8 @@ def sequence(name):
         for old, new in zip(commits, commits[1:]):
             changed = git(tree, "diff", "--name-only", "--no-renames", old, new).splitlines()
             git(tree, "checkout", "-qf", new)
-            warm = affected(side, tree, changed, False)
-            cold = affected(side, tree, changed, True)
+            warm = affected(side, tree, changed, False, ("--base", old))
+            cold = affected(side, tree, changed, True, ("--base", old))
             if warm is None or cold is None:
                 totals["errors"] += 1
                 continue
