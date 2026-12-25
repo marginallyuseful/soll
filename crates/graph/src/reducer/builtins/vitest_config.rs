@@ -224,7 +224,7 @@ impl GraphReducer for VitestConfigReducer {
                 CompiledConfig {
                     config_id: *config_id,
                     config_dir: parent_dir(config_path),
-                    include: build_glob_set(&config.include),
+                    include: build_glob_set(&include_with_story_files(config)),
                     exclude: build_glob_set(&config.exclude),
                     include_source: build_glob_set(&config.include_source),
                     has_include_source: !config.include_source.is_empty(),
@@ -472,6 +472,45 @@ struct CompiledConfig {
     has_aliases: bool,
 }
 
+const STORY_FILE_GLOB: &str = "**/*.stories.?(c|m)[jt]s?(x)";
+
+const PREVIEW_EXTENSIONS: [&str; 8] = ["ts", "tsx", "js", "jsx", "mts", "mjs", "cts", "cjs"];
+
+fn has_storybook_plugin(config: &VitestConfig) -> bool {
+    config
+        .file_refs
+        .iter()
+        .any(|file_ref| file_ref.option == ConfigOption::StorybookConfigDir)
+}
+
+fn include_with_story_files(config: &VitestConfig) -> Vec<String> {
+    let mut include = config.include.clone();
+    if has_storybook_plugin(config) {
+        include.push(STORY_FILE_GLOB.to_owned());
+    }
+    include
+}
+
+fn link_storybook_preview(
+    config_id: FileId,
+    config_dir: &str,
+    storybook_dir: &str,
+    ctx: &ReducerContext<'_>,
+    edges: &mut Vec<FileEdge>,
+) {
+    let preview_stem = resolve_relative_path(config_dir, &format!("{storybook_dir}/preview"));
+    for extension in PREVIEW_EXTENSIONS {
+        let candidate = format!("{preview_stem}.{extension}");
+        let Some(interned) = ctx.interner.lookup(&candidate) else {
+            continue;
+        };
+        let preview_id = FileId::new(interned);
+        if ctx.graph.node(preview_id).is_some() {
+            edges.push(resolved_edge(config_id, preview_id));
+        }
+    }
+}
+
 /// Resolve a single file reference from a Vitest config.
 ///
 /// Relative specifiers (starting with `./` or `../`) are resolved relative to
@@ -486,6 +525,11 @@ fn resolve_file_ref(
     external_edges: &mut Vec<(FileId, String)>,
 ) {
     let specifier = &file_ref.specifier;
+
+    if file_ref.option == ConfigOption::StorybookConfigDir {
+        link_storybook_preview(config_id, config_dir, specifier, ctx, edges);
+        return;
+    }
 
     // Handle environment specifiers with special mapping.
     if file_ref.option == ConfigOption::Environment {

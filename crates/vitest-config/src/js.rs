@@ -31,6 +31,9 @@ use crate::types::{
     VitestWorkspace, DEFAULT_EXCLUDE, DEFAULT_INCLUDE,
 };
 
+const STORYBOOK_PLUGIN: &str = "storybookTest";
+const DEFAULT_STORYBOOK_CONFIG_DIR: &str = ".storybook";
+
 /// Extract Vitest configuration metadata from a parsed JS/TS AST.
 ///
 /// Walks the `program.body` statements looking for config export patterns:
@@ -465,6 +468,9 @@ fn extract_project(obj: &oxc_ast::ast::ObjectExpression<'_>) -> ExtractedProject
                             !matches!(&p.value, Expression::BooleanLiteral(lit) if !lit.value);
                     }
                     "root" => base_dir_values.push(try_extract_static_string(&p.value)),
+                    "plugins" => {
+                        extract_storybook_plugins(&p.value, &mut file_refs, &mut skipped);
+                    }
                     "test" => {
                         if let Some(test_obj) = unwrap_to_object(&p.value) {
                             base_dir_values.extend(test_base_dir_values(test_obj));
@@ -524,6 +530,60 @@ fn extract_project(obj: &oxc_ast::ast::ObjectExpression<'_>) -> ExtractedProject
         inherits_parent,
         base_dir: base_dir_from(&base_dir_values),
     }
+}
+
+fn extract_storybook_plugins(
+    expr: &Expression<'_>,
+    file_refs: &mut Vec<ConfigFileRef>,
+    skipped: &mut Vec<SkippedConfigKey>,
+) {
+    let Expression::ArrayExpression(plugins) = expr else {
+        return;
+    };
+    for element in &plugins.elements {
+        let Some(Expression::CallExpression(call)) = element.as_expression() else {
+            continue;
+        };
+        if !is_storybook_test_callee(&call.callee) {
+            continue;
+        }
+        match storybook_config_dir(call.arguments.first()) {
+            Ok(config_dir) => file_refs.push(ConfigFileRef {
+                option: ConfigOption::StorybookConfigDir,
+                specifier: config_dir,
+            }),
+            Err(reason) => skipped.push(SkippedConfigKey {
+                option: "configDir".to_string(),
+                reason,
+            }),
+        }
+    }
+}
+
+fn is_storybook_test_callee(callee: &Expression<'_>) -> bool {
+    match callee {
+        Expression::Identifier(id) => id.name.as_str() == STORYBOOK_PLUGIN,
+        Expression::StaticMemberExpression(member) => {
+            member.property.name.as_str() == STORYBOOK_PLUGIN
+        }
+        _ => false,
+    }
+}
+
+fn storybook_config_dir(argument: Option<&Argument<'_>>) -> Result<String, SkipReason> {
+    let Some(Argument::ObjectExpression(options)) = argument else {
+        return Ok(DEFAULT_STORYBOOK_CONFIG_DIR.to_string());
+    };
+    for prop in &options.properties {
+        let ObjectPropertyKind::ObjectProperty(p) = prop else {
+            continue;
+        };
+        if p.key.static_name().as_deref() == Some("configDir") {
+            return try_extract_static_string(&p.value)
+                .ok_or_else(|| classify_skip_reason(&p.value));
+        }
+    }
+    Ok(DEFAULT_STORYBOOK_CONFIG_DIR.to_string())
 }
 
 /// Extract test-related options from the `test` sub-object of a Vitest config.

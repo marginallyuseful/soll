@@ -1229,3 +1229,75 @@ fn vitest_js_parser_projects_unreadable_entries_keep_the_root_include() {
         );
     }
 }
+
+fn storybook_dirs(cfg: &VitestConfig) -> Vec<&str> {
+    cfg.file_refs
+        .iter()
+        .filter(|r| r.option == ConfigOption::StorybookConfigDir)
+        .map(|r| r.specifier.as_str())
+        .collect()
+}
+
+#[test]
+fn storybook_plugin_with_literal_config_dir_emits_a_ref() {
+    let cfg = parse_config(
+        r#"
+export default defineConfig({
+  plugins: [storybookTest({ configDir: "./config/.storybook" })],
+});
+"#,
+    );
+
+    assert_eq!(storybook_dirs(&cfg), vec!["./config/.storybook"]);
+}
+
+#[test]
+fn storybook_plugin_without_options_uses_the_default_config_dir() {
+    let cfg = parse_config("export default { plugins: [storybookTest()] };");
+
+    assert_eq!(storybook_dirs(&cfg), vec![".storybook"]);
+}
+
+#[test]
+fn storybook_plugin_in_a_project_emits_a_ref_for_that_project() {
+    let cfg = parse_config(
+        r#"
+export default defineConfig({
+  test: {
+    projects: [
+      { test: { name: "unit" } },
+      { plugins: [storybookTest({ configDir: ".storybook" })] },
+    ],
+  },
+});
+"#,
+    );
+
+    assert!(storybook_dirs(&cfg).is_empty());
+    assert!(storybook_dirs(&cfg.projects[0]).is_empty());
+    assert_eq!(storybook_dirs(&cfg.projects[1]), vec![".storybook"]);
+}
+
+#[test]
+fn storybook_plugin_with_computed_config_dir_is_skipped() {
+    let cfg = parse_config(
+        r#"
+export default defineConfig({
+  plugins: [storybookTest({ configDir: join(dirname, ".storybook") })],
+});
+"#,
+    );
+
+    assert!(storybook_dirs(&cfg).is_empty());
+    assert!(cfg
+        .skipped
+        .iter()
+        .any(|s| s.option == "configDir" && s.reason == SkipReason::ComputedValue));
+}
+
+#[test]
+fn other_plugins_emit_no_storybook_ref() {
+    let cfg = parse_config("export default { plugins: [react(), tsconfigPaths()] };");
+
+    assert!(storybook_dirs(&cfg).is_empty());
+}

@@ -52,7 +52,7 @@ use serde::{Deserialize, Serialize};
 ///   Facts and graphs of v19 are discarded.
 /// - v21: A Rust file with a syntax tree deeper than 512 levels keeps its imports, exports and
 ///   annotations. Facts and graphs of v20 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 21;
+pub const CACHE_SCHEMA_VERSION: u32 = 22;
 
 /// A single key-value annotation entry in the cached format.
 ///

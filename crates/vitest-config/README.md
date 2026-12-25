@@ -92,6 +92,9 @@ let include = if config.include.is_empty() {
 | `test.typecheck.exclude` | string[] | Stored verbatim |
 | `resolve.alias` | object[] | Stored as `AliasEntry` list |
 | `test.alias` | object[] | Stored as `AliasEntry` list |
+| `plugins[].storybookTest({ configDir })` | string | `ConfigOption::StorybookConfigDir`; defaults to `.storybook`; a computed value is recorded as skipped |
+
+The `storybookTest` plugin adds the preview file of its `configDir` to each story test at run time. No import joins a story file to that preview file. The graph reducer links the config to `<configDir>/preview.*` and treats `**/*.stories.*` files as tests of the project. A change of the preview file or of a file that it imports then selects the story tests.
 
 ## How to develop
 

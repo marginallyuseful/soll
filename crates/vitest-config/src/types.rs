@@ -195,6 +195,11 @@ pub enum ConfigOption {
     TypecheckChecker,
     /// `test.browser.provider` — the browser automation provider (e.g. `"playwright"`, `"webdriverio"`).
     BrowserProvider,
+    /// The `configDir` option of the `storybookTest` plugin.
+    ///
+    /// The plugin adds the preview file of this directory to each story test,
+    /// so the preview file and its imports are inputs of every test of the project.
+    StorybookConfigDir,
 }
 
 /// A config key that could not be statically extracted.
