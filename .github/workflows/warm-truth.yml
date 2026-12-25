@@ -23,8 +23,8 @@ jobs:
       - name: Build the two heads
         run: |
           mkdir -p "$WORK/bin"
-          cp .github/warm-truth/measure.py "$WORK/measure.py"
-          for side in main:78198f7b head:7aeeb931; do
+          cp .github/warm-truth/diagnose.py "$WORK/measure.py"
+          for side in head:7aeeb931; do
             git checkout -qf "${side#*:}"
             cargo build --bin soll
             cp target/debug/soll "$WORK/bin/${side%:*}"
