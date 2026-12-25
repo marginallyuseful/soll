@@ -24,8 +24,11 @@ jobs:
         run: |
           mkdir -p "$WORK/bin"
           cp .github/warm-truth/repro.py "$WORK/repro.py"
-          git checkout -qf a259d175
+          git checkout -qf 8c7569f8
           cargo build --bin soll
           cp target/debug/soll "$WORK/bin/head"
+          git checkout -qf 9fa630ce
+          cargo build --bin soll
+          cp target/debug/soll "$WORK/bin/main"
       - name: Compare warm and cold over the sequences
         run: python3 "$WORK/repro.py"

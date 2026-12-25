@@ -57,6 +57,7 @@ def sequence(name):
     occurrences = 0
     files = set()
     without_selection = []
+    lost = added = 0
     for index in range(1, len(commits)):
         git(tree, "checkout", "-qf", commits[index])
         changed = changed_of(tree, commits, index)
@@ -65,6 +66,10 @@ def sequence(name):
         if warm is None or cold is None:
             without_selection.append((index, commits[index][:10], (errors or cold_errors or [{}])[0]))
             continue
+        main, _ = run(tree, changed, "--no-cache", binary="main")
+        if main is not None:
+            lost += len(main - cold)
+            added += len(cold - main)
         missed = cold - warm
         if missed and first is None:
             first = index
@@ -72,6 +77,7 @@ def sequence(name):
         files |= missed
     print(f"{name}: {len(commits) - 1} commits {commits[0]}..{commits[-1]}")
     print(f"{name}: missed file-commit pairs {occurrences}, different files {len(files)}, first commit with a miss: index {first}")
+    print(f"{name}: against main without cache: lost pairs {lost}, added pairs {added}")
     for index, sha, error in without_selection:
         print(f"{name}: no selection at index {index} {sha}: {json.dumps(error)[:300]}")
     return commits, first
