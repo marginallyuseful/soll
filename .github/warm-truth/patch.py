@@ -15,7 +15,7 @@ compare = """cached.path = rp.as_str().to_owned();
                                 .iter()
                                 .filter(|a| !cached.annotations.contains(a))
                                 .chain(cached.annotations.iter().filter(|a| !fresh.annotations.contains(a)))
-                                .map(|a| format!("{}={}", a.key, a.value).chars().take(160).collect())
+                                .map(|a| format!("{}={}", a.key, String::from_utf8_lossy(&a.value)).chars().take(200).collect())
                                 .collect();
                             eprintln!(
                                 "FACTDIFF {} imports={} exports={} category={} annotations={:?}",
