@@ -17,6 +17,9 @@
 //!    list. Each member path is resolved relative to the root, and the member's
 //!    own `Cargo.toml` is parsed for the crate name.
 //!
+//!    When the same manifest also has a `[package]`, the root package joins the
+//!    topology at path `"."` unless `members` already names the root.
+//!
 //! 3. **Virtual workspace** — `Cargo.toml` with `[workspace]` but no
 //!    `[package]`. Treated identically to a regular workspace.
 //!
@@ -148,7 +151,6 @@ pub fn build_cargo_crate_map(root: &Path, vfs: &dyn Vfs) -> CargoCrateMap {
     let mut map = CargoCrateMap::new();
 
     if let Some(workspace) = &manifest.workspace {
-        // Workspace project: collect metadata for every member.
         for pattern in &workspace.members {
             if pattern.contains('*') {
                 collect_glob_member_metadata(root, pattern, vfs, &mut map);
@@ -156,8 +158,9 @@ pub fn build_cargo_crate_map(root: &Path, vfs: &dyn Vfs) -> CargoCrateMap {
                 collect_member_metadata(root, pattern, vfs, &mut map);
             }
         }
-    } else if let Some(package) = &manifest.package {
-        // Single-crate project: the root Cargo.toml is the only manifest.
+    }
+
+    if let Some(package) = &manifest.package {
         if let Some(meta) = extract_crate_metadata(root, &manifest) {
             let name = normalise_name(package.name());
             map.insert(name, meta);
@@ -351,8 +354,13 @@ impl WorkspaceDiscovery for CargoWorkspaceDiscovery {
 
         // Dispatch to single-crate or workspace handler based on manifest contents.
         if let Some(workspace) = &manifest.workspace {
-            // Workspace (regular or virtual): expand members list.
-            let packages = discover_workspace_members(root, workspace.members.as_slice(), vfs);
+            let mut packages = discover_workspace_members(root, workspace.members.as_slice(), vfs);
+            if let Some(package) = &manifest.package {
+                if !packages.iter().any(|pkg| is_root_path(&pkg.path)) {
+                    let root_package = build_package(package.name(), PathBuf::from("."), root, vfs);
+                    packages.insert(0, root_package);
+                }
+            }
             Ok(WorkspaceTopology::new(root.to_path_buf(), packages))
         } else if let Some(package) = &manifest.package {
             // Single-crate project: normalise to a one-member topology.
@@ -487,6 +495,11 @@ fn parse_member_manifest(
     ))
 }
 
+fn is_root_path(path: &Path) -> bool {
+    path.components()
+        .all(|c| matches!(c, std::path::Component::CurDir))
+}
+
 /// Constructs a [`WorkspacePackage`] and probes for conventional entry points.
 ///
 /// Checks `src/lib.rs` first (sets `source_entry`), then falls back to
@@ -499,7 +512,7 @@ fn build_package(
     vfs: &dyn Vfs,
 ) -> WorkspacePackage {
     // Resolve the absolute path to this crate's directory.
-    let abs_crate_root = if rel_path.as_os_str() == "." {
+    let abs_crate_root = if is_root_path(&rel_path) {
         workspace_root.to_path_buf()
     } else {
         workspace_root.join(&rel_path)
