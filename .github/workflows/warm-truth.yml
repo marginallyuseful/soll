@@ -8,38 +8,25 @@ permissions:
   contents: read
 
 jobs:
-  repro:
+  diff:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
     env:
       WORK: ${{ github.workspace }}/../truth
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_PROFILE_DEV_OPT_LEVEL: "1"
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Build the head and one variant for each stored input
+      - name: Compare cached facts with parsed facts
         run: |
           mkdir -p "$WORK/bin"
-          cp .github/warm-truth/repro.py "$WORK/repro.py"
+          cp .github/warm-truth/patch.py .github/warm-truth/diff.py "$WORK/"
           git checkout -qf 7768afda
-          file=crates/graph/src/cached_builder.rs
-          build() {
-            cargo build --bin soll
-            cp target/debug/soll "$WORK/bin/$1"
-            git checkout -qf "$file"
-          }
-          variant() {
-            sed -i "$2" "$file"
-            git diff --quiet "$file" && exit 1
-            build "$1"
-          }
-          build head
-          variant no-resolution-reuse 's/let entries = surviving_resolution_entries(manifest, file_set, dirty_tree)?;/return None; #[allow(unreachable_code)] let entries = surviving_resolution_entries(manifest, file_set, dirty_tree)?;/'
-          variant no-facts-blob-cache 's/\.map(|gc| gc\.as_ref() as &dyn BlobCache),/.filter(|_| false).map(|gc| gc.as_ref() as \&dyn BlobCache),/'
-          variant no-interner-seed 's/\.filter(|_| !tracked_path_deleted \&\& !has_restored)/.filter(|_| false)/'
-          variant no-graph-cache 's/let mut cached_graph = (!has_restored/let mut cached_graph = (false \&\& !has_restored/'
-      - name: Find the smallest history with a miss
-        run: python3 "$WORK/repro.py"
+          cargo build --bin soll
+          cp target/debug/soll "$WORK/bin/head"
+          python3 "$WORK/patch.py"
+          cargo build --bin soll
+          cp target/debug/soll "$WORK/bin/factdiff"
+          python3 "$WORK/diff.py"
