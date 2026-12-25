@@ -169,6 +169,10 @@ fn edit(root: &std::path::Path, files: &[(String, String)], path: &str, from: &s
 }
 
 fn run_filter(root: &std::path::Path, changed: &[&str]) -> Output {
+    run_filter_with(root, changed, &[])
+}
+
+fn run_filter_with(root: &std::path::Path, changed: &[&str], args: &[&str]) -> Output {
     let bin = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
     let fake_cargo = bin.path().join("cargo");
     std::fs::write(&fake_cargo, "#!/bin/sh\necho \"fake-cargo $*\"\n").expect("fake cargo");
@@ -184,6 +188,7 @@ fn run_filter(root: &std::path::Path, changed: &[&str]) -> Output {
         command.args(["--changed", path]);
     }
     command
+        .args(args)
         .env("PATH", search_path)
         .current_dir(root)
         .output()
@@ -552,4 +557,154 @@ fn a_patch_of_another_crate_keeps_the_selection_of_a_member_narrow() {
 
     assert_selected(&line, &stderr, "top");
     assert!(!line.contains("package(plain)"), "{line:?}\n{stderr}");
+}
+
+fn filter_of_a_change_behind_head(args: &[&str]) -> (String, String) {
+    let files = fixture();
+    let repository = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let root = repository.path();
+    let manifest = "crates/corex/Cargo.toml";
+    init_repository(root, &files);
+    edit(
+        root,
+        &files,
+        manifest,
+        "description = \"alpha\"",
+        "description = \"beta\"",
+    );
+    commit_all(root, "change");
+    write(root, "README.md", "notes\n");
+    commit_all(root, "notes");
+    let output = run_filter_with(root, &[manifest], args);
+    (
+        String::from_utf8_lossy(&output.stdout).trim().to_string(),
+        String::from_utf8_lossy(&output.stderr).to_string(),
+    )
+}
+
+#[test]
+fn a_committed_manifest_change_behind_head_selects_every_package() {
+    let (line, stderr) = filter_of_a_change_behind_head(&[]);
+
+    for name in ["corex", "mid", "plain"] {
+        assert_selected(&line, &stderr, name);
+    }
+}
+
+#[test]
+fn a_given_base_is_read_for_the_listed_manifest() {
+    let (line, stderr) = filter_of_a_change_behind_head(&["--base", "HEAD~2"]);
+
+    assert_selected(&line, &stderr, "mid");
+    assert!(!line.contains("package(plain)"), "{line}\n{stderr}");
+}
+
+fn included_config_change(include: &str, path: &str) -> (String, String) {
+    let extra = [
+        config("config.toml", &format!("include = [{include}]\n")),
+        (path.to_string(), "[env]\nFLAG = \"a\"\n".to_string()),
+    ];
+    filter_after_edit(&extra, path, "\"a\"", "\"b\"")
+}
+
+#[test]
+fn a_changed_file_that_the_cargo_config_includes_selects_every_package() {
+    let (line, stderr) = included_config_change("\"extra.toml\"", ".cargo/extra.toml");
+
+    assert_selected(&line, &stderr, "plain");
+}
+
+#[test]
+fn a_changed_file_that_the_cargo_config_includes_from_outside_selects_every_package() {
+    let (line, stderr) =
+        included_config_change("{ path = \"../tools/flags.toml\" }", "tools/flags.toml");
+
+    assert_selected(&line, &stderr, "plain");
+}
+
+fn nested_workspace() -> Vec<(String, String)> {
+    let mut files = vec![
+        (
+            "rust/Cargo.toml".to_string(),
+            "[workspace]\nmembers = [\"a\", \"b\"]\nresolver = \"2\"\n".to_string(),
+        ),
+        ("rust/a/build.rs".to_string(), COREX_BUILD.to_string()),
+    ];
+    for (name, dependencies) in [
+        ("a", ""),
+        ("b", "[dependencies]\na = { path = \"../a\" }\n"),
+    ] {
+        files.extend([
+            (
+                format!("rust/{name}/Cargo.toml"),
+                manifest(name, dependencies),
+            ),
+            (
+                format!("rust/{name}/src/lib.rs"),
+                "pub fn f() {}\n".to_string(),
+            ),
+            (
+                format!("rust/{name}/tests/{name}_it.rs"),
+                test_of(name, "\"a\""),
+            ),
+        ]);
+    }
+    files
+}
+
+fn nested_build_script_change(files: &[(String, String)]) -> (String, String) {
+    let repository = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let root = repository.path();
+    init_repository(root, files);
+    edit(root, files, "rust/a/build.rs", "MODE=a", "MODE=b");
+    let output = run_filter(root, &["rust/a/build.rs"]);
+    (
+        String::from_utf8_lossy(&output.stdout).trim().to_string(),
+        String::from_utf8_lossy(&output.stderr).to_string(),
+    )
+}
+
+#[test]
+fn a_build_script_of_a_workspace_without_a_root_manifest_selects_its_dependents() {
+    let (line, stderr) = nested_build_script_change(&nested_workspace());
+
+    assert_selected(&line, &stderr, "b");
+}
+
+#[test]
+fn a_build_script_of_an_excluded_workspace_selects_its_dependents() {
+    let mut files = fixture();
+    files.push((
+        "Cargo.toml".to_string(),
+        ROOT.replace(
+            "resolver = \"2\"\n",
+            "resolver = \"2\"\nexclude = [\"rust\"]\n",
+        ),
+    ));
+    files.extend(nested_workspace());
+
+    let (line, stderr) = nested_build_script_change(&files);
+
+    assert_selected(&line, &stderr, "b");
+}
+
+#[test]
+fn a_changed_description_selects_a_dependent_with_underscore_dependency_tables() {
+    let mut extra = package(
+        "legacydev",
+        "[dev_dependencies]\ncorex = { path = \"../corex\" }\n",
+        "pub fn nothing() {}\n",
+        "corex::MODE",
+    );
+    extra.extend(package(
+        "legacybuild",
+        "[target.'cfg(unix)'.build_dependencies]\ncorex = { path = \"../corex\" }\n",
+        "pub fn nothing() {}\n",
+        "\"a\"",
+    ));
+
+    let (line, stderr) = description_change(&extra);
+
+    assert_selected(&line, &stderr, "legacydev");
+    assert_selected(&line, &stderr, "legacybuild");
 }
