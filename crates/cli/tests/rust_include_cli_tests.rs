@@ -364,3 +364,95 @@ fn an_include_of_a_missing_file_adds_no_edge_and_does_not_fail() {
         "src/inc.rs",
     );
 }
+
+const README: (&str, &str) = ("README.md", "one\n");
+const DATA: (&str, &str) = ("data/x.txt", "one\n");
+
+fn assert_include_selects(includer: &str, target: (&str, &str)) {
+    assert_selects(
+        &[MANIFEST, LIB, OTHER, ("src/inc.rs", includer), target],
+        target.0,
+        "src/inc.rs",
+    );
+}
+
+#[test]
+fn an_include_in_an_inner_doc_attribute_selects_the_including_file() {
+    assert_include_selects("#![doc = include_str!(\"../README.md\")]\n", README);
+}
+
+#[test]
+fn an_include_in_a_cfg_attr_attribute_selects_the_including_file() {
+    assert_include_selects(
+        "#[cfg_attr(docsrs, doc = include_str!(\"../README.md\"))]\npub struct A;\n",
+        README,
+    );
+}
+
+#[test]
+fn an_include_in_the_arguments_of_another_macro_selects_the_including_file() {
+    assert_include_selects(
+        "#[test]\nfn t() {\n    assert_eq!(include_str!(\"../data/x.txt\"), \"one\\n\");\n}\n",
+        DATA,
+    );
+}
+
+#[test]
+fn an_include_named_by_a_std_path_selects_the_including_file() {
+    assert_include_selects(
+        "pub const A: &str = ::std::include_str!(\"../data/x.txt\");\n",
+        DATA,
+    );
+}
+
+#[test]
+fn an_include_with_braces_selects_the_including_file() {
+    assert_include_selects(
+        "pub const A: &str = include_str! { \"../data/x.txt\" };\n",
+        DATA,
+    );
+}
+
+#[test]
+fn an_included_file_that_includes_a_file_selects_the_first_including_file() {
+    assert_selects(
+        &[
+            MANIFEST,
+            LIB,
+            OTHER,
+            ("src/inc.rs", "include!(\"../gen/inner.rs\");\n"),
+            (
+                "gen/inner.rs",
+                "pub const A: &str = include_str!(\"../data/x.txt\");\n",
+            ),
+            DATA,
+        ],
+        DATA.0,
+        "src/inc.rs",
+    );
+}
+
+#[test]
+fn an_include_with_a_macro_parameter_selects_the_file_that_passes_the_path() {
+    assert_selects(
+        &[
+            MANIFEST,
+            (
+                "src/lib.rs",
+                "#[macro_use]\npub mod mac;\npub mod inc;\npub mod other;\n",
+            ),
+            OTHER,
+            (
+                "src/mac.rs",
+                "macro_rules! read {\n    ($p:literal) => {\n        include_str!($p)\n    };\n}\n",
+            ),
+            (
+                "src/inc.rs",
+                "pub const A: &str = read!(\"../data/x.txt\");\n",
+            ),
+            DATA,
+        ],
+        DATA.0,
+        "src/inc.rs",
+    );
+}
