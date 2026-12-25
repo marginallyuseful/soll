@@ -234,14 +234,14 @@ fn standalone_crate_info(crate_dir: &Path, vfs: &dyn soll_core::Vfs) -> Option<C
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LookupMode {
     MainOnly,
-    Replace,
+    Additive,
 }
 
 impl LookupMode {
     fn from_env() -> Self {
         match std::env::var("SOLL_RUST_LOOKUP").as_deref() {
             Ok("main") => Self::MainOnly,
-            _ => Self::Replace,
+            _ => Self::Additive,
         }
     }
 }
@@ -433,20 +433,37 @@ impl SpecifierReducer for RustReducer {
             Ok(request) => request,
             Err(resolution) => return resolution,
         };
-        match self.mode {
-            LookupMode::MainOnly => self
-                .main_candidate(&request, ctx)
-                .map_or(SpecifierResolution::Unresolved, |candidate| {
-                    self.resolve_candidate(&request, &candidate, ctx)
-                }),
-            LookupMode::Replace => self
-                .new_candidates(&request, ctx)
-                .into_iter()
-                .next()
-                .map_or(SpecifierResolution::Unresolved, |candidate| {
-                    self.resolve_candidate(&request, &candidate, ctx)
-                }),
+        self.main_candidate(&request, ctx)
+            .map_or(SpecifierResolution::Unresolved, |candidate| {
+                self.resolve_candidate(&request, &candidate, ctx)
+            })
+    }
+
+    fn extra_resolutions(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        ctx: &mut ReducerContext<'_>,
+    ) -> Vec<FileId> {
+        if self.mode == LookupMode::MainOnly {
+            return Vec::new();
         }
+        let Ok(request) = self.request(specifier, from_file, ctx) else {
+            return Vec::new();
+        };
+        let mut candidates = self.new_candidates(&request, ctx);
+        candidates.extend(self.main_candidate_with_dependencies_first(&request, ctx));
+        let mut found: Vec<FileId> = Vec::new();
+        for candidate in &candidates {
+            if let SpecifierResolution::Resolved { file_id } =
+                self.resolve_candidate(&request, candidate, ctx)
+            {
+                if !found.contains(&file_id) {
+                    found.push(file_id);
+                }
+            }
+        }
+        found
     }
 }
 
@@ -533,10 +550,13 @@ impl RustReducer {
         })
     }
 
+    fn lookup_of_main(&self, ctx: &ReducerContext<'_>) -> &MainLookup {
+        self.main_lookup
+            .get_or_init(|| MainLookup::build(ctx.root, ctx.topology, ctx.vfs))
+    }
+
     fn main_candidate(&self, request: &Request, ctx: &ReducerContext<'_>) -> Option<Candidate> {
-        let lookup = self
-            .main_lookup
-            .get_or_init(|| MainLookup::build(ctx.root, ctx.topology, ctx.vfs));
+        let lookup = self.lookup_of_main(ctx);
         let info = lookup
             .crate_map
             .find_owning_crate(request.from_rel.as_str())?;
@@ -565,23 +585,63 @@ impl RustReducer {
         };
         let topology = topology_crates(ctx.root, ctx.topology);
 
-        let mut workspace_crates: HashMap<String, PathBuf> = HashMap::new();
+        let mut topology_first: HashMap<String, PathBuf> = HashMap::new();
         if !info.standalone {
-            workspace_crates.extend(topology.iter().cloned());
+            topology_first.extend(topology.iter().cloned());
         }
         if let Some(name) = &info.own_name {
-            workspace_crates.insert(name.clone(), info.crate_dir.clone());
+            topology_first.insert(name.clone(), info.crate_dir.clone());
         }
-        add_dependencies(&mut workspace_crates, &info);
+        add_dependencies(&mut topology_first, &info);
         if info.standalone {
-            for (name, dir) in topology {
-                workspace_crates.entry(name).or_insert(dir);
+            for (name, dir) in &topology {
+                topology_first
+                    .entry(name.clone())
+                    .or_insert_with(|| dir.clone());
             }
         }
-        vec![Candidate {
-            info,
+
+        let mut dependencies_first: HashMap<String, PathBuf> = HashMap::new();
+        if let Some(name) = &info.own_name {
+            dependencies_first.insert(name.clone(), info.crate_dir.clone());
+        }
+        add_dependencies(&mut dependencies_first, &info);
+        for (name, dir) in topology {
+            dependencies_first.entry(name).or_insert(dir);
+        }
+
+        vec![
+            Candidate {
+                info: Arc::clone(&info),
+                workspace_crates: topology_first,
+            },
+            Candidate {
+                info,
+                workspace_crates: dependencies_first,
+            },
+        ]
+    }
+
+    fn main_candidate_with_dependencies_first(
+        &self,
+        request: &Request,
+        ctx: &ReducerContext<'_>,
+    ) -> Option<Candidate> {
+        let lookup = self.lookup_of_main(ctx);
+        let info = lookup
+            .crate_map
+            .find_owning_crate(request.from_rel.as_str())?;
+        let mut workspace_crates: HashMap<String, PathBuf> = HashMap::new();
+        add_dependencies(&mut workspace_crates, info);
+        for (name, dir) in &lookup.topology_crates {
+            workspace_crates
+                .entry(name.clone())
+                .or_insert_with(|| dir.clone());
+        }
+        Some(Candidate {
+            info: Arc::clone(info),
             workspace_crates,
-        }]
+        })
     }
 
     fn resolve_candidate(
