@@ -1259,11 +1259,15 @@ fn build_cache_validator(
     Some(validator)
 }
 
+fn is_topology_manifest(path: &str) -> bool {
+    path.ends_with("package.json") || path.ends_with("Cargo.toml")
+}
+
 /// Resolves workspace topology from the manifest or full discovery.
 ///
 /// Priority:
 /// 1. Manifest exact hit -> use topology_bytes directly
-/// 2. Manifest ancestor hit with no package.json changes -> use topology_bytes
+/// 2. Manifest ancestor hit with no package.json or Cargo.toml changes -> use topology_bytes
 /// 3. Full discovery
 ///
 /// Returns `(topology, topology_changed)` where `topology_changed` is true
@@ -1279,12 +1283,12 @@ fn resolve_topology(
     if let Some(m) = manifest {
         if let Some(ref topo_bytes) = m.topology_bytes {
             let is_exact = m.changed_since.is_none();
-            let pkg_json_changed = m
+            let manifest_changed = m
                 .changed_since
                 .as_ref()
-                .is_some_and(|cs| cs.iter().any(|p| p.ends_with("package.json")));
+                .is_some_and(|cs| cs.iter().any(|p| is_topology_manifest(p)));
 
-            if is_exact || !pkg_json_changed {
+            if is_exact || !manifest_changed {
                 if let Ok(topo) = postcard::from_bytes::<WorkspaceTopology>(topo_bytes) {
                     return (topo, false);
                 }
@@ -1375,7 +1379,7 @@ fn surviving_resolution_entries(
     // Ancestor hit: apply per-scope invalidation using changed_since.
     if let Some(ref changed_since) = m.changed_since {
         let has_changes = !changed_since.is_empty();
-        let pkg_json_changed = changed_since.iter().any(|p| p.ends_with("package.json"));
+        let manifest_changed = changed_since.iter().any(|p| is_topology_manifest(p));
 
         let changed_dirs: FxHashSet<&str> = changed_since
             .iter()
@@ -1402,7 +1406,7 @@ fn surviving_resolution_entries(
                             )
                     }
                     CachedCacheScope::TopologyDependent => {
-                        target_is_discovered && !pkg_json_changed
+                        target_is_discovered && !manifest_changed
                     }
                     CachedCacheScope::Global => !has_changes,
                 }
