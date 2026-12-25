@@ -394,4 +394,47 @@ dep-b = { path = "../dep-b" }
             "dep-a should NOT be in dev_deps"
         );
     }
+
+    const RENAMED_WORKSPACE: [(&str, &str); 3] = [
+        (
+            "/workspace/Cargo.toml",
+            "[workspace]\nmembers = [\"crates/*\"]\n\n[workspace.dependencies]\ncx = { package = \"corex\", path = \"crates/corex\" }\nreg = { version = \"1\" }\n",
+        ),
+        (
+            "/workspace/crates/top/Cargo.toml",
+            "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\ncx = { workspace = true }\nreg = { workspace = true }\n\n[dev-dependencies]\ncx = { workspace = true }\n",
+        ),
+        (
+            "/workspace/crates/corex/Cargo.toml",
+            "[package]\nname = \"corex\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+    ];
+
+    #[test]
+    fn an_inherited_path_dependency_appears_in_prod_and_dev_deps() {
+        let fs = vfs(&RENAMED_WORKSPACE);
+        let map = build_cargo_crate_map(Path::new("/workspace"), &fs);
+        let top = map.get("top").expect("top must be in the crate map");
+        let corex = Path::new("/workspace/crates/corex");
+        assert_eq!(top.prod_deps.get("cx").map(|p| p.as_path()), Some(corex));
+        assert_eq!(top.dev_deps.get("cx").map(|p| p.as_path()), Some(corex));
+    }
+
+    #[test]
+    fn an_inherited_path_dependency_appears_in_the_legacy_crate_map() {
+        let fs = vfs(&RENAMED_WORKSPACE);
+        let map =
+            soll_discovery::cargo_legacy::legacy_cargo_crate_map(Path::new("/workspace"), &fs);
+        let top = map.get("top").expect("top must be in the crate map");
+        let corex = Path::new("/workspace/crates/corex");
+        assert_eq!(top.prod_deps.get("cx").map(|p| p.as_path()), Some(corex));
+    }
+
+    #[test]
+    fn an_inherited_registry_dependency_is_excluded_from_maps() {
+        let fs = vfs(&RENAMED_WORKSPACE);
+        let map = build_cargo_crate_map(Path::new("/workspace"), &fs);
+        let top = map.get("top").expect("top must be in the crate map");
+        assert!(!top.prod_deps.contains_key("reg"));
+    }
 }

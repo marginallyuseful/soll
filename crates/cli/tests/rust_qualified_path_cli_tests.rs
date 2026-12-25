@@ -396,3 +396,76 @@ fn a_use_of_a_workspace_dependency_selects_the_dependent() {
 fn a_qualified_path_to_a_workspace_dependency_selects_the_dependent() {
     assert_workspace_dependency_selects_top("pub fn mode() -> &'static str {\n    corex::MODE\n}");
 }
+
+fn renamed_workspace_root(entry: &str) -> (&'static str, String) {
+    (
+        "Cargo.toml",
+        format!(
+            "[workspace]\nresolver = \"2\"\nmembers = [\"crates/*\"]\n\n[workspace.dependencies]\n{entry}\n"
+        ),
+    )
+}
+
+fn renamed_workspace_files(body: &str, entry: &str) -> Vec<(&'static str, String)> {
+    let mut files = with_it(body);
+    files.push(renamed_workspace_root(entry));
+    files
+}
+
+const RENAMED_WITH_PATH: &str = "cx = { package = \"corex\", path = \"crates/corex\" }";
+
+#[test]
+fn a_use_of_a_renamed_workspace_dependency_selects_the_dependent() {
+    let files = renamed_workspace_files(
+        "use cx::MODE;\npub fn mode() -> &'static str {\n    MODE\n}",
+        RENAMED_WITH_PATH,
+    );
+    assert_selects_top(
+        &manifest("top", "cx = { workspace = true }"),
+        &files,
+        COREX_CHANGE,
+        &[TOP_LIB, TOP_IT],
+    );
+}
+
+#[test]
+fn a_qualified_path_to_a_renamed_workspace_dependency_selects_the_dependent() {
+    let files = renamed_workspace_files(
+        "pub fn mode() -> &'static str {\n    cx::MODE\n}",
+        RENAMED_WITH_PATH,
+    );
+    assert_selects_top(
+        &manifest("top", "cx = { workspace = true }"),
+        &files,
+        COREX_CHANGE,
+        &[TOP_LIB, TOP_IT],
+    );
+}
+
+#[test]
+fn a_renamed_workspace_dev_dependency_selects_the_integration_test() {
+    let mut files = vec![
+        (TOP_LIB, top_lib("pub fn own() -> u32 {\n    5\n}")),
+        (
+            TOP_IT,
+            "#[test]\nfn mode_is_a() {\n    assert_eq!(cx::MODE, \"a\");\n}\n".into(),
+        ),
+    ];
+    files.push(renamed_workspace_root(RENAMED_WITH_PATH));
+    let top = "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dev-dependencies]\ncx = { workspace = true }\n";
+    assert_selects_top(top, &files, COREX_CHANGE, &[TOP_IT]);
+}
+
+#[test]
+fn a_renamed_workspace_dependency_from_a_registry_does_not_select_the_dependent() {
+    let files = renamed_workspace_files(
+        "pub fn mode() -> &'static str {\n    cx::MODE\n}",
+        "cx = { package = \"corex\", version = \"1\" }",
+    );
+    let repo = repository(&manifest("top", "cx = { workspace = true }"), &files);
+    let selected = selection(repo.path(), COREX_CHANGE);
+    assert!(
+        !selected.contains(TOP_LIB) && !selected.contains(TOP_IT),
+        "a registry dependency must not select top on a change of the workspace crate, got {selected:?}"
+    );
+}

@@ -843,10 +843,14 @@ mod rust_glob_specifier {
             "crates/alpha/src/a/b.rs",
             &[("x::*", "SuperRelative")],
             &[],
-            &["crates/alpha/src/a/b.rs", "crates/alpha/src/x.rs"],
+            &[
+                "crates/alpha/src/a/b.rs",
+                "crates/alpha/src/a/x.rs",
+                "crates/alpha/src/x.rs",
+            ],
         );
 
-        assert_eq!(result, resolved("crates/alpha/src/x.rs", &mut interner));
+        assert_eq!(result, resolved("crates/alpha/src/a/x.rs", &mut interner));
     }
 
     #[test]

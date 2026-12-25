@@ -170,3 +170,9 @@ fn a_name_bound_by_a_relative_use_is_not_named_as_a_crate() {
         ])
     );
 }
+
+#[test]
+fn a_relative_path_in_a_macro_names_no_crate() {
+    let source = "#[test]\nfn check() {\n    assert_eq!(crate::util::x(), super::helper::y());\n    assert!(self::local::z());\n}\n";
+    assert_eq!(crates_named(source), names(&[]));
+}
