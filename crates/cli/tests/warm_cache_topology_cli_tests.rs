@@ -99,10 +99,8 @@ fn warm_cache_sees_a_package_that_a_wider_pnpm_workspace_glob_adds() {
 #[test]
 fn warm_cache_sees_an_added_source_entry_of_a_js_package() {
     let repo = repository(&[
-        (
-            "package.json",
-            r#"{"name":"root","private":true,"workspaces":["apps/*","libs/*"]}"#,
-        ),
+        ("package.json", r#"{"name":"root","private":true}"#),
+        ("pnpm-workspace.yaml", "packages:\n  - apps/*\n  - libs/*\n"),
         ("apps/app/package.json", APP_MANIFEST),
         ("apps/app/src/app.test.ts", APP_TEST),
         ("libs/lib/package.json", LIB_MANIFEST),
