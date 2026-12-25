@@ -26,7 +26,7 @@ use soll_core::path::{normalize_path, RootRelativePath};
 use soll_core::{AnnotationKey, FileId, TypeTag, WorkspaceTopology};
 use soll_discovery::cargo::{build_cargo_crate_map, cargo_package_metadata};
 use soll_parser::rust::GLOB_SPECIFIER_SUFFIX;
-use soll_resolver::cargo_targets::{cargo_targets, package_dir_of, TargetKind};
+use soll_resolver::cargo_targets::{cargo_targets, package_dir_of, package_name, TargetKind};
 use soll_resolver::rust::{DepScope, RustImportKind, RustResolver};
 
 use crate::reducer::traits::SpecifierReducer;
@@ -62,6 +62,8 @@ struct CrateInfo {
     ///
     /// Such a package resolves only against its own path dependencies.
     standalone: bool,
+
+    own_name: Option<String>,
 
     /// Absolute path to the crate's entry file (`src/lib.rs` or `src/main.rs`).
     ///
@@ -166,6 +168,7 @@ impl CrateMap {
                 Arc::new(CrateInfo {
                     crate_dir,
                     standalone: false,
+                    own_name: None,
                     crate_root,
                     crate_src_dir,
                     target_roots,
@@ -208,6 +211,7 @@ fn standalone_crate_info(crate_dir: &Path, vfs: &dyn soll_core::Vfs) -> Option<C
     Some(CrateInfo {
         crate_dir: crate_dir.to_path_buf(),
         standalone: true,
+        own_name: package_name(crate_dir, vfs).map(|name| name.replace('-', "_")),
         crate_root,
         crate_src_dir,
         target_roots: targets.into_iter().map(|t| t.root).collect(),
@@ -259,18 +263,29 @@ impl RustReducer {
         from_abs: &Path,
         ctx: &ReducerContext<'_>,
     ) -> Option<Arc<CrateInfo>> {
-        let member = crate_map.find_owning_crate(from_rel.as_str())?;
-        let package_dir = self.nearest_package_dir(from_abs, ctx.root, ctx.vfs);
-        match package_dir {
-            Some(dir) if dir != member.crate_dir && dir.starts_with(&member.crate_dir) => self
-                .standalone_crates
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .entry(dir.clone())
-                .or_insert_with(|| standalone_crate_info(&dir, ctx.vfs).map(Arc::new))
-                .clone(),
-            _ => Some(Arc::clone(member)),
+        if crate_map.entries.is_empty() {
+            return None;
         }
+        let member = crate_map.find_owning_crate(from_rel.as_str());
+        let package_dir = self.nearest_package_dir(from_abs, ctx.root, ctx.vfs);
+        match (member, package_dir) {
+            (Some(member), Some(dir))
+                if dir != member.crate_dir && dir.starts_with(&member.crate_dir) =>
+            {
+                self.standalone_crate(&dir, ctx)
+            }
+            (None, Some(dir)) => self.standalone_crate(&dir, ctx),
+            (member, _) => member.map(Arc::clone),
+        }
+    }
+
+    fn standalone_crate(&self, dir: &Path, ctx: &ReducerContext<'_>) -> Option<Arc<CrateInfo>> {
+        self.standalone_crates
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(dir.to_path_buf())
+            .or_insert_with(|| standalone_crate_info(dir, ctx.vfs).map(Arc::new))
+            .clone()
     }
 
     fn nearest_package_dir(
@@ -441,6 +456,10 @@ impl SpecifierReducer for RustReducer {
             };
             let normalised = pkg.name.replace('-', "_");
             workspace_crates.insert(normalised, pkg_dir);
+        }
+
+        if let Some(name) = &crate_info.own_name {
+            workspace_crates.insert(name.clone(), crate_info.crate_dir.clone());
         }
 
         // Supplement with path-based prod and dev deps from Cargo metadata.

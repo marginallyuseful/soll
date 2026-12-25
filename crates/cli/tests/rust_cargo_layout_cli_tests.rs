@@ -263,8 +263,8 @@ const ROWS_VIRT_STANDALONE: &[Row] = &[
     ("crates/a/src/dep.rs", "crates/a/src/lib.rs crates/a/tests/it.rs", "package(a); package(a) & binary(it); package(a) & test(/^dep::/)"),
     ("crates/a/src/lib.rs", "crates/a/tests/it.rs", "package(a); package(a) & binary(it)"),
     ("crates/a/tests/it.rs", "", "package(a) & binary(it)"),
-    ("tools/s/src/dep.rs", "", ""),
-    ("tools/s/src/lib.rs", "", ""),
+    ("tools/s/src/dep.rs", "tools/s/src/lib.rs tools/s/tests/it.rs", ""),
+    ("tools/s/src/lib.rs", "tools/s/tests/it.rs", ""),
     ("tools/s/tests/it.rs", "", ""),
 ];
 
@@ -286,8 +286,8 @@ const ROWS_ROOT_EXCLUDE: &[Row] = &[
     ("src/dep.rs", "src/lib.rs tests/it.rs", "package(root); package(root) & binary(it); package(root) & test(/^dep::/)"),
     ("src/lib.rs", "tests/it.rs", "package(root); package(root) & binary(it)"),
     ("tests/it.rs", "", "package(root) & binary(it)"),
-    ("tools/t/src/dep.rs", "tools/t/src/lib.rs", ""),
-    ("tools/t/src/lib.rs", "", ""),
+    ("tools/t/src/dep.rs", "tools/t/src/lib.rs tools/t/tests/it.rs", ""),
+    ("tools/t/src/lib.rs", "tools/t/tests/it.rs", ""),
     ("tools/t/tests/it.rs", "", ""),
 ];
 
@@ -388,11 +388,11 @@ fn layout_member_outside_rootpkg() {
 const ROWS_NESTED_WS_UNDER_ROOTPKG: &[Row] = &[
     ("src/dep.rs", "src/lib.rs tests/it.rs", "package(root); package(root) & binary(it); package(root) & test(/^dep::/)"),
     ("src/lib.rs", "tests/it.rs", "package(root); package(root) & binary(it)"),
-    ("sub/a/src/dep.rs", "sub/a/src/lib.rs", ""),
-    ("sub/a/src/lib.rs", "", ""),
+    ("sub/a/src/dep.rs", "sub/a/src/lib.rs sub/a/tests/it.rs", ""),
+    ("sub/a/src/lib.rs", "sub/a/tests/it.rs", ""),
     ("sub/a/tests/it.rs", "", ""),
-    ("sub/b/src/dep.rs", "sub/b/src/lib.rs", ""),
-    ("sub/b/src/lib.rs", "", ""),
+    ("sub/b/src/dep.rs", "sub/b/src/lib.rs sub/b/tests/it.rs", ""),
+    ("sub/b/src/lib.rs", "sub/b/tests/it.rs", ""),
     ("sub/b/tests/it.rs", "", ""),
     ("tests/it.rs", "", "package(root) & binary(it)"),
 ];
@@ -412,11 +412,11 @@ const ROWS_NESTED_WS_UNDER_VIRTUAL: &[Row] = &[
     ("crates/r/src/dep.rs", "crates/r/src/lib.rs crates/r/tests/it.rs", "package(r); package(r) & binary(it); package(r) & test(/^dep::/)"),
     ("crates/r/src/lib.rs", "crates/r/tests/it.rs", "package(r); package(r) & binary(it)"),
     ("crates/r/tests/it.rs", "", "package(r) & binary(it)"),
-    ("sub/a/src/dep.rs", "", ""),
-    ("sub/a/src/lib.rs", "", ""),
+    ("sub/a/src/dep.rs", "sub/a/src/lib.rs sub/a/tests/it.rs", ""),
+    ("sub/a/src/lib.rs", "sub/a/tests/it.rs", ""),
     ("sub/a/tests/it.rs", "", ""),
-    ("sub/b/src/dep.rs", "", ""),
-    ("sub/b/src/lib.rs", "", ""),
+    ("sub/b/src/dep.rs", "sub/b/src/lib.rs sub/b/tests/it.rs", ""),
+    ("sub/b/src/lib.rs", "sub/b/tests/it.rs", ""),
     ("sub/b/tests/it.rs", "", ""),
 ];
 
@@ -434,11 +434,11 @@ fn layout_nested_ws_under_virtual() {
 const ROWS_NESTED_WS_UNDER_ROOTWS: &[Row] = &[
     ("src/dep.rs", "src/lib.rs tests/it.rs", "package(root); package(root) & binary(it); package(root) & test(/^dep::/)"),
     ("src/lib.rs", "tests/it.rs", "package(root); package(root) & binary(it)"),
-    ("sub/a/src/dep.rs", "sub/a/src/lib.rs", ""),
-    ("sub/a/src/lib.rs", "", ""),
+    ("sub/a/src/dep.rs", "sub/a/src/lib.rs sub/a/tests/it.rs", ""),
+    ("sub/a/src/lib.rs", "sub/a/tests/it.rs", ""),
     ("sub/a/tests/it.rs", "", ""),
-    ("sub/b/src/dep.rs", "sub/b/src/lib.rs", ""),
-    ("sub/b/src/lib.rs", "", ""),
+    ("sub/b/src/dep.rs", "sub/b/src/lib.rs sub/b/tests/it.rs", ""),
+    ("sub/b/src/lib.rs", "sub/b/tests/it.rs", ""),
     ("sub/b/tests/it.rs", "", ""),
     ("tests/it.rs", "", "package(root) & binary(it)"),
 ];
@@ -455,11 +455,11 @@ fn layout_nested_ws_under_rootws() {
 
 #[rustfmt::skip]
 const ROWS_STANDALONE_TREE: &[Row] = &[
-    ("ex/demo/src/dep.rs", "ex/demo/src/lib.rs", ""),
-    ("ex/demo/src/lib.rs", "", ""),
+    ("ex/demo/src/dep.rs", "ex/demo/src/lib.rs ex/demo/tests/it.rs", ""),
+    ("ex/demo/src/lib.rs", "ex/demo/tests/it.rs", ""),
     ("ex/demo/tests/it.rs", "", ""),
-    ("ex/helper/src/dep.rs", "ex/demo/src/lib.rs ex/helper/src/lib.rs", ""),
-    ("ex/helper/src/lib.rs", "ex/demo/src/lib.rs", ""),
+    ("ex/helper/src/dep.rs", "ex/demo/src/lib.rs ex/demo/tests/it.rs ex/helper/src/lib.rs ex/helper/tests/it.rs", ""),
+    ("ex/helper/src/lib.rs", "ex/demo/src/lib.rs ex/demo/tests/it.rs ex/helper/tests/it.rs", ""),
     ("ex/helper/tests/it.rs", "", ""),
     ("src/dep.rs", "src/lib.rs tests/it.rs", "package(root); package(root) & binary(it); package(root) & test(/^dep::/)"),
     ("src/lib.rs", "tests/it.rs", "package(root); package(root) & binary(it)"),
@@ -541,8 +541,8 @@ const ROWS_VIRT_PATHDEP_EXCLUDED: &[Row] = &[
     ("crates/a/src/dep.rs", "crates/a/src/lib.rs crates/a/tests/it.rs", "package(a); package(a) & binary(it); package(a) & test(/^dep::/)"),
     ("crates/a/src/lib.rs", "crates/a/tests/it.rs", "package(a); package(a) & binary(it)"),
     ("crates/a/tests/it.rs", "", "package(a) & binary(it)"),
-    ("vendor/v/src/dep.rs", "", ""),
-    ("vendor/v/src/lib.rs", "crates/a/src/lib.rs crates/a/tests/it.rs", "package(a); package(a) & binary(it)"),
+    ("vendor/v/src/dep.rs", "crates/a/src/lib.rs crates/a/tests/it.rs vendor/v/src/lib.rs vendor/v/tests/it.rs", "package(a); package(a) & binary(it)"),
+    ("vendor/v/src/lib.rs", "crates/a/src/lib.rs crates/a/tests/it.rs vendor/v/tests/it.rs", "package(a); package(a) & binary(it)"),
     ("vendor/v/tests/it.rs", "", ""),
 ];
 
@@ -624,8 +624,8 @@ const ROWS_CHARCLASS: &[Row] = &[
     ("crates/b/src/dep.rs", "crates/b/src/lib.rs crates/b/tests/it.rs", "package(b); package(b) & binary(it); package(b) & test(/^dep::/)"),
     ("crates/b/src/lib.rs", "crates/b/tests/it.rs", "package(b); package(b) & binary(it)"),
     ("crates/b/tests/it.rs", "", "package(b) & binary(it)"),
-    ("crates/c/src/dep.rs", "", ""),
-    ("crates/c/src/lib.rs", "", ""),
+    ("crates/c/src/dep.rs", "crates/c/src/lib.rs crates/c/tests/it.rs", ""),
+    ("crates/c/src/lib.rs", "crates/c/tests/it.rs", ""),
     ("crates/c/tests/it.rs", "", ""),
 ];
 
