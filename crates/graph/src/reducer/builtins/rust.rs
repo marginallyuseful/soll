@@ -18,17 +18,17 @@
 //! annotations are written by [`soll_parser::RustParser`] during fact
 //! extraction.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use soll_core::path::{normalize_path, RootRelativePath};
+use soll_core::WorkspaceDiscovery;
 use soll_core::WorkspacePackage;
 use soll_core::{AnnotationKey, FileId, TypeTag, WorkspaceTopology};
-use soll_discovery::cargo::{
-    build_cargo_crate_map, cargo_member_dirs, cargo_package_metadata, CargoCrateMap,
-};
+use soll_discovery::cargo::{build_cargo_crate_map, cargo_package_metadata, CargoCrateMap};
 use soll_discovery::cargo_legacy::{legacy_cargo_crate_map, legacy_cargo_packages};
+use soll_discovery::CargoWorkspaceDiscovery;
 use soll_parser::rust::GLOB_SPECIFIER_SUFFIX;
 use soll_resolver::cargo_targets::{cargo_targets, package_dir_of, package_name, TargetKind};
 use soll_resolver::rust::{DepScope, RustImportKind, RustResolver};
@@ -254,14 +254,14 @@ struct MainLookup {
 
 impl MainLookup {
     fn build(root: &Path, topology: &WorkspaceTopology, vfs: &dyn soll_core::Vfs) -> Self {
-        let current_cargo: HashSet<PathBuf> = cargo_member_dirs(root, vfs)
-            .unwrap_or_default()
-            .into_iter()
-            .collect();
+        let current_cargo: Vec<WorkspacePackage> = CargoWorkspaceDiscovery
+            .discover(root, vfs)
+            .map(|cargo| cargo.packages().to_vec())
+            .unwrap_or_default();
         let mut packages: Vec<WorkspacePackage> = topology
             .packages()
             .iter()
-            .filter(|pkg| !current_cargo.contains(&normalize_path(&root.join(&pkg.path))))
+            .filter(|pkg| !current_cargo.contains(pkg))
             .cloned()
             .collect();
         for pkg in legacy_cargo_packages(root, vfs) {
