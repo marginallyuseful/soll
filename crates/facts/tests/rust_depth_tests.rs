@@ -130,7 +130,9 @@ fn nested_matches(n: usize) -> String {
     )
 }
 
-const SHAPES: &[(&str, fn(usize) -> String)] = &[
+type ShapeBuilder = fn(usize) -> String;
+
+const SHAPES: &[(&str, ShapeBuilder)] = &[
     ("chained_calls", chained_calls),
     ("sum_of_ones", sum_of_ones),
     ("else_if_arms", else_if_arms),
@@ -171,7 +173,7 @@ fn assert_opaque(name: &str, n: usize, content: String) {
     );
 }
 
-fn shape(name: &str) -> fn(usize) -> String {
+fn shape(name: &str) -> ShapeBuilder {
     SHAPES
         .iter()
         .find(|(shape_name, _)| *shape_name == name)
@@ -264,7 +266,7 @@ fn syntax_depth(source: &str) -> usize {
     }
 }
 
-fn largest_count_within(build: fn(usize) -> String, depth: usize) -> usize {
+fn largest_count_within(build: ShapeBuilder, depth: usize) -> usize {
     let per_level = (syntax_depth(&build(100)) as f64 - syntax_depth(&build(50)) as f64) / 50.0;
     let mut n = (depth as f64 / per_level) as usize;
     while syntax_depth(&build(n)) > depth {
