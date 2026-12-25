@@ -311,7 +311,8 @@ fn rust_root_workspace_members_that_name_the_root_as_a_dot_keep_one_root_package
 }
 
 #[test]
-fn rust_root_workspace_with_exclude_selects_the_root_tests_and_leaves_the_excluded_crate_alone() {
+fn rust_root_workspace_with_exclude_selects_the_root_tests_and_resolves_the_excluded_crate_on_its_own(
+) {
     let (path, content) = root_manifest(
         "[workspace]\nmembers = [\"crates/alpha\"]\nexclude = [\"tools/standalone\"]\n",
     );
@@ -338,7 +339,10 @@ fn rust_root_workspace_with_exclude_selects_the_root_tests_and_leaves_the_exclud
     );
     assert_eq!(
         selection(repo.path(), "tools/standalone/src/helper.rs"),
-        paths(&["tools/standalone/src/helper.rs"])
+        paths(&[
+            "tools/standalone/src/helper.rs",
+            "tools/standalone/src/lib.rs"
+        ])
     );
 }
 
