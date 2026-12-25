@@ -133,6 +133,7 @@ impl RepoSnapshot {
 pub struct TsReplay {
     resolver: ResolverGeneric<WorkspaceOverlayFs>,
     root: PathBuf,
+    links: HashMap<PathBuf, PathBuf>,
 }
 
 impl std::fmt::Debug for TsReplay {
@@ -367,13 +368,45 @@ impl TsReplay {
             symlinks: true,
             ..ResolveOptions::default()
         };
+        let overlay = WorkspaceOverlayFs::new(&root, topology, snapshot);
+        let links = overlay.links.clone();
         Some(Self {
-            resolver: ResolverGeneric::new_with_file_system(
-                WorkspaceOverlayFs::new(&root, topology, snapshot),
-                options,
-            ),
+            resolver: ResolverGeneric::new_with_file_system(overlay, options),
             root,
+            links,
         })
+    }
+
+    /// Every file that `tsconfig` reads through `extends` and `references`.
+    pub fn tsconfig_inputs(&self, tsconfig: &Path) -> Vec<PathBuf> {
+        let Ok(config) = self.resolver.resolve_tsconfig(tsconfig) else {
+            return Vec::new();
+        };
+        let mut inputs = Vec::new();
+        let mut seen = HashSet::new();
+        let mut pending = vec![config.as_ref()];
+        while let Some(config) = pending.pop() {
+            inputs.extend(
+                config
+                    .extended_paths()
+                    .iter()
+                    .map(|path| self.on_disk(path)),
+            );
+            for reference in &config.references_resolved {
+                if seen.insert(reference.path()) {
+                    inputs.push(self.on_disk(reference.path()));
+                    pending.push(reference);
+                }
+            }
+        }
+        inputs
+    }
+
+    fn on_disk(&self, path: &Path) -> PathBuf {
+        self.links
+            .iter()
+            .find_map(|(link, target)| path.strip_prefix(link).ok().map(|rest| target.join(rest)))
+            .unwrap_or_else(|| path.to_path_buf())
     }
 
     pub fn root(&self) -> &Path {

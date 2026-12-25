@@ -1,10 +1,12 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 use soll_core::{Vfs, WorkspaceTopology};
 use soll_git_index::GitIndex;
+use soll_resolver::ts_replay::{RepoSnapshot, TsReplay};
 use soll_resolver::tsconfig::extends_targets;
 use xxhash_rust::xxh3::Xxh3;
 
@@ -34,6 +36,7 @@ pub(crate) struct InputDigest {
 
 pub(crate) fn input_digest(inputs: &RunInputs<'_>) -> InputDigest {
     let mut configs = BTreeSet::new();
+    let mut tsconfigs = Vec::new();
     for path in inputs.files {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if PROJECT_CONFIG_NAMES.contains(&name) {
@@ -41,8 +44,10 @@ pub(crate) fn input_digest(inputs: &RunInputs<'_>) -> InputDigest {
         }
         if name.contains("tsconfig") || name.contains("jsconfig") {
             configs.extend(extends_targets(path, inputs.vfs));
+            tsconfigs.push(path);
         }
     }
+    configs.extend(replayed_config_inputs(inputs, &tsconfigs));
     let resolution = digest_of(inputs, configs.iter());
 
     let unindexed: Vec<&PathBuf> = match inputs.index {
@@ -64,6 +69,35 @@ pub(crate) fn input_digest(inputs: &RunInputs<'_>) -> InputDigest {
         .wrapping_add(packages_digest(inputs.root, inputs.topology));
 
     InputDigest { resolution, graph }
+}
+
+fn replayed_config_inputs(inputs: &RunInputs<'_>, tsconfigs: &[&PathBuf]) -> Vec<PathBuf> {
+    if tsconfigs.is_empty() {
+        return Vec::new();
+    }
+    let canonical = inputs
+        .root
+        .canonicalize()
+        .unwrap_or_else(|_| inputs.root.to_path_buf());
+    let snapshot = RepoSnapshot::new(
+        &canonical,
+        inputs.relative.iter().map(String::as_str),
+        |path| inputs.vfs.read_to_string(path),
+    );
+    let Some(replay) = TsReplay::new(&canonical, inputs.topology, Arc::new(snapshot)) else {
+        return Vec::new();
+    };
+    tsconfigs
+        .iter()
+        .flat_map(|path| {
+            let rel = path.strip_prefix(inputs.root).unwrap_or(path);
+            replay.tsconfig_inputs(&canonical.join(rel))
+        })
+        .map(|path| match path.strip_prefix(&canonical) {
+            Ok(rel) => inputs.root.join(rel),
+            Err(_) => path,
+        })
+        .collect()
 }
 
 fn digest_of<'p>(inputs: &RunInputs<'_>, paths: impl Iterator<Item = &'p PathBuf>) -> u64 {
