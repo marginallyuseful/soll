@@ -43,7 +43,8 @@ pub fn resolve_changed_packages(
 
 /// Reads the text of a root-relative file before the change, like the manifest rule of F-1.
 /// Without `--base`, it reads HEAD. When HEAD has the text on disk, the change is committed,
-/// so it reads the parent of HEAD.
+/// so it reads the parent of HEAD. It returns `None` when the parent or the file in the parent
+/// cannot be read, for example in a clone with no parent commit.
 pub fn base_text(base: Option<&str>, root: &Path, rel_path: &str) -> Option<String> {
     let base_ref = base.unwrap_or("HEAD");
     let base_explicit = base.is_some();
@@ -52,9 +53,7 @@ pub fn base_text(base: Option<&str>, root: &Path, rel_path: &str) -> Option<Stri
         if let Some(ref current) = candidate {
             let disk_path = root.join(rel_path);
             if std::fs::read_to_string(&disk_path).ok().as_ref() == Some(current) {
-                if let Some(parent) = git_show_base(&format!("{base_ref}~1"), rel_path) {
-                    return Some(parent);
-                }
+                return git_show_base(&format!("{base_ref}~1"), rel_path);
             }
         }
     }
