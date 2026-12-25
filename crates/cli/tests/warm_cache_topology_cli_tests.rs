@@ -59,18 +59,7 @@ fn affected_tests(root: &Path, home: &Path, changed: &str, warm: bool) -> BTreeS
 
 fn assert_warm_matches_cold(root: &Path, home: &Path, changed: &str, test: &str) {
     let cold = affected_tests(root, home, changed, false);
-    let inspect = Command::new(env!("CARGO_BIN_EXE_soll"))
-        .args(["inspect", "--no-cache", test])
-        .env("HOME", home)
-        .env("XDG_CACHE_HOME", home.join("cache"))
-        .current_dir(root)
-        .output()
-        .expect("spawn soll binary");
-    assert!(
-        cold.contains(test),
-        "cold run: {cold:?} inspect: {}",
-        String::from_utf8_lossy(&inspect.stdout)
-    );
+    assert!(cold.contains(test), "cold run: {cold:?}");
     let warm = affected_tests(root, home, changed, true);
     assert_eq!(warm, cold, "warm run differs from the cold run");
 }
