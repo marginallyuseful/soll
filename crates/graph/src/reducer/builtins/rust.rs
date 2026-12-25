@@ -522,11 +522,7 @@ impl RustReducer {
             .get(from_file_id)
             .ok_or(SpecifierResolution::Unresolved)?;
 
-        let kind_map: Option<HashMap<String, String>> = fact
-            .parsed
-            .annotations
-            .get(&RUST_KIND)
-            .or_else(|| fact.annotations.get(&RUST_KIND));
+        let kind_map: Option<HashMap<String, String>> = fact.annotations.get(&RUST_KIND);
         let kind = match kind_map
             .as_ref()
             .and_then(|m| m.get(specifier))
@@ -542,11 +538,8 @@ impl RustReducer {
             _ => return Err(SpecifierResolution::Unresolved),
         };
 
-        let path_override_map: Option<HashMap<String, String>> = fact
-            .parsed
-            .annotations
-            .get(&RUST_PATH_OVERRIDE)
-            .or_else(|| fact.annotations.get(&RUST_PATH_OVERRIDE));
+        let path_override_map: Option<HashMap<String, String>> =
+            fact.annotations.get(&RUST_PATH_OVERRIDE);
         let module_path = specifier
             .strip_suffix(GLOB_SPECIFIER_SUFFIX)
             .unwrap_or(specifier)

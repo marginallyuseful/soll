@@ -36,7 +36,7 @@ use soll_graph::types::ImportGraph;
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 /// Inserts a stub `FileFact` into `facts` for the given root-relative path,
-/// optionally attaching a `rust.kind` annotation map to `parsed.annotations`.
+/// optionally attaching a `rust.kind` annotation map to the parsed and the merged annotations.
 ///
 /// The `kind_map` entries map specifier strings to kind strings as produced by
 /// the Rust parser (e.g. `"bar" -> "ModDeclaration"`).
@@ -63,9 +63,9 @@ fn insert_rust_fact(
             file_id,
             imports: vec![],
             exports: vec![],
-            annotations: parsed_annotations,
+            annotations: parsed_annotations.clone(),
         },
-        annotations: Annotations::new(),
+        annotations: parsed_annotations,
     };
 
     facts.insert(fact);
@@ -782,9 +782,9 @@ mod rust_glob_specifier {
                 file_id,
                 imports: vec![],
                 exports: vec![],
-                annotations,
+                annotations: annotations.clone(),
             },
-            annotations: Annotations::new(),
+            annotations,
         });
 
         let mut diags = DiagnosticBag::new();

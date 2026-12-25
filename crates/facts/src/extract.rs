@@ -26,6 +26,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::custom::non_literal::report_non_literal_specifiers;
 use crate::custom::registry::FactCollectorRegistry;
+use crate::custom::rust_cfg::RUST_CFG;
+use crate::custom::rust_macro_use::RUST_KIND;
 use crate::custom::rust_test::RUST_OVERSIZED;
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector, ImportAction,
@@ -772,7 +774,9 @@ fn extract_file_fact_in_pass(
                 for (specifier, action) in output.import_actions {
                     merged_actions.entry(specifier).or_insert(action);
                 }
-                annotations.merge(output.annotations);
+                let mut added = output.annotations;
+                keep_parser_entries(&annotations, &mut added);
+                annotations.merge(added);
             }
 
             apply_import_actions(merged_actions, &mut parsed.imports, interner);
@@ -1223,4 +1227,36 @@ fn extract_data_file(
         parsed,
         annotations,
     })
+}
+
+fn keep_parser_entries(parsed: &Annotations, added: &mut Annotations) {
+    for key in [&RUST_KIND, &RUST_CFG] {
+        let (Some(entries), Some(mut merged)) = (parsed.get(key), added.get(key)) else {
+            continue;
+        };
+        merged.extend(entries);
+        added.set_map(key, &merged);
+    }
+}
+
+#[cfg(test)]
+mod keep_parser_entries_tests {
+    use super::*;
+
+    #[test]
+    fn a_collector_map_keeps_the_entries_of_the_parser() {
+        let map = |name: &str| HashMap::from([(name.to_owned(), "x".to_owned())]);
+        for key in [&RUST_KIND, &RUST_CFG] {
+            let mut annotations = Annotations::new();
+            annotations.set_map(key, &map("parser"));
+            let mut added = Annotations::new();
+            added.set_map(key, &map("collector"));
+
+            keep_parser_entries(&annotations, &mut added);
+            annotations.merge(added);
+
+            let merged = annotations.get(key).expect("map");
+            assert!(merged.contains_key("parser") && merged.contains_key("collector"));
+        }
+    }
 }
