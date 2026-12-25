@@ -324,19 +324,33 @@ fn a_repository_without_a_root_manifest_keeps_the_filter_of_the_nearest_package(
     );
 }
 
+fn flat_package(name: &str, dir: &str) -> Files {
+    vec![
+        (
+            format!("{dir}Cargo.toml"),
+            manifest(
+                name,
+                "\n[lib]\npath = \"lib.rs\"\n\n[[test]]\nname = \"it\"\npath = \"it.rs\"\n",
+            ),
+        ),
+        (format!("{dir}lib.rs"), UNIT_TESTS.trim_start().to_string()),
+        (format!("{dir}it.rs"), "#[test]\nfn runs() {}\n".to_string()),
+    ]
+}
+
 #[test]
-fn a_package_two_levels_below_a_double_star_member_pattern_gets_a_filter() {
+fn a_package_below_another_package_under_a_double_star_member_pattern_gets_a_filter() {
     let mut files = with_root_manifest(
-        package("deep", "crates/group/deep/", "inner", ""),
+        flat_package("group", "crates/group/"),
         "[workspace]\nresolver = \"2\"\nmembers = [\"crates/**\"]\n",
     );
-    files.retain(|(path, _)| path != "crates/group/deep/tests/deep_it.rs");
+    files.extend(flat_package("deep", "crates/group/deep/"));
 
-    let output = run(&files, "crates/group/deep/src/inner.rs");
+    let output = run(&files, "crates/group/deep/it.rs");
 
     assert_eq!(
         expression(&output),
-        "package(deep) & test(/^inner::/)",
+        "package(deep) & binary(it)",
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
