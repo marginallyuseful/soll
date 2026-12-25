@@ -35,7 +35,7 @@
 //! an informational [`ErrorCode::ProvisionAvailable`] diagnostic so consumers can
 //! detect file inclusion patterns and handle them appropriately.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use soll_core::annotations::{AnnotationKey, TypeTag};
 use soll_core::category::Language;
@@ -424,6 +424,15 @@ impl LanguageParser for RustParser {
             mark_glob_use_of_declared_module(&mut rust_kinds, module);
         }
 
+        add_qualified_path_imports(
+            &root,
+            source_bytes,
+            &declared_modules,
+            interner,
+            &mut rust_kinds,
+            &mut imports,
+        );
+
         if !rust_kinds.is_empty() {
             annotations.set_map(&RUST_KIND, &rust_kinds);
         }
@@ -444,6 +453,168 @@ impl LanguageParser for RustParser {
             annotations,
         }
     }
+}
+
+const NON_CRATE_ROOTS: [&str; 7] = ["crate", "self", "super", "Self", "std", "core", "alloc"];
+
+fn add_qualified_path_imports(
+    root: &tree_sitter::Node<'_>,
+    source: &[u8],
+    declared_modules: &[String],
+    interner: &mut Interner,
+    rust_kinds: &mut HashMap<String, String>,
+    imports: &mut Vec<ImportRecord>,
+) {
+    let mut known: HashSet<String> = imports
+        .iter()
+        .map(|import| import.specifier.resolve(interner))
+        .filter(|specifier| {
+            rust_kinds.get(*specifier).is_some_and(|kind| {
+                kind == RustKind::ExternCrate.as_str() || kind == RustKind::ExternCrateDecl.as_str()
+            })
+        })
+        .map(|specifier| first_path_segment(specifier).to_owned())
+        .collect();
+    known.extend(declared_modules.iter().cloned());
+    for (name, span) in qualified_path_roots(root, source) {
+        if !known.insert(name.clone()) {
+            continue;
+        }
+        record_use_kind(rust_kinds, &name, RustKind::ExternCrate);
+        imports.push(ImportRecord {
+            all_specifiers_type: false,
+            specifier: ModuleSpecifier::new(interner.intern(&name)),
+            names: vec![],
+            default: None,
+            namespace: None,
+            is_type_only: false,
+            is_side_effect: false,
+            is_dynamic: false,
+            span,
+        });
+    }
+}
+
+fn first_path_segment(specifier: &str) -> &str {
+    specifier.split("::").next().unwrap_or(specifier)
+}
+
+fn qualified_path_roots(root: &tree_sitter::Node<'_>, source: &[u8]) -> Vec<(String, Span)> {
+    let mut found: Vec<(String, Span)> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut pending = vec![*root];
+    while let Some(node) = pending.pop() {
+        let candidate = match node.kind() {
+            "use_declaration" => {
+                let root = node
+                    .child_by_field_name("argument")
+                    .and_then(|argument| use_argument_root(&argument, source));
+                if let Some(name) = root {
+                    push_crate_root(name, &node, &mut found, &mut seen);
+                }
+                continue;
+            }
+            "scoped_identifier" | "scoped_type_identifier" => path_root(&node, source),
+            "token_tree" => {
+                token_tree_roots(&node, source, &mut found, &mut seen);
+                None
+            }
+            _ => None,
+        };
+        if let Some(name) = candidate {
+            push_crate_root(name, &node, &mut found, &mut seen);
+        }
+        let mut cursor = node.walk();
+        pending.extend(node.children(&mut cursor));
+    }
+    found
+}
+
+fn push_crate_root(
+    name: String,
+    node: &tree_sitter::Node<'_>,
+    found: &mut Vec<(String, Span)>,
+    seen: &mut HashSet<String>,
+) {
+    if is_crate_name(&name) && seen.insert(name.clone()) {
+        found.push((name, node_span(node)));
+    }
+}
+
+fn use_argument_root(argument: &tree_sitter::Node<'_>, source: &[u8]) -> Option<String> {
+    match argument.kind() {
+        "scoped_identifier" | "scoped_use_list" => path_root(argument, source),
+        "use_wildcard" => argument
+            .named_child(0)
+            .and_then(|path| path_root_of_path(&path, source)),
+        "use_as_clause" => argument
+            .child_by_field_name("path")
+            .and_then(|path| path_root_of_path(&path, source)),
+        _ => leading_identifier(argument, source),
+    }
+}
+
+fn node_span(node: &tree_sitter::Node<'_>) -> Span {
+    Span {
+        start: node.start_byte() as u32,
+        end: node.end_byte() as u32,
+    }
+}
+
+fn path_root(node: &tree_sitter::Node<'_>, source: &[u8]) -> Option<String> {
+    let path = node.child_by_field_name("path");
+    match path {
+        Some(path) => path_root_of_path(&path, source),
+        None => node
+            .child_by_field_name("name")
+            .and_then(|name| leading_identifier(&name, source)),
+    }
+}
+
+fn path_root_of_path(node: &tree_sitter::Node<'_>, source: &[u8]) -> Option<String> {
+    match node.kind() {
+        "scoped_identifier" | "scoped_type_identifier" => path_root(node, source),
+        _ => leading_identifier(node, source),
+    }
+}
+
+fn leading_identifier(node: &tree_sitter::Node<'_>, source: &[u8]) -> Option<String> {
+    if node.kind() != "identifier" {
+        return None;
+    }
+    node.utf8_text(source).ok().map(str::to_owned)
+}
+
+fn token_tree_roots(
+    node: &tree_sitter::Node<'_>,
+    source: &[u8],
+    found: &mut Vec<(String, Span)>,
+    seen: &mut HashSet<String>,
+) {
+    let mut cursor = node.walk();
+    let children: Vec<tree_sitter::Node<'_>> = node.children(&mut cursor).collect();
+    for (index, child) in children.iter().enumerate() {
+        if child.kind() != "identifier" {
+            continue;
+        }
+        let followed_by_path_separator = children
+            .get(index + 1)
+            .is_some_and(|next| next.kind() == "::");
+        let continues_a_path = index >= 2
+            && children[index - 1].kind() == "::"
+            && matches!(children[index - 2].kind(), "identifier" | ">");
+        if !followed_by_path_separator || continues_a_path {
+            continue;
+        }
+        if let Ok(name) = child.utf8_text(source) {
+            push_crate_root(name.to_owned(), child, found, seen);
+        }
+    }
+}
+
+fn is_crate_name(name: &str) -> bool {
+    !NON_CRATE_ROOTS.contains(&name)
+        && name.starts_with(|first: char| first.is_ascii_lowercase() || first == '_')
 }
 
 /// Returns the text of the `visibility_modifier` child of `node`, if present.
