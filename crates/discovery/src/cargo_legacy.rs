@@ -7,10 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use cargo_toml::Manifest;
-use soll_core::{
-    vfs::Vfs,
-    workspace::WorkspacePackage,
-};
+use soll_core::{vfs::Vfs, workspace::WorkspacePackage};
 
 use crate::cargo::{
     build_package, extract_crate_metadata, normalise_name, parse_member_manifest, CargoCrateMap,

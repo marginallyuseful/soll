@@ -395,7 +395,10 @@ fn read_manifest(path: &Path, vfs: &dyn Vfs) -> Option<Manifest> {
 ///
 /// Returns `None` only when the manifest has no `[package]` section (nested
 /// virtual workspace — silently ignored).
-pub(crate) fn extract_crate_metadata(crate_dir: &Path, manifest: &Manifest) -> Option<CrateMetadata> {
+pub(crate) fn extract_crate_metadata(
+    crate_dir: &Path,
+    manifest: &Manifest,
+) -> Option<CrateMetadata> {
     let prod_deps = collect_path_deps(&manifest.dependencies, crate_dir);
     let dev_deps = collect_path_deps(&manifest.dev_dependencies, crate_dir);
     let lib_path = manifest.lib.as_ref().and_then(|lib| lib.path.clone());

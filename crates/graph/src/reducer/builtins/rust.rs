@@ -23,8 +23,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use soll_core::path::{normalize_path, RootRelativePath};
-use soll_core::{AnnotationKey, FileId, TypeTag, WorkspaceTopology};
 use soll_core::WorkspacePackage;
+use soll_core::{AnnotationKey, FileId, TypeTag, WorkspaceTopology};
 use soll_discovery::cargo::{
     build_cargo_crate_map, cargo_member_dirs, cargo_package_metadata, CargoCrateMap,
 };
@@ -533,15 +533,13 @@ impl RustReducer {
         })
     }
 
-    fn main_candidate(
-        &self,
-        request: &Request,
-        ctx: &ReducerContext<'_>,
-    ) -> Option<Candidate> {
+    fn main_candidate(&self, request: &Request, ctx: &ReducerContext<'_>) -> Option<Candidate> {
         let lookup = self
             .main_lookup
             .get_or_init(|| MainLookup::build(ctx.root, ctx.topology, ctx.vfs));
-        let info = lookup.crate_map.find_owning_crate(request.from_rel.as_str())?;
+        let info = lookup
+            .crate_map
+            .find_owning_crate(request.from_rel.as_str())?;
         let mut workspace_crates: HashMap<String, PathBuf> =
             lookup.topology_crates.iter().cloned().collect();
         add_dependencies(&mut workspace_crates, info);
@@ -552,15 +550,15 @@ impl RustReducer {
     }
 
     fn new_candidates(&self, request: &Request, ctx: &ReducerContext<'_>) -> Vec<Candidate> {
-        let crate_map = self
-            .crate_map
-            .get_or_init(|| CrateMap::build(
+        let crate_map = self.crate_map.get_or_init(|| {
+            CrateMap::build(
                 ctx.root,
                 ctx.topology,
                 &build_cargo_crate_map(ctx.root, ctx.vfs),
                 ctx.vfs,
                 false,
-            ));
+            )
+        });
         let Some(info) = self.owning_crate(crate_map, &request.from_rel, &request.from_abs, ctx)
         else {
             return Vec::new();

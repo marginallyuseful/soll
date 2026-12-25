@@ -181,6 +181,64 @@ fn affected(root: &Path, changed: &str) -> Selection {
     }
 }
 
+fn inspect_edges(root: &Path, file: &str, main_rule: bool) -> BTreeSet<String> {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_soll"));
+    command
+        .args(["inspect", "--no-cache", file])
+        .current_dir(root);
+    if main_rule {
+        command.env("SOLL_RUST_LOOKUP", "main");
+    }
+    let output = command.output().expect("spawn soll binary");
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+        panic!(
+            "soll inspect output was not valid JSON: {error}\nstderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+    json["data"]["edges"]
+        .as_array()
+        .map(|edges| {
+            edges
+                .iter()
+                .filter(|edge| edge["kind"] != "Unresolved")
+                .map(|edge| {
+                    format!(
+                        "{} -> {} ({})",
+                        edge["from"].as_str().unwrap_or_default(),
+                        edge["to"].as_str().unwrap_or_default(),
+                        edge["rawSpecifier"].as_str().unwrap_or_default()
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn rust_files(root: &Path) -> Vec<String> {
+    let output = Command::new("git")
+        .args(["ls-files", "*.rs"])
+        .current_dir(root)
+        .output()
+        .expect("spawn git");
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+fn assert_edges_include_main_rule(root: &Path) {
+    for file in rust_files(root) {
+        let head = inspect_edges(root, &file, false);
+        let main: BTreeSet<String> = inspect_edges(root, &file, true);
+        let missing: Vec<&String> = main.difference(&head).collect();
+        assert!(
+            missing.is_empty(),
+            "edges of the rule of main missing from the edges of inspect {file}: {missing:?}"
+        );
+    }
+}
+
 fn set(items: &str, separator: char) -> BTreeSet<String> {
     items
         .split(separator)
@@ -211,6 +269,7 @@ fn check(files: Files, sub: &str, rows: &[Row]) {
 fn check_with_links(files: Files, links: &[(&str, &str)], sub: &str, rows: &[Row]) {
     let repo = committed_with_links(&files, links, sub);
     let root = repo.path().join(sub);
+    assert_edges_include_main_rule(&root);
     for (changed, others, filters) in rows {
         let selection = affected(&root, changed);
         let mut expected_files = set(others, ' ');
@@ -950,4 +1009,135 @@ fn layout_fixture_package_included_by_member_test() {
         ),
     ]);
     check(files, "", ROWS_FIXTURE_PACKAGE_INCLUDED);
+}
+
+fn lib7(dir: &str, name: &str, extra: &str) -> Files {
+    vec![
+        file(&prefixed(dir, "Cargo.toml"), &manifest(name, extra)),
+        file(&prefixed(dir, "src/lib.rs"), "pub mod dep;\n"),
+        file(
+            &prefixed(dir, "src/dep.rs"),
+            "pub fn v() -> u32 {\n    7\n}\n",
+        ),
+    ]
+}
+
+fn cargo_test_exit(root: &Path) -> i32 {
+    let target = TempDir::new().expect("create target dir");
+    Command::new("cargo")
+        .args(["test", "--offline", "--workspace", "--no-fail-fast"])
+        .env("CARGO_TARGET_DIR", target.path())
+        .current_dir(root)
+        .output()
+        .expect("spawn cargo test")
+        .status
+        .code()
+        .expect("cargo test exit code")
+}
+
+fn lost_selection(files: Files, links: &[(&str, &str)], changed: &str, test_file: &str) {
+    let repo = committed_with_links(&files, links, "");
+    let root = repo.path();
+    assert_eq!(cargo_test_exit(root), 0, "cargo test before the break");
+    let path = root.join(changed);
+    let source = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, source.replace("    7\n", "    8\n")).unwrap();
+    assert_eq!(cargo_test_exit(root), 101, "cargo test after the break");
+    std::fs::write(&path, source).unwrap();
+    assert!(
+        affected(root, changed).files.contains(test_file),
+        "a change of {changed} must select {test_file}"
+    );
+    assert_edges_include_main_rule(root);
+}
+
+const INC_TEST: &str = "use util::dep::v;\n#[test]\nfn inc() {\n    assert_eq!(v(), 7);\n}\n";
+
+#[test]
+fn lost_selection_alias_equals_the_name_of_a_path_dependency_outside_the_members() {
+    let alias = "[dependencies]\nutil = { package = \"other\", path = \"../other\" }\n";
+    let outside = "[dependencies]\nutil = { path = \"../../vendor/util\" }\n";
+    let mut files = with_manifest(
+        "Cargo.toml",
+        workspace(&["crates/*"], "", None),
+        vec![
+            lib7("crates/other", "other", ""),
+            lib7("crates/x", "x", alias),
+            lib7("crates/y", "y", outside),
+            lib7("vendor/util", "util", ""),
+        ],
+    );
+    files.push(file("crates/x/tests/inc.rs", INC_TEST));
+    files.push(file(
+        "crates/y/src/lib.rs",
+        "pub mod dep;\npub use util::dep::v as u;\n",
+    ));
+    lost_selection(
+        files,
+        &[],
+        "crates/other/src/dep.rs",
+        "crates/x/tests/inc.rs",
+    );
+}
+
+fn fixture_package(name: &str, use_line: &str) -> Files {
+    vec![
+        file("crates/a/tests/fixtures/s/Cargo.toml", &manifest(name, "")),
+        file("crates/a/tests/fixtures/s/src/lib.rs", ""),
+        file(
+            "crates/a/tests/fixtures/s/h.rs",
+            &format!("{use_line}\npub fn check() {{\n    assert_eq!(v(), 7);\n}}\n"),
+        ),
+        file(
+            "crates/a/tests/inc.rs",
+            "#[path = \"fixtures/s/h.rs\"]\nmod h;\n#[test]\nfn inc() {\n    h::check();\n}\n",
+        ),
+    ]
+}
+
+#[test]
+fn lost_selection_fixture_package_uses_an_alias_of_the_member() {
+    let alias = "[dependencies]\nalias = { package = \"b\", path = \"../b\" }\n";
+    let mut files = with_manifest(
+        "Cargo.toml",
+        workspace(&["crates/a", "crates/b"], "", None),
+        vec![lib7("crates/a", "a", alias), lib7("crates/b", "b", "")],
+    );
+    files.extend(fixture_package("sample", "use alias::dep::v;"));
+    lost_selection(files, &[], "crates/b/src/dep.rs", "crates/a/tests/inc.rs");
+}
+
+#[test]
+fn lost_selection_fixture_package_has_the_name_of_the_member() {
+    let mut files = with_manifest(
+        "Cargo.toml",
+        workspace(&["crates/a"], "", None),
+        vec![lib7("crates/a", "a", "")],
+    );
+    files.extend(fixture_package("a", "use a::dep::v;"));
+    lost_selection(files, &[], "crates/a/src/dep.rs", "crates/a/tests/inc.rs");
+}
+
+#[test]
+fn lost_selection_symlinked_member_inside_another_member() {
+    let foo = "[dependencies]\nfoo = { path = \"../foo\" }\n";
+    let mut files = with_manifest(
+        "Cargo.toml",
+        workspace(&["crates/a", "crates/foo", "crates/link"], "", None),
+        vec![
+            lib7("crates/foo", "foo", ""),
+            lib7("crates/a", "a", ""),
+            lib7("crates/a/vendor/x", "x", foo),
+        ],
+    );
+    files.push(file(
+        "crates/a/vendor/x/tests/inc.rs",
+        "use foo::dep::v;\n#[test]\nfn inc() {\n    assert_eq!(v(), 7);\n}\n",
+    ));
+    lost_selection(
+        files,
+        &[("crates/link", "a/vendor/x")],
+        "crates/foo/src/dep.rs",
+        "crates/a/vendor/x/tests/inc.rs",
+    );
 }
