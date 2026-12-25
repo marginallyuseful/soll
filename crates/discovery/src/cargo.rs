@@ -210,6 +210,25 @@ pub fn cargo_member_dirs(root: &Path, vfs: &dyn Vfs) -> Option<Vec<PathBuf>> {
     Some(members)
 }
 
+pub fn cargo_filter_member_dirs(root: &Path, vfs: &dyn Vfs) -> Option<Vec<PathBuf>> {
+    let own = cargo_member_dirs(root, vfs)?;
+    let root_manifest = read_manifest(&root.join("Cargo.toml"), vfs)?;
+    if root_manifest.workspace.is_some() {
+        return Some(own);
+    }
+    let root = normalize_path(root);
+    let parent = root.ancestors().skip(1).find(|dir| {
+        read_manifest(&dir.join("Cargo.toml"), vfs)
+            .is_some_and(|manifest| manifest.workspace.is_some())
+    });
+    Some(
+        parent
+            .and_then(|dir| cargo_member_dirs(dir, vfs))
+            .filter(|dirs| dirs.contains(&root))
+            .unwrap_or(own),
+    )
+}
+
 fn has_glob(pattern: &str) -> bool {
     pattern.contains(['*', '?', '['])
 }

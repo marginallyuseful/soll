@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use soll_core::path::normalize_path;
 use soll_core::{AnnotationKey, FileId, TypeTag, Vfs};
-use soll_discovery::cargo::{canonical_dir, cargo_member_dirs};
+use soll_discovery::cargo::{canonical_dir, cargo_filter_member_dirs};
 use soll_facts::custom::rust_test::{
     RUST_ITEM_MACRO_CALLS, RUST_MACRO_TEST_COUNT, RUST_OVERSIZED, RUST_TEST_MACRO_DEFS,
 };
@@ -121,8 +121,8 @@ impl EnrichmentReducer for RustTestFilterEnricher {
             RefCell::new(HashMap::new());
         let all_facts: Vec<&FileFact> = ctx.facts.iter().map(|(_, fact)| fact).collect();
         let test_macros = TestMacros::collect(&all_facts);
-        let member_dirs: Option<HashSet<PathBuf>> =
-            cargo_member_dirs(ctx.root, ctx.vfs).map(|dirs| {
+        let member_dirs: Option<HashSet<PathBuf>> = cargo_filter_member_dirs(ctx.root, ctx.vfs)
+            .map(|dirs| {
                 dirs.into_iter()
                     .flat_map(|dir| [canonical_dir(&dir), dir])
                     .collect()
