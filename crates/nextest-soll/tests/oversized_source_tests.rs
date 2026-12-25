@@ -91,8 +91,7 @@ fn a_changed_source_file_above_the_parse_limit_runs_its_package_and_warns() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(0), "{stderr}");
     assert_eq!(
-        stdout,
-        "fake-cargo nextest run -p alpha-pkg --no-tests=pass -E package(alpha-pkg)",
+        stdout, "fake-cargo nextest run -p alpha-pkg --no-tests=pass -E package(alpha-pkg)",
         "{stdout}\n{stderr}"
     );
     assert!(

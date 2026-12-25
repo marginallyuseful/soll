@@ -207,6 +207,22 @@ fn root_change_with_user_args(user_args: &[&str]) -> Output {
 }
 
 #[test]
+fn each_package_flag_names_the_folder_of_the_member_on_disk() {
+    let repository = repository(&root_workspace());
+    let root = std::fs::canonicalize(repository.path()).expect("canonical root");
+    let output = run_with_fake_cargo(repository.path(), &["--changed", "src/dep.rs"]);
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let root = root.display();
+    let expected = format!("-p path+file://{root}/crates/m#m -p path+file://{root}#rootpkg ");
+    assert!(
+        stdout.contains(&expected),
+        "{stdout}\n{}",
+        stderr_of(&output)
+    );
+}
+
+#[test]
 fn a_source_change_in_a_workspace_with_a_root_package_covers_the_workspace() {
     let output = root_change_with(&[]);
 
@@ -289,7 +305,7 @@ fn a_lone_exclude_flag_of_the_user_adds_the_workspace_flag_to_a_filtered_run() {
 
     assert_command(
         &output,
-        &filtered("-p m -p rootpkg ", ROOT_FILTER, " --exclude m"),
+        &filtered("--workspace ", ROOT_FILTER, " --exclude m"),
     );
 }
 
@@ -299,7 +315,7 @@ fn a_lone_exclude_flag_with_an_equals_sign_adds_the_workspace_flag_to_a_filtered
 
     assert_command(
         &output,
-        &filtered("-p m -p rootpkg ", ROOT_FILTER, " --exclude=m"),
+        &filtered("--workspace ", ROOT_FILTER, " --exclude=m"),
     );
 }
 
