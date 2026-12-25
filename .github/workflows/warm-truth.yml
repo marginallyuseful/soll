@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  truth:
+  repro:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -20,38 +20,26 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Build the two heads
+      - name: Build the head and one variant for each stored input
         run: |
           mkdir -p "$WORK/bin"
-          cp .github/warm-truth/diagnose.py "$WORK/measure.py"
-          for side in head:7aeeb931; do
-            git checkout -qf "${side#*:}"
+          cp .github/warm-truth/repro.py "$WORK/repro.py"
+          git checkout -qf 7768afda
+          file=crates/graph/src/cached_builder.rs
+          build() {
             cargo build --bin soll
-            cp target/debug/soll "$WORK/bin/${side%:*}"
-          done
-      - name: Compare warm and cold selections
-        run: python3 "$WORK/measure.py"
-  red:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Run the new tests without the fix
-        run: |
-          git checkout -qf 7aeeb931
-          git checkout -q origin/rattle/warm-cache-topology -- crates/cli/tests/warm_cache_topology_cli_tests.rs
-          cargo test -p soll-cli --test warm_cache_topology_cli_tests
-  real:
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Run the gated tests with a real cargo-nextest
-        run: |
-          curl -LsSf https://get.nexte.st/0.9.154/linux | tar zxf - -C "$HOME/.cargo/bin"
-          git checkout -qf f873d81b4e0d484009b371a6b7dc0eb82ab6a48a
-          SOLL_REAL_NEXTEST=1 cargo test -p nextest-soll --test workspace_flag_tests -- real_run
+            cp target/debug/soll "$WORK/bin/$1"
+            git checkout -qf "$file"
+          }
+          variant() {
+            sed -i "$2" "$file"
+            git diff --quiet "$file" && exit 1
+            build "$1"
+          }
+          build head
+          variant no-resolution-reuse 's/let entries = surviving_resolution_entries(manifest, file_set, dirty_tree)?;/return None; #[allow(unreachable_code)] let entries = surviving_resolution_entries(manifest, file_set, dirty_tree)?;/'
+          variant no-facts-blob-cache 's/\.map(|gc| gc\.as_ref() as &dyn BlobCache),/.filter(|_| false).map(|gc| gc.as_ref() as \&dyn BlobCache),/'
+          variant no-interner-seed 's/\.filter(|_| !tracked_path_deleted \&\& !has_restored)/.filter(|_| false)/'
+          variant no-graph-cache 's/let mut cached_graph = (!has_restored/let mut cached_graph = (false \&\& !has_restored/'
+      - name: Find the smallest history with a miss
+        run: python3 "$WORK/repro.py"
