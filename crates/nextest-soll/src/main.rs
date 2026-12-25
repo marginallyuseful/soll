@@ -372,7 +372,10 @@ fn member_specs(root: &Path, filter: &str) -> Option<Vec<String>> {
             members
                 .iter()
                 .find(|member| member.name == name)
-                .map(|member| package_spec(&member.path, name))
+                .map(|member| {
+                    let dir: PathBuf = root.join(&member.path).components().collect();
+                    package_spec(&dir, name)
+                })
         })
         .collect()
 }
