@@ -43,3 +43,15 @@ jobs:
           git checkout -qf 7aeeb931
           git checkout -q origin/rattle/warm-cache-topology -- crates/cli/tests/warm_cache_topology_cli_tests.rs
           cargo test -p soll-cli --test warm_cache_topology_cli_tests
+  real:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Run the gated tests with a real cargo-nextest
+        run: |
+          curl -LsSf https://get.nexte.st/0.9.154/linux | tar zxf - -C "$HOME/.cargo/bin"
+          git checkout -qf f873d81b4e0d484009b371a6b7dc0eb82ab6a48a
+          SOLL_REAL_NEXTEST=1 cargo test -p nextest-soll --test workspace_flag_tests -- real_run
