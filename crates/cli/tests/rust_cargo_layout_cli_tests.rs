@@ -1212,3 +1212,80 @@ fn lost_selection_warm_cache_after_a_path_dependency_moves() {
         "warm run {warm:?} lost files of the cold run {cold:?}"
     );
 }
+
+const MEMBER_TEST: &str = "use b::dep::v;\n#[test]\nfn inc() {\n    assert_eq!(v(), 7);\n}\n";
+
+fn nextest_lists_with_workspace(root: &Path, expression: &str) {
+    let output = Command::new("cargo")
+        .args([
+            "nextest",
+            "list",
+            "--offline",
+            "--workspace",
+            "-E",
+            expression,
+        ])
+        .env("CARGO_TARGET_DIR", root.join("target"))
+        .current_dir(root)
+        .output()
+        .expect("spawn cargo nextest list");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("inc"),
+        "cargo nextest list --workspace -E '{expression}' listed no test:\n{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn soll_root_is_a_member_folder(files: Files) {
+    let repo = committed_with_links(&files, &[], "app");
+    let root = repo.path().join("app");
+    let changed = "b/src/dep.rs";
+    assert_eq!(cargo_test_exit(&root), 0, "cargo test before the break");
+    let source = std::fs::read_to_string(root.join(changed)).unwrap();
+    std::fs::write(root.join(changed), source.replace("    7\n", "    8\n")).unwrap();
+    assert_eq!(cargo_test_exit(&root), 101, "cargo test after the break");
+    std::fs::write(root.join(changed), source).unwrap();
+
+    let selection = affected(&root, changed);
+    assert!(
+        selection.files.contains("b/tests/inc.rs"),
+        "a change of {changed} must select b/tests/inc.rs: {:?}",
+        selection.files
+    );
+    assert!(
+        selection.filters.contains("package(b) & binary(inc)"),
+        "filters of a change of {changed}: {:?}",
+        selection.filters
+    );
+    if std::env::var_os("SOLL_REAL_NEXTEST").is_some() {
+        for expression in &selection.filters {
+            nextest_lists_with_workspace(&root, expression);
+        }
+    }
+}
+
+#[test]
+fn lost_filter_soll_root_is_a_member_folder_with_a_path_dependency_below() {
+    let mut files = with_manifest(
+        "Cargo.toml",
+        workspace(&["app"], "", None),
+        vec![
+            lib7("app/b", "b", ""),
+            lib7("app", "a", "[dependencies]\nb = { path = \"b\" }\n"),
+        ],
+    );
+    files.push(file("app/b/tests/inc.rs", MEMBER_TEST));
+    soll_root_is_a_member_folder(files);
+}
+
+#[test]
+fn lost_filter_soll_root_is_a_member_folder_with_an_explicit_member_below() {
+    let mut files = with_manifest(
+        "Cargo.toml",
+        workspace(&["app", "app/b"], "", None),
+        vec![lib7("app/b", "b", ""), lib7("app", "a", "")],
+    );
+    files.push(file("app/b/tests/inc.rs", MEMBER_TEST));
+    soll_root_is_a_member_folder(files);
+}
