@@ -92,7 +92,7 @@ fn a_changed_source_file_above_the_parse_limit_runs_its_package_and_warns() {
     assert_eq!(output.status.code(), Some(0), "{stderr}");
     assert_eq!(
         stdout.trim(),
-        "fake-cargo nextest run --no-tests=pass -E package(alpha-pkg)",
+        "fake-cargo nextest run --workspace --no-tests=pass -E package(alpha-pkg)",
         "{stdout}\n{stderr}"
     );
     assert!(
@@ -110,7 +110,7 @@ fn a_changed_source_file_within_the_parse_limit_runs_its_module_without_warning(
     assert_eq!(output.status.code(), Some(0), "{stderr}");
     assert_eq!(
         stdout.trim(),
-        "fake-cargo nextest run --no-tests=pass -E package(alpha-pkg) & test(/^small::/)",
+        "fake-cargo nextest run --workspace --no-tests=pass -E package(alpha-pkg) & test(/^small::/)",
         "{stdout}\n{stderr}"
     );
     assert!(!stderr.contains("warning"), "{stderr}");
@@ -181,7 +181,7 @@ fn a_changed_test_helper_runs_the_test_binaries_that_import_it() {
 
     assert_eq!(
         selected(&output),
-        "fake-cargo nextest run --no-tests=pass -E package(alpha-pkg) & binary(it) | package(alpha-pkg) & binary(other)"
+        "fake-cargo nextest run --workspace --no-tests=pass -E package(alpha-pkg) & binary(it) | package(alpha-pkg) & binary(other)"
     );
     assert_eq!(warnings(&output), "");
 }
@@ -192,7 +192,7 @@ fn a_changed_bench_file_with_a_test_runs_its_package() {
 
     assert_eq!(
         selected(&output),
-        "fake-cargo nextest run --no-tests=pass -E package(alpha-pkg)"
+        "fake-cargo nextest run --workspace --no-tests=pass -E package(alpha-pkg)"
     );
     assert_eq!(warnings(&output), "");
 }
@@ -203,7 +203,7 @@ fn a_changed_example_file_with_a_test_runs_its_package() {
 
     assert_eq!(
         selected(&output),
-        "fake-cargo nextest run --no-tests=pass -E package(alpha-pkg)"
+        "fake-cargo nextest run --workspace --no-tests=pass -E package(alpha-pkg)"
     );
     assert_eq!(warnings(&output), "");
 }
@@ -231,7 +231,7 @@ fn an_oversized_bench_file_runs_its_package_and_the_warning_says_so() {
 
     assert_eq!(
         selected(&output),
-        "fake-cargo nextest run --no-tests=pass -E package(alpha-pkg)"
+        "fake-cargo nextest run --workspace --no-tests=pass -E package(alpha-pkg)"
     );
     assert_eq!(
         warnings(&output),
@@ -250,7 +250,7 @@ fn an_oversized_test_binary_root_runs_only_its_binary_and_the_warning_says_so() 
 
     assert_eq!(
         selected(&output),
-        "fake-cargo nextest run --no-tests=pass -E package(alpha-pkg) & binary(it)"
+        "fake-cargo nextest run --workspace --no-tests=pass -E package(alpha-pkg) & binary(it)"
     );
     assert_eq!(
         warnings(&output),
@@ -269,7 +269,7 @@ fn an_oversized_test_helper_runs_the_binaries_that_import_it_and_the_warning_say
 
     assert_eq!(
         selected(&output),
-        "fake-cargo nextest run --no-tests=pass -E package(alpha-pkg) & binary(it) | package(alpha-pkg) & binary(other)"
+        "fake-cargo nextest run --workspace --no-tests=pass -E package(alpha-pkg) & binary(it) | package(alpha-pkg) & binary(other)"
     );
     assert_eq!(
         warnings(&output),
@@ -298,7 +298,7 @@ fn a_changed_source_file_that_is_too_deep_runs_its_package_and_warns() {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
         selected(&output),
-        "fake-cargo nextest run --no-tests=pass -E package(alpha-pkg)"
+        "fake-cargo nextest run --workspace --no-tests=pass -E package(alpha-pkg)"
     );
     assert_eq!(
         warnings(&output),
