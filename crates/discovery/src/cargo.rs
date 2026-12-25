@@ -133,10 +133,29 @@ impl CargoCrateMap {
 /// can safely probe without aborting.
 pub fn build_cargo_crate_map(root: &Path, vfs: &dyn Vfs) -> CargoCrateMap {
     let mut map = CargoCrateMap::new();
+    let root_manifest = read_manifest(&root.join("Cargo.toml"), vfs);
+    let inherited = inherited_dependencies(root, root_manifest.as_ref());
     for crate_dir in cargo_member_dirs(root, vfs).unwrap_or_default() {
-        collect_member_metadata(&crate_dir, vfs, &mut map);
+        collect_member_metadata(&crate_dir, inherited, vfs, &mut map);
     }
     map
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct InheritedDependencies<'a> {
+    root: &'a Path,
+    dependencies: &'a DepsSet,
+}
+
+pub(crate) fn inherited_dependencies<'a>(
+    root: &'a Path,
+    root_manifest: Option<&'a Manifest>,
+) -> Option<InheritedDependencies<'a>> {
+    let workspace = root_manifest?.workspace.as_ref()?;
+    Some(InheritedDependencies {
+        root,
+        dependencies: &workspace.dependencies,
+    })
 }
 
 /// Returns the absolute directories of the packages that belong to the Cargo workspace at `root`.
@@ -378,8 +397,13 @@ pub(crate) fn normalise_name(name: &str) -> String {
 }
 
 /// Collects the metadata of the package in `crate_dir`.
-fn collect_member_metadata(crate_dir: &Path, vfs: &dyn Vfs, map: &mut CargoCrateMap) {
-    if let Some((name, meta)) = read_package_metadata(crate_dir, vfs) {
+fn collect_member_metadata(
+    crate_dir: &Path,
+    inherited: Option<InheritedDependencies<'_>>,
+    vfs: &dyn Vfs,
+    map: &mut CargoCrateMap,
+) {
+    if let Some((name, meta)) = read_package_metadata(crate_dir, inherited, vfs) {
         map.insert(name, meta);
     }
 }
@@ -387,10 +411,14 @@ fn collect_member_metadata(crate_dir: &Path, vfs: &dyn Vfs, map: &mut CargoCrate
 /// Reads the manifest of `crate_dir` and returns the normalised crate name and its metadata.
 ///
 /// Returns `None` when the manifest is missing, unparsable or has no `[package]` table.
-fn read_package_metadata(crate_dir: &Path, vfs: &dyn Vfs) -> Option<(String, CrateMetadata)> {
+fn read_package_metadata(
+    crate_dir: &Path,
+    inherited: Option<InheritedDependencies<'_>>,
+    vfs: &dyn Vfs,
+) -> Option<(String, CrateMetadata)> {
     let manifest = read_manifest(&crate_dir.join("Cargo.toml"), vfs)?;
     let package = manifest.package.as_ref()?;
-    let meta = extract_crate_metadata(crate_dir, &manifest)?;
+    let meta = extract_crate_metadata(crate_dir, &manifest, inherited)?;
     Some((normalise_name(package.name()), meta))
 }
 
@@ -399,7 +427,7 @@ fn read_package_metadata(crate_dir: &Path, vfs: &dyn Vfs) -> Option<(String, Cra
 /// Used for a package that is not a workspace member, for example a standalone
 /// crate below the root. Returns `None` when `crate_dir` holds no package manifest.
 pub fn cargo_package_metadata(crate_dir: &Path, vfs: &dyn Vfs) -> Option<CrateMetadata> {
-    read_package_metadata(crate_dir, vfs).map(|(_, meta)| meta)
+    read_package_metadata(crate_dir, None, vfs).map(|(_, meta)| meta)
 }
 
 fn read_manifest(path: &Path, vfs: &dyn Vfs) -> Option<Manifest> {
@@ -414,9 +442,10 @@ fn read_manifest(path: &Path, vfs: &dyn Vfs) -> Option<Manifest> {
 pub(crate) fn extract_crate_metadata(
     crate_dir: &Path,
     manifest: &Manifest,
+    inherited: Option<InheritedDependencies<'_>>,
 ) -> Option<CrateMetadata> {
-    let prod_deps = collect_path_deps(&manifest.dependencies, crate_dir);
-    let dev_deps = collect_path_deps(&manifest.dev_dependencies, crate_dir);
+    let prod_deps = collect_path_deps(&manifest.dependencies, crate_dir, inherited);
+    let dev_deps = collect_path_deps(&manifest.dev_dependencies, crate_dir, inherited);
     let lib_path = manifest.lib.as_ref().and_then(|lib| lib.path.clone());
 
     Some(CrateMetadata {
@@ -433,20 +462,33 @@ pub(crate) fn extract_crate_metadata(
 /// - `Dependency::Detailed` with `path = "..."` — included; the path is
 ///   resolved relative to `crate_dir` and canonicalised with `normalize_path`.
 /// - `Dependency::Detailed` without a path — skipped (registry or git dep).
-/// - `Dependency::Inherited` — skipped (workspace inheritance; path is in the
-///   root manifest, not the member, so we cannot resolve it here).
+/// - `Dependency::Inherited` — included when the `[workspace.dependencies]`
+///   entry of the same name has a path; the path is resolved relative to the
+///   workspace root.
 ///
 /// When a `package` key is present the local alias is used as the map key
 /// (e.g. `my_serde = { package = "serde", path = "../serde" }` → key `my_serde`).
 /// Otherwise the dependency name from the TOML table key is used.
-fn collect_path_deps(deps: &DepsSet, crate_dir: &Path) -> HashMap<String, PathBuf> {
+fn collect_path_deps(
+    deps: &DepsSet,
+    crate_dir: &Path,
+    inherited: Option<InheritedDependencies<'_>>,
+) -> HashMap<String, PathBuf> {
     let mut map = HashMap::new();
 
     for (dep_name, dep) in deps {
-        let detail = match dep {
-            Dependency::Detailed(detail) => detail,
-            // Simple version string or inherited workspace dep — no local path.
-            _ => continue,
+        let (detail, base_dir) = match dep {
+            Dependency::Detailed(detail) => (detail.as_ref(), crate_dir),
+            Dependency::Inherited(_) => {
+                let Some(inherited) = inherited else {
+                    continue;
+                };
+                match inherited.dependencies.get(dep_name) {
+                    Some(Dependency::Detailed(detail)) => (detail.as_ref(), inherited.root),
+                    _ => continue,
+                }
+            }
+            Dependency::Simple(_) => continue,
         };
 
         let path_str = match detail.path.as_deref() {
@@ -461,7 +503,7 @@ fn collect_path_deps(deps: &DepsSet, crate_dir: &Path) -> HashMap<String, PathBu
         let local_name = normalise_name(dep_name);
 
         // Resolve relative to the crate directory and normalise the path.
-        let resolved = soll_core::path::normalize_path(&crate_dir.join(path_str));
+        let resolved = soll_core::path::normalize_path(&base_dir.join(path_str));
         map.insert(local_name, resolved);
     }
 

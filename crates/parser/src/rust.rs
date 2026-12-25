@@ -432,6 +432,7 @@ impl LanguageParser for RustParser {
             &mut rust_kinds,
             &mut imports,
         );
+        add_relative_path_imports(&root, source_bytes, interner, &mut rust_kinds, &mut imports);
 
         if !rust_kinds.is_empty() {
             annotations.set_map(&RUST_KIND, &rust_kinds);
@@ -492,6 +493,197 @@ fn add_qualified_path_imports(
             is_dynamic: false,
             span,
         });
+    }
+}
+
+fn add_relative_path_imports(
+    root: &tree_sitter::Node<'_>,
+    source: &[u8],
+    interner: &mut Interner,
+    rust_kinds: &mut HashMap<String, String>,
+    imports: &mut Vec<ImportRecord>,
+) {
+    for (kind, specifier, span) in relative_paths(root, source, interner) {
+        if rust_kinds.contains_key(&specifier) {
+            continue;
+        }
+        rust_kinds.insert(specifier.clone(), kind.as_str().to_owned());
+        imports.push(ImportRecord {
+            all_specifiers_type: false,
+            specifier: ModuleSpecifier::new(interner.intern(&specifier)),
+            names: vec![],
+            default: None,
+            namespace: None,
+            is_type_only: false,
+            is_side_effect: false,
+            is_dynamic: false,
+            span,
+        });
+    }
+}
+
+fn relative_paths(
+    root: &tree_sitter::Node<'_>,
+    source: &[u8],
+    interner: &mut Interner,
+) -> Vec<(RustKind, String, Span)> {
+    let mut found = Vec::new();
+    let mut pending = vec![*root];
+    while let Some(node) = pending.pop() {
+        match node.kind() {
+            "use_declaration" => {
+                let nested = node
+                    .parent()
+                    .is_some_and(|parent| parent.kind() != "source_file");
+                if nested {
+                    nested_use_paths(&node, source, interner, &mut found);
+                }
+                continue;
+            }
+            "scoped_identifier" | "scoped_type_identifier" if is_outermost_path(&node) => {
+                if let Ok(text) = node.utf8_text(source) {
+                    let segments = path_segments(text);
+                    push_relative(&segments, &node, &mut found);
+                }
+            }
+            "token_tree" => token_tree_relative_paths(&node, source, &mut found),
+            _ => {}
+        }
+        let mut cursor = node.walk();
+        pending.extend(node.children(&mut cursor));
+    }
+    found
+}
+
+fn nested_use_paths(
+    node: &tree_sitter::Node<'_>,
+    source: &[u8],
+    interner: &mut Interner,
+    found: &mut Vec<(RustKind, String, Span)>,
+) {
+    let Some(argument) = node.child_by_field_name("argument") else {
+        return;
+    };
+    let mut kinds = HashMap::new();
+    let mut records = Vec::new();
+    extract_use_tree(
+        &argument,
+        source,
+        node_span(node),
+        "",
+        interner,
+        &mut kinds,
+        &mut records,
+    );
+    for record in records {
+        let specifier = record.specifier.resolve(interner);
+        let keyword = match kinds.get(specifier).map(String::as_str) {
+            Some("CrateRelative") => "crate",
+            Some("SuperRelative") => "super",
+            _ => continue,
+        };
+        let module_path = specifier
+            .strip_suffix(GLOB_SPECIFIER_SUFFIX)
+            .unwrap_or(specifier);
+        let mut segments = vec![keyword.to_owned()];
+        segments.extend(path_segments(module_path));
+        push_relative(&segments, node, found);
+    }
+}
+
+fn is_outermost_path(node: &tree_sitter::Node<'_>) -> bool {
+    !node.parent().is_some_and(|parent| {
+        matches!(
+            parent.kind(),
+            "scoped_identifier" | "scoped_type_identifier"
+        ) && parent
+            .child_by_field_name("path")
+            .is_some_and(|path| path.id() == node.id())
+    })
+}
+
+fn path_segments(text: &str) -> Vec<String> {
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    let before_generics = compact.split('<').next().unwrap_or_default();
+    before_generics
+        .split("::")
+        .take_while(|segment| !segment.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn inline_module_depth(node: &tree_sitter::Node<'_>) -> usize {
+    std::iter::successors(node.parent(), |parent| parent.parent())
+        .filter(|ancestor| ancestor.kind() == "mod_item")
+        .count()
+}
+
+fn push_relative(
+    segments: &[String],
+    node: &tree_sitter::Node<'_>,
+    found: &mut Vec<(RustKind, String, Span)>,
+) {
+    let Some((first, rest)) = segments.split_first() else {
+        return;
+    };
+    let relative = match first.as_str() {
+        "crate" if !rest.is_empty() => Some((RustKind::CrateRelative, rest.join("::"))),
+        "super" => super_path(segments, inline_module_depth(node)),
+        _ => None,
+    };
+    if let Some((kind, specifier)) = relative {
+        found.push((kind, specifier, node_span(node)));
+    }
+}
+
+fn super_path(segments: &[String], depth: usize) -> Option<(RustKind, String)> {
+    let ups = segments
+        .iter()
+        .take_while(|segment| *segment == "super")
+        .count();
+    let tail = &segments[ups..];
+    if ups <= depth || tail.is_empty() {
+        return None;
+    }
+    let mut specifier: Vec<&str> = vec!["super"; ups - depth - 1];
+    specifier.extend(tail.iter().map(String::as_str));
+    Some((RustKind::SuperRelative, specifier.join("::")))
+}
+
+fn token_tree_relative_paths(
+    node: &tree_sitter::Node<'_>,
+    source: &[u8],
+    found: &mut Vec<(RustKind, String, Span)>,
+) {
+    let mut cursor = node.walk();
+    let children: Vec<tree_sitter::Node<'_>> = node.children(&mut cursor).collect();
+    for (index, child) in children.iter().enumerate() {
+        if !matches!(child.kind(), "crate" | "super") {
+            continue;
+        }
+        let continues_a_path = index >= 1 && children[index - 1].kind() == "::";
+        if continues_a_path {
+            continue;
+        }
+        let mut segments = Vec::new();
+        let mut position = index;
+        while let Some(token) = children.get(position) {
+            let Ok(text) = token.utf8_text(source) else {
+                break;
+            };
+            segments.push(text.to_owned());
+            let separated = children
+                .get(position + 1)
+                .is_some_and(|next| next.kind() == "::");
+            let named = children
+                .get(position + 2)
+                .is_some_and(|next| matches!(next.kind(), "identifier" | "super"));
+            if !(separated && named) {
+                break;
+            }
+            position += 2;
+        }
+        push_relative(&segments, child, found);
     }
 }
 
@@ -602,7 +794,10 @@ fn token_tree_roots(
             .is_some_and(|next| next.kind() == "::");
         let continues_a_path = index >= 2
             && children[index - 1].kind() == "::"
-            && matches!(children[index - 2].kind(), "identifier" | ">");
+            && matches!(
+                children[index - 2].kind(),
+                "identifier" | ">" | "crate" | "super" | "self"
+            );
         if !followed_by_path_separator || continues_a_path {
             continue;
         }
