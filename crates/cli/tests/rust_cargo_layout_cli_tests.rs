@@ -1,0 +1,809 @@
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::process::Command;
+
+use tempfile::TempDir;
+
+type Files = Vec<(String, String)>;
+type Row = (&'static str, &'static str, &'static str);
+
+fn file(path: &str, content: &str) -> (String, String) {
+    (path.to_string(), content.to_string())
+}
+
+fn manifest(name: &str, extra: &str) -> String {
+    format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n{extra}")
+}
+
+fn unit_test(name: &str) -> String {
+    format!("#[cfg(test)]\nmod tests {{\n    #[test]\n    fn {name}() {{}}\n}}\n")
+}
+
+fn prefixed(dir: &str, path: &str) -> String {
+    if dir.is_empty() {
+        path.to_string()
+    } else {
+        format!("{dir}/{path}")
+    }
+}
+
+fn krate(dir: &str, name: &str, extra: &str, uses: &[&str]) -> Files {
+    let identifier = name.replace('-', "_");
+    let imports: String = uses
+        .iter()
+        .map(|used| format!("use {used}::dep as _d{used};\n"))
+        .collect();
+    vec![
+        file(&prefixed(dir, "Cargo.toml"), &manifest(name, extra)),
+        file(
+            &prefixed(dir, "src/lib.rs"),
+            &format!(
+                "pub mod dep;\n{imports}{}",
+                unit_test(&format!("l_{identifier}"))
+            ),
+        ),
+        file(
+            &prefixed(dir, "src/dep.rs"),
+            &format!("pub fn v() {{}}\n{}", unit_test("t")),
+        ),
+        file(
+            &prefixed(dir, "tests/it.rs"),
+            &format!("use {identifier}::dep;\n#[test]\nfn i() {{}}\n"),
+        ),
+    ]
+}
+
+fn bare_krate(dir: &str, name: &str) -> Files {
+    vec![
+        file(&prefixed(dir, "Cargo.toml"), &manifest(name, "")),
+        file(&prefixed(dir, "src/lib.rs"), "pub mod dep;\n"),
+        file(&prefixed(dir, "src/dep.rs"), "pub fn v() {}\n"),
+    ]
+}
+
+fn workspace(members: &[&str], extra: &str, root_package: Option<String>) -> String {
+    let list: Vec<String> = members
+        .iter()
+        .map(|member| format!("\"{member}\""))
+        .collect();
+    format!(
+        "{}[workspace]\nmembers = [{}]\n{extra}",
+        root_package.unwrap_or_default(),
+        list.join(", ")
+    )
+}
+
+fn with_manifest(manifest_path: &str, content: String, parts: Vec<Files>) -> Files {
+    let mut files: Files = parts.into_iter().flatten().collect();
+    files.push(file(manifest_path, &content));
+    files
+}
+
+fn nested_workspace() -> Files {
+    let mut files = krate("sub/a", "a", "[dependencies]\nb.workspace = true\n", &["b"]);
+    files.extend(krate("sub/b", "b", "", &[]));
+    files.push(file(
+        "sub/Cargo.toml",
+        &workspace(
+            &["a", "b"],
+            "[workspace.dependencies]\nb = { path = \"b\" }\n",
+            None,
+        ),
+    ));
+    files
+}
+
+fn git(root: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .expect("spawn git");
+    assert!(
+        output.status.success(),
+        "git {} failed: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn committed(files: &[(String, String)], sub: &str) -> TempDir {
+    let dir = TempDir::new().expect("create temp dir");
+    for (path, content) in files {
+        let full = dir.path().join(path);
+        std::fs::create_dir_all(full.parent().expect("fixture path has a parent")).unwrap();
+        std::fs::write(full, content).unwrap();
+    }
+    let root = dir.path().join(sub);
+    git(&root, &["init", "--initial-branch=main"]);
+    git(&root, &["config", "user.email", "test@test.com"]);
+    git(&root, &["config", "user.name", "Test"]);
+    git(&root, &["config", "commit.gpgsign", "false"]);
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-m", "init"]);
+    dir
+}
+
+struct Selection {
+    files: BTreeSet<String>,
+    filters: BTreeSet<String>,
+}
+
+fn affected(root: &Path, changed: &str) -> Selection {
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args([
+            "affected",
+            "--no-cache",
+            "--task",
+            "test",
+            "--changed",
+            changed,
+        ])
+        .current_dir(root)
+        .output()
+        .expect("spawn soll binary");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let json: serde_json::Value = serde_json::from_str(&stdout).unwrap_or_else(|error| {
+        panic!(
+            "soll output was not valid JSON: {error}\nstdout: {stdout}\nstderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+    let entries = json["data"]["files"]
+        .as_array()
+        .expect("files must be an array");
+    Selection {
+        files: entries
+            .iter()
+            .map(|entry| entry["path"].as_str().expect("path").to_string())
+            .collect(),
+        filters: entries
+            .iter()
+            .filter_map(|entry| entry["annotations"]["rust.nextest_filter"].as_str())
+            .map(str::to_string)
+            .collect(),
+    }
+}
+
+fn set(items: &str, separator: char) -> BTreeSet<String> {
+    items
+        .split(separator)
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn nextest_accepts(root: &Path, expression: &str) {
+    let output = Command::new("cargo")
+        .args(["nextest", "list", "--offline", "-E", expression])
+        .env("CARGO_TARGET_DIR", root.join("target"))
+        .current_dir(root)
+        .output()
+        .expect("spawn cargo nextest list");
+    assert!(
+        output.status.success(),
+        "cargo nextest list -E '{expression}' failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn check(files: Files, sub: &str, rows: &[Row]) {
+    let repo = committed(&files, sub);
+    let root = repo.path().join(sub);
+    for (changed, others, filters) in rows {
+        let selection = affected(&root, changed);
+        let mut expected_files = set(others, ' ');
+        expected_files.insert(changed.to_string());
+        assert_eq!(
+            selection.files, expected_files,
+            "files selected by a change of {changed}"
+        );
+        assert_eq!(
+            selection.filters,
+            set(filters, ';'),
+            "filters of a change of {changed}"
+        );
+        if std::env::var_os("SOLL_REAL_NEXTEST").is_some() && root.join("Cargo.toml").is_file() {
+            for expression in &selection.filters {
+                nextest_accepts(&root, expression);
+            }
+        }
+    }
+}
+
+#[rustfmt::skip]
+const ROWS_VIRT_GLOB_EXCLUDE: &[Row] = &[
+    ("crates/a/src/dep.rs", "crates/a/src/lib.rs crates/a/tests/it.rs", "package(a); package(a) & binary(it); package(a) & test(/^dep::/)"),
+    ("crates/a/src/lib.rs", "crates/a/tests/it.rs", "package(a); package(a) & binary(it)"),
+    ("crates/a/tests/it.rs", "", "package(a) & binary(it)"),
+    ("crates/x/src/dep.rs", "crates/x/src/lib.rs crates/x/tests/it.rs", ""),
+    ("crates/x/src/lib.rs", "crates/x/tests/it.rs", ""),
+    ("crates/x/tests/it.rs", "", ""),
+];
+
+#[test]
+fn layout_virt_glob_exclude() {
+    let files = with_manifest(
+        "Cargo.toml",
+        workspace(&["crates/*"], "exclude = [\"crates/x\"]\n", None),
+        vec![
+            krate("crates/a", "a", "", &[]),
+            krate("crates/x", "x", "", &[]),
+        ],
+    );
+    check(files, "", ROWS_VIRT_GLOB_EXCLUDE);
+}
+
+#[rustfmt::skip]
+const ROWS_VIRT_GLOB_PATTERN: &[Row] = &[
+    ("crates/bar/src/dep.rs", "crates/bar/src/lib.rs crates/bar/tests/it.rs", ""),
+    ("crates/bar/src/lib.rs", "crates/bar/tests/it.rs", ""),
+    ("crates/bar/tests/it.rs", "", ""),
+    ("crates/foo-a/src/dep.rs", "crates/foo-a/src/lib.rs crates/foo-a/tests/it.rs", "package(foo-a); package(foo-a) & binary(it); package(foo-a) & test(/^dep::/)"),
+    ("crates/foo-a/src/lib.rs", "crates/foo-a/tests/it.rs", "package(foo-a); package(foo-a) & binary(it)"),
+    ("crates/foo-a/tests/it.rs", "", "package(foo-a) & binary(it)"),
+];
+
+#[test]
+fn layout_virt_glob_pattern() {
+    let files = with_manifest(
+        "Cargo.toml",
+        workspace(&["crates/foo-*"], "", None),
+        vec![
+            krate("crates/foo-a", "foo-a", "", &[]),
+            krate("crates/bar", "bar", "", &[]),
+        ],
+    );
+    check(files, "", ROWS_VIRT_GLOB_PATTERN);
+}
+
+#[rustfmt::skip]
+const ROWS_VIRT_STANDALONE: &[Row] = &[
+    ("crates/a/src/dep.rs", "crates/a/src/lib.rs crates/a/tests/it.rs", "package(a); package(a) & binary(it); package(a) & test(/^dep::/)"),
+    ("crates/a/src/lib.rs", "crates/a/tests/it.rs", "package(a); package(a) & binary(it)"),
+    ("crates/a/tests/it.rs", "", "package(a) & binary(it)"),
+    ("tools/s/src/dep.rs", "", ""),
+    ("tools/s/src/lib.rs", "", ""),
+    ("tools/s/tests/it.rs", "", ""),
+];
+
+#[test]
+fn layout_virt_standalone() {
+    let files = with_manifest(
+        "Cargo.toml",
+        workspace(&["crates/*"], "", None),
+        vec![
+            krate("crates/a", "a", "", &[]),
+            krate("tools/s", "s", "[workspace]\n", &[]),
+        ],
+    );
+    check(files, "", ROWS_VIRT_STANDALONE);
+}
+
+#[rustfmt::skip]
+const ROWS_ROOT_EXCLUDE: &[Row] = &[
+    ("src/dep.rs", "src/lib.rs tests/it.rs", "package(root); package(root) & binary(it); package(root) & test(/^dep::/)"),
+    ("src/lib.rs", "tests/it.rs", "package(root); package(root) & binary(it)"),
+    ("tests/it.rs", "", "package(root) & binary(it)"),
+    ("tools/t/src/dep.rs", "tools/t/src/lib.rs", ""),
+    ("tools/t/src/lib.rs", "", ""),
+    ("tools/t/tests/it.rs", "", ""),
+];
+
+#[test]
+fn layout_root_exclude() {
+    let files = with_manifest(
+        "Cargo.toml",
+        workspace(&[], "exclude = [\"tools/t\"]\n", Some(manifest("root", ""))),
+        vec![krate("", "root", "", &[]), krate("tools/t", "t", "", &[])],
+    );
+    check(files, "", ROWS_ROOT_EXCLUDE);
+}
+
+#[rustfmt::skip]
+const ROWS_ROOT_GLOB_EXCLUDE: &[Row] = &[
+    ("crates/a/src/dep.rs", "crates/a/src/lib.rs crates/a/tests/it.rs", "package(a); package(a) & binary(it); package(a) & test(/^dep::/)"),
+    ("crates/a/src/lib.rs", "crates/a/tests/it.rs", "package(a); package(a) & binary(it)"),
+    ("crates/a/tests/it.rs", "", "package(a) & binary(it)"),
+    ("crates/x/src/dep.rs", "crates/x/src/lib.rs crates/x/tests/it.rs", ""),
+    ("crates/x/src/lib.rs", "crates/x/tests/it.rs", ""),
+    ("crates/x/tests/it.rs", "", ""),
+    ("src/dep.rs", "src/lib.rs tests/it.rs", "package(root); package(root) & binary(it); package(root) & test(/^dep::/)"),
+    ("src/lib.rs", "tests/it.rs", "package(root); package(root) & binary(it)"),
+    ("tests/it.rs", "", "package(root) & binary(it)"),
+];
+
+#[test]
+fn layout_root_glob_exclude() {
+    let files = with_manifest(
+        "Cargo.toml",
+        workspace(
+            &["crates/*"],
+            "exclude = [\"crates/x\"]\n",
+            Some(manifest("root", "")),
+        ),
+        vec![
+            krate("", "root", "", &[]),
+            krate("crates/a", "a", "", &[]),
+            krate("crates/x", "x", "", &[]),
+        ],
+    );
+    check(files, "", ROWS_ROOT_GLOB_EXCLUDE);
+}
+
+#[rustfmt::skip]
+const ROWS_MEMBER_OUTSIDE: &[Row] = &[
+    ("crates/a/src/dep.rs", "crates/a/src/lib.rs crates/a/tests/it.rs", "package(a); package(a) & binary(it); package(a) & test(/^dep::/)"),
+    ("crates/a/src/lib.rs", "crates/a/tests/it.rs", "package(a); package(a) & binary(it)"),
+    ("crates/a/tests/it.rs", "", "package(a) & binary(it)"),
+];
+
+#[test]
+fn layout_member_outside() {
+    let files = with_manifest(
+        "ws/Cargo.toml",
+        workspace(&["crates/*", "../x"], "", None),
+        vec![
+            krate(
+                "ws/crates/a",
+                "a",
+                "[dependencies]\nx = { path = \"../../../x\" }\n",
+                &["x"],
+            ),
+            krate("x", "x", "workspace = \"../ws\"\n", &[]),
+        ],
+    );
+    check(files, "ws", ROWS_MEMBER_OUTSIDE);
+}
+
+#[rustfmt::skip]
+const ROWS_MEMBER_OUTSIDE_ROOTPKG: &[Row] = &[
+    ("src/dep.rs", "src/lib.rs tests/it.rs", "package(root); package(root) & binary(it); package(root) & test(/^dep::/)"),
+    ("src/lib.rs", "tests/it.rs", "package(root); package(root) & binary(it)"),
+    ("tests/it.rs", "", "package(root) & binary(it)"),
+];
+
+#[test]
+fn layout_member_outside_rootpkg() {
+    let files = with_manifest(
+        "ws/Cargo.toml",
+        workspace(
+            &["../x"],
+            "",
+            Some(manifest(
+                "root",
+                "[dependencies]\nx = { path = \"../x\" }\n",
+            )),
+        ),
+        vec![
+            krate("ws", "root", "", &[]),
+            krate("x", "x", "workspace = \"../ws\"\n", &[]),
+        ],
+    );
+    check(files, "ws", ROWS_MEMBER_OUTSIDE_ROOTPKG);
+}
+
+#[rustfmt::skip]
+const ROWS_NESTED_WS_UNDER_ROOTPKG: &[Row] = &[
+    ("src/dep.rs", "src/lib.rs tests/it.rs", "package(root); package(root) & binary(it); package(root) & test(/^dep::/)"),
+    ("src/lib.rs", "tests/it.rs", "package(root); package(root) & binary(it)"),
+    ("sub/a/src/dep.rs", "sub/a/src/lib.rs", ""),
+    ("sub/a/src/lib.rs", "", ""),
+    ("sub/a/tests/it.rs", "", ""),
+    ("sub/b/src/dep.rs", "sub/b/src/lib.rs", ""),
+    ("sub/b/src/lib.rs", "", ""),
+    ("sub/b/tests/it.rs", "", ""),
+    ("tests/it.rs", "", "package(root) & binary(it)"),
+];
+
+#[test]
+fn layout_nested_ws_under_rootpkg() {
+    let files = with_manifest(
+        "Cargo.toml",
+        manifest("root", ""),
+        vec![krate("", "root", "", &[]), nested_workspace()],
+    );
+    check(files, "", ROWS_NESTED_WS_UNDER_ROOTPKG);
+}
+
+#[rustfmt::skip]
+const ROWS_NESTED_WS_UNDER_VIRTUAL: &[Row] = &[
+    ("crates/r/src/dep.rs", "crates/r/src/lib.rs crates/r/tests/it.rs", "package(r); package(r) & binary(it); package(r) & test(/^dep::/)"),
+    ("crates/r/src/lib.rs", "crates/r/tests/it.rs", "package(r); package(r) & binary(it)"),
+    ("crates/r/tests/it.rs", "", "package(r) & binary(it)"),
+    ("sub/a/src/dep.rs", "", ""),
+    ("sub/a/src/lib.rs", "", ""),
+    ("sub/a/tests/it.rs", "", ""),
+    ("sub/b/src/dep.rs", "", ""),
+    ("sub/b/src/lib.rs", "", ""),
+    ("sub/b/tests/it.rs", "", ""),
+];
+
+#[test]
+fn layout_nested_ws_under_virtual() {
+    let files = with_manifest(
+        "Cargo.toml",
+        workspace(&["crates/*"], "exclude = [\"sub\"]\n", None),
+        vec![krate("crates/r", "r", "", &[]), nested_workspace()],
+    );
+    check(files, "", ROWS_NESTED_WS_UNDER_VIRTUAL);
+}
+
+#[rustfmt::skip]
+const ROWS_NESTED_WS_UNDER_ROOTWS: &[Row] = &[
+    ("src/dep.rs", "src/lib.rs tests/it.rs", "package(root); package(root) & binary(it); package(root) & test(/^dep::/)"),
+    ("src/lib.rs", "tests/it.rs", "package(root); package(root) & binary(it)"),
+    ("sub/a/src/dep.rs", "sub/a/src/lib.rs", ""),
+    ("sub/a/src/lib.rs", "", ""),
+    ("sub/a/tests/it.rs", "", ""),
+    ("sub/b/src/dep.rs", "sub/b/src/lib.rs", ""),
+    ("sub/b/src/lib.rs", "", ""),
+    ("sub/b/tests/it.rs", "", ""),
+    ("tests/it.rs", "", "package(root) & binary(it)"),
+];
+
+#[test]
+fn layout_nested_ws_under_rootws() {
+    let files = with_manifest(
+        "Cargo.toml",
+        workspace(&[], "exclude = [\"sub\"]\n", Some(manifest("root", ""))),
+        vec![krate("", "root", "", &[]), nested_workspace()],
+    );
+    check(files, "", ROWS_NESTED_WS_UNDER_ROOTWS);
+}
+
+#[rustfmt::skip]
+const ROWS_STANDALONE_TREE: &[Row] = &[
+    ("ex/demo/src/dep.rs", "ex/demo/src/lib.rs", ""),
+    ("ex/demo/src/lib.rs", "", ""),
+    ("ex/demo/tests/it.rs", "", ""),
+    ("ex/helper/src/dep.rs", "ex/demo/src/lib.rs ex/helper/src/lib.rs", ""),
+    ("ex/helper/src/lib.rs", "ex/demo/src/lib.rs", ""),
+    ("ex/helper/tests/it.rs", "", ""),
+    ("src/dep.rs", "src/lib.rs tests/it.rs", "package(root); package(root) & binary(it); package(root) & test(/^dep::/)"),
+    ("src/lib.rs", "tests/it.rs", "package(root); package(root) & binary(it)"),
+    ("tests/it.rs", "", "package(root) & binary(it)"),
+];
+
+#[test]
+fn layout_standalone_tree() {
+    let files = with_manifest(
+        "Cargo.toml",
+        manifest("root", ""),
+        vec![
+            krate("", "root", "", &[]),
+            krate(
+                "ex/demo",
+                "demo",
+                "[dependencies]\nhelper = { path = \"../helper\" }\n[workspace]\n",
+                &["helper"],
+            ),
+            krate("ex/helper", "helper", "", &[]),
+        ],
+    );
+    check(files, "", ROWS_STANDALONE_TREE);
+}
+
+#[rustfmt::skip]
+const ROWS_DEFAULT_MEMBERS: &[Row] = &[
+    ("crates/a/src/dep.rs", "crates/a/src/lib.rs crates/a/tests/it.rs", "package(a); package(a) & binary(it); package(a) & test(/^dep::/)"),
+    ("crates/a/src/lib.rs", "crates/a/tests/it.rs", "package(a); package(a) & binary(it)"),
+    ("crates/a/tests/it.rs", "", "package(a) & binary(it)"),
+    ("crates/b/src/dep.rs", "crates/b/src/lib.rs crates/b/tests/it.rs", "package(b); package(b) & binary(it); package(b) & test(/^dep::/)"),
+    ("crates/b/src/lib.rs", "crates/b/tests/it.rs", "package(b); package(b) & binary(it)"),
+    ("crates/b/tests/it.rs", "", "package(b) & binary(it)"),
+];
+
+#[test]
+fn layout_default_members() {
+    let files = with_manifest(
+        "Cargo.toml",
+        workspace(&["crates/*"], "default-members = [\"crates/a\"]\n", None),
+        vec![
+            krate("crates/a", "a", "", &[]),
+            krate("crates/b", "b", "", &[]),
+        ],
+    );
+    check(files, "", ROWS_DEFAULT_MEMBERS);
+}
+
+#[rustfmt::skip]
+const ROWS_VIRT_IMPLICIT_PATHDEP: &[Row] = &[
+    ("crates/a/src/dep.rs", "crates/a/src/lib.rs crates/a/tests/it.rs", "package(a); package(a) & binary(it); package(a) & test(/^dep::/)"),
+    ("crates/a/src/lib.rs", "crates/a/tests/it.rs", "package(a); package(a) & binary(it)"),
+    ("crates/a/tests/it.rs", "", "package(a) & binary(it)"),
+    ("shared/src/dep.rs", "crates/a/src/lib.rs crates/a/tests/it.rs shared/src/lib.rs shared/tests/it.rs", "package(a); package(a) & binary(it); package(s); package(s) & binary(it); package(s) & test(/^dep::/)"),
+    ("shared/src/lib.rs", "crates/a/src/lib.rs crates/a/tests/it.rs shared/tests/it.rs", "package(a); package(a) & binary(it); package(s); package(s) & binary(it)"),
+    ("shared/tests/it.rs", "", "package(s) & binary(it)"),
+];
+
+#[test]
+fn layout_virt_implicit_pathdep() {
+    let files = with_manifest(
+        "Cargo.toml",
+        workspace(&["crates/a"], "", None),
+        vec![
+            krate(
+                "crates/a",
+                "a",
+                "[dependencies]\ns = { path = \"../../shared\" }\n",
+                &["s"],
+            ),
+            krate("shared", "s", "", &[]),
+        ],
+    );
+    check(files, "", ROWS_VIRT_IMPLICIT_PATHDEP);
+}
+
+#[rustfmt::skip]
+const ROWS_VIRT_PATHDEP_EXCLUDED: &[Row] = &[
+    ("crates/a/src/dep.rs", "crates/a/src/lib.rs crates/a/tests/it.rs", "package(a); package(a) & binary(it); package(a) & test(/^dep::/)"),
+    ("crates/a/src/lib.rs", "crates/a/tests/it.rs", "package(a); package(a) & binary(it)"),
+    ("crates/a/tests/it.rs", "", "package(a) & binary(it)"),
+    ("vendor/v/src/dep.rs", "", ""),
+    ("vendor/v/src/lib.rs", "crates/a/src/lib.rs crates/a/tests/it.rs", "package(a); package(a) & binary(it)"),
+    ("vendor/v/tests/it.rs", "", ""),
+];
+
+#[test]
+fn layout_virt_pathdep_excluded() {
+    let files = with_manifest(
+        "Cargo.toml",
+        workspace(&["crates/*"], "exclude = [\"vendor\"]\n", None),
+        vec![
+            krate(
+                "crates/a",
+                "a",
+                "[dependencies]\nv = { path = \"../../vendor/v\" }\n",
+                &["v"],
+            ),
+            krate("vendor/v", "v", "", &[]),
+        ],
+    );
+    check(files, "", ROWS_VIRT_PATHDEP_EXCLUDED);
+}
+
+#[rustfmt::skip]
+const ROWS_DSTAR: &[Row] = &[
+    ("crates/g/a/dep.rs", "crates/g/a/lib.rs", ""),
+    ("crates/g/a/lib.rs", "", ""),
+    ("crates/g/lib.rs", "", ""),
+];
+
+#[test]
+fn layout_dstar() {
+    let files = {
+        let library = "[lib]\npath = \"lib.rs\"\n";
+        let mut files = vec![file("Cargo.toml", &workspace(&["crates/**"], "", None))];
+        files.push(file("crates/g/a/Cargo.toml", &manifest("a", library)));
+        files.push(file(
+            "crates/g/a/lib.rs",
+            &format!("mod dep;\n{}", unit_test("a")),
+        ));
+        files.push(file("crates/g/a/dep.rs", &unit_test("t")));
+        files.push(file("crates/g/Cargo.toml", &manifest("g", library)));
+        files.push(file("crates/g/lib.rs", &unit_test("g")));
+        files
+    };
+    check(files, "", ROWS_DSTAR);
+}
+
+#[rustfmt::skip]
+const ROWS_STARSTAR_AND_Q: &[Row] = &[
+    ("crates/g/a/src/dep.rs", "crates/g/a/src/lib.rs crates/g/a/tests/it.rs", "package(a); package(a) & binary(it); package(a) & test(/^dep::/)"),
+    ("crates/g/a/src/lib.rs", "crates/g/a/tests/it.rs", "package(a); package(a) & binary(it)"),
+    ("crates/g/a/tests/it.rs", "", "package(a) & binary(it)"),
+    ("x1/a/src/dep.rs", "x1/a/src/lib.rs x1/a/tests/it.rs", "package(xa); package(xa) & binary(it); package(xa) & test(/^dep::/)"),
+    ("x1/a/src/lib.rs", "x1/a/tests/it.rs", "package(xa); package(xa) & binary(it)"),
+    ("x1/a/tests/it.rs", "", "package(xa) & binary(it)"),
+    ("y/z/src/dep.rs", "y/z/src/lib.rs y/z/tests/it.rs", "package(yz); package(yz) & binary(it); package(yz) & test(/^dep::/)"),
+    ("y/z/src/lib.rs", "y/z/tests/it.rs", "package(yz); package(yz) & binary(it)"),
+    ("y/z/tests/it.rs", "", "package(yz) & binary(it)"),
+];
+
+#[test]
+fn layout_starstar_and_q() {
+    let files = with_manifest(
+        "Cargo.toml",
+        workspace(&["crates/*/*", "x?/a", "y/?"], "", None),
+        vec![
+            krate("crates/g/a", "a", "", &[]),
+            krate("x1/a", "xa", "", &[]),
+            krate("y/z", "yz", "", &[]),
+        ],
+    );
+    check(files, "", ROWS_STARSTAR_AND_Q);
+}
+
+#[rustfmt::skip]
+const ROWS_CHARCLASS: &[Row] = &[
+    ("crates/a/src/dep.rs", "crates/a/src/lib.rs crates/a/tests/it.rs", "package(a); package(a) & binary(it); package(a) & test(/^dep::/)"),
+    ("crates/a/src/lib.rs", "crates/a/tests/it.rs", "package(a); package(a) & binary(it)"),
+    ("crates/a/tests/it.rs", "", "package(a) & binary(it)"),
+    ("crates/b/src/dep.rs", "crates/b/src/lib.rs crates/b/tests/it.rs", "package(b); package(b) & binary(it); package(b) & test(/^dep::/)"),
+    ("crates/b/src/lib.rs", "crates/b/tests/it.rs", "package(b); package(b) & binary(it)"),
+    ("crates/b/tests/it.rs", "", "package(b) & binary(it)"),
+    ("crates/c/src/dep.rs", "", ""),
+    ("crates/c/src/lib.rs", "", ""),
+    ("crates/c/tests/it.rs", "", ""),
+];
+
+#[test]
+fn layout_charclass() {
+    let files = with_manifest(
+        "Cargo.toml",
+        workspace(&["crates/[ab]"], "", None),
+        vec![
+            krate("crates/a", "a", "", &[]),
+            krate("crates/b", "b", "", &[]),
+            krate("crates/c", "cc", "", &[]),
+        ],
+    );
+    check(files, "", ROWS_CHARCLASS);
+}
+
+#[rustfmt::skip]
+const ROWS_VIRT_GLOB_BELOW_EXCLUDED_LITERAL: &[Row] = &[
+    ("crates/a/src/dep.rs", "crates/a/src/lib.rs crates/a/tests/it.rs", "package(a); package(a) & binary(it); package(a) & test(/^dep::/)"),
+    ("crates/a/src/lib.rs", "crates/a/tests/it.rs", "package(a); package(a) & binary(it)"),
+    ("crates/a/tests/it.rs", "", "package(a) & binary(it)"),
+    ("crates/x/y/src/dep.rs", "crates/x/y/src/lib.rs crates/x/y/tests/it.rs", "package(y); package(y) & binary(it); package(y) & test(/^dep::/)"),
+    ("crates/x/y/src/lib.rs", "crates/x/y/tests/it.rs", "package(y); package(y) & binary(it)"),
+    ("crates/x/y/tests/it.rs", "", "package(y) & binary(it)"),
+];
+
+#[test]
+fn layout_virt_glob_below_excluded_literal() {
+    let files = with_manifest(
+        "Cargo.toml",
+        workspace(
+            &["crates/*", "crates/x/y"],
+            "exclude = [\"crates/x\"]\n",
+            None,
+        ),
+        vec![
+            krate("crates/a", "a", "", &[]),
+            krate("crates/x/y", "y", "", &[]),
+        ],
+    );
+    check(files, "", ROWS_VIRT_GLOB_BELOW_EXCLUDED_LITERAL);
+}
+
+#[rustfmt::skip]
+const ROWS_NO_ROOT_TOML: &[Row] = &[
+    ("a/src/dep.rs", "", "package(a) & test(/^dep::/)"),
+    ("a/src/lib.rs", "", "package(a)"),
+    ("a/tests/it.rs", "", "package(a) & binary(it)"),
+    ("b/src/dep.rs", "", "package(b) & test(/^dep::/)"),
+    ("b/src/lib.rs", "", "package(b)"),
+    ("b/tests/it.rs", "", "package(b) & binary(it)"),
+];
+
+#[test]
+fn layout_no_root_toml() {
+    let files = {
+        let mut files = krate("a", "a", "", &[]);
+        files.extend(krate(
+            "b",
+            "b",
+            "[dependencies]\na = { path = \"../a\" }\n",
+            &["a"],
+        ));
+        files
+    };
+    check(files, "", ROWS_NO_ROOT_TOML);
+}
+
+#[rustfmt::skip]
+const ROWS_GLOB_DOT_SLASH: &[Row] = &[
+    ("crates/a/src/dep.rs", "crates/a/src/lib.rs crates/a/tests/it.rs", "package(a); package(a) & binary(it); package(a) & test(/^dep::/)"),
+    ("crates/a/src/lib.rs", "crates/a/tests/it.rs", "package(a); package(a) & binary(it)"),
+    ("crates/a/tests/it.rs", "", "package(a) & binary(it)"),
+    ("lit/src/dep.rs", "lit/src/lib.rs lit/tests/it.rs", "package(lit); package(lit) & binary(it); package(lit) & test(/^dep::/)"),
+    ("lit/src/lib.rs", "lit/tests/it.rs", "package(lit); package(lit) & binary(it)"),
+    ("lit/tests/it.rs", "", "package(lit) & binary(it)"),
+];
+
+#[test]
+fn layout_glob_dot_slash() {
+    let files = with_manifest(
+        "Cargo.toml",
+        workspace(&["./crates/*/", "./lit/"], "", None),
+        vec![
+            krate("crates/a", "a", "", &[]),
+            krate("lit", "lit", "", &[]),
+        ],
+    );
+    check(files, "", ROWS_GLOB_DOT_SLASH);
+}
+
+#[rustfmt::skip]
+const ROWS_V1_VIRTUAL_EXCLUDE_PATHDEP: &[Row] = &[
+    ("crates/a/src/dep.rs", "crates/a/src/lib.rs crates/a/tests/it.rs", "package(a); package(a) & binary(it); package(a) & test(/^dep::/)"),
+    ("crates/a/src/lib.rs", "crates/a/tests/it.rs", "package(a); package(a) & binary(it)"),
+    ("crates/a/tests/it.rs", "", "package(a) & binary(it)"),
+    ("crates/x/src/dep.rs", "crates/a/src/lib.rs crates/a/tests/it.rs crates/x/src/lib.rs", "package(a); package(a) & binary(it)"),
+    ("crates/x/src/lib.rs", "crates/a/src/lib.rs crates/a/tests/it.rs", "package(a); package(a) & binary(it)"),
+];
+
+#[test]
+fn layout_v1_virtual_exclude_pathdep() {
+    let files = with_manifest(
+        "Cargo.toml",
+        workspace(&["crates/*"], "exclude = [\"crates/x\"]\n", None),
+        vec![
+            krate(
+                "crates/a",
+                "a",
+                "[dependencies]\nx = { path = \"../x\" }\n",
+                &["x"],
+            ),
+            bare_krate("crates/x", "x"),
+        ],
+    );
+    check(files, "", ROWS_V1_VIRTUAL_EXCLUDE_PATHDEP);
+}
+
+#[rustfmt::skip]
+const ROWS_V2_VIRTUAL_GLOB_PATTERN_PATHDEP: &[Row] = &[
+    ("crates/a/src/dep.rs", "crates/a/src/lib.rs crates/a/tests/it.rs", "package(a); package(a) & binary(it); package(a) & test(/^dep::/)"),
+    ("crates/a/src/lib.rs", "crates/a/tests/it.rs", "package(a); package(a) & binary(it)"),
+    ("crates/a/tests/it.rs", "", "package(a) & binary(it)"),
+    ("crates/x/src/dep.rs", "crates/a/src/lib.rs crates/a/tests/it.rs crates/x/src/lib.rs", "package(a); package(a) & binary(it)"),
+    ("crates/x/src/lib.rs", "crates/a/src/lib.rs crates/a/tests/it.rs", "package(a); package(a) & binary(it)"),
+];
+
+#[test]
+fn layout_v2_virtual_glob_pattern_pathdep() {
+    let files = with_manifest(
+        "Cargo.toml",
+        workspace(&["crates/a*"], "exclude = [\"crates/x\"]\n", None),
+        vec![
+            krate(
+                "crates/a",
+                "a",
+                "[dependencies]\nx = { path = \"../x\" }\n",
+                &["x"],
+            ),
+            bare_krate("crates/x", "x"),
+        ],
+    );
+    check(files, "", ROWS_V2_VIRTUAL_GLOB_PATTERN_PATHDEP);
+}
+
+#[rustfmt::skip]
+const ROWS_R1_ROOTPKG_EXCLUDE_PATHDEP: &[Row] = &[
+    ("crates/a/src/dep.rs", "crates/a/src/lib.rs crates/a/tests/it.rs", "package(a); package(a) & binary(it); package(a) & test(/^dep::/)"),
+    ("crates/a/src/lib.rs", "crates/a/tests/it.rs", "package(a); package(a) & binary(it)"),
+    ("crates/a/tests/it.rs", "", "package(a) & binary(it)"),
+    ("crates/x/src/dep.rs", "crates/a/src/lib.rs crates/a/tests/it.rs crates/x/src/lib.rs", "package(a); package(a) & binary(it)"),
+    ("crates/x/src/lib.rs", "crates/a/src/lib.rs crates/a/tests/it.rs", "package(a); package(a) & binary(it)"),
+    ("src/lib.rs", "", ""),
+];
+
+#[test]
+fn layout_r1_rootpkg_exclude_pathdep() {
+    let files = {
+        let mut files = with_manifest(
+            "Cargo.toml",
+            workspace(
+                &["crates/*"],
+                "exclude = [\"crates/x\"]\n",
+                Some(manifest("root", "")),
+            ),
+            vec![
+                krate(
+                    "crates/a",
+                    "a",
+                    "[dependencies]\nx = { path = \"../x\" }\n",
+                    &["x"],
+                ),
+                bare_krate("crates/x", "x"),
+            ],
+        );
+        files.push(file("src/lib.rs", ""));
+        files
+    };
+    check(files, "", ROWS_R1_ROOTPKG_EXCLUDE_PATHDEP);
+}
