@@ -45,8 +45,8 @@ const RUST_KIND: AnnotationKey<HashMap<String, String>> =
 ///
 /// Defined locally because the parser crate's `RUST_PATH_OVERRIDE` constant is
 /// private. The key name and tag must match the parser's definition exactly.
-const RUST_PATH_OVERRIDE: AnnotationKey<HashMap<String, String>> =
-    AnnotationKey::new("rust.path_override", TypeTag::HashMapStringString);
+const RUST_PATH_OVERRIDE: AnnotationKey<HashMap<String, Vec<String>>> =
+    AnnotationKey::new("rust.path_override", TypeTag::HashMapStringVecString);
 
 // ── CrateMap ─────────────────────────────────────────────────────────────────
 
@@ -427,7 +427,9 @@ impl SpecifierReducer for RustReducer {
     /// 6. Parse the kind string into [`RustImportKind`] — return `Unresolved` if
     ///    the kind is absent or unrecognised.
     /// 7. Strip the `::*` suffix of a glob use to get the module path, and look
-    ///    up the optional `"rust.path_override"` annotation for that path.
+    ///    up the optional `"rust.path_override"` annotation for that path. It has
+    ///    one entry for each `mod` declaration of the name. The first declaration
+    ///    that resolves gives the resolution, and [`Self::extra_resolutions`] adds the others.
     /// 8. Build [`RustResolver`] with the owning crate's info and workspace deps.
     /// 9. Call `resolve_with_kind` and map the result.
     fn resolve_specifier(
@@ -440,10 +442,17 @@ impl SpecifierReducer for RustReducer {
             Ok(request) => request,
             Err(resolution) => return resolution,
         };
-        self.main_candidate(&request, ctx)
-            .map_or(SpecifierResolution::Unresolved, |candidate| {
-                self.resolve_candidate(&request, &candidate, ctx)
-            })
+        let Some(candidate) = self.main_candidate(&request, ctx) else {
+            return SpecifierResolution::Unresolved;
+        };
+        for path_override in &request.path_overrides {
+            let resolution =
+                self.resolve_candidate(&request, path_override.as_deref(), &candidate, ctx);
+            if resolution != SpecifierResolution::Unresolved {
+                return resolution;
+            }
+        }
+        SpecifierResolution::Unresolved
     }
 
     fn extra_resolutions(
@@ -452,21 +461,26 @@ impl SpecifierReducer for RustReducer {
         from_file: &Path,
         ctx: &mut ReducerContext<'_>,
     ) -> Vec<FileId> {
-        if self.mode == LookupMode::MainOnly {
-            return Vec::new();
-        }
         let Ok(request) = self.request(specifier, from_file, ctx) else {
             return Vec::new();
         };
-        let mut candidates = self.new_candidates(&request, ctx);
-        candidates.extend(self.main_candidate_with_dependencies_first(&request, ctx));
+        let mut candidates = Vec::new();
+        if request.path_overrides.len() > 1 {
+            candidates.extend(self.main_candidate(&request, ctx));
+        }
+        if self.mode == LookupMode::Additive {
+            candidates.extend(self.new_candidates(&request, ctx));
+            candidates.extend(self.main_candidate_with_dependencies_first(&request, ctx));
+        }
         let mut found: Vec<FileId> = Vec::new();
         for candidate in &candidates {
-            if let SpecifierResolution::Resolved { file_id } =
-                self.resolve_candidate(&request, candidate, ctx)
-            {
-                if !found.contains(&file_id) {
-                    found.push(file_id);
+            for path_override in &request.path_overrides {
+                if let SpecifierResolution::Resolved { file_id } =
+                    self.resolve_candidate(&request, path_override.as_deref(), candidate, ctx)
+                {
+                    if !found.contains(&file_id) {
+                        found.push(file_id);
+                    }
                 }
             }
         }
@@ -479,7 +493,7 @@ struct Request {
     from_abs: PathBuf,
     module_path: String,
     kind: RustImportKind,
-    path_override: Option<String>,
+    path_overrides: Vec<Option<String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -538,23 +552,32 @@ impl RustReducer {
             _ => return Err(SpecifierResolution::Unresolved),
         };
 
-        let path_override_map: Option<HashMap<String, String>> =
+        let path_override_map: Option<HashMap<String, Vec<String>>> =
             fact.annotations.get(&RUST_PATH_OVERRIDE);
         let module_path = specifier
             .strip_suffix(GLOB_SPECIFIER_SUFFIX)
             .unwrap_or(specifier)
             .to_owned();
-        let path_override = path_override_map
+        let path_overrides = path_override_map
             .as_ref()
             .and_then(|m| m.get(&module_path))
-            .cloned();
+            .filter(|entries| !entries.is_empty())
+            .map_or_else(
+                || vec![None],
+                |entries| {
+                    entries
+                        .iter()
+                        .map(|entry| (!entry.is_empty()).then(|| entry.clone()))
+                        .collect()
+                },
+            );
 
         Ok(Request {
             from_rel,
             from_abs,
             module_path,
             kind,
-            path_override,
+            path_overrides,
         })
     }
 
@@ -651,6 +674,7 @@ impl RustReducer {
     fn resolve_candidate(
         &self,
         request: &Request,
+        path_override: Option<&str>,
         candidate: &Candidate,
         ctx: &mut ReducerContext<'_>,
     ) -> SpecifierResolution {
@@ -666,7 +690,7 @@ impl RustReducer {
             &request.module_path,
             &request.from_abs,
             request.kind,
-            request.path_override.as_deref(),
+            path_override,
             ctx.interner,
             ctx.vfs,
         ) {
