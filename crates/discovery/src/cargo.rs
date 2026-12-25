@@ -475,21 +475,30 @@ impl WorkspaceDiscovery for CargoWorkspaceDiscovery {
         let Some(dirs) = cargo_member_dirs(root, vfs) else {
             return Ok(WorkspaceTopology::empty());
         };
-        let normalized_root = normalize_path(root);
-        let packages = dirs
-            .iter()
-            .filter_map(|dir| {
-                let rel_path = dir.strip_prefix(&normalized_root).ok()?;
-                let rel_path = if rel_path.as_os_str().is_empty() {
-                    PathBuf::from(".")
-                } else {
-                    rel_path.to_path_buf()
-                };
-                parse_member_manifest(root, &rel_path, &dir.join("Cargo.toml"), vfs)
-            })
-            .collect();
+        let packages = packages_of_dirs(root, &dirs, vfs);
         Ok(WorkspaceTopology::new(root.to_path_buf(), packages))
     }
+}
+
+pub fn cargo_member_packages(root: &Path, vfs: &dyn Vfs) -> Vec<WorkspacePackage> {
+    cargo_member_dirs(root, vfs)
+        .map(|dirs| packages_of_dirs(root, &dirs, vfs))
+        .unwrap_or_default()
+}
+
+fn packages_of_dirs(root: &Path, dirs: &[PathBuf], vfs: &dyn Vfs) -> Vec<WorkspacePackage> {
+    let normalized_root = normalize_path(root);
+    dirs.iter()
+        .filter_map(|dir| {
+            let rel_path = dir.strip_prefix(&normalized_root).ok()?;
+            let rel_path = if rel_path.as_os_str().is_empty() {
+                PathBuf::from(".")
+            } else {
+                rel_path.to_path_buf()
+            };
+            parse_member_manifest(root, &rel_path, &dir.join("Cargo.toml"), vfs)
+        })
+        .collect()
 }
 
 /// Parses a member's `Cargo.toml` and constructs a [`WorkspacePackage`].
