@@ -96,6 +96,30 @@ fn the_out_dir_gives_the_out_dir_kind() {
 }
 
 #[test]
+fn an_out_dir_with_another_unresolved_part_gives_the_out_dir_kind() {
+    assert_eq!(
+        includes("include!(concat!(env!(\"OUT_DIR\"), env!(\"NAME\")));"),
+        entries(&[("OutDir:", "include")])
+    );
+}
+
+#[test]
+fn an_option_env_of_another_name_is_unresolved() {
+    let found = includes("include_str!(option_env!(\"EXTRA\").unwrap());");
+
+    assert_eq!(found.len(), 1);
+    assert!(found.keys().all(|key| key.starts_with("Unresolved:")));
+}
+
+#[test]
+fn a_custom_macro_is_unresolved() {
+    let found = includes("include_str!(target!());");
+
+    assert_eq!(found.len(), 1);
+    assert!(found.keys().all(|key| key.starts_with("Unresolved:")));
+}
+
+#[test]
 fn another_variable_is_unresolved() {
     let found = includes("include!(env!(\"EXTRA\"));");
 

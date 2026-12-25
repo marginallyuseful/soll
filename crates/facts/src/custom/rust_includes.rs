@@ -13,7 +13,7 @@ use crate::custom::traits::{
 ///
 /// Each key is `<kind>:<path>` and each value is the macro name. The kind is
 /// `Relative` (a path relative to the directory of the file), `Manifest` (a path
-/// below `CARGO_MANIFEST_DIR`), `OutDir` (a path below `OUT_DIR`) or `Unresolved`
+/// below `CARGO_MANIFEST_DIR`), `OutDir` (an argument that names `OUT_DIR`) or `Unresolved`
 /// (any other argument, kept as its source text).
 pub const RUST_INCLUDES: AnnotationKey<HashMap<String, String>> =
     AnnotationKey::new("rust.includes", TypeTag::HashMapStringString);
@@ -125,7 +125,6 @@ fn record_call(
 enum Part {
     Literal(String),
     ManifestDir,
-    OutDir,
     Unknown,
 }
 
@@ -134,15 +133,15 @@ fn classify(raw: &str) -> (&'static str, String) {
         .get(1..raw.len().saturating_sub(1))
         .unwrap_or_default()
         .trim();
+    if inner.contains("\"OUT_DIR\"") {
+        return ("OutDir", String::new());
+    }
     let mut tokens = Tokens::new(inner);
     let Some(parts) = tokens.expression_list(0).filter(|_| tokens.at_end()) else {
         return ("Unresolved", inner.to_owned());
     };
     if parts.contains(&Part::Unknown) {
         return ("Unresolved", inner.to_owned());
-    }
-    if parts.contains(&Part::OutDir) {
-        return ("OutDir", String::new());
     }
     let manifest = parts.first() == Some(&Part::ManifestDir);
     if parts[usize::from(manifest)..]
@@ -289,7 +288,6 @@ impl Tokens {
                 }
                 vec![match variable.as_str() {
                     "CARGO_MANIFEST_DIR" => Part::ManifestDir,
-                    "OUT_DIR" => Part::OutDir,
                     _ => Part::Unknown,
                 }]
             }
