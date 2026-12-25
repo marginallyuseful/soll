@@ -1,0 +1,36 @@
+name: perf 264
+
+on:
+  push:
+    branches: [scratch/perf-264]
+
+permissions:
+  contents: read
+
+jobs:
+  profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      WORK: ${{ github.workspace }}/../perf
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+      CARGO_PROFILE_RELEASE_STRIP: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Build the variants
+        run: |
+          mkdir -p "$WORK/bin"
+          cp -r .github/perf264 "$WORK/scripts"
+          for v in main:origin/main before:7aeeb931 head:5e009ba0; do
+            git checkout -qf "${v#*:}"
+            cargo build --release -p soll-cli --bin soll
+            cp target/release/soll "$WORK/bin/${v%%:*}"
+          done
+          python3 "$WORK/scripts/instrument.py"
+          cargo build --release -p soll-cli --bin soll
+          cp target/release/soll "$WORK/bin/timed"
+      - name: Profile
+        run: bash "$WORK/scripts/profile.sh"
