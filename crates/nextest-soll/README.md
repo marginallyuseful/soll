@@ -41,6 +41,39 @@ cargo nextest-soll --base HEAD~1 -- --no-fail-fast --retries 2
 | `--exclude <PKG>` | Exclude package from test run (repeatable). |
 | `-- <ARGS>` | Arguments passed through to `cargo nextest run`. |
 
+## Package selection
+
+The adapter adds no `-p`. The nextest filter selects the tests, and cargo builds the packages that the command of `main` builds: `default-members`, else the root package, else every member.
+
+A filtered run adds `--workspace` when one of these is true:
+
+- the filter names a package that this command does not build;
+- you give `--exclude`, before or after `--`.
+
+The full-suite fallback passes `--workspace` unless your arguments choose packages or name a reused build.
+
+With `--archive-file` or `--binaries-metadata` after `--`, the adapter adds no package argument, because nextest reads the packages from the reused build. It then drops `--exclude` too: the filter still leaves out those packages, and the fallback runs them.
+
+The adapter reads only the `Cargo.toml` of the current folder. Run it from the folder of the workspace manifest.
+
+Your choice of packages after `--` decides which tests run, also in the fallback. These are a package choice:
+
+- `-p` or `--package`, also joined to `-r` or `-v`
+- `--workspace` or `--all`
+- `--manifest-path` of a manifest that is not the root manifest
+
+A lone `--exclude NAME` or `--exclude=NAME` after `--` is not a package choice. Cargo accepts `--exclude` only with `--workspace`, so the adapter adds `--workspace` in a workspace. The adapter adds it only once when you also give `--workspace` or `--all`.
+
+`-p` or `--package` together with `--exclude` after `--` is a package choice. The adapter adds no `--workspace`, and cargo rejects the command.
+
+With `--exclude` before `--` and your own package choice, the adapter adds `--workspace`. Cargo then ignores your choice and runs every package but the excluded ones.
+
+A root `Cargo.toml` without `[workspace]` (a single package, or a member folder of a parent workspace) gets no flag in a filtered run unless you give `--exclude` before `--`.
+
+## Limits
+
+With `--workspace`, cargo unifies the features of every member. Example: `m` enables `strict` on `rootpkg`, and a test of `rootpkg` has `cfg(not(feature = "strict"))`. When a test of `m` is selected too, the run does not build that test, and it passes.
+
 ## Fail-open behavior
 
 If any step fails (graph build, change detection, filter extraction), the adapter prints a warning to stderr and falls back to running nextest without filters (full suite). The test run is never broken because soll failed.

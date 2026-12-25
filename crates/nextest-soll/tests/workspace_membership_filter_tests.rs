@@ -52,21 +52,27 @@ fn git(root: &Path, args: &[&str]) {
 }
 
 fn nextest_list_accepts(root: &Path, expression: &str) {
-    let output = Command::new("cargo")
-        .args(["nextest", "list", "--offline", "-E", expression])
-        .env("CARGO_TARGET_DIR", root.join("target"))
-        .current_dir(root)
-        .output()
-        .expect("spawn cargo nextest list");
-    assert!(
-        output.status.success(),
-        "cargo nextest list -E '{expression}' failed:\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    eprintln!(
-        "nextest accepted -E '{expression}':\n{}",
-        String::from_utf8_lossy(&output.stdout)
-    );
+    for flags in [&[][..], &["--workspace"][..]] {
+        let output = Command::new("cargo")
+            .args(["nextest", "list", "--offline"])
+            .args(flags)
+            .args(["-E", expression])
+            .env("CARGO_TARGET_DIR", root.join("target"))
+            .current_dir(root)
+            .output()
+            .expect("spawn cargo nextest list");
+        assert!(
+            output.status.success(),
+            "cargo nextest list {} -E '{expression}' failed:\n{}",
+            flags.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        eprintln!(
+            "nextest accepted {} -E '{expression}':\n{}",
+            flags.join(" "),
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
 }
 
 fn run(files: &[(String, String)], changed: &str) -> Output {

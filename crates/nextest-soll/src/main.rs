@@ -27,12 +27,17 @@ use std::path::{Path, PathBuf};
 
 use clap::Parser;
 
-use nextest_soll::{compose_nextest_filter, extract_package_name, FilterFragment, RunDecision};
+use nextest_soll::{
+    compose_nextest_filter, extract_package_name, filter_packages, user_chose_packages,
+    FilterFragment, RunDecision,
+};
 use soll_cli::graph_builder::{build_graph_with_mode, GraphBuildOptions};
 use soll_core::config::SollConfig;
 use soll_core::vfs::OsFs;
 use soll_core::FileId;
-use soll_discovery::cargo::cargo_member_dirs;
+use soll_discovery::cargo::{
+    cargo_default_member_packages, cargo_member_dirs, cargo_root_has_workspace,
+};
 use soll_facts::custom::rust_test::RUST_OVERSIZED;
 use soll_facts::extract::{MAX_RUST_SYNTAX_DEPTH, MAX_TYPESCRIPT_PARSE_SIZE};
 use soll_graph::affected::AffectedSet;
@@ -315,6 +320,54 @@ fn oversized_warning(path: &str, filter: Option<&str>) -> String {
     )
 }
 
+const REUSE_BUILD_ARGS: [&str; 2] = ["--archive-file", "--binaries-metadata"];
+
+fn package_args(filter: Option<&str>, exclude: &[String], nextest_args: &[String]) -> Vec<String> {
+    let cargo_args: Vec<&str> = nextest_args
+        .iter()
+        .map(String::as_str)
+        .take_while(|arg| *arg != "--")
+        .collect();
+    let passes = |name: &str| {
+        cargo_args.iter().any(|arg| {
+            arg.strip_prefix(name)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
+        })
+    };
+    if REUSE_BUILD_ARGS.iter().any(|name| passes(name)) {
+        return Vec::new();
+    }
+    let root = std::env::current_dir().unwrap_or_default();
+    let chose = user_chose_packages(nextest_args, &root);
+    let has_workspace = || cargo_root_has_workspace(&root, &OsFs);
+    let chose_workspace = passes("--workspace") || passes("--all");
+    let adds_workspace = !chose_workspace
+        && match filter {
+            None => !exclude.is_empty() || !chose,
+            Some(filter) => {
+                !exclude.is_empty()
+                    || !chose
+                        && has_workspace()
+                        && (passes("--exclude") || !main_builds_every_package(&root, filter))
+            }
+        };
+    let mut args = Vec::new();
+    if adds_workspace {
+        args.push("--workspace".to_string());
+    }
+    for package in exclude {
+        args.extend(["--exclude".to_string(), package.clone()]);
+    }
+    args
+}
+
+fn main_builds_every_package(root: &Path, filter: &str) -> bool {
+    let built = cargo_default_member_packages(root, &OsFs);
+    filter_packages(filter)
+        .into_iter()
+        .all(|name| built.iter().any(|package| package.name == name))
+}
+
 /// Builds and execs the `cargo nextest run` command.
 ///
 /// When a filter expression is present, passes `--no-tests=pass` (so that
@@ -327,15 +380,7 @@ fn exec_nextest(filter: Option<&str>, exclude: &[String], nextest_args: &[String
     let mut cmd = std::process::Command::new("cargo");
     cmd.args(["nextest", "run"]);
 
-    let covers_workspace = nextest_args
-        .iter()
-        .any(|arg| arg == "--workspace" || arg == "--all");
-    if (!exclude.is_empty() || filter.is_none()) && !covers_workspace {
-        cmd.arg("--workspace");
-    }
-    for pkg in exclude {
-        cmd.args(["--exclude", pkg]);
-    }
+    cmd.args(package_args(filter, exclude, nextest_args));
 
     if let Some(filter) = filter {
         cmd.args(["--no-tests=pass", "-E", filter]);
