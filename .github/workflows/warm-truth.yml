@@ -24,9 +24,7 @@ jobs:
           mkdir -p "$WORK/bin"
           cp .github/warm-truth/patch.py .github/warm-truth/diff.py "$WORK/"
           git checkout -qf 7768afda
-          cargo build --bin soll
-          cp target/debug/soll "$WORK/bin/head"
           python3 "$WORK/patch.py"
           cargo build --bin soll
-          cp target/debug/soll "$WORK/bin/factdiff"
+          cp target/debug/soll "$WORK/bin/head"
           python3 "$WORK/diff.py"
