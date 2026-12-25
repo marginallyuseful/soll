@@ -398,7 +398,7 @@ fn warm_cache_sees_an_edit_of_the_config_of_an_extended_folder() {
 fn warm_cache_sees_an_edit_of_a_config_extended_from_a_package_subpath() {
     assert_extended_edit_reaches_the_warm_run(
         "libs/tsconfig/base.json",
-        "../",
+        "${configDir}/../../",
         &[
             ("package.json", ROOT_WORKSPACES),
             ("apps/app/package.json", r#"{"name":"app"}"#),
