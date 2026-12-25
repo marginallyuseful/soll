@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use serde::{Serialize, Serializer};
-use soll_core::path::RootRelativePath;
+use soll_core::path::{normalize_path, RootRelativePath};
 
 use crate::diff::diff_lockfiles;
 
@@ -107,7 +107,35 @@ pub fn classify(path: &Path) -> Option<ManifestKind> {
 }
 
 fn is_cargo_config_name(name: &str) -> bool {
-    matches!(name, "config.toml" | "config")
+    name == "config" || name.ends_with(".toml")
+}
+
+fn cargo_config_includes(read: &dyn Fn(&Path) -> Option<String>) -> HashSet<PathBuf> {
+    let mut included = HashSet::new();
+    let mut pending: Vec<PathBuf> = [".cargo/config.toml", ".cargo/config"]
+        .map(PathBuf::from)
+        .into();
+    while let Some(config) = pending.pop() {
+        let Some(table) = read(&config).and_then(|text| text.parse::<toml::Table>().ok()) else {
+            continue;
+        };
+        let entries = match table.get("include") {
+            Some(toml::Value::Array(entries)) => entries.iter().collect(),
+            Some(entry) => vec![entry],
+            None => Vec::new(),
+        };
+        for entry in entries {
+            let Some(target) = entry.as_str().or_else(|| entry.get("path")?.as_str()) else {
+                continue;
+            };
+            let parent = config.parent().unwrap_or(Path::new(""));
+            let target = normalize_path(&parent.join(target));
+            if included.insert(target.clone()) {
+                pending.push(target);
+            }
+        }
+    }
+    included
 }
 
 fn parent_name(path: &Path) -> Option<&str> {
@@ -373,9 +401,14 @@ pub fn resolve_manifest_changes(
     read_current: &dyn Fn(&Path) -> Option<String>,
 ) -> ManifestResolution {
     let mut resolution = ManifestResolution::default();
+    let included = cargo_config_includes(read_current);
 
     for path in changed {
-        let Some(kind) = classify(path) else {
+        let Some(kind) = classify(path).or_else(|| {
+            included
+                .contains(path)
+                .then_some(ManifestKind::RustBuildConfig)
+        }) else {
             continue;
         };
         match kind {

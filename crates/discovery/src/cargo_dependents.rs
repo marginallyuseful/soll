@@ -15,13 +15,15 @@ pub struct CargoDependents {
 
 pub fn cargo_dependents(root: &Path, vfs: &dyn Vfs, package_dir: &Path) -> Option<CargoDependents> {
     let root = normalize_path(root);
-    if !vfs.is_file(&root.join("Cargo.toml")) {
-        return Some(CargoDependents::default());
-    }
-    let root_manifest = read_manifest(&root.join("Cargo.toml"), vfs)?;
-    let overrides = override_targets(&root_manifest, &root, vfs)?;
-    let graph = package_graph(&root, vfs, &root_manifest, &overrides)?;
     let package = normalize_path(package_dir);
+    let mut graph = HashMap::new();
+    let mut overrides = HashSet::new();
+    for workspace in workspace_dirs(&root, vfs, &package)? {
+        let manifest = read_manifest(&workspace.join("Cargo.toml"), vfs)?;
+        let targets = override_targets(&manifest, &workspace, vfs)?;
+        graph.extend(package_graph(&workspace, vfs, &manifest, &targets)?);
+        overrides.extend(targets);
+    }
     if !graph.contains_key(&package) {
         return Some(CargoDependents::default());
     }
@@ -48,6 +50,23 @@ pub fn cargo_dependents(root: &Path, vfs: &dyn Vfs, package_dir: &Path) -> Optio
         dependents,
         reaches_override,
     })
+}
+
+fn workspace_dirs(root: &Path, vfs: &dyn Vfs, package: &Path) -> Option<Vec<PathBuf>> {
+    let mut dirs = Vec::new();
+    if vfs.is_file(&root.join("Cargo.toml")) {
+        dirs.push(root.to_path_buf());
+    }
+    for dir in package
+        .ancestors()
+        .take_while(|dir| dir.starts_with(root) && *dir != root)
+    {
+        let path = dir.join("Cargo.toml");
+        if vfs.is_file(&path) && read_manifest(&path, vfs)?.workspace.is_some() {
+            dirs.push(dir.to_path_buf());
+        }
+    }
+    Some(dirs)
 }
 
 fn package_graph(

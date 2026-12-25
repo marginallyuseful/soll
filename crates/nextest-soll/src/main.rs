@@ -226,7 +226,7 @@ fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
     let mut affected = AffectedSet::compute_for_tests(&changed_ids, graph);
     let (_, deopts) = resolve_changed_packages(
         &root_relative_changed,
-        base_ref,
+        args.base.as_deref(),
         manifest_deopt_enabled,
         &graph_input.root,
     );
