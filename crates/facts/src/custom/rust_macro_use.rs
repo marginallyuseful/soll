@@ -29,7 +29,7 @@ static RUST_LANGUAGES: &[Language] = &[Language::Rust];
 /// were synthesised by this collector. Uses the same key name and type tag as
 /// the parser's `RUST_KIND` key, but defined locally because the parser's
 /// constant is private.
-const RUST_KIND: AnnotationKey<HashMap<String, String>> =
+pub(crate) const RUST_KIND: AnnotationKey<HashMap<String, String>> =
     AnnotationKey::new("rust.kind", TypeTag::HashMapStringString);
 
 /// Detects `#[macro_use]` attributes on `mod` and `extern crate` declarations.
