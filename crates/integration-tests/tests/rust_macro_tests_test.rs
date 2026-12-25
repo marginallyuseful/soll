@@ -632,3 +632,205 @@ fn rust_large_source_test_target_above_100_kib_is_selected_by_a_changed_import()
         "test target missing from {selected:?}"
     );
 }
+
+const SHALLOW_CALLS: usize = 100;
+const DEEP_CALLS: usize = 300;
+
+fn router_source(head: &str, calls: usize) -> String {
+    format!(
+        "{head}\nfn walk(b: B) {{ b{}; }}\n\n#[test]\nfn routes() {{}}\n",
+        ".a()".repeat(calls)
+    )
+}
+
+fn deep_fixture(lib: &str, files: &[(&str, String)]) -> TempDir {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crates/*\"]\nresolver = \"2\"\n",
+    );
+    write(
+        root,
+        "crates/alpha/Cargo.toml",
+        "[package]\nname = \"alpha-pkg\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    write(root, "crates/alpha/src/lib.rs", lib);
+    for (path, content) in files {
+        write(root, &format!("crates/alpha/{path}"), content);
+    }
+    dir
+}
+
+fn router_filter(calls: usize) -> String {
+    if calls > SHALLOW_CALLS {
+        "package(alpha-pkg)".to_owned()
+    } else {
+        "package(alpha-pkg) & test(/^router::/)".to_owned()
+    }
+}
+
+fn assert_router_selected(dir: &TempDir, changed: &str, calls: usize) {
+    assert_eq!(
+        affected_filters(dir.path(), changed),
+        expect("crates/alpha/src/router.rs", &router_filter(calls)),
+    );
+}
+
+fn assert_router_selected_for_both_depths(
+    head: &str,
+    lib: &str,
+    others: &[(&str, &str)],
+    changed: &str,
+) {
+    for calls in [SHALLOW_CALLS, DEEP_CALLS] {
+        let mut files = vec![("src/router.rs", router_source(head, calls))];
+        files.extend(others.iter().map(|(p, c)| (*p, (*c).to_owned())));
+        let dir = deep_fixture(lib, &files);
+        assert_router_selected(&dir, changed, calls);
+    }
+}
+
+#[test]
+fn rust_deep_file_use_edge_selects_the_importer_at_both_depths() {
+    assert_router_selected_for_both_depths(
+        "use crate::dep;",
+        "pub mod dep;\nmod router;\n",
+        &[("src/dep.rs", "pub fn helper() {}\n")],
+        "crates/alpha/src/dep.rs",
+    );
+}
+
+#[test]
+fn rust_deep_file_mod_edge_selects_the_declaring_file_at_both_depths() {
+    assert_router_selected_for_both_depths(
+        "mod child;",
+        "mod router;\n",
+        &[("src/router/child.rs", "pub fn helper() {}\n")],
+        "crates/alpha/src/router/child.rs",
+    );
+}
+
+#[test]
+fn rust_deep_file_use_inside_a_function_selects_like_a_shallow_file() {
+    for calls in [SHALLOW_CALLS, DEEP_CALLS] {
+        let dir = deep_fixture(
+            "pub mod dep;\nmod router;\n",
+            &[
+                (
+                    "src/router.rs",
+                    router_source(
+                        "fn inner() {\n    use crate::dep;\n    dep::helper();\n}",
+                        calls,
+                    ),
+                ),
+                ("src/dep.rs", "pub fn helper() {}\n".to_owned()),
+            ],
+        );
+        assert_eq!(
+            affected_filters(dir.path(), "crates/alpha/src/dep.rs"),
+            Vec::<(String, String)>::new(),
+            "{calls} calls"
+        );
+    }
+}
+
+#[test]
+fn rust_deep_file_path_override_edge_selects_the_declaring_file() {
+    assert_router_selected_for_both_depths(
+        "#[path = \"custom/body.rs\"]\nmod body;",
+        "mod router;\n",
+        &[("src/router/custom/body.rs", "pub fn helper() {}\n")],
+        "crates/alpha/src/router/custom/body.rs",
+    );
+}
+
+#[test]
+fn rust_deep_file_glob_use_edge_selects_the_importer() {
+    assert_router_selected_for_both_depths(
+        "use crate::dep::*;",
+        "pub mod dep;\nmod router;\n",
+        &[("src/dep.rs", "pub fn helper() {}\n")],
+        "crates/alpha/src/dep.rs",
+    );
+}
+
+#[test]
+fn rust_deep_file_nested_use_list_edge_selects_the_importer() {
+    assert_router_selected_for_both_depths(
+        "use crate::{dep::{self, helper}, other};",
+        "pub mod dep;\npub mod other;\nmod router;\n",
+        &[
+            ("src/dep.rs", "pub fn helper() {}\n"),
+            ("src/other.rs", "pub fn more() {}\n"),
+        ],
+        "crates/alpha/src/dep.rs",
+    );
+}
+
+#[test]
+fn rust_deep_file_macro_use_edge_selects_the_declaring_file() {
+    assert_router_selected_for_both_depths(
+        "#[macro_use]\nmod macros;",
+        "mod router;\n",
+        &[(
+            "src/router/macros.rs",
+            "macro_rules! twice { ($e:expr) => { $e + $e }; }\n",
+        )],
+        "crates/alpha/src/router/macros.rs",
+    );
+}
+
+const TEST_MACRO_FILE: &str = "#[macro_export]\nmacro_rules! gen_tests {\n    ($name:ident) => {\n        #[test]\n        fn $name() {}\n    };\n}\n";
+
+#[test]
+fn rust_deep_file_call_of_a_test_macro_gives_the_defining_file_the_package_filter() {
+    for calls in [SHALLOW_CALLS, DEEP_CALLS] {
+        let dir = deep_fixture(
+            "#[macro_use]\nmod macros;\nmod router;\n",
+            &[
+                ("src/macros.rs", TEST_MACRO_FILE.to_owned()),
+                (
+                    "src/router.rs",
+                    format!(
+                        "gen_tests!(routed);\n\nfn walk(b: B) {{ b{}; }}\n",
+                        ".a()".repeat(calls)
+                    ),
+                ),
+            ],
+        );
+        assert_eq!(
+            affected_filters(dir.path(), "crates/alpha/src/macros.rs"),
+            expect("crates/alpha/src/macros.rs", "package(alpha-pkg)"),
+            "{calls} calls"
+        );
+    }
+}
+
+#[test]
+fn rust_deep_file_definition_of_a_test_macro_gives_the_caller_a_module_filter() {
+    for calls in [SHALLOW_CALLS, DEEP_CALLS] {
+        let dir = deep_fixture(
+            "#[macro_use]\nmod macros;\nmod caller;\n",
+            &[
+                (
+                    "src/macros.rs",
+                    format!(
+                        "{TEST_MACRO_FILE}\nfn walk(b: B) {{ b{}; }}\n",
+                        ".a()".repeat(calls)
+                    ),
+                ),
+                ("src/caller.rs", "gen_tests!(called);\n".to_owned()),
+            ],
+        );
+        assert_eq!(
+            affected_filters(dir.path(), "crates/alpha/src/caller.rs"),
+            expect(
+                "crates/alpha/src/caller.rs",
+                "package(alpha-pkg) & test(/^caller::/)"
+            ),
+            "{calls} calls"
+        );
+    }
+}
