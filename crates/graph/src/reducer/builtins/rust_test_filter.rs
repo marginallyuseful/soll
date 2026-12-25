@@ -101,6 +101,12 @@ impl EnrichmentReducer for RustTestFilterEnricher {
     ///   targeting that test binary. The filter does not depend on the detector,
     ///   because the tests of a target can come from a macro or sit in a file
     ///   that is too large to parse.
+    /// - **Bench and example targets** (the root file of a `benches/` or `examples/`
+    ///   target): when the file has a test signal, builds a whole-package filter,
+    ///   because `cargo nextest run --all-targets` runs the tests of these targets
+    ///   and the binary name of such a target is not derived here. A helper module
+    ///   that only a test target imports has no filter of its own: the filter of
+    ///   the importing target applies.
     fn enrich(&self, ctx: &mut ReducerContext<'_>) {
         let target_cache: RefCell<HashMap<PathBuf, Vec<CargoTarget>>> =
             RefCell::new(HashMap::new());
@@ -125,13 +131,19 @@ impl EnrichmentReducer for RustTestFilterEnricher {
                         .or_insert_with(|| package_dir_of(&file, ctx.root, ctx.vfs))
                         .clone()
                 });
-                let binary = package_dir.as_ref().and_then(|dir| {
-                    let mut cache = target_cache.borrow_mut();
-                    let targets = cache
-                        .entry(dir.clone())
-                        .or_insert_with(|| cargo_targets(dir, ctx.vfs));
-                    test_target_name(targets, &file)
-                });
+                let (binary, harness_root) = package_dir
+                    .as_ref()
+                    .map(|dir| {
+                        let mut cache = target_cache.borrow_mut();
+                        let targets = cache
+                            .entry(dir.clone())
+                            .or_insert_with(|| cargo_targets(dir, ctx.vfs));
+                        (
+                            test_target_name(targets, &file),
+                            is_bench_or_example_root(targets, &file),
+                        )
+                    })
+                    .unwrap_or((None, false));
                 if binary.is_none() && !has_test_signal(fact, &test_macros) {
                     return None;
                 }
@@ -143,6 +155,9 @@ impl EnrichmentReducer for RustTestFilterEnricher {
                     let filter = package
                         .as_ref()
                         .map(|(_, pkg)| format!("package({pkg}) & binary({binary})"));
+                    Some((fact.file_id, String::new(), filter))
+                } else if harness_root {
+                    let filter = package.as_ref().map(|(_, pkg)| format!("package({pkg})"));
                     Some((fact.file_id, String::new(), filter))
                 } else if let Some(module_path) = derive_module_path(path) {
                     let filter = package.as_ref().map(|(_, pkg)| {
@@ -297,6 +312,12 @@ pub fn derive_integration_test_binary(
     let file = root.join(root_relative_path);
     let package_dir = package_dir_of(&file, root, vfs)?;
     test_target_name(&cargo_targets(&package_dir, vfs), &file)
+}
+
+fn is_bench_or_example_root(targets: &[CargoTarget], file: &Path) -> bool {
+    targets
+        .iter()
+        .any(|t| matches!(t.kind, TargetKind::Bench | TargetKind::Example) && t.root == file)
 }
 
 fn test_target_name(targets: &[CargoTarget], file: &Path) -> Option<String> {
