@@ -25,7 +25,7 @@ jobs:
           mkdir -p "$WORK/bin" "$WORK/clones"
           chmod +x .github/manifest-cost/fakebin/cargo
           cp -r .github/manifest-cost "$WORK/scripts"
-          for side in main:9fa630ce pr:0cd752be; do
+          for side in main:9fa630ce pr:6af5fcb0; do
             git checkout -qf "${side#*:}"
             cargo build --bin soll --bin cargo-nextest-soll
             cp target/debug/soll "$WORK/bin/${side%:*}-soll"

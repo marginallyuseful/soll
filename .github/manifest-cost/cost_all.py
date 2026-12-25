@@ -51,8 +51,8 @@ def share(side, tree, changed):
 def workspace_reasons(tree, changed):
     done = execute(f"{WORK}/bin/pr-soll", tree, ["affected", "--task", "test"], changed)
     try:
-        data = json.loads(done.stdout)["data"]
-    except (ValueError, KeyError):
+        data = json.loads(done.stdout).get("data") or {}
+    except ValueError:
         return []
     return [d for d in data.get("deopts", []) if "orkspace" in json.dumps(d.get("scope"))]
 
