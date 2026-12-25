@@ -25,7 +25,8 @@
 //!
 //! 4. **Glob members** — `members` patterns containing `*` (e.g. `"crates/*"`)
 //!    are expanded via `vfs.read_dir()`. Only subdirectories that contain a
-//!    `Cargo.toml` are included.
+//!    `Cargo.toml` are included. A `**` component matches directories at any
+//!    depth.
 //!
 //! # Entry points
 //!
@@ -145,7 +146,8 @@ pub fn build_cargo_crate_map(root: &Path, vfs: &dyn Vfs) -> CargoCrateMap {
 ///
 /// Follows Cargo's membership rule:
 /// - A manifest without `[workspace]` has the root package as its only member.
-/// - `members` entries are literal paths or globs. A literal entry is always a member.
+/// - `members` entries are literal paths or globs, and `**` matches directories at any
+///   depth. A literal entry is always a member.
 /// - `exclude` entries are literal paths. A glob entry or a path dependency below an
 ///   excluded path is not a member, unless a literal `members` entry contains it.
 /// - The root package is a member.
@@ -220,11 +222,30 @@ fn is_package_dir(dir: &Path, vfs: &dyn Vfs) -> bool {
 }
 
 /// Expands one `members` entry into absolute directories, one glob per path component.
+///
+/// A component `**` matches the directory itself and every directory below it,
+/// except at the end of the pattern, where it matches only the directories below.
 fn expand_member_pattern(root: &Path, pattern: &str, vfs: &dyn Vfs) -> Vec<PathBuf> {
+    let components: Vec<&str> = pattern
+        .split('/')
+        .filter(|c| !c.is_empty() && *c != ".")
+        .collect();
     let mut dirs = vec![root.to_path_buf()];
-    for component in pattern.split('/').filter(|c| !c.is_empty() && *c != ".") {
+    for (index, component) in components.iter().enumerate() {
         if !has_glob(component) {
             dirs = dirs.into_iter().map(|dir| dir.join(component)).collect();
+            continue;
+        }
+        if *component == "**" {
+            let is_last = index + 1 == components.len();
+            let mut matched = Vec::new();
+            for dir in &dirs {
+                if !is_last && vfs.is_dir(dir) {
+                    matched.push(dir.clone());
+                }
+                collect_descendant_dirs(dir, vfs, &mut matched);
+            }
+            dirs = matched;
             continue;
         }
         let Ok(glob) = glob::Pattern::new(component) else {
@@ -247,6 +268,19 @@ fn expand_member_pattern(root: &Path, pattern: &str, vfs: &dyn Vfs) -> Vec<PathB
         dirs = matched;
     }
     dirs.iter().map(|dir| normalize_path(dir)).collect()
+}
+
+fn collect_descendant_dirs(dir: &Path, vfs: &dyn Vfs, found: &mut Vec<PathBuf>) {
+    let Ok(mut entries) = vfs.read_dir(dir) else {
+        return;
+    };
+    entries.sort();
+    for entry in entries {
+        if vfs.is_dir(&entry) {
+            found.push(entry.clone());
+            collect_descendant_dirs(&entry, vfs, found);
+        }
+    }
 }
 
 /// Returns the normalised directories of all path dependencies of `manifest`.
