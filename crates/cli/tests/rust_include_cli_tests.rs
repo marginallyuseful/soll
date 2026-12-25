@@ -235,6 +235,105 @@ fn an_include_that_cannot_be_resolved_selects_the_including_file_on_a_change_in_
     );
 }
 
+const WORKSPACE: (&str, &str) = ("Cargo.toml", "[workspace]\nmembers = [\"app\"]\n");
+
+const APP_MANIFEST: (&str, &str) = (
+    "app/Cargo.toml",
+    "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+);
+
+const APP_LIB: (&str, &str) = ("app/src/lib.rs", "pub mod inc;\npub mod other;\n");
+
+const APP_OTHER: (&str, &str) = ("app/src/other.rs", "pub fn other() -> u32 {\n    1\n}\n");
+
+const OUTSIDE: (&str, &str) = ("shared/x.txt", "one\n");
+
+fn assert_outside_file_selects(includer: &str) {
+    assert_selects(
+        &[
+            WORKSPACE,
+            APP_MANIFEST,
+            APP_LIB,
+            APP_OTHER,
+            ("app/src/inc.rs", includer),
+            OUTSIDE,
+        ],
+        "shared/x.txt",
+        "app/src/inc.rs",
+    );
+}
+
+#[test]
+fn an_include_str_with_an_env_variable_selects_the_including_file_on_a_change_outside_the_package()
+{
+    assert_outside_file_selects(
+        "pub const TEXT: &str = include_str!(concat!(env!(\"SOME_DIR\"), \"/x.txt\"));\n",
+    );
+}
+
+#[test]
+fn an_include_str_with_option_env_selects_the_including_file_on_a_change_outside_the_package() {
+    assert_outside_file_selects(
+        "pub const TEXT: &str = include_str!(concat!(option_env!(\"SOME_DIR\").unwrap(), \"/x.txt\"));\n",
+    );
+}
+
+#[test]
+fn an_include_str_with_a_custom_macro_selects_the_including_file_on_a_change_outside_the_package() {
+    assert_outside_file_selects(
+        "macro_rules! target {\n    () => {\n        \"../../shared/x.txt\"\n    };\n}\npub const TEXT: &str = include_str!(target!());\n",
+    );
+}
+
+#[test]
+fn an_include_bytes_with_an_env_variable_selects_the_including_file_on_a_change_outside_the_package(
+) {
+    assert_outside_file_selects(
+        "pub const BYTES: &[u8] = include_bytes!(concat!(env!(\"SOME_DIR\"), \"/x.txt\"));\n",
+    );
+}
+
+#[test]
+fn an_include_with_out_dir_and_another_unresolved_part_does_not_select_on_a_change_of_a_data_file()
+{
+    assert_does_not_select(
+        &[
+            WORKSPACE,
+            APP_MANIFEST,
+            APP_LIB,
+            APP_OTHER,
+            (
+                "app/src/inc.rs",
+                "include!(concat!(env!(\"OUT_DIR\"), \"/\", env!(\"GENERATED\")));\n",
+            ),
+            ("app/build.rs", "fn main() {}\n"),
+            ("app/data.txt", "one\n"),
+        ],
+        "app/data.txt",
+        "app/src/inc.rs",
+    );
+}
+
+#[test]
+fn an_include_with_option_env_of_out_dir_selects_the_including_file_on_a_change_of_the_build_script(
+) {
+    assert_selects(
+        &[
+            WORKSPACE,
+            APP_MANIFEST,
+            APP_LIB,
+            APP_OTHER,
+            (
+                "app/src/inc.rs",
+                "include!(concat!(option_env!(\"OUT_DIR\").unwrap(), \"/gen.rs\"));\n",
+            ),
+            ("app/build.rs", "fn main() {}\n"),
+        ],
+        "app/build.rs",
+        "app/src/inc.rs",
+    );
+}
+
 #[test]
 fn a_file_that_no_include_names_does_not_select_the_including_file() {
     assert_does_not_select(
