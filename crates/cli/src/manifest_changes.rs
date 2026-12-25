@@ -2,6 +2,11 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process;
 
+use soll_core::path::normalize_path;
+use soll_core::vfs::OsFs;
+use soll_discovery::cargo_dependents::cargo_dependents;
+use soll_lockfile::manifest::{Deopt, DeoptScope, ManifestKind};
+
 /// Resolves the set of changed external packages by auto-detecting
 /// dependency-manifest changes among the root-relative `changed` paths.
 ///
@@ -35,10 +40,64 @@ pub fn resolve_changed_packages(
         let resolution =
             soll_lockfile::manifest::resolve_manifest_changes(changed, &read_base, &read_current);
         changed_packages.extend(resolution.changed_packages);
-        deopts.extend(resolution.deopts);
+        deopts.extend(widen_to_cargo_dependents(resolution.deopts, root));
     }
 
     (changed_packages, deopts)
+}
+
+fn widen_to_cargo_dependents(deopts: Vec<Deopt>, root: &Path) -> Vec<Deopt> {
+    let root = normalize_path(root);
+    let mut widened = Vec::new();
+    for deopt in deopts {
+        let DeoptScope::Package(prefix) = &deopt.scope else {
+            widened.push(deopt);
+            continue;
+        };
+        if !matches!(
+            deopt.kind,
+            ManifestKind::CargoToml | ManifestKind::BuildScript
+        ) {
+            widened.push(deopt);
+            continue;
+        }
+        let Some(found) = cargo_dependents(&root, &OsFs, &root.join(prefix)) else {
+            widened.push(Deopt {
+                reason: "a Cargo dependency cannot be resolved to a package".to_string(),
+                scope: DeoptScope::Workspace,
+                ..deopt
+            });
+            continue;
+        };
+        let mut dependent_scopes = Vec::new();
+        let mut selects_root_package = false;
+        for dir in &found.dependents {
+            match dir.strip_prefix(&root) {
+                Ok(relative) if relative.as_os_str().is_empty() => selects_root_package = true,
+                Ok(relative) => dependent_scopes.push(relative.display().to_string()),
+                Err(_) => {}
+            }
+        }
+        if selects_root_package {
+            widened.push(Deopt {
+                reason: "the root package depends on the changed package".to_string(),
+                scope: DeoptScope::Workspace,
+                ..deopt
+            });
+            continue;
+        }
+        for dependent in dependent_scopes {
+            widened.push(Deopt {
+                reason: format!("depends on the changed package {prefix}"),
+                scope: DeoptScope::Package(dependent),
+                path: deopt.path.clone(),
+                kind: deopt.kind,
+                precise: false,
+            });
+        }
+        widened.push(deopt);
+    }
+    widened
 }
 
 /// Reads the text of a root-relative file before the change, like the manifest rule of F-1.

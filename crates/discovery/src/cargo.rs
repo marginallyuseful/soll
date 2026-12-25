@@ -402,7 +402,7 @@ pub fn cargo_package_metadata(crate_dir: &Path, vfs: &dyn Vfs) -> Option<CrateMe
     read_package_metadata(crate_dir, vfs).map(|(_, meta)| meta)
 }
 
-fn read_manifest(path: &Path, vfs: &dyn Vfs) -> Option<Manifest> {
+pub(crate) fn read_manifest(path: &Path, vfs: &dyn Vfs) -> Option<Manifest> {
     let content = vfs.read_to_string(path).ok()?;
     Manifest::from_str(&content).ok()
 }

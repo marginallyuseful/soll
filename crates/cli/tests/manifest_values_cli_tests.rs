@@ -57,6 +57,10 @@ fn fixture() -> Vec<(String, String)> {
         "fn main() {}\n".to_string(),
     ));
     files.push((
+        "vendor/helper-a/Cargo.toml".to_string(),
+        "[package]\nname = \"helper\"\nversion = \"1.0.0\"\nedition = \"2021\"\n".to_string(),
+    ));
+    files.push((
         "Cargo.lock".to_string(),
         "version = 3\n\n[[package]]\nname = \"helper\"\nversion = \"1.0.0\"\n".to_string(),
     ));

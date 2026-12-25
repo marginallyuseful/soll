@@ -25,6 +25,7 @@
 //! ```
 
 pub mod cargo;
+pub mod cargo_dependents;
 pub mod cargo_legacy;
 pub mod ci;
 pub mod composer;
