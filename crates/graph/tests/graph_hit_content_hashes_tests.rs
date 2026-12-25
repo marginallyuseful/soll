@@ -86,3 +86,31 @@ fn a_graph_cache_hit_returns_the_content_hashes_of_a_fresh_build() {
     assert!(!sorted_hashes(&fresh).is_empty());
     assert_eq!(sorted_hashes(&hit), sorted_hashes(&fresh));
 }
+
+#[test]
+fn a_moved_checkout_with_a_workspace_package_keeps_the_graph() {
+    let dir = TempDir::new().expect("temp dir");
+    let root = dir.path().join("before");
+    std::fs::create_dir_all(root.join("libs/lib")).unwrap();
+    git(&root, &["init", "--initial-branch=main"]);
+    git(&root, &["config", "user.email", "t@example.com"]);
+    git(&root, &["config", "user.name", "t"]);
+    git(&root, &["config", "commit.gpgsign", "false"]);
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","private":true,"workspaces":["libs/*"]}"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("libs/lib/package.json"), r#"{"name":"lib"}"#).unwrap();
+    std::fs::write(root.join("libs/lib/index.ts"), "export const v = 1;\n").unwrap();
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-m", "initial"]);
+    warm_build(&root);
+    warm_build(&root);
+    assert_eq!(warm_build(&root).result.parsed_files.len(), 0);
+
+    let moved = dir.path().join("after");
+    std::fs::rename(&root, &moved).unwrap();
+
+    assert_eq!(warm_build(&moved).result.parsed_files.len(), 0);
+}
