@@ -397,12 +397,14 @@ fn warm_cache_sees_an_edit_of_the_config_of_an_extended_folder() {
 #[test]
 fn warm_cache_sees_an_edit_of_a_config_extended_from_a_package_subpath() {
     assert_extended_edit_reaches_the_warm_run(
-        "libs/tsconfig/base.json",
-        "${configDir}/../../",
+        "node_modules/@acme/tsconfig/base.json",
+        "../../../",
         &[
-            ("package.json", ROOT_WORKSPACES),
-            ("apps/app/package.json", r#"{"name":"app"}"#),
-            ("libs/tsconfig/package.json", r#"{"name":"@acme/tsconfig"}"#),
+            (".gitignore", "node_modules/\n"),
+            (
+                "node_modules/@acme/tsconfig/package.json",
+                r#"{"name":"@acme/tsconfig"}"#,
+            ),
             (
                 "apps/app/tsconfig.json",
                 r#"{"extends":"@acme/tsconfig/base.json"}"#,
