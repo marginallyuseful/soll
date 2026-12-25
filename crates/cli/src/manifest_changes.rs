@@ -69,6 +69,14 @@ fn widen_to_cargo_dependents(deopts: Vec<Deopt>, root: &Path) -> Vec<Deopt> {
             });
             continue;
         };
+        if found.reaches_override {
+            widened.push(Deopt {
+                reason: "the change reaches a Cargo override target".to_string(),
+                scope: DeoptScope::Workspace,
+                ..deopt
+            });
+            continue;
+        }
         let mut dependent_scopes = Vec::new();
         let mut selects_root_package = false;
         for dir in &found.dependents {

@@ -4,22 +4,23 @@ use std::path::{Path, PathBuf};
 use cargo_toml::{Dependency, DepsSet, Manifest};
 use soll_core::{path::normalize_path, vfs::Vfs};
 
-use crate::cargo::{cargo_member_dirs, normalise_name, read_manifest};
+use crate::cargo::{cargo_member_dirs, read_manifest};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct CargoDependents {
     pub package: Option<PathBuf>,
     pub dependents: Vec<PathBuf>,
+    pub reaches_override: bool,
 }
-
-type PatchTargets = Vec<(String, PathBuf)>;
 
 pub fn cargo_dependents(root: &Path, vfs: &dyn Vfs, package_dir: &Path) -> Option<CargoDependents> {
     let root = normalize_path(root);
     if !vfs.is_file(&root.join("Cargo.toml")) {
         return Some(CargoDependents::default());
     }
-    let graph = package_graph(&root, vfs)?;
+    let root_manifest = read_manifest(&root.join("Cargo.toml"), vfs)?;
+    let overrides = override_targets(&root_manifest, &root, vfs)?;
+    let graph = package_graph(&root, vfs, &root_manifest, &overrides)?;
     let package = normalize_path(package_dir);
     if !graph.contains_key(&package) {
         return Some(CargoDependents::default());
@@ -39,16 +40,24 @@ pub fn cargo_dependents(root: &Path, vfs: &dyn Vfs, package_dir: &Path) -> Optio
     }
     let mut dependents: Vec<PathBuf> = dependents.into_iter().collect();
     dependents.sort();
+    let reaches_override = std::iter::once(&package)
+        .chain(&dependents)
+        .any(|dir| overrides.contains(dir));
     Some(CargoDependents {
         package: Some(package),
         dependents,
+        reaches_override,
     })
 }
 
-fn package_graph(root: &Path, vfs: &dyn Vfs) -> Option<HashMap<PathBuf, Vec<PathBuf>>> {
-    let root_manifest = read_manifest(&root.join("Cargo.toml"), vfs)?;
-    let patches = patch_targets(&root_manifest, root)?;
+fn package_graph(
+    root: &Path,
+    vfs: &dyn Vfs,
+    root_manifest: &Manifest,
+    overrides: &HashSet<PathBuf>,
+) -> Option<HashMap<PathBuf, Vec<PathBuf>>> {
     let mut queue = cargo_member_dirs(root, vfs)?;
+    queue.extend(overrides.iter().cloned());
     let mut graph = HashMap::new();
     while let Some(dir) = queue.pop() {
         if graph.contains_key(&dir) {
@@ -56,7 +65,7 @@ fn package_graph(root: &Path, vfs: &dyn Vfs) -> Option<HashMap<PathBuf, Vec<Path
         }
         let manifest = read_manifest(&dir.join("Cargo.toml"), vfs)?;
         manifest.package.as_ref()?;
-        let targets = dependency_targets(&manifest, &dir, root, &root_manifest, &patches)?;
+        let targets = dependency_targets(&manifest, &dir, root, root_manifest)?;
         queue.extend(targets.iter().cloned());
         graph.insert(dir, targets);
     }
@@ -68,7 +77,6 @@ fn dependency_targets(
     dir: &Path,
     root: &Path,
     root_manifest: &Manifest,
-    patches: &PatchTargets,
 ) -> Option<Vec<PathBuf>> {
     let mut sets: Vec<&DepsSet> = vec![
         &manifest.dependencies,
@@ -92,48 +100,13 @@ fn dependency_targets(
         };
         match dependency {
             Dependency::Inherited(_) => return None,
-            Dependency::Detailed(detail) => match detail.path.as_deref() {
-                Some(path) => targets.push(normalize_path(&base.join(path))),
-                None => {
-                    let name = detail.package.as_deref().unwrap_or(key);
-                    targets.extend(patched_dirs(patches, name));
-                }
-            },
-            Dependency::Simple(_) => targets.extend(patched_dirs(patches, key)),
-        }
-    }
-    Some(targets)
-}
-
-fn patched_dirs(patches: &PatchTargets, name: &str) -> Vec<PathBuf> {
-    let name = normalise_name(name);
-    patches
-        .iter()
-        .filter(|(patched, _)| *patched == name)
-        .map(|(_, dir)| dir.clone())
-        .collect()
-}
-
-#[allow(deprecated)]
-fn patch_targets(root_manifest: &Manifest, root: &Path) -> Option<PatchTargets> {
-    let patched = root_manifest
-        .patch
-        .values()
-        .flatten()
-        .map(|(key, dependency)| (key.as_str(), dependency));
-    let replaced = root_manifest
-        .replace
-        .iter()
-        .map(|(key, dependency)| (replaced_name(key), dependency));
-    let mut targets = Vec::new();
-    for (key, dependency) in patched.chain(replaced) {
-        match dependency {
-            Dependency::Inherited(_) => return None,
             Dependency::Detailed(detail) => {
-                if let Some(path) = detail.path.as_deref() {
-                    let name = detail.package.as_deref().unwrap_or(key);
-                    targets.push((normalise_name(name), normalize_path(&root.join(path))));
-                }
+                targets.extend(
+                    detail
+                        .path
+                        .as_deref()
+                        .map(|p| normalize_path(&base.join(p))),
+                );
             }
             Dependency::Simple(_) => {}
         }
@@ -141,12 +114,53 @@ fn patch_targets(root_manifest: &Manifest, root: &Path) -> Option<PatchTargets> 
     Some(targets)
 }
 
-fn replaced_name(spec: &str) -> &str {
-    let Some((url, rest)) = spec.rsplit_once('#') else {
-        return spec.split(':').next().unwrap_or(spec);
-    };
-    match rest.split_once(':') {
-        Some((name, _)) => name,
-        None => url.rsplit('/').next().unwrap_or(url),
+#[allow(deprecated)]
+fn override_targets(
+    root_manifest: &Manifest,
+    root: &Path,
+    vfs: &dyn Vfs,
+) -> Option<HashSet<PathBuf>> {
+    let mut targets = HashSet::new();
+    let patched = root_manifest.patch.values().flat_map(|set| set.values());
+    for dependency in patched.chain(root_manifest.replace.values()) {
+        match dependency {
+            Dependency::Inherited(_) => return None,
+            Dependency::Detailed(detail) => {
+                targets.extend(
+                    detail
+                        .path
+                        .as_deref()
+                        .map(|p| normalize_path(&root.join(p))),
+                );
+            }
+            Dependency::Simple(_) => {}
+        }
     }
+    for name in ["config.toml", "config"] {
+        let path = root.join(".cargo").join(name);
+        if !vfs.is_file(&path) {
+            continue;
+        }
+        let config: toml::Table = vfs.read_to_string(&path).ok()?.parse().ok()?;
+        if config.contains_key("include") {
+            return None;
+        }
+        let patched = config
+            .get("patch")
+            .and_then(toml::Value::as_table)
+            .into_iter()
+            .flat_map(|registries| registries.iter())
+            .filter_map(|(_, registry)| registry.as_table())
+            .flat_map(|registry| registry.iter())
+            .filter_map(|(_, dependency)| dependency.get("path"));
+        let overridden = config
+            .get("paths")
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten();
+        for path in patched.chain(overridden) {
+            targets.insert(normalize_path(&root.join(path.as_str()?)));
+        }
+    }
+    Some(targets)
 }
