@@ -23,7 +23,7 @@
 //! ```
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::Parser;
 
@@ -32,6 +32,7 @@ use soll_cli::graph_builder::{build_graph_with_mode, GraphBuildOptions};
 use soll_core::config::SollConfig;
 use soll_core::vfs::OsFs;
 use soll_core::FileId;
+use soll_discovery::cargo::cargo_member_dirs;
 use soll_facts::custom::rust_test::RUST_OVERSIZED;
 use soll_facts::extract::{MAX_RUST_SYNTAX_DEPTH, MAX_TYPESCRIPT_PARSE_SIZE};
 use soll_graph::affected::AffectedSet;
@@ -148,6 +149,14 @@ fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
     }
     config.analysis.rust_test_filters = true;
 
+    if let Some(member) = members_outside_root(&cwd).first() {
+        return Err(FilterError::Other(format!(
+            "workspace member {} is outside the soll root {}, so soll cannot see its changes",
+            member.display(),
+            cwd.display()
+        )));
+    }
+
     // Determine discovery mode: skip untracked files when --base or --changed is provided.
     let mode = if args.base.is_some() || !args.changed.is_empty() {
         soll_discovery::types::DiscoveryMode::GitTracked
@@ -230,6 +239,14 @@ fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
         affected_test_targets,
         oversized_warnings,
     })
+}
+
+fn members_outside_root(root: &Path) -> Vec<PathBuf> {
+    cargo_member_dirs(root, &OsFs)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|dir| !dir.starts_with(root))
+        .collect()
 }
 
 /// Counts all graph nodes that have a `rust.nextest_filter` annotation.
