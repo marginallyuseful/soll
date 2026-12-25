@@ -728,11 +728,7 @@ fn rust_deep_file_use_inside_a_function_selects_like_a_shallow_file() {
                 ("src/dep.rs", "pub fn helper() {}\n".to_owned()),
             ],
         );
-        assert_eq!(
-            affected_filters(dir.path(), "crates/alpha/src/dep.rs"),
-            Vec::<(String, String)>::new(),
-            "{calls} calls"
-        );
+        assert_router_selected(&dir, "crates/alpha/src/dep.rs", calls);
     }
 }
 
