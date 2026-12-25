@@ -254,3 +254,24 @@ fn rust_path_refs_are_empty_for_a_file_without_paths() {
 
     assert_eq!(found, refs(&[]));
 }
+
+#[test]
+fn rust_path_refs_join_the_prefixes_of_nested_use_lists_in_a_function_body() {
+    let found = path_refs("fn t() { use basec::{util::{f, g::h}, other::*}; }");
+
+    assert_eq!(
+        found,
+        refs(&[
+            ("basec::util::f", "ExternCrate"),
+            ("basec::util::g::h", "ExternCrate"),
+            ("basec::other", "ExternCrate"),
+        ])
+    );
+}
+
+#[test]
+fn rust_path_refs_record_the_path_after_a_bracketed_type() {
+    let found = path_refs("fn t() { <T>::a::b(); let _: Vec<basec::util::T> = <T>::x::y(); }");
+
+    assert_eq!(found, refs(&[("basec::util::T", "ExternCrate")]));
+}

@@ -138,6 +138,18 @@ fn nested_matches(n: usize) -> String {
     )
 }
 
+fn use_lists_in_fn(n: usize) -> String {
+    format!("fn f() {{ use {}c{}; }}\n", "a::{".repeat(n), "}".repeat(n))
+}
+
+fn scoped_path(n: usize) -> String {
+    format!("fn f() {{ {}x(); }}\n", "a::".repeat(n))
+}
+
+fn scoped_path_after_a_bracketed_type(n: usize) -> String {
+    format!("fn f() {{ <T>::{}x(); }}\n", "a::".repeat(n))
+}
+
 type ShapeBuilder = fn(usize) -> String;
 
 const SHAPES: &[(&str, ShapeBuilder)] = &[
@@ -162,6 +174,12 @@ const SHAPES: &[(&str, ShapeBuilder)] = &[
     ("nested_macro_rules", nested_macro_rules),
     ("nested_matches", nested_matches),
     ("nested_cfg_attr", nested_cfg_attr),
+    ("use_lists_in_fn", use_lists_in_fn),
+    ("scoped_path", scoped_path),
+    (
+        "scoped_path_after_a_bracketed_type",
+        scoped_path_after_a_bracketed_type,
+    ),
 ];
 
 fn assert_opaque(name: &str, n: usize, content: String) {
@@ -224,11 +242,14 @@ deep_shape_tests! {
     nested_fns_that_are_too_deep_get_the_oversized_fallback => "nested_fns",
     nested_macro_rules_that_are_too_deep_get_the_oversized_fallback => "nested_macro_rules",
     nested_matches_that_are_too_deep_get_the_oversized_fallback => "nested_matches",
+    use_lists_in_a_function_that_are_too_deep_get_the_oversized_fallback => "use_lists_in_fn",
+    scoped_paths_that_are_too_deep_get_the_oversized_fallback => "scoped_path",
+    scoped_paths_after_a_bracketed_type_that_are_too_deep_get_the_oversized_fallback => "scoped_path_after_a_bracketed_type",
 }
 
 #[test]
 fn nested_cfg_attr_that_is_too_deep_gets_the_oversized_fallback() {
-    for n in [8_000, 30_000] {
+    for n in [8_000, 30_000, 60_000] {
         assert_opaque("nested_cfg_attr", n, nested_cfg_attr(n));
     }
 }
