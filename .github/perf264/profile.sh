@@ -27,19 +27,13 @@ PY
 }
 
 timing clean
-(cd "$WORK/timed" && for i in 1 2 3; do echo "== timed clean run $i"; "$WORK/bin/timed" affected --changed "$changed" 2>&1 >/dev/null | grep '^T ' | grep -v beyond-config; done; "$WORK/bin/timed" affected --changed "$changed" 2>&1 >/dev/null | grep 'beyond-config' | head -40)
+(cd "$WORK/timed" && for i in 1 2 3; do echo "== timed clean run $i"; "$WORK/bin/timed" affected --changed "$changed" 2>&1 >/dev/null | grep '^T ' || true; done)
 
 for v in main before head timed; do printf '\n' >> "$WORK/$v/$changed"; done
 timing uncommitted
-(cd "$WORK/timed" && echo "== timed uncommitted run"; "$WORK/bin/timed" affected --changed "$changed" 2>&1 >/dev/null | grep '^T ' | grep -v beyond-config)
+(cd "$WORK/timed" && echo "== timed uncommitted run"; "$WORK/bin/timed" affected --changed "$changed" 2>&1 >/dev/null | grep '^T ' | grep -v beyond-config || true)
 
-sudo apt-get update -qq >/dev/null
-sudo apt-get install -y -qq linux-tools-common "linux-tools-$(uname -r)" >/dev/null 2>&1 || sudo apt-get install -y -qq linux-tools-generic >/dev/null
-perf=$(command -v perf)
-sudo sysctl -qw kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
 for v in main head; do
   (cd "$WORK/$v" && git checkout -q -- "$changed" && "$WORK/bin/$v" affected --changed "$changed" >/dev/null 2>&1
-   "$perf" record -q -o "$WORK/$v.data" -e cpu-clock -F 4000 --call-graph dwarf -- bash -c 'for i in $(seq 1 20); do "$0" affected --changed "$1" >/dev/null 2>&1; done' "$WORK/bin/$v" "$changed")
-  echo "== perf $v"
-  "$perf" report -i "$WORK/$v.data" --comm soll --children -g none --percent-limit 2 --stdio 2>/dev/null | head -90 | cut -c1-220
+   for i in 1 2 3; do "$WORK/bin/$v" affected --changed "$changed" 2>/dev/null | python3 -c "import json,sys; print('TIMING', '$v', json.dumps(json.load(sys.stdin).get('timing')))"; done)
 done

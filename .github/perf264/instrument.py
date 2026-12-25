@@ -17,20 +17,17 @@ def stamp(label, extra=""):
 swap(
     "    let mut configs = BTreeSet::new();\n",
     "    let total = std::time::Instant::now();\n    let clock = std::time::Instant::now();\n"
-    "    let mut extends = std::time::Duration::ZERO;\n    let mut beyond = std::time::Duration::ZERO;\n"
+    "    let mut extends = std::time::Duration::ZERO;\n"
     "    let mut names = 0;\n    let mut configs = BTreeSet::new();\n",
 )
 swap(
-    "            configs.extend(extends_targets(path, inputs.vfs));\n            if reads_beyond_extends_targets(path, inputs.vfs) {\n",
+    "            configs.extend(extends_targets(path, inputs.vfs));\n",
     "            names += 1;\n            let step = std::time::Instant::now();\n"
-    "            configs.extend(extends_targets(path, inputs.vfs));\n            extends += step.elapsed();\n"
-    "            let step = std::time::Instant::now();\n"
-    "            let far = reads_beyond_extends_targets(path, inputs.vfs);\n            beyond += step.elapsed();\n"
-    "            if far {\n                eprintln!(\"T beyond-config {}\", path.display());\n",
+    "            configs.extend(extends_targets(path, inputs.vfs));\n            extends += step.elapsed();\n",
 )
 swap(
     "    configs.extend(replayed_config_inputs(inputs, &tsconfigs));\n",
-    "    eprintln!(\"T extends_targets {extends:.2?} reads_beyond {beyond:.2?} configs-by-name {names} beyond {} files {}\", tsconfigs.len(), inputs.files.len());\n    "
+    "    eprintln!(\"T extends_targets {extends:.2?} configs-by-name {names} replayed {} files {}\", tsconfigs.len(), inputs.files.len());\n    "
     + stamp("name-scan")
     + "configs.extend(replayed_config_inputs(inputs, &tsconfigs));\n    "
     + stamp("replay")
@@ -50,16 +47,16 @@ swap(
     "    let _ = clock;\n    InputDigest { resolution, graph }\n",
 )
 swap(
-    "    let snapshot = RepoSnapshot::new(\n",
-    "    let clock = std::time::Instant::now();\n    let snapshot = RepoSnapshot::new(\n",
+    "    let snapshot = RepoSnapshot::listed(",
+    "    let clock = std::time::Instant::now();\n    let snapshot = RepoSnapshot::listed(",
 )
 swap(
     "    let Some(replay) = TsReplay::new(",
     "    " + stamp("replay-snapshot") + "let Some(replay) = TsReplay::new(",
 )
 swap(
-    "    tsconfigs\n        .iter()\n        .flat_map(",
-    "    " + stamp("replay-resolver-new") + "let found: Vec<PathBuf> = tsconfigs\n        .iter()\n        .flat_map(",
+    "    tsconfigs\n        .par_iter()\n        .flat_map_iter(",
+    "    " + stamp("replay-resolver-new") + "let found: Vec<PathBuf> = tsconfigs\n        .par_iter()\n        .flat_map_iter(",
 )
 swap(
     "            Err(_) => path,\n        })\n        .collect()\n",
