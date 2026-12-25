@@ -29,6 +29,7 @@ pub enum ManifestKind {
     /// `Cargo.lock` — recognised for deopt, not precisely diffed (yet).
     CargoLock,
     CargoToml,
+    BuildScript,
     RustBuildConfig,
     /// `BUILD` or `BUILD.bazel` — changes every file of its Bazel package.
     BazelBuild,
@@ -90,6 +91,7 @@ pub fn classify(path: &Path) -> Option<ManifestKind> {
     match name {
         "rust-toolchain.toml" | "rust-toolchain" => Some(ManifestKind::RustBuildConfig),
         "Cargo.toml" => Some(ManifestKind::CargoToml),
+        "build.rs" => Some(ManifestKind::BuildScript),
         "pnpm-lock.yaml" => Some(ManifestKind::PnpmLock),
         "package-lock.json" => Some(ManifestKind::NpmLock),
         "yarn.lock" => Some(ManifestKind::YarnLock),
@@ -784,6 +786,10 @@ mod tests {
                 "{path}"
             );
         }
+        assert_eq!(
+            classify(Path::new("crates/a/build.rs")),
+            Some(ManifestKind::BuildScript)
+        );
         assert_eq!(classify(Path::new("config.toml")), None);
         assert_eq!(classify(Path::new("tools/config.toml")), None);
     }
@@ -855,6 +861,23 @@ mod tests {
         ] {
             assert_eq!(resolution.deopts.len(), 1);
             assert_eq!(resolution.deopts[0].scope, DeoptScope::Workspace);
+        }
+    }
+
+    #[test]
+    fn a_change_of_a_build_script_deopts_to_its_package_or_to_the_workspace() {
+        let none = |_: &Path| None;
+        for (path, scope) in [
+            (
+                "crates/a/build.rs",
+                DeoptScope::Package("crates/a".to_string()),
+            ),
+            ("build.rs", DeoptScope::Workspace),
+        ] {
+            let changed = vec![std::path::PathBuf::from(path)];
+            let resolution = resolve_manifest_changes(&changed, &none, &none);
+            assert_eq!(resolution.deopts.len(), 1, "{path}");
+            assert_eq!(resolution.deopts[0].scope, scope, "{path}");
         }
     }
 
