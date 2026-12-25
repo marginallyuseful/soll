@@ -1141,3 +1141,74 @@ fn lost_selection_symlinked_member_inside_another_member() {
         "crates/a/vendor/x/tests/inc.rs",
     );
 }
+
+fn affected_files_with_cache(
+    root: &Path,
+    home: &Path,
+    changed: &str,
+    warm: bool,
+) -> BTreeSet<String> {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_soll"));
+    command.args(["affected", "--task", "test", "--changed", changed]);
+    if !warm {
+        command.arg("--no-cache");
+    }
+    let output = command
+        .env("HOME", home)
+        .env("XDG_CACHE_HOME", home.join("cache"))
+        .current_dir(root)
+        .output()
+        .expect("spawn soll binary");
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).expect("soll JSON");
+    json["data"]["files"]
+        .as_array()
+        .expect("files must be an array")
+        .iter()
+        .map(|entry| entry["path"].as_str().expect("path").to_string())
+        .collect()
+}
+
+#[test]
+fn lost_selection_warm_cache_after_a_path_dependency_moves() {
+    let dependency = |dir: &str| format!("[dependencies]\nx = {{ path = \"../../{dir}\" }}\n");
+    let mut files = with_manifest(
+        "Cargo.toml",
+        workspace(&["crates/a", "crates/b"], "", None),
+        vec![
+            lib7("crates/a", "a", ""),
+            lib7("crates/b", "b", &dependency("vend1/x")),
+            lib7("vend1/x", "x", ""),
+            lib7("vend2/x", "x", ""),
+        ],
+    );
+    files.push(file(
+        "crates/b/tests/t.rs",
+        "use x::dep::v;\n#[test]\nfn t() {\n    assert_eq!(v(), 7);\n}\n",
+    ));
+    let repo = committed_with_links(&files, &[], "");
+    let root = repo.path();
+    let home = TempDir::new().expect("create home dir");
+    for path in rust_files(root) {
+        affected_files_with_cache(root, home.path(), &path, true);
+    }
+
+    let manifest_path = root.join("crates/b/Cargo.toml");
+    let moved = manifest("b", &dependency("vend2/x"));
+    std::fs::write(&manifest_path, moved).unwrap();
+    git(root, &["commit", "-qam", "move the path dependency"]);
+
+    let changed = "vend2/x/src/dep.rs";
+    let source = std::fs::read_to_string(root.join(changed)).unwrap();
+    assert_eq!(cargo_test_exit(root), 0, "cargo test after the move");
+    std::fs::write(root.join(changed), source.replace("    7\n", "    8\n")).unwrap();
+    assert_eq!(cargo_test_exit(root), 101, "cargo test after the break");
+    std::fs::write(root.join(changed), source).unwrap();
+
+    let cold = affected_files_with_cache(root, home.path(), changed, false);
+    assert!(cold.contains("crates/b/tests/t.rs"), "cold run: {cold:?}");
+    let warm = affected_files_with_cache(root, home.path(), changed, true);
+    assert!(
+        warm.is_superset(&cold),
+        "warm run {warm:?} lost files of the cold run {cold:?}"
+    );
+}
