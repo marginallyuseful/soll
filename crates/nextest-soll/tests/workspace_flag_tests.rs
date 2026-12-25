@@ -833,3 +833,155 @@ fn a_real_fallback_run_with_a_lone_exclude_flag_runs_the_workspace_without_the_e
     assert!(!stderr.contains("broken"), "{stderr}");
     assert_eq!(output.status.code(), Some(0), "{stderr}");
 }
+
+fn assert_covers_the_workspace(user_args: &[&str]) {
+    let output = root_change_with_user_args(user_args);
+
+    let mut expected = filtered("--workspace ", ROOT_FILTER, "");
+    for arg in user_args {
+        expected.push(' ');
+        expected.push_str(arg);
+    }
+    assert_command(&output, &expected);
+}
+
+#[test]
+fn a_feature_flag_of_the_user_keeps_the_workspace_flag() {
+    for flags in [
+        &["--features", "integration"][..],
+        &["--features=integration"],
+        &["-F", "integration"],
+        &["-Fintegration"],
+        &["-rF", "integration"],
+    ] {
+        assert_covers_the_workspace(flags);
+    }
+}
+
+#[test]
+fn a_target_flag_of_the_user_keeps_the_workspace_flag() {
+    for flags in [
+        &["--lib"][..],
+        &["--bin", "tool"],
+        &["--bin=tool"],
+        &["--bins"],
+        &["--test", "smoke"],
+        &["--test=smoke"],
+        &["--tests"],
+        &["--example", "demo"],
+        &["--examples"],
+        &["--bench", "speed"],
+        &["--benches"],
+    ] {
+        assert_covers_the_workspace(flags);
+    }
+}
+
+#[test]
+fn a_filterset_of_the_user_keeps_the_workspace_flag() {
+    for flags in [
+        &["-E", "test(x)"][..],
+        &["-Etest(x)"],
+        &["--filterset", "test(x)"],
+        &["--filterset=test(x)"],
+        &["--filter-expr", "test(x)"],
+    ] {
+        assert_covers_the_workspace(flags);
+    }
+}
+
+#[test]
+fn flags_that_name_no_package_target_or_feature_keep_one_flag_for_each_package() {
+    for flags in [
+        &["--release"][..],
+        &["--all-targets"],
+        &["-r", "--no-fail-fast"],
+        &["--", "--lib"],
+    ] {
+        let output = root_change_with_user_args(flags);
+
+        assert_command(
+            &output,
+            &filtered(
+                "-p m -p rootpkg ",
+                ROOT_FILTER,
+                &format!(" {}", flags.join(" ")),
+            ),
+        );
+    }
+}
+
+#[test]
+fn a_cargo_metadata_file_alone_keeps_one_flag_for_each_package() {
+    let output = root_change_with_user_args(&["--cargo-metadata", "metadata.json"]);
+
+    assert_command(
+        &output,
+        &filtered(
+            "-p m -p rootpkg ",
+            ROOT_FILTER,
+            " --cargo-metadata metadata.json",
+        ),
+    );
+}
+
+#[test]
+fn the_exclude_flag_of_soll_stays_with_a_package_flag_of_the_user() {
+    let output = root_change_with(&["--exclude", "x", "--", "-p", "m"]);
+
+    assert_command(
+        &output,
+        &filtered("--workspace --exclude x ", ROOT_FILTER, " -p m"),
+    );
+}
+
+#[test]
+fn the_exclude_flag_of_soll_stays_with_a_member_manifest_of_the_user() {
+    let output = root_change_with(&[
+        "--exclude",
+        "x",
+        "--",
+        "--manifest-path",
+        "crates/m/Cargo.toml",
+    ]);
+
+    assert_command(
+        &output,
+        &filtered(
+            "--workspace --exclude x ",
+            ROOT_FILTER,
+            " --manifest-path crates/m/Cargo.toml",
+        ),
+    );
+}
+
+#[test]
+fn a_real_run_with_a_feature_of_an_unchanged_package_passes() {
+    if !real_nextest_enabled() {
+        return;
+    }
+    let mut files = virtual_workspace("");
+    for (path, content) in &mut files {
+        if path == "crates/b/Cargo.toml" {
+            content.push_str("\n[features]\nintegration = []\n");
+        }
+    }
+    let repository = repository(&files);
+    write(
+        &repository.path().join("crates/a/src/dep.rs"),
+        &format!("pub fn value() {{}}\n\npub fn other() {{}}\n{UNIT_TESTS}"),
+    );
+
+    let output = run_with_real_cargo(
+        repository.path(),
+        &[
+            "--changed",
+            "crates/a/src/dep.rs",
+            "--",
+            "--features",
+            "integration",
+        ],
+    );
+
+    assert!(output.status.success(), "{}", stderr_of(&output));
+}
