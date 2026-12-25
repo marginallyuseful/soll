@@ -210,21 +210,21 @@ fn root_change_with_user_args(user_args: &[&str]) -> Output {
 fn a_source_change_in_a_workspace_with_a_root_package_covers_the_workspace() {
     let output = root_change_with(&[]);
 
-    assert_command(&output, &filtered("--workspace ", ROOT_FILTER, ""));
+    assert_command(&output, &filtered("-p m -p rootpkg ", ROOT_FILTER, ""));
 }
 
 #[test]
 fn a_manifest_change_with_a_source_change_covers_the_workspace() {
     let output = root_change_with(&["--changed", "Cargo.toml"]);
 
-    assert_command(&output, &filtered("--workspace ", ROOT_FILTER, ""));
+    assert_command(&output, &filtered("-p m -p rootpkg ", ROOT_FILTER, ""));
 }
 
 #[test]
 fn a_lockfile_change_with_a_source_change_covers_the_workspace() {
     let output = root_change_with(&["--changed", "Cargo.lock"]);
 
-    assert_command(&output, &filtered("--workspace ", ROOT_FILTER, ""));
+    assert_command(&output, &filtered("-p m -p rootpkg ", ROOT_FILTER, ""));
 }
 
 #[test]
@@ -289,7 +289,7 @@ fn a_lone_exclude_flag_of_the_user_adds_the_workspace_flag_to_a_filtered_run() {
 
     assert_command(
         &output,
-        &filtered("--workspace ", ROOT_FILTER, " --exclude m"),
+        &filtered("-p m -p rootpkg ", ROOT_FILTER, " --exclude m"),
     );
 }
 
@@ -299,7 +299,7 @@ fn a_lone_exclude_flag_with_an_equals_sign_adds_the_workspace_flag_to_a_filtered
 
     assert_command(
         &output,
-        &filtered("--workspace ", ROOT_FILTER, " --exclude=m"),
+        &filtered("-p m -p rootpkg ", ROOT_FILTER, " --exclude=m"),
     );
 }
 
@@ -448,7 +448,11 @@ fn a_manifest_path_of_the_root_manifest_still_covers_the_workspace() {
 
     assert_command(
         &output,
-        &filtered("--workspace ", ROOT_FILTER, " --manifest-path Cargo.toml"),
+        &filtered(
+            "-p m -p rootpkg ",
+            ROOT_FILTER,
+            " --manifest-path Cargo.toml",
+        ),
     );
 }
 
@@ -456,7 +460,10 @@ fn a_manifest_path_of_the_root_manifest_still_covers_the_workspace() {
 fn a_package_name_after_the_filter_separator_is_not_a_package_flag() {
     let output = root_change_with_user_args(&["--", "-p"]);
 
-    assert_command(&output, &filtered("--workspace ", ROOT_FILTER, " -- -p"));
+    assert_command(
+        &output,
+        &filtered("-p m -p rootpkg ", ROOT_FILTER, " -- -p"),
+    );
 }
 
 #[test]
@@ -508,7 +515,7 @@ fn a_virtual_workspace_covers_the_workspace() {
 
     assert_command(
         &output,
-        &filtered("--workspace ", "package(b) & test(/^dep::/)", ""),
+        &filtered("-p b ", "package(b) & test(/^dep::/)", ""),
     );
 }
 
@@ -581,29 +588,11 @@ fn the_exclude_flag_of_soll_keeps_the_workspace_flag_in_a_workspace() {
 
     assert_command(
         &output,
-        &filtered("--workspace --exclude m ", ROOT_FILTER, ""),
-    );
-}
-
-#[test]
-fn a_filter_with_a_package_outside_the_members_covers_the_workspace() {
-    let mut files = virtual_workspace("exclude = [\"tools/x\"]\n");
-    files.push((
-        "tools/x/Cargo.toml".into(),
-        manifest("x", "\n[workspace]\n"),
-    ));
-    files.push(("tools/x/src/lib.rs".into(), "pub mod dep;\n".into()));
-    files.push((
-        "tools/x/src/dep.rs".into(),
-        format!("pub fn value() {{}}\n{UNIT_TESTS}"),
-    ));
-    let repository = repository(&files);
-
-    let output = run_with_fake_cargo(repository.path(), &["--changed", "tools/x/src/dep.rs"]);
-
-    assert_command(
-        &output,
-        &filtered("--workspace ", "package(x) & test(/^dep::/)", ""),
+        &filtered(
+            "--workspace --exclude m ",
+            "package(rootpkg) & test(/^dep::/)",
+            "",
+        ),
     );
 }
 

@@ -368,7 +368,12 @@ fn member_specs(root: &Path, filter: &str) -> Option<Vec<String>> {
     let members = cargo_member_packages(root, &OsFs);
     filter_packages(filter)
         .into_iter()
-        .map(|name| members.get(name).map(|dir| package_spec(dir, name)))
+        .map(|name| {
+            members
+                .iter()
+                .find(|member| member.name == name)
+                .map(|member| package_spec(&member.path, name))
+        })
         .collect()
 }
 
