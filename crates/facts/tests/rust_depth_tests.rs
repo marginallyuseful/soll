@@ -122,6 +122,14 @@ fn nested_macro_rules(n: usize) -> String {
     )
 }
 
+fn nested_cfg_attr(n: usize) -> String {
+    format!(
+        "#[cfg_attr(a, {}test{})]\nfn f() {{}}\n",
+        "cfg_attr(a, ".repeat(n),
+        ")".repeat(n)
+    )
+}
+
 fn nested_matches(n: usize) -> String {
     format!(
         "fn f(x: u32) {{ {}1{} }}\n",
@@ -153,6 +161,7 @@ const SHAPES: &[(&str, ShapeBuilder)] = &[
     ("nested_fns", nested_fns),
     ("nested_macro_rules", nested_macro_rules),
     ("nested_matches", nested_matches),
+    ("nested_cfg_attr", nested_cfg_attr),
 ];
 
 fn assert_opaque(name: &str, n: usize, content: String) {
@@ -186,7 +195,7 @@ macro_rules! deep_shape_tests {
         $(
             #[test]
             fn $test() {
-                for n in [8_000, 60_000] {
+                for n in [8_000, 30_000, 60_000] {
                     assert_opaque($name, n, shape($name)(n));
                 }
             }
@@ -215,6 +224,13 @@ deep_shape_tests! {
     nested_fns_that_are_too_deep_get_the_oversized_fallback => "nested_fns",
     nested_macro_rules_that_are_too_deep_get_the_oversized_fallback => "nested_macro_rules",
     nested_matches_that_are_too_deep_get_the_oversized_fallback => "nested_matches",
+}
+
+#[test]
+fn nested_cfg_attr_that_is_too_deep_gets_the_oversized_fallback() {
+    for n in [8_000, 30_000] {
+        assert_opaque("nested_cfg_attr", n, nested_cfg_attr(n));
+    }
 }
 
 #[test]
