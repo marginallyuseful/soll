@@ -288,3 +288,111 @@ fn every_selection_of_the_base_layouts_stays_selected() {
         assert_selects_top(&manifest("top", dependency), &files, changed, expected);
     }
 }
+
+#[test]
+fn a_path_of_a_macro_call_selects_the_dependent() {
+    let files = with_it("pub fn mode() -> u32 {\n    corex::value_of!()\n}");
+    assert_selects_top(
+        &corex_dependency(),
+        &files,
+        COREX_CHANGE,
+        &[TOP_LIB, TOP_IT],
+    );
+}
+
+#[test]
+fn a_path_in_a_derive_attribute_selects_the_dependent() {
+    let files = with_it("#[derive(corex::Marker)]\npub struct A;\npub fn mode() {}");
+    assert_selects_top(
+        &corex_dependency(),
+        &files,
+        COREX_CHANGE,
+        &[TOP_LIB, TOP_IT],
+    );
+}
+
+#[test]
+fn a_path_of_an_attribute_selects_the_dependent() {
+    let files = with_it("#[corex::wrap]\npub fn mode() {}");
+    assert_selects_top(
+        &corex_dependency(),
+        &files,
+        COREX_CHANGE,
+        &[TOP_LIB, TOP_IT],
+    );
+}
+
+#[test]
+fn a_path_in_a_match_pattern_selects_the_dependent() {
+    let files = with_it("pub fn mode() -> bool {\n    matches!(1, corex::ONE)\n}");
+    assert_selects_top(
+        &corex_dependency(),
+        &files,
+        COREX_CHANGE,
+        &[TOP_LIB, TOP_IT],
+    );
+}
+
+#[test]
+fn a_path_of_a_struct_expression_selects_the_dependent() {
+    let files = with_it("pub fn mode() {\n    let _ = corex::Thing {};\n}");
+    assert_selects_top(
+        &corex_dependency(),
+        &files,
+        COREX_CHANGE,
+        &[TOP_LIB, TOP_IT],
+    );
+}
+
+#[test]
+fn a_path_of_a_qualified_trait_selects_the_dependent() {
+    let files = with_it("pub fn mode() -> u8 {\n    <u8 as corex::Named>::NAME\n}");
+    assert_selects_top(
+        &corex_dependency(),
+        &files,
+        COREX_CHANGE,
+        &[TOP_LIB, TOP_IT],
+    );
+}
+
+#[test]
+fn a_path_of_an_impl_header_selects_the_dependent() {
+    let files = with_it("pub struct A;\nimpl corex::Named for A {}\npub fn mode() {}");
+    assert_selects_top(
+        &corex_dependency(),
+        &files,
+        COREX_CHANGE,
+        &[TOP_LIB, TOP_IT],
+    );
+}
+
+const ROOT_WITH_WORKSPACE_DEPENDENCY: (&str, &str) = (
+    "Cargo.toml",
+    "[workspace]\nresolver = \"2\"\nmembers = [\"crates/*\"]\n\n[workspace.dependencies]\ncorex = { path = \"crates/corex\" }\n",
+);
+
+fn assert_workspace_dependency_selects_top(body: &str) {
+    let mut files = with_it(body);
+    files.push((
+        ROOT_WITH_WORKSPACE_DEPENDENCY.0,
+        ROOT_WITH_WORKSPACE_DEPENDENCY.1.into(),
+    ));
+    assert_selects_top(
+        &manifest("top", "corex = { workspace = true }"),
+        &files,
+        COREX_CHANGE,
+        &[TOP_LIB, TOP_IT],
+    );
+}
+
+#[test]
+fn a_use_of_a_workspace_dependency_selects_the_dependent() {
+    assert_workspace_dependency_selects_top(
+        "use corex::MODE;\npub fn mode() -> &'static str {\n    MODE\n}",
+    );
+}
+
+#[test]
+fn a_qualified_path_to_a_workspace_dependency_selects_the_dependent() {
+    assert_workspace_dependency_selects_top("pub fn mode() -> &'static str {\n    corex::MODE\n}");
+}
