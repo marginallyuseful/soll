@@ -50,7 +50,9 @@ use serde::{Deserialize, Serialize};
 ///   are discarded.
 /// - v20: Rust facts count `wasm_bindgen_test` and a `cfg_attr` of a test attribute as a test.
 ///   Facts and graphs of v19 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 20;
+/// - v21: A Rust file with a syntax tree deeper than 512 levels keeps its imports, exports and
+///   annotations. Facts and graphs of v20 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 21;
 
 /// A single key-value annotation entry in the cached format.
 ///
