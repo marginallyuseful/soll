@@ -468,9 +468,10 @@ fn extract_visibility_text(node: &tree_sitter::Node<'_>, source: &[u8]) -> Optio
 /// item at position `idx` in `top_level`.
 ///
 /// Walks backward from `idx - 1`, collecting each node whose kind is
-/// `"attribute_item"`. Stops at the first non-attribute sibling. Returns the
-/// collected attribute nodes in source order (i.e. outermost first, same order
-/// they appear in the file).
+/// `"attribute_item"` and stepping over line, block and doc comments, which
+/// rustc ignores between an attribute and its item. Stops at the first other
+/// sibling. Returns the collected attribute nodes in source order (i.e.
+/// outermost first, same order they appear in the file).
 ///
 /// This reflects how tree-sitter-rust represents outer attributes: they are
 /// separate sibling nodes before the item they annotate, not sub-nodes of the
@@ -483,10 +484,10 @@ fn collect_preceding_attributes<'tree>(
     let mut i = idx;
     while i > 0 {
         i -= 1;
-        if siblings[i].kind() == "attribute_item" {
-            attrs.push(siblings[i]);
-        } else {
-            break;
+        match siblings[i].kind() {
+            "attribute_item" => attrs.push(siblings[i]),
+            "line_comment" | "block_comment" => {}
+            _ => break,
         }
     }
     // Reverse so that the topmost attribute comes first (source order).
