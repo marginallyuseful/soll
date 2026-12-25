@@ -41,6 +41,12 @@ cargo nextest-soll --base HEAD~1 -- --no-fail-fast --retries 2
 | `--exclude <PKG>` | Exclude package from test run (repeatable). |
 | `-- <ARGS>` | Arguments passed through to `cargo nextest run`. |
 
+## Package selection
+
+A filtered run passes `--workspace` to `cargo nextest run` when the root `Cargo.toml` has a `[workspace]` table. Then a member that is not the root package, or that is outside `default-members`, runs its selected tests.
+
+The adapter adds no `--workspace` when the arguments after `--` contain `-p`, `--package`, `--workspace`, `--all`, `--exclude`, or a `--manifest-path` that is not the root manifest. A root `Cargo.toml` without `[workspace]` (a single package, or a member folder of a parent workspace) gets no flag, so a run never builds the other members of a parent workspace.
+
 ## Fail-open behavior
 
 If any step fails (graph build, change detection, filter extraction), the adapter prints a warning to stderr and falls back to running nextest without filters (full suite). The test run is never broken because soll failed.

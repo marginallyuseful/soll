@@ -5,6 +5,7 @@
 //! filter expression from soll graph annotations.
 
 use std::collections::HashSet;
+use std::path::Path;
 
 /// The action nextest-soll should take based on filter composition results.
 ///
@@ -108,4 +109,39 @@ pub fn extract_package_name(filter: &str) -> Option<String> {
     let rest = filter.strip_prefix("package(")?;
     let end = rest.find(')')?;
     Some(rest[..end].to_owned())
+}
+
+pub fn user_chose_packages(nextest_args: &[String], root: &Path) -> bool {
+    let mut args = nextest_args
+        .iter()
+        .map(String::as_str)
+        .take_while(|arg| *arg != "--");
+    while let Some(arg) = args.next() {
+        let chose = match arg {
+            "--manifest-path" => args
+                .next()
+                .is_some_and(|path| names_other_manifest(path, root)),
+            _ => match arg.strip_prefix("--manifest-path=") {
+                Some(path) => names_other_manifest(path, root),
+                None => {
+                    arg.starts_with("-p")
+                        || matches!(arg, "--package" | "--workspace" | "--all" | "--exclude")
+                        || arg.starts_with("--package=")
+                        || arg.starts_with("--exclude=")
+                }
+            },
+        };
+        if chose {
+            return true;
+        }
+    }
+    false
+}
+
+fn names_other_manifest(path: &str, root: &Path) -> bool {
+    let own = root.join("Cargo.toml");
+    match (root.join(path).canonicalize(), own.canonicalize()) {
+        (Ok(named), Ok(own)) => named != own,
+        _ => true,
+    }
 }

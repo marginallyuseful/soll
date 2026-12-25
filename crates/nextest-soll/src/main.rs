@@ -27,12 +27,14 @@ use std::path::{Path, PathBuf};
 
 use clap::Parser;
 
-use nextest_soll::{compose_nextest_filter, extract_package_name, FilterFragment, RunDecision};
+use nextest_soll::{
+    compose_nextest_filter, extract_package_name, user_chose_packages, FilterFragment, RunDecision,
+};
 use soll_cli::graph_builder::{build_graph_with_mode, GraphBuildOptions};
 use soll_core::config::SollConfig;
 use soll_core::vfs::OsFs;
 use soll_core::FileId;
-use soll_discovery::cargo::cargo_member_dirs;
+use soll_discovery::cargo::{cargo_member_dirs, cargo_root_has_workspace};
 use soll_facts::custom::rust_test::RUST_OVERSIZED;
 use soll_facts::extract::{MAX_RUST_SYNTAX_DEPTH, MAX_TYPESCRIPT_PARSE_SIZE};
 use soll_graph::affected::AffectedSet;
@@ -315,6 +317,17 @@ fn oversized_warning(path: &str, filter: Option<&str>) -> String {
     )
 }
 
+fn adds_workspace_flag(filter: Option<&str>, exclude: &[String], nextest_args: &[String]) -> bool {
+    if !exclude.is_empty() {
+        return !nextest_args
+            .iter()
+            .any(|arg| arg == "--workspace" || arg == "--all");
+    }
+    let root = std::env::current_dir().unwrap_or_default();
+    !user_chose_packages(nextest_args, &root)
+        && (filter.is_none() || cargo_root_has_workspace(&root, &OsFs))
+}
+
 /// Builds and execs the `cargo nextest run` command.
 ///
 /// When a filter expression is present, passes `--no-tests=pass` (so that
@@ -327,10 +340,7 @@ fn exec_nextest(filter: Option<&str>, exclude: &[String], nextest_args: &[String
     let mut cmd = std::process::Command::new("cargo");
     cmd.args(["nextest", "run"]);
 
-    let covers_workspace = nextest_args
-        .iter()
-        .any(|arg| arg == "--workspace" || arg == "--all");
-    if (!exclude.is_empty() || filter.is_none()) && !covers_workspace {
+    if adds_workspace_flag(filter, exclude, nextest_args) {
         cmd.arg("--workspace");
     }
     for pkg in exclude {

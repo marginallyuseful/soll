@@ -210,6 +210,11 @@ pub fn cargo_member_dirs(root: &Path, vfs: &dyn Vfs) -> Option<Vec<PathBuf>> {
     Some(members)
 }
 
+pub fn cargo_root_has_workspace(root: &Path, vfs: &dyn Vfs) -> bool {
+    read_manifest(&root.join("Cargo.toml"), vfs)
+        .is_some_and(|manifest| manifest.workspace.is_some())
+}
+
 pub fn cargo_filter_member_dirs(root: &Path, vfs: &dyn Vfs) -> Option<Vec<PathBuf>> {
     let own = cargo_member_dirs(root, vfs)?;
     let root_manifest = read_manifest(&root.join("Cargo.toml"), vfs)?;
