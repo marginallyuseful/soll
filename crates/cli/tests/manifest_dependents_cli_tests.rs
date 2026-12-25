@@ -156,3 +156,40 @@ fn a_changed_patch_target_without_a_named_dependent_selects_every_file() {
 
     assert!(files.contains("crates/plain/src/lib.rs"), "{files:?}");
 }
+
+#[test]
+fn a_build_script_of_an_excluded_workspace_selects_its_dependents() {
+    let repository = TempDir::new().expect("a directory");
+    let root = repository.path();
+    init_repository(root);
+    for (file, content) in [
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"crates/*\"]\nexclude = [\"rust\"]\nresolver = \"2\"\n",
+        ),
+        (
+            "rust/Cargo.toml",
+            "[workspace]\nmembers = [\"a\", \"b\"]\nresolver = \"2\"\n",
+        ),
+        (
+            "rust/a/Cargo.toml",
+            "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        ("rust/a/build.rs", "fn main() {}\n"),
+        ("rust/a/src/lib.rs", "pub fn a() {}\n"),
+        (
+            "rust/b/Cargo.toml",
+            "[package]\nname = \"b\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\na = { path = \"../a\" }\n",
+        ),
+        ("rust/b/src/lib.rs", "pub fn b() {}\n"),
+    ] {
+        write(root, file, content);
+    }
+    git(root, &["add", "."]);
+    git(root, &["commit", "-q", "-m", "rust workspace"]);
+    write(root, "rust/a/build.rs", "fn main() { println!(); }\n");
+
+    let files = affected_files(root, "rust/a/build.rs");
+
+    assert!(files.contains("rust/b/src/lib.rs"), "{files:?}");
+}

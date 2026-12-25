@@ -672,23 +672,6 @@ fn a_build_script_of_a_workspace_without_a_root_manifest_selects_its_dependents(
 }
 
 #[test]
-fn a_build_script_of_an_excluded_workspace_selects_its_dependents() {
-    let mut files = fixture();
-    files.push((
-        "Cargo.toml".to_string(),
-        ROOT.replace(
-            "resolver = \"2\"\n",
-            "resolver = \"2\"\nexclude = [\"rust\"]\n",
-        ),
-    ));
-    files.extend(nested_workspace());
-
-    let (line, stderr) = nested_build_script_change(&files);
-
-    assert_selected(&line, &stderr, "b");
-}
-
-#[test]
 fn a_changed_description_selects_a_dependent_with_underscore_dependency_tables() {
     let mut extra = package(
         "legacydev",
