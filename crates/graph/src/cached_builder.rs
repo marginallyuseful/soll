@@ -1754,6 +1754,47 @@ mod tests {
         paths.iter().map(|path| (*path).to_owned()).collect()
     }
 
+    #[test]
+    fn changed_composer_manifest_replaces_the_cached_package() {
+        let dir = tempfile::tempdir().expect("temp directory");
+        std::fs::write(dir.path().join("composer.json"), r#"{"name":"acme/new"}"#)
+            .expect("write composer.json");
+        let cached = WorkspaceTopology::new(
+            dir.path().to_path_buf(),
+            vec![soll_core::workspace::WorkspacePackage {
+                name: "acme/old".to_owned(),
+                path: PathBuf::from("."),
+                main_entry: None,
+                source_entry: None,
+            }],
+        );
+        let mut resolved = manifest(None, Some(&["composer.json"]));
+        resolved.topology_bytes = Some(postcard::to_allocvec(&cached).expect("serialize"));
+        let snapshot = SourceSnapshot {
+            all_files: Vec::new(),
+            all_files_relative: Vec::new(),
+            changed_files: None,
+            listing_ms: 0,
+            diff_ms: 0,
+            git_index: None,
+        };
+
+        let (topology, _) = resolve_topology(
+            dir.path(),
+            &soll_core::vfs::OsFs,
+            &snapshot,
+            &FxHashSet::default(),
+            Some(&resolved),
+        );
+
+        let names: Vec<&str> = topology
+            .packages()
+            .iter()
+            .map(|package| package.name.as_str())
+            .collect();
+        assert_eq!(names, ["acme/new"]);
+    }
+
     fn ancestor_survivors(
         entries: &[ResolutionCacheEntry],
         changed: &[&str],
