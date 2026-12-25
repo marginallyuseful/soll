@@ -179,3 +179,41 @@ fn a_change_of_a_root_file_still_selects_the_file_of_the_standalone_package() {
         paths(&["src/dep.rs", "src/lib.rs", "ex/demo/tests/t.rs"])
     );
 }
+
+fn virtual_workspace_with_excluded_package(excluded_lib: &str) -> Files {
+    let mut files = vec![
+        file(
+            "Cargo.toml",
+            "[workspace]\nresolver = \"2\"\nmembers = [\"crates/*\"]\nexclude = [\"crates/x\"]\n",
+        ),
+        file("crates/a/Cargo.toml", &manifest("a", "")),
+        file("crates/a/src/lib.rs", "pub mod dep;\n"),
+        file("crates/a/src/dep.rs", "pub fn value() {}\n"),
+        file("crates/x/Cargo.toml", &manifest("x", "")),
+    ];
+    files.push(file("crates/x/src/lib.rs", excluded_lib));
+    files
+}
+
+#[test]
+fn a_crate_path_of_an_excluded_package_in_a_virtual_workspace_does_not_resolve_to_a_member() {
+    let files = virtual_workspace_with_excluded_package("use crate::dep;\n");
+    let repo = committed(&files);
+
+    assert_eq!(
+        resolved_targets(repo.path(), "crates/x/src/lib.rs"),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_crate_path_of_an_excluded_package_in_a_virtual_workspace_resolves_to_its_own_file() {
+    let mut files = virtual_workspace_with_excluded_package("use crate::dep;\npub mod dep;\n");
+    files.push(file("crates/x/src/dep.rs", "pub fn value() {}\n"));
+    let repo = committed(&files);
+
+    assert_eq!(
+        resolved_targets(repo.path(), "crates/x/src/lib.rs"),
+        vec!["crates/x/src/dep.rs".to_string()]
+    );
+}
