@@ -107,12 +107,28 @@ fn git(root: &Path, args: &[&str]) {
     );
 }
 
-fn committed(files: &[(String, String)], sub: &str) -> TempDir {
+#[cfg(unix)]
+fn make_link(target: &str, link: &Path) {
+    std::os::unix::fs::symlink(target, link).unwrap();
+}
+
+#[cfg(not(unix))]
+fn make_link(_target: &str, _link: &Path) {
+    unimplemented!("symlink layouts need unix")
+}
+
+fn committed_with_links(files: &[(String, String)], links: &[(&str, &str)], sub: &str) -> TempDir {
     let dir = TempDir::new().expect("create temp dir");
+    let base = dir.path().to_string_lossy().into_owned();
     for (path, content) in files {
         let full = dir.path().join(path);
         std::fs::create_dir_all(full.parent().expect("fixture path has a parent")).unwrap();
-        std::fs::write(full, content).unwrap();
+        std::fs::write(full, content.replace("@BASE@", &base)).unwrap();
+    }
+    for (path, target) in links {
+        let full = dir.path().join(path);
+        std::fs::create_dir_all(full.parent().expect("link path has a parent")).unwrap();
+        make_link(target, &full);
     }
     let root = dir.path().join(sub);
     git(&root, &["init", "--initial-branch=main"]);
@@ -189,7 +205,11 @@ fn nextest_accepts(root: &Path, expression: &str) {
 }
 
 fn check(files: Files, sub: &str, rows: &[Row]) {
-    let repo = committed(&files, sub);
+    check_with_links(files, &[], sub, rows);
+}
+
+fn check_with_links(files: Files, links: &[(&str, &str)], sub: &str, rows: &[Row]) {
+    let repo = committed_with_links(&files, links, sub);
     let root = repo.path().join(sub);
     for (changed, others, filters) in rows {
         let selection = affected(&root, changed);
@@ -806,4 +826,128 @@ fn layout_r1_rootpkg_exclude_pathdep() {
         files
     };
     check(files, "", ROWS_R1_ROOTPKG_EXCLUDE_PATHDEP);
+}
+
+#[rustfmt::skip]
+const ROWS_SYMLINK_MEMBER: &[Row] = &[
+    ("real/x/src/dep.rs", "real/x/src/lib.rs real/x/tests/it.rs", "package(x); package(x) & binary(it); package(x) & test(/^dep::/)"),
+    ("real/x/src/lib.rs", "real/x/tests/it.rs", "package(x); package(x) & binary(it)"),
+    ("real/x/tests/it.rs", "", "package(x) & binary(it)"),
+];
+
+#[test]
+fn layout_symlink_member_literal() {
+    let files = with_manifest(
+        "Cargo.toml",
+        workspace(&["crates/link"], "", None),
+        vec![krate("real/x", "x", "", &[])],
+    );
+    check_with_links(
+        files,
+        &[("crates/link", "../real/x")],
+        "",
+        ROWS_SYMLINK_MEMBER,
+    );
+}
+
+#[test]
+fn layout_symlink_member_glob() {
+    let files = with_manifest(
+        "Cargo.toml",
+        workspace(&["crates/*"], "", None),
+        vec![
+            krate("real/x", "x", "", &[]),
+            krate("crates/a", "a", "", &[]),
+        ],
+    );
+    check_with_links(files, &[("crates/x", "../real/x")], "", ROWS_SYMLINK_MEMBER);
+}
+
+#[rustfmt::skip]
+const ROWS_ABSOLUTE_MEMBER: &[Row] = &[
+    ("crates/a/src/dep.rs", "crates/a/src/lib.rs crates/a/tests/it.rs", "package(a); package(a) & binary(it); package(a) & test(/^dep::/)"),
+    ("crates/a/src/lib.rs", "crates/a/tests/it.rs", "package(a); package(a) & binary(it)"),
+    ("crates/a/tests/it.rs", "", "package(a) & binary(it)"),
+];
+
+#[test]
+fn layout_absolute_member() {
+    let files = with_manifest(
+        "Cargo.toml",
+        workspace(&["@BASE@/crates/a"], "", None),
+        vec![krate("crates/a", "a", "", &[])],
+    );
+    check(files, "", ROWS_ABSOLUTE_MEMBER);
+}
+
+#[rustfmt::skip]
+const ROWS_TARGET_DEP_BELOW_MEMBER: &[Row] = &[
+    ("crates/b/src/dep.rs", "crates/a/fuzz/src/lib.rs crates/a/fuzz/tests/it.rs crates/b/src/lib.rs crates/b/tests/it.rs", "package(b); package(b) & binary(it); package(b) & test(/^dep::/)"),
+    ("crates/b/src/lib.rs", "crates/a/fuzz/src/lib.rs crates/a/fuzz/tests/it.rs crates/b/tests/it.rs", "package(b); package(b) & binary(it)"),
+    ("crates/a/fuzz/src/dep.rs", "crates/a/fuzz/src/lib.rs crates/a/fuzz/tests/it.rs", ""),
+];
+
+#[test]
+fn layout_target_dep_below_member() {
+    let fuzz = "[target.'cfg(unix)'.dependencies]\nb = { path = \"../../b\" }\n[workspace]\n";
+    let files = with_manifest(
+        "Cargo.toml",
+        workspace(&["crates/a", "crates/b"], "", None),
+        vec![
+            krate("crates/a", "a", "", &[]),
+            krate("crates/b", "b", "", &[]),
+            krate("crates/a/fuzz", "fz", fuzz, &["b"]),
+        ],
+    );
+    check(files, "", ROWS_TARGET_DEP_BELOW_MEMBER);
+}
+
+#[rustfmt::skip]
+const ROWS_PATCH_BELOW_MEMBER: &[Row] = &[
+    ("crates/zz/src/dep.rs", "crates/a/sub/src/lib.rs crates/a/sub/tests/it.rs crates/zz/src/lib.rs crates/zz/tests/it.rs", "package(zz_core_local); package(zz_core_local) & binary(it); package(zz_core_local) & test(/^dep::/)"),
+    ("crates/zz/src/lib.rs", "crates/a/sub/src/lib.rs crates/a/sub/tests/it.rs crates/zz/tests/it.rs", "package(zz_core_local); package(zz_core_local) & binary(it)"),
+];
+
+#[test]
+fn layout_patch_below_member() {
+    let sub = "[dependencies]\nzz_core_local = \"0.1\"\n[patch.crates-io]\nzz_core_local = { path = \"../../zz\" }\n[workspace]\n";
+    let files = with_manifest(
+        "Cargo.toml",
+        workspace(&["crates/a", "crates/zz"], "", None),
+        vec![
+            krate("crates/a", "a", "", &[]),
+            krate("crates/zz", "zz_core_local", "", &[]),
+            krate("crates/a/sub", "sb", sub, &["zz_core_local"]),
+        ],
+    );
+    check(files, "", ROWS_PATCH_BELOW_MEMBER);
+}
+
+#[rustfmt::skip]
+const ROWS_FIXTURE_PACKAGE_INCLUDED: &[Row] = &[
+    ("crates/a/src/dep.rs", "crates/a/src/lib.rs crates/a/tests/fixtures/s/src/lib.rs crates/a/tests/inc.rs crates/a/tests/it.rs", "package(a); package(a) & binary(inc); package(a) & binary(it); package(a) & test(/^dep::/)"),
+    ("crates/a/src/lib.rs", "crates/a/tests/fixtures/s/src/lib.rs crates/a/tests/inc.rs crates/a/tests/it.rs", "package(a); package(a) & binary(inc); package(a) & binary(it)"),
+    ("crates/a/tests/fixtures/s/src/lib.rs", "crates/a/tests/inc.rs", "package(a) & binary(inc)"),
+    ("crates/a/tests/inc.rs", "", "package(a) & binary(inc)"),
+];
+
+#[test]
+fn layout_fixture_package_included_by_member_test() {
+    let mut files = with_manifest(
+        "Cargo.toml",
+        workspace(&["crates/a"], "", None),
+        vec![krate("crates/a", "a", "", &[])],
+    );
+    files.extend([
+        file("crates/a/tests/fixtures/s/Cargo.toml", &manifest("sample", "")),
+        file(
+            "crates/a/tests/fixtures/s/src/lib.rs",
+            "use a::dep;\npub fn check() {}\n",
+        ),
+        file(
+            "crates/a/tests/inc.rs",
+            "#[path = \"fixtures/s/src/lib.rs\"]\nmod sample;\n#[test]\nfn inc() {\n    sample::check();\n}\n",
+        ),
+    ]);
+    check(files, "", ROWS_FIXTURE_PACKAGE_INCLUDED);
 }
