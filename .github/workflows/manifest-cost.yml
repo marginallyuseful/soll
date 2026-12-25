@@ -10,31 +10,26 @@ permissions:
 jobs:
   cost:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 120
     env:
       WORK: ${{ github.workspace }}/../cost
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_DEV_OPT_LEVEL: "1"
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - name: Build the two heads
         run: |
+          mkdir -p "$WORK/bin" "$WORK/clones"
           chmod +x .github/manifest-cost/fakebin/cargo
-          mkdir -p "$WORK/bin"
           cp -r .github/manifest-cost "$WORK/scripts"
-          for side in 3e2cc0a4 d8461eb4; do
-            git checkout -qf "$side"
-            cargo build --bin cargo-nextest-soll
-            cp target/debug/cargo-nextest-soll "$WORK/bin/$side"
+          for side in main:9fa630ce pr:0cd752be; do
+            git checkout -qf "${side#*:}"
+            cargo build --bin soll --bin cargo-nextest-soll
+            cp target/debug/soll "$WORK/bin/${side%:*}-soll"
+            cp target/debug/cargo-nextest-soll "$WORK/bin/${side%:*}-nextest"
           done
-      - name: Clone the public repositories
-        run: |
-          git clone -q https://github.com/tokio-rs/tokio "$WORK/tokio"
-          git clone -q https://github.com/clap-rs/clap "$WORK/clap"
-          git clone -q https://github.com/serde-rs/serde "$WORK/serde"
-          git clone -q https://github.com/BurntSushi/ripgrep "$WORK/ripgrep"
-          git clone -q "$GITHUB_WORKSPACE" "$WORK/soll"
-      - name: Measure
-        run: python3 "$WORK/scripts/measure.py" 3e2cc0a4 d8461eb4
+      - name: Measure all commits
+        run: python3 "$WORK/scripts/cost_all.py"
