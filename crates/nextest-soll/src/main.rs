@@ -32,6 +32,8 @@ use soll_cli::graph_builder::{build_graph_with_mode, GraphBuildOptions};
 use soll_core::config::SollConfig;
 use soll_core::vfs::OsFs;
 use soll_core::FileId;
+use soll_facts::custom::rust_test::RUST_OVERSIZED;
+use soll_facts::extract::{MAX_RUST_SYNTAX_DEPTH, MAX_TYPESCRIPT_PARSE_SIZE};
 use soll_graph::affected::AffectedSet;
 use soll_graph::reducer::builtins::rust_test_filter::NEXTEST_FILTER;
 use soll_graph::ImportGraph;
@@ -45,6 +47,8 @@ struct FilterResult {
     total_test_targets: usize,
     /// Number of test targets included in the filter (affected).
     affected_test_targets: usize,
+    /// Warnings for affected Rust source files that soll did not parse.
+    oversized_warnings: Vec<String>,
 }
 
 enum FilterError {
@@ -94,6 +98,9 @@ fn main() {
     // the full suite — never break the test run because soll failed.
     match compute_filter(&args) {
         Ok(result) => {
+            for warning in &result.oversized_warnings {
+                eprintln!("nextest-soll: warning: {warning}");
+            }
             let skipped = result.total_test_targets - result.affected_test_targets;
             match &result.decision {
                 RunDecision::Selective(filter) => {
@@ -211,6 +218,7 @@ fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
     // Extract nextest filter fragments from affected nodes.
     let fragments = extract_filter_fragments(affected.all_files(), graph);
     let affected_test_targets = fragments.len();
+    let oversized_warnings = oversized_source_warnings(affected.all_files(), graph);
 
     // Wait for any background cache flush before the process is replaced by exec.
     graph_input.wait_for_flush();
@@ -220,6 +228,7 @@ fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
         decision: compose_nextest_filter(&fragments, &args.exclude),
         total_test_targets,
         affected_test_targets,
+        oversized_warnings,
     })
 }
 
@@ -260,6 +269,33 @@ fn extract_filter_fragments(
         }
     }
     fragments
+}
+
+fn oversized_source_warnings(affected_files: &HashSet<FileId>, graph: &ImportGraph) -> Vec<String> {
+    let mut warnings: Vec<String> = affected_files
+        .iter()
+        .filter_map(|&file_id| graph.node(file_id))
+        .filter(|node| node.annotations.get(&RUST_OVERSIZED).unwrap_or(false))
+        .map(|node| {
+            oversized_warning(
+                node.path.as_str(),
+                node.annotations.get(&NEXTEST_FILTER).as_deref(),
+            )
+        })
+        .collect();
+    warnings.sort();
+    warnings
+}
+
+fn oversized_warning(path: &str, filter: Option<&str>) -> String {
+    let consequence = match filter {
+        None => "it has no filter of its own, so only the tests of the files that import it run",
+        Some(filter) if filter.contains(" & binary(") => "running only its test binary",
+        Some(_) => "running every test of its package",
+    };
+    format!(
+        "{path} is above {MAX_TYPESCRIPT_PARSE_SIZE} bytes or deeper than {MAX_RUST_SYNTAX_DEPTH} syntax levels, so soll sees none of its tests; {consequence}"
+    )
 }
 
 /// Builds and execs the `cargo nextest run` command.

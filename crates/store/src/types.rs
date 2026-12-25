@@ -39,7 +39,20 @@ use serde::{Deserialize, Serialize};
 /// - v15: Python facts get the keys `python.test_bodies` and `python.helper_bodies`. The edge from a
 ///   test file to a test file that declares `pytest_plugins` has the kind `PluginDeclaration`. Facts
 ///   and graphs of v14 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 15;
+/// - v16: Rust facts get the keys `rust.macro_test_count`, `rust.test_macro_defs` and
+///   `rust.item_macro_calls`. Facts and graphs of v15 are discarded.
+/// - v17: Rust facts count a function or macro body with an attribute whose last path segment is
+///   `test`, `rstest` or `test_case` as a test, not only an exact `#[test]`. Facts and graphs of
+///   v16 are discarded.
+/// - v18: Rust facts of a source file above the parse limit get the key `rust.oversized`. Facts and
+///   graphs of v17 are discarded.
+/// - v19: A Rust source file up to 2 MiB is parsed. The limit was 100 KiB. Facts and graphs of v18
+///   are discarded.
+/// - v20: Rust facts count `wasm_bindgen_test` and a `cfg_attr` of a test attribute as a test.
+///   Facts and graphs of v19 are discarded.
+/// - v21: A Rust file with a syntax tree deeper than 512 levels keeps its imports, exports and
+///   annotations. Facts and graphs of v20 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 21;
 
 /// A single key-value annotation entry in the cached format.
 ///

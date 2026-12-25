@@ -18,6 +18,7 @@ path = "src/main.rs"
 [dependencies]
 soll-cli = { path = "../cli" }
 soll-discovery = { path = "../discovery" }
+soll-facts = { path = "../facts" }
 soll-graph = { path = "../graph" }
 soll-core = { path = "../core" }
 soll-plugin = { path = "../plugin" }
