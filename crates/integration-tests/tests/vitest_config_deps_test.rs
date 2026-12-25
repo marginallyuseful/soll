@@ -1076,3 +1076,115 @@ export default {
         vec!["src/x.test.ts", "src/xa.test.ts", "src/xb.test.ts"]
     );
 }
+
+const STORYBOOK_CONFIG: &str = r#"
+import { defineConfig } from 'vitest/config';
+import { storybookTest } from '@storybook/addon-vitest/vitest-plugin';
+
+export default defineConfig({
+  test: {
+    projects: [
+      {
+        plugins: [storybookTest({ configDir: '.storybook' })],
+        test: { name: 'storybook', browser: { enabled: true } },
+      },
+    ],
+  },
+});
+"#;
+
+const PLAIN_CONFIG: &str = r#"
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({
+  test: { projects: [{ test: { name: 'unit' } }] },
+});
+"#;
+
+fn storybook_fixture(config: &'static str) -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("vitest.config.ts", config),
+        (
+            ".storybook/preview.ts",
+            "import '../src/global.css';\nimport { setup } from '../src/setup';\nsetup();\nexport default {};",
+        ),
+        ("src/global.css", "body { margin: 0; }"),
+        ("src/setup.ts", "export function setup() {}"),
+        ("src/unrelated.ts", "export const unrelated = 1;"),
+        (
+            "src/Button.stories.tsx",
+            "import { Button } from './Button';\nexport default { component: Button };\nexport const Primary = {};",
+        ),
+        (
+            "src/Button.browser.test.tsx",
+            "import { Button } from './Button';\ntest('button', () => {});",
+        ),
+        ("src/Button.tsx", "export function Button() { return null; }"),
+    ]
+}
+
+fn tests_selected_for_change(fixture: &[(&str, &str)], changed: &str) -> Vec<String> {
+    let root = Path::new("/project");
+    let mut fs = MemoryFs::new();
+    let mut files: Vec<PathBuf> = Vec::new();
+    for (path, source) in fixture {
+        let absolute = format!("/project/{path}");
+        fs.add_file(&absolute, source);
+        files.push(absolute.into());
+    }
+
+    let file_set: rustc_hash::FxHashSet<String> =
+        fixture.iter().map(|(path, _)| (*path).to_owned()).collect();
+    let (graph, interner) = build_graph_with_file_set(root, &fs, &files, &file_set);
+    let changed = vec![file_id(&interner, changed)];
+    let affected = AffectedSet::compute(&changed, &graph, SelectionTask::Test);
+
+    ["src/Button.stories.tsx", "src/Button.browser.test.tsx"]
+        .into_iter()
+        .filter(|path| is_affected(&affected, &interner, path))
+        .map(str::to_owned)
+        .collect()
+}
+
+const STORYBOOK_TESTS: [&str; 2] = ["src/Button.stories.tsx", "src/Button.browser.test.tsx"];
+
+#[test]
+fn storybook_preview_css_import_selects_story_tests() {
+    let selected =
+        tests_selected_for_change(&storybook_fixture(STORYBOOK_CONFIG), "src/global.css");
+
+    assert_eq!(selected, STORYBOOK_TESTS);
+}
+
+#[test]
+fn storybook_preview_module_import_selects_story_tests() {
+    let selected = tests_selected_for_change(&storybook_fixture(STORYBOOK_CONFIG), "src/setup.ts");
+
+    assert_eq!(selected, STORYBOOK_TESTS);
+}
+
+#[test]
+fn storybook_preview_change_selects_story_tests() {
+    let selected = tests_selected_for_change(
+        &storybook_fixture(STORYBOOK_CONFIG),
+        ".storybook/preview.ts",
+    );
+
+    assert_eq!(selected, STORYBOOK_TESTS);
+}
+
+#[test]
+fn module_outside_the_preview_graph_still_selects_no_story_test() {
+    let selected =
+        tests_selected_for_change(&storybook_fixture(STORYBOOK_CONFIG), "src/unrelated.ts");
+
+    assert!(selected.is_empty(), "selected: {selected:?}");
+}
+
+#[test]
+fn preview_change_selects_no_test_without_the_storybook_plugin() {
+    let selected =
+        tests_selected_for_change(&storybook_fixture(PLAIN_CONFIG), ".storybook/preview.ts");
+
+    assert!(selected.is_empty(), "selected: {selected:?}");
+}
