@@ -55,6 +55,10 @@ fn fixture() -> Vec<(String, String)> {
         ALPHA_MANIFEST.to_string(),
     ));
     files.push((
+        "crates/alpha/build.rs".to_string(),
+        "fn main() {}\n".to_string(),
+    ));
+    files.push((
         "Cargo.lock".to_string(),
         "version = 3\n\n[[package]]\nname = \"helper\"\nversion = \"1.0.0\"\n".to_string(),
     ));
@@ -259,4 +263,22 @@ fn a_comment_in_the_root_manifest_selects_no_test_binary() {
         "{}",
         stderr_of(&output)
     );
+}
+
+#[test]
+fn a_change_of_the_build_script_of_a_member_selects_the_member_only() {
+    let output = run_after_edit(
+        "crates/alpha/build.rs",
+        "fn main() {}",
+        "fn main() {\n    println!(\"cargo:rustc-cfg=gate\");\n}",
+    );
+
+    let line = stdout_of(&output);
+    assert!(
+        line.contains("package(alpha) & binary(alpha_it)"),
+        "{line:?}\n{}",
+        stderr_of(&output)
+    );
+    assert!(!line.contains("package(rootpkg)"), "{line:?}");
+    assert!(!line.contains("package(beta)"), "{line:?}");
 }

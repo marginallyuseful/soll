@@ -53,6 +53,10 @@ fn fixture() -> Vec<(String, String)> {
         ALPHA_MANIFEST.to_string(),
     ));
     files.push((
+        "crates/alpha/build.rs".to_string(),
+        "fn main() {}\n".to_string(),
+    ));
+    files.push((
         "Cargo.lock".to_string(),
         "version = 3\n\n[[package]]\nname = \"helper\"\nversion = \"1.0.0\"\n".to_string(),
     ));
@@ -242,6 +246,25 @@ fn a_comment_in_the_root_manifest_selects_no_test_file() {
 
     assert!(
         !selected.iter().any(|file| file.contains("tests/")),
+        "{selected:?}"
+    );
+}
+
+#[test]
+fn a_change_of_the_build_script_of_a_member_selects_the_member_only() {
+    let selected = selection(
+        "crates/alpha/build.rs",
+        "fn main() {}",
+        "fn main() {\n    println!(\"cargo:rustc-cfg=gate\");\n}",
+    );
+
+    assert!(
+        selected.contains("crates/alpha/tests/alpha_it.rs"),
+        "{selected:?}"
+    );
+    assert!(!selected.contains("tests/rootpkg_it.rs"), "{selected:?}");
+    assert!(
+        !selected.contains("crates/beta/tests/beta_it.rs"),
         "{selected:?}"
     );
 }
