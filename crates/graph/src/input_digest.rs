@@ -7,7 +7,7 @@ use rustc_hash::FxHashSet;
 use soll_core::{Vfs, WorkspaceTopology};
 use soll_git_index::GitIndex;
 use soll_resolver::ts_replay::{RepoSnapshot, TsReplay};
-use soll_resolver::tsconfig::extends_targets;
+use soll_resolver::tsconfig::{extends_targets, reads_beyond_extends_targets};
 use xxhash_rust::xxh3::Xxh3;
 
 use crate::resolution_stamp::packages_digest;
@@ -44,7 +44,9 @@ pub(crate) fn input_digest(inputs: &RunInputs<'_>) -> InputDigest {
         }
         if name.contains("tsconfig") || name.contains("jsconfig") {
             configs.extend(extends_targets(path, inputs.vfs));
-            tsconfigs.push(path);
+            if reads_beyond_extends_targets(path, inputs.vfs) {
+                tsconfigs.push(path);
+            }
         }
     }
     configs.extend(replayed_config_inputs(inputs, &tsconfigs));
