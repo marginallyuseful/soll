@@ -29,13 +29,14 @@ use clap::Parser;
 
 use nextest_soll::{compose_nextest_filter, extract_package_name, FilterFragment, RunDecision};
 use soll_cli::graph_builder::{build_graph_with_mode, GraphBuildOptions};
+use soll_cli::manifest_changes::resolve_changed_packages;
 use soll_core::config::SollConfig;
 use soll_core::vfs::OsFs;
 use soll_core::FileId;
 use soll_discovery::cargo::cargo_member_dirs;
 use soll_facts::custom::rust_test::RUST_OVERSIZED;
 use soll_facts::extract::{MAX_RUST_SYNTAX_DEPTH, MAX_TYPESCRIPT_PARSE_SIZE};
-use soll_graph::affected::AffectedSet;
+use soll_graph::affected::{AffectedSet, SelectionTask};
 use soll_graph::reducer::builtins::rust_test_filter::NEXTEST_FILTER;
 use soll_graph::ImportGraph;
 use soll_plugin::registry::PluginRegistry;
@@ -148,6 +149,7 @@ fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
         eprintln!("{warning}");
     }
     config.analysis.rust_test_filters = true;
+    let manifest_deopt_enabled = config.affected.manifest_deopt;
 
     if let Some(member) = members_outside_root(&cwd).first() {
         return Err(FilterError::Other(format!(
@@ -204,6 +206,7 @@ fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
 
     // Resolve changed paths to FileIds via the interner.
     let mut changed_ids: Vec<FileId> = Vec::new();
+    let mut root_relative_changed: Vec<PathBuf> = Vec::new();
     for path in &changed_file_paths {
         let abs = if path.is_absolute() {
             path.clone()
@@ -212,6 +215,7 @@ fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
         };
         if let Some(rel) = soll_core::path::RootRelativePath::from_absolute(&abs, &graph_input.root)
         {
+            root_relative_changed.push(PathBuf::from(rel.as_str()));
             if let Some(id) = interner.lookup(rel.as_str()) {
                 changed_ids.push(FileId::new(id));
             }
@@ -219,7 +223,14 @@ fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
     }
 
     // Compute the affected set.
-    let affected = AffectedSet::compute_for_tests(&changed_ids, graph);
+    let mut affected = AffectedSet::compute_for_tests(&changed_ids, graph);
+    let (_, deopts) = resolve_changed_packages(
+        &root_relative_changed,
+        base_ref,
+        manifest_deopt_enabled,
+        &graph_input.root,
+    );
+    affected.apply_deopts_with_packages(graph, &deopts, &|_| false, SelectionTask::Test);
 
     // Count total test targets in the graph (nodes with nextest_filter annotations).
     let total_test_targets = count_test_targets(graph);

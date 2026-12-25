@@ -11,6 +11,7 @@ pub mod diagnose;
 pub mod explain;
 pub mod generated_setup;
 pub mod graph_builder;
+pub mod manifest_changes;
 pub mod output;
 pub mod phase_clock;
 pub mod python_taint;
