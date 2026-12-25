@@ -267,3 +267,31 @@ fn an_excluded_path_dependency_below_a_glob_member_is_not_a_member() {
 
     assert_eq!(members(&fs), strings(&["crates/a"]));
 }
+
+#[test]
+fn a_member_outside_the_root_does_not_take_the_path_of_the_root() {
+    use soll_core::WorkspaceDiscovery;
+    use soll_discovery::CargoWorkspaceDiscovery;
+
+    let mut fs = MemoryFs::new();
+    fs.add_file(
+        "/ws/Cargo.toml",
+        "[workspace]\nmembers = [\"a\", \"../out\"]\n",
+    );
+    fs.add_file("/ws/a/Cargo.toml", &package("a", ""));
+    fs.add_file(
+        "/out/Cargo.toml",
+        &package("out", "workspace = \"../ws\"\n"),
+    );
+
+    let topology = CargoWorkspaceDiscovery
+        .discover(Path::new("/ws"), &fs)
+        .expect("discover does not fail");
+
+    let paths: Vec<String> = topology
+        .packages()
+        .iter()
+        .map(|package| format!("{}={}", package.name, package.path.display()))
+        .collect();
+    assert_eq!(paths, strings(&["a=a"]));
+}

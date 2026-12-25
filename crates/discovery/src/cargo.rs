@@ -452,11 +452,12 @@ impl WorkspaceDiscovery for CargoWorkspaceDiscovery {
         let packages = dirs
             .iter()
             .filter_map(|dir| {
-                let rel_path = dir
-                    .strip_prefix(&normalized_root)
-                    .ok()
-                    .filter(|rel| !rel.as_os_str().is_empty())
-                    .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+                let rel_path = dir.strip_prefix(&normalized_root).ok()?;
+                let rel_path = if rel_path.as_os_str().is_empty() {
+                    PathBuf::from(".")
+                } else {
+                    rel_path.to_path_buf()
+                };
                 parse_member_manifest(root, &rel_path, &dir.join("Cargo.toml"), vfs)
             })
             .collect();
