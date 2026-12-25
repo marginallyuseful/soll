@@ -31,6 +31,26 @@ const BASE_FILES: [(&str, &str); 9] = [
     ),
 ];
 
+const HYPHENATED_PACKAGE_FILES: [(&str, &str); 4] = [
+    (
+        "alpha/Cargo.toml",
+        "[package]\nname = \"alpha-pkg\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+         [[bin]]\nname = \"alpha-tool\"\npath = \"src/bin/tool.rs\"\n",
+    ),
+    (
+        "alpha/src/bin/tool.rs",
+        "use alpha_pkg::dep::a;\n\nfn main() {\n    a();\n}\n",
+    ),
+    (
+        "alpha/tests/bin_exe.rs",
+        "#[test]\nfn runs() {\n    let _ = std::process::Command::new(env!(\"CARGO_BIN_EXE_alpha-pkg\"));\n}\n",
+    ),
+    (
+        "alpha/tests/spawns_tool.rs",
+        "#[test]\nfn runs() {\n    let _ = env!(\"CARGO_BIN_EXE_alpha-tool\");\n}\n",
+    ),
+];
+
 fn git(root: &Path, args: &[&str]) {
     let output = Command::new("git")
         .args(args)
@@ -234,4 +254,38 @@ fn bin_exe_of_another_binary_is_not_selected_for_a_change_of_the_main_file() {
         "alpha/src/main.rs",
         "alpha/tests/second.rs",
     );
+}
+
+#[test]
+fn bin_exe_of_a_named_binary_selects_the_test_that_spawns_it_for_a_change_of_the_binary() {
+    let repo = workspace(&HYPHENATED_PACKAGE_FILES);
+    let selected = selection(repo.path(), "alpha/src/bin/tool.rs");
+    assert!(
+        selected.contains("alpha/tests/spawns_tool.rs"),
+        "{selected:?}"
+    );
+    assert!(!selected.contains("alpha/tests/bin_exe.rs"), "{selected:?}");
+    assert!(!selected.contains("alpha/tests/plain.rs"), "{selected:?}");
+}
+
+#[test]
+fn bin_exe_of_the_default_binary_of_a_hyphenated_package_selects_the_test_for_a_change_of_main() {
+    let repo = workspace(&HYPHENATED_PACKAGE_FILES);
+    let selected = selection(repo.path(), "alpha/src/main.rs");
+    assert!(selected.contains("alpha/tests/bin_exe.rs"), "{selected:?}");
+    assert!(
+        !selected.contains("alpha/tests/spawns_tool.rs"),
+        "{selected:?}"
+    );
+}
+
+#[test]
+fn bin_exe_of_a_named_binary_selects_the_test_for_a_change_of_a_library_module_it_imports() {
+    let repo = workspace(&HYPHENATED_PACKAGE_FILES);
+    let selected = selection(repo.path(), "alpha/src/dep.rs");
+    assert!(
+        selected.contains("alpha/tests/spawns_tool.rs"),
+        "{selected:?}"
+    );
+    assert!(!selected.contains("alpha/tests/plain.rs"), "{selected:?}");
 }
