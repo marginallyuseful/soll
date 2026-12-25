@@ -31,3 +31,15 @@ jobs:
           done
       - name: Compare warm and cold selections
         run: python3 "$WORK/measure.py"
+  red:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Run the new tests without the fix
+        run: |
+          git checkout -qf 7aeeb931
+          git checkout -q origin/rattle/warm-cache-topology -- crates/cli/tests/warm_cache_topology_cli_tests.rs
+          cargo test -p soll-cli --test warm_cache_topology_cli_tests
