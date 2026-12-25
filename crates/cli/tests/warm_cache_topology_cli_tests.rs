@@ -67,7 +67,7 @@ fn assert_warm_matches_cold(root: &Path, home: &Path, changed: &str, test: &str)
 const APP_MANIFEST: &str = r#"{"name":"app","dependencies":{"@acme/lib":"workspace:*"}}"#;
 const APP_TEST: &str =
     "import { v } from \"@acme/lib\";\ntest(\"v\", () => { expect(v).toBe(1); });\n";
-const LIB_MANIFEST: &str = r#"{"name":"@acme/lib"}"#;
+const LIB_MANIFEST: &str = r#"{"name":"@acme/lib","main":"dist/index.js"}"#;
 const LIB_SOURCE: &str = "export const v = 1;\n";
 
 #[test]
@@ -147,7 +147,7 @@ fn warm_cache_sees_an_added_lib_target_of_a_cargo_member() {
             ("crates/a/src/lib.rs", "pub fn f() -> u8 {\n    1\n}\n"),
             (
                 "crates/b/tests/t.rs",
-                "#[test]\nfn t() {\n    assert_eq!(a::f(), 1);\n}\n",
+                "use a::f;\n\n#[test]\nfn t() {\n    assert_eq!(f(), 1);\n}\n",
             ),
         ],
     );
@@ -157,5 +157,34 @@ fn warm_cache_sees_an_added_lib_target_of_a_cargo_member() {
         home.path(),
         "crates/a/src/lib.rs",
         "crates/b/tests/t.rs",
+    );
+}
+
+#[test]
+fn warm_cache_sees_an_untracked_pnpm_workspace_file() {
+    let repo = repository(&[
+        (
+            "package.json",
+            r#"{"name":"root","private":true,"workspaces":["apps/*"]}"#,
+        ),
+        ("apps/app/package.json", APP_MANIFEST),
+        ("apps/app/src/app.test.ts", APP_TEST),
+        ("libs/lib/package.json", LIB_MANIFEST),
+        ("libs/lib/index.ts", LIB_SOURCE),
+    ]);
+    let home = TempDir::new().expect("create home directory");
+    affected_tests(repo.path(), home.path(), "libs/lib/index.ts", true);
+
+    write(
+        repo.path(),
+        "pnpm-workspace.yaml",
+        "packages:\n  - apps/*\n  - libs/*\n",
+    );
+
+    assert_warm_matches_cold(
+        repo.path(),
+        home.path(),
+        "libs/lib/index.ts",
+        "apps/app/src/app.test.ts",
     );
 }
