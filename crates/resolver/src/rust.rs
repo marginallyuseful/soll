@@ -429,14 +429,18 @@ impl RustResolver {
             containing_dir.parent().unwrap_or(containing_dir)
         } else {
             containing_dir
+        };
+        let segments: Vec<&str> = specifier.split("::").collect();
+        let steps = segments
+            .iter()
+            .take_while(|segment| **segment == "super")
+            .count()
+            .min(segments.len() - 1);
+        for _ in 0..steps {
+            super_dir = super_dir.parent().unwrap_or(super_dir);
         }
-        .to_path_buf();
-        let mut segments: Vec<&str> = specifier.split("::").collect();
-        while segments.len() > 1 && segments[0] == "super" {
-            super_dir = super_dir.parent().unwrap_or(&super_dir).to_path_buf();
-            segments.remove(0);
-        }
-        self.probe_segments(&super_dir, &segments, specifier, from_file, interner, vfs)
+        let segments = &segments[steps..];
+        self.probe_segments(super_dir, segments, specifier, from_file, interner, vfs)
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -517,20 +521,23 @@ impl RustResolver {
             ));
         }
 
-        for len in (1..=segments.len()).rev() {
-            let mut dir = base_dir.to_path_buf();
-            for seg in &segments[..len - 1] {
-                dir = dir.join(seg);
-            }
-            let last = segments[len - 1];
+        let mut dir = base_dir.to_path_buf();
+        let mut found = None;
+        for last in segments {
             let file_candidate = dir.join(format!("{}.rs", last));
-            if vfs.is_file(&file_candidate) {
-                return Ok(make_source(file_candidate, interner));
-            }
             let mod_candidate = dir.join(last).join("mod.rs");
-            if vfs.is_file(&mod_candidate) {
-                return Ok(make_source(mod_candidate, interner));
+            if vfs.is_file(&file_candidate) {
+                found = Some(file_candidate);
+            } else if vfs.is_file(&mod_candidate) {
+                found = Some(mod_candidate);
             }
+            dir.push(last);
+            if !vfs.is_dir(&dir) {
+                break;
+            }
+        }
+        if let Some(path) = found {
+            return Ok(make_source(path, interner));
         }
 
         let mut dir = base_dir.to_path_buf();

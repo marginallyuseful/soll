@@ -824,4 +824,40 @@ mod rust_resolver_item_paths {
 
         assert_eq!(resolved, Ok(PathBuf::from("/repo/src/p/sib.rs")));
     }
+
+    #[test]
+    fn crate_relative_path_of_60000_segments_resolves_to_the_deepest_module_file() {
+        let mut vfs = MemoryFs::new();
+        vfs.add_file("/repo/src/lib.rs", "");
+        vfs.add_file("/repo/src/a.rs", "");
+        let specifier = format!("a{}", "::x".repeat(60_000));
+
+        let resolved = resolve(
+            &vfs,
+            "/repo/src/unit.rs",
+            RustImportKind::CrateRelative,
+            &specifier,
+        );
+
+        assert_eq!(resolved, Ok(PathBuf::from("/repo/src/a.rs")));
+    }
+
+    #[test]
+    fn super_relative_path_of_60000_super_segments_stops_at_the_filesystem_root() {
+        let mut vfs = MemoryFs::new();
+        vfs.add_file("/repo/src/lib.rs", "");
+        vfs.add_file("/repo/src/p/mod.rs", "");
+        vfs.add_file("/repo/src/p/child.rs", "");
+        vfs.add_file("/repo/src/sib.rs", "");
+        let specifier = format!("{}sib::f", "super::".repeat(60_000));
+
+        let resolved = resolve(
+            &vfs,
+            "/repo/src/p/child.rs",
+            RustImportKind::SuperRelative,
+            &specifier,
+        );
+
+        assert!(resolved.is_err());
+    }
 }
