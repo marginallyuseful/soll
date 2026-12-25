@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use oxc_resolver::{
     FileMetadata, FileSystem, FileSystemOs, ResolveError, ResolveOptions, ResolverGeneric,
@@ -87,6 +87,30 @@ pub struct RepoSnapshot {
 struct Listed {
     root: PathBuf,
     files: Arc<FxHashSet<String>>,
+    dirs: OnceLock<FxHashSet<String>>,
+}
+
+impl Listed {
+    fn has_dir(&self, relative: &str) -> bool {
+        relative.is_empty()
+            || self
+                .dirs
+                .get_or_init(|| parent_folders(&self.files))
+                .contains(relative)
+    }
+}
+
+fn parent_folders(files: &FxHashSet<String>) -> FxHashSet<String> {
+    let mut dirs = FxHashSet::default();
+    for file in files {
+        for (end, _) in file.rmatch_indices('/') {
+            if dirs.contains(&file[..end]) {
+                break;
+            }
+            dirs.insert(file[..end].to_owned());
+        }
+    }
+    dirs
 }
 
 fn is_config_name(name: &str) -> bool {
@@ -134,6 +158,7 @@ impl RepoSnapshot {
             listed: Some(Listed {
                 root: root.to_path_buf(),
                 files,
+                dirs: OnceLock::new(),
             }),
             ..Self::default()
         }
@@ -152,7 +177,11 @@ impl RepoSnapshot {
 
     fn is_dir(&self, path: &Path) -> bool {
         match &self.listed {
-            Some(_) => path.is_dir(),
+            Some(listed) => path
+                .strip_prefix(&listed.root)
+                .ok()
+                .and_then(Path::to_str)
+                .is_some_and(|relative| listed.has_dir(relative)),
             None => self.dirs.contains(path),
         }
     }
