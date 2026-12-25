@@ -128,3 +128,31 @@ fn a_committed_manifest_change_in_a_clone_without_a_parent_selects_every_file() 
     assert!(files.contains("crates/top/src/lib.rs"), "{files:?}");
     assert!(files.contains("crates/plain/src/lib.rs"), "{files:?}");
 }
+
+#[test]
+fn a_changed_patch_target_without_a_named_dependent_selects_every_file() {
+    let repository = TempDir::new().expect("a directory");
+    let root = repository.path();
+    let manifest = "[package]\nname = \"hidden\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+    write(root, "vendor/hidden/Cargo.toml", manifest);
+    write(root, "vendor/hidden/src/lib.rs", "pub fn nothing() {}\n");
+    init_repository(root);
+    write(
+        root,
+        "Cargo.toml",
+        &format!(
+            "{}\n[patch.crates-io]\nhidden = {{ path = \"vendor/hidden\" }}\n",
+            FILES[0].1
+        ),
+    );
+    git(root, &["commit", "-q", "-a", "-m", "patch"]);
+    write(
+        root,
+        "vendor/hidden/Cargo.toml",
+        &manifest.replace("0.1.0", "0.1.1"),
+    );
+
+    let files = affected_files(root, "vendor/hidden/Cargo.toml");
+
+    assert!(files.contains("crates/plain/src/lib.rs"), "{files:?}");
+}

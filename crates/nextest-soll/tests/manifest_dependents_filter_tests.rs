@@ -5,7 +5,9 @@ use std::process::{Command, Output};
 
 use tempfile::TempDir;
 
-const ROOT: &str = "[workspace]\nmembers = [\"crates/*\"]\nresolver = \"2\"\n\n[workspace.dependencies]\ncorex = { path = \"crates/corex\" }\n\n[patch.crates-io]\ncorex = { path = \"crates/corex\" }\n";
+const ROOT: &str = "[workspace]\nmembers = [\"crates/*\"]\nresolver = \"2\"\n\n[workspace.dependencies]\ncorex = { path = \"crates/corex\" }\n";
+
+const PATCH_HIDDEN: &str = "[patch.crates-io]\nhidden = { path = \"vendor/hidden\" }\n";
 
 const COREX_MANIFEST: &str = "[package]\nname = \"corex\"\nversion = \"0.1.0\"\nedition = \"2021\"\nbuild = \"build.rs\"\ndescription = \"alpha\"\n";
 
@@ -277,7 +279,11 @@ fn a_changed_description_selects_a_dependent_with_a_build_dependency() {
 
 #[test]
 fn a_changed_description_selects_a_dependent_through_a_patch_path() {
-    let (line, stderr) = description_change(&[]);
+    let extra = [root_with(
+        "[patch.crates-io]\ncorex = { path = \"crates/corex\" }\n",
+    )];
+
+    let (line, stderr) = description_change(&extra);
 
     assert_selected(&line, &stderr, "patched");
 }
@@ -380,4 +386,170 @@ fn a_committed_manifest_change_in_a_clone_without_a_parent_selects_every_package
     for name in ["corex", "top", "plain"] {
         assert_selected(&line, &stderr, name);
     }
+}
+
+fn root_with(section: &str) -> (String, String) {
+    ("Cargo.toml".to_string(), format!("{ROOT}\n{section}"))
+}
+
+fn config(name: &str, content: &str) -> (String, String) {
+    (format!(".cargo/{name}"), content.to_string())
+}
+
+fn hidden(dependencies: &str) -> Vec<(String, String)> {
+    vec![
+        (
+            "vendor/hidden/Cargo.toml".to_string(),
+            manifest("hidden", dependencies),
+        ),
+        (
+            "vendor/hidden/build.rs".to_string(),
+            "fn main() {}\n".to_string(),
+        ),
+        (
+            "vendor/hidden/src/lib.rs".to_string(),
+            "pub fn nothing() {}\n".to_string(),
+        ),
+    ]
+}
+
+fn hidden_version_change(extra: &[(String, String)]) -> (String, String) {
+    filter_after_edit(
+        extra,
+        "vendor/hidden/Cargo.toml",
+        "version = \"0.1.0\"",
+        "version = \"0.1.1\"",
+    )
+}
+
+fn assert_every_package(line: &str, stderr: &str) {
+    for name in ["corex", "top", "plain"] {
+        assert_selected(line, stderr, name);
+    }
+}
+
+#[test]
+fn a_changed_replace_target_with_an_at_version_key_selects_every_package() {
+    let extra = [root_with(
+        "[replace]\n\"corexr@0.1.0\" = { path = \"crates/corex\" }\n",
+    )];
+
+    let (line, stderr) = description_change(&extra);
+
+    assert_every_package(&line, &stderr);
+}
+
+#[test]
+fn a_changed_patch_target_without_a_named_dependent_selects_every_package() {
+    let mut extra = hidden("");
+    extra.push(root_with(PATCH_HIDDEN));
+
+    let (line, stderr) = hidden_version_change(&extra);
+
+    assert_every_package(&line, &stderr);
+}
+
+#[test]
+fn a_changed_build_script_of_a_patch_target_selects_every_package() {
+    let mut extra = hidden("");
+    extra.push(root_with(PATCH_HIDDEN));
+
+    let (line, stderr) = filter_after_edit(&extra, "vendor/hidden/build.rs", "{}", "{ }");
+
+    assert_every_package(&line, &stderr);
+}
+
+#[test]
+fn a_changed_member_below_a_patch_target_selects_every_package() {
+    let mut extra = hidden("[dependencies]\nplain = { path = \"../../crates/plain\" }\n");
+    extra.push(root_with(PATCH_HIDDEN));
+
+    let (line, stderr) = filter_after_edit(
+        &extra,
+        "crates/plain/Cargo.toml",
+        "version = \"0.1.0\"",
+        "version = \"0.1.1\"",
+    );
+
+    assert_every_package(&line, &stderr);
+}
+
+#[test]
+fn a_changed_path_dependency_of_a_patch_target_selects_every_package() {
+    let mut extra = hidden("[dependencies]\ndeep = { path = \"../deep\" }\n");
+    extra.push(("vendor/deep/Cargo.toml".to_string(), manifest("deep", "")));
+    extra.push(("vendor/deep/src/lib.rs".to_string(), String::new()));
+    extra.push(root_with(PATCH_HIDDEN));
+
+    let (line, stderr) = filter_after_edit(
+        &extra,
+        "vendor/deep/Cargo.toml",
+        "version = \"0.1.0\"",
+        "version = \"0.1.1\"",
+    );
+
+    assert_every_package(&line, &stderr);
+}
+
+#[test]
+fn a_changed_patch_target_of_the_cargo_config_selects_every_package() {
+    let mut extra = hidden("");
+    extra.push(config("config.toml", PATCH_HIDDEN));
+
+    let (line, stderr) = hidden_version_change(&extra);
+
+    assert_every_package(&line, &stderr);
+}
+
+#[test]
+fn a_changed_patch_target_of_the_legacy_cargo_config_selects_every_package() {
+    let mut extra = hidden("");
+    extra.push(config("config", PATCH_HIDDEN));
+
+    let (line, stderr) = hidden_version_change(&extra);
+
+    assert_every_package(&line, &stderr);
+}
+
+#[test]
+fn a_changed_path_override_of_the_cargo_config_selects_every_package() {
+    let mut extra = hidden("");
+    extra.push(config("config.toml", "paths = [\"vendor/hidden\"]\n"));
+
+    let (line, stderr) = hidden_version_change(&extra);
+
+    assert_every_package(&line, &stderr);
+}
+
+#[test]
+fn a_cargo_config_with_an_include_selects_every_package() {
+    let extra = [
+        config("config.toml", "include = [\"other.toml\"]\n"),
+        config("other.toml", ""),
+    ];
+
+    let (line, stderr) = description_change(&extra);
+
+    assert_every_package(&line, &stderr);
+}
+
+#[test]
+fn a_cargo_config_that_cannot_be_parsed_selects_every_package() {
+    let extra = [config("config.toml", "[patch\n")];
+
+    let (line, stderr) = description_change(&extra);
+
+    assert_every_package(&line, &stderr);
+}
+
+#[test]
+fn a_patch_of_another_crate_keeps_the_selection_of_a_member_narrow() {
+    let mut extra = hidden("");
+    extra.push(root_with(PATCH_HIDDEN));
+    extra.push(config("config.toml", "[build]\njobs = 1\n"));
+
+    let (line, stderr) = description_change(&extra);
+
+    assert_selected(&line, &stderr, "top");
+    assert!(!line.contains("package(plain)"), "{line:?}\n{stderr}");
 }
