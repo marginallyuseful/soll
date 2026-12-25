@@ -114,7 +114,7 @@ impl CargoCrateMap {
     }
 
     /// Inserts a crate entry by normalised name.
-    fn insert(&mut self, name: String, meta: CrateMetadata) {
+    pub(crate) fn insert(&mut self, name: String, meta: CrateMetadata) {
         self.inner.insert(name, meta);
     }
 }
@@ -357,7 +357,7 @@ fn path_dependencies(
 /// Cargo converts hyphens to underscores in `use` and `extern crate`
 /// statements (e.g. `soll-core` → `soll_core`). This normalisation
 /// ensures map keys match the identifiers used in source code.
-fn normalise_name(name: &str) -> String {
+pub(crate) fn normalise_name(name: &str) -> String {
     name.replace('-', "_")
 }
 
@@ -395,7 +395,7 @@ fn read_manifest(path: &Path, vfs: &dyn Vfs) -> Option<Manifest> {
 ///
 /// Returns `None` only when the manifest has no `[package]` section (nested
 /// virtual workspace — silently ignored).
-fn extract_crate_metadata(crate_dir: &Path, manifest: &Manifest) -> Option<CrateMetadata> {
+pub(crate) fn extract_crate_metadata(crate_dir: &Path, manifest: &Manifest) -> Option<CrateMetadata> {
     let prod_deps = collect_path_deps(&manifest.dependencies, crate_dir);
     let dev_deps = collect_path_deps(&manifest.dev_dependencies, crate_dir);
     let lib_path = manifest.lib.as_ref().and_then(|lib| lib.path.clone());
@@ -494,7 +494,7 @@ impl WorkspaceDiscovery for CargoWorkspaceDiscovery {
 /// Returns `None` when the file cannot be read or parsed, or when the manifest
 /// contains no `[package]` section (which would indicate a nested virtual
 /// workspace — an unsupported case that is safely ignored).
-fn parse_member_manifest(
+pub(crate) fn parse_member_manifest(
     root: &Path,
     rel_path: &Path,
     manifest_path: &Path,
@@ -521,7 +521,7 @@ fn is_root_path(path: &Path) -> bool {
 /// Checks `src/lib.rs` first (sets `source_entry`), then falls back to
 /// `src/main.rs` (sets `main_entry`). The `crate_root` is the absolute path
 /// to the crate directory; `rel_path` is its path relative to the workspace root.
-fn build_package(
+pub(crate) fn build_package(
     name: &str,
     rel_path: PathBuf,
     workspace_root: &Path,

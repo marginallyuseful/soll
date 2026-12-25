@@ -1,0 +1,139 @@
+//! The Cargo member lookup of the first release of the Rust reducer.
+//!
+//! These functions keep the member rules of fa57ce71 unchanged: literal members, one-level
+//! `*` globs, no `exclude`, no root package next to `[workspace]` and no path dependency below
+//! the root. The additive Rust name lookup runs them beside the current rules.
+
+use std::path::{Path, PathBuf};
+
+use cargo_toml::Manifest;
+use soll_core::{
+    vfs::Vfs,
+    workspace::WorkspacePackage,
+};
+
+use crate::cargo::{
+    build_package, extract_crate_metadata, normalise_name, parse_member_manifest, CargoCrateMap,
+};
+
+fn read_root_manifest(root: &Path, vfs: &dyn Vfs) -> Option<Manifest> {
+    let manifest_path = root.join("Cargo.toml");
+    if !vfs.is_file(&manifest_path) {
+        return None;
+    }
+    let content = vfs.read_to_string(&manifest_path).ok()?;
+    Manifest::from_str(&content).ok()
+}
+
+/// Returns the packages that the Cargo discovery of fa57ce71 puts in the topology.
+pub fn legacy_cargo_packages(root: &Path, vfs: &dyn Vfs) -> Vec<WorkspacePackage> {
+    let Some(manifest) = read_root_manifest(root, vfs) else {
+        return Vec::new();
+    };
+    if let Some(workspace) = &manifest.workspace {
+        let mut packages = Vec::new();
+        for pattern in &workspace.members {
+            if pattern.contains('*') {
+                expand_glob_member(root, pattern, vfs, &mut packages);
+            } else if let Some(package) = resolve_member(root, pattern, vfs) {
+                packages.push(package);
+            }
+        }
+        packages
+    } else if let Some(package) = &manifest.package {
+        vec![build_package(package.name(), PathBuf::from("."), root, vfs)]
+    } else {
+        Vec::new()
+    }
+}
+
+fn expand_glob_member(
+    root: &Path,
+    pattern: &str,
+    vfs: &dyn Vfs,
+    packages: &mut Vec<WorkspacePackage>,
+) {
+    for (rel_path, member_manifest) in glob_member_dirs(root, pattern, vfs) {
+        if let Some(package) = parse_member_manifest(root, &rel_path, &member_manifest, vfs) {
+            packages.push(package);
+        }
+    }
+}
+
+fn glob_member_dirs(root: &Path, pattern: &str, vfs: &dyn Vfs) -> Vec<(PathBuf, PathBuf)> {
+    let prefix = pattern.rsplit_once('/').map_or("", |(prefix, _)| prefix);
+    let search_dir = if prefix.is_empty() {
+        root.to_path_buf()
+    } else {
+        root.join(prefix)
+    };
+    let Ok(entries) = vfs.read_dir(&search_dir) else {
+        return Vec::new();
+    };
+    entries
+        .into_iter()
+        .filter(|entry| vfs.is_dir(entry))
+        .filter_map(|entry| {
+            let member_manifest = entry.join("Cargo.toml");
+            vfs.is_file(&member_manifest).then(|| {
+                let rel_path = entry
+                    .strip_prefix(root)
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|_| entry.clone());
+                (rel_path, member_manifest)
+            })
+        })
+        .collect()
+}
+
+fn resolve_member(root: &Path, rel_path: &str, vfs: &dyn Vfs) -> Option<WorkspacePackage> {
+    let manifest_path = root.join(rel_path).join("Cargo.toml");
+    if !vfs.is_file(&manifest_path) {
+        return None;
+    }
+    parse_member_manifest(root, &PathBuf::from(rel_path), &manifest_path, vfs)
+}
+
+/// Returns the crate map that `build_cargo_crate_map` of fa57ce71 builds.
+pub fn legacy_cargo_crate_map(root: &Path, vfs: &dyn Vfs) -> CargoCrateMap {
+    let mut map = CargoCrateMap::new();
+    let Some(manifest) = read_root_manifest(root, vfs) else {
+        return map;
+    };
+    if let Some(workspace) = &manifest.workspace {
+        for pattern in &workspace.members {
+            if pattern.contains('*') {
+                for (rel_path, _) in glob_member_dirs(root, pattern, vfs) {
+                    collect_member_metadata(root, &rel_path.to_string_lossy(), vfs, &mut map);
+                }
+            } else {
+                collect_member_metadata(root, pattern, vfs, &mut map);
+            }
+        }
+    } else if let Some(package) = &manifest.package {
+        if let Some(meta) = extract_crate_metadata(root, &manifest) {
+            map.insert(normalise_name(package.name()), meta);
+        }
+    }
+    map
+}
+
+fn collect_member_metadata(root: &Path, rel_path: &str, vfs: &dyn Vfs, map: &mut CargoCrateMap) {
+    let crate_dir = root.join(rel_path);
+    let manifest_path = crate_dir.join("Cargo.toml");
+    if !vfs.is_file(&manifest_path) {
+        return;
+    }
+    let Ok(content) = vfs.read_to_string(&manifest_path) else {
+        return;
+    };
+    let Ok(manifest) = Manifest::from_str(&content) else {
+        return;
+    };
+    let Some(package) = manifest.package.as_ref() else {
+        return;
+    };
+    if let Some(meta) = extract_crate_metadata(&crate_dir, &manifest) {
+        map.insert(normalise_name(package.name()), meta);
+    }
+}
