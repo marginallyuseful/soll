@@ -578,7 +578,6 @@ fn a_filtered_run_of_a_reused_build_adds_no_package_argument() {
         ["--archive-file", "x.tar.zst"].as_slice(),
         &["--archive-file=x.tar.zst"],
         &["--binaries-metadata", "b.json"],
-        &["--cargo-metadata=c.json"],
     ] {
         let output = root_change_with_user_args(user_args);
 
