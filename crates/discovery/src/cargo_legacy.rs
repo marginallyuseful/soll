@@ -1,9 +1,3 @@
-//! The Cargo member lookup of the first release of the Rust reducer.
-//!
-//! These functions keep the member rules of fa57ce71 unchanged: literal members, one-level
-//! `*` globs, no `exclude`, no root package next to `[workspace]` and no path dependency below
-//! the root. The additive Rust name lookup runs them beside the current rules.
-
 use std::path::{Path, PathBuf};
 
 use cargo_toml::Manifest;
@@ -22,7 +16,6 @@ fn read_root_manifest(root: &Path, vfs: &dyn Vfs) -> Option<Manifest> {
     Manifest::from_str(&content).ok()
 }
 
-/// Returns the packages that the Cargo discovery of fa57ce71 puts in the topology.
 pub fn legacy_cargo_packages(root: &Path, vfs: &dyn Vfs) -> Vec<WorkspacePackage> {
     let Some(manifest) = read_root_manifest(root, vfs) else {
         return Vec::new();
@@ -91,7 +84,6 @@ fn resolve_member(root: &Path, rel_path: &str, vfs: &dyn Vfs) -> Option<Workspac
     parse_member_manifest(root, &PathBuf::from(rel_path), &manifest_path, vfs)
 }
 
-/// Returns the crate map that `build_cargo_crate_map` of fa57ce71 builds.
 pub fn legacy_cargo_crate_map(root: &Path, vfs: &dyn Vfs) -> CargoCrateMap {
     let mut map = CargoCrateMap::new();
     let Some(manifest) = read_root_manifest(root, vfs) else {

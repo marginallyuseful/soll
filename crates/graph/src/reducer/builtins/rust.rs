@@ -240,7 +240,7 @@ enum LookupMode {
 impl LookupMode {
     fn from_env() -> Self {
         match std::env::var("SOLL_RUST_LOOKUP").as_deref() {
-            Ok("main") => Self::MainOnly,
+            Ok("main") if cfg!(debug_assertions) => Self::MainOnly,
             _ => Self::Additive,
         }
     }
@@ -312,7 +312,6 @@ pub struct RustReducer {
     /// `&self` (not `&mut self`). The lock ensures the map is built exactly once.
     crate_map: OnceLock<CrateMap>,
 
-    /// Lookup of the first release, built beside `crate_map`.
     main_lookup: OnceLock<MainLookup>,
 
     mode: LookupMode,
