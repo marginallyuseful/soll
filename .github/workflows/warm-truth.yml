@@ -1,0 +1,33 @@
+name: warm cache truth
+
+on:
+  push:
+    branches: [scratch/warm-cache-truth]
+
+permissions:
+  contents: read
+
+jobs:
+  truth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      WORK: ${{ github.workspace }}/../truth
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_DEV_OPT_LEVEL: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Build the two heads
+        run: |
+          mkdir -p "$WORK/bin"
+          cp .github/warm-truth/measure.py "$WORK/measure.py"
+          for side in main:78198f7b head:7aeeb931; do
+            git checkout -qf "${side#*:}"
+            cargo build --bin soll
+            cp target/debug/soll "$WORK/bin/${side%:*}"
+          done
+      - name: Compare warm and cold selections
+        run: python3 "$WORK/measure.py"
