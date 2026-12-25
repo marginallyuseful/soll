@@ -7,7 +7,7 @@ use rustc_hash::FxHashSet;
 use soll_core::{Vfs, WorkspaceTopology};
 use soll_git_index::GitIndex;
 use soll_resolver::ts_replay::{RepoSnapshot, TsReplay};
-use soll_resolver::tsconfig::{extends_targets, reads_beyond_extends_targets};
+use soll_resolver::tsconfig::extends_targets;
 use xxhash_rust::xxh3::Xxh3;
 
 use crate::resolution_stamp::packages_digest;
@@ -24,6 +24,7 @@ pub(crate) struct RunInputs<'a> {
     pub root: &'a Path,
     pub files: &'a [PathBuf],
     pub relative: &'a [String],
+    pub listed: &'a Arc<FxHashSet<String>>,
     pub index: Option<&'a GitIndex>,
     pub topology: &'a WorkspaceTopology,
     pub vfs: &'a dyn Vfs,
@@ -44,9 +45,7 @@ pub(crate) fn input_digest(inputs: &RunInputs<'_>) -> InputDigest {
         }
         if name.contains("tsconfig") || name.contains("jsconfig") {
             configs.extend(extends_targets(path, inputs.vfs));
-            if reads_beyond_extends_targets(path, inputs.vfs) {
-                tsconfigs.push(path);
-            }
+            tsconfigs.push(path);
         }
     }
     configs.extend(replayed_config_inputs(inputs, &tsconfigs));
@@ -81,17 +80,13 @@ fn replayed_config_inputs(inputs: &RunInputs<'_>, tsconfigs: &[&PathBuf]) -> Vec
         .root
         .canonicalize()
         .unwrap_or_else(|_| inputs.root.to_path_buf());
-    let snapshot = RepoSnapshot::new(
-        &canonical,
-        inputs.relative.iter().map(String::as_str),
-        |path| inputs.vfs.read_to_string(path),
-    );
+    let snapshot = RepoSnapshot::listed(&canonical, Arc::clone(inputs.listed));
     let Some(replay) = TsReplay::new(&canonical, inputs.topology, Arc::new(snapshot)) else {
         return Vec::new();
     };
     tsconfigs
-        .iter()
-        .flat_map(|path| {
+        .par_iter()
+        .flat_map_iter(|path| {
             let rel = path.strip_prefix(inputs.root).unwrap_or(path);
             replay.tsconfig_inputs(&canonical.join(rel))
         })
@@ -127,10 +122,12 @@ mod tests {
 
     fn resolution_digest(root: &Path, files: &[PathBuf]) -> u64 {
         let topology = WorkspaceTopology::empty();
+        let listed = Arc::default();
         input_digest(&RunInputs {
             root,
             files,
             relative: &[],
+            listed: &listed,
             index: None,
             topology: &topology,
             vfs: &OsFs,

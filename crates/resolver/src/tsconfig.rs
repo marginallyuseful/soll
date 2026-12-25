@@ -138,50 +138,6 @@ fn substitute_paths_wildcard(template: &str, captured: &str) -> String {
 /// Maximum depth for following `extends` chains to prevent infinite loops.
 const MAX_EXTENDS_DEPTH: usize = 10;
 
-pub fn reads_beyond_extends_targets(tsconfig_path: &Path, vfs: &dyn Vfs) -> bool {
-    let mut current = tsconfig_path.to_path_buf();
-    for _ in 0..MAX_EXTENDS_DEPTH {
-        let Ok(content) = vfs.read_to_string(&current) else {
-            return false;
-        };
-        let Ok(raw) =
-            serde_json::from_str::<serde_json::Value>(&soll_core::jsonc::strip_jsonc(&content))
-        else {
-            return true;
-        };
-        let references = raw.get("references").and_then(serde_json::Value::as_array);
-        if references
-            .into_iter()
-            .flatten()
-            .any(|reference| !references_a_config_name(reference))
-        {
-            return true;
-        }
-        match raw.get("extends") {
-            None => return false,
-            Some(serde_json::Value::String(target))
-                if (target.starts_with("./") || target.starts_with("../"))
-                    && target.ends_with(".json") =>
-            {
-                current = normalize_path(&current.with_file_name(target));
-            }
-            Some(_) => return true,
-        }
-    }
-    true
-}
-
-fn references_a_config_name(reference: &serde_json::Value) -> bool {
-    reference
-        .get("path")
-        .and_then(serde_json::Value::as_str)
-        .map(Path::new)
-        .is_some_and(|path| {
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            !name.ends_with(".json") || name.contains("tsconfig") || name.contains("jsconfig")
-        })
-}
-
 /// Parses a tsconfig.json file and returns its path alias configuration.
 ///
 /// Follows the `extends` chain (up to a depth limit of 10) to inherit

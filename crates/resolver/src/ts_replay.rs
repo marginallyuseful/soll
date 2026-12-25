@@ -7,6 +7,7 @@ use oxc_resolver::{
     FileMetadata, FileSystem, FileSystemOs, ResolveError, ResolveOptions, ResolverGeneric,
     TsconfigDiscovery,
 };
+use rustc_hash::FxHashSet;
 use soll_core::workspace::WorkspaceTopology;
 
 /// The result of one replayed TypeScript resolution.
@@ -79,6 +80,13 @@ pub struct RepoSnapshot {
     files: HashSet<PathBuf>,
     dirs: HashSet<PathBuf>,
     contents: HashMap<PathBuf, String>,
+    listed: Option<Listed>,
+}
+
+#[derive(Debug)]
+struct Listed {
+    root: PathBuf,
+    files: Arc<FxHashSet<String>>,
 }
 
 fn is_config_name(name: &str) -> bool {
@@ -119,6 +127,34 @@ impl RepoSnapshot {
             snapshot.files.insert(path);
         }
         snapshot
+    }
+
+    pub fn listed(root: &Path, files: Arc<FxHashSet<String>>) -> Self {
+        Self {
+            listed: Some(Listed {
+                root: root.to_path_buf(),
+                files,
+            }),
+            ..Self::default()
+        }
+    }
+
+    fn is_file(&self, path: &Path) -> bool {
+        match &self.listed {
+            Some(listed) => path
+                .strip_prefix(&listed.root)
+                .ok()
+                .and_then(Path::to_str)
+                .is_some_and(|relative| listed.files.contains(relative)),
+            None => self.files.contains(path),
+        }
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        match &self.listed {
+            Some(_) => path.is_dir(),
+            None => self.dirs.contains(path),
+        }
     }
 }
 
@@ -211,9 +247,9 @@ impl WorkspaceOverlayFs {
         if !self.in_repo(path) {
             return self.os.metadata(path);
         }
-        if self.snapshot.files.contains(path) {
+        if self.snapshot.is_file(path) {
             Ok(FileMetadata::new(true, false, false))
-        } else if self.snapshot.dirs.contains(path) {
+        } else if self.snapshot.is_dir(path) {
             Ok(FileMetadata::new(false, true, false))
         } else {
             Err(io::ErrorKind::NotFound.into())
@@ -227,7 +263,7 @@ impl WorkspaceOverlayFs {
         if let Some(content) = self.snapshot.contents.get(path) {
             return Ok(content.clone());
         }
-        if self.snapshot.files.contains(path) {
+        if self.snapshot.is_file(path) {
             self.os.read_to_string(path)
         } else {
             Err(io::ErrorKind::NotFound.into())
@@ -609,6 +645,21 @@ mod tests {
             replay.resolve(Path::new("src/a.ts"), "./b"),
             ReplayOutcome::NotFound
         );
+    }
+
+    #[test]
+    fn a_listed_snapshot_has_the_listed_files_and_their_folders_only() {
+        let dir = workspace();
+        write(dir.path(), "src/a.ts", "");
+        write(dir.path(), "src/b.ts", "");
+        let root = dir.path().canonicalize().unwrap();
+        let listed = Arc::new(FxHashSet::from_iter(["src/a.ts".to_owned()]));
+        let snapshot = RepoSnapshot::listed(&root, listed);
+
+        assert!(snapshot.is_file(&root.join("src/a.ts")));
+        assert!(!snapshot.is_file(&root.join("src/b.ts")));
+        assert!(snapshot.is_dir(&root.join("src")));
+        assert!(!snapshot.is_dir(&root.join("src/a.ts")));
     }
 
     #[test]

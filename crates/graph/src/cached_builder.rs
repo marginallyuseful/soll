@@ -573,7 +573,8 @@ impl CachedGraphBuilder {
         // Phase 2: Build a normalized file set for O(1) extension-probe lookups
         // and topology entry-point probing.
         let file_set_start = Instant::now();
-        let file_set: FxHashSet<String> = snapshot.all_files_relative.iter().cloned().collect();
+        let file_set: Arc<FxHashSet<String>> =
+            Arc::new(snapshot.all_files_relative.iter().cloned().collect());
         let file_set_ms = file_set_start.elapsed().as_millis() as u64;
         phases.file_set_us = since_us(file_set_start);
 
@@ -664,6 +665,7 @@ impl CachedGraphBuilder {
             root: &self.root,
             files: &snapshot.all_files,
             relative: &snapshot.all_files_relative,
+            listed: &file_set,
             index: snapshot.git_index.as_ref(),
             topology: &topology,
             vfs,
@@ -766,7 +768,7 @@ impl CachedGraphBuilder {
                 root: self.root,
                 snapshot,
                 topology,
-                file_set,
+                file_set: Arc::unwrap_or_clone(file_set),
                 extension_index,
                 timing: CachedBuildTiming {
                     phases,
@@ -1034,7 +1036,7 @@ impl CachedGraphBuilder {
             root: self.root,
             snapshot,
             topology,
-            file_set,
+            file_set: Arc::unwrap_or_clone(file_set),
             extension_index,
             timing: CachedBuildTiming {
                 phases,
