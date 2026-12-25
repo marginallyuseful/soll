@@ -115,10 +115,10 @@ fn warm_cache_sees_an_added_source_entry_of_a_js_package() {
         ("apps/app/package.json", APP_MANIFEST),
         ("apps/app/src/app.test.ts", APP_TEST),
         ("libs/lib/package.json", LIB_MANIFEST),
-        ("libs/lib/index.ts", LIB_SOURCE),
+        ("libs/lib/lib/index.ts", LIB_SOURCE),
     ]);
     let home = TempDir::new().expect("create home directory");
-    affected_tests(repo.path(), home.path(), "libs/lib/index.ts", true);
+    affected_tests(repo.path(), home.path(), "libs/lib/lib/index.ts", true);
 
     commit(repo.path(), &[("libs/lib/src/index.ts", LIB_SOURCE)]);
 
