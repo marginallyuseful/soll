@@ -8,23 +8,24 @@ permissions:
   contents: read
 
 jobs:
-  diff:
+  repro:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       WORK: ${{ github.workspace }}/../truth
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_DEV_OPT_LEVEL: "1"
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Compare cached facts with parsed facts
+      - name: Build the head
         run: |
           mkdir -p "$WORK/bin"
-          cp .github/warm-truth/patch.py .github/warm-truth/diff.py "$WORK/"
-          git checkout -qf 7768afda
-          python3 "$WORK/patch.py"
+          cp .github/warm-truth/repro.py "$WORK/repro.py"
+          git checkout -qf a259d175
           cargo build --bin soll
           cp target/debug/soll "$WORK/bin/head"
-          python3 "$WORK/diff.py"
+      - name: Compare warm and cold over the sequences
+        run: python3 "$WORK/repro.py"
