@@ -179,3 +179,53 @@ fn a_change_of_a_root_file_still_selects_the_file_of_the_standalone_package() {
         paths(&["src/dep.rs", "src/lib.rs", "ex/demo/tests/t.rs"])
     );
 }
+
+const PATH_ONLY_LIB: &str = "pub fn g() {\n    crate::dep::f();\n}\n";
+const DEP_FILE: &str = "pub fn f() {}\n";
+
+fn path_only_crates(with_dep_file: bool) -> Files {
+    let mut files = root_files(&manifest(
+        "root",
+        "\n[workspace]\nexclude = [\"tools/excl\"]\n",
+    ));
+    files.push(file("tools/excl/Cargo.toml", &manifest("excl", "")));
+    files.push(file("tools/excl/src/lib.rs", PATH_ONLY_LIB));
+    files.push(file(
+        "ex/alone/Cargo.toml",
+        &manifest("alone", "\n[workspace]\n"),
+    ));
+    files.push(file("ex/alone/src/lib.rs", PATH_ONLY_LIB));
+    if with_dep_file {
+        files.push(file("tools/excl/src/dep.rs", DEP_FILE));
+        files.push(file("ex/alone/src/dep.rs", DEP_FILE));
+    }
+    files
+}
+
+#[test]
+fn a_path_without_use_of_a_standalone_or_excluded_package_does_not_get_an_edge_to_the_root_file() {
+    let repo = committed(&path_only_crates(false));
+
+    assert_eq!(
+        resolved_targets(repo.path(), "tools/excl/src/lib.rs"),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        resolved_targets(repo.path(), "ex/alone/src/lib.rs"),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_path_without_use_of_a_standalone_or_excluded_package_gets_an_edge_to_its_own_file() {
+    let repo = committed(&path_only_crates(true));
+
+    assert_eq!(
+        resolved_targets(repo.path(), "tools/excl/src/lib.rs"),
+        vec!["tools/excl/src/dep.rs".to_string()]
+    );
+    assert_eq!(
+        resolved_targets(repo.path(), "ex/alone/src/lib.rs"),
+        vec!["ex/alone/src/dep.rs".to_string()]
+    );
+}
