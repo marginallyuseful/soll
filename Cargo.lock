@@ -2617,6 +2617,7 @@ dependencies = [
  "soll-git-index",
  "soll-git-odb",
  "tempfile",
+ "xxhash-rust",
  "zstd",
 ]
 

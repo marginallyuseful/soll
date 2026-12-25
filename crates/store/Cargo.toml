@@ -12,6 +12,7 @@ soll-core = { path = "../core" }
 serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", features = ["alloc"] }
 rustc-hash = "2"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
 heed = "0.22"
 zstd = "0.13"
 soll-git-odb = { path = "../git-odb" }
