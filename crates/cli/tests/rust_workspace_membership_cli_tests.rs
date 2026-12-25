@@ -134,7 +134,7 @@ fn a_crate_path_of_an_excluded_package_does_not_resolve_to_a_root_file() {
 }
 
 #[test]
-fn a_crate_path_of_a_standalone_package_below_a_member_does_not_resolve_to_the_member() {
+fn a_crate_path_of_a_standalone_package_below_a_member_keeps_the_edge_of_main() {
     let mut files = vec![
         file(
             "Cargo.toml",
@@ -156,7 +156,7 @@ fn a_crate_path_of_a_standalone_package_below_a_member_does_not_resolve_to_the_m
 
     assert_eq!(
         resolved_targets(repo.path(), "crates/alpha/tools/s/src/lib.rs"),
-        Vec::<String>::new()
+        vec!["crates/alpha/src/inner.rs".to_string()]
     );
 }
 
