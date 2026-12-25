@@ -191,3 +191,86 @@ fn rust_path_attribute_of_an_earlier_mod_does_not_apply_after_a_comment() {
 
     assert_eq!(selected, module_and_dependents("foo.rs"));
 }
+
+const PLAIN_THEN_PATH_MOD: &str =
+    "#[cfg(unix)]\nmod imp;\n#[cfg(windows)]\n#[path = \"win.rs\"]\nmod imp;\n";
+
+#[test]
+fn rust_cfg_alternative_mods_keep_the_edge_to_the_plain_file() {
+    let repo = crate_with_lib(PLAIN_THEN_PATH_MOD, &["imp.rs", "win.rs"]);
+
+    let selected = selection(repo.path(), "crates/fixture/src/imp.rs");
+
+    assert_eq!(selected, module_and_dependents("imp.rs"));
+}
+
+#[test]
+fn rust_cfg_alternative_mods_keep_the_edge_to_the_path_file() {
+    let repo = crate_with_lib(PLAIN_THEN_PATH_MOD, &["imp.rs", "win.rs"]);
+
+    let selected = selection(repo.path(), "crates/fixture/src/win.rs");
+
+    assert_eq!(selected, module_and_dependents("win.rs"));
+}
+
+#[test]
+fn rust_cfg_alternative_mods_with_a_comment_keep_the_edge_to_the_plain_file() {
+    let lib = "#[cfg(unix)]\nmod imp;\n#[cfg(windows)]\n#[path = \"win.rs\"]\n// Note.\nmod imp;\n";
+    let repo = crate_with_lib(lib, &["imp.rs", "win.rs"]);
+
+    let selected = selection(repo.path(), "crates/fixture/src/imp.rs");
+
+    assert_eq!(selected, module_and_dependents("imp.rs"));
+}
+
+#[test]
+fn rust_cfg_alternative_mods_with_a_comment_keep_the_edge_to_the_path_file() {
+    let lib = "#[cfg(unix)]\nmod imp;\n#[cfg(windows)]\n#[path = \"win.rs\"]\n// Note.\nmod imp;\n";
+    let repo = crate_with_lib(lib, &["imp.rs", "win.rs"]);
+
+    let selected = selection(repo.path(), "crates/fixture/src/win.rs");
+
+    assert_eq!(selected, module_and_dependents("win.rs"));
+}
+
+#[test]
+fn rust_path_mod_before_a_plain_mod_of_the_same_name_keeps_the_edge_to_the_plain_file() {
+    let lib = "#[cfg(windows)]\n#[path = \"win.rs\"]\nmod imp;\n#[cfg(unix)]\nmod imp;\n";
+    let repo = crate_with_lib(lib, &["imp.rs", "win.rs"]);
+
+    let selected = selection(repo.path(), "crates/fixture/src/imp.rs");
+
+    assert_eq!(selected, module_and_dependents("imp.rs"));
+}
+
+#[test]
+fn rust_path_mod_before_a_plain_mod_of_the_same_name_keeps_the_edge_to_the_path_file() {
+    let lib = "#[cfg(windows)]\n#[path = \"win.rs\"]\nmod imp;\n#[cfg(unix)]\nmod imp;\n";
+    let repo = crate_with_lib(lib, &["imp.rs", "win.rs"]);
+
+    let selected = selection(repo.path(), "crates/fixture/src/win.rs");
+
+    assert_eq!(selected, module_and_dependents("win.rs"));
+}
+
+const TWO_PATH_MODS: &str = "#[cfg(unix)]\n#[path = \"unix.rs\"]\nmod imp;\n#[cfg(windows)]\n#[path = \"win.rs\"]\nmod imp;\n";
+
+#[test]
+fn rust_cfg_alternative_mods_with_two_path_attributes_keep_both_path_files() {
+    let repo = crate_with_lib(TWO_PATH_MODS, &["unix.rs", "win.rs", "imp.rs"]);
+
+    for file in ["unix.rs", "win.rs"] {
+        let selected = selection(repo.path(), &format!("crates/fixture/src/{file}"));
+
+        assert_eq!(selected, module_and_dependents(file), "{file}");
+    }
+}
+
+#[test]
+fn rust_cfg_alternative_mods_with_two_path_attributes_do_not_select_the_file_of_the_module_name() {
+    let repo = crate_with_lib(TWO_PATH_MODS, &["unix.rs", "win.rs", "imp.rs"]);
+
+    let selected = selection(repo.path(), "crates/fixture/src/imp.rs");
+
+    assert_eq!(selected, paths(&["crates/fixture/src/imp.rs"]));
+}
