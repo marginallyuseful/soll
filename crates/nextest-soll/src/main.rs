@@ -340,7 +340,7 @@ fn package_args(filter: Option<&str>, exclude: &[String], nextest_args: &[String
     let has_workspace = || cargo_root_has_workspace(&root, &OsFs);
     let chose_workspace = passes("--workspace") || passes("--all");
     let adds_workspace = match filter {
-        None => !chose_workspace && (!exclude.is_empty() || (!chose && has_workspace())),
+        None => !chose_workspace && (!exclude.is_empty() || !chose),
         Some(_) if chose && !chose_workspace => return Vec::new(),
         Some(filter) => {
             if !chose && !passes("--exclude") && exclude.is_empty() && has_workspace() {
