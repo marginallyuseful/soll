@@ -477,7 +477,7 @@ fn add_qualified_path_imports(
         .collect();
     known.extend(declared_modules.iter().cloned());
     for (name, span) in qualified_path_roots(root, source) {
-        if !known.insert(name.clone()) {
+        if rust_kinds.contains_key(&name) || !known.insert(name.clone()) {
             continue;
         }
         record_use_kind(rust_kinds, &name, RustKind::ExternCrate);

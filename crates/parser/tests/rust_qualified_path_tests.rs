@@ -156,3 +156,17 @@ fn a_nested_use_list_names_only_the_root_of_the_use() {
     let source = "pub fn run() {\n    use std::{io, fmt::Write};\n    use crate::{dep::helper, other::*};\n    use corex::{inner::X, y};\n    use ::serde::*;\n    use self::{a::b};\n}\n";
     assert_eq!(crates_named(source), names(&["corex", "serde"]));
 }
+
+#[test]
+fn a_name_bound_by_a_relative_use_is_not_named_as_a_crate() {
+    let source = "use crate::dep;\nuse self::util;\nuse super::shared;\n\npub fn run() {\n    dep::helper();\n    util::go();\n    shared::go();\n}\n";
+    let imports = imports_of(source);
+    assert_eq!(
+        imports,
+        BTreeMap::from([
+            ("dep".to_string(), "CrateRelative".to_string()),
+            ("util".to_string(), "SelfRelative".to_string()),
+            ("shared".to_string(), "SuperRelative".to_string()),
+        ])
+    );
+}
