@@ -1,0 +1,149 @@
+mod common;
+
+use std::collections::{BTreeMap, HashMap};
+
+use common::collect_for_test;
+use soll_core::{DiagnosticBag, FileId, Interner, RootRelativePath};
+use soll_facts::custom::rust_includes::{RustIncludeCollector, RUST_INCLUDES};
+use soll_facts::custom::traits::{AstContext, CollectorContext};
+
+fn includes(source: &str) -> BTreeMap<String, String> {
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .expect("tree-sitter-rust grammar must load");
+    let tree = parser.parse(source, None).expect("tree");
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let path = RootRelativePath::new("src/unit.rs".to_string());
+    let file_id = FileId::from_root_relative(&path, &mut interner);
+    let ctx = CollectorContext {
+        ast: AstContext::Rust { tree: &tree },
+        source,
+        path: &path,
+        file_id,
+        imports: &[],
+    };
+    let output = collect_for_test(
+        &RustIncludeCollector::new(),
+        &ctx,
+        &mut interner,
+        &mut diagnostics,
+    );
+    let found: HashMap<String, String> = output.annotations.get(&RUST_INCLUDES).unwrap_or_default();
+    found.into_iter().collect()
+}
+
+fn entries(list: &[(&str, &str)]) -> BTreeMap<String, String> {
+    list.iter()
+        .map(|(key, name)| (key.to_string(), name.to_string()))
+        .collect()
+}
+
+#[test]
+fn a_string_literal_is_a_relative_path() {
+    assert_eq!(
+        includes("include!(\"../shared.rs\");"),
+        entries(&[("Relative:../shared.rs", "include")])
+    );
+}
+
+#[test]
+fn the_three_macros_are_recorded_with_their_names() {
+    let found = includes(
+        "const A: &str = include_str!(\"a.txt\");\nconst B: &[u8] = include_bytes!(\"b.bin\");\n",
+    );
+
+    assert_eq!(
+        found,
+        entries(&[
+            ("Relative:a.txt", "include_str"),
+            ("Relative:b.bin", "include_bytes")
+        ])
+    );
+}
+
+#[test]
+fn a_raw_string_literal_is_a_relative_path() {
+    assert_eq!(
+        includes("include!(r#\"gen/a.rs\"#);"),
+        entries(&[("Relative:gen/a.rs", "include")])
+    );
+}
+
+#[test]
+fn concat_of_literals_joins_the_literals() {
+    assert_eq!(
+        includes("include!(concat!(\"gen/\", \"a\", \".rs\",));"),
+        entries(&[("Relative:gen/a.rs", "include")])
+    );
+}
+
+#[test]
+fn the_manifest_dir_gives_a_path_below_the_package() {
+    assert_eq!(
+        includes("include!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/data/a.rs\"));"),
+        entries(&[("Manifest:data/a.rs", "include")])
+    );
+}
+
+#[test]
+fn the_out_dir_gives_the_out_dir_kind() {
+    assert_eq!(
+        includes("include!(concat!(env!(\"OUT_DIR\"), \"/gen.rs\"));"),
+        entries(&[("OutDir:", "include")])
+    );
+}
+
+#[test]
+fn another_variable_is_unresolved() {
+    let found = includes("include!(env!(\"EXTRA\"));");
+
+    assert_eq!(found.len(), 1);
+    assert!(found.keys().all(|key| key.starts_with("Unresolved:")));
+}
+
+#[test]
+fn an_escape_in_the_literal_is_unresolved() {
+    let found = includes("include!(\"a\\\\b.rs\");");
+
+    assert!(found.keys().all(|key| key.starts_with("Unresolved:")));
+    assert_eq!(found.len(), 1);
+}
+
+#[test]
+fn a_manifest_dir_after_a_literal_is_unresolved() {
+    let found = includes("include!(concat!(\"x\", env!(\"CARGO_MANIFEST_DIR\")));");
+
+    assert!(found.keys().all(|key| key.starts_with("Unresolved:")));
+    assert_eq!(found.len(), 1);
+}
+
+#[test]
+fn a_scoped_macro_name_in_a_function_body_is_recorded() {
+    assert_eq!(
+        includes("fn f() -> &'static str {\n    std::include_str!(\"a.txt\")\n}\n"),
+        entries(&[("Relative:a.txt", "include_str")])
+    );
+}
+
+#[test]
+fn a_call_in_a_macro_rules_body_is_recorded() {
+    assert_eq!(
+        includes("macro_rules! m {\n    () => {\n        include_str!(\"a.txt\")\n    };\n}\n"),
+        entries(&[("Relative:a.txt", "include_str")])
+    );
+}
+
+#[test]
+fn a_macro_with_another_name_is_not_recorded() {
+    assert!(includes("fn f() { println!(\"a.txt\"); my_include!(\"b\"); }").is_empty());
+}
+
+#[test]
+fn an_include_in_a_call_argument_of_another_macro_is_recorded() {
+    assert_eq!(
+        includes("fn f() { assert_eq!(include_str!(\"a.txt\"), \"x\"); }"),
+        entries(&[("Relative:a.txt", "include_str")])
+    );
+}
