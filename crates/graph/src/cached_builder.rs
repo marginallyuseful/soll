@@ -28,7 +28,6 @@ use xxhash_rust::xxh3::xxh3_64;
 use soll_core::config::SollConfig;
 use soll_core::path::RootRelativePath;
 use soll_core::vfs::Vfs;
-use soll_core::workspace::WorkspacePackage;
 use soll_core::WorkspaceTopology;
 use soll_core::{DiagnosticBag, ErrorCode};
 use soll_discovery::types::{DiscoveryMode, SourceSnapshot};
@@ -653,17 +652,6 @@ impl CachedGraphBuilder {
         let head_rev = resolve_head_rev(&self.root);
         phases.head_rev_us = since_us(head_rev_start);
 
-        let topology_start = Instant::now();
-        let (topology, topology_changed) = resolve_topology(
-            &self.root,
-            vfs,
-            &snapshot,
-            &file_set,
-            resolved_manifest.as_ref(),
-        );
-        let topology_ms = topology_start.elapsed().as_millis() as u64;
-        phases.topology_us = since_us(topology_start);
-
         let graph_cache_start = Instant::now();
 
         // Graph cache check: on exact manifest hit with no OID changes, try to
@@ -718,9 +706,7 @@ impl CachedGraphBuilder {
         let overlay_candidate = matches!(overlay_decision, Some(Ok(_)));
 
         let mut discard = Discard::default();
-        let graph_cache_usable = !has_restored && !topology_changed;
-        let mut cached_graph = (graph_cache_usable
-            && (working_tree_matches_index || overlay_candidate))
+        let mut cached_graph = (!has_restored && (working_tree_matches_index || overlay_candidate))
             .then(|| cached_graph_file(resolved_manifest.as_ref(), graph_inv_key))
             .flatten();
         if let (Some(Ok(paths)), Some(graph)) = (&overlay_decision, &cached_graph) {
@@ -740,6 +726,18 @@ impl CachedGraphBuilder {
         let state_from_manifest =
             !has_restored && (dirty_tracked_paths.is_empty() || !overlay_dirty.is_empty());
         phases.graph_cache_us = since_us(graph_cache_start);
+
+        // Phase 3: Discover workspace topology.
+        let topology_start = Instant::now();
+        let (topology, _topology_changed) = resolve_topology(
+            &self.root,
+            vfs,
+            &snapshot,
+            &file_set,
+            resolved_manifest.as_ref().filter(|_| state_from_manifest),
+        );
+        let topology_ms = topology_start.elapsed().as_millis() as u64;
+        phases.topology_us = since_us(topology_start);
 
         // Build the extension index for single-lookup resolution.
         let ext_index_start = Instant::now();
@@ -815,7 +813,6 @@ impl CachedGraphBuilder {
                 resolved_manifest.as_ref(),
                 &file_set,
                 !dirty_tracked_paths.is_empty(),
-                topology_changed,
             )
         };
         phases.resolution_cache_us = since_us(resolution_cache_start);
@@ -1266,10 +1263,15 @@ fn is_topology_manifest(path: &str) -> bool {
     path.ends_with("package.json") || path.ends_with("Cargo.toml")
 }
 
-/// Discovers the workspace packages of this run.
+/// Resolves workspace topology from the manifest or full discovery.
+///
+/// Priority:
+/// 1. Manifest exact hit -> use topology_bytes directly
+/// 2. Manifest ancestor hit with no package.json or Cargo.toml changes -> use topology_bytes
+/// 3. Full discovery
 ///
 /// Returns `(topology, topology_changed)` where `topology_changed` is true
-/// when the packages differ from the packages of the manifest.
+/// when the topology was freshly discovered (not loaded from cache).
 fn resolve_topology(
     root: &Path,
     vfs: &dyn Vfs,
@@ -1277,23 +1279,26 @@ fn resolve_topology(
     file_set: &FxHashSet<String>,
     manifest: Option<&ResolvedManifest>,
 ) -> (WorkspaceTopology, bool) {
-    let topology =
-        discover_topology_with_files(root, vfs, Some(&snapshot.all_files), Some(file_set));
-    let topology_changed = manifest
-        .and_then(|m| m.topology_bytes.as_deref())
-        .is_some_and(|cached| !has_same_packages(&topology, cached));
-    (topology, topology_changed)
-}
+    // Try manifest first.
+    if let Some(m) = manifest {
+        if let Some(ref topo_bytes) = m.topology_bytes {
+            let is_exact = m.changed_since.is_none();
+            let manifest_changed = m
+                .changed_since
+                .as_ref()
+                .is_some_and(|cs| cs.iter().any(|p| is_topology_manifest(p)));
 
-fn has_same_packages(topology: &WorkspaceTopology, cached: &[u8]) -> bool {
-    postcard::from_bytes::<WorkspaceTopology>(cached)
-        .is_ok_and(|cached| sorted_packages(&cached) == sorted_packages(topology))
-}
+            if is_exact || !manifest_changed {
+                if let Ok(topo) = postcard::from_bytes::<WorkspaceTopology>(topo_bytes) {
+                    return (topo, false);
+                }
+            }
+        }
+    }
 
-fn sorted_packages(topology: &WorkspaceTopology) -> Vec<&WorkspacePackage> {
-    let mut packages: Vec<&WorkspacePackage> = topology.packages().iter().collect();
-    packages.sort_by(|a, b| (&a.path, &a.name).cmp(&(&b.path, &b.name)));
-    packages
+    // Full discovery.
+    let topo = discover_topology_with_files(root, vfs, Some(&snapshot.all_files), Some(file_set));
+    (topo, true)
 }
 
 /// Resolves the extension index from the manifest or full rebuild.
@@ -1328,8 +1333,7 @@ fn resolve_extension_index(
 /// resolution stamp equals the stamp of the current resolution inputs.
 ///
 /// Priority:
-/// 1. Manifest exact hit -> use all resolution entries without invalidation, unless the
-///    workspace packages changed: then drop the topology-dependent entries
+/// 1. Manifest exact hit -> use all resolution entries without invalidation
 /// 2. Manifest ancestor hit -> apply per-scope invalidation using changed_since.
 ///    A file-local or topology-dependent entry also needs a target that is
 ///    still in `file_set`: a commit can move or delete the target without a
@@ -1340,9 +1344,8 @@ fn resolve_resolution_cache(
     manifest: Option<&ResolvedManifest>,
     file_set: &FxHashSet<String>,
     dirty_tree: bool,
-    topology_changed: bool,
 ) -> Option<StampedResolutions> {
-    let entries = surviving_resolution_entries(manifest, file_set, dirty_tree, topology_changed)?;
+    let entries = surviving_resolution_entries(manifest, file_set, dirty_tree)?;
     Some(StampedResolutions {
         stamp: manifest.and_then(|m| m.resolution_stamp),
         entries,
@@ -1353,24 +1356,18 @@ fn surviving_resolution_entries(
     manifest: Option<&ResolvedManifest>,
     file_set: &FxHashSet<String>,
     dirty_tree: bool,
-    topology_changed: bool,
 ) -> Option<Vec<ResolutionCacheEntry>> {
     let m = manifest?;
     let entries = m.resolutions.as_ref()?;
 
     if m.changed_since.is_none() {
-        if dirty_tree || topology_changed {
+        if dirty_tree {
             return Some(
                 entries
                     .iter()
                     .filter(|entry| {
                         let target = entry.resolution.resolved_path.as_str();
-                        let stale = topology_changed
-                            && matches!(
-                                entry.resolution.scope,
-                                CachedCacheScope::TopologyDependent
-                            );
-                        !stale && (target.is_empty() || file_set.contains(target))
+                        target.is_empty() || file_set.contains(target)
                     })
                     .cloned()
                     .collect(),
@@ -1382,8 +1379,7 @@ fn surviving_resolution_entries(
     // Ancestor hit: apply per-scope invalidation using changed_since.
     if let Some(ref changed_since) = m.changed_since {
         let has_changes = !changed_since.is_empty();
-        let manifest_changed =
-            topology_changed || changed_since.iter().any(|p| is_topology_manifest(p));
+        let manifest_changed = changed_since.iter().any(|p| is_topology_manifest(p));
 
         let changed_dirs: FxHashSet<&str> = changed_since
             .iter()
@@ -1805,7 +1801,7 @@ mod tests {
         files: &[&str],
     ) -> Vec<ResolutionCacheEntry> {
         let manifest = manifest(Some(entries.to_vec()), Some(changed));
-        surviving_resolution_entries(Some(&manifest), &file_set(files), false, false)
+        surviving_resolution_entries(Some(&manifest), &file_set(files), false)
             .expect("an ancestor manifest with resolutions yields entries")
     }
 
@@ -2024,7 +2020,7 @@ mod tests {
         ];
         let manifest = manifest(Some(entries.clone()), None);
 
-        let survivors = surviving_resolution_entries(Some(&manifest), &file_set(&[]), false, false);
+        let survivors = surviving_resolution_entries(Some(&manifest), &file_set(&[]), false);
 
         assert_eq!(survivors, Some(entries));
     }
@@ -2037,7 +2033,7 @@ mod tests {
         let manifest = manifest(Some(vec![gone, kept.clone(), external.clone()]), None);
 
         let survivors =
-            surviving_resolution_entries(Some(&manifest), &file_set(&["app/kept.ts"]), true, false);
+            surviving_resolution_entries(Some(&manifest), &file_set(&["app/kept.ts"]), true);
 
         assert_eq!(survivors, Some(vec![kept, external]));
     }
@@ -2056,11 +2052,11 @@ mod tests {
         let without_resolutions = manifest(None, Some(&[]));
 
         assert_eq!(
-            surviving_resolution_entries(None, &file_set(&[]), false, false),
+            surviving_resolution_entries(None, &file_set(&[]), false),
             None
         );
         assert_eq!(
-            surviving_resolution_entries(Some(&without_resolutions), &file_set(&[]), false, false),
+            surviving_resolution_entries(Some(&without_resolutions), &file_set(&[]), false),
             None
         );
     }
