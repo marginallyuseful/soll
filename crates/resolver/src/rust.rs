@@ -616,13 +616,6 @@ impl Resolve for RustResolver {
 // Private helpers
 // ──────────────────────────────────────────────────────────────────────────────
 
-/// Interns `path` and wraps it in [`ResolvedModule::Source`].
-///
-/// Uses [`FileId::new`] with the absolute path string because this resolver
-/// operates on absolute paths and does not have access to the workspace root
-/// needed to strip it.  The reducer (which owns the workspace root) converts
-/// the absolute path to a root-relative [`FileId`] before inserting it into
-/// the graph.
 fn module_file(base_dir: &Path, segments: &[&str], vfs: &dyn Vfs) -> Option<PathBuf> {
     let (last, parents) = segments.split_last()?;
     if last.is_empty() {
@@ -639,6 +632,13 @@ fn module_file(base_dir: &Path, segments: &[&str], vfs: &dyn Vfs) -> Option<Path
     vfs.is_file(&mod_candidate).then_some(mod_candidate)
 }
 
+/// Interns `path` and wraps it in [`ResolvedModule::Source`].
+///
+/// Uses [`FileId::new`] with the absolute path string because this resolver
+/// operates on absolute paths and does not have access to the workspace root
+/// needed to strip it.  The reducer (which owns the workspace root) converts
+/// the absolute path to a root-relative [`FileId`] before inserting it into
+/// the graph.
 fn make_source(path: PathBuf, interner: &mut Interner) -> ResolvedModule {
     let id = FileId::new(interner.intern(path.to_string_lossy().as_ref()));
     ResolvedModule::Source { file_id: id, path }
