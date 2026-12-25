@@ -125,9 +125,8 @@ pub fn user_chose_packages(nextest_args: &[String], root: &Path) -> bool {
                 Some(path) => names_other_manifest(path, root),
                 None => {
                     arg.starts_with("-p")
-                        || matches!(arg, "--package" | "--workspace" | "--all" | "--exclude")
+                        || matches!(arg, "--package" | "--workspace" | "--all")
                         || arg.starts_with("--package=")
-                        || arg.starts_with("--exclude=")
                 }
             },
         };

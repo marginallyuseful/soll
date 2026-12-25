@@ -276,17 +276,142 @@ fn an_all_flag_of_the_user_is_not_repeated() {
 }
 
 #[test]
-fn an_exclude_flag_of_the_user_keeps_the_choice_of_the_user() {
+fn a_lone_exclude_flag_of_the_user_adds_the_workspace_flag_to_a_filtered_run() {
     let output = root_change_with_user_args(&["--exclude", "m"]);
 
-    assert_command(&output, &filtered("", ROOT_FILTER, " --exclude m"));
+    assert_command(
+        &output,
+        &filtered("--workspace ", ROOT_FILTER, " --exclude m"),
+    );
 }
 
 #[test]
-fn an_exclude_flag_of_the_user_with_an_equals_sign_keeps_the_choice_of_the_user() {
+fn a_lone_exclude_flag_with_an_equals_sign_adds_the_workspace_flag_to_a_filtered_run() {
     let output = root_change_with_user_args(&["--exclude=m"]);
 
-    assert_command(&output, &filtered("", ROOT_FILTER, " --exclude=m"));
+    assert_command(
+        &output,
+        &filtered("--workspace ", ROOT_FILTER, " --exclude=m"),
+    );
+}
+
+#[test]
+fn an_exclude_flag_with_a_workspace_flag_of_the_user_does_not_repeat_the_workspace_flag() {
+    let output = root_change_with_user_args(&["--workspace", "--exclude", "m"]);
+
+    assert_command(
+        &output,
+        &filtered("", ROOT_FILTER, " --workspace --exclude m"),
+    );
+}
+
+#[test]
+fn an_exclude_flag_with_an_all_flag_of_the_user_does_not_repeat_the_workspace_flag() {
+    let output = root_change_with_user_args(&["--exclude=m", "--all"]);
+
+    assert_command(&output, &filtered("", ROOT_FILTER, " --exclude=m --all"));
+}
+
+#[test]
+fn a_lone_exclude_flag_adds_the_workspace_flag_to_the_full_suite_fallback() {
+    let repository = repository(&root_workspace());
+
+    let output = run_with_fake_cargo(
+        repository.path(),
+        &["--base", "no-such-ref", "--", "--exclude", "m"],
+    );
+
+    assert_command(&output, "fake-cargo nextest run --workspace --exclude m");
+}
+
+#[test]
+fn a_lone_exclude_flag_with_an_equals_sign_adds_the_workspace_flag_to_the_full_suite_fallback() {
+    let repository = repository(&root_workspace());
+
+    let output = run_with_fake_cargo(
+        repository.path(),
+        &["--base", "no-such-ref", "--", "--exclude=m"],
+    );
+
+    assert_command(&output, "fake-cargo nextest run --workspace --exclude=m");
+}
+
+#[test]
+fn an_exclude_flag_with_a_workspace_flag_of_the_user_does_not_repeat_it_in_the_fallback() {
+    let repository = repository(&root_workspace());
+
+    let output = run_with_fake_cargo(
+        repository.path(),
+        &[
+            "--base",
+            "no-such-ref",
+            "--",
+            "--exclude",
+            "m",
+            "--workspace",
+        ],
+    );
+
+    assert_command(&output, "fake-cargo nextest run --exclude m --workspace");
+}
+
+#[test]
+fn an_exclude_flag_with_an_all_flag_of_the_user_does_not_repeat_the_workspace_flag_in_the_fallback()
+{
+    let repository = repository(&root_workspace());
+
+    let output = run_with_fake_cargo(
+        repository.path(),
+        &["--base", "no-such-ref", "--", "--all", "--exclude=m"],
+    );
+
+    assert_command(&output, "fake-cargo nextest run --all --exclude=m");
+}
+
+#[test]
+fn a_package_flag_with_an_exclude_flag_of_the_user_keeps_the_choice_of_the_user() {
+    let output = root_change_with_user_args(&["-p", "m", "--exclude", "x"]);
+
+    assert_command(&output, &filtered("", ROOT_FILTER, " -p m --exclude x"));
+}
+
+#[test]
+fn a_package_flag_with_an_exclude_flag_of_the_user_keeps_the_choice_in_the_fallback() {
+    let repository = repository(&root_workspace());
+
+    let output = run_with_fake_cargo(
+        repository.path(),
+        &["--base", "no-such-ref", "--", "-p", "m", "--exclude", "x"],
+    );
+
+    assert_command(&output, "fake-cargo nextest run -p m --exclude x");
+}
+
+#[test]
+fn a_single_package_repository_keeps_the_command_with_a_lone_exclude_flag_in_a_filtered_run() {
+    let repository = repository(&single_package());
+
+    let output = run_with_fake_cargo(
+        repository.path(),
+        &["--changed", "src/dep.rs", "--", "--exclude", "x"],
+    );
+
+    assert_command(
+        &output,
+        &filtered("", "package(solo) & test(/^dep::/)", " --exclude x"),
+    );
+}
+
+#[test]
+fn a_single_package_repository_adds_the_workspace_flag_to_the_fallback_with_a_lone_exclude_flag() {
+    let repository = repository(&single_package());
+
+    let output = run_with_fake_cargo(
+        repository.path(),
+        &["--base", "no-such-ref", "--", "--exclude", "x"],
+    );
+
+    assert_command(&output, "fake-cargo nextest run --workspace --exclude x");
 }
 
 #[test]
@@ -528,4 +653,43 @@ fn a_virtual_workspace_lists_the_same_tests_with_and_without_the_workspace_flag(
 
     assert_eq!(without, with);
     assert!(with.contains("dep::tests::broken"), "{with}");
+}
+
+#[test]
+fn a_real_filtered_run_with_a_lone_exclude_flag_runs_the_workspace_without_the_excluded_package() {
+    if !real_nextest_enabled() {
+        return;
+    }
+    let repository = repository(&virtual_workspace(""));
+    write(
+        &repository.path().join("crates/a/src/dep.rs"),
+        &format!("pub fn value() {{}}\npub fn other() {{}}\n{UNIT_TESTS}"),
+    );
+
+    let output = run_with_real_cargo(
+        repository.path(),
+        &["--changed", "crates/a/src/dep.rs", "--", "--exclude", "b"],
+    );
+
+    let stderr = stderr_of(&output);
+    assert!(stderr.contains("a dep::tests::works"), "{stderr}");
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+}
+
+#[test]
+fn a_real_fallback_run_with_a_lone_exclude_flag_runs_the_workspace_without_the_excluded_package() {
+    if !real_nextest_enabled() {
+        return;
+    }
+    let repository = repository(&virtual_workspace(""));
+
+    let output = run_with_real_cargo(
+        repository.path(),
+        &["--base", "no-such-ref", "--", "--exclude", "b"],
+    );
+
+    let stderr = stderr_of(&output);
+    assert!(stderr.contains("a dep::tests::works"), "{stderr}");
+    assert!(!stderr.contains("broken"), "{stderr}");
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
 }

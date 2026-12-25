@@ -43,9 +43,19 @@ cargo nextest-soll --base HEAD~1 -- --no-fail-fast --retries 2
 
 ## Package selection
 
-A filtered run passes `--workspace` to `cargo nextest run` when the root `Cargo.toml` has a `[workspace]` table. Then a member that is not the root package, or that is outside `default-members`, runs its selected tests.
+A filtered run passes `--workspace` to `cargo nextest run` when the root `Cargo.toml` has a `[workspace]` table. Then a member that is not the root package, or that is outside `default-members`, runs its selected tests. The full-suite fallback always passes `--workspace`.
 
-The adapter adds no `--workspace` when the arguments after `--` contain `-p`, `--package`, `--workspace`, `--all`, `--exclude`, or a `--manifest-path` that is not the root manifest. A root `Cargo.toml` without `[workspace]` (a single package, or a member folder of a parent workspace) gets no flag, so a run never builds the other members of a parent workspace.
+The adapter adds no `--workspace` when the arguments after `--` contain one of these:
+
+- `-p` or `--package`
+- `--workspace` or `--all`
+- `--manifest-path` of a manifest that is not the root manifest
+
+A lone `--exclude NAME` or `--exclude=NAME` after `--` is not a package choice. Cargo accepts `--exclude` only with `--workspace`, so the adapter adds `--workspace` in a filtered run and in the fallback. The adapter adds it only once when you also give `--workspace` or `--all`.
+
+`-p` or `--package` together with `--exclude` is a package choice. The adapter adds no `--workspace`, and cargo rejects the command.
+
+A root `Cargo.toml` without `[workspace]` (a single package, or a member folder of a parent workspace) gets no flag in a filtered run, so a run never builds the other members of a parent workspace. The fallback keeps the command of `main` and passes `--workspace`.
 
 ## Fail-open behavior
 
