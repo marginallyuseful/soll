@@ -16,7 +16,7 @@
 //! 2. **`mod foo;` declarations** — file-based module inclusions emitted as
 //!    [`ImportRecord`] with `is_side_effect = true` and kind `"ModDeclaration"`.
 //!    A `mod bar;` inside an inline `mod foo { ... }` block has the specifier
-//!    `"foo::bar"`. `pub mod` additionally
+//!    `"mod foo::bar"`, a key that no `use` path can produce. `pub mod` additionally
 //!    produces an [`ExportRecord`] with [`ExportKind::Named`].
 //!
 //! 3. **`extern crate` declarations** — emitted as [`ImportRecord`] with kind
@@ -532,12 +532,13 @@ fn inline_mod_declarations(
             };
             let attrs = collect_preceding_attributes(&items, idx);
             let path_override = find_path_override(&attrs, source);
-            let specifier = format!("{block_prefix}::{name}");
             match item.child_by_field_name("body") {
-                Some(inner) if path_override.is_none() => pending.push((inner, specifier)),
+                Some(inner) if path_override.is_none() => {
+                    pending.push((inner, format!("{block_prefix}::{name}")));
+                }
                 Some(_) => {}
                 None => found.push(NestedModDeclaration {
-                    specifier,
+                    specifier: nested_mod_specifier(&block_prefix, name),
                     path_override,
                     span: Span {
                         start: item.start_byte() as u32,
@@ -1046,6 +1047,19 @@ fn build_prefix(prefix: &str, segment: &str) -> String {
 }
 
 pub const GLOB_SPECIFIER_SUFFIX: &str = "::*";
+
+pub const NESTED_MOD_SPECIFIER_PREFIX: &str = "mod ";
+
+fn nested_mod_specifier(inline_modules: &str, name: &str) -> String {
+    format!("{NESTED_MOD_SPECIFIER_PREFIX}{inline_modules}::{name}")
+}
+
+pub fn split_mod_declaration_specifier(specifier: &str) -> (&str, &str) {
+    match specifier.strip_prefix(NESTED_MOD_SPECIFIER_PREFIX) {
+        Some(path) => path.rsplit_once("::").unwrap_or(("", path)),
+        None => ("", specifier),
+    }
+}
 
 fn glob_specifier(module_path: &str) -> String {
     if module_path.is_empty() {
