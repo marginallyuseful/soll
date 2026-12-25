@@ -315,9 +315,10 @@ impl LanguageParser for RustParser {
                                     nested.specifier.clone(),
                                     RustKind::ModDeclaration.as_str().to_owned(),
                                 );
-                                if let Some(path_val) = nested.path_override {
-                                    rust_path_overrides.insert(nested.specifier.clone(), path_val);
-                                }
+                                rust_path_overrides
+                                    .entry(nested.specifier.clone())
+                                    .or_default()
+                                    .push(nested.path_override.unwrap_or_default());
                                 imports.push(ImportRecord {
                                     all_specifiers_type: false,
                                     specifier: ModuleSpecifier::new(
