@@ -10,6 +10,8 @@
 
 use std::path::Path;
 
+use soll_core::FileId;
+
 use super::types::{CacheScope, ReducerContext, SpecifierResolution};
 
 /// Resolves a single import specifier to a file, external package, or nothing.
@@ -46,6 +48,15 @@ pub trait SpecifierReducer: std::fmt::Debug {
         from_file: &Path,
         ctx: &mut ReducerContext<'_>,
     ) -> SpecifierResolution;
+
+    fn extra_resolutions(
+        &self,
+        _specifier: &str,
+        _from_file: &Path,
+        _ctx: &mut ReducerContext<'_>,
+    ) -> Vec<FileId> {
+        Vec::new()
+    }
 }
 
 /// Transforms the graph as a whole (e.g. cycle breaking, barrel collapsing).

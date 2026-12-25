@@ -401,6 +401,7 @@ impl Pipeline {
         // Also cache the winning reducer name per cache key, for attribution.
         let mut winner_cache: FxHashMap<String, Option<String>> =
             FxHashMap::with_capacity_and_hasher(resolved_work.len(), Default::default());
+        let mut extra_cache: FxHashMap<String, Vec<FileId>> = FxHashMap::default();
 
         let mut importer_source = ImporterSource::default();
         let mut inline_type_imports = soll_resolver::tsconfig::InlineTypeImportCache::default();
@@ -470,21 +471,50 @@ impl Pipeline {
                     .keeps_inline_type_imports(&ctx.root.join(&from_path), ctx.vfs);
             let erased_by_compiler = is_type_only || (all_specifiers_type && !inline_kept);
 
+            let mut extra_targets = match winner_name.as_deref() {
+                Some(winner) => {
+                    if !extra_cache.contains_key(key_buf.as_str()) {
+                        let found = self
+                            .specifier_reducers
+                            .iter()
+                            .find(|reducer| reducer.name() == winner)
+                            .map(|reducer| reducer.extra_resolutions(&specifier, &from_path, ctx))
+                            .unwrap_or_default();
+                        extra_cache.insert(key_buf.clone(), found);
+                    }
+                    extra_cache
+                        .get(key_buf.as_str())
+                        .cloned()
+                        .unwrap_or_default()
+                }
+                None => Vec::new(),
+            };
+            let resolution = match resolution {
+                SpecifierResolution::Unresolved if !extra_targets.is_empty() => {
+                    SpecifierResolution::Resolved {
+                        file_id: extra_targets.remove(0),
+                    }
+                }
+                other => other,
+            };
+            if let SpecifierResolution::Resolved { file_id, .. } = &resolution {
+                extra_targets.retain(|target| target != file_id);
+            }
+            let kind = if is_dynamic {
+                EdgeKind::Dynamic
+            } else if inline_kept {
+                EdgeKind::SideEffect
+            } else {
+                EdgeKind::Resolved
+            };
             match resolution {
                 SpecifierResolution::Resolved { file_id, .. } => {
-                    let kind = if is_dynamic {
-                        EdgeKind::Dynamic
-                    } else if inline_kept {
-                        EdgeKind::SideEffect
-                    } else {
-                        EdgeKind::Resolved
-                    };
                     ctx.graph.add_edge(FileEdge {
                         from: from_file_id,
                         to: file_id,
                         is_type_only: erased_by_compiler,
                         kind,
-                        symbol_flow,
+                        symbol_flow: symbol_flow.clone(),
                         raw_specifier: Some(spec_id),
                     });
                 }
@@ -499,7 +529,7 @@ impl Pipeline {
                         to: placeholder_id,
                         is_type_only: erased_by_compiler,
                         kind: EdgeKind::Unresolved,
-                        symbol_flow,
+                        symbol_flow: symbol_flow.clone(),
                         raw_specifier: Some(spec_id),
                     });
 
@@ -539,6 +569,17 @@ impl Pipeline {
                             .push(UnresolvedImport::at_site(&site, source, reason).to_diagnostic());
                     }
                 }
+            }
+
+            for target in extra_targets {
+                ctx.graph.add_edge(FileEdge {
+                    from: from_file_id,
+                    to: target,
+                    is_type_only: erased_by_compiler,
+                    kind,
+                    symbol_flow: symbol_flow.clone(),
+                    raw_specifier: Some(spec_id),
+                });
             }
         }
 

@@ -54,6 +54,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use soll_core::vfs::Vfs;
 use soll_core::{Diagnostic, ErrorCode, FileId, Interner};
@@ -162,7 +163,7 @@ pub struct RustResolver {
     /// Map from crate name to the root directory of that crate within the
     /// workspace.  Pre-filtered by the caller according to `dep_scope` — see
     /// module-level docs for the filtering contract.
-    workspace_crates: HashMap<String, PathBuf>,
+    workspace_crates: Arc<HashMap<String, PathBuf>>,
 
     /// Whether this crate is a production or development dependency.
     ///
@@ -184,14 +185,14 @@ impl RustResolver {
     pub fn new(
         crate_root: PathBuf,
         crate_src_dir: PathBuf,
-        workspace_crates: HashMap<String, PathBuf>,
+        workspace_crates: impl Into<Arc<HashMap<String, PathBuf>>>,
         dep_scope: DepScope,
     ) -> Self {
         Self {
             crate_root,
             crate_src_dir,
             target_roots: Vec::new(),
-            workspace_crates,
+            workspace_crates: workspace_crates.into(),
             dep_scope,
         }
     }

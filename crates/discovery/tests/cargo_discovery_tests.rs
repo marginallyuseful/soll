@@ -5,6 +5,7 @@
 //! glob expansion, and entry-point detection (src/lib.rs vs src/main.rs).
 
 use soll_core::{MemoryFs, WorkspaceDiscovery};
+use soll_discovery::cargo::cargo_member_packages;
 use soll_discovery::CargoWorkspaceDiscovery;
 use std::path::Path;
 
@@ -303,5 +304,94 @@ mod cargo_discovery {
             topology.is_empty(),
             "malformed Cargo.toml should yield empty topology"
         );
+    }
+
+    const ROOT_PACKAGE: &str =
+        "[package]\nname = \"rootpkg\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+    const MEMBER_PACKAGE: &str =
+        "[package]\nname = \"alpha\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+
+    fn root_with_workspace(workspace: &str) -> MemoryFs {
+        vfs(&[
+            (
+                "/project/Cargo.toml",
+                &format!("{ROOT_PACKAGE}\n{workspace}"),
+            ),
+            ("/project/src/lib.rs", ""),
+            ("/project/crates/alpha/Cargo.toml", MEMBER_PACKAGE),
+            ("/project/crates/alpha/src/lib.rs", ""),
+        ])
+    }
+
+    fn package_paths(fs: &MemoryFs) -> Vec<(String, String)> {
+        cargo_member_packages(Path::new("/project"), fs)
+            .iter()
+            .map(|pkg| (pkg.name.clone(), pkg.path.to_string_lossy().into_owned()))
+            .collect()
+    }
+
+    fn pair(name: &str, path: &str) -> (String, String) {
+        (name.to_string(), path.to_string())
+    }
+
+    #[test]
+    fn root_package_with_explicit_members_is_a_member_package() {
+        let fs = root_with_workspace("[workspace]\nmembers = [\"crates/alpha\"]\n");
+
+        assert_eq!(
+            package_paths(&fs),
+            vec![pair("rootpkg", "."), pair("alpha", "crates/alpha")]
+        );
+        let packages = cargo_member_packages(Path::new("/project"), &fs);
+        let root = packages.iter().find(|pkg| pkg.name == "rootpkg").unwrap();
+        assert_eq!(root.source_entry.as_deref(), Some("src/lib.rs"));
+    }
+
+    #[test]
+    fn root_package_with_glob_members_is_a_member_package() {
+        let fs = root_with_workspace("[workspace]\nmembers = [\"crates/*\"]\n");
+
+        assert_eq!(
+            package_paths(&fs),
+            vec![pair("rootpkg", "."), pair("alpha", "crates/alpha")]
+        );
+    }
+
+    #[test]
+    fn members_that_name_the_root_as_a_dot_give_one_root_package() {
+        let fs = root_with_workspace("[workspace]\nmembers = [\".\", \"crates/alpha\"]\n");
+
+        let paths = package_paths(&fs);
+
+        assert_eq!(
+            paths.iter().filter(|(name, _)| name == "rootpkg").count(),
+            1
+        );
+        assert_eq!(paths.len(), 2);
+    }
+
+    #[test]
+    fn root_package_with_exclude_is_a_member_package() {
+        let fs = root_with_workspace(
+            "[workspace]\nmembers = [\"crates/alpha\"]\nexclude = [\"tools/standalone\"]\n",
+        );
+
+        assert_eq!(
+            package_paths(&fs),
+            vec![pair("rootpkg", "."), pair("alpha", "crates/alpha")]
+        );
+    }
+
+    #[test]
+    fn virtual_workspace_adds_no_root_package() {
+        let fs = vfs(&[
+            (
+                "/project/Cargo.toml",
+                "[workspace]\nmembers = [\"crates/alpha\"]\n",
+            ),
+            ("/project/crates/alpha/Cargo.toml", MEMBER_PACKAGE),
+        ]);
+
+        assert_eq!(package_paths(&fs), vec![pair("alpha", "crates/alpha")]);
     }
 }

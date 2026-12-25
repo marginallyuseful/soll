@@ -33,9 +33,11 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use crate::cargo_legacy::legacy_cargo_topology;
 use cargo_toml::{Dependency, DepsSet, Manifest};
 use soll_core::{
     error::DiagnosticBag,
+    path::normalize_path,
     vfs::Vfs,
     workspace::{WorkspaceDiscovery, WorkspacePackage, WorkspaceTopology},
 };
@@ -109,7 +111,7 @@ impl CargoCrateMap {
     }
 
     /// Inserts a crate entry by normalised name.
-    fn insert(&mut self, name: String, meta: CrateMetadata) {
+    pub(crate) fn insert(&mut self, name: String, meta: CrateMetadata) {
         self.inner.insert(name, meta);
     }
 }
@@ -130,41 +132,238 @@ impl CargoCrateMap {
 /// Returns an empty map (not an error) on any parse failure so that callers
 /// can safely probe without aborting.
 pub fn build_cargo_crate_map(root: &Path, vfs: &dyn Vfs) -> CargoCrateMap {
-    let manifest_path = root.join("Cargo.toml");
-    if !vfs.is_file(&manifest_path) {
-        return CargoCrateMap::new();
-    }
-
-    let content = match vfs.read_to_string(&manifest_path) {
-        Ok(c) => c,
-        Err(_) => return CargoCrateMap::new(),
-    };
-
-    let manifest: Manifest = match Manifest::from_str(&content) {
-        Ok(m) => m,
-        Err(_) => return CargoCrateMap::new(),
-    };
-
     let mut map = CargoCrateMap::new();
+    for crate_dir in cargo_member_dirs(root, vfs).unwrap_or_default() {
+        collect_member_metadata(&crate_dir, vfs, &mut map);
+    }
+    map
+}
 
-    if let Some(workspace) = &manifest.workspace {
-        // Workspace project: collect metadata for every member.
-        for pattern in &workspace.members {
-            if pattern.contains('*') {
-                collect_glob_member_metadata(root, pattern, vfs, &mut map);
-            } else {
-                collect_member_metadata(root, pattern, vfs, &mut map);
+/// Returns the absolute directories of the packages that belong to the Cargo workspace at `root`.
+///
+/// Follows Cargo's membership rule:
+/// - A manifest without `[workspace]` has the root package as its only member.
+/// - `members` entries are literal paths or globs, and `**` matches directories at any
+///   depth. A literal entry is always a member.
+/// - `exclude` entries are literal paths. A glob entry or a path dependency below an
+///   excluded path is not a member, unless a literal `members` entry contains it.
+/// - The root package is a member.
+/// - Every path dependency of a member (also in `[dev-dependencies]`,
+///   `[build-dependencies]`, target tables and `[workspace.dependencies]` through
+///   `workspace = true`) that lies below the root is a member, unless excluded.
+///
+/// The root package comes first when it is not named in `members`. Returns `None`
+/// when `root` has no manifest, the manifest is unparsable, or it has neither
+/// `[package]` nor `[workspace]`.
+pub fn cargo_member_dirs(root: &Path, vfs: &dyn Vfs) -> Option<Vec<PathBuf>> {
+    let root_manifest = read_manifest(&root.join("Cargo.toml"), vfs)?;
+    let root = normalize_path(root);
+    let Some(workspace) = &root_manifest.workspace else {
+        return root_manifest.package.as_ref().map(|_| vec![root]);
+    };
+
+    let literal: Vec<PathBuf> = workspace
+        .members
+        .iter()
+        .filter(|member| !has_glob(member))
+        .map(|member| normalize_path(&root.join(member)))
+        .collect();
+    let excluded: Vec<PathBuf> = workspace
+        .exclude
+        .iter()
+        .map(|path| normalize_path(&root.join(path)))
+        .collect();
+    let is_excluded = |dir: &Path| {
+        excluded.iter().any(|path| dir.starts_with(path))
+            && !literal.iter().any(|member| dir.starts_with(member))
+    };
+
+    let mut members: Vec<PathBuf> = Vec::new();
+    for pattern in &workspace.members {
+        for dir in expand_member_pattern(&root, pattern, vfs) {
+            if !is_excluded(&dir) && is_package_dir(&dir, vfs) && !members.contains(&dir) {
+                members.push(dir);
             }
         }
-    } else if let Some(package) = &manifest.package {
-        // Single-crate project: the root Cargo.toml is the only manifest.
-        if let Some(meta) = extract_crate_metadata(root, &manifest) {
-            let name = normalise_name(package.name());
-            map.insert(name, meta);
-        }
+    }
+    if root_manifest.package.is_some() && !members.contains(&root) {
+        members.insert(0, root.clone());
     }
 
-    map
+    let mut next = 0;
+    while next < members.len() {
+        let dir = members[next].clone();
+        next += 1;
+        let Some(manifest) = read_manifest(&dir.join("Cargo.toml"), vfs) else {
+            continue;
+        };
+        for path in path_dependencies(&manifest, &dir, &root, &root_manifest) {
+            if path.starts_with(&root)
+                && !members.contains(&path)
+                && !is_excluded(&path)
+                && is_package_dir(&path, vfs)
+            {
+                members.push(path);
+            }
+        }
+    }
+    Some(members)
+}
+
+pub fn cargo_filter_member_dirs(root: &Path, vfs: &dyn Vfs) -> Option<Vec<PathBuf>> {
+    let own = cargo_member_dirs(root, vfs)?;
+    let root_manifest = read_manifest(&root.join("Cargo.toml"), vfs)?;
+    if root_manifest.workspace.is_some() {
+        return Some(own);
+    }
+    let root = normalize_path(root);
+    let parent = root.ancestors().skip(1).find(|dir| {
+        read_manifest(&dir.join("Cargo.toml"), vfs)
+            .is_some_and(|manifest| manifest.workspace.is_some())
+    });
+    Some(
+        parent
+            .and_then(|dir| cargo_member_dirs(dir, vfs))
+            .filter(|dirs| dirs.contains(&root))
+            .unwrap_or(own),
+    )
+}
+
+fn has_glob(pattern: &str) -> bool {
+    pattern.contains(['*', '?', '['])
+}
+
+fn is_package_dir(dir: &Path, vfs: &dyn Vfs) -> bool {
+    read_manifest(&dir.join("Cargo.toml"), vfs).is_some_and(|manifest| manifest.package.is_some())
+}
+
+/// Expands one `members` entry into absolute directories, one glob per path component.
+///
+/// A component `**` matches the directory itself and every directory below it,
+/// except at the end of the pattern, where it matches only the directories below.
+/// It follows a symlinked directory, as Cargo does, and skips a directory that is
+/// already one of its own ancestors, so a symlink loop ends.
+fn expand_member_pattern(root: &Path, pattern: &str, vfs: &dyn Vfs) -> Vec<PathBuf> {
+    let components: Vec<&str> = pattern
+        .split('/')
+        .filter(|c| !c.is_empty() && *c != ".")
+        .collect();
+    let start = if pattern.starts_with('/') {
+        PathBuf::from("/")
+    } else {
+        root.to_path_buf()
+    };
+    let mut dirs = vec![start];
+    for (index, component) in components.iter().enumerate() {
+        if !has_glob(component) {
+            dirs = dirs.into_iter().map(|dir| dir.join(component)).collect();
+            continue;
+        }
+        if *component == "**" {
+            let is_last = index + 1 == components.len();
+            let mut matched = Vec::new();
+            for dir in &dirs {
+                if !is_last && vfs.is_dir(dir) {
+                    matched.push(dir.clone());
+                }
+                let mut ancestors = vec![canonical_dir(dir)];
+                collect_descendant_dirs(dir, vfs, &mut ancestors, &mut matched);
+            }
+            dirs = matched;
+            continue;
+        }
+        let Ok(glob) = glob::Pattern::new(component) else {
+            return Vec::new();
+        };
+        let mut matched = Vec::new();
+        for dir in &dirs {
+            let Ok(mut entries) = vfs.read_dir(dir) else {
+                continue;
+            };
+            entries.sort();
+            matched.extend(entries.into_iter().filter(|entry| {
+                vfs.is_dir(entry)
+                    && entry
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| glob.matches(name))
+            }));
+        }
+        dirs = matched;
+    }
+    dirs.iter().map(|dir| normalize_path(dir)).collect()
+}
+
+pub fn canonical_dir(dir: &Path) -> PathBuf {
+    std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
+}
+
+fn collect_descendant_dirs(
+    dir: &Path,
+    vfs: &dyn Vfs,
+    ancestors: &mut Vec<PathBuf>,
+    found: &mut Vec<PathBuf>,
+) {
+    let Ok(mut entries) = vfs.read_dir(dir) else {
+        return;
+    };
+    entries.sort();
+    for entry in entries {
+        if !vfs.is_dir(&entry) {
+            continue;
+        }
+        let canonical = canonical_dir(&entry);
+        if ancestors.contains(&canonical) {
+            continue;
+        }
+        found.push(entry.clone());
+        ancestors.push(canonical);
+        collect_descendant_dirs(&entry, vfs, ancestors, found);
+        ancestors.pop();
+    }
+}
+
+/// Returns the normalised directories of all path dependencies of `manifest`.
+fn path_dependencies(
+    manifest: &Manifest,
+    dir: &Path,
+    root: &Path,
+    root_manifest: &Manifest,
+) -> Vec<PathBuf> {
+    let mut sets: Vec<&DepsSet> = vec![
+        &manifest.dependencies,
+        &manifest.dev_dependencies,
+        &manifest.build_dependencies,
+    ];
+    for target in manifest.target.values() {
+        sets.extend([
+            &target.dependencies,
+            &target.dev_dependencies,
+            &target.build_dependencies,
+        ]);
+    }
+    let workspace_dependencies = root_manifest.workspace.as_ref().map(|w| &w.dependencies);
+
+    let mut paths = Vec::new();
+    for (name, dependency) in sets.into_iter().flatten() {
+        match dependency {
+            Dependency::Detailed(detail) => {
+                if let Some(path) = detail.path.as_deref() {
+                    paths.push(normalize_path(&dir.join(path)));
+                }
+            }
+            Dependency::Inherited(_) => {
+                let inherited = workspace_dependencies.and_then(|deps| deps.get(name));
+                if let Some(Dependency::Detailed(detail)) = inherited {
+                    if let Some(path) = detail.path.as_deref() {
+                        paths.push(normalize_path(&root.join(path)));
+                    }
+                }
+            }
+            Dependency::Simple(_) => {}
+        }
+    }
+    paths
 }
 
 // ── Internal helpers ──────────────────────────────────────────────────────────
@@ -174,90 +373,48 @@ pub fn build_cargo_crate_map(root: &Path, vfs: &dyn Vfs) -> CargoCrateMap {
 /// Cargo converts hyphens to underscores in `use` and `extern crate`
 /// statements (e.g. `soll-core` → `soll_core`). This normalisation
 /// ensures map keys match the identifiers used in source code.
-fn normalise_name(name: &str) -> String {
+pub(crate) fn normalise_name(name: &str) -> String {
     name.replace('-', "_")
 }
 
-/// Collects metadata for a literal (non-glob) workspace member.
-fn collect_member_metadata(
-    workspace_root: &Path,
-    rel_path: &str,
-    vfs: &dyn Vfs,
-    map: &mut CargoCrateMap,
-) {
-    let crate_dir = workspace_root.join(rel_path);
-    let manifest_path = crate_dir.join("Cargo.toml");
-    if !vfs.is_file(&manifest_path) {
-        return;
-    }
-
-    let content = match vfs.read_to_string(&manifest_path) {
-        Ok(c) => c,
-        Err(_) => return,
-    };
-
-    let manifest: Manifest = match Manifest::from_str(&content) {
-        Ok(m) => m,
-        Err(_) => return,
-    };
-
-    let Some(package) = manifest.package.as_ref() else {
-        return;
-    };
-
-    let name = normalise_name(package.name());
-    if let Some(meta) = extract_crate_metadata(&crate_dir, &manifest) {
+/// Collects the metadata of the package in `crate_dir`.
+fn collect_member_metadata(crate_dir: &Path, vfs: &dyn Vfs, map: &mut CargoCrateMap) {
+    if let Some((name, meta)) = read_package_metadata(crate_dir, vfs) {
         map.insert(name, meta);
     }
 }
 
-/// Collects metadata for all members matching a single-level glob pattern.
-fn collect_glob_member_metadata(
-    workspace_root: &Path,
-    pattern: &str,
-    vfs: &dyn Vfs,
-    map: &mut CargoCrateMap,
-) {
-    let (prefix, _tail) = match pattern.rsplit_once('/') {
-        Some(pair) => pair,
-        None => ("", pattern),
-    };
+/// Reads the manifest of `crate_dir` and returns the normalised crate name and its metadata.
+///
+/// Returns `None` when the manifest is missing, unparsable or has no `[package]` table.
+fn read_package_metadata(crate_dir: &Path, vfs: &dyn Vfs) -> Option<(String, CrateMetadata)> {
+    let manifest = read_manifest(&crate_dir.join("Cargo.toml"), vfs)?;
+    let package = manifest.package.as_ref()?;
+    let meta = extract_crate_metadata(crate_dir, &manifest)?;
+    Some((normalise_name(package.name()), meta))
+}
 
-    let search_dir = if prefix.is_empty() {
-        workspace_root.to_path_buf()
-    } else {
-        workspace_root.join(prefix)
-    };
+/// Returns the path dependencies and the library path of the package in `crate_dir`.
+///
+/// Used for a package that is not a workspace member, for example a standalone
+/// crate below the root. Returns `None` when `crate_dir` holds no package manifest.
+pub fn cargo_package_metadata(crate_dir: &Path, vfs: &dyn Vfs) -> Option<CrateMetadata> {
+    read_package_metadata(crate_dir, vfs).map(|(_, meta)| meta)
+}
 
-    let entries = match vfs.read_dir(&search_dir) {
-        Ok(e) => e,
-        Err(_) => return,
-    };
-
-    for entry in entries {
-        if !vfs.is_dir(&entry) {
-            continue;
-        }
-
-        let manifest_path = entry.join("Cargo.toml");
-        if !vfs.is_file(&manifest_path) {
-            continue;
-        }
-
-        let rel_path = entry
-            .strip_prefix(workspace_root)
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
-
-        collect_member_metadata(workspace_root, &rel_path, vfs, map);
-    }
+fn read_manifest(path: &Path, vfs: &dyn Vfs) -> Option<Manifest> {
+    let content = vfs.read_to_string(path).ok()?;
+    Manifest::from_str(&content).ok()
 }
 
 /// Extracts [`CrateMetadata`] from a parsed `Manifest`, relative to `crate_dir`.
 ///
 /// Returns `None` only when the manifest has no `[package]` section (nested
 /// virtual workspace — silently ignored).
-fn extract_crate_metadata(crate_dir: &Path, manifest: &Manifest) -> Option<CrateMetadata> {
+pub(crate) fn extract_crate_metadata(
+    crate_dir: &Path,
+    manifest: &Manifest,
+) -> Option<CrateMetadata> {
     let prod_deps = collect_path_deps(&manifest.dependencies, crate_dir);
     let dev_deps = collect_path_deps(&manifest.dev_dependencies, crate_dir);
     let lib_path = manifest.lib.as_ref().and_then(|lib| lib.path.clone());
@@ -331,138 +488,29 @@ impl WorkspaceDiscovery for CargoWorkspaceDiscovery {
     ///
     /// All filesystem access goes through `vfs` — no `std::fs` calls are made.
     fn discover(&self, root: &Path, vfs: &dyn Vfs) -> Result<WorkspaceTopology, DiagnosticBag> {
-        let manifest_path = root.join("Cargo.toml");
-
-        // Return empty topology when no Cargo.toml exists (safe probe for Rust projects).
-        if !vfs.is_file(&manifest_path) {
-            return Ok(WorkspaceTopology::empty());
-        }
-
-        let content = match vfs.read_to_string(&manifest_path) {
-            Ok(c) => c,
-            Err(_) => return Ok(WorkspaceTopology::empty()),
-        };
-
-        // Gracefully return empty topology on malformed TOML.
-        let manifest: Manifest = match Manifest::from_str(&content) {
-            Ok(m) => m,
-            Err(_) => return Ok(WorkspaceTopology::empty()),
-        };
-
-        // Dispatch to single-crate or workspace handler based on manifest contents.
-        if let Some(workspace) = &manifest.workspace {
-            // Workspace (regular or virtual): expand members list.
-            let packages = discover_workspace_members(root, workspace.members.as_slice(), vfs);
-            Ok(WorkspaceTopology::new(root.to_path_buf(), packages))
-        } else if let Some(package) = &manifest.package {
-            // Single-crate project: normalise to a one-member topology.
-            let pkg = build_package(package.name(), PathBuf::from("."), root, vfs);
-            Ok(WorkspaceTopology::new(root.to_path_buf(), vec![pkg]))
-        } else {
-            // Cargo.toml has neither [package] nor [workspace] — treat as empty.
-            Ok(WorkspaceTopology::empty())
-        }
+        Ok(legacy_cargo_topology(root, vfs))
     }
 }
 
-/// Expands workspace member patterns into [`WorkspacePackage`] entries.
-///
-/// Each `member` string may be a plain relative path (e.g. `"crates/alpha"`)
-/// or a single-level glob (e.g. `"crates/*"`). Glob patterns are expanded by
-/// listing the parent directory via `vfs.read_dir()` and filtering to
-/// sub-directories that contain a `Cargo.toml`.
-///
-/// Member Cargo.toml files that are missing or unparseable are silently
-/// skipped so that partial workspace states remain usable.
-fn discover_workspace_members(
-    root: &Path,
-    members: &[String],
-    vfs: &dyn Vfs,
-) -> Vec<WorkspacePackage> {
-    let mut packages = Vec::new();
-
-    for pattern in members {
-        if pattern.contains('*') {
-            // Glob pattern: expand the parent directory.
-            expand_glob_member(root, pattern, vfs, &mut packages);
-        } else {
-            // Literal path: resolve and parse directly.
-            if let Some(pkg) = resolve_member(root, pattern, vfs) {
-                packages.push(pkg);
-            }
-        }
-    }
-
-    packages
+pub fn cargo_member_packages(root: &Path, vfs: &dyn Vfs) -> Vec<WorkspacePackage> {
+    cargo_member_dirs(root, vfs)
+        .map(|dirs| packages_of_dirs(root, &dirs, vfs))
+        .unwrap_or_default()
 }
 
-/// Expands a single-level glob member pattern (e.g. `"crates/*"`) into packages.
-///
-/// Lists the parent directory indicated by the pattern prefix and includes any
-/// subdirectory that contains a `Cargo.toml`. Patterns with `*` in a path
-/// component other than the last segment are not supported and are silently
-/// skipped.
-fn expand_glob_member(
-    root: &Path,
-    pattern: &str,
-    vfs: &dyn Vfs,
-    packages: &mut Vec<WorkspacePackage>,
-) {
-    // Split `crates/*` into `("crates", "*")`.
-    let (prefix, _tail) = match pattern.rsplit_once('/') {
-        Some(pair) => pair,
-        // Pattern with no slash — glob at the root level (e.g. `"*"`).
-        None => ("", pattern),
-    };
-
-    let search_dir = if prefix.is_empty() {
-        root.to_path_buf()
-    } else {
-        root.join(prefix)
-    };
-
-    let entries = match vfs.read_dir(&search_dir) {
-        Ok(e) => e,
-        Err(_) => return,
-    };
-
-    for entry in entries {
-        // Only include directories (not stray files).
-        if !vfs.is_dir(&entry) {
-            continue;
-        }
-
-        // Only include directories that contain a Cargo.toml.
-        let member_manifest = entry.join("Cargo.toml");
-        if !vfs.is_file(&member_manifest) {
-            continue;
-        }
-
-        // Compute the relative path from the workspace root.
-        let rel_path = entry
-            .strip_prefix(root)
-            .map(|p| p.to_path_buf())
-            .unwrap_or_else(|_| entry.clone());
-
-        if let Some(pkg) = parse_member_manifest(root, &rel_path, &member_manifest, vfs) {
-            packages.push(pkg);
-        }
-    }
-}
-
-/// Resolves a literal member path and parses its `Cargo.toml`.
-///
-/// Returns `None` when the member directory has no `Cargo.toml` or when
-/// parsing fails, so that the caller can skip the entry gracefully.
-fn resolve_member(root: &Path, rel_path: &str, vfs: &dyn Vfs) -> Option<WorkspacePackage> {
-    let member_dir = root.join(rel_path);
-    let manifest_path = member_dir.join("Cargo.toml");
-
-    if !vfs.is_file(&manifest_path) {
-        return None;
-    }
-
-    parse_member_manifest(root, &PathBuf::from(rel_path), &manifest_path, vfs)
+fn packages_of_dirs(root: &Path, dirs: &[PathBuf], vfs: &dyn Vfs) -> Vec<WorkspacePackage> {
+    let normalized_root = normalize_path(root);
+    dirs.iter()
+        .filter_map(|dir| {
+            let rel_path = dir.strip_prefix(&normalized_root).ok()?;
+            let rel_path = if rel_path.as_os_str().is_empty() {
+                PathBuf::from(".")
+            } else {
+                rel_path.to_path_buf()
+            };
+            parse_member_manifest(root, &rel_path, &dir.join("Cargo.toml"), vfs)
+        })
+        .collect()
 }
 
 /// Parses a member's `Cargo.toml` and constructs a [`WorkspacePackage`].
@@ -470,7 +518,7 @@ fn resolve_member(root: &Path, rel_path: &str, vfs: &dyn Vfs) -> Option<Workspac
 /// Returns `None` when the file cannot be read or parsed, or when the manifest
 /// contains no `[package]` section (which would indicate a nested virtual
 /// workspace — an unsupported case that is safely ignored).
-fn parse_member_manifest(
+pub(crate) fn parse_member_manifest(
     root: &Path,
     rel_path: &Path,
     manifest_path: &Path,
@@ -487,19 +535,24 @@ fn parse_member_manifest(
     ))
 }
 
+fn is_root_path(path: &Path) -> bool {
+    path.components()
+        .all(|c| matches!(c, std::path::Component::CurDir))
+}
+
 /// Constructs a [`WorkspacePackage`] and probes for conventional entry points.
 ///
 /// Checks `src/lib.rs` first (sets `source_entry`), then falls back to
 /// `src/main.rs` (sets `main_entry`). The `crate_root` is the absolute path
 /// to the crate directory; `rel_path` is its path relative to the workspace root.
-fn build_package(
+pub(crate) fn build_package(
     name: &str,
     rel_path: PathBuf,
     workspace_root: &Path,
     vfs: &dyn Vfs,
 ) -> WorkspacePackage {
     // Resolve the absolute path to this crate's directory.
-    let abs_crate_root = if rel_path.as_os_str() == "." {
+    let abs_crate_root = if is_root_path(&rel_path) {
         workspace_root.to_path_buf()
     } else {
         workspace_root.join(&rel_path)

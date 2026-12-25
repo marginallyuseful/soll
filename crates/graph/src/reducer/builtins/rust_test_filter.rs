@@ -15,7 +15,9 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use soll_core::path::normalize_path;
 use soll_core::{AnnotationKey, FileId, TypeTag, Vfs};
+use soll_discovery::cargo::{canonical_dir, cargo_filter_member_dirs};
 use soll_facts::custom::rust_test::{
     RUST_ITEM_MACRO_CALLS, RUST_MACRO_TEST_COUNT, RUST_OVERSIZED, RUST_TEST_MACRO_DEFS,
 };
@@ -59,6 +61,11 @@ const RUST_TEST_FN_COUNT: AnnotationKey<u32> =
 
 /// Enrichment reducer that annotates Rust test files with nextest filter
 /// expressions derived from their module path and owning crate.
+///
+/// A file whose nearest package is not a member of the Cargo workspace at the
+/// root gets no filter, because cargo-nextest rejects a filter that names a
+/// package outside the workspace. A repository without a root `Cargo.toml`
+/// has no workspace to check, and every nearest package is named.
 ///
 /// Requires [`RustTestDetector`] to have run first (reads `rust.has_test_module`
 /// annotation). Requires workspace topology to include Cargo workspace packages
@@ -114,6 +121,12 @@ impl EnrichmentReducer for RustTestFilterEnricher {
             RefCell::new(HashMap::new());
         let all_facts: Vec<&FileFact> = ctx.facts.iter().map(|(_, fact)| fact).collect();
         let test_macros = TestMacros::collect(&all_facts);
+        let member_dirs: Option<HashSet<PathBuf>> = cargo_filter_member_dirs(ctx.root, ctx.vfs)
+            .map(|dirs| {
+                dirs.into_iter()
+                    .flat_map(|dir| [canonical_dir(&dir), dir])
+                    .collect()
+            });
         let entries: Vec<(FileId, String, Option<String>)> = ctx
             .facts
             .iter()
@@ -130,6 +143,12 @@ impl EnrichmentReducer for RustTestFilterEnricher {
                         .entry(parent.to_path_buf())
                         .or_insert_with(|| package_dir_of(&file, ctx.root, ctx.vfs))
                         .clone()
+                });
+                let package_dir = package_dir.filter(|dir| {
+                    member_dirs.as_ref().is_none_or(|members| {
+                        members.contains(&normalize_path(dir))
+                            || members.contains(&canonical_dir(dir))
+                    })
                 });
                 let (binary, harness_root) = package_dir
                     .as_ref()

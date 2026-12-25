@@ -2375,6 +2375,7 @@ name = "soll-discovery"
 version = "0.1.0"
 dependencies = [
  "cargo_toml",
+ "glob",
  "ignore",
  "quick-xml",
  "rayon",

@@ -20,13 +20,15 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use soll_core::path::{normalize_path, RootRelativePath};
 use soll_core::{AnnotationKey, FileId, TypeTag, WorkspaceTopology};
-use soll_discovery::cargo::build_cargo_crate_map;
+use soll_discovery::cargo::cargo_member_packages;
+use soll_discovery::cargo::{build_cargo_crate_map, cargo_package_metadata, CargoCrateMap};
+use soll_discovery::cargo_legacy::{legacy_cargo_crate_map, legacy_cargo_packages};
 use soll_parser::rust::GLOB_SPECIFIER_SUFFIX;
-use soll_resolver::cargo_targets::cargo_targets;
+use soll_resolver::cargo_targets::{cargo_targets, package_dir_of, package_name, TargetKind};
 use soll_resolver::rust::{DepScope, RustImportKind, RustResolver};
 
 use crate::reducer::traits::SpecifierReducer;
@@ -55,6 +57,16 @@ const RUST_PATH_OVERRIDE: AnnotationKey<HashMap<String, String>> =
 /// to find the owning crate for any given source file.
 #[derive(Debug)]
 struct CrateInfo {
+    /// Absolute path to the crate's directory.
+    crate_dir: PathBuf,
+
+    /// `true` for a package that is not a workspace member.
+    ///
+    /// Such a package resolves only against its own path dependencies.
+    standalone: bool,
+
+    own_name: Option<String>,
+
     /// Absolute path to the crate's entry file (`src/lib.rs` or `src/main.rs`).
     ///
     /// Passed to [`RustResolver`] so it can identify the crate root (which has
@@ -98,7 +110,7 @@ struct CrateMap {
     /// Prefix strings end with `/` so that `starts_with` tests do not
     /// accidentally match a sibling path whose prefix is a proper extension of
     /// another crate's prefix (e.g. `crates/foo` vs `crates/foo-extra`).
-    entries: Vec<(String, CrateInfo)>,
+    entries: Vec<(String, Arc<CrateInfo>)>,
 }
 
 impl CrateMap {
@@ -112,16 +124,23 @@ impl CrateMap {
     ///
     /// The resulting entries are sorted by descending prefix length so that
     /// `find_owning_crate` always matches the most specific crate first.
-    fn build(root: &Path, topology: &WorkspaceTopology, vfs: &dyn soll_core::Vfs) -> Self {
-        let cargo_map = build_cargo_crate_map(root, vfs);
-        let mut entries: Vec<(String, CrateInfo)> = Vec::new();
+    fn build(
+        root: &Path,
+        topology: &WorkspaceTopology,
+        cargo_map: &CargoCrateMap,
+        vfs: &dyn soll_core::Vfs,
+        main_rule: bool,
+    ) -> Self {
+        let mut entries: Vec<(String, Arc<CrateInfo>)> = Vec::new();
 
         for pkg in topology.packages() {
             // Resolve the crate directory as an absolute path.
             let crate_dir = if pkg.path.as_os_str().is_empty() || pkg.path == Path::new(".") {
                 root.to_path_buf()
-            } else {
+            } else if main_rule {
                 root.join(&pkg.path)
+            } else {
+                normalize_path(&root.join(&pkg.path))
             };
 
             // Determine the entry file: source_entry (lib.rs) preferred over main_entry.
@@ -148,22 +167,23 @@ impl CrateMap {
             // Build the root-relative prefix used to match source files.
             // Use `RootRelativePath::from_absolute` to get a forward-slash string,
             // then append `/` to avoid partial-name clashes.
-            let prefix = if let Some(rel) = RootRelativePath::from_absolute(&crate_dir, root) {
-                format!("{}/", rel.as_str())
-            } else {
-                // Crate directory is the workspace root itself — match all files.
-                String::new()
+            let prefix = match RootRelativePath::from_absolute(&crate_dir, root) {
+                Some(rel) if main_rule || !rel.as_str().is_empty() => format!("{}/", rel.as_str()),
+                _ => String::new(),
             };
 
             entries.push((
                 prefix,
-                CrateInfo {
+                Arc::new(CrateInfo {
+                    crate_dir,
+                    standalone: false,
+                    own_name: None,
                     crate_root,
                     crate_src_dir,
                     target_roots,
                     prod_deps,
                     dev_deps,
-                },
+                }),
             ));
         }
 
@@ -179,7 +199,7 @@ impl CrateMap {
     /// Uses a linear longest-prefix match over `entries`. Returns `None` when
     /// no crate directory is a prefix of the given path (e.g. orphaned files
     /// outside any registered crate).
-    fn find_owning_crate(&self, root_relative_path: &str) -> Option<&CrateInfo> {
+    fn find_owning_crate(&self, root_relative_path: &str) -> Option<&Arc<CrateInfo>> {
         for (prefix, info) in &self.entries {
             if prefix.is_empty() || root_relative_path.starts_with(prefix.as_str()) {
                 return Some(info);
@@ -187,6 +207,92 @@ impl CrateMap {
         }
         None
     }
+}
+
+fn standalone_crate_info(crate_dir: &Path, vfs: &dyn soll_core::Vfs) -> Option<CrateInfo> {
+    let meta = cargo_package_metadata(crate_dir, vfs)?;
+    let targets = cargo_targets(crate_dir, vfs);
+    let crate_root = [TargetKind::Lib, TargetKind::Bin]
+        .iter()
+        .find_map(|kind| targets.iter().find(|t| t.kind == *kind))
+        .map_or_else(|| crate_dir.join("src/lib.rs"), |t| t.root.clone());
+    let crate_src_dir = crate_root.parent().unwrap_or(crate_dir).to_path_buf();
+    Some(CrateInfo {
+        crate_dir: crate_dir.to_path_buf(),
+        standalone: true,
+        own_name: package_name(crate_dir, vfs).map(|name| name.replace('-', "_")),
+        crate_root,
+        crate_src_dir,
+        target_roots: targets.into_iter().map(|t| t.root).collect(),
+        prod_deps: meta.prod_deps,
+        dev_deps: meta.dev_deps,
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LookupMode {
+    MainOnly,
+    Additive,
+}
+
+impl LookupMode {
+    fn from_env() -> Self {
+        match std::env::var("SOLL_RUST_LOOKUP").as_deref() {
+            Ok("main") if cfg!(debug_assertions) => Self::MainOnly,
+            _ => Self::Additive,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct MainLookup {
+    crate_map: CrateMap,
+    topology_crates: Vec<(String, PathBuf)>,
+}
+
+impl MainLookup {
+    fn build(root: &Path, topology: &WorkspaceTopology, vfs: &dyn soll_core::Vfs) -> Self {
+        let cargo_map = legacy_cargo_crate_map(root, vfs);
+        Self {
+            crate_map: CrateMap::build(root, topology, &cargo_map, vfs, true),
+            topology_crates: topology_crates(root, topology),
+        }
+    }
+}
+
+fn topology_with_member_packages(
+    root: &Path,
+    topology: &WorkspaceTopology,
+    vfs: &dyn soll_core::Vfs,
+) -> WorkspaceTopology {
+    let main_cargo = legacy_cargo_packages(root, vfs);
+    let others = topology
+        .packages()
+        .iter()
+        .filter(|pkg| !main_cargo.contains(pkg))
+        .cloned()
+        .collect();
+    let mut merged = WorkspaceTopology::new(root.to_path_buf(), others);
+    merged.merge(WorkspaceTopology::new(
+        root.to_path_buf(),
+        cargo_member_packages(root, vfs),
+    ));
+    merged
+}
+
+fn topology_crates(root: &Path, topology: &WorkspaceTopology) -> Vec<(String, PathBuf)> {
+    topology
+        .packages()
+        .iter()
+        .map(|pkg| {
+            let pkg_dir = if pkg.path.as_os_str().is_empty() || pkg.path == Path::new(".") {
+                root.to_path_buf()
+            } else {
+                root.join(&pkg.path)
+            };
+            (pkg.name.replace('-', "_"), pkg_dir)
+        })
+        .collect()
 }
 
 // ── RustReducer ──────────────────────────────────────────────────────────────
@@ -207,6 +313,20 @@ pub struct RustReducer {
     /// `OnceLock` is used because `SpecifierReducer::resolve_specifier` takes
     /// `&self` (not `&mut self`). The lock ensures the map is built exactly once.
     crate_map: OnceLock<CrateMap>,
+
+    main_lookup: OnceLock<MainLookup>,
+
+    member_topology: OnceLock<WorkspaceTopology>,
+
+    mode: LookupMode,
+
+    /// Nearest package directory per source directory.
+    package_dirs: Mutex<HashMap<PathBuf, Option<PathBuf>>>,
+
+    candidates: Mutex<HashMap<(CandidateSet, usize), Vec<Candidate>>>,
+
+    /// Crate info per package directory that is not a workspace member.
+    standalone_crates: Mutex<HashMap<PathBuf, Option<Arc<CrateInfo>>>>,
 }
 
 impl RustReducer {
@@ -214,7 +334,60 @@ impl RustReducer {
     pub fn new() -> Self {
         Self {
             crate_map: OnceLock::new(),
+            main_lookup: OnceLock::new(),
+            member_topology: OnceLock::new(),
+            mode: LookupMode::from_env(),
+            package_dirs: Mutex::new(HashMap::new()),
+            candidates: Mutex::new(HashMap::new()),
+            standalone_crates: Mutex::new(HashMap::new()),
         }
+    }
+
+    fn owning_crate(
+        &self,
+        crate_map: &CrateMap,
+        from_rel: &RootRelativePath,
+        from_abs: &Path,
+        ctx: &ReducerContext<'_>,
+    ) -> Option<Arc<CrateInfo>> {
+        if crate_map.entries.is_empty() {
+            return None;
+        }
+        let member = crate_map.find_owning_crate(from_rel.as_str());
+        let package_dir = self.nearest_package_dir(from_abs, ctx.root, ctx.vfs);
+        match (member, package_dir) {
+            (Some(member), Some(dir))
+                if dir != member.crate_dir && dir.starts_with(&member.crate_dir) =>
+            {
+                self.standalone_crate(&dir, ctx)
+            }
+            (None, Some(dir)) => self.standalone_crate(&dir, ctx),
+            (member, _) => member.map(Arc::clone),
+        }
+    }
+
+    fn standalone_crate(&self, dir: &Path, ctx: &ReducerContext<'_>) -> Option<Arc<CrateInfo>> {
+        self.standalone_crates
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(dir.to_path_buf())
+            .or_insert_with(|| standalone_crate_info(dir, ctx.vfs).map(Arc::new))
+            .clone()
+    }
+
+    fn nearest_package_dir(
+        &self,
+        file: &Path,
+        root: &Path,
+        vfs: &dyn soll_core::Vfs,
+    ) -> Option<PathBuf> {
+        let parent = file.parent()?.to_path_buf();
+        self.package_dirs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(parent)
+            .or_insert_with(|| package_dir_of(file, root, vfs).map(|dir| normalize_path(&dir)))
+            .clone()
     }
 }
 
@@ -263,66 +436,102 @@ impl SpecifierReducer for RustReducer {
         from_file: &Path,
         ctx: &mut ReducerContext<'_>,
     ) -> SpecifierResolution {
-        // 1. Only handle imports originating from Rust source files.
+        let request = match self.request(specifier, from_file, ctx) {
+            Ok(request) => request,
+            Err(resolution) => return resolution,
+        };
+        self.main_candidate(&request, ctx)
+            .map_or(SpecifierResolution::Unresolved, |candidate| {
+                self.resolve_candidate(&request, &candidate, ctx)
+            })
+    }
+
+    fn extra_resolutions(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        ctx: &mut ReducerContext<'_>,
+    ) -> Vec<FileId> {
+        if self.mode == LookupMode::MainOnly {
+            return Vec::new();
+        }
+        let Ok(request) = self.request(specifier, from_file, ctx) else {
+            return Vec::new();
+        };
+        let mut candidates = self.new_candidates(&request, ctx);
+        candidates.extend(self.main_candidate_with_dependencies_first(&request, ctx));
+        let mut found: Vec<FileId> = Vec::new();
+        for candidate in &candidates {
+            if let SpecifierResolution::Resolved { file_id } =
+                self.resolve_candidate(&request, candidate, ctx)
+            {
+                if !found.contains(&file_id) {
+                    found.push(file_id);
+                }
+            }
+        }
+        found
+    }
+}
+
+struct Request {
+    from_rel: RootRelativePath,
+    from_abs: PathBuf,
+    module_path: String,
+    kind: RustImportKind,
+    path_override: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct Candidate {
+    info: Arc<CrateInfo>,
+    workspace_crates: Arc<HashMap<String, PathBuf>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum CandidateSet {
+    Main,
+    New,
+    MainDependenciesFirst,
+}
+
+impl RustReducer {
+    fn request(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        ctx: &mut ReducerContext<'_>,
+    ) -> Result<Request, SpecifierResolution> {
         if !is_rust_source(from_file) {
-            return SpecifierResolution::Skip;
+            return Err(SpecifierResolution::Skip);
         }
 
-        // 2. Get or build the crate map (built once across all specifier calls).
-        let crate_map = self
-            .crate_map
-            .get_or_init(|| CrateMap::build(ctx.root, ctx.topology, ctx.vfs));
-
-        // 3. Derive the root-relative path and the absolute path for this file.
-        //
-        // `from_file` may arrive as either an absolute path (direct API callers,
-        // unit tests) or a root-relative path (the pipeline's `execute_inner`
-        // constructs `from_path` from `fact.path.as_str()`, which is already
-        // root-relative).  We normalise to both forms so that:
-        //  - `from_rel` can be used for owning-crate lookup and interner queries.
-        //  - `from_abs` can be passed to [`RustResolver`], which expects an
-        //    absolute path for directory operations (`parent()`, VFS probing).
         let (from_rel, from_abs) = if from_file.is_absolute() {
-            // Caller passed an absolute path — compute root-relative from it.
-            let rel = match RootRelativePath::from_absolute(from_file, ctx.root) {
-                Some(r) => r,
-                None => return SpecifierResolution::Unresolved,
-            };
+            let rel = RootRelativePath::from_absolute(from_file, ctx.root)
+                .ok_or(SpecifierResolution::Unresolved)?;
             (rel, from_file.to_path_buf())
         } else {
-            // Caller passed a root-relative path — reconstruct the absolute path.
             let rel = RootRelativePath::new(from_file.to_string_lossy().into_owned());
             let abs = ctx.root.join(from_file);
             (rel, abs)
         };
 
-        // 4. Find the crate that owns from_file via longest-prefix matching.
-        let crate_info = match crate_map.find_owning_crate(from_rel.as_str()) {
-            Some(info) => info,
-            None => return SpecifierResolution::Unresolved,
-        };
-
-        // 5. Look up the rust.kind annotation for this specifier.
-        //    The annotation is stored in parsed.annotations on the FileFact.
         let from_file_id = FileId::from_root_relative(&from_rel, ctx.interner);
-        let fact = match ctx.facts.get(from_file_id) {
-            Some(f) => f,
-            None => return SpecifierResolution::Unresolved,
-        };
+        let fact = ctx
+            .facts
+            .get(from_file_id)
+            .ok_or(SpecifierResolution::Unresolved)?;
 
         let kind_map: Option<HashMap<String, String>> = fact
             .parsed
             .annotations
             .get(&RUST_KIND)
             .or_else(|| fact.annotations.get(&RUST_KIND));
-
-        let kind_str = kind_map
+        let kind = match kind_map
             .as_ref()
             .and_then(|m| m.get(specifier))
-            .map(String::as_str);
-
-        // 6. Parse the kind string; return Unresolved for absent or unrecognised kinds.
-        let kind = match kind_str {
+            .map(String::as_str)
+        {
             Some("ModDeclaration") => RustImportKind::ModDeclaration,
             Some("CrateRelative") => RustImportKind::CrateRelative,
             Some("SuperRelative") => RustImportKind::SuperRelative,
@@ -330,74 +539,145 @@ impl SpecifierReducer for RustReducer {
             Some("ExternCrate") => RustImportKind::ExternCrate,
             Some("ExternCrateDecl") => RustImportKind::ExternCrateDecl,
             Some("MacroUse") => RustImportKind::MacroUse,
-            _ => return SpecifierResolution::Unresolved,
+            _ => return Err(SpecifierResolution::Unresolved),
         };
 
-        // 7. Read optional path_override for mod declarations with #[path = "..."].
         let path_override_map: Option<HashMap<String, String>> = fact
             .parsed
             .annotations
             .get(&RUST_PATH_OVERRIDE)
             .or_else(|| fact.annotations.get(&RUST_PATH_OVERRIDE));
-
         let module_path = specifier
             .strip_suffix(GLOB_SPECIFIER_SUFFIX)
-            .unwrap_or(specifier);
-
+            .unwrap_or(specifier)
+            .to_owned();
         let path_override = path_override_map
             .as_ref()
-            .and_then(|m| m.get(module_path))
-            .map(String::as_str);
+            .and_then(|m| m.get(&module_path))
+            .cloned();
 
-        // 8. Build workspace_crates map for cross-crate resolution.
-        //    For Prod scope, include prod_deps; for queries from inside the crate
-        //    itself, also include all workspace crates (topology packages).
-        //    We include all topology packages as potential cross-crate targets
-        //    so that `use beta::Foo` can resolve to beta/src/lib.rs.
-        let mut workspace_crates: HashMap<String, PathBuf> = HashMap::new();
-
-        // Include all workspace packages as potential cross-crate targets.
-        for pkg in ctx.topology.packages() {
-            let pkg_dir = if pkg.path.as_os_str().is_empty() || pkg.path == Path::new(".") {
-                ctx.root.to_path_buf()
-            } else {
-                ctx.root.join(&pkg.path)
-            };
-            let normalised = pkg.name.replace('-', "_");
-            workspace_crates.insert(normalised, pkg_dir);
-        }
-
-        // Supplement with path-based prod and dev deps from Cargo metadata.
-        for (name, path) in &crate_info.prod_deps {
-            workspace_crates
-                .entry(name.clone())
-                .or_insert_with(|| path.clone());
-        }
-        for (name, path) in &crate_info.dev_deps {
-            workspace_crates
-                .entry(name.clone())
-                .or_insert_with(|| path.clone());
-        }
-
-        // 9. Build resolver and delegate.
-        let resolver = RustResolver::new(
-            crate_info.crate_root.clone(),
-            crate_info.crate_src_dir.clone(),
-            workspace_crates,
-            DepScope::Prod,
-        )
-        .with_target_roots(crate_info.target_roots.clone());
-
-        match resolver.resolve_with_kind(
+        Ok(Request {
+            from_rel,
+            from_abs,
             module_path,
-            &from_abs,
             kind,
             path_override,
+        })
+    }
+
+    fn lookup_of_main(&self, ctx: &ReducerContext<'_>) -> &MainLookup {
+        self.main_lookup
+            .get_or_init(|| MainLookup::build(ctx.root, ctx.topology, ctx.vfs))
+    }
+
+    fn member_topology(&self, ctx: &ReducerContext<'_>) -> &WorkspaceTopology {
+        self.member_topology
+            .get_or_init(|| topology_with_member_packages(ctx.root, ctx.topology, ctx.vfs))
+    }
+
+    fn main_candidate(&self, request: &Request, ctx: &ReducerContext<'_>) -> Option<Candidate> {
+        let lookup = self.lookup_of_main(ctx);
+        let info = lookup
+            .crate_map
+            .find_owning_crate(request.from_rel.as_str())?;
+        self.cached_candidates(CandidateSet::Main, info, || {
+            let mut workspace_crates: HashMap<String, PathBuf> =
+                lookup.topology_crates.iter().cloned().collect();
+            add_dependencies(&mut workspace_crates, info);
+            vec![Candidate {
+                info: Arc::clone(info),
+                workspace_crates: Arc::new(workspace_crates),
+            }]
+        })
+        .pop()
+    }
+
+    fn cached_candidates(
+        &self,
+        set: CandidateSet,
+        info: &Arc<CrateInfo>,
+        build: impl FnOnce() -> Vec<Candidate>,
+    ) -> Vec<Candidate> {
+        self.candidates
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry((set, Arc::as_ptr(info) as usize))
+            .or_insert_with(build)
+            .clone()
+    }
+
+    fn new_candidates(&self, request: &Request, ctx: &ReducerContext<'_>) -> Vec<Candidate> {
+        let member_topology = self.member_topology(ctx);
+        let crate_map = self.crate_map.get_or_init(|| {
+            CrateMap::build(
+                ctx.root,
+                member_topology,
+                &build_cargo_crate_map(ctx.root, ctx.vfs),
+                ctx.vfs,
+                false,
+            )
+        });
+        let Some(info) = self.owning_crate(crate_map, &request.from_rel, &request.from_abs, ctx)
+        else {
+            return Vec::new();
+        };
+        self.cached_candidates(CandidateSet::New, &info, || {
+            build_new_candidates(&info, topology_crates(ctx.root, member_topology))
+        })
+    }
+
+    fn main_candidate_with_dependencies_first(
+        &self,
+        request: &Request,
+        ctx: &ReducerContext<'_>,
+    ) -> Option<Candidate> {
+        let lookup = self.lookup_of_main(ctx);
+        let info = lookup
+            .crate_map
+            .find_owning_crate(request.from_rel.as_str())?;
+        let main = self.main_candidate(request, ctx);
+        self.cached_candidates(CandidateSet::MainDependenciesFirst, info, || {
+            let mut workspace_crates: HashMap<String, PathBuf> = HashMap::new();
+            add_dependencies(&mut workspace_crates, info);
+            for (name, dir) in &lookup.topology_crates {
+                workspace_crates
+                    .entry(name.clone())
+                    .or_insert_with(|| dir.clone());
+            }
+            if main.is_some_and(|main| *main.workspace_crates == workspace_crates) {
+                return Vec::new();
+            }
+            vec![Candidate {
+                info: Arc::clone(info),
+                workspace_crates: Arc::new(workspace_crates),
+            }]
+        })
+        .pop()
+    }
+
+    fn resolve_candidate(
+        &self,
+        request: &Request,
+        candidate: &Candidate,
+        ctx: &mut ReducerContext<'_>,
+    ) -> SpecifierResolution {
+        let resolver = RustResolver::new(
+            candidate.info.crate_root.clone(),
+            candidate.info.crate_src_dir.clone(),
+            Arc::clone(&candidate.workspace_crates),
+            DepScope::Prod,
+        )
+        .with_target_roots(candidate.info.target_roots.clone());
+
+        match resolver.resolve_with_kind(
+            &request.module_path,
+            &request.from_abs,
+            request.kind,
+            request.path_override.as_deref(),
             ctx.interner,
             ctx.vfs,
         ) {
             Ok(soll_resolver::types::ResolvedModule::Source { path, .. }) => {
-                // The resolver returns absolute paths. Convert to root-relative for the graph.
                 let normalized = normalize_path(&path);
                 match RootRelativePath::from_absolute(&normalized, ctx.root) {
                     Some(rel) => {
@@ -412,5 +692,53 @@ impl SpecifierReducer for RustReducer {
             }
             Err(_) => SpecifierResolution::Unresolved,
         }
+    }
+}
+
+fn build_new_candidates(info: &Arc<CrateInfo>, topology: Vec<(String, PathBuf)>) -> Vec<Candidate> {
+    let mut topology_first: HashMap<String, PathBuf> = HashMap::new();
+    if !info.standalone {
+        topology_first.extend(topology.iter().cloned());
+    }
+    if let Some(name) = &info.own_name {
+        topology_first.insert(name.clone(), info.crate_dir.clone());
+    }
+    add_dependencies(&mut topology_first, info);
+    if info.standalone {
+        for (name, dir) in &topology {
+            topology_first
+                .entry(name.clone())
+                .or_insert_with(|| dir.clone());
+        }
+    }
+
+    let mut dependencies_first: HashMap<String, PathBuf> = HashMap::new();
+    if let Some(name) = &info.own_name {
+        dependencies_first.insert(name.clone(), info.crate_dir.clone());
+    }
+    add_dependencies(&mut dependencies_first, info);
+    for (name, dir) in topology {
+        dependencies_first.entry(name).or_insert(dir);
+    }
+
+    let same = topology_first == dependencies_first;
+    let mut candidates = vec![Candidate {
+        info: Arc::clone(info),
+        workspace_crates: Arc::new(topology_first),
+    }];
+    if !same {
+        candidates.push(Candidate {
+            info: Arc::clone(info),
+            workspace_crates: Arc::new(dependencies_first),
+        });
+    }
+    candidates
+}
+
+fn add_dependencies(workspace_crates: &mut HashMap<String, PathBuf>, info: &CrateInfo) {
+    for (name, path) in info.prod_deps.iter().chain(info.dev_deps.iter()) {
+        workspace_crates
+            .entry(name.clone())
+            .or_insert_with(|| path.clone());
     }
 }

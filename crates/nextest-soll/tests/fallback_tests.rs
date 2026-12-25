@@ -42,5 +42,9 @@ fn a_plugin_config_error_falls_back_to_the_full_suite() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(0), "{stderr}");
     assert!(stderr.contains("falling back to full suite"), "{stderr}");
-    assert_eq!(stdout.trim(), "fake-cargo nextest run", "{stdout}");
+    assert_eq!(
+        stdout.trim(),
+        "fake-cargo nextest run --workspace",
+        "{stdout}"
+    );
 }
