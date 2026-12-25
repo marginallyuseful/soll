@@ -334,6 +334,26 @@ beta = { path = "../beta" }
         );
     }
 
+    #[test]
+    fn workspace_crate_map_includes_the_root_package_and_its_path_deps() {
+        let fs = vfs(&[
+            (
+                "/workspace/Cargo.toml",
+                "[package]\nname = \"rootpkg\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nalpha = { path = \"crates/alpha\" }\n\n[workspace]\nmembers = [\"crates/alpha\"]\n",
+            ),
+            (
+                "/workspace/crates/alpha/Cargo.toml",
+                "[package]\nname = \"alpha\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            ),
+        ]);
+
+        let map = build_cargo_crate_map(Path::new("/workspace"), &fs);
+
+        assert_eq!(map.len(), 2);
+        let root = map.get("rootpkg").expect("root package missing");
+        assert!(root.prod_deps.contains_key("alpha"));
+    }
+
     // ── Both prod and dev deps coexist ────────────────────────────────────
 
     #[test]

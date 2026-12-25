@@ -209,7 +209,7 @@ fn collect_use_specifiers_in_block(
     }
 }
 
-/// Recursively extracts leaf specifier strings from a `use_tree` node and
+/// Extracts leaf specifier strings from a `use_tree` node with an explicit stack and
 /// inserts them into `cfg_map` with value `"test"`.
 ///
 /// Mirrors the flattening logic used in `soll-parser`'s `extract_use_tree`
@@ -220,63 +220,50 @@ fn collect_use_tree_specifiers(
     prefix: &str,
     cfg_map: &mut HashMap<String, String>,
 ) {
-    match node.kind() {
-        "use_as_clause" => {
-            // `foo as Bar` — use the alias as the specifier key.
-            if let Some(alias_node) = node.child_by_field_name("alias") {
-                if let Some(alias) = node_text(&alias_node, source) {
-                    cfg_map.insert(alias.to_owned(), "test".to_owned());
-                }
-            }
-        }
-        "use_wildcard" => {
-            // `use foo::*` — use the prefix as the specifier key.
-            if !prefix.is_empty() {
-                cfg_map.insert(prefix.to_owned(), "test".to_owned());
-            }
-        }
-        "scoped_use_list" => {
-            // `foo::{a, b}` — resolve each child use_tree relative to the path.
-            let path_text = node
-                .child_by_field_name("path")
-                .and_then(|p| node_text(&p, source))
-                .unwrap_or("");
-            let new_prefix = build_prefix(prefix, path_text);
-            if let Some(list) = node.child_by_field_name("list") {
-                let mut cursor = list.walk();
-                for child in list.children(&mut cursor) {
-                    if child.is_named() {
-                        collect_use_tree_specifiers(&child, source, &new_prefix, cfg_map);
+    let mut pending = vec![(*node, prefix.to_owned())];
+    while let Some((node, prefix)) = pending.pop() {
+        match node.kind() {
+            "use_as_clause" => {
+                if let Some(alias_node) = node.child_by_field_name("alias") {
+                    if let Some(alias) = node_text(&alias_node, source) {
+                        cfg_map.insert(alias.to_owned(), "test".to_owned());
                     }
                 }
             }
-        }
-        "use_list" => {
-            // `{a, b, c}` — iterate children.
-            let mut cursor = node.walk();
-            for child in node.children(&mut cursor) {
-                if child.is_named() {
-                    collect_use_tree_specifiers(&child, source, prefix, cfg_map);
+            "use_wildcard" => {
+                if !prefix.is_empty() {
+                    cfg_map.insert(prefix, "test".to_owned());
                 }
             }
-        }
-        "scoped_identifier" | "identifier" | "use_declaration" => {
-            // Leaf path or simple identifier — derive the specifier from the
-            // last segment.
-            let text = node_text(node, source).unwrap_or("");
-            let segment = last_segment(text);
-            let key = build_prefix(prefix, segment);
-            if !key.is_empty() {
-                cfg_map.insert(key, "test".to_owned());
+            "scoped_use_list" => {
+                let path_text = node
+                    .child_by_field_name("path")
+                    .and_then(|p| node_text(&p, source))
+                    .unwrap_or("");
+                let new_prefix = build_prefix(&prefix, path_text);
+                if let Some(list) = node.child_by_field_name("list") {
+                    let mut cursor = list.walk();
+                    for child in list.children(&mut cursor) {
+                        if child.is_named() {
+                            pending.push((child, new_prefix.clone()));
+                        }
+                    }
+                }
             }
-        }
-        _ => {
-            // For unrecognised node kinds, recurse into named children so we
-            // don't silently drop specifiers from future grammar changes.
-            let mut cursor = node.walk();
-            for child in node.children(&mut cursor) {
-                if child.is_named() {
-                    collect_use_tree_specifiers(&child, source, prefix, cfg_map);
+            "scoped_identifier" | "identifier" | "use_declaration" => {
+                let text = node_text(&node, source).unwrap_or("");
+                let segment = last_segment(text);
+                let key = build_prefix(&prefix, segment);
+                if !key.is_empty() {
+                    cfg_map.insert(key, "test".to_owned());
+                }
+            }
+            _ => {
+                let mut cursor = node.walk();
+                for child in node.children(&mut cursor) {
+                    if child.is_named() {
+                        pending.push((child, prefix.clone()));
+                    }
                 }
             }
         }

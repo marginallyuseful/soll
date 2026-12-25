@@ -685,7 +685,7 @@ fn export_from_import(imp: &ImportRecord, interner: &Interner, span: Span) -> Ex
     }
 }
 
-/// Recursively walks a use tree node and appends `ImportRecord` entries to
+/// Walks a use tree node with an explicit stack and appends `ImportRecord` entries to
 /// `out`.
 ///
 /// `prefix` is the accumulated path from parent `scoped_use_list` nodes. Each
@@ -702,8 +702,8 @@ fn export_from_import(imp: &ImportRecord, interner: &Interner, span: Span) -> Ex
 /// - `self` — the `self` keyword inside a use list — emit the parent path as
 ///   the specifier (leaf = parent path itself)
 /// - `crate` / `super` — bare keyword prefixes with no path after them; skip
-fn extract_use_tree(
-    node: &tree_sitter::Node<'_>,
+fn extract_use_tree<'tree>(
+    node: &tree_sitter::Node<'tree>,
     source: &[u8],
     span: Span,
     prefix: &str,
@@ -711,6 +711,22 @@ fn extract_use_tree(
     rust_kinds: &mut HashMap<String, String>,
     out: &mut Vec<ImportRecord>,
 ) {
+    let mut pending = vec![(*node, prefix.to_owned())];
+    while let Some((node, prefix)) = pending.pop() {
+        let children = extract_use_node(&node, source, span, &prefix, interner, rust_kinds, out);
+        pending.extend(children);
+    }
+}
+
+fn extract_use_node<'tree>(
+    node: &tree_sitter::Node<'tree>,
+    source: &[u8],
+    span: Span,
+    prefix: &str,
+    interner: &mut Interner,
+    rust_kinds: &mut HashMap<String, String>,
+    out: &mut Vec<ImportRecord>,
+) -> Vec<(tree_sitter::Node<'tree>, String)> {
     match node.kind() {
         "scoped_use_list" => {
             // `<path>::{<list>}` — extract the path prefix and recurse into the list.
@@ -719,44 +735,37 @@ fn extract_use_tree(
             // `super`). The `list` field holds the `use_list` node.
             let path_node = match node.child_by_field_name("path") {
                 Some(n) => n,
-                None => return,
+                None => return Vec::new(),
             };
             let list_node = match node.child_by_field_name("list") {
                 Some(n) => n,
-                None => return,
+                None => return Vec::new(),
             };
 
             // Build the new accumulated prefix by concatenating the parent
             // prefix with the text of the path node.
             let path_text = match path_node.utf8_text(source) {
                 Ok(t) => t,
-                Err(_) => return,
+                Err(_) => return Vec::new(),
             };
             let new_prefix = build_prefix(prefix, path_text);
 
-            // Recurse into the use_list's direct children.
-            extract_use_tree(
-                &list_node,
-                source,
-                span,
-                &new_prefix,
-                interner,
-                rust_kinds,
-                out,
-            );
+            return vec![(list_node, new_prefix)];
         }
 
         "use_list" => {
             // `{<item>, <item>, …}` — iterate the named children (skipping
             // punctuation tokens like `{`, `}`, `,`).
             let mut cursor = node.walk();
-            for child in node.children(&mut cursor) {
-                match child.kind() {
-                    // Skip structural punctuation.
-                    "{" | "}" | "," => continue,
-                    _ => extract_use_tree(&child, source, span, prefix, interner, rust_kinds, out),
-                }
-            }
+            let items: Vec<_> = node
+                .children(&mut cursor)
+                .filter(|child| !matches!(child.kind(), "{" | "}" | ","))
+                .collect();
+            return items
+                .into_iter()
+                .rev()
+                .map(|child| (child, prefix.to_owned()))
+                .collect();
         }
 
         "use_wildcard" => {
@@ -795,7 +804,7 @@ fn extract_use_tree(
             // `use foo::{self, …}` — `self` is the module itself; emit the
             // parent prefix as the specifier (stripping the leading keyword).
             if prefix.is_empty() {
-                return;
+                return Vec::new();
             }
             let (kind, specifier_str) = classify_and_strip(prefix);
             record_use_kind(rust_kinds, specifier_str, kind);
@@ -817,7 +826,7 @@ fn extract_use_tree(
             // Simple bare name leaf (e.g. `HashMap`, `config`).
             let name = match node.utf8_text(source) {
                 Ok(t) => t,
-                Err(_) => return,
+                Err(_) => return Vec::new(),
             };
             let full_path = build_prefix(prefix, name);
             let (kind, specifier_str) = classify_and_strip(&full_path);
@@ -840,7 +849,7 @@ fn extract_use_tree(
             // Multi-segment path leaf (e.g. `utils::helper`, `collections::HashMap`).
             let path_text = match node.utf8_text(source) {
                 Ok(t) => t,
-                Err(_) => return,
+                Err(_) => return Vec::new(),
             };
             let full_path = build_prefix(prefix, path_text);
             let (kind, specifier_str) = classify_and_strip(&full_path);
@@ -865,19 +874,19 @@ fn extract_use_tree(
             // the last segment of the path becomes the imported name.
             let path_node = match node.child_by_field_name("path") {
                 Some(n) => n,
-                None => return,
+                None => return Vec::new(),
             };
             let alias_node = match node.child_by_field_name("alias") {
                 Some(n) => n,
-                None => return,
+                None => return Vec::new(),
             };
             let alias_text = match alias_node.utf8_text(source) {
                 Ok(t) => t,
-                Err(_) => return,
+                Err(_) => return Vec::new(),
             };
             let path_text = match path_node.utf8_text(source) {
                 Ok(t) => t,
-                Err(_) => return,
+                Err(_) => return Vec::new(),
             };
 
             // The last segment of the path is the imported symbol name.
@@ -911,6 +920,7 @@ fn extract_use_tree(
         // Unknown or unsupported node kinds — skip silently.
         _ => {}
     }
+    Vec::new()
 }
 
 /// Collects the path text from a `use_wildcard` node, excluding the `*` child.

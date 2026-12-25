@@ -1355,6 +1355,7 @@ dependencies = [
  "soll-cli",
  "soll-core",
  "soll-discovery",
+ "soll-facts",
  "soll-graph",
  "soll-plugin",
  "tempfile",

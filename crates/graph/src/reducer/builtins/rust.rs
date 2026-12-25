@@ -152,11 +152,9 @@ impl CrateMap {
             // Build the root-relative prefix used to match source files.
             // Use `RootRelativePath::from_absolute` to get a forward-slash string,
             // then append `/` to avoid partial-name clashes.
-            let prefix = if let Some(rel) = RootRelativePath::from_absolute(&crate_dir, root) {
-                format!("{}/", rel.as_str())
-            } else {
-                // Crate directory is the workspace root itself — match all files.
-                String::new()
+            let prefix = match RootRelativePath::from_absolute(&crate_dir, root) {
+                Some(rel) if !rel.as_str().is_empty() => format!("{}/", rel.as_str()),
+                _ => String::new(),
             };
 
             entries.push((

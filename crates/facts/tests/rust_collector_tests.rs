@@ -482,4 +482,190 @@ mod tests {
             "should count test fns both inside and outside mod blocks"
         );
     }
+
+    // --- macro-generated tests ---
+
+    const MACRO_TEST_COUNT: soll_core::AnnotationKey<u32> =
+        soll_core::AnnotationKey::new("rust.macro_test_count", soll_core::TypeTag::U32);
+    const TEST_MACRO_DEFS: soll_core::AnnotationKey<Vec<String>> =
+        soll_core::AnnotationKey::new("rust.test_macro_defs", soll_core::TypeTag::VecString);
+    const ITEM_MACRO_CALLS: soll_core::AnnotationKey<Vec<String>> =
+        soll_core::AnnotationKey::new("rust.item_macro_calls", soll_core::TypeTag::VecString);
+
+    #[test]
+    fn counts_test_attribute_in_macro_rules_body_and_names_the_macro() {
+        let source = "macro_rules! gen {\n    ($n:ident) => {\n        #[test]\n        fn $n() {}\n    };\n}\n";
+        let (annotations, _) = collect_rust(&make_collector(), source);
+
+        assert_eq!(annotations.get(&MACRO_TEST_COUNT), Some(1));
+        assert_eq!(
+            annotations.get(&TEST_MACRO_DEFS),
+            Some(vec!["gen".to_string()])
+        );
+    }
+
+    #[test]
+    fn counts_test_attribute_inside_macro_repetition() {
+        let source = "macro_rules! gen_all {\n    ($($n:ident),*) => {\n        $(\n            #[test]\n            fn $n() {}\n        )*\n    };\n}\n";
+        let (annotations, _) = collect_rust(&make_collector(), source);
+
+        assert_eq!(annotations.get(&MACRO_TEST_COUNT), Some(1));
+        assert_eq!(
+            annotations.get(&TEST_MACRO_DEFS),
+            Some(vec!["gen_all".to_string()])
+        );
+    }
+
+    #[test]
+    fn counts_test_attribute_in_macro_invocation_tokens() {
+        let source = "proptest! {\n    #[test]\n    fn bounded(x in 0..5u8) {\n        assert!(x < 5);\n    }\n}\n";
+        let (annotations, _) = collect_rust(&make_collector(), source);
+
+        assert_eq!(annotations.get(&MACRO_TEST_COUNT), Some(1));
+        assert_eq!(annotations.get(&TEST_MACRO_DEFS), None);
+    }
+
+    #[test]
+    fn counts_test_attribute_in_scoped_macro_invocation_tokens() {
+        let source = "proptest::proptest! {\n    #[test]\n    fn bounded(x in 0..5u8) {}\n}\n";
+        let (annotations, _) = collect_rust(&make_collector(), source);
+
+        assert_eq!(annotations.get(&MACRO_TEST_COUNT), Some(1));
+    }
+
+    #[test]
+    fn records_names_of_item_level_macro_invocations_only() {
+        let source = "gen!(first);\nmod inner {\n    crate::other::gen_more!(second);\n}\nfn body() {\n    println!(\"x\");\n}\n";
+        let (annotations, _) = collect_rust(&make_collector(), source);
+
+        assert_eq!(
+            annotations.get(&ITEM_MACRO_CALLS),
+            Some(vec!["gen".to_string(), "gen_more".to_string()])
+        );
+    }
+
+    #[test]
+    fn macro_without_test_attribute_sets_no_test_signal() {
+        let source = "macro_rules! twice {\n    ($e:expr) => {\n        $e + $e\n    };\n}\n\nthread_local! {\n    static VALUE: u8 = 1;\n}\n";
+        let (annotations, _) = collect_rust(&make_collector(), source);
+
+        assert_eq!(annotations.get(&MACRO_TEST_COUNT), None);
+        assert_eq!(annotations.get(&TEST_MACRO_DEFS), None);
+        assert_eq!(annotations.get(&RUST_HAS_TEST_MODULE), None);
+        assert_eq!(annotations.get(&RUST_TEST_FN_COUNT), None);
+    }
+
+    const TEST_ATTRIBUTES: [&str; 18] = [
+        "#[tokio::test]",
+        "#[tokio::test(flavor = \"multi_thread\")]",
+        "#[::tokio::test]",
+        "#[async_std::test]",
+        "#[rstest]",
+        "#[rstest::rstest]",
+        "#[rstest(a, b)]",
+        "#[test_case(1, 2)]",
+        "#[test_case::test_case(1)]",
+        "#[test_case(1 ; \"named\")]",
+        "#[cfg_attr(test, tokio::test)]",
+        "#[cfg_attr(test, test)]",
+        "#[cfg_attr(all(test, unix), tokio::test(flavor = \"multi_thread\"))]",
+        "#[cfg_attr(feature = \"a,b\", allow(unused), rstest)]",
+        "#[cfg_attr(unix, cfg_attr(test, rstest))]",
+        "#[wasm_bindgen_test]",
+        "#[wasm_bindgen_test::wasm_bindgen_test]",
+        "#[wasm_bindgen_test(async)]",
+    ];
+
+    const OTHER_ATTRIBUTES: [&str; 17] = [
+        "#[cfg(test)]",
+        "#[contest]",
+        "#[test_cases]",
+        "#[rstest_helper]",
+        "#[should_panic]",
+        "#[derive(Debug)]",
+        "#[tokio::main]",
+        "#[my::tester]",
+        "#[ignore]",
+        "#[cfg_attr(test, derive(Debug))]",
+        "#[cfg_attr(test, allow(dead_code))]",
+        "#[cfg_attr(feature = \"test\", inline)]",
+        "#[cfg_attr(test, should_panic)]",
+        "#[cfg_attr(test)]",
+        "#[cfg_attr(all(test, unix), cfg_attr(test, derive(Clone)))]",
+        "#[wasm_bindgen_testing]",
+        "#[wasm_bindgen]",
+    ];
+
+    #[test]
+    fn counts_function_with_a_test_attribute_path() {
+        for attribute in TEST_ATTRIBUTES {
+            let source = format!("{attribute}\nasync fn runs() {{}}\n");
+            let (annotations, _) = collect_rust(&make_collector(), &source);
+
+            assert_eq!(
+                annotations.get(&RUST_TEST_FN_COUNT),
+                Some(1),
+                "{attribute} not counted"
+            );
+        }
+    }
+
+    #[test]
+    fn counts_test_attribute_path_in_macro_rules_body() {
+        for attribute in TEST_ATTRIBUTES {
+            let source = format!(
+                "macro_rules! gen {{\n    ($n:ident) => {{\n        {attribute}\n        fn $n() {{}}\n    }};\n}}\n"
+            );
+            let (annotations, _) = collect_rust(&make_collector(), &source);
+
+            assert_eq!(
+                annotations.get(&MACRO_TEST_COUNT),
+                Some(1),
+                "{attribute} not counted"
+            );
+            assert_eq!(
+                annotations.get(&TEST_MACRO_DEFS),
+                Some(vec!["gen".to_string()]),
+                "{attribute} did not name the macro"
+            );
+        }
+    }
+
+    #[test]
+    fn counts_test_attribute_path_in_macro_invocation_tokens() {
+        for attribute in TEST_ATTRIBUTES {
+            let source = format!("cases! {{\n    {attribute}\n    fn runs() {{}}\n}}\n");
+            let (annotations, _) = collect_rust(&make_collector(), &source);
+
+            assert_eq!(
+                annotations.get(&MACRO_TEST_COUNT),
+                Some(1),
+                "{attribute} not counted"
+            );
+        }
+    }
+
+    #[test]
+    fn other_attributes_set_no_test_signal() {
+        for attribute in OTHER_ATTRIBUTES {
+            let plain = format!("{attribute}\nfn runs() {{}}\n");
+            let in_macro = format!(
+                "macro_rules! gen {{\n    ($n:ident) => {{\n        {attribute}\n        fn $n() {{}}\n    }};\n}}\n"
+            );
+            for source in [plain, in_macro] {
+                let (annotations, _) = collect_rust(&make_collector(), &source);
+
+                assert_eq!(annotations.get(&RUST_TEST_FN_COUNT), None, "{attribute}");
+                assert_eq!(annotations.get(&MACRO_TEST_COUNT), None, "{attribute}");
+                assert_eq!(annotations.get(&TEST_MACRO_DEFS), None, "{attribute}");
+            }
+        }
+    }
+
+    #[test]
+    fn plain_source_still_emits_no_annotation() {
+        let (annotations, _) = collect_rust(&make_collector(), "pub fn plain() {}\n");
+
+        assert!(annotations.is_empty());
+    }
 }
