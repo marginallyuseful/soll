@@ -641,3 +641,53 @@ fn a_double_star_pattern_keeps_a_literal_member_below_an_excluded_path() {
 
     check(&fs, &["crates/g", "crates/g/skip/below"]);
 }
+
+#[test]
+fn a_double_star_pattern_follows_a_symlinked_directory_into_its_packages() {
+    let mut fs = layout(&[
+        ("", ws("members = [\"crates/**\"]\n")),
+        ("crates/g", package("g", "")),
+        ("real/c", package("c", "")),
+        ("real/c/d", package("d", "")),
+    ]);
+    fs.links
+        .push(("crates/g/lnk".into(), "../../real/c".into()));
+
+    check(&fs, &["crates/g", "crates/g/lnk", "crates/g/lnk/d"]);
+}
+
+#[test]
+fn a_double_star_pattern_finishes_below_a_symlink_loop() {
+    let mut fs = layout(&[
+        ("", ws("members = [\"crates/**\"]\n")),
+        ("crates/a", package("a", "")),
+    ]);
+    fs.links.push(("crates/a/l1".into(), "..".into()));
+    fs.links.push(("crates/a/l2".into(), "..".into()));
+    let repository = materialize(&fs);
+    let root = repository.path().canonicalize().unwrap();
+
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(soll_members(&root));
+    });
+    let members = receiver
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("member expansion finishes within 10 s");
+
+    assert_eq!(members, expected(&["crates/a"]));
+}
+
+#[test]
+fn a_double_star_pattern_skips_a_symlink_to_the_directory_that_holds_it() {
+    let mut fs = layout(&[
+        ("", ws("members = [\"crates/**\"]\n")),
+        ("crates/g", package("g", "")),
+    ]);
+    fs.links.push(("crates/g/loop".into(), ".".into()));
+    let repository = materialize(&fs);
+    let root = repository.path().canonicalize().unwrap();
+
+    assert_eq!(soll_members(&root), expected(&["crates/g"]));
+    assert!(cargo_members(&root).is_err(), "cargo rejects the layout");
+}
