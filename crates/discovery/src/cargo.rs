@@ -232,7 +232,12 @@ fn expand_member_pattern(root: &Path, pattern: &str, vfs: &dyn Vfs) -> Vec<PathB
         .split('/')
         .filter(|c| !c.is_empty() && *c != ".")
         .collect();
-    let mut dirs = vec![root.to_path_buf()];
+    let start = if pattern.starts_with('/') {
+        PathBuf::from("/")
+    } else {
+        root.to_path_buf()
+    };
+    let mut dirs = vec![start];
     for (index, component) in components.iter().enumerate() {
         if !has_glob(component) {
             dirs = dirs.into_iter().map(|dir| dir.join(component)).collect();
