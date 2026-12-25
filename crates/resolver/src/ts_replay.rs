@@ -660,6 +660,9 @@ mod tests {
         assert!(!snapshot.is_file(&root.join("src/b.ts")));
         assert!(snapshot.is_dir(&root.join("src")));
         assert!(!snapshot.is_dir(&root.join("src/a.ts")));
+        std::fs::create_dir_all(root.join("empty")).unwrap();
+        assert!(snapshot.is_dir(&root));
+        assert!(!snapshot.is_dir(&root.join("empty")));
     }
 
     #[test]

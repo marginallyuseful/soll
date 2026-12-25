@@ -386,6 +386,35 @@ fn warm_cache_sees_an_edit_of_a_config_extended_without_a_suffix() {
 }
 
 #[test]
+fn warm_cache_sees_an_edit_of_an_extended_file_beside_an_empty_folder() {
+    let repo = alias_repository(&[
+        ("apps/app/base.json", &alias_config("../../libs/a/v")),
+        ("apps/app/tsconfig.json", r#"{"extends":"./base"}"#),
+    ]);
+    std::fs::create_dir_all(repo.path().join("apps/app/base")).expect("empty folder");
+
+    assert_edit_reaches_the_warm_run(
+        &repo,
+        ("apps/app/base.json", &alias_config("../../libs/b/v")),
+        "libs/b/v.ts",
+        APP_TEST_FILE,
+    );
+}
+
+#[test]
+fn warm_cache_sees_an_edit_of_an_extended_file_beside_a_folder_with_only_ignored_files() {
+    assert_extended_edit_reaches_the_warm_run(
+        "apps/app/base.json",
+        "../../",
+        &[
+            (".gitignore", "apps/app/base/\n"),
+            ("apps/app/base/notes.txt", "notes"),
+            ("apps/app/tsconfig.json", r#"{"extends":"./base"}"#),
+        ],
+    );
+}
+
+#[test]
 fn warm_cache_sees_an_edit_of_the_config_of_an_extended_folder() {
     assert_extended_edit_reaches_the_warm_run(
         "apps/app/configs/tsconfig.json",
