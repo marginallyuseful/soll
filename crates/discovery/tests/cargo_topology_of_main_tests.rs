@@ -131,8 +131,13 @@ fn layouts() -> Vec<(&'static str, MemoryFs)> {
     ]
 }
 
+fn sorted(mut packages: Vec<WorkspacePackage>) -> Vec<WorkspacePackage> {
+    packages.sort_by(|left, right| left.name.cmp(&right.name));
+    packages
+}
+
 fn main_packages(fs: &MemoryFs) -> Vec<WorkspacePackage> {
-    legacy_cargo_packages(Path::new("/ws"), fs)
+    sorted(legacy_cargo_packages(Path::new("/ws"), fs))
 }
 
 #[test]
@@ -142,8 +147,8 @@ fn the_shared_topology_has_the_cargo_packages_of_main_in_every_layout() {
             .discover(Path::new("/ws"), &fs)
             .expect("a topology");
         assert_eq!(
-            topology.packages(),
-            main_packages(&fs).as_slice(),
+            sorted(topology.packages().to_vec()),
+            main_packages(&fs),
             "layout: {name}"
         );
     }
@@ -152,7 +157,7 @@ fn the_shared_topology_has_the_cargo_packages_of_main_in_every_layout() {
 #[test]
 fn the_list_of_the_rust_reducer_has_the_extra_packages_of_the_new_rule() {
     let names = |fs: &MemoryFs| -> Vec<String> {
-        cargo_member_packages(Path::new("/ws"), fs)
+        sorted(cargo_member_packages(Path::new("/ws"), fs))
             .iter()
             .map(|package| package.name.clone())
             .collect()
@@ -160,7 +165,7 @@ fn the_list_of_the_rust_reducer_has_the_extra_packages_of_the_new_rule() {
     let layouts = layouts();
     let find = |label: &str| &layouts.iter().find(|(name, _)| *name == label).unwrap().1;
 
-    assert_eq!(names(find("root package and workspace")), ["root", "a"]);
+    assert_eq!(names(find("root package and workspace")), ["a", "root"]);
     assert_eq!(
         names(find("path dependency below the root outside the members")),
         ["a", "util"]

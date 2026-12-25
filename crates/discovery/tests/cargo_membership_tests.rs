@@ -270,8 +270,7 @@ fn an_excluded_path_dependency_below_a_glob_member_is_not_a_member() {
 
 #[test]
 fn a_member_outside_the_root_does_not_take_the_path_of_the_root() {
-    use soll_core::WorkspaceDiscovery;
-    use soll_discovery::CargoWorkspaceDiscovery;
+    use soll_discovery::cargo::cargo_member_packages;
 
     let mut fs = MemoryFs::new();
     fs.add_file(
@@ -284,12 +283,7 @@ fn a_member_outside_the_root_does_not_take_the_path_of_the_root() {
         &package("out", "workspace = \"../ws\"\n"),
     );
 
-    let topology = CargoWorkspaceDiscovery
-        .discover(Path::new("/ws"), &fs)
-        .expect("discover does not fail");
-
-    let paths: Vec<String> = topology
-        .packages()
+    let paths: Vec<String> = cargo_member_packages(Path::new("/ws"), &fs)
         .iter()
         .map(|package| format!("{}={}", package.name, package.path.display()))
         .collect();

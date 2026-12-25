@@ -1,7 +1,10 @@
 use std::path::{Path, PathBuf};
 
 use cargo_toml::Manifest;
-use soll_core::{vfs::Vfs, workspace::WorkspacePackage};
+use soll_core::{
+    vfs::Vfs,
+    workspace::{WorkspacePackage, WorkspaceTopology},
+};
 
 use crate::cargo::{
     build_package, extract_crate_metadata, normalise_name, parse_member_manifest, CargoCrateMap,
@@ -16,10 +19,26 @@ fn read_root_manifest(root: &Path, vfs: &dyn Vfs) -> Option<Manifest> {
     Manifest::from_str(&content).ok()
 }
 
-pub fn legacy_cargo_packages(root: &Path, vfs: &dyn Vfs) -> Vec<WorkspacePackage> {
+pub fn legacy_cargo_topology(root: &Path, vfs: &dyn Vfs) -> WorkspaceTopology {
     let Some(manifest) = read_root_manifest(root, vfs) else {
-        return Vec::new();
+        return WorkspaceTopology::empty();
     };
+    if manifest.workspace.is_none() && manifest.package.is_none() {
+        return WorkspaceTopology::empty();
+    }
+    WorkspaceTopology::new(
+        root.to_path_buf(),
+        packages_of_manifest(root, &manifest, vfs),
+    )
+}
+
+pub fn legacy_cargo_packages(root: &Path, vfs: &dyn Vfs) -> Vec<WorkspacePackage> {
+    read_root_manifest(root, vfs)
+        .map(|manifest| packages_of_manifest(root, &manifest, vfs))
+        .unwrap_or_default()
+}
+
+fn packages_of_manifest(root: &Path, manifest: &Manifest, vfs: &dyn Vfs) -> Vec<WorkspacePackage> {
     if let Some(workspace) = &manifest.workspace {
         let mut packages = Vec::new();
         for pattern in &workspace.members {

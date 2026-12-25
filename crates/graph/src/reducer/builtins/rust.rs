@@ -23,12 +23,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use soll_core::path::{normalize_path, RootRelativePath};
-use soll_core::WorkspaceDiscovery;
-use soll_core::WorkspacePackage;
 use soll_core::{AnnotationKey, FileId, TypeTag, WorkspaceTopology};
+use soll_discovery::cargo::cargo_member_packages;
 use soll_discovery::cargo::{build_cargo_crate_map, cargo_package_metadata, CargoCrateMap};
 use soll_discovery::cargo_legacy::{legacy_cargo_crate_map, legacy_cargo_packages};
-use soll_discovery::CargoWorkspaceDiscovery;
 use soll_parser::rust::GLOB_SPECIFIER_SUFFIX;
 use soll_resolver::cargo_targets::{cargo_targets, package_dir_of, package_name, TargetKind};
 use soll_resolver::rust::{DepScope, RustImportKind, RustResolver};
@@ -254,28 +252,32 @@ struct MainLookup {
 
 impl MainLookup {
     fn build(root: &Path, topology: &WorkspaceTopology, vfs: &dyn soll_core::Vfs) -> Self {
-        let current_cargo: Vec<WorkspacePackage> = CargoWorkspaceDiscovery
-            .discover(root, vfs)
-            .map(|cargo| cargo.packages().to_vec())
-            .unwrap_or_default();
-        let mut packages: Vec<WorkspacePackage> = topology
-            .packages()
-            .iter()
-            .filter(|pkg| !current_cargo.contains(pkg))
-            .cloned()
-            .collect();
-        for pkg in legacy_cargo_packages(root, vfs) {
-            if !packages.iter().any(|other| other.name == pkg.name) {
-                packages.push(pkg);
-            }
-        }
-        let legacy_topology = WorkspaceTopology::new(root.to_path_buf(), packages);
         let cargo_map = legacy_cargo_crate_map(root, vfs);
         Self {
-            crate_map: CrateMap::build(root, &legacy_topology, &cargo_map, vfs, true),
-            topology_crates: topology_crates(root, &legacy_topology),
+            crate_map: CrateMap::build(root, topology, &cargo_map, vfs, true),
+            topology_crates: topology_crates(root, topology),
         }
     }
+}
+
+fn topology_with_member_packages(
+    root: &Path,
+    topology: &WorkspaceTopology,
+    vfs: &dyn soll_core::Vfs,
+) -> WorkspaceTopology {
+    let main_cargo = legacy_cargo_packages(root, vfs);
+    let others = topology
+        .packages()
+        .iter()
+        .filter(|pkg| !main_cargo.contains(pkg))
+        .cloned()
+        .collect();
+    let mut merged = WorkspaceTopology::new(root.to_path_buf(), others);
+    merged.merge(WorkspaceTopology::new(
+        root.to_path_buf(),
+        cargo_member_packages(root, vfs),
+    ));
+    merged
 }
 
 fn topology_crates(root: &Path, topology: &WorkspaceTopology) -> Vec<(String, PathBuf)> {
@@ -314,6 +316,8 @@ pub struct RustReducer {
 
     main_lookup: OnceLock<MainLookup>,
 
+    member_topology: OnceLock<WorkspaceTopology>,
+
     mode: LookupMode,
 
     /// Nearest package directory per source directory.
@@ -329,6 +333,7 @@ impl RustReducer {
         Self {
             crate_map: OnceLock::new(),
             main_lookup: OnceLock::new(),
+            member_topology: OnceLock::new(),
             mode: LookupMode::from_env(),
             package_dirs: Mutex::new(HashMap::new()),
             standalone_crates: Mutex::new(HashMap::new()),
@@ -554,6 +559,11 @@ impl RustReducer {
             .get_or_init(|| MainLookup::build(ctx.root, ctx.topology, ctx.vfs))
     }
 
+    fn member_topology(&self, ctx: &ReducerContext<'_>) -> &WorkspaceTopology {
+        self.member_topology
+            .get_or_init(|| topology_with_member_packages(ctx.root, ctx.topology, ctx.vfs))
+    }
+
     fn main_candidate(&self, request: &Request, ctx: &ReducerContext<'_>) -> Option<Candidate> {
         let lookup = self.lookup_of_main(ctx);
         let info = lookup
@@ -569,10 +579,11 @@ impl RustReducer {
     }
 
     fn new_candidates(&self, request: &Request, ctx: &ReducerContext<'_>) -> Vec<Candidate> {
+        let member_topology = self.member_topology(ctx);
         let crate_map = self.crate_map.get_or_init(|| {
             CrateMap::build(
                 ctx.root,
-                ctx.topology,
+                member_topology,
                 &build_cargo_crate_map(ctx.root, ctx.vfs),
                 ctx.vfs,
                 false,
@@ -582,7 +593,7 @@ impl RustReducer {
         else {
             return Vec::new();
         };
-        let topology = topology_crates(ctx.root, ctx.topology);
+        let topology = topology_crates(ctx.root, member_topology);
 
         let mut topology_first: HashMap<String, PathBuf> = HashMap::new();
         if !info.standalone {

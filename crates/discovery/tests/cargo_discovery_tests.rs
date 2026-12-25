@@ -5,6 +5,7 @@
 //! glob expansion, and entry-point detection (src/lib.rs vs src/main.rs).
 
 use soll_core::{MemoryFs, WorkspaceDiscovery};
+use soll_discovery::cargo::cargo_member_packages;
 use soll_discovery::CargoWorkspaceDiscovery;
 use std::path::Path;
 
@@ -323,11 +324,7 @@ mod cargo_discovery {
     }
 
     fn package_paths(fs: &MemoryFs) -> Vec<(String, String)> {
-        let topology = CargoWorkspaceDiscovery
-            .discover(Path::new("/project"), fs)
-            .expect("discover must not error");
-        topology
-            .packages()
+        cargo_member_packages(Path::new("/project"), fs)
             .iter()
             .map(|pkg| (pkg.name.clone(), pkg.path.to_string_lossy().into_owned()))
             .collect()
@@ -338,22 +335,20 @@ mod cargo_discovery {
     }
 
     #[test]
-    fn root_package_with_explicit_members_is_added_to_the_topology() {
+    fn root_package_with_explicit_members_is_a_member_package() {
         let fs = root_with_workspace("[workspace]\nmembers = [\"crates/alpha\"]\n");
 
         assert_eq!(
             package_paths(&fs),
             vec![pair("rootpkg", "."), pair("alpha", "crates/alpha")]
         );
-        let topology = CargoWorkspaceDiscovery
-            .discover(Path::new("/project"), &fs)
-            .unwrap();
-        let root = topology.find_by_name("rootpkg").unwrap();
+        let packages = cargo_member_packages(Path::new("/project"), &fs);
+        let root = packages.iter().find(|pkg| pkg.name == "rootpkg").unwrap();
         assert_eq!(root.source_entry.as_deref(), Some("src/lib.rs"));
     }
 
     #[test]
-    fn root_package_with_glob_members_is_added_to_the_topology() {
+    fn root_package_with_glob_members_is_a_member_package() {
         let fs = root_with_workspace("[workspace]\nmembers = [\"crates/*\"]\n");
 
         assert_eq!(
@@ -376,7 +371,7 @@ mod cargo_discovery {
     }
 
     #[test]
-    fn root_package_with_exclude_is_added_to_the_topology() {
+    fn root_package_with_exclude_is_a_member_package() {
         let fs = root_with_workspace(
             "[workspace]\nmembers = [\"crates/alpha\"]\nexclude = [\"tools/standalone\"]\n",
         );

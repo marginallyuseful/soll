@@ -17,16 +17,12 @@
 //!    list. Each member path is resolved relative to the root, and the member's
 //!    own `Cargo.toml` is parsed for the crate name.
 //!
-//!    When the same manifest also has a `[package]`, the root package joins the
-//!    topology at path `"."` unless `members` already names the root.
-//!
 //! 3. **Virtual workspace** — `Cargo.toml` with `[workspace]` but no
 //!    `[package]`. Treated identically to a regular workspace.
 //!
 //! 4. **Glob members** — `members` patterns containing `*` (e.g. `"crates/*"`)
 //!    are expanded via `vfs.read_dir()`. Only subdirectories that contain a
-//!    `Cargo.toml` are included. A `**` component matches directories at any
-//!    depth.
+//!    `Cargo.toml` are included.
 //!
 //! # Entry points
 //!
@@ -37,6 +33,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use crate::cargo_legacy::legacy_cargo_topology;
 use cargo_toml::{Dependency, DepsSet, Manifest};
 use soll_core::{
     error::DiagnosticBag,
@@ -472,11 +469,7 @@ impl WorkspaceDiscovery for CargoWorkspaceDiscovery {
     ///
     /// All filesystem access goes through `vfs` — no `std::fs` calls are made.
     fn discover(&self, root: &Path, vfs: &dyn Vfs) -> Result<WorkspaceTopology, DiagnosticBag> {
-        let Some(dirs) = cargo_member_dirs(root, vfs) else {
-            return Ok(WorkspaceTopology::empty());
-        };
-        let packages = packages_of_dirs(root, &dirs, vfs);
-        Ok(WorkspaceTopology::new(root.to_path_buf(), packages))
+        Ok(legacy_cargo_topology(root, vfs))
     }
 }
 
