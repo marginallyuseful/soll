@@ -1,0 +1,40 @@
+name: manifest cost
+
+on:
+  push:
+    branches: [scratch/manifest-cost]
+
+permissions:
+  contents: read
+
+jobs:
+  cost:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      WORK: ${{ github.workspace }}/../cost
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Build the two heads
+        run: |
+          chmod +x .github/manifest-cost/fakebin/cargo
+          mkdir -p "$WORK/bin"
+          cp -r .github/manifest-cost "$WORK/scripts"
+          for side in 3e2cc0a4 d8461eb4; do
+            git checkout -q "$side"
+            cargo build --bin cargo-nextest-soll
+            cp target/debug/cargo-nextest-soll "$WORK/bin/$side"
+          done
+      - name: Clone the public repositories
+        run: |
+          git clone -q https://github.com/tokio-rs/tokio "$WORK/tokio"
+          git clone -q https://github.com/clap-rs/clap "$WORK/clap"
+          git clone -q https://github.com/serde-rs/serde "$WORK/serde"
+          git clone -q https://github.com/BurntSushi/ripgrep "$WORK/ripgrep"
+          git clone -q "$GITHUB_WORKSPACE" "$WORK/soll"
+      - name: Measure
+        run: python3 "$WORK/scripts/measure.py" 3e2cc0a4 d8461eb4
