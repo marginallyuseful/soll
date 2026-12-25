@@ -28,8 +28,8 @@ use std::path::{Path, PathBuf};
 use clap::Parser;
 
 use nextest_soll::{
-    compose_nextest_filter, extract_package_name, filter_packages, package_spec,
-    user_chose_packages, FilterFragment, RunDecision,
+    compose_nextest_filter, extract_package_name, filter_packages, needs_every_package,
+    package_spec, user_chose_packages, FilterFragment, RunDecision,
 };
 use soll_cli::graph_builder::{build_graph_with_mode, GraphBuildOptions};
 use soll_core::config::SollConfig;
@@ -318,7 +318,7 @@ fn oversized_warning(path: &str, filter: Option<&str>) -> String {
     )
 }
 
-const REUSE_BUILD_ARGS: [&str; 3] = ["--archive-file", "--binaries-metadata", "--cargo-metadata"];
+const REUSE_BUILD_ARGS: [&str; 2] = ["--archive-file", "--binaries-metadata"];
 
 fn package_args(filter: Option<&str>, exclude: &[String], nextest_args: &[String]) -> Vec<String> {
     let cargo_args: Vec<&str> = nextest_args
@@ -341,9 +341,14 @@ fn package_args(filter: Option<&str>, exclude: &[String], nextest_args: &[String
     let chose_workspace = passes("--workspace") || passes("--all");
     let adds_workspace = match filter {
         None => !chose_workspace && (!exclude.is_empty() || !chose),
-        Some(_) if chose && !chose_workspace => return Vec::new(),
+        Some(_) if chose && !chose_workspace && exclude.is_empty() => return Vec::new(),
         Some(filter) => {
-            if !chose && !passes("--exclude") && exclude.is_empty() && has_workspace() {
+            if !chose
+                && !passes("--exclude")
+                && exclude.is_empty()
+                && !needs_every_package(nextest_args)
+                && has_workspace()
+            {
                 if let Some(specs) = member_specs(&root, filter) {
                     return specs
                         .into_iter()

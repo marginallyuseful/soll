@@ -985,3 +985,30 @@ fn a_real_run_with_a_feature_of_an_unchanged_package_passes() {
 
     assert!(output.status.success(), "{}", stderr_of(&output));
 }
+
+#[test]
+fn a_real_run_with_an_excluded_package_and_a_package_choice_passes() {
+    if !real_nextest_enabled() {
+        return;
+    }
+    let repository = repository(&virtual_workspace(""));
+    write(
+        &repository.path().join("crates/a/src/dep.rs"),
+        &format!("pub fn value() {{}}\n\npub fn other() {{}}\n{UNIT_TESTS}"),
+    );
+
+    let output = run_with_real_cargo(
+        repository.path(),
+        &[
+            "--changed",
+            "crates/a/src/dep.rs",
+            "--exclude",
+            "b",
+            "--",
+            "-p",
+            "a",
+        ],
+    );
+
+    assert!(output.status.success(), "{}", stderr_of(&output));
+}

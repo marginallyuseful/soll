@@ -43,9 +43,15 @@ cargo nextest-soll --base HEAD~1 -- --no-fail-fast --retries 2
 
 ## Package selection
 
-A filtered run passes one `-p` for each package with a selected test when the root `Cargo.toml` has a `[workspace]` table. Then a member that is not the root package, or that is outside `default-members`, runs its selected tests, and cargo does not build the other members. The run passes `--workspace` instead when the filter names a package that is no member, or when you give `--exclude`. The full-suite fallback passes `--workspace`.
+A filtered run passes one `-p` for each package with a selected test when the root `Cargo.toml` has a `[workspace]` table. Then a member that is not the root package, or that is outside `default-members`, runs its selected tests, and cargo does not build the other members. The run passes `--workspace` instead when one of these is true:
 
-With `--archive-file`, `--binaries-metadata` or `--cargo-metadata` after `--`, the adapter adds no package argument, because nextest reads the packages from the reused build.
+- the filter names a package that is no member;
+- you give `--exclude`, before or after `--`;
+- an argument after `--` needs every package: `--features` or `-F`, `--lib`, `--bin`, `--bins`, `--test`, `--tests`, `--example`, `--examples`, `--bench`, `--benches`, `-E`, `--filterset` or `--filter-expr`.
+
+The full-suite fallback passes `--workspace` unless your arguments choose packages or name a reused build.
+
+With `--archive-file` or `--binaries-metadata` after `--`, the adapter adds no package argument, because nextest reads the packages from the reused build. It then drops `--exclude` too: the filter still leaves out those packages, and the fallback runs them.
 
 The adapter reads only the `Cargo.toml` of the current folder. Run it from the folder of the workspace manifest.
 
@@ -57,9 +63,15 @@ The adapter adds no `-p` and no `--workspace` when the arguments after `--` cont
 
 A lone `--exclude NAME` or `--exclude=NAME` after `--` is not a package choice. Cargo accepts `--exclude` only with `--workspace`, so the adapter adds `--workspace` in a filtered run and in the fallback. The adapter adds it only once when you also give `--workspace` or `--all`.
 
-`-p` or `--package` together with `--exclude` is a package choice. The adapter adds no `--workspace`, and cargo rejects the command.
+`-p` or `--package` together with `--exclude` after `--` is a package choice. The adapter adds no `--workspace`, and cargo rejects the command.
 
-A root `Cargo.toml` without `[workspace]` (a single package, or a member folder of a parent workspace) gets no flag in a filtered run, so a run never builds the other members of a parent workspace. The fallback keeps the command of `main` and passes `--workspace`.
+With `--exclude` before `--` and your own package choice, the adapter adds `--workspace`. Cargo then ignores your choice and runs every package but the excluded ones.
+
+A root `Cargo.toml` without `[workspace]` (a single package, or a member folder of a parent workspace) gets no flag in a filtered run unless you give `--exclude` before `--`. So the run does not build the other members of a parent workspace. The fallback passes `--workspace` unless your arguments choose packages.
+
+## Limits
+
+A selected member that enables a feature of another selected package still unifies that feature. Example: `m` enables `strict` on `rootpkg`, and a test of `rootpkg` has `cfg(not(feature = "strict"))`. A run with `-p m -p rootpkg` does not build that test, and the run passes.
 
 ## Fail-open behavior
 

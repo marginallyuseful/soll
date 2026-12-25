@@ -131,9 +131,36 @@ pub fn package_spec(dir: &Path, name: &str) -> String {
     format!("path+file://{separator}{path}#{name}")
 }
 
-fn has_package_in_short_flags(arg: &str) -> bool {
+fn has_short_flag(arg: &str, flag: char) -> bool {
     arg.strip_prefix('-')
-        .is_some_and(|flags| flags.trim_start_matches(['r', 'v']).starts_with('p'))
+        .is_some_and(|flags| flags.trim_start_matches(['r', 'v']).starts_with(flag))
+}
+
+const ARGS_THAT_NEED_EVERY_PACKAGE: [&str; 12] = [
+    "--features",
+    "--lib",
+    "--bin",
+    "--bins",
+    "--test",
+    "--tests",
+    "--example",
+    "--examples",
+    "--bench",
+    "--benches",
+    "--filterset",
+    "--filter-expr",
+];
+
+pub fn needs_every_package(nextest_args: &[String]) -> bool {
+    nextest_args
+        .iter()
+        .take_while(|arg| *arg != "--")
+        .any(|arg| {
+            let name = arg.split_once('=').map_or(arg.as_str(), |(name, _)| name);
+            ARGS_THAT_NEED_EVERY_PACKAGE.contains(&name)
+                || has_short_flag(arg, 'F')
+                || has_short_flag(arg, 'E')
+        })
 }
 
 pub fn user_chose_packages(nextest_args: &[String], root: &Path) -> bool {
@@ -149,7 +176,7 @@ pub fn user_chose_packages(nextest_args: &[String], root: &Path) -> bool {
             _ => match arg.strip_prefix("--manifest-path=") {
                 Some(path) => names_other_manifest(path, root),
                 None => {
-                    has_package_in_short_flags(arg)
+                    has_short_flag(arg, 'p')
                         || matches!(arg, "--package" | "--workspace" | "--all")
                         || arg.starts_with("--package=")
                 }
