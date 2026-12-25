@@ -324,8 +324,8 @@ impl RustResolver {
     ///
     /// When a `#[path]` override is present the relative `path_override` value is
     /// joined to the folder of the declaring file, as rustc does for a `mod`
-    /// outside an inline module, instead of probing the two conventional
-    /// candidates.
+    /// outside an inline module, and to the module directory for a `mod` inside
+    /// an inline module, instead of probing the two conventional candidates.
     ///
     /// If **both** `<name>.rs` and `<name>/mod.rs` exist, `<name>.rs` wins and a
     /// warning is signalled via the returned `Ok(Source)` path (the warning itself
@@ -347,10 +347,12 @@ impl RustResolver {
             });
 
         if let Some(override_path) = path_override {
-            let candidate = from_file
-                .parent()
-                .unwrap_or(Path::new("."))
-                .join(override_path);
+            let base = if inline_modules.is_empty() {
+                from_file.parent().unwrap_or(Path::new("."))
+            } else {
+                module_dir.as_path()
+            };
+            let candidate = base.join(override_path);
             if vfs.is_file(&candidate) {
                 return Ok(make_source(candidate, interner));
             }
