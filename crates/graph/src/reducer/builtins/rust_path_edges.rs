@@ -9,25 +9,27 @@ use soll_facts::custom::rust_path_refs::RUST_PATH_REFS;
 use soll_resolver::rust::{DepScope, RustImportKind, RustResolver};
 use soll_resolver::types::ResolvedModule;
 
-use crate::reducer::builtins::rust::{workspace_crates_of, CrateInfo, CrateMap};
+use crate::reducer::builtins::rust::{workspace_crates_of, CrateInfo, CrateMap, RustReducer};
 use crate::reducer::traits::GraphReducer;
 use crate::reducer::types::ReducerContext;
 use crate::types::{EdgeKind, FileEdge};
 
 /// Adds the import edges of the Rust paths that a file names without a `use`.
 #[derive(Debug, Default)]
-pub struct RustPathEdgeReducer;
+pub struct RustPathEdgeReducer {
+    owners: RustReducer,
+}
 
 impl RustPathEdgeReducer {
     /// Creates a new `RustPathEdgeReducer`.
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
 }
 
 struct Pending {
     from: FileId,
-    from_rel: String,
+    from_rel: RootRelativePath,
     refs: Vec<(String, String)>,
 }
 
@@ -47,18 +49,18 @@ impl GraphReducer for RustPathEdgeReducer {
                 refs.sort();
                 Some(Pending {
                     from: fact.file_id,
-                    from_rel: fact.path.as_str().to_owned(),
+                    from_rel: fact.path.clone(),
                     refs,
                 })
             })
             .collect();
-        pending.sort_by(|left, right| left.from_rel.cmp(&right.from_rel));
+        pending.sort_by(|left, right| left.from_rel.as_str().cmp(right.from_rel.as_str()));
         if !pending.is_empty() {
             let crate_map = CrateMap::build(ctx.root, ctx.topology, ctx.vfs);
             let mut resolvers: HashMap<PathBuf, (RustResolver, HashMap<String, PathBuf>)> =
                 HashMap::new();
             for item in &pending {
-                add_edges(ctx, &crate_map, &mut resolvers, item);
+                add_edges(ctx, &self.owners, &crate_map, &mut resolvers, item);
             }
         }
         drop_annotations(ctx);
@@ -67,17 +69,18 @@ impl GraphReducer for RustPathEdgeReducer {
 
 fn add_edges(
     ctx: &mut ReducerContext<'_>,
+    owners: &RustReducer,
     crate_map: &CrateMap,
     resolvers: &mut HashMap<PathBuf, (RustResolver, HashMap<String, PathBuf>)>,
     item: &Pending,
 ) {
-    let Some(crate_info) = crate_map.find_owning_crate(&item.from_rel) else {
+    let from_abs = ctx.root.join(item.from_rel.as_str());
+    let Some(crate_info) = owners.owning_crate(crate_map, &item.from_rel, &from_abs, ctx) else {
         return;
     };
     let (resolver, crates) = resolvers
         .entry(crate_info.crate_root.clone())
-        .or_insert_with(|| resolver_of(ctx, crate_info));
-    let from_abs = ctx.root.join(&item.from_rel);
+        .or_insert_with(|| resolver_of(ctx, &crate_info));
     let mut targets: Vec<FileId> = Vec::new();
     for (path, kind) in &item.refs {
         let Some((kind, specifier)) = classify(path, kind, crates) else {

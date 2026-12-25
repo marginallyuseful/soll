@@ -287,7 +287,7 @@ impl RustReducer {
         }
     }
 
-    fn owning_crate(
+    pub(super) fn owning_crate(
         &self,
         crate_map: &CrateMap,
         from_rel: &RootRelativePath,
