@@ -1,0 +1,27 @@
+name: real nextest
+
+on:
+  push:
+    branches: [scratch/real-nextest-265]
+
+permissions:
+  contents: read
+
+jobs:
+  real:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cargo-nextest
+        run: curl -LsSf https://get.nexte.st/0.9.154/linux | tar zxf - -C "$HOME/.cargo/bin"
+      - name: Run the gated tests against a real cargo nextest
+        env:
+          SOLL_REAL_NEXTEST: "1"
+          CARGO_TARGET_DIR: /tmp/soll-target
+        run: |
+          cargo nextest --version
+          status=0
+          cargo nextest run --manifest-path crates/nextest-soll/Cargo.toml --no-fail-fast || status=1
+          cargo nextest run -p soll-cli --test rust_cargo_layout_cli_tests --no-fail-fast || status=1
+          exit $status
