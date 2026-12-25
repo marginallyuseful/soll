@@ -327,11 +327,14 @@ fn exec_nextest(filter: Option<&str>, exclude: &[String], nextest_args: &[String
     let mut cmd = std::process::Command::new("cargo");
     cmd.args(["nextest", "run"]);
 
-    if !exclude.is_empty() {
+    let covers_workspace = nextest_args
+        .iter()
+        .any(|arg| arg == "--workspace" || arg == "--all");
+    if (!exclude.is_empty() || filter.is_none()) && !covers_workspace {
         cmd.arg("--workspace");
-        for pkg in exclude {
-            cmd.args(["--exclude", pkg]);
-        }
+    }
+    for pkg in exclude {
+        cmd.args(["--exclude", pkg]);
     }
 
     if let Some(filter) = filter {

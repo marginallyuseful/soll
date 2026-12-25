@@ -83,7 +83,11 @@ fn a_changed_file_of_a_member_outside_the_root_runs_the_full_suite_with_a_messag
     let member = outer.path().join("x");
     assert!(stderr.contains(&member.display().to_string()), "{stderr}");
     assert!(stderr.contains("outside the soll root"), "{stderr}");
-    assert_eq!(stdout.trim(), "fake-cargo nextest run", "{stdout}");
+    assert_eq!(
+        stdout.trim(),
+        "fake-cargo nextest run --workspace",
+        "{stdout}"
+    );
 }
 
 #[test]
@@ -96,7 +100,11 @@ fn a_workspace_with_a_member_outside_the_root_runs_the_full_suite_without_a_chan
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(0), "{stderr}");
     assert!(stderr.contains("falling back to full suite"), "{stderr}");
-    assert_eq!(stdout.trim(), "fake-cargo nextest run", "{stdout}");
+    assert_eq!(
+        stdout.trim(),
+        "fake-cargo nextest run --workspace",
+        "{stdout}"
+    );
 }
 
 #[test]
