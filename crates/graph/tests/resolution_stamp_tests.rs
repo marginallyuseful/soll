@@ -62,6 +62,7 @@ fn stamp_with(vfs: &dyn Vfs) -> [u8; 8] {
     let files = config_paths();
     let facts = FactsMap::new();
     resolution_stamp(&StampInputs {
+        input_digest: 0,
         root: Path::new("/p"),
         files: &files,
         file_set: None,

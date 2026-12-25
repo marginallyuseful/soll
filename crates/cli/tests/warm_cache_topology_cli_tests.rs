@@ -39,6 +39,7 @@ fn repository(files: &[(&str, &str)]) -> TempDir {
 fn affected_tests(root: &Path, home: &Path, changed: &str, warm: bool) -> BTreeSet<String> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_soll"));
     command.args(["affected", "--task", "test", "--changed", changed]);
+    command.args(["--provision", "tsconfig-paths", "--include-untracked"]);
     if !warm {
         command.arg("--no-cache");
     }
@@ -184,5 +185,172 @@ fn warm_cache_sees_an_untracked_pnpm_workspace_file() {
         home.path(),
         "libs/lib/index.ts",
         "apps/app/src/app.test.ts",
+    );
+}
+
+fn assert_edit_reaches_the_warm_run(repo: &TempDir, edit: (&str, &str), changed: &str, test: &str) {
+    let home = TempDir::new().expect("create home directory");
+    affected_tests(repo.path(), home.path(), changed, true);
+    affected_tests(repo.path(), home.path(), changed, true);
+
+    write(repo.path(), edit.0, edit.1);
+
+    assert_warm_matches_cold(repo.path(), home.path(), changed, test);
+}
+
+const ROOT_WORKSPACES: &str = r#"{"name":"root","private":true,"workspaces":["apps/*","libs/*"]}"#;
+const V_TEST: &str = "import { v } from \"@x/v\";\ntest(\"v\", () => { expect(v).toBe(1); });\n";
+const APP_TEST_FILE: &str = "apps/app/src/app.test.ts";
+
+#[test]
+fn warm_cache_sees_an_edit_of_an_untracked_package_file() {
+    let repo = repository(&[
+        ("package.json", ROOT_WORKSPACES),
+        ("apps/app/package.json", APP_MANIFEST),
+        (
+            APP_TEST_FILE,
+            "import { v } from \"@acme/lib/feature\";\ntest(\"v\", () => { expect(v).toBe(1); });\n",
+        ),
+        ("libs/lib/src/a.ts", LIB_SOURCE),
+        ("libs/lib/src/b.ts", LIB_SOURCE),
+    ]);
+    let exports = |file: &str| {
+        format!("{{\"name\":\"@acme/lib\",\"exports\":{{\"./feature\":\"./src/{file}.ts\"}}}}")
+    };
+    write(repo.path(), "libs/lib/package.json", &exports("a"));
+
+    assert_edit_reaches_the_warm_run(
+        &repo,
+        ("libs/lib/package.json", &exports("b")),
+        "libs/lib/src/b.ts",
+        APP_TEST_FILE,
+    );
+}
+
+fn alias_config(target: &str) -> String {
+    format!("{{\"compilerOptions\":{{\"paths\":{{\"@x/v\":[\"{target}\"]}}}}}}")
+}
+
+const ALIAS_FILES: [(&str, &str); 4] = [
+    ("package.json", r#"{"name":"root","private":true}"#),
+    (APP_TEST_FILE, V_TEST),
+    ("libs/a/v.ts", LIB_SOURCE),
+    ("libs/b/v.ts", LIB_SOURCE),
+];
+
+fn alias_repository(extra: &[(&str, &str)]) -> TempDir {
+    repository(&[&ALIAS_FILES[..], extra].concat())
+}
+
+#[test]
+fn warm_cache_sees_an_edit_of_an_untracked_tsconfig() {
+    let repo = alias_repository(&[]);
+    write(
+        repo.path(),
+        "apps/app/tsconfig.json",
+        &alias_config("../../libs/a/v"),
+    );
+
+    assert_edit_reaches_the_warm_run(
+        &repo,
+        ("apps/app/tsconfig.json", &alias_config("../../libs/b/v")),
+        "libs/b/v.ts",
+        APP_TEST_FILE,
+    );
+}
+
+#[test]
+fn warm_cache_sees_a_wider_glob_in_an_ignored_pnpm_workspace_file() {
+    let repo = repository(&[
+        (".gitignore", "pnpm-workspace.yaml\n"),
+        ("package.json", r#"{"name":"root","private":true}"#),
+        ("apps/app/package.json", APP_MANIFEST),
+        (APP_TEST_FILE, APP_TEST),
+        ("libs/lib/package.json", LIB_MANIFEST),
+        ("libs/lib/index.ts", LIB_SOURCE),
+    ]);
+    write(
+        repo.path(),
+        "pnpm-workspace.yaml",
+        "packages:\n  - apps/*\n",
+    );
+
+    assert_edit_reaches_the_warm_run(
+        &repo,
+        ("pnpm-workspace.yaml", "packages:\n  - apps/*\n  - libs/*\n"),
+        "libs/lib/index.ts",
+        APP_TEST_FILE,
+    );
+}
+
+const EXTENDS_BASE: (&str, &str) = ("apps/app/tsconfig.json", r#"{"extends":"./base.json"}"#);
+
+#[test]
+fn warm_cache_sees_an_uncommitted_edit_of_a_file_that_a_tsconfig_extends() {
+    let base = alias_config("../../libs/a/v");
+    let repo = alias_repository(&[EXTENDS_BASE, ("apps/app/base.json", &base)]);
+
+    assert_edit_reaches_the_warm_run(
+        &repo,
+        ("apps/app/base.json", &alias_config("../../libs/b/v")),
+        "libs/b/v.ts",
+        APP_TEST_FILE,
+    );
+}
+
+#[test]
+fn warm_cache_sees_a_committed_edit_of_a_file_that_a_tsconfig_extends() {
+    let base = alias_config("../../libs/a/v");
+    let repo = alias_repository(&[EXTENDS_BASE, ("apps/app/base.json", &base)]);
+    let home = TempDir::new().expect("create home directory");
+    affected_tests(repo.path(), home.path(), "libs/b/v.ts", true);
+
+    commit(
+        repo.path(),
+        &[("apps/app/base.json", &alias_config("../../libs/b/v"))],
+    );
+
+    assert_warm_matches_cold(repo.path(), home.path(), "libs/b/v.ts", APP_TEST_FILE);
+}
+
+#[test]
+fn warm_cache_sees_an_edit_of_an_untracked_test_file() {
+    let repo = repository(&[
+        ("package.json", r#"{"name":"root","private":true}"#),
+        ("src/v.ts", LIB_SOURCE),
+    ]);
+    write(repo.path(), "src/new.test.ts", "test(\"v\", () => {});\n");
+
+    assert_edit_reaches_the_warm_run(
+        &repo,
+        (
+            "src/new.test.ts",
+            "import { v } from \"./v\";\ntest(\"v\", () => { expect(v).toBe(1); });\n",
+        ),
+        "src/v.ts",
+        "src/new.test.ts",
+    );
+}
+
+#[test]
+fn warm_cache_sees_a_wider_glob_in_an_untracked_pnpm_workspace_file() {
+    let repo = repository(&[
+        ("package.json", r#"{"name":"root","private":true}"#),
+        ("apps/app/package.json", APP_MANIFEST),
+        (APP_TEST_FILE, APP_TEST),
+        ("libs/lib/package.json", LIB_MANIFEST),
+        ("libs/lib/index.ts", LIB_SOURCE),
+    ]);
+    write(
+        repo.path(),
+        "pnpm-workspace.yaml",
+        "packages:\n  - apps/*\n",
+    );
+
+    assert_edit_reaches_the_warm_run(
+        &repo,
+        ("pnpm-workspace.yaml", "packages:\n  - apps/*\n  - libs/*\n"),
+        "libs/lib/index.ts",
+        APP_TEST_FILE,
     );
 }
