@@ -35,7 +35,7 @@ def affected(side, tree, changed, cold, flags=()):
         try:
             report = json.loads(done.stdout)
             summary = {key: value for key, value in report.items() if key != "data"}
-            summary.update({key: str(value)[:600] for key, value in report.get("data", {}).items() if key != "timing"})
+            summary = sorted({f"{e.get('file')}: {e.get('message')}" for e in report.get("errors", [])})
         except (ValueError, AttributeError):
             summary = done.stdout[:600]
         head = git(tree, "rev-parse", "HEAD")[:10]
