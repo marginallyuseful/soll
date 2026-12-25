@@ -323,3 +323,21 @@ fn a_repository_without_a_root_manifest_keeps_the_filter_of_the_nearest_package(
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn a_package_two_levels_below_a_double_star_member_pattern_gets_a_filter() {
+    let mut files = with_root_manifest(
+        package("deep", "crates/group/deep/", "inner", ""),
+        "[workspace]\nresolver = \"2\"\nmembers = [\"crates/**\"]\n",
+    );
+    files.retain(|(path, _)| path != "crates/group/deep/tests/deep_it.rs");
+
+    let output = run(&files, "crates/group/deep/src/inner.rs");
+
+    assert_eq!(
+        expression(&output),
+        "package(deep) & test(/^inner::/)",
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
