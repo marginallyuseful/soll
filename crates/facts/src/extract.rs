@@ -267,10 +267,11 @@ pub const MAX_TYPESCRIPT_PARSE_SIZE: usize = 2 * 1024 * 1024;
 
 /// Depth of the syntax tree above which a Rust source is not analysed.
 ///
-/// The Rust collectors and the Rust parser walk the tree with recursion, so a deep tree
-/// can overflow a worker stack. A file above this depth gets the same fallback as a file
-/// above [`MAX_TYPESCRIPT_PARSE_SIZE`]: a leaf node, an [`ErrorCode::OversizedFile`]
-/// diagnostic and the [`RUST_OVERSIZED`] annotation.
+/// The Rust parser and the Rust collectors walk a deep tree with an explicit stack, so a
+/// file above this depth keeps its imports, exports and annotations. The test detection
+/// cannot tell the tests of such a file apart, so the file gets an
+/// [`ErrorCode::OversizedFile`] diagnostic and the [`RUST_OVERSIZED`] annotation. A consumer
+/// treats the file as one that can hold tests.
 pub const MAX_RUST_SYNTAX_DEPTH: usize = 512;
 
 fn exceeds_syntax_depth(tree: &tree_sitter::Tree, limit: usize) -> bool {
@@ -721,32 +722,18 @@ fn extract_file_fact_in_pass(
             .parse(content.as_bytes(), None)
             .expect("tree-sitter::Parser::parse must return a tree");
 
-        if exceeds_syntax_depth(&tree, MAX_RUST_SYNTAX_DEPTH) {
+        let too_deep = exceeds_syntax_depth(&tree, MAX_RUST_SYNTAX_DEPTH);
+        if too_deep {
             let rel_str = rel_path.as_str();
             diagnostics.push(
                 Diagnostic::new(
                     ErrorCode::OversizedFile,
                     format!(
-                        "included {rel_str} without parsing (syntax tree is deeper than {MAX_RUST_SYNTAX_DEPTH} levels)"
+                        "included {rel_str} without test detection (syntax tree is deeper than {MAX_RUST_SYNTAX_DEPTH} levels)"
                     ),
                 )
                 .with_file(rel_str.to_owned()),
             );
-            let mut annotations = Annotations::new();
-            annotations.set(&RUST_OVERSIZED, &true);
-            return Some(FileFact {
-                file_id,
-                path: rel_path,
-                category,
-                content_hash,
-                parsed: soll_parser::types::ParsedFile {
-                    file_id,
-                    imports: vec![],
-                    exports: vec![],
-                    annotations: soll_core::annotations::Annotations::new(),
-                },
-                annotations,
-            });
         }
 
         let rust_parser = soll_parser::RustParser;
@@ -789,6 +776,10 @@ fn extract_file_fact_in_pass(
             }
 
             apply_import_actions(merged_actions, &mut parsed.imports, interner);
+        }
+
+        if too_deep {
+            annotations.set(&RUST_OVERSIZED, &true);
         }
 
         return Some(FileFact {

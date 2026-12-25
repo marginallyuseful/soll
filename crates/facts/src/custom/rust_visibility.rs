@@ -135,34 +135,35 @@ impl FactCollector for RustVisibilityCollector {
 /// Walks the direct children of a `declaration_list` (module body) node and
 /// records visibility modifiers for `use_declaration` and `mod_item` children.
 ///
-/// Recurses into nested inline `mod_item` bodies so that arbitrarily deep
-/// module nesting is covered.
+/// Visits nested inline `mod_item` bodies with an explicit stack so that arbitrarily
+/// deep module nesting is covered.
 fn walk_mod_body(body: &tree_sitter::Node<'_>, source: &[u8], out: &mut HashMap<String, String>) {
-    let mut cursor = body.walk();
-    for child in body.children(&mut cursor) {
-        match child.kind() {
-            "use_declaration" => {
-                if let Some(vis_text) = extract_visibility_text(&child, source) {
-                    // Collect the leaf specifier names from this use declaration.
-                    if let Some(arg) = child.child_by_field_name("argument") {
-                        collect_use_leaf_names(&arg, source, &vis_text, out);
-                    }
-                }
-            }
-            "mod_item" => {
-                if let Some(vis_text) = extract_visibility_text(&child, source) {
-                    if let Some(name_node) = child.child_by_field_name("name") {
-                        if let Ok(name) = name_node.utf8_text(source) {
-                            out.insert(name.to_owned(), vis_text);
+    let mut pending = vec![*body];
+    while let Some(body) = pending.pop() {
+        let mut cursor = body.walk();
+        for child in body.children(&mut cursor) {
+            match child.kind() {
+                "use_declaration" => {
+                    if let Some(vis_text) = extract_visibility_text(&child, source) {
+                        if let Some(arg) = child.child_by_field_name("argument") {
+                            collect_use_leaf_names(&arg, source, &vis_text, out);
                         }
                     }
                 }
-                // Recurse into inline mod bodies regardless of visibility.
-                if let Some(nested_body) = child.child_by_field_name("body") {
-                    walk_mod_body(&nested_body, source, out);
+                "mod_item" => {
+                    if let Some(vis_text) = extract_visibility_text(&child, source) {
+                        if let Some(name_node) = child.child_by_field_name("name") {
+                            if let Ok(name) = name_node.utf8_text(source) {
+                                out.insert(name.to_owned(), vis_text);
+                            }
+                        }
+                    }
+                    if let Some(nested_body) = child.child_by_field_name("body") {
+                        pending.push(nested_body);
+                    }
                 }
+                _ => {}
             }
-            _ => {}
         }
     }
 }
@@ -183,7 +184,7 @@ fn extract_visibility_text(node: &tree_sitter::Node<'_>, source: &[u8]) -> Optio
     None
 }
 
-/// Recursively collects the leaf identifier names from a `use_tree` (or any
+/// Collects, with an explicit stack, the leaf identifier names from a `use_tree` (or any
 /// argument node of a `use_declaration`) and inserts them into `out` with
 /// the given `vis_text`.
 ///
@@ -198,54 +199,49 @@ fn collect_use_leaf_names(
     vis_text: &str,
     out: &mut HashMap<String, String>,
 ) {
-    match node.kind() {
-        "use_list" => {
-            // use_list ::= '{' (use_tree (',' use_tree)*)? '}'
-            let mut cursor = node.walk();
-            for child in node.children(&mut cursor) {
-                if child.kind() != "{" && child.kind() != "}" && child.kind() != "," {
-                    collect_use_leaf_names(&child, source, vis_text, out);
+    let mut pending = vec![*node];
+    while let Some(node) = pending.pop() {
+        match node.kind() {
+            "use_list" => {
+                let mut cursor = node.walk();
+                for child in node.children(&mut cursor) {
+                    if child.kind() != "{" && child.kind() != "}" && child.kind() != "," {
+                        pending.push(child);
+                    }
                 }
             }
-        }
-        "use_as_clause" => {
-            // use_as_clause ::= use_tree 'as' identifier
-            // The local alias is what callers refer to, so record that.
-            if let Some(alias) = node.child_by_field_name("alias") {
-                if let Ok(text) = alias.utf8_text(source) {
+            "use_as_clause" => {
+                if let Some(alias) = node.child_by_field_name("alias") {
+                    if let Ok(text) = alias.utf8_text(source) {
+                        out.insert(text.to_owned(), vis_text.to_owned());
+                    }
+                }
+            }
+            "scoped_use_list" => {
+                if let Some(list) = node.child_by_field_name("list") {
+                    pending.push(list);
+                }
+            }
+            "use_wildcard" => {
+                out.insert("*".to_owned(), vis_text.to_owned());
+            }
+            "identifier" | "self" => {
+                if let Ok(text) = node.utf8_text(source) {
                     out.insert(text.to_owned(), vis_text.to_owned());
                 }
             }
-        }
-        "scoped_use_list" => {
-            // scoped_use_list ::= use_tree '::' use_list
-            // Recurse into the use_list part.
-            if let Some(list) = node.child_by_field_name("list") {
-                collect_use_leaf_names(&list, source, vis_text, out);
-            }
-        }
-        "use_wildcard" => {
-            out.insert("*".to_owned(), vis_text.to_owned());
-        }
-        "identifier" | "self" => {
-            if let Ok(text) = node.utf8_text(source) {
-                out.insert(text.to_owned(), vis_text.to_owned());
-            }
-        }
-        "scoped_identifier" => {
-            // scoped_identifier ::= path '::' name
-            // The leaf is the `name` field.
-            if let Some(name) = node.child_by_field_name("name") {
-                if let Ok(text) = name.utf8_text(source) {
-                    out.insert(text.to_owned(), vis_text.to_owned());
+            "scoped_identifier" => {
+                if let Some(name) = node.child_by_field_name("name") {
+                    if let Ok(text) = name.utf8_text(source) {
+                        out.insert(text.to_owned(), vis_text.to_owned());
+                    }
                 }
             }
-        }
-        _ => {
-            // For any other node kind, walk children to find identifiers.
-            let mut cursor = node.walk();
-            for child in node.children(&mut cursor) {
-                collect_use_leaf_names(&child, source, vis_text, out);
+            _ => {
+                let mut cursor = node.walk();
+                for child in node.children(&mut cursor) {
+                    pending.push(child);
+                }
             }
         }
     }
