@@ -211,7 +211,7 @@ fn members_that_name_the_root_as_a_dot_keep_one_root_package_in_the_filter() {
 }
 
 #[test]
-fn a_workspace_with_exclude_selects_the_root_tests_and_leaves_the_excluded_crate_alone() {
+fn a_workspace_with_exclude_selects_the_root_tests_and_no_test_of_the_excluded_crate() {
     let mut files =
         root_files("[workspace]\nmembers = [\"crates/alpha\"]\nexclude = [\"tools/standalone\"]\n");
     files.extend(package_files("alpha", "crates/alpha/", "inner", ""));
@@ -234,9 +234,9 @@ fn a_workspace_with_exclude_selects_the_root_tests_and_leaves_the_excluded_crate
         "{}",
         stderr_of(&root)
     );
-    assert_eq!(
-        filter_terms(&excluded),
-        terms(&["package(standalone) & test(/^helper::/)"]),
+    assert_eq!(stdout_of(&excluded), "", "{}", stderr_of(&excluded));
+    assert!(
+        stderr_of(&excluded).contains("0 affected"),
         "{}",
         stderr_of(&excluded)
     );

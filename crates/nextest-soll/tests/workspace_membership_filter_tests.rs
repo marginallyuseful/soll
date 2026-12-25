@@ -63,6 +63,10 @@ fn nextest_list_accepts(root: &Path, expression: &str) {
         "cargo nextest list -E '{expression}' failed:\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    eprintln!(
+        "nextest accepted -E '{expression}':\n{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
 }
 
 fn run(files: &[(String, String)], changed: &str) -> Output {
@@ -98,7 +102,7 @@ fn run(files: &[(String, String)], changed: &str) -> Output {
         .output()
         .expect("spawn cargo-nextest-soll");
 
-    if std::env::var_os("SOLL_REAL_NEXTEST").is_some() {
+    if std::env::var_os("SOLL_REAL_NEXTEST").is_some() && root.join("Cargo.toml").is_file() {
         if let Some(expression) = try_expression(&output) {
             nextest_list_accepts(root, &expression);
         }

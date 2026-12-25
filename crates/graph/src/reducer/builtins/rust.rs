@@ -20,13 +20,13 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use soll_core::path::{normalize_path, RootRelativePath};
 use soll_core::{AnnotationKey, FileId, TypeTag, WorkspaceTopology};
-use soll_discovery::cargo::build_cargo_crate_map;
+use soll_discovery::cargo::{build_cargo_crate_map, cargo_package_metadata};
 use soll_parser::rust::GLOB_SPECIFIER_SUFFIX;
-use soll_resolver::cargo_targets::cargo_targets;
+use soll_resolver::cargo_targets::{cargo_targets, package_dir_of, TargetKind};
 use soll_resolver::rust::{DepScope, RustImportKind, RustResolver};
 
 use crate::reducer::traits::SpecifierReducer;
@@ -55,6 +55,14 @@ const RUST_PATH_OVERRIDE: AnnotationKey<HashMap<String, String>> =
 /// to find the owning crate for any given source file.
 #[derive(Debug)]
 struct CrateInfo {
+    /// Absolute path to the crate's directory.
+    crate_dir: PathBuf,
+
+    /// `true` for a package that is not a workspace member.
+    ///
+    /// Such a package resolves only against its own path dependencies.
+    standalone: bool,
+
     /// Absolute path to the crate's entry file (`src/lib.rs` or `src/main.rs`).
     ///
     /// Passed to [`RustResolver`] so it can identify the crate root (which has
@@ -98,7 +106,7 @@ struct CrateMap {
     /// Prefix strings end with `/` so that `starts_with` tests do not
     /// accidentally match a sibling path whose prefix is a proper extension of
     /// another crate's prefix (e.g. `crates/foo` vs `crates/foo-extra`).
-    entries: Vec<(String, CrateInfo)>,
+    entries: Vec<(String, Arc<CrateInfo>)>,
 }
 
 impl CrateMap {
@@ -114,14 +122,14 @@ impl CrateMap {
     /// `find_owning_crate` always matches the most specific crate first.
     fn build(root: &Path, topology: &WorkspaceTopology, vfs: &dyn soll_core::Vfs) -> Self {
         let cargo_map = build_cargo_crate_map(root, vfs);
-        let mut entries: Vec<(String, CrateInfo)> = Vec::new();
+        let mut entries: Vec<(String, Arc<CrateInfo>)> = Vec::new();
 
         for pkg in topology.packages() {
             // Resolve the crate directory as an absolute path.
             let crate_dir = if pkg.path.as_os_str().is_empty() || pkg.path == Path::new(".") {
                 root.to_path_buf()
             } else {
-                root.join(&pkg.path)
+                normalize_path(&root.join(&pkg.path))
             };
 
             // Determine the entry file: source_entry (lib.rs) preferred over main_entry.
@@ -155,13 +163,15 @@ impl CrateMap {
 
             entries.push((
                 prefix,
-                CrateInfo {
+                Arc::new(CrateInfo {
+                    crate_dir,
+                    standalone: false,
                     crate_root,
                     crate_src_dir,
                     target_roots,
                     prod_deps,
                     dev_deps,
-                },
+                }),
             ));
         }
 
@@ -177,7 +187,7 @@ impl CrateMap {
     /// Uses a linear longest-prefix match over `entries`. Returns `None` when
     /// no crate directory is a prefix of the given path (e.g. orphaned files
     /// outside any registered crate).
-    fn find_owning_crate(&self, root_relative_path: &str) -> Option<&CrateInfo> {
+    fn find_owning_crate(&self, root_relative_path: &str) -> Option<&Arc<CrateInfo>> {
         for (prefix, info) in &self.entries {
             if prefix.is_empty() || root_relative_path.starts_with(prefix.as_str()) {
                 return Some(info);
@@ -185,6 +195,25 @@ impl CrateMap {
         }
         None
     }
+}
+
+fn standalone_crate_info(crate_dir: &Path, vfs: &dyn soll_core::Vfs) -> Option<CrateInfo> {
+    let meta = cargo_package_metadata(crate_dir, vfs)?;
+    let targets = cargo_targets(crate_dir, vfs);
+    let crate_root = [TargetKind::Lib, TargetKind::Bin]
+        .iter()
+        .find_map(|kind| targets.iter().find(|t| t.kind == *kind))
+        .map_or_else(|| crate_dir.join("src/lib.rs"), |t| t.root.clone());
+    let crate_src_dir = crate_root.parent().unwrap_or(crate_dir).to_path_buf();
+    Some(CrateInfo {
+        crate_dir: crate_dir.to_path_buf(),
+        standalone: true,
+        crate_root,
+        crate_src_dir,
+        target_roots: targets.into_iter().map(|t| t.root).collect(),
+        prod_deps: meta.prod_deps,
+        dev_deps: meta.dev_deps,
+    })
 }
 
 // ── RustReducer ──────────────────────────────────────────────────────────────
@@ -205,6 +234,12 @@ pub struct RustReducer {
     /// `OnceLock` is used because `SpecifierReducer::resolve_specifier` takes
     /// `&self` (not `&mut self`). The lock ensures the map is built exactly once.
     crate_map: OnceLock<CrateMap>,
+
+    /// Nearest package directory per source directory.
+    package_dirs: Mutex<HashMap<PathBuf, Option<PathBuf>>>,
+
+    /// Crate info per package directory that is not a workspace member.
+    standalone_crates: Mutex<HashMap<PathBuf, Option<Arc<CrateInfo>>>>,
 }
 
 impl RustReducer {
@@ -212,7 +247,45 @@ impl RustReducer {
     pub fn new() -> Self {
         Self {
             crate_map: OnceLock::new(),
+            package_dirs: Mutex::new(HashMap::new()),
+            standalone_crates: Mutex::new(HashMap::new()),
         }
+    }
+
+    fn owning_crate(
+        &self,
+        crate_map: &CrateMap,
+        from_rel: &RootRelativePath,
+        from_abs: &Path,
+        ctx: &ReducerContext<'_>,
+    ) -> Option<Arc<CrateInfo>> {
+        let member = crate_map.find_owning_crate(from_rel.as_str())?;
+        let package_dir = self.nearest_package_dir(from_abs, ctx.root, ctx.vfs);
+        match package_dir {
+            Some(dir) if dir != member.crate_dir && dir.starts_with(&member.crate_dir) => self
+                .standalone_crates
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .entry(dir.clone())
+                .or_insert_with(|| standalone_crate_info(&dir, ctx.vfs).map(Arc::new))
+                .clone(),
+            _ => Some(Arc::clone(member)),
+        }
+    }
+
+    fn nearest_package_dir(
+        &self,
+        file: &Path,
+        root: &Path,
+        vfs: &dyn soll_core::Vfs,
+    ) -> Option<PathBuf> {
+        let parent = file.parent()?.to_path_buf();
+        self.package_dirs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(parent)
+            .or_insert_with(|| package_dir_of(file, root, vfs).map(|dir| normalize_path(&dir)))
+            .clone()
     }
 }
 
@@ -295,7 +368,7 @@ impl SpecifierReducer for RustReducer {
         };
 
         // 4. Find the crate that owns from_file via longest-prefix matching.
-        let crate_info = match crate_map.find_owning_crate(from_rel.as_str()) {
+        let crate_info = match self.owning_crate(crate_map, &from_rel, &from_abs, ctx) {
             Some(info) => info,
             None => return SpecifierResolution::Unresolved,
         };
@@ -355,7 +428,12 @@ impl SpecifierReducer for RustReducer {
         let mut workspace_crates: HashMap<String, PathBuf> = HashMap::new();
 
         // Include all workspace packages as potential cross-crate targets.
-        for pkg in ctx.topology.packages() {
+        for pkg in ctx
+            .topology
+            .packages()
+            .iter()
+            .filter(|_| !crate_info.standalone)
+        {
             let pkg_dir = if pkg.path.as_os_str().is_empty() || pkg.path == Path::new(".") {
                 ctx.root.to_path_buf()
             } else {
