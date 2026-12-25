@@ -207,40 +207,24 @@ fn root_change_with_user_args(user_args: &[&str]) -> Output {
 }
 
 #[test]
-fn each_package_flag_names_the_folder_of_the_member_on_disk() {
-    let repository = repository(&root_workspace());
-    let root = std::fs::canonicalize(repository.path()).expect("canonical root");
-    let output = run_with_fake_cargo(repository.path(), &["--changed", "src/dep.rs"]);
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let root = root.display();
-    let expected = format!("-p path+file://{root}/crates/m#m -p path+file://{root}#rootpkg ");
-    assert!(
-        stdout.contains(&expected),
-        "{stdout}\n{}",
-        stderr_of(&output)
-    );
-}
-
-#[test]
 fn a_source_change_in_a_workspace_with_a_root_package_covers_the_workspace() {
     let output = root_change_with(&[]);
 
-    assert_command(&output, &filtered("-p m -p rootpkg ", ROOT_FILTER, ""));
+    assert_command(&output, &filtered("--workspace ", ROOT_FILTER, ""));
 }
 
 #[test]
 fn a_manifest_change_with_a_source_change_covers_the_workspace() {
     let output = root_change_with(&["--changed", "Cargo.toml"]);
 
-    assert_command(&output, &filtered("-p m -p rootpkg ", ROOT_FILTER, ""));
+    assert_command(&output, &filtered("--workspace ", ROOT_FILTER, ""));
 }
 
 #[test]
 fn a_lockfile_change_with_a_source_change_covers_the_workspace() {
     let output = root_change_with(&["--changed", "Cargo.lock"]);
 
-    assert_command(&output, &filtered("-p m -p rootpkg ", ROOT_FILTER, ""));
+    assert_command(&output, &filtered("--workspace ", ROOT_FILTER, ""));
 }
 
 #[test]
@@ -464,11 +448,7 @@ fn a_manifest_path_of_the_root_manifest_still_covers_the_workspace() {
 
     assert_command(
         &output,
-        &filtered(
-            "-p m -p rootpkg ",
-            ROOT_FILTER,
-            " --manifest-path Cargo.toml",
-        ),
+        &filtered("--workspace ", ROOT_FILTER, " --manifest-path Cargo.toml"),
     );
 }
 
@@ -476,10 +456,7 @@ fn a_manifest_path_of_the_root_manifest_still_covers_the_workspace() {
 fn a_package_name_after_the_filter_separator_is_not_a_package_flag() {
     let output = root_change_with_user_args(&["--", "-p"]);
 
-    assert_command(
-        &output,
-        &filtered("-p m -p rootpkg ", ROOT_FILTER, " -- -p"),
-    );
+    assert_command(&output, &filtered("--workspace ", ROOT_FILTER, " -- -p"));
 }
 
 #[test]
@@ -524,15 +501,12 @@ fn the_full_suite_fallback_without_a_package_flag_covers_the_workspace() {
 }
 
 #[test]
-fn a_virtual_workspace_covers_the_workspace() {
+fn a_virtual_workspace_gets_no_package_argument() {
     let repository = repository(&virtual_workspace(""));
 
     let output = run_with_fake_cargo(repository.path(), &["--changed", "crates/b/src/dep.rs"]);
 
-    assert_command(
-        &output,
-        &filtered("-p b ", "package(b) & test(/^dep::/)", ""),
-    );
+    assert_command(&output, &filtered("", "package(b) & test(/^dep::/)", ""));
 }
 
 #[test]
@@ -649,35 +623,6 @@ fn a_real_run_keeps_the_tests_that_feature_unification_would_compile_out() {
     let stderr = stderr_of(&output);
     assert!(stderr.contains("FAIL"), "{stderr}");
     assert!(stderr.contains("tests::lenient"), "{stderr}");
-}
-
-#[test]
-fn a_real_run_does_not_build_a_member_without_a_selected_test() {
-    if !real_nextest_enabled() {
-        return;
-    }
-    let mut files = virtual_workspace("default-members = [\"crates/a\", \"crates/b\"]\n")
-        .into_iter()
-        .map(|(path, content)| {
-            (
-                path,
-                content.replace(
-                    "members = [\"crates/a\", \"crates/b\"]\n",
-                    "members = [\"crates/a\", \"crates/b\", \"crates/c\"]\n",
-                ),
-            )
-        })
-        .collect::<Vec<_>>();
-    files.push(("crates/c/Cargo.toml".into(), manifest("c", "")));
-    files.push((
-        "crates/c/src/lib.rs".into(),
-        "compile_error!(\"c does not build\");\n".into(),
-    ));
-    let repository = repository(&files);
-
-    let output = run_with_real_cargo(repository.path(), &["--changed", "crates/a/src/dep.rs"]);
-
-    assert!(output.status.success(), "{}", stderr_of(&output));
 }
 
 #[test]
@@ -833,91 +778,14 @@ fn a_real_fallback_run_with_a_lone_exclude_flag_runs_the_workspace_without_the_e
     assert_eq!(output.status.code(), Some(0), "{stderr}");
 }
 
-fn assert_covers_the_workspace(user_args: &[&str]) {
-    let output = root_change_with_user_args(user_args);
-
-    let mut expected = filtered("--workspace ", ROOT_FILTER, "");
-    for arg in user_args {
-        expected.push(' ');
-        expected.push_str(arg);
-    }
-    assert_command(&output, &expected);
-}
-
 #[test]
-fn a_feature_flag_of_the_user_keeps_the_workspace_flag() {
-    for flags in [
-        &["--features", "integration"][..],
-        &["--features=integration"],
-        &["-F", "integration"],
-        &["-Fintegration"],
-        &["-rF", "integration"],
-    ] {
-        assert_covers_the_workspace(flags);
-    }
-}
-
-#[test]
-fn a_target_flag_of_the_user_keeps_the_workspace_flag() {
-    for flags in [
-        &["--lib"][..],
-        &["--bin", "tool"],
-        &["--bin=tool"],
-        &["--bins"],
-        &["--test", "smoke"],
-        &["--test=smoke"],
-        &["--tests"],
-        &["--example", "demo"],
-        &["--examples"],
-        &["--bench", "speed"],
-        &["--benches"],
-    ] {
-        assert_covers_the_workspace(flags);
-    }
-}
-
-#[test]
-fn a_filterset_of_the_user_keeps_the_workspace_flag() {
-    for flags in [
-        &["-E", "test(x)"][..],
-        &["-Etest(x)"],
-        &["--filterset", "test(x)"],
-        &["--filterset=test(x)"],
-        &["--filter-expr", "test(x)"],
-    ] {
-        assert_covers_the_workspace(flags);
-    }
-}
-
-#[test]
-fn flags_that_name_no_package_target_or_feature_keep_one_flag_for_each_package() {
-    for flags in [
-        &["--release"][..],
-        &["--all-targets"],
-        &["-r", "--no-fail-fast"],
-        &["--", "--lib"],
-    ] {
-        let output = root_change_with_user_args(flags);
-
-        assert_command(
-            &output,
-            &filtered(
-                "-p m -p rootpkg ",
-                ROOT_FILTER,
-                &format!(" {}", flags.join(" ")),
-            ),
-        );
-    }
-}
-
-#[test]
-fn a_cargo_metadata_file_alone_keeps_one_flag_for_each_package() {
+fn a_cargo_metadata_file_alone_is_no_reused_build() {
     let output = root_change_with_user_args(&["--cargo-metadata", "metadata.json"]);
 
     assert_command(
         &output,
         &filtered(
-            "-p m -p rootpkg ",
+            "--workspace ",
             ROOT_FILTER,
             " --cargo-metadata metadata.json",
         ),
@@ -1010,4 +878,115 @@ fn a_real_run_with_an_excluded_package_and_a_package_choice_passes() {
     );
 
     assert!(output.status.success(), "{}", stderr_of(&output));
+}
+
+#[test]
+fn a_member_in_the_default_members_gets_no_package_argument() {
+    let repository = repository(&virtual_workspace("default-members = [\"crates/a\"]\n"));
+
+    let output = run_with_fake_cargo(repository.path(), &["--changed", "crates/a/src/dep.rs"]);
+
+    assert_command(&output, &filtered("", "package(a) & test(/^dep::/)", ""));
+}
+
+#[test]
+fn a_member_outside_the_default_members_adds_the_workspace_flag() {
+    let repository = repository(&virtual_workspace("default-members = [\"crates/a\"]\n"));
+
+    let output = run_with_fake_cargo(repository.path(), &["--changed", "crates/b/src/dep.rs"]);
+
+    assert_command(
+        &output,
+        &filtered("--workspace ", "package(b) & test(/^dep::/)", ""),
+    );
+}
+
+#[test]
+fn a_root_and_a_member_in_the_default_members_get_no_package_argument() {
+    let files: Vec<(String, String)> = root_workspace()
+        .into_iter()
+        .map(|(path, content)| {
+            let content = content.replace(
+                "members = [\"crates/m\"]\n",
+                "members = [\"crates/m\"]\ndefault-members = [\".\", \"crates/*\"]\n",
+            );
+            (path, content)
+        })
+        .collect();
+    let repository = repository(&files);
+
+    let output = run_with_fake_cargo(repository.path(), &["--changed", "src/dep.rs"]);
+
+    assert_command(&output, &filtered("", ROOT_FILTER, ""));
+}
+
+fn workspace_where_a_dependent_enables_a_feature(
+    features: &str,
+    dependency: &str,
+) -> Vec<(String, String)> {
+    let mut files = virtual_workspace("");
+    for (path, content) in &mut files {
+        match path.as_str() {
+            "crates/a/Cargo.toml" => content.push_str(features),
+            "crates/b/Cargo.toml" => content.push_str(dependency),
+            "crates/a/src/dep.rs" => {
+                *content = "pub fn value() {}\n\n#[cfg(all(test, feature = \"extra\"))]\nmod tests {\n    #[test]\n    fn extra_only() {\n        assert_eq!(1, 2);\n    }\n}\n".to_string();
+            }
+            "crates/b/src/lib.rs" | "crates/b/src/dep.rs" => content.clear(),
+            _ => {}
+        }
+    }
+    files
+}
+
+fn run_after_a_change_of_a(repository: &TempDir, user_args: &[&str]) -> Output {
+    let path = repository.path().join("crates/a/src/dep.rs");
+    let content = std::fs::read_to_string(&path).expect("source");
+    write(
+        &path,
+        &content.replace("value() {}", "value() {}\npub fn other() {}"),
+    );
+    let mut args = vec!["--changed", "crates/a/src/dep.rs", "--"];
+    args.extend_from_slice(user_args);
+    run_with_real_cargo(repository.path(), &args)
+}
+
+#[test]
+fn a_real_run_compiles_a_feature_that_a_dependent_enables() {
+    if !real_nextest_enabled() {
+        return;
+    }
+    let repository = repository(&workspace_where_a_dependent_enables_a_feature(
+        "\n[features]\nextra = []\n",
+        "\n[dependencies]\na = { path = \"../a\", features = [\"extra\"] }\n",
+    ));
+
+    let output = run_after_a_change_of_a(&repository, &[]);
+
+    assert!(
+        stderr_of(&output).contains("extra_only"),
+        "{}",
+        stderr_of(&output)
+    );
+    assert!(!output.status.success(), "{}", stderr_of(&output));
+}
+
+#[test]
+fn a_real_run_without_default_features_keeps_a_feature_that_a_dependent_enables() {
+    if !real_nextest_enabled() {
+        return;
+    }
+    let repository = repository(&workspace_where_a_dependent_enables_a_feature(
+        "\n[features]\ndefault = [\"extra\"]\nextra = []\n",
+        "\n[dependencies]\na = { path = \"../a\" }\n",
+    ));
+
+    let output = run_after_a_change_of_a(&repository, &["--no-default-features"]);
+
+    assert!(
+        stderr_of(&output).contains("extra_only"),
+        "{}",
+        stderr_of(&output)
+    );
+    assert!(!output.status.success(), "{}", stderr_of(&output));
 }
