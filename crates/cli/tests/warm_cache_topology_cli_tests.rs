@@ -354,3 +354,130 @@ fn warm_cache_sees_a_wider_glob_in_an_untracked_pnpm_workspace_file() {
         APP_TEST_FILE,
     );
 }
+
+fn assert_extended_edit_reaches_the_warm_run(config: &str, up: &str, extra: &[(&str, &str)]) {
+    let before = alias_config(&format!("{up}libs/a/v"));
+    let repo = alias_repository(&[extra, &[(config, before.as_str())]].concat());
+
+    assert_edit_reaches_the_warm_run(
+        &repo,
+        (config, &alias_config(&format!("{up}libs/b/v"))),
+        "libs/b/v.ts",
+        APP_TEST_FILE,
+    );
+}
+
+#[test]
+fn warm_cache_sees_an_edit_of_a_config_in_an_extends_array() {
+    assert_extended_edit_reaches_the_warm_run(
+        "apps/app/base.json",
+        "../../",
+        &[("apps/app/tsconfig.json", r#"{"extends":["./base.json"]}"#)],
+    );
+}
+
+#[test]
+fn warm_cache_sees_an_edit_of_a_config_extended_without_a_suffix() {
+    assert_extended_edit_reaches_the_warm_run(
+        "apps/app/base.json",
+        "../../",
+        &[("apps/app/tsconfig.json", r#"{"extends":"./base"}"#)],
+    );
+}
+
+#[test]
+fn warm_cache_sees_an_edit_of_the_config_of_an_extended_folder() {
+    assert_extended_edit_reaches_the_warm_run(
+        "apps/app/configs/tsconfig.json",
+        "../../../",
+        &[("apps/app/tsconfig.json", r#"{"extends":"./configs"}"#)],
+    );
+}
+
+#[test]
+fn warm_cache_sees_an_edit_of_a_config_extended_from_a_package_subpath() {
+    assert_extended_edit_reaches_the_warm_run(
+        "libs/tsconfig/base.json",
+        "../",
+        &[
+            ("package.json", ROOT_WORKSPACES),
+            ("apps/app/package.json", r#"{"name":"app"}"#),
+            ("libs/tsconfig/package.json", r#"{"name":"@acme/tsconfig"}"#),
+            (
+                "apps/app/tsconfig.json",
+                r#"{"extends":"@acme/tsconfig/base.json"}"#,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn warm_cache_sees_an_edit_of_a_config_extended_from_a_subpath_import() {
+    assert_extended_edit_reaches_the_warm_run(
+        "apps/app/base.json",
+        "../../",
+        &[
+            (
+                "apps/app/package.json",
+                r##"{"name":"app","imports":{"#base":"./base.json"}}"##,
+            ),
+            ("apps/app/tsconfig.json", r##"{"extends":"#base"}"##),
+        ],
+    );
+}
+
+#[test]
+fn warm_cache_sees_an_edit_of_a_config_extended_by_a_tsconfig_with_a_bom() {
+    assert_extended_edit_reaches_the_warm_run(
+        "apps/app/base.json",
+        "../../",
+        &[(
+            "apps/app/tsconfig.json",
+            "\u{feff}{\"extends\":\"./base.json\"}",
+        )],
+    );
+}
+
+#[test]
+fn warm_cache_sees_an_edit_at_the_end_of_a_long_extends_chain() {
+    let links: Vec<(String, String)> = (1..12)
+        .map(|n| {
+            (
+                format!("apps/app/c{n}.json"),
+                format!("{{\"extends\":\"./c{}.json\"}}", n + 1),
+            )
+        })
+        .collect();
+    let mut extra = vec![("apps/app/tsconfig.json", r#"{"extends":"./c1.json"}"#)];
+    extra.extend(
+        links
+            .iter()
+            .map(|(path, text)| (path.as_str(), text.as_str())),
+    );
+
+    assert_extended_edit_reaches_the_warm_run("apps/app/c12.json", "../../", &extra);
+}
+
+#[test]
+fn warm_cache_sees_an_edit_of_a_referenced_project_config() {
+    let config = |target: &str| {
+        format!(
+            "{{\"compilerOptions\":{{\"composite\":true,\"paths\":{{\"@x/v\":[\"{target}\"]}}}},\"include\":[\"src\"]}}"
+        )
+    };
+    let before = config("../../libs/a/v");
+    let repo = alias_repository(&[
+        (
+            "apps/app/tsconfig.json",
+            r#"{"files":[],"references":[{"path":"./app.json"}]}"#,
+        ),
+        ("apps/app/app.json", &before),
+    ]);
+
+    assert_edit_reaches_the_warm_run(
+        &repo,
+        ("apps/app/app.json", &config("../../libs/b/v")),
+        "libs/b/v.ts",
+        APP_TEST_FILE,
+    );
+}
