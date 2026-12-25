@@ -32,7 +32,14 @@ def affected(side, tree, changed, cold, flags=()):
     try:
         return {entry["path"] for entry in json.loads(done.stdout)["data"]["files"]}
     except (ValueError, KeyError, TypeError):
-        print(f"error: {side} {tree} exit {done.returncode}: {(done.stderr or done.stdout)[-500:]}", flush=True)
+        try:
+            report = json.loads(done.stdout)
+            summary = {key: value for key, value in report.items() if key != "data"}
+            summary.update({key: str(value)[:600] for key, value in report.get("data", {}).items() if key != "timing"})
+        except (ValueError, AttributeError):
+            summary = done.stdout[:600]
+        head = git(tree, "rev-parse", "HEAD")[:10]
+        print(f"error: {side} {tree} at {head} cold={cold} exit {done.returncode}: {summary} {done.stderr[-600:]}", flush=True)
         return None
 
 
