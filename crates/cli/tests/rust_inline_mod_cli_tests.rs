@@ -333,3 +333,15 @@ fn rust_two_declarations_of_one_module_in_an_inline_mod_under_different_cfg_keep
         &["m/x.rs", "m/y.rs"],
     );
 }
+
+#[test]
+fn rust_path_attribute_inside_nested_inline_mods_resolves_in_the_nested_folder() {
+    let lib = "pub mod a {\n    pub mod c {\n        #[path = \"x.rs\"]\n        pub mod b;\n    }\n}\npub use a::c::b::*;\n";
+    let repo = crate_with(&[("lib.rs", lib), ("a/c/x.rs", THING), ("x.rs", THING)]);
+
+    let selected = selection(repo.path(), "crates/fixture/src/a/c/x.rs");
+    let unrelated = selection(repo.path(), "crates/fixture/src/x.rs");
+
+    assert_eq!(selected, selected_with_dependents(&["a/c/x.rs", "lib.rs"]));
+    assert_eq!(unrelated, paths(&["crates/fixture/src/x.rs"]));
+}
