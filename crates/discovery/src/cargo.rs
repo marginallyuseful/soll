@@ -210,6 +210,17 @@ pub fn cargo_member_dirs(root: &Path, vfs: &dyn Vfs) -> Option<Vec<PathBuf>> {
     Some(members)
 }
 
+pub fn cargo_member_packages(root: &Path, vfs: &dyn Vfs) -> BTreeMap<String, PathBuf> {
+    cargo_member_dirs(root, vfs)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|dir| {
+            let manifest = read_manifest(&dir.join("Cargo.toml"), vfs)?;
+            Some((manifest.package?.name, dir))
+        })
+        .collect()
+}
+
 pub fn cargo_root_has_workspace(root: &Path, vfs: &dyn Vfs) -> bool {
     read_manifest(&root.join("Cargo.toml"), vfs)
         .is_some_and(|manifest| manifest.workspace.is_some())

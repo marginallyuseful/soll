@@ -43,11 +43,15 @@ cargo nextest-soll --base HEAD~1 -- --no-fail-fast --retries 2
 
 ## Package selection
 
-A filtered run passes `--workspace` to `cargo nextest run` when the root `Cargo.toml` has a `[workspace]` table. Then a member that is not the root package, or that is outside `default-members`, runs its selected tests. The full-suite fallback always passes `--workspace`.
+A filtered run passes one `-p` for each package with a selected test when the root `Cargo.toml` has a `[workspace]` table. Then a member that is not the root package, or that is outside `default-members`, runs its selected tests, and cargo does not build the other members. The run passes `--workspace` instead when the filter names a package that is no member, or when you give `--exclude`. The full-suite fallback passes `--workspace`.
 
-The adapter adds no `--workspace` when the arguments after `--` contain one of these:
+With `--archive-file`, `--binaries-metadata` or `--cargo-metadata` after `--`, the adapter adds no package argument, because nextest reads the packages from the reused build.
 
-- `-p` or `--package`
+The adapter reads only the `Cargo.toml` of the current folder. Run it from the folder of the workspace manifest.
+
+The adapter adds no `-p` and no `--workspace` when the arguments after `--` contain one of these. Your choice of packages then decides which tests run, also in the fallback.
+
+- `-p` or `--package`, also joined to `-r` or `-v`
 - `--workspace` or `--all`
 - `--manifest-path` of a manifest that is not the root manifest
 

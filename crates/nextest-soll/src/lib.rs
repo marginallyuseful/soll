@@ -4,7 +4,7 @@
 //! The binary entry point in `main.rs` uses this to build the nextest
 //! filter expression from soll graph annotations.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
 /// The action nextest-soll should take based on filter composition results.
@@ -111,6 +111,31 @@ pub fn extract_package_name(filter: &str) -> Option<String> {
     Some(rest[..end].to_owned())
 }
 
+pub fn filter_packages(filter: &str) -> BTreeSet<&str> {
+    filter
+        .split("package(")
+        .skip(1)
+        .filter_map(|rest| rest.split_once(')').map(|(name, _)| name))
+        .collect()
+}
+
+pub fn package_spec(dir: &Path, name: &str) -> String {
+    let path = dir
+        .to_string_lossy()
+        .replace('\\', "/")
+        .replace('%', "%25")
+        .replace(' ', "%20")
+        .replace('#', "%23")
+        .replace('?', "%3F");
+    let separator = if path.starts_with('/') { "" } else { "/" };
+    format!("path+file://{separator}{path}#{name}")
+}
+
+fn has_package_in_short_flags(arg: &str) -> bool {
+    arg.strip_prefix('-')
+        .is_some_and(|flags| flags.trim_start_matches(['r', 'v']).starts_with('p'))
+}
+
 pub fn user_chose_packages(nextest_args: &[String], root: &Path) -> bool {
     let mut args = nextest_args
         .iter()
@@ -124,7 +149,7 @@ pub fn user_chose_packages(nextest_args: &[String], root: &Path) -> bool {
             _ => match arg.strip_prefix("--manifest-path=") {
                 Some(path) => names_other_manifest(path, root),
                 None => {
-                    arg.starts_with("-p")
+                    has_package_in_short_flags(arg)
                         || matches!(arg, "--package" | "--workspace" | "--all")
                         || arg.starts_with("--package=")
                 }
@@ -142,5 +167,28 @@ fn names_other_manifest(path: &str, root: &Path) -> bool {
     match (root.join(path).canonicalize(), own.canonicalize()) {
         (Ok(named), Ok(own)) => named != own,
         _ => true,
+    }
+}
+
+#[cfg(test)]
+mod package_tests {
+    use super::*;
+
+    #[test]
+    fn every_package_of_a_filter_is_in_the_package_list() {
+        let filter = "package(a) & test(/^x::/) | package(b-c) | package(a) & binary(it)";
+
+        assert_eq!(
+            filter_packages(filter).into_iter().collect::<Vec<_>>(),
+            ["a", "b-c"]
+        );
+    }
+
+    #[test]
+    fn a_package_spec_encodes_the_characters_that_a_url_reserves() {
+        assert_eq!(
+            package_spec(Path::new("/a b/c#d"), "m"),
+            "path+file:///a%20b/c%23d#m"
+        );
     }
 }
