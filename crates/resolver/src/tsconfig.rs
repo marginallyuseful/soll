@@ -181,6 +181,27 @@ struct TsconfigChain {
 
 /// Inner recursive implementation with depth tracking to prevent
 /// infinite loops from circular `extends` references.
+pub fn extends_targets(tsconfig_path: &Path, vfs: &dyn Vfs) -> Vec<PathBuf> {
+    let mut targets = Vec::new();
+    let mut current = tsconfig_path.to_path_buf();
+    for _ in 0..MAX_EXTENDS_DEPTH {
+        let Some(extends) = vfs
+            .read_to_string(&current)
+            .ok()
+            .and_then(|content| {
+                serde_json::from_str::<serde_json::Value>(&soll_core::jsonc::strip_jsonc(&content))
+                    .ok()
+            })
+            .and_then(|raw| raw.get("extends")?.as_str().map(str::to_owned))
+        else {
+            break;
+        };
+        current = normalize_path(&current.with_file_name(extends));
+        targets.push(current.clone());
+    }
+    targets
+}
+
 fn parse_tsconfig_chain(
     tsconfig_path: &Path,
     vfs: &dyn Vfs,
