@@ -286,3 +286,50 @@ fn rust_use_of_a_path_after_an_inline_mod_declaring_the_same_path_keeps_both_edg
 fn rust_super_use_of_a_path_before_an_inline_mod_declaring_the_same_path_keeps_both_edges() {
     assert_use_and_inline_mod_keep_their_edges("foo/mod.rs", FOO_SUPER_USE_THEN_INLINE);
 }
+
+const LIB_CFG_SPLIT: &str =
+    "#[cfg(a)]\npub mod x;\n#[cfg(not(a))]\n#[path = \"y.rs\"]\npub mod x;\n";
+const LIB_CFG_SPLIT_IN_INLINE: &str = "pub mod m {\n    #[cfg(a)]\n    pub mod x;\n    #[cfg(not(a))]\n    #[path = \"y.rs\"]\n    pub mod x;\n}\n";
+
+fn assert_two_declarations_of_one_name_keep_their_edges(sources: &[(&str, &str)], files: &[&str]) {
+    let repo = crate_with(sources);
+
+    for file in files {
+        assert_eq!(
+            selection(repo.path(), &format!("crates/fixture/src/{file}")),
+            selected_with_dependents(&[file, "lib.rs"]),
+            "{file} keeps its edge"
+        );
+    }
+    assert_eq!(
+        selection(repo.path(), "crates/fixture/src/z.rs"),
+        paths(&["crates/fixture/src/z.rs"]),
+        "the control file is not reached"
+    );
+}
+
+#[test]
+fn rust_two_declarations_of_one_module_under_different_cfg_keep_their_edges() {
+    assert_two_declarations_of_one_name_keep_their_edges(
+        &[
+            ("lib.rs", LIB_CFG_SPLIT),
+            ("x.rs", THING),
+            ("y.rs", THING),
+            ("z.rs", THING),
+        ],
+        &["x.rs", "y.rs"],
+    );
+}
+
+#[test]
+fn rust_two_declarations_of_one_module_in_an_inline_mod_under_different_cfg_keep_their_edges() {
+    assert_two_declarations_of_one_name_keep_their_edges(
+        &[
+            ("lib.rs", LIB_CFG_SPLIT_IN_INLINE),
+            ("m/x.rs", THING),
+            ("m/y.rs", THING),
+            ("z.rs", THING),
+        ],
+        &["m/x.rs", "m/y.rs"],
+    );
+}
