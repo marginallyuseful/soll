@@ -14,7 +14,9 @@ use crate::custom::traits::{
 /// Each key is `<kind>:<path>` and each value is the macro name. The kind is
 /// `Relative` (a path relative to the directory of the file), `Manifest` (a path
 /// below `CARGO_MANIFEST_DIR`), `OutDir` (an argument that names `OUT_DIR`) or `Unresolved`
-/// (any other argument, kept as its source text).
+/// (any other argument, kept as its source text). An include in a `macro_rules!`
+/// body has the key `Macro:<macro>:<kind>:<path>`, and each other macro call of the
+/// file has the key `Call:<macro>`.
 pub const RUST_INCLUDES: AnnotationKey<HashMap<String, String>> =
     AnnotationKey::new("rust.includes", TypeTag::HashMapStringString);
 
@@ -68,18 +70,25 @@ impl FactCollector for RustIncludeCollector {
 }
 
 fn collect_includes(root: Node<'_>, source: &[u8], includes: &mut HashMap<String, String>) {
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
+    let mut stack: Vec<(Node<'_>, Option<&str>)> = vec![(root, None)];
+    while let Some((node, macro_body)) = stack.pop() {
         let mut cursor = node.walk();
         let children: Vec<Node<'_>> = node.children(&mut cursor).collect();
+        let mut body = macro_body;
         match node.kind() {
+            "macro_definition" => {
+                body = node
+                    .child_by_field_name("name")
+                    .and_then(|n| text(n, source))
+                    .or(macro_body);
+            }
             "macro_invocation" => {
                 if let (Some(name), Some(arguments)) = (
                     node.child_by_field_name("macro")
                         .and_then(|n| text(n, source)),
                     children.iter().find(|c| c.kind() == "token_tree"),
                 ) {
-                    record_call(name, *arguments, source, includes);
+                    record_call(name, *arguments, source, macro_body, includes);
                 }
             }
             "token_tree" => {
@@ -89,14 +98,14 @@ fn collect_includes(root: Node<'_>, source: &[u8], includes: &mut HashMap<String
                         && window[2].kind() == "token_tree"
                     {
                         if let Some(name) = text(window[0], source) {
-                            record_call(name, window[2], source, includes);
+                            record_call(name, window[2], source, macro_body, includes);
                         }
                     }
                 }
             }
             _ => {}
         }
-        stack.extend(children);
+        stack.extend(children.into_iter().map(|child| (child, body)));
     }
 }
 
@@ -108,17 +117,25 @@ fn record_call(
     name: &str,
     arguments: Node<'_>,
     source: &[u8],
+    macro_body: Option<&str>,
     includes: &mut HashMap<String, String>,
 ) {
     let macro_name = name.rsplit("::").next().unwrap_or(name).trim();
     if !INCLUDE_MACROS.contains(&macro_name) {
+        if macro_body.is_none() {
+            includes.insert(format!("Call:{macro_name}"), macro_name.to_owned());
+        }
         return;
     }
     let Some(raw) = text(arguments, source) else {
         return;
     };
     let (kind, path) = classify(raw);
-    includes.insert(format!("{kind}:{path}"), macro_name.to_owned());
+    let key = match macro_body {
+        Some(body) => format!("Macro:{body}:{kind}:{path}"),
+        None => format!("{kind}:{path}"),
+    };
+    includes.insert(key, macro_name.to_owned());
 }
 
 #[derive(Debug, PartialEq, Eq)]

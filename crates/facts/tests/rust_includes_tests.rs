@@ -8,6 +8,20 @@ use soll_facts::custom::rust_includes::{RustIncludeCollector, RUST_INCLUDES};
 use soll_facts::custom::traits::{AstContext, CollectorContext};
 
 fn includes(source: &str) -> BTreeMap<String, String> {
+    annotation(source)
+        .into_iter()
+        .filter(|(key, _)| !key.starts_with("Call:"))
+        .collect()
+}
+
+fn calls(source: &str) -> BTreeMap<String, String> {
+    annotation(source)
+        .into_iter()
+        .filter(|(key, _)| key.starts_with("Call:"))
+        .collect()
+}
+
+fn annotation(source: &str) -> BTreeMap<String, String> {
     let mut parser = tree_sitter::Parser::new();
     parser
         .set_language(&tree_sitter_rust::LANGUAGE.into())
@@ -152,16 +166,47 @@ fn a_scoped_macro_name_in_a_function_body_is_recorded() {
 }
 
 #[test]
-fn a_call_in_a_macro_rules_body_is_recorded() {
+fn a_call_in_a_macro_rules_body_is_recorded_with_the_macro_name() {
     assert_eq!(
-        includes("macro_rules! m {\n    () => {\n        include_str!(\"a.txt\")\n    };\n}\n"),
-        entries(&[("Relative:a.txt", "include_str")])
+        annotation("macro_rules! m {\n    () => {\n        include_str!(\"a.txt\")\n    };\n}\n"),
+        entries(&[("Macro:m:Relative:a.txt", "include_str")])
     );
 }
 
 #[test]
-fn a_macro_with_another_name_is_not_recorded() {
-    assert!(includes("fn f() { println!(\"a.txt\"); my_include!(\"b\"); }").is_empty());
+fn a_macro_parameter_in_a_macro_rules_body_is_unresolved_for_the_macro() {
+    assert_eq!(
+        annotation(
+            "macro_rules! m {\n    ($p:literal) => {\n        include_str!($p)\n    };\n}\n"
+        ),
+        entries(&[("Macro:m:Unresolved:$p", "include_str")])
+    );
+}
+
+#[test]
+fn a_call_of_another_macro_in_a_macro_rules_body_is_not_recorded() {
+    assert!(annotation("macro_rules! m {\n    () => {\n        other!()\n    };\n}\n").is_empty());
+}
+
+#[test]
+fn a_macro_with_another_name_is_recorded_as_a_call() {
+    let source = "fn f() { println!(\"a.txt\"); my_include!(\"b\"); }";
+    assert!(includes(source).is_empty());
+    assert_eq!(
+        calls(source),
+        entries(&[
+            ("Call:my_include", "my_include"),
+            ("Call:println", "println")
+        ])
+    );
+}
+
+#[test]
+fn a_scoped_macro_call_is_recorded_with_its_last_segment() {
+    assert_eq!(
+        calls("fn f() -> &'static str { crate::text!() }"),
+        entries(&[("Call:text", "text")])
+    );
 }
 
 #[test]
