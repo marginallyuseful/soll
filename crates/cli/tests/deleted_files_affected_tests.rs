@@ -336,6 +336,22 @@ fn a_committed_deletion_passed_with_changed_and_no_base_selects_the_importers() 
 }
 
 #[test]
+fn a_committed_deletion_without_importer_and_without_base_names_the_base_option() {
+    let root = repository(RELATIVE_FILES);
+    write_file(root.path(), "notes.md", "notes\n");
+    git(root.path(), &["add", "--all"]);
+    git(root.path(), &["commit", "--quiet", "-m", "notes"]);
+    commit_deletion(root.path(), &["notes.md"]);
+    let envelope = soll_affected(root.path(), &["--changed", "notes.md", "--task", "test"]);
+
+    assert!(envelope["data"].is_null(), "{envelope}");
+    let message = envelope["errors"][0]["message"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no message: {envelope}"));
+    assert!(message.contains("--base"), "message: {message}");
+}
+
+#[test]
 fn a_changed_path_that_never_existed_keeps_the_not_in_graph_error() {
     let root = repository(RELATIVE_FILES);
     let envelope = soll_affected(
