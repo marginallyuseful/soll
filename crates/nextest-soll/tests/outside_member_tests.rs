@@ -120,3 +120,61 @@ fn a_member_below_the_root_keeps_its_filter() {
     assert!(!stderr.contains("falling back"), "{stderr}");
     assert!(stdout.contains("-E package(x)"), "{stdout}");
 }
+
+fn root_package_with_outside_member() -> (TempDir, std::path::PathBuf) {
+    let outer = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let workspace = outer.path().join("ws");
+    write(
+        &workspace.join("Cargo.toml"),
+        &format!(
+            "{}[workspace]\nmembers = [\"../x\"]\nresolver = \"2\"\n",
+            member_manifest("").replace("name = \"x\"", "name = \"root\"")
+        ),
+    );
+    write(&workspace.join("src/lib.rs"), MEMBER_LIB);
+    write(
+        &outer.path().join("x/Cargo.toml"),
+        &member_manifest("workspace = \"../ws\"\n"),
+    );
+    write(&outer.path().join("x/src/lib.rs"), MEMBER_LIB);
+    git(&workspace, &["init", "-q"]);
+    git(&workspace, &["add", "-A"]);
+    git(&workspace, &["commit", "-qm", "base"]);
+    (outer, workspace)
+}
+
+#[test]
+fn the_full_suite_of_a_root_package_with_an_outside_member_covers_the_workspace() {
+    let (_outer, workspace) = root_package_with_outside_member();
+
+    let output = run_with_fake_cargo(&workspace, &["--changed", "../x/src/lib.rs"]);
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert!(stderr.contains("falling back to full suite"), "{stderr}");
+    assert_eq!(
+        stdout.trim(),
+        "fake-cargo nextest run --workspace",
+        "{stdout}"
+    );
+}
+
+#[test]
+fn the_full_suite_fallback_does_not_repeat_a_workspace_flag_of_the_caller() {
+    let (_outer, workspace) = root_package_with_outside_member();
+
+    let output = run_with_fake_cargo(
+        &workspace,
+        &["--changed", "../x/src/lib.rs", "--", "--workspace"],
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert_eq!(
+        stdout.trim(),
+        "fake-cargo nextest run --workspace",
+        "{stdout}"
+    );
+}
