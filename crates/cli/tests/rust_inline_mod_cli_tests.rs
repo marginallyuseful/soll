@@ -237,3 +237,52 @@ fn rust_inline_mod_with_a_path_attribute_does_not_select_the_folder_of_its_name(
 
     assert_eq!(selected, paths(&["crates/fixture/src/a/b.rs"]));
 }
+
+const LIB_WITH_A_AND_FOO: &str = "pub mod a;\npub mod foo;\n";
+const A_MOD: &str = "pub mod b;\n";
+const FOO_USE_THEN_INLINE: &str = "use crate::a::b;\n\n#[cfg(test)]\nmod a {\n    mod b;\n}\n";
+const FOO_INLINE_THEN_USE: &str = "#[cfg(test)]\nmod a {\n    mod b;\n}\n\nuse crate::a::b;\n";
+const FOO_SUPER_USE_THEN_INLINE: &str =
+    "use super::a::b;\n\n#[cfg(test)]\nmod a {\n    mod b;\n}\n";
+
+fn assert_use_and_inline_mod_keep_their_edges(declaring_file: &str, declaring_source: &str) {
+    let repo = crate_with(&[
+        ("lib.rs", LIB_WITH_A_AND_FOO),
+        ("a/mod.rs", A_MOD),
+        ("a/b.rs", THING),
+        (declaring_file, declaring_source),
+        ("foo/a/b.rs", THING),
+        ("b.rs", THING),
+    ]);
+
+    assert_eq!(
+        selection(repo.path(), "crates/fixture/src/a/b.rs"),
+        selected_with_dependents(&["a/b.rs", "a/mod.rs", declaring_file, "lib.rs"]),
+        "the use path reaches a/b.rs"
+    );
+    assert_eq!(
+        selection(repo.path(), "crates/fixture/src/foo/a/b.rs"),
+        selected_with_dependents(&[declaring_file, "foo/a/b.rs", "lib.rs"]),
+        "the inline mod reaches foo/a/b.rs"
+    );
+    assert_eq!(
+        selection(repo.path(), "crates/fixture/src/b.rs"),
+        paths(&["crates/fixture/src/b.rs"]),
+        "the control file is not reached"
+    );
+}
+
+#[test]
+fn rust_use_of_a_path_before_an_inline_mod_declaring_the_same_path_keeps_both_edges() {
+    assert_use_and_inline_mod_keep_their_edges("foo.rs", FOO_USE_THEN_INLINE);
+}
+
+#[test]
+fn rust_use_of_a_path_after_an_inline_mod_declaring_the_same_path_keeps_both_edges() {
+    assert_use_and_inline_mod_keep_their_edges("foo.rs", FOO_INLINE_THEN_USE);
+}
+
+#[test]
+fn rust_super_use_of_a_path_before_an_inline_mod_declaring_the_same_path_keeps_both_edges() {
+    assert_use_and_inline_mod_keep_their_edges("foo/mod.rs", FOO_SUPER_USE_THEN_INLINE);
+}
