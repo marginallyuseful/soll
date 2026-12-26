@@ -600,6 +600,7 @@ fn scan_commands(text: &str, bases: Vec<Base>, paths: &mut Vec<RunPath>) {
             Token::Redirect { output } => redirected = output,
             Token::Word(word) if std::mem::take(&mut redirected) => {
                 scan_nested(&word, &scan, paths);
+                scan.add_file_token(&word.text, false, false, paths);
             }
             Token::NextCommand => {
                 at_command = true;
