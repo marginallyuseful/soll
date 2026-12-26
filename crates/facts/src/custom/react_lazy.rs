@@ -5,11 +5,12 @@
 //! `ImportAction::Add`. The visitor is the generated `oxc_ast_visit::Visit`
 //! walk, so an `import()` gives an edge in every syntactic position.
 
-use oxc_ast::ast::ImportExpression;
+use oxc_ast::ast::{Expression, ImportExpression};
 use oxc_ast_visit::{walk, Visit};
 use oxc_span::GetSpan;
 use soll_core::{category::Language, DiagnosticBag, Interner, ModuleSpecifier, Span};
 
+use crate::custom::import_pattern::{package_file_pattern, template_pattern, IMPORT_PATTERNS};
 use crate::custom::non_literal::{literal_specifier, NonLiteralSpecifier, NON_LITERAL_IMPORTS};
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector, ImportAction,
@@ -75,11 +76,13 @@ impl FactCollector for ReactLazyCollector {
             interner,
             literal: Vec::new(),
             non_literal: Vec::new(),
+            patterns: Vec::new(),
         };
         visitor.visit_program(program);
         let ImportVisitor {
             literal,
             non_literal,
+            mut patterns,
             ..
         } = visitor;
 
@@ -93,7 +96,19 @@ impl FactCollector for ReactLazyCollector {
         if !non_literal.is_empty() {
             output.annotations.set(&NON_LITERAL_IMPORTS, &non_literal);
         }
+        if !patterns.is_empty() {
+            patterns.sort_unstable();
+            patterns.dedup();
+            output.annotations.set(&IMPORT_PATTERNS, &patterns);
+        }
         output
+    }
+}
+
+fn import_pattern(source: &Expression<'_>) -> Option<String> {
+    match source.get_inner_expression() {
+        Expression::TemplateLiteral(template) => template_pattern(template),
+        other => package_file_pattern(other),
     }
 }
 
@@ -102,6 +117,7 @@ struct ImportVisitor<'s, 'i> {
     interner: &'i mut Interner,
     literal: Vec<(ModuleSpecifier, Span)>,
     non_literal: Vec<NonLiteralSpecifier>,
+    patterns: Vec<String>,
 }
 
 impl<'a> Visit<'a> for ImportVisitor<'_, '_> {
@@ -114,12 +130,15 @@ impl<'a> Visit<'a> for ImportVisitor<'_, '_> {
             Some(specifier) => self
                 .literal
                 .push((ModuleSpecifier::new(self.interner.intern(specifier)), span)),
-            None => self.non_literal.push(NonLiteralSpecifier::at(
-                self.source,
-                span,
-                "import",
-                expression.source.span(),
-            )),
+            None => match import_pattern(&expression.source) {
+                Some(pattern) => self.patterns.push(pattern),
+                None => self.non_literal.push(NonLiteralSpecifier::at(
+                    self.source,
+                    span,
+                    "import",
+                    expression.source.span(),
+                )),
+            },
         }
         walk::walk_import_expression(self, expression);
     }
