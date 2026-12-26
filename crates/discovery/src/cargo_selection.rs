@@ -41,6 +41,8 @@ pub fn cargo_findings(
         vfs,
         changed: changed.iter().cloned().collect(),
         read_base,
+        heads: RefCell::default(),
+        bases: RefCell::default(),
     };
     let mut by_workspace: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
     for path in changed.iter().filter(|path| is_cargo_dependency_file(path)) {
@@ -61,19 +63,34 @@ struct Context<'a> {
     vfs: &'a dyn Vfs,
     changed: BTreeSet<PathBuf>,
     read_base: &'a dyn Fn(&Path) -> Option<String>,
+    heads: RefCell<HashMap<PathBuf, Option<String>>>,
+    bases: RefCell<HashMap<PathBuf, Option<String>>>,
 }
 
 impl Context<'_> {
     fn head(&self, relative: &Path) -> Option<String> {
-        self.vfs.read_to_string(&self.root.join(relative)).ok()
+        if let Some(text) = self.heads.borrow().get(relative) {
+            return text.clone();
+        }
+        let text = self.vfs.read_to_string(&self.root.join(relative)).ok();
+        self.heads
+            .borrow_mut()
+            .insert(relative.to_path_buf(), text.clone());
+        text
     }
 
     fn base(&self, relative: &Path) -> Option<String> {
-        if self.changed.contains(relative) {
-            (self.read_base)(relative)
-        } else {
-            self.head(relative)
+        if !self.changed.contains(relative) {
+            return self.head(relative);
         }
+        if let Some(text) = self.bases.borrow().get(relative) {
+            return text.clone();
+        }
+        let text = (self.read_base)(relative);
+        self.bases
+            .borrow_mut()
+            .insert(relative.to_path_buf(), text.clone());
+        text
     }
 
     fn governing_workspace(&self, path: &Path) -> PathBuf {
