@@ -1177,3 +1177,100 @@ fn relative_import_folder_cli_import_of_ignored_build_output_wins_over_a_file_in
         "export const x = 'gen';\n",
     )]));
 }
+
+fn assert_root_file_change_selects_the_importer(
+    files: &[(&str, &str)],
+    specifier: &str,
+    changed: &str,
+) {
+    let importer = format!("import {{ x }} from '{specifier}';\nx;\n");
+    let mut all = vec![("src/a.test.ts", importer.as_str())];
+    all.extend_from_slice(files);
+    let repository = repository(&all);
+
+    let after = selected(repository.path(), changed);
+    assert!(
+        after.contains("src/a.test.ts"),
+        "a change of {changed} selects src/a.test.ts: {after:?}"
+    );
+}
+
+#[test]
+fn relative_import_folder_cli_root_dirs_target_in_a_folder_named_like_the_specifier_keeps_the_root_file(
+) {
+    assert_root_file_change_selects_the_importer(
+        &[
+            (
+                "tsconfig.json",
+                r#"{ "compilerOptions": { "rootDirs": ["src", "src/x"], "allowImportingTsExtensions": true, "noEmit": true } }"#,
+            ),
+            ("src/x/x.ts", "export const x = 'nested';\n"),
+            ("x.ts", "export const x = 'root';\n"),
+        ],
+        "./x.ts",
+        "x.ts",
+    );
+}
+
+#[test]
+fn relative_import_folder_cli_declaration_from_another_root_dir_keeps_the_runtime_sibling_of_the_root_file(
+) {
+    assert_root_file_change_selects_the_importer(
+        &[
+            ("tsconfig.json", SRC_GEN_TSCONFIG),
+            ("gen/x.d.ts", "export declare const x: string;\n"),
+            ("x.d.ts", "export declare const x: string;\n"),
+            ("x.js", "export const x = 'root';\n"),
+        ],
+        "./x.d.ts",
+        "x.js",
+    );
+}
+
+#[test]
+fn relative_import_folder_cli_own_declaration_for_a_js_specifier_keeps_the_root_file() {
+    assert_root_file_change_selects_the_importer(
+        &[
+            ("src/x.d.ts", "export declare const x: string;\n"),
+            ("x.js", "export const x = 'root';\n"),
+        ],
+        "./x.js",
+        "x.js",
+    );
+}
+
+#[test]
+fn relative_import_folder_cli_own_declaration_for_an_mjs_specifier_keeps_the_root_file() {
+    assert_root_file_change_selects_the_importer(
+        &[
+            ("src/x.d.mts", "export declare const x: string;\n"),
+            ("x.mjs", "export const x = 'root';\n"),
+        ],
+        "./x.mjs",
+        "x.mjs",
+    );
+}
+
+#[test]
+fn relative_import_folder_cli_own_declaration_for_a_css_specifier_keeps_the_root_file() {
+    assert_root_file_change_selects_the_importer(
+        &[
+            ("src/x.css.d.ts", "export declare const x: string;\n"),
+            ("x.css", ".x { color: red; }\n"),
+        ],
+        "./x.css",
+        "x.css",
+    );
+}
+
+#[test]
+fn relative_import_folder_cli_own_jsx_file_for_a_js_specifier_keeps_the_root_file() {
+    assert_root_file_change_selects_the_importer(
+        &[
+            ("src/x.jsx", "export const x = 'own';\n"),
+            ("x.js", "export const x = 'root';\n"),
+        ],
+        "./x.js",
+        "x.js",
+    );
+}
