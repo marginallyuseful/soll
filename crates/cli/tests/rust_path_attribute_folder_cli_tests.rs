@@ -286,3 +286,30 @@ fn rust_super_use_in_a_child_of_a_path_attribute_file_does_not_select_a_redirect
         "selected: {selected:?}"
     );
 }
+
+#[test]
+fn rust_super_use_in_a_child_of_a_regular_file_module_keeps_the_edge_of_main() {
+    let child = "use super::f;\n\n#[test]\nfn t() {\n    assert_eq!(f(), 3);\n}\n";
+    let glob_child = "use super::*;\n\n#[test]\nfn t() {\n    assert_eq!(f(), 3);\n}\n";
+    let repo = crate_with(&[
+        (
+            "lib.rs",
+            "pub struct Thing;\nmod reg;\n#[path = \"other/x.rs\"]\nmod p;\n",
+        ),
+        ("reg.rs", X_WITH_SUB),
+        ("reg/sub.rs", glob_child),
+        ("other/x.rs", X_WITH_SUB),
+        ("other/sub.rs", child),
+    ]);
+
+    let selected = selection(repo.path(), "crates/fixture/src/reg.rs");
+
+    assert!(
+        selected.contains("crates/fixture/src/reg/sub.rs"),
+        "selected: {selected:?}"
+    );
+    assert!(
+        !selected.contains("crates/fixture/src/other/sub.rs"),
+        "selected: {selected:?}"
+    );
+}
