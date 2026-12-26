@@ -250,8 +250,8 @@ fn a_changed_lib_path_takes_effect_on_the_next_run() {
     assert!(!targets.contains(&"shared/lib/entry.rs".to_string()));
 }
 
-fn reads_of_use_lines(prefix: &str, references: usize) -> (usize, usize) {
-    let mut inner = disk("lib/entry.rs");
+fn reads_of_use_lines(prefix: &str, references: usize, lib_path: &str) -> (usize, Vec<String>) {
+    let mut inner = disk(lib_path);
     let mut interner = Interner::new();
     let mut facts = FactsMap::new();
     let mut calls: Vec<(String, String)> = Vec::new();
@@ -300,7 +300,7 @@ fn reads_of_use_lines(prefix: &str, references: usize) -> (usize, usize) {
     let mut diagnostics = DiagnosticBag::new();
     let mut cache = ReducerCache::new();
     let reducer = RustReducer::new();
-    let mut resolved = 0;
+    let mut resolved: Vec<String> = Vec::new();
     {
         let mut ctx = ReducerContext {
             graph: &mut graph,
@@ -317,10 +317,10 @@ fn reads_of_use_lines(prefix: &str, references: usize) -> (usize, usize) {
         };
         for (specifier, from) in &calls {
             let from = Path::new(from);
-            if let SpecifierResolution::Resolved { .. } =
+            if let SpecifierResolution::Resolved { file_id } =
                 reducer.resolve_specifier(specifier, from, &mut ctx)
             {
-                resolved += 1;
+                resolved.push(file_id.resolve(ctx.interner).to_string());
             }
             reducer.extra_resolutions(specifier, from, &mut ctx);
         }
@@ -329,10 +329,13 @@ fn reads_of_use_lines(prefix: &str, references: usize) -> (usize, usize) {
 }
 
 fn assert_reads_stay_constant(prefix: &str) {
-    let (few, resolved) = reads_of_use_lines(prefix, FEW);
-    let (many, _) = reads_of_use_lines(prefix, MANY);
+    let (few, resolved) = reads_of_use_lines(prefix, FEW, "lib/entry.rs");
+    let (many, _) = reads_of_use_lines(prefix, MANY, "lib/entry.rs");
     assert!(few >= 1, "the manifest was never read");
-    assert!(resolved >= 1, "no use line of {prefix} resolved");
+    assert!(
+        resolved.iter().any(|path| path == "shared/lib/entry.rs"),
+        "no use line of {prefix} resolved to the lib entry"
+    );
     assert_eq!(many, few, "manifest reads grew from {few} to {many}");
 }
 
@@ -349,4 +352,13 @@ fn use_lines_with_a_module_read_the_manifest_as_often_for_more_lines() {
 #[test]
 fn use_lines_of_a_renamed_dependency_read_the_manifest_as_often_for_more_lines() {
     assert_reads_stay_constant("ren");
+}
+
+#[test]
+fn a_changed_lib_path_takes_effect_for_the_use_lines_of_the_next_reducer() {
+    let (_, first) = reads_of_use_lines("shared", FEW, "lib/entry.rs");
+    let (_, second) = reads_of_use_lines("shared", FEW, "other/entry.rs");
+    assert!(first.iter().any(|path| path == "shared/lib/entry.rs"));
+    assert!(second.iter().any(|path| path == "shared/other/entry.rs"));
+    assert!(!second.iter().any(|path| path == "shared/lib/entry.rs"));
 }

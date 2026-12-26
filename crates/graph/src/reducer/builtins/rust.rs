@@ -29,7 +29,7 @@ use soll_discovery::cargo::{build_cargo_crate_map, cargo_package_metadata, Cargo
 use soll_discovery::cargo_legacy::{legacy_cargo_crate_map, legacy_cargo_packages};
 use soll_parser::rust::{GLOB_SPECIFIER_SUFFIX, NESTED_MOD_SPECIFIER_PREFIX};
 use soll_resolver::cargo_targets::{cargo_targets, package_dir_of, package_name, TargetKind};
-use soll_resolver::rust::{DepScope, RustImportKind, RustResolver};
+use soll_resolver::rust::{DepScope, LibEntries, RustImportKind, RustResolver};
 
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{ReducerContext, SpecifierResolution};
@@ -362,6 +362,8 @@ pub struct RustReducer {
 
     /// Crate info per package directory that is not a workspace member.
     standalone_crates: Mutex<HashMap<PathBuf, Option<Arc<CrateInfo>>>>,
+
+    lib_entries: LibEntries,
 }
 
 impl RustReducer {
@@ -376,6 +378,7 @@ impl RustReducer {
             package_dirs: Mutex::new(HashMap::new()),
             candidates: Mutex::new(HashMap::new()),
             standalone_crates: Mutex::new(HashMap::new()),
+            lib_entries: LibEntries::default(),
         }
     }
 
@@ -591,7 +594,7 @@ impl RustReducer {
         if request.kind == RustImportKind::SuperRelative {
             let main = self.main_candidate(request, ctx);
             if let Some(candidate) = main.as_ref().or(candidates.first()) {
-                if let Some(file_id) = super_target_of_main(request, candidate, ctx) {
+                if let Some(file_id) = super_target_of_main(request, &self.lib_entries, candidate, ctx) {
                     if !found.contains(&file_id) {
                         found.push(file_id);
                     }
@@ -608,7 +611,7 @@ impl RustReducer {
         {
             let main = self.main_candidate(request, ctx);
             for candidate in main.iter().chain(&candidates) {
-                if let Some(file_id) = included_mod_alternative(request, candidate, ctx) {
+                if let Some(file_id) = included_mod_alternative(request, &self.lib_entries, candidate, ctx) {
                     if !found.contains(&file_id) {
                         found.push(file_id);
                     }
@@ -751,7 +754,8 @@ impl RustReducer {
             Arc::clone(&candidate.workspace_crates),
             DepScope::Prod,
         )
-        .with_target_roots(candidate.info.target_roots.clone());
+        .with_target_roots(candidate.info.target_roots.clone())
+        .with_lib_entries(self.lib_entries.clone());
         let path = resolver.module_file_of_item(
             &request.module_path,
             &request.from_abs,
@@ -909,7 +913,7 @@ impl RustReducer {
             ModuleFolder::OfDeclaringFile => Arc::default(),
             ModuleFolder::OfLoadingFile => Arc::clone(self.path_loaded_files(ctx)),
         };
-        match candidate_resolver(candidate, path_loaded_files).resolve_with_kind(
+        match candidate_resolver(candidate, path_loaded_files, &self.lib_entries).resolve_with_kind(
             &request.module_path,
             &request.from_abs,
             request.kind,
@@ -925,10 +929,11 @@ impl RustReducer {
 
 fn included_mod_alternative(
     request: &Request,
+    lib_entries: &LibEntries,
     candidate: &Candidate,
     ctx: &mut ReducerContext<'_>,
 ) -> Option<FileId> {
-    let resolved = candidate_resolver(candidate, Arc::default())
+    let resolved = candidate_resolver(candidate, Arc::default(), lib_entries)
         .included_mod_declaration_alternative(
             &request.module_path,
             &request.from_abs,
@@ -943,10 +948,11 @@ fn included_mod_alternative(
 
 fn super_target_of_main(
     request: &Request,
+    lib_entries: &LibEntries,
     candidate: &Candidate,
     ctx: &mut ReducerContext<'_>,
 ) -> Option<FileId> {
-    let resolved = candidate_resolver(candidate, Arc::default())
+    let resolved = candidate_resolver(candidate, Arc::default(), lib_entries)
         .resolve_super_relative_from_grandparent_dir(
             &request.module_path,
             &request.from_abs,
@@ -962,6 +968,7 @@ fn super_target_of_main(
 fn candidate_resolver(
     candidate: &Candidate,
     path_loaded_files: Arc<HashSet<PathBuf>>,
+    lib_entries: &LibEntries,
 ) -> RustResolver {
     RustResolver::new(
         candidate.info.crate_root.clone(),
@@ -971,6 +978,7 @@ fn candidate_resolver(
     )
     .with_target_roots(candidate.info.target_roots.clone())
     .with_path_loaded_files(path_loaded_files)
+    .with_lib_entries(lib_entries.clone())
 }
 
 fn source_resolution(
