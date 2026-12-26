@@ -866,7 +866,11 @@ fn manifest_uses_jest(text: &str) -> bool {
         ]
         .iter()
         .filter_map(|section| manifest.get(*section)?.as_object())
-        .any(|section| section.keys().any(|name| names_jest(name)))
+        .any(|section| {
+            soll_core::json::sorted_entries(section)
+                .iter()
+                .any(|(name, _)| names_jest(name))
+        })
 }
 
 fn repository_uses_jest(ctx: &ReducerContext<'_>) -> bool {
