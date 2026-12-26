@@ -152,7 +152,10 @@ use serde::{Deserialize, Serialize};
 /// - v60: The `rust.path_refs` fact also has a path that starts with a crate name in the argument
 ///   of a macro, in a `macro_rules!` body and in a derive list. Facts and graphs of v59 are
 ///   discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 60;
+/// - v61: A Rust `use crate::..` declaration that no file path resolves, for example a path through
+///   a `#[path]` module, has an edge to the crate root that declares the module tree. The edge
+///   comes from the graph. No stored fact changes. Graphs of v60 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 61;
 
 /// A single key-value annotation entry in the cached format.
 ///
