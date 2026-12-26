@@ -482,11 +482,13 @@ fn an_unknown_name_after_the_o_option_is_the_script() {
 }
 
 #[test]
-fn main_resolves_the_import_through_another_reducer_and_the_edge_stays() {
+fn a_literal_file_keeps_its_edge_when_siblings_with_other_extensions_exist() {
     let others = [
-        ("scripts/gen.js", JS),
-        ("scripts/gen/index.js", JS),
-        ("scripts/gen.js.js", JS),
+        ("scripts/m", JS),
+        ("scripts/m.ts", "export default 1;\n"),
+        ("scripts/m.js", JS),
     ];
-    assert_selects("node scripts/gen.js", &others, "scripts/gen.js", true);
+    assert_selects("node scripts/m", &others, "scripts/m", true);
+    assert_selects("node scripts/m", &others, "scripts/m.js", false);
+    assert_selects("node scripts/m", &others, "scripts/m.ts", false);
 }
