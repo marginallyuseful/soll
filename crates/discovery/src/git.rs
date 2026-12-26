@@ -188,7 +188,7 @@ impl GitSourceDiscovery {
         let listing_ms = listing_start.elapsed().as_millis() as u64;
 
         let diff_start = Instant::now();
-        let changed_files = self.maybe_compute_changed(root, options)?;
+        let changed_files = self.maybe_compute_changed(root, options, &[])?;
         let diff_ms = diff_start.elapsed().as_millis() as u64;
 
         Ok(SourceSnapshot {
@@ -286,6 +286,8 @@ impl GitSourceDiscovery {
             }
         };
         novel_untracked.sort_unstable_by(|left, right| left.1.cmp(&right.1));
+        let untracked_paths: Vec<PathBuf> =
+            novel_untracked.iter().map(|(abs, _)| abs.clone()).collect();
 
         let mut files = tracked;
         let mut relatives = tracked_relatives;
@@ -300,7 +302,7 @@ impl GitSourceDiscovery {
         let listing_ms = listing_start.elapsed().as_millis() as u64;
 
         let diff_start = Instant::now();
-        let changed_files = self.maybe_compute_changed(root, options)?;
+        let changed_files = self.maybe_compute_changed(root, options, &untracked_paths)?;
         let diff_ms = diff_start.elapsed().as_millis() as u64;
 
         Ok(SourceSnapshot {
@@ -318,11 +320,16 @@ impl GitSourceDiscovery {
         &mut self,
         root: &Path,
         options: &DiscoveryOptions,
+        untracked: &[PathBuf],
     ) -> Result<Option<Vec<PathBuf>>, DiscoveryError> {
         match &options.base_ref {
             Some(base_ref) => {
                 let base_ref = base_ref.clone();
-                Ok(Some(self.compute_changed(root, &base_ref, options)?))
+                let mut changed = self.compute_changed(root, &base_ref, options)?;
+                if !crate::ci::is_ci() {
+                    add_working_tree_changes(&mut changed, root, options, untracked);
+                }
+                Ok(Some(changed))
             }
             None => Ok(None),
         }
@@ -546,10 +553,10 @@ impl GitSourceDiscovery {
         if let Ok(merge_base) = Self::compute_merge_base(root, &branch) {
             let mut discoverer = Self::new();
             let options = DiscoveryOptions {
-                base_ref: Some(merge_base),
+                base_ref: Some(merge_base.clone()),
                 ..Default::default()
             };
-            if let Ok(Some(committed)) = discoverer.maybe_compute_changed(root, &options) {
+            if let Ok(committed) = discoverer.compute_changed(root, &merge_base, &options) {
                 for path in committed {
                     if seen.insert(path.clone()) {
                         files.push(path);
@@ -578,6 +585,41 @@ impl GitSourceDiscovery {
 
         Ok(files)
     }
+}
+
+fn add_working_tree_changes(
+    changed: &mut Vec<PathBuf>,
+    root: &Path,
+    options: &DiscoveryOptions,
+    untracked: &[PathBuf],
+) {
+    let mut extra = tracked_paths_that_differ_from_head(root);
+    extra.extend(untracked.iter().cloned());
+    let mut seen: HashSet<PathBuf> = changed.iter().cloned().collect();
+    for path in apply_filters_paths_only(extra, root, options) {
+        if seen.insert(path.clone()) {
+            changed.push(path);
+        }
+    }
+}
+
+fn tracked_paths_that_differ_from_head(root: &Path) -> Vec<PathBuf> {
+    let Ok(output) = Command::new("git")
+        .args(["diff", "--name-only", "--no-renames", "-z", "HEAD"])
+        .current_dir(root)
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    output
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty())
+        .map(|path| root.join(String::from_utf8_lossy(path).as_ref()))
+        .collect()
 }
 
 /// Checks whether the git config has `core.fsmonitor` set to a Watchman hook.
