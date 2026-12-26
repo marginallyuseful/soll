@@ -100,8 +100,11 @@ use serde::{Deserialize, Serialize};
 ///   discarded.
 /// - v41: An import through a relative alias replacement of a Vite or Vitest config has an edge to
 ///   the file of the replacement. Graphs of v40 are discarded.
+/// - v46: A `.css` file with an `@import` has a fact with one side-effect import per `@import`. A
+///   bare stylesheet target resolves next to the importer. The resolution of a stylesheet import
+///   does not depend on the scripts in its folder. Facts and graphs of v41 are discarded.
 /// - v49: A GitHub Actions step that runs a `./` path or names a file in its `run` command has an
-///   edge to that file. Facts and graphs of v41 are discarded.
+///   edge to that file. Facts and graphs of v46 are discarded.
 pub const CACHE_SCHEMA_VERSION: u32 = 49;
 
 /// A single key-value annotation entry in the cached format.
