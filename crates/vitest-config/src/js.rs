@@ -1324,7 +1324,9 @@ fn extract_include_patterns(expr: &Expression<'_>, consts: &Consts) -> Vec<Strin
         append_missing(&mut patterns, &value.patterns);
         let named_or_listed = matches!(
             peel_type_wrappers(expr),
-            Expression::Identifier(_) | Expression::ArrayExpression(_)
+            Expression::Identifier(_)
+                | Expression::ArrayExpression(_)
+                | Expression::ConditionalExpression(_)
         );
         if value.open && named_or_listed {
             append_missing(&mut patterns, &[OPEN_INCLUDE.to_string()]);
@@ -1450,6 +1452,13 @@ fn pattern_value(expr: &Expression<'_>, consts: &Consts, depth: usize) -> Patter
     }
     match expr {
         Expression::Identifier(id) => consts.0.get(id.name.as_str()).cloned().unwrap_or(open),
+        Expression::ConditionalExpression(cond) => {
+            let mut value = pattern_value(&cond.consequent, consts, depth + 1);
+            let other = pattern_value(&cond.alternate, consts, depth + 1);
+            append_missing(&mut value.patterns, &other.patterns);
+            value.open |= other.open;
+            value
+        }
         Expression::ArrayExpression(arr) => {
             let mut value = PatternValue::default();
             for elem in &arr.elements {
