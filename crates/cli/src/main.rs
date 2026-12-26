@@ -670,6 +670,11 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     } else {
         soll_discovery::types::DiscoveryMode::Auto
     };
+    let uncommitted = (args.changed.is_empty()
+        && args.base.is_none()
+        && files_override.is_none()
+        && !soll_discovery::ci::is_ci())
+    .then(|| soll_discovery::GitSourceDiscovery::uncommitted_changes(&cwd));
     let base_config = match SollConfig::load_or_default(&cwd, &OsFs) {
         Ok(loaded) => loaded,
         Err(e) if args.format == AffectedFormat::BazelLabels => return Err(e),
@@ -751,6 +756,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
             candidates: args
                 .changed
                 .iter()
+                .chain(uncommitted.iter().flatten())
                 .filter_map(|path| {
                     soll_core::path::RootRelativePath::from_absolute(&cwd.join(path), &cwd)
                 })
@@ -771,6 +777,8 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     // Determine the changed files (seed set for affected-set BFS).
     let changed_file_paths: Vec<PathBuf> = if !args.changed.is_empty() {
         args.changed.clone()
+    } else if let Some(uncommitted) = uncommitted {
+        uncommitted
     } else {
         snapshot.changed_files.unwrap_or_default()
     };

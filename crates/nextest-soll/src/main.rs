@@ -203,6 +203,8 @@ fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
     // Determine changed files from --changed flag or discovery snapshot.
     let changed_file_paths: Vec<PathBuf> = if !args.changed.is_empty() {
         args.changed.iter().map(PathBuf::from).collect()
+    } else if args.base.is_none() && !soll_discovery::ci::is_ci() {
+        soll_discovery::GitSourceDiscovery::uncommitted_changes(&graph_input.root)
     } else {
         snapshot.changed_files.clone().unwrap_or_default()
     };

@@ -172,3 +172,59 @@ fn a_modified_file_in_ci_keeps_the_committed_selection() {
     write_file(root.path(), "src/b.ts", "export const x = 3;\n");
     assert_eq!(selected_tests(root.path(), &[], true), set(&[]));
 }
+
+fn selected_tests_without_base(root: &Path, ci: bool) -> BTreeSet<String> {
+    let mut tests = BTreeSet::new();
+    for cache in [&[][..], &["--no-cache"][..]] {
+        let mut args = vec!["--task", "test"];
+        args.extend_from_slice(cache);
+        let selected = tests_of(&soll_affected(root, &args, ci));
+        if cache.is_empty() {
+            tests = selected;
+        } else {
+            assert_eq!(selected, tests, "the cached and the fresh run differ");
+        }
+    }
+    tests
+}
+
+#[test]
+fn a_modified_file_without_base_selects_the_tests_that_reach_it() {
+    let root = repository();
+    write_file(root.path(), "src/b.ts", "export const x = 3;\n");
+    assert_eq!(
+        selected_tests_without_base(root.path(), false),
+        set(&["test/a.test.ts"])
+    );
+}
+
+#[test]
+fn a_deleted_file_without_base_selects_the_tests_that_reach_it() {
+    let root = repository();
+    std::fs::remove_file(root.path().join("src/b.ts")).expect("a deletion");
+    assert_eq!(
+        selected_tests_without_base(root.path(), false),
+        set(&["test/a.test.ts"])
+    );
+}
+
+#[test]
+fn an_untracked_test_file_without_base_selects_itself() {
+    let root = repository();
+    write_file(
+        root.path(),
+        "test/new.test.ts",
+        "import { y } from \"../src/a.js\";\nconsole.log(y);\n",
+    );
+    assert_eq!(
+        selected_tests_without_base(root.path(), false),
+        set(&["test/new.test.ts"])
+    );
+}
+
+#[test]
+fn a_modified_file_without_base_in_ci_selects_nothing() {
+    let root = repository();
+    write_file(root.path(), "src/b.ts", "export const x = 3;\n");
+    assert_eq!(selected_tests_without_base(root.path(), true), set(&[]));
+}
