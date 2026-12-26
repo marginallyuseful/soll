@@ -616,7 +616,7 @@ impl RustReducer {
             }
         }
         if found.is_empty() && request.kind == RustImportKind::SuperRelative {
-            found.extend(self.parent_module_file(&request, ctx));
+            found.extend(self.parent_module_file(request, ctx));
         }
         found
     }
