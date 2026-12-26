@@ -155,6 +155,7 @@ fn repository(shape: &Shape) -> TempDir {
 struct Run {
     envelope: serde_json::Value,
     stdout: String,
+    stderr: String,
     wall_ms: f64,
 }
 
@@ -211,13 +212,25 @@ fn run_binary(binary: &Path, root: &Path, args: &[&str]) -> Run {
         .expect("soll runs");
     let wall_ms = start.elapsed().as_secs_f64() * 1000.0;
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     let envelope = serde_json::from_str(&stdout)
         .unwrap_or_else(|error| panic!("soll printed no JSON envelope: {error}: {stdout}"));
     Run {
         envelope,
         stdout,
+        stderr,
         wall_ms,
     }
+}
+
+fn cache_miss_report(first: &Run, second: &Run) -> String {
+    format!(
+        "overlayFallback of the second run: {}\nfactsCache of the second run: {}\nstderr of the first run:\n{}\nstderr of the second run:\n{}",
+        second.envelope["timing"]["overlayFallback"],
+        second.envelope["timing"]["factsCache"],
+        first.stderr,
+        second.stderr
+    )
 }
 
 fn affected(root: &Path, changed: &str, extra: &[&str]) -> Run {
@@ -240,7 +253,11 @@ fn warm_repository() -> TempDir {
     let cold = affected(repository.path(), DATA_FIXTURE, &[]);
     assert!(!cold.graph_cache_hit(), "the first run builds the graph");
     let warm = affected(repository.path(), DATA_FIXTURE, &[]);
-    assert!(warm.graph_cache_hit(), "the second run loads the graph");
+    assert!(
+        warm.graph_cache_hit(),
+        "the second run loads the graph\n{}",
+        cache_miss_report(&cold, &warm)
+    );
     repository
 }
 
@@ -292,8 +309,13 @@ fn warm_graph_cache_has_no_test_path_argument_literals() {
     git(root, &["init", "--quiet"]);
     git(root, &["add", "--all"]);
     git(root, &["commit", "--quiet", "-m", "fixture"]);
-    affected(root, DATA_FIXTURE, &[]);
-    assert!(affected(root, DATA_FIXTURE, &[]).graph_cache_hit());
+    let cold = affected(root, DATA_FIXTURE, &[]);
+    let warm = affected(root, DATA_FIXTURE, &[]);
+    assert!(
+        warm.graph_cache_hit(),
+        "the second run loads the graph\n{}",
+        cache_miss_report(&cold, &warm)
+    );
     let graph = cached_graph(root);
     assert!(
         graph
@@ -363,8 +385,13 @@ fn directory_repository() -> TempDir {
     git(root, &["init", "--quiet"]);
     git(root, &["add", "--all"]);
     git(root, &["commit", "--quiet", "-m", "fixture"]);
-    affected(root, DATA_FIXTURE, &[]);
-    assert!(affected(root, DATA_FIXTURE, &[]).graph_cache_hit());
+    let cold = affected(root, DATA_FIXTURE, &[]);
+    let warm = affected(root, DATA_FIXTURE, &[]);
+    assert!(
+        warm.graph_cache_hit(),
+        "the second run loads the graph\n{}",
+        cache_miss_report(&cold, &warm)
+    );
     repository
 }
 
@@ -452,7 +479,11 @@ fn selection_is_equal_for_cold_warm_and_uncached_runs() {
     let cold = affected(root, DATA_FIXTURE, &[]);
     let warm = affected(root, DATA_FIXTURE, &[]);
     let uncached = affected(root, DATA_FIXTURE, &["--no-cache"]);
-    assert!(warm.graph_cache_hit(), "the warm run loads the graph");
+    assert!(
+        warm.graph_cache_hit(),
+        "the warm run loads the graph\n{}",
+        cache_miss_report(&cold, &warm)
+    );
     assert!(
         cold.selected().contains(EDITED_TEST),
         "the fixture selects its test: {:?}",
