@@ -98,7 +98,9 @@ use serde::{Deserialize, Serialize};
 ///   `rootDirs` of its governing tsconfig or jsconfig. The edge to the repository-root file stays
 ///   until a file next to the importer takes the specifier. Resolutions and graphs of v39 are
 ///   discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 40;
+/// - v41: An import through a relative alias replacement of a Vite or Vitest config has an edge to
+///   the file of the replacement. Graphs of v40 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 41;
 
 /// A single key-value annotation entry in the cached format.
 ///
