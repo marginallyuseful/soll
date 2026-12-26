@@ -948,3 +948,94 @@ fn a_member_without_a_registry_import_does_not_keep_an_unrelated_member() {
     );
     assert_dropped_in_both_tasks(files, "c/src/lib.rs");
 }
+
+#[test]
+fn a_registry_function_with_a_path_built_by_concat_keeps_the_member() {
+    let files = registry_reader_workspace(
+        "use registry_dep::slurp;\n\n#[test]\nfn r() {\n    let path = concat!(\"../\", \"Car\", \"go.lock\");\n    let _ = slurp(path);\n}\n",
+        &[],
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_registry_function_with_a_path_built_by_format_keeps_the_member() {
+    let files = registry_reader_workspace(
+        "use registry_dep::slurp;\n\n#[test]\nfn r() {\n    let path = format!(\"../{}{}.lock\", \"Car\", \"go\");\n    let _ = slurp(&path);\n}\n",
+        &[],
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_registry_function_with_a_path_from_a_build_script_keeps_the_member() {
+    let files = registry_reader_workspace(
+        "use registry_dep::slurp;\n\n#[test]\nfn r() {\n    let _ = slurp(env!(\"LOCK_PATH\"));\n}\n",
+        &[(
+            "c/build.rs",
+            "fn main() {\n    println!(concat!(\"cargo:rustc-env=LOCK_PATH=\", \"../Car\", \"go.lock\"));\n}\n",
+        )],
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_registry_function_with_a_path_from_the_registry_crate_keeps_the_member() {
+    let files = registry_reader_workspace(
+        "#[test]\nfn r() {\n    let _ = registry_dep::read_lock();\n}\n",
+        &[],
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_registry_function_with_a_path_from_the_registry_crate_in_a_variable_keeps_the_member() {
+    let files = registry_reader_workspace(
+        "use registry_dep::{lock_path, slurp};\n\n#[test]\nfn r() {\n    let path = lock_path();\n    let _ = slurp(path);\n}\n",
+        &[],
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_registry_function_with_a_path_from_another_member_keeps_the_member() {
+    let files = with(
+        registry_reader_workspace(
+            "use registry_dep::slurp;\n\n#[test]\nfn r() {\n    let _ = slurp(e::lock_path());\n}\n",
+            &[
+                (
+                    "Cargo.toml",
+                    "[workspace]\nmembers = [\"a\", \"b\", \"c\", \"e\"]\nresolver = \"2\"\n",
+                ),
+                ("e/Cargo.toml", &package("e", "0.1.0", "")),
+                (
+                    "e/src/lib.rs",
+                    "pub fn lock_path() -> String {\n    [\"../\", \"Car\", \"go.lock\"].concat()\n}\n",
+                ),
+            ],
+        ),
+        &[
+            (
+                "c/Cargo.toml",
+                &package(
+                    "c",
+                    "0.1.0",
+                    "[dependencies]\nregistry_dep = \"1\"\ne = { path = \"../e\" }\n",
+                ),
+            ),
+            (
+                "Cargo.lock",
+                &lock(
+                    &[
+                        ("a", "0.1.0", &[]),
+                        ("b", "0.1.0", &["a"]),
+                        ("c", "0.1.0", &["e", "registry_dep"]),
+                        ("e", "0.1.0", &[]),
+                    ],
+                    &[("registry_dep", "1.0.0", "1")],
+                ),
+            ),
+        ],
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
