@@ -559,7 +559,7 @@ struct Word {
 
 enum Token {
     Word(Word),
-    Redirect,
+    Redirect { output: bool },
     NextCommand,
     Open,
     Close,
@@ -593,8 +593,11 @@ fn scan_commands(text: &str, bases: Vec<Base>, paths: &mut Vec<RunPath>) {
     let mut redirected = false;
     let mut tokens = shell_tokens(text).into_iter().peekable();
     while let Some(token) = tokens.next() {
+        if !matches!(token, Token::Word(_) | Token::Redirect { .. }) {
+            redirected = false;
+        }
         match token {
-            Token::Redirect => redirected = true,
+            Token::Redirect { output } => redirected = output,
             Token::Word(word) if std::mem::take(&mut redirected) => {
                 scan_nested(&word, &scan, paths);
             }
@@ -1016,7 +1019,7 @@ fn shell_tokens(text: &str) -> Vec<Token> {
             '&' if next == Some('>') => {
                 finish_word(&mut word, &mut tokens);
                 index += redirect_length(&chars, index + 1);
-                tokens.push(Token::Redirect);
+                tokens.push(Token::Redirect { output: true });
                 flush = false;
             }
             '\n' | ';' | '&' | '|' => {
@@ -1046,8 +1049,8 @@ fn shell_tokens(text: &str) -> Vec<Token> {
                 } else {
                     finish_word(&mut word, &mut tokens);
                 }
+                tokens.push(Token::Redirect { output: c == '>' });
                 index += redirect_length(&chars, index) - 1;
-                tokens.push(Token::Redirect);
                 flush = false;
             }
             c if c.is_whitespace() => {}
