@@ -152,12 +152,17 @@ use serde::{Deserialize, Serialize};
 /// - v60: The `rust.path_refs` fact also has a path that starts with a crate name in the argument
 ///   of a macro, in a `macro_rules!` body and in a derive list. Facts and graphs of v59 are
 ///   discarded.
-/// - v61: A `node` command in a GitHub Actions step has an edge to the file that Node loads for the
+/// - v61: A Vitest config that returns from a loop body has the include, setup and config
+///   references of that return. A config with several returns keeps a typecheck or benchmark
+///   exclude pattern only when every return has it. The `vitest_config` fact changes, so
+///   FACTS_EXTRACTION_VERSION is 30. Facts and graphs of v60 are discarded.
+/// - v62: A `node` command in a GitHub Actions step has an edge to the file that Node loads for the
 ///   named path: the path with `.js`, `.json` or `.node`, the `main` file of the folder, or the
 ///   folder index. The new annotation `gha.run_node` names these paths. The new annotation
 ///   `gha.run_unknown_directory` names a step with a working directory that has an expression.
-///   Facts and graphs of v60 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 61;
+///   The `gha.run_node` fact changes, so FACTS_EXTRACTION_VERSION is 31. Facts and graphs of v61 are
+///   discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 62;
 
 /// A single key-value annotation entry in the cached format.
 ///
