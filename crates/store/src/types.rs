@@ -89,11 +89,21 @@ use serde::{Deserialize, Serialize};
 ///   Facts and graphs of v35 are discarded.
 /// - v37: The generated file of a SvelteKit route, a Nuxt ESLint config or a Prisma client has an edge to the
 ///   files that generate it. Facts and graphs of v36 are discarded.
-/// - v38: An import of `./x.js` has an edge to `x.js` on disk beside its TypeScript edge. An extensionless
+/// - v38: A tsconfig has an edge to a deleted `extends` base that has no tsconfig name, or no
+///   extension. Graphs of v37 are discarded.
+/// - v39: A Rust item path resolves to the longest prefix that names a module file. The
+///   `rust.path_refs` fact has the paths and the `CARGO_BIN_EXE_<name>` names that a Rust file
+///   uses without a top-level `use`. Facts and graphs of v38 are discarded.
+/// - v40: A `./` specifier resolves from the folder of the importing file, then through the
+///   `rootDirs` of its governing tsconfig or jsconfig. The edge to the repository-root file stays
+///   until a file next to the importer takes the specifier. Resolutions and graphs of v39 are
+///   discarded.
+/// - v41: An import of `./x.js` has an edge to `x.js` on disk beside its TypeScript edge. An extensionless
 ///   relative import has an edge to each script beside the resolved file with the same stem when the
-///   default Vite, Node or TypeScript order tries that extension before the extension of the resolved file. An import of `x.d.ts` has an edge to `x.jsx`. An import through tsconfig paths, an alias or a workspace package has the
-///   same sibling edges. Facts and graphs of v37 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 38;
+///   default Vite, Node or TypeScript order tries that extension before the extension of the resolved
+///   file. An import of `x.d.ts` has an edge to `x.jsx`. An import through tsconfig paths, an alias or
+///   a workspace package has the same sibling edges. Facts and graphs of v40 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 41;
 
 /// A single key-value annotation entry in the cached format.
 ///

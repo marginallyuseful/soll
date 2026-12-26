@@ -17,6 +17,7 @@ use crate::reducer::builtins::barrel_classifier::mixes_local_exports_and_reexpor
 use crate::reducer::builtins::resolve_utils::{
     bare_package_name, is_relative_specifier, resolve_relative_base,
 };
+use crate::reducer::builtins::root_dirs::root_target_of_dot_specifier;
 use crate::types::{EdgeKind, FileEdge};
 use soll_core::category::{FileCategory, Language};
 use soll_core::error::{Diagnostic, ErrorCode};
@@ -491,6 +492,13 @@ impl Pipeline {
                 .get(key_buf.as_str())
                 .cloned()
                 .unwrap_or_default();
+            if let Some(root_target) =
+                root_target_of_dot_specifier(&specifier, &from_path, &resolution, ctx)
+            {
+                if !extra_targets.contains(&root_target) {
+                    extra_targets.push(root_target);
+                }
+            }
             let keeps_package_link = resolution == SpecifierResolution::Unresolved
                 && !extra_targets.is_empty()
                 && !is_relative_specifier(&specifier)
@@ -509,9 +517,15 @@ impl Pipeline {
             if let SpecifierResolution::Resolved { file_id, .. } = &resolution {
                 extra_targets.retain(|target| target != file_id);
                 let resolved = file_id.resolve(ctx.interner).to_owned();
-                let mut runtimes: Vec<String> =
-                    declaration_runtime_sibling(&resolved).into_iter().collect();
-                runtimes.extend(declaration_jsx_sibling(&resolved));
+                let declarations: Vec<FileId> = std::iter::once(*file_id)
+                    .chain(extra_targets.iter().copied())
+                    .collect();
+                let mut runtimes: Vec<String> = Vec::new();
+                for declaration in declarations {
+                    let path = declaration.resolve(ctx.interner);
+                    runtimes.extend(declaration_runtime_sibling(path));
+                    runtimes.extend(declaration_jsx_sibling(path));
+                }
                 runtimes.extend(loaded_javascript_files(&specifier, &from_path, &resolved));
                 for runtime in runtimes {
                     let exists = match ctx.file_set {
@@ -520,7 +534,7 @@ impl Pipeline {
                     };
                     if exists && runtime != resolved {
                         let runtime_id = FileId::new(ctx.interner.intern(&runtime));
-                        if !extra_targets.contains(&runtime_id) {
+                        if runtime_id != *file_id && !extra_targets.contains(&runtime_id) {
                             extra_targets.push(runtime_id);
                         }
                     }
