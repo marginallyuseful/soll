@@ -10,6 +10,7 @@ use soll_core::config::SollConfig;
 
 use crate::reducer::builtins::barrel_classifier::BarrelClassifierReducer;
 use crate::reducer::builtins::browser_test::BrowserTestReducer;
+use crate::reducer::builtins::build_output::BuildOutputReducer;
 use crate::reducer::builtins::bundler::BundlerReducer;
 use crate::reducer::builtins::compiled_output::CompiledOutputReducer;
 use crate::reducer::builtins::css_pipeline::CssPipelineReducer;
@@ -138,6 +139,7 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
         p = p.add_specifier_reducer(FileRelativeReducer);
     }
     p = p.add_specifier_reducer(CompiledOutputReducer::new());
+    p = p.add_specifier_reducer(BuildOutputReducer::new());
     p = p.add_specifier_reducer(RootDirsReducer::sharing(replay));
     if config.resolve.file_relative {
         p = p.add_specifier_reducer(ExtensionProbeReducer::new());

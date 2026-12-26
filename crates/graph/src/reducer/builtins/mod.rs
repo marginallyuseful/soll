@@ -8,6 +8,7 @@ pub mod barrel_classifier;
 /// Browser-test plugin graph reduction — materializes test→chunk edges from
 /// the browser-test plugin snapshot into the import graph.
 pub mod browser_test;
+pub mod build_output;
 /// Bun test configuration graph reduction — wires bunfig.toml, preload scripts,
 /// env files, and test files into the import graph.
 pub mod bun_config;
