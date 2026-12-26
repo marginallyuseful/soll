@@ -609,6 +609,10 @@ fn a_lock_read_through_a_type_alias_of_a_file_type_keeps_the_member() {
             "use std::fs::File;\ntype G = File;\ntype H = G;",
             "let _ = paths.into_iter().map(H::open).count();",
         ),
+        (
+            "type Op = fn(&str) -> std::io::Result<std::fs::File>;",
+            "let _ = paths.len();",
+        ),
     ] {
         assert_kept_in_both_tasks(reader_with_head(head, body), &["c/src/lib.rs"]);
     }
@@ -661,7 +665,8 @@ fn a_public_type_alias_of_a_file_type_keeps_the_dependent_member() {
 }
 
 #[test]
-fn a_file_type_in_the_type_of_a_parameter_a_field_or_a_return_value_does_not_keep_an_unrelated_member() {
+fn a_file_type_in_the_type_of_a_parameter_a_field_or_a_return_value_does_not_keep_an_unrelated_member(
+) {
     for source in [
         "fn go(f: std::fs::File) -> usize {\n    let _ = f;\n    0\n}",
         "use std::fs::File;\nfn go(f: &mut File, n: usize) -> usize {\n    let _ = f;\n    n\n}",

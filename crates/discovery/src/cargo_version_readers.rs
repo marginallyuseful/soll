@@ -1296,7 +1296,10 @@ fn is_type_position(tokens: &[Token], start: usize, after: usize) -> bool {
     }
     let mut position = start;
     loop {
-        let Some(before) = position.checked_sub(1).and_then(|before| tokens.get(before)) else {
+        let Some(before) = position
+            .checked_sub(1)
+            .and_then(|before| tokens.get(before))
+        else {
             return false;
         };
         match before {
@@ -1325,7 +1328,28 @@ fn is_type_position(tokens: &[Token], start: usize, after: usize) -> bool {
     }
 }
 
+fn alias_bodies(tokens: &[Token]) -> Vec<(usize, usize)> {
+    let mut bodies = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        if !matches!(token, Token::Ident(word) if word == "type") {
+            continue;
+        }
+        let end = tokens[index..]
+            .iter()
+            .position(|token| is_punct(Some(token), ";"))
+            .map_or(tokens.len(), |offset| index + offset);
+        if let Some(equals) = tokens[index..end]
+            .iter()
+            .position(|token| is_punct(Some(token), "="))
+        {
+            bodies.push((index + equals + 1, end));
+        }
+    }
+    bodies
+}
+
 fn mentions_file_api(tokens: &[Token], bound: &BTreeMap<String, String>) -> bool {
+    let bodies = alias_bodies(tokens);
     tokens.iter().enumerate().any(|(index, token)| {
         if !matches!(token, Token::Ident(_)) {
             return false;
@@ -1333,6 +1357,12 @@ fn mentions_file_api(tokens: &[Token], bound: &BTreeMap<String, String>) -> bool
         let Some((segments, after)) = file_mention(tokens, index, bound) else {
             return false;
         };
+        if bodies
+            .iter()
+            .any(|(start, end)| (*start..*end).contains(&index))
+        {
+            return true;
+        }
         if is_punct(tokens.get(after), "(") {
             return single_literal(tokens, after).is_none();
         }
@@ -1356,9 +1386,7 @@ fn exports_file_type_alias(tokens: &[Token], bound: &BTreeMap<String, String>) -
         else {
             return false;
         };
-        public
-            && (index + equals + 1..end)
-                .any(|at| file_mention(tokens, at, bound).is_some())
+        public && (index + equals + 1..end).any(|at| file_mention(tokens, at, bound).is_some())
     })
 }
 
