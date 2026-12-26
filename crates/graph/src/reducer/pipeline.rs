@@ -38,6 +38,11 @@ fn unresolved_reason(specifier: &str, topology: &WorkspaceTopology) -> Option<Un
     })
 }
 
+fn is_stylesheet_package_import(from_file: &Path, specifier: &str) -> bool {
+    from_file.extension().is_some_and(|extension| extension == "css")
+        && !is_relative_specifier(specifier)
+}
+
 /// Tracks which reducer resolved each specifier during pipeline execution.
 ///
 /// Built by [`Pipeline::execute_with_attribution`] to let the `diagnose`
@@ -577,7 +582,9 @@ impl Pipeline {
                         }
 
                         ctx.diagnostics.push(diag);
-                    } else if let Some(reason) = unresolved_reason(&specifier, ctx.topology) {
+                    } else if let Some(reason) = unresolved_reason(&specifier, ctx.topology)
+                        .filter(|_| !is_stylesheet_package_import(&from_path, &specifier))
+                    {
                         let site = ImportSite {
                             file: &from_path,
                             specifier: &specifier,

@@ -35,39 +35,61 @@ impl SpecifierReducer for FileRelativeReducer {
         CacheScope::FileLocal
     }
 
+    fn resolves_per_importing_file(&self, from_file: &Path) -> bool {
+        is_stylesheet(from_file)
+    }
+
+    fn adds_edges_beside_any_resolution(&self) -> bool {
+        true
+    }
+
     fn resolve_specifier(
         &self,
         specifier: &str,
         from_file: &Path,
         ctx: &mut ReducerContext<'_>,
     ) -> SpecifierResolution {
-        let specifier = strip_vite_query(specifier);
-        let stylesheet_relative;
-        let specifier = if is_stylesheet(from_file) && !is_relative_specifier(specifier) {
-            stylesheet_relative = format!("./{specifier}");
-            stylesheet_relative.as_str()
-        } else {
-            specifier
-        };
-        if !is_relative_specifier(specifier) {
-            return SpecifierResolution::Skip;
-        }
-
-        let Some(set) = ctx.file_set else {
-            return SpecifierResolution::Skip;
-        };
-
-        let Some(resolved) = resolve_relative_base(specifier, from_file) else {
-            return SpecifierResolution::Skip;
-        };
-
-        if set.contains(&resolved) {
-            let file_id = FileId::new(ctx.interner.intern(&resolved));
-            SpecifierResolution::Resolved { file_id }
-        } else {
-            SpecifierResolution::Skip
+        match existing_target(specifier, from_file, ctx) {
+            Some(file_id) => SpecifierResolution::Resolved { file_id },
+            None => SpecifierResolution::Skip,
         }
     }
+
+    fn extra_resolutions(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        ctx: &mut ReducerContext<'_>,
+    ) -> Vec<FileId> {
+        if !is_stylesheet(from_file) {
+            return Vec::new();
+        }
+        existing_target(specifier, from_file, ctx)
+            .into_iter()
+            .collect()
+    }
+}
+
+fn existing_target(
+    specifier: &str,
+    from_file: &Path,
+    ctx: &mut ReducerContext<'_>,
+) -> Option<FileId> {
+    let specifier = strip_vite_query(specifier);
+    let stylesheet_relative;
+    let specifier = if is_stylesheet(from_file) && !is_relative_specifier(specifier) {
+        stylesheet_relative = format!("./{specifier}");
+        stylesheet_relative.as_str()
+    } else {
+        specifier
+    };
+    if !is_relative_specifier(specifier) {
+        return None;
+    }
+    let set = ctx.file_set?;
+    let resolved = resolve_relative_base(specifier, from_file)?;
+    set.contains(&resolved)
+        .then(|| FileId::new(ctx.interner.intern(&resolved)))
 }
 
 fn is_stylesheet(path: &Path) -> bool {
