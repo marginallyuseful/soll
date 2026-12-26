@@ -90,7 +90,9 @@ use serde::{Deserialize, Serialize};
 /// - v37: The generated file of a SvelteKit route, a Nuxt ESLint config or a Prisma client has an edge to the
 ///   files that generate it. Facts and graphs of v36 are discarded.
 /// - v38: A Vitest config gives setupFiles as a string, globalSetup as an array, and the test options of a
-///   function form or of mergeConfig. Facts and graphs of v37 are discarded.
+///   function form or of mergeConfig. A Vitest config in a subdirectory resolves files against its package
+///   root, a Jest config resolves <rootDir> and rootDir, and a Playwright spec has an edge to its config.
+///   Facts and graphs of v37 are discarded.
 pub const CACHE_SCHEMA_VERSION: u32 = 38;
 
 /// A single key-value annotation entry in the cached format.
