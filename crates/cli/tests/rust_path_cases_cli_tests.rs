@@ -106,3 +106,78 @@ fn a_path_in_a_cfg_attr_in_a_nested_module_selects_the_declaring_file() {
     assert_does_not_select(&files, "src/n/x.rs", "src/n.rs");
     assert_does_not_select(&files, "src/n/b.rs", "src/n.rs");
 }
+
+#[test]
+fn a_mod_in_a_file_loaded_by_path_resolves_from_the_folder_of_that_file() {
+    let files = [
+        MANIFEST,
+        ("src/lib.rs", "#[path = \"p/q.rs\"]\nmod a;\n"),
+        ("src/p/q.rs", "mod c;\n"),
+        ("src/p/c.rs", F),
+        ("src/p/q/c.rs", F),
+    ];
+    assert_selects(&files, "src/p/c.rs", "src/p/q.rs");
+    assert_does_not_select(&files, "src/p/q/c.rs", "src/p/q.rs");
+}
+
+#[test]
+fn a_mod_in_a_nested_file_loaded_by_path_resolves_from_the_folder_of_that_file() {
+    let files = [
+        MANIFEST,
+        ("src/lib.rs", "pub mod n;\n"),
+        ("src/n.rs", "#[path = \"deep/p/q.rs\"]\nmod a;\n"),
+        ("src/deep/p/q.rs", "mod c;\n"),
+        ("src/deep/p/c.rs", F),
+        ("src/deep/p/q/c.rs", F),
+    ];
+    assert_selects(&files, "src/deep/p/c.rs", "src/deep/p/q.rs");
+    assert_does_not_select(&files, "src/deep/p/q/c.rs", "src/deep/p/q.rs");
+}
+
+#[test]
+fn an_inline_mod_in_a_file_loaded_by_path_resolves_from_the_folder_of_that_file() {
+    let files = [
+        MANIFEST,
+        ("src/lib.rs", "#[path = \"p/q.rs\"]\nmod a;\n"),
+        ("src/p/q.rs", "mod inner {\n    mod c;\n}\n"),
+        ("src/p/inner/c.rs", F),
+        ("src/p/q/inner/c.rs", F),
+    ];
+    assert_selects(&files, "src/p/inner/c.rs", "src/p/q.rs");
+    assert_does_not_select(&files, "src/p/q/inner/c.rs", "src/p/q.rs");
+}
+
+#[test]
+fn an_inline_mod_with_a_path_in_a_file_loaded_by_path_resolves_from_the_inline_folder() {
+    let files = [
+        MANIFEST,
+        ("src/lib.rs", "#[path = \"p/q.rs\"]\nmod a;\n"),
+        (
+            "src/p/q.rs",
+            "mod inner {\n    #[path = \"z.rs\"]\n    mod c;\n}\n",
+        ),
+        ("src/p/inner/z.rs", F),
+        ("src/p/z.rs", F),
+        ("src/p/q/inner/z.rs", F),
+    ];
+    assert_selects(&files, "src/p/inner/z.rs", "src/p/q.rs");
+    assert_does_not_select(&files, "src/p/z.rs", "src/p/q.rs");
+    assert_does_not_select(&files, "src/p/q/inner/z.rs", "src/p/q.rs");
+}
+
+#[test]
+fn an_inline_mod_with_a_path_after_a_comment_in_a_file_loaded_by_path_resolves_from_the_inline_folder(
+) {
+    let files = [
+        MANIFEST,
+        ("src/lib.rs", "#[path = \"p/q.rs\"]\nmod a;\n"),
+        (
+            "src/p/q.rs",
+            "mod inner {\n    // note\n    #[path = \"z.rs\"]\n    mod c;\n}\n",
+        ),
+        ("src/p/inner/z.rs", F),
+        ("src/p/q/inner/z.rs", F),
+    ];
+    assert_selects(&files, "src/p/inner/z.rs", "src/p/q.rs");
+    assert_does_not_select(&files, "src/p/q/inner/z.rs", "src/p/q.rs");
+}

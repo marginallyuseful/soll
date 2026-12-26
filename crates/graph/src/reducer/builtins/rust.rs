@@ -18,7 +18,7 @@
 //! annotations are written by [`soll_parser::RustParser`] during fact
 //! extraction.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -27,7 +27,7 @@ use soll_core::{AnnotationKey, FileId, TypeTag, WorkspaceTopology};
 use soll_discovery::cargo::cargo_member_packages;
 use soll_discovery::cargo::{build_cargo_crate_map, cargo_package_metadata, CargoCrateMap};
 use soll_discovery::cargo_legacy::{legacy_cargo_crate_map, legacy_cargo_packages};
-use soll_parser::rust::GLOB_SPECIFIER_SUFFIX;
+use soll_parser::rust::{GLOB_SPECIFIER_SUFFIX, NESTED_MOD_SPECIFIER_PREFIX};
 use soll_resolver::cargo_targets::{cargo_targets, package_dir_of, package_name, TargetKind};
 use soll_resolver::rust::{DepScope, RustImportKind, RustResolver};
 
@@ -316,6 +316,8 @@ pub struct RustReducer {
 
     main_lookup: OnceLock<MainLookup>,
 
+    path_loaded_files: OnceLock<Arc<HashSet<PathBuf>>>,
+
     member_topology: OnceLock<WorkspaceTopology>,
 
     mode: LookupMode,
@@ -335,6 +337,7 @@ impl RustReducer {
         Self {
             crate_map: OnceLock::new(),
             main_lookup: OnceLock::new(),
+            path_loaded_files: OnceLock::new(),
             member_topology: OnceLock::new(),
             mode: LookupMode::from_env(),
             package_dirs: Mutex::new(HashMap::new()),
@@ -684,7 +687,11 @@ impl RustReducer {
             Arc::clone(&candidate.workspace_crates),
             DepScope::Prod,
         )
-        .with_target_roots(candidate.info.target_roots.clone());
+        .with_target_roots(candidate.info.target_roots.clone())
+        .with_path_loaded_files(Arc::clone(
+            self.path_loaded_files
+                .get_or_init(|| Arc::new(path_loaded_files(ctx.root, ctx.facts))),
+        ));
 
         match resolver.resolve_with_kind(
             &request.module_path,
@@ -758,4 +765,28 @@ fn add_dependencies(workspace_crates: &mut HashMap<String, PathBuf>, info: &Crat
             .entry(name.clone())
             .or_insert_with(|| path.clone());
     }
+}
+
+fn path_loaded_files(root: &Path, facts: &soll_facts::types::FactsMap) -> HashSet<PathBuf> {
+    let mut files = HashSet::new();
+    for (_, fact) in facts.iter() {
+        let overrides: Option<HashMap<String, Vec<String>>> =
+            fact.annotations.get(&RUST_PATH_OVERRIDE);
+        let Some(overrides) = overrides else {
+            continue;
+        };
+        let declaring = root.join(fact.path.as_str());
+        let Some(folder) = declaring.parent() else {
+            continue;
+        };
+        for (specifier, entries) in &overrides {
+            if specifier.starts_with(NESTED_MOD_SPECIFIER_PREFIX) {
+                continue;
+            }
+            for entry in entries.iter().filter(|entry| !entry.is_empty()) {
+                files.insert(normalize_path(&folder.join(entry)));
+            }
+        }
+    }
+    files
 }
