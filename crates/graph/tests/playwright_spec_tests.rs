@@ -87,3 +87,19 @@ fn spec_outside_the_config_directory_is_not_linked_to_that_config() {
     assert!(targets.contains(&other_config));
     assert!(!targets.contains(&config));
 }
+
+#[test]
+fn config_in_a_subdirectory_is_linked_from_specs_next_to_that_directory() {
+    let mut interner = Interner::new();
+    let mut graph = ImportGraph::new();
+    let config = add(&mut graph, &mut interner, "config/playwright.config.ts", Some((true, PLAYWRIGHT_CONFIG_VALUE)));
+    let setup = add(&mut graph, &mut interner, "config/global-setup.ts", Some((false, PLAYWRIGHT_SETUP_VALUE)));
+    let other_config = add(&mut graph, &mut interner, "apps/web/playwright.config.ts", Some((true, PLAYWRIGHT_CONFIG_VALUE)));
+    let spec = add(&mut graph, &mut interner, "e2e/login.spec.ts", None);
+    graph.add_file_to_external_edge(spec, "@playwright/test");
+    run(&mut graph, &mut interner);
+    let targets: Vec<FileId> = graph.imports(spec).map(|e| e.to).collect();
+    assert!(targets.contains(&config));
+    assert!(targets.contains(&setup));
+    assert!(!targets.contains(&other_config));
+}

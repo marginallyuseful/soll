@@ -224,6 +224,12 @@ fn spec_edges(ctx: &ReducerContext<'_>, config_ids: &[FileId], setup_ids: &[File
             .iter()
             .filter(|(_, dir)| is_under(&spec_path, dir))
             .max_by_key(|(_, dir)| dir.len())
+            .or_else(|| {
+                configs
+                    .iter()
+                    .filter(|(_, dir)| !dir.is_empty() && is_under(&spec_path, &directory_of(dir)))
+                    .max_by_key(|(_, dir)| dir.len())
+            })
         else {
             continue;
         };
