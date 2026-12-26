@@ -212,7 +212,7 @@ impl CrateMap {
     }
 }
 
-fn standalone_crate_info(
+pub(super) fn standalone_crate_info(
     crate_dir: &Path,
     root: &Path,
     vfs: &dyn soll_core::Vfs,
