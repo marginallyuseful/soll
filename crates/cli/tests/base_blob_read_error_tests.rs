@@ -323,19 +323,46 @@ fn submodule_entry_in_the_base_is_a_new_file_without_a_message() {
 }
 
 #[test]
-fn root_commit_without_a_parent_gives_a_message() {
+fn root_commit_has_an_empty_base_and_no_error() {
     let (dir, origin) = init_origin();
     std::fs::write(origin.join(LOCKFILE), pnpm_lock("4.17.21")).unwrap();
     commit_all(&origin, "root");
 
     let run = run_soll(&origin, &["affected", "--changed", LOCKFILE, "--strict"]);
 
-    let errors = base_errors(&run);
-    assert_eq!(errors.len(), 1, "envelope: {}", run.envelope);
-    assert_eq!(errors[0]["file"], LOCKFILE);
-    let message = errors[0]["message"].as_str().expect("message");
-    assert!(message.contains("HEAD~1"), "message: {message}");
+    assert!(base_errors(&run).is_empty(), "envelope: {}", run.envelope);
     assert_eq!(deopt_reasons(&run), vec![NO_BASE_REASON.to_string()]);
+    assert_eq!(run.code, 0, "envelope: {}", run.envelope);
+    drop(dir);
+}
+
+#[test]
+fn root_commit_with_a_second_commit_still_reads_the_parent() {
+    let (dir, origin) = init_origin();
+    std::fs::write(origin.join(LOCKFILE), pnpm_lock("4.17.20")).unwrap();
+    commit_all(&origin, "root");
+    std::fs::write(origin.join(LOCKFILE), pnpm_lock("4.17.21")).unwrap();
+    commit_all(&origin, "second");
+
+    let run = run_soll(&origin, &["affected", "--changed", LOCKFILE, "--strict"]);
+
+    assert!(base_errors(&run).is_empty(), "envelope: {}", run.envelope);
+    assert_eq!(run.code, 0, "envelope: {}", run.envelope);
+    drop(dir);
+}
+
+#[test]
+fn explicit_base_that_does_not_exist_in_a_root_commit_repository_gives_a_message() {
+    let (dir, origin) = init_origin();
+    std::fs::write(origin.join(LOCKFILE), pnpm_lock("4.17.21")).unwrap();
+    commit_all(&origin, "root");
+
+    let run = run_soll(
+        &origin,
+        &["affected", "--changed", LOCKFILE, "--base", "HEAD~1", "--strict"],
+    );
+
+    assert_eq!(base_errors(&run).len(), 1, "envelope: {}", run.envelope);
     assert_eq!(run.code, 1);
     drop(dir);
 }
