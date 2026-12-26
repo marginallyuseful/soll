@@ -1061,5 +1061,9 @@ fn rule4_a_removed_member_selects_the_members_that_reached_it_in_the_base() {
 fn rule4_control_a_removed_member_does_not_select_a_member_that_did_not_reach_it() {
     let outcome = run(&corelib_removed());
     assert!(!outcome.packages.contains("other"), "{:?}", outcome.reasons);
-    assert!(!outcome.packages.contains("rootpkg"), "{:?}", outcome.reasons);
+    assert!(
+        !outcome.packages.contains("rootpkg"),
+        "{:?}",
+        outcome.reasons
+    );
 }
