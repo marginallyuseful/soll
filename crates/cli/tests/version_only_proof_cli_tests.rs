@@ -1471,6 +1471,37 @@ fn assert_linear_growth(source: impl Fn(usize) -> String, small: usize, large: u
     );
 }
 
+fn assert_registry_member_growth(source: impl Fn(usize) -> String, small: usize, large: usize) {
+    let timed = |count: usize| {
+        let files = registry_reader_workspace(&source(count), &[]);
+        (0..3)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                version_bump_selection(files.clone());
+                start.elapsed().as_secs_f64()
+            })
+            .fold(f64::MAX, f64::min)
+    };
+    let (low, high) = (timed(small), timed(large));
+    assert!(
+        high / low < 5.5,
+        "{small} items took {low:.2}s and {large} items took {high:.2}s"
+    );
+}
+
+#[test]
+fn a_file_with_many_function_scoped_imports_of_one_name_grows_linearly() {
+    assert_registry_member_growth(
+        |count| {
+            (0..count)
+                .map(|i| format!("fn f{i}() {{\n    use std::fmt;\n    fmt::write();\n}}\n"))
+                .collect()
+        },
+        5_000,
+        20_000,
+    );
+}
+
 #[test]
 fn a_file_with_many_enum_variants_grows_linearly() {
     assert_linear_growth(
