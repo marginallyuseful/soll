@@ -1002,3 +1002,87 @@ fn a_top_level_include_does_not_select_an_unrelated_module() {
         OTHER.0
     );
 }
+
+fn linked_repository(files: &[(&str, &str)], links: &[(&str, &str)]) -> TempDir {
+    let dir = repository(files);
+    let root = dir.path();
+    for (link, target) in links {
+        let full = root.join(link);
+        std::fs::create_dir_all(full.parent().expect("link path has a parent")).unwrap();
+        std::os::unix::fs::symlink(target, full).unwrap();
+    }
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "links"]);
+    dir
+}
+
+const LINKED_FILE_FIXTURE: [(&str, &str); 5] = [
+    MANIFEST,
+    (
+        "src/lib.rs",
+        "pub const T: &str = include_str!(\"link.txt\");\npub mod other;\n",
+    ),
+    OTHER,
+    ("real/data.txt", "one\n"),
+    ("real/other.txt", "two\n"),
+];
+
+const LINKED_FOLDER_FIXTURE: [(&str, &str); 5] = [
+    MANIFEST,
+    (
+        "src/lib.rs",
+        "pub const T: &str = include_str!(\"assets/data.txt\");\npub mod other;\n",
+    ),
+    OTHER,
+    ("shared/data.txt", "one\n"),
+    ("shared/other.txt", "two\n"),
+];
+
+fn linked_selection(
+    files: &[(&str, &str)],
+    links: &[(&str, &str)],
+    changed: &str,
+) -> BTreeSet<String> {
+    let repo = linked_repository(files, links);
+    selection(repo.path(), changed)
+}
+
+#[test]
+fn a_change_of_the_target_of_a_linked_include_selects_the_including_file() {
+    let found = linked_selection(
+        &LINKED_FILE_FIXTURE,
+        &[("src/link.txt", "../real/data.txt")],
+        "real/data.txt",
+    );
+    assert!(found.contains("src/lib.rs"), "selected: {found:?}");
+}
+
+#[test]
+fn a_change_of_a_file_in_a_linked_include_folder_selects_the_including_file() {
+    let found = linked_selection(
+        &LINKED_FOLDER_FIXTURE,
+        &[("src/assets", "../shared")],
+        "shared/data.txt",
+    );
+    assert!(found.contains("src/lib.rs"), "selected: {found:?}");
+}
+
+#[test]
+fn a_change_of_a_file_next_to_a_linked_include_target_does_not_select_the_including_file() {
+    let found = linked_selection(
+        &LINKED_FILE_FIXTURE,
+        &[("src/link.txt", "../real/data.txt")],
+        "real/other.txt",
+    );
+    assert!(!found.contains("src/lib.rs"), "selected: {found:?}");
+}
+
+#[test]
+fn a_change_of_an_unnamed_file_in_a_linked_include_folder_does_not_select_the_including_file() {
+    let found = linked_selection(
+        &LINKED_FOLDER_FIXTURE,
+        &[("src/assets", "../shared")],
+        "shared/other.txt",
+    );
+    assert!(!found.contains("src/lib.rs"), "selected: {found:?}");
+}

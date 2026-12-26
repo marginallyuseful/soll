@@ -223,7 +223,22 @@ fn add_edges(ctx: &mut ReducerContext<'_>, item: &Pending) {
 }
 
 fn push_file(ctx: &mut ReducerContext<'_>, path: &Path, from: FileId, targets: &mut Vec<FileId>) {
-    let Some(rel) = RootRelativePath::from_absolute(&normalize_path(path), ctx.root) else {
+    push_node(ctx, &normalize_path(path), ctx.root, from, targets);
+    if let (Ok(real), Ok(real_root)) =
+        (std::fs::canonicalize(path), std::fs::canonicalize(ctx.root))
+    {
+        push_node(ctx, &real, &real_root, from, targets);
+    }
+}
+
+fn push_node(
+    ctx: &mut ReducerContext<'_>,
+    path: &Path,
+    root: &Path,
+    from: FileId,
+    targets: &mut Vec<FileId>,
+) {
+    let Some(rel) = RootRelativePath::from_absolute(path, root) else {
         return;
     };
     let to = FileId::from_root_relative(&rel, ctx.interner);
