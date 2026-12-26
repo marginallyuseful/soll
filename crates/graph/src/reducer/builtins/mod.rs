@@ -67,6 +67,7 @@ pub mod rust_path_edges;
 pub mod rust_test_filter;
 /// Edges from a Sass or Less file to the files that its load rules name.
 pub mod stylesheet_loads;
+pub mod symlink_targets;
 /// TypeScript module resolution, replayed with oxc_resolver.
 pub mod ts_replay;
 /// Tsconfig dependency graph wiring — adds source→tsconfig and
