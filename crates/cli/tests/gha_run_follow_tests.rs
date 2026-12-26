@@ -581,3 +581,74 @@ fn a_missing_script_before_a_redirect_still_warns_once() {
         &["scripts/nope.js"],
     );
 }
+
+#[test]
+fn the_target_of_an_input_redirect_selects_the_job() {
+    let others = [
+        ("scripts/a.js", JS),
+        ("scripts/x.sh", "echo\n"),
+        ("scripts/x.py", "1\n"),
+    ];
+    for (run, changed) in [
+        ("node < scripts/a.js", "scripts/a.js"),
+        ("bash < scripts/x.sh", "scripts/x.sh"),
+        ("sh <scripts/x.sh", "scripts/x.sh"),
+        ("bash -s < scripts/x.sh", "scripts/x.sh"),
+        ("python < scripts/x.py", "scripts/x.py"),
+        ("cat < scripts/x.sh | bash", "scripts/x.sh"),
+        ("v=$(< scripts/x.sh)", "scripts/x.sh"),
+        (
+            "while read l; do echo $l; done < scripts/x.sh",
+            "scripts/x.sh",
+        ),
+        ("bash -c \"node < scripts/a.js\"", "scripts/a.js"),
+    ] {
+        assert_selects(run, &others, changed, true);
+    }
+}
+
+#[test]
+fn a_missing_target_of_an_input_redirect_warns_once() {
+    let others = [("scripts/a.js", JS)];
+    assert_warns(
+        "bash < scripts/nope.sh",
+        None,
+        &others,
+        &["scripts/nope.sh"],
+    );
+    assert_warns("node < scripts/nope.js", None, &others, &["scripts/nope.js"]);
+}
+
+#[test]
+fn a_command_in_a_process_substitution_after_a_redirect_links_its_script() {
+    let others = [("scripts/gen.js", JS)];
+    assert_selects(
+        "echo x > >(node scripts/gen)",
+        &others,
+        "scripts/gen.js",
+        true,
+    );
+    assert_warns(
+        "echo x > >(node scripts/nope)",
+        None,
+        &others,
+        &["scripts/nope"],
+    );
+}
+
+#[test]
+fn an_input_redirect_keeps_the_edge_of_main_for_the_script() {
+    let others = [("scripts/a.js", JS), ("scripts/in.js", JS)];
+    assert_selects(
+        "node scripts/a.js < scripts/in.js",
+        &others,
+        "scripts/a.js",
+        true,
+    );
+    assert_selects(
+        "node scripts/a.js < scripts/in.js",
+        &others,
+        "scripts/in.js",
+        true,
+    );
+}
