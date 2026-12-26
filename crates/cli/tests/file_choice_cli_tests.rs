@@ -15,12 +15,34 @@ fn fixture_files() -> Vec<(String, String)> {
     let mut files: Vec<(String, String)> = vec![
         (
             "package.json".into(),
-            r#"{ "name": "fixture", "private": true }"#.into(),
+            r#"{ "name": "fixture", "private": true, "workspaces": ["packages/*"] }"#.into(),
         ),
         (
             "tsconfig.json".into(),
-            r#"{ "compilerOptions": {} }"#.into(),
+            r#"{ "compilerOptions": { "baseUrl": ".", "paths": { "@paths/*": ["src/*"] } } }"#
+                .into(),
         ),
+        (
+            "vitest.config.ts".into(),
+            "export default { resolve: { alias: { '@alias': 'src' } } };\n".into(),
+        ),
+        ("src/viapaths.ts".into(), SOURCE.into()),
+        ("src/viapaths.js".into(), SOURCE.into()),
+        ("src/viaalias.ts".into(), SOURCE.into()),
+        ("src/viaalias.js".into(), SOURCE.into()),
+        (
+            "packages/entry/package.json".into(),
+            r#"{ "name": "@acme/entry", "version": "1.0.0", "main": "./src/index.js" }"#.into(),
+        ),
+        ("packages/entry/src/index.ts".into(), SOURCE.into()),
+        ("packages/entry/src/index.js".into(), SOURCE.into()),
+        (
+            "packages/subpath/package.json".into(),
+            r#"{ "name": "@acme/subpath", "version": "1.0.0", "exports": { "./util": "./src/util.js" } }"#
+                .into(),
+        ),
+        ("packages/subpath/src/util.ts".into(), SOURCE.into()),
+        ("packages/subpath/src/util.js".into(), SOURCE.into()),
         ("src/literal.ts".into(), SOURCE.into()),
         ("src/literal.js".into(), SOURCE.into()),
         ("src/queried.ts".into(), SOURCE.into()),
@@ -57,6 +79,10 @@ fn fixture_files() -> Vec<(String, String)> {
         ("test/typedfolder.test.ts", "../src/typedfolder"),
         ("test/module.test.ts", "../src/module"),
         ("test/named.test.ts", "../src/named.ts"),
+        ("test/viapaths.test.ts", "@paths/viapaths"),
+        ("test/viaalias.test.ts", "@alias/viaalias"),
+        ("test/entry.test.ts", "@acme/entry"),
+        ("test/subpath.test.ts", "@acme/subpath/util"),
     ] {
         files.push((test.into(), importer(specifier)));
     }
@@ -193,4 +219,32 @@ fn extensionless_import_from_typescript_keeps_the_typescript_edge() {
 fn import_with_the_typescript_extension_does_not_select_on_change_of_the_javascript_file() {
     assert_selects("src/named.ts", "test/named.test.ts");
     assert_does_not_select("src/named.js", "test/named.test.ts");
+}
+
+#[test]
+fn tsconfig_paths_import_selects_on_change_of_the_javascript_file() {
+    assert_selects("src/viapaths.js", "test/viapaths.test.ts");
+}
+
+#[test]
+fn vitest_alias_import_selects_on_change_of_the_javascript_file() {
+    assert_selects("src/viaalias.js", "test/viaalias.test.ts");
+}
+
+#[test]
+fn workspace_package_entry_selects_on_change_of_the_javascript_file() {
+    assert_selects("packages/entry/src/index.js", "test/entry.test.ts");
+}
+
+#[test]
+fn workspace_package_subpath_selects_on_change_of_the_javascript_file() {
+    assert_selects("packages/subpath/src/util.js", "test/subpath.test.ts");
+}
+
+#[test]
+fn alias_and_package_imports_keep_the_typescript_edge() {
+    assert_selects("src/viapaths.ts", "test/viapaths.test.ts");
+    assert_selects("src/viaalias.ts", "test/viaalias.test.ts");
+    assert_selects("packages/entry/src/index.ts", "test/entry.test.ts");
+    assert_selects("packages/subpath/src/util.ts", "test/subpath.test.ts");
 }
