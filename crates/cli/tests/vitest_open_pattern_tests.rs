@@ -225,3 +225,31 @@ fn define_config_of_an_imported_value_reads_the_imported_include() {
     assert_selects(&files, "vitest.config.ts", "t/x.ts");
     assert_skips(&files, "vitest.config.ts", "src/");
 }
+
+#[test]
+fn wrapped_imported_value_reads_the_imported_include() {
+    let forms = [
+        "export default defineConfig(shared);",
+        "const c = defineConfig(shared);\nexport default c;",
+        "const c = shared;\nexport default c;",
+        "export default () => shared;",
+        "export default shared as any;",
+    ];
+    for form in forms {
+        let config = format!(
+            "import {{ defineConfig }} from \"vitest/config\";\nimport shared from \"./shared\";\n{form}\n"
+        );
+        let files = [
+            ("package.json", "{\"name\":\"r\"}\n"),
+            ("vitest.config.ts", config.as_str()),
+            (
+                "shared.ts",
+                "export default { test: { include: [\"t/**/*.ts\"] } };\n",
+            ),
+            ("t/x.ts", SOURCE),
+            ("src/s.ts", SOURCE),
+        ];
+        assert_selects(&files, "vitest.config.ts", "t/x.ts");
+        assert_skips(&files, "vitest.config.ts", "src/");
+    }
+}
