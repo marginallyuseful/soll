@@ -53,6 +53,9 @@ pub const PLAYWRIGHT_IMPORT: &str = "playwright_import";
 /// Prefix of the entries that give the literal project argument of a type checker run.
 pub const TYPE_CHECKER_PROJECT_PREFIX: &str = "type_checker_project=";
 
+/// Prefix of the entries that give a literal project of a `tsc -b` run, `.` when it has none.
+pub const TYPE_CHECKER_BUILD_PREFIX: &str = "type_checker_build=";
+
 /// Prefix of the entries that give the literal `cwd` option of a type checker run.
 pub const TYPE_CHECKER_CWD_PREFIX: &str = "type_checker_cwd=";
 
@@ -363,6 +366,7 @@ fn collect_helper_kinds(source: &str, program: &Program<'_>, output: &mut Collec
         kind != TYPE_CHECKER
             && kind != TYPE_CHECKER_OPEN
             && !kind.starts_with(TYPE_CHECKER_PROJECT_PREFIX)
+            && !kind.starts_with(TYPE_CHECKER_BUILD_PREFIX)
             && !kind.starts_with(TYPE_CHECKER_CWD_PREFIX)
     });
     if !visitor.kinds.is_empty() {
@@ -482,6 +486,10 @@ impl InputVisitor {
         let mut found = false;
         for arguments in checker_arguments(tokens) {
             found = true;
+            for project in build_projects(&arguments) {
+                self.kinds
+                    .insert(format!("{TYPE_CHECKER_BUILD_PREFIX}{project}"));
+            }
             match segment_projects(&arguments) {
                 Some(projects) => {
                     for project in projects {
@@ -852,6 +860,27 @@ fn is_open_value(value: &str) -> bool {
     value.is_empty()
         || value.starts_with('-')
         || value.contains(|character: char| matches!(character, UNKNOWN | '$' | '`' | '*' | '?'))
+}
+
+fn build_projects(arguments: &[String]) -> Vec<String> {
+    if arguments.iter().any(|argument| argument.contains(UNKNOWN))
+        || !arguments
+            .iter()
+            .any(|argument| argument == "-b" || argument == "--build")
+    {
+        return Vec::new();
+    }
+    let projects: Vec<&String> = arguments
+        .iter()
+        .filter(|argument| !argument.starts_with('-'))
+        .collect();
+    if projects.iter().any(|project| is_open_value(project)) {
+        return Vec::new();
+    }
+    if projects.is_empty() {
+        return vec![".".to_string()];
+    }
+    projects.into_iter().cloned().collect()
 }
 
 fn segment_projects(arguments: &[String]) -> Option<Vec<String>> {

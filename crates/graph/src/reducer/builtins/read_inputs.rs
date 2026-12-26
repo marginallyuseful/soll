@@ -12,7 +12,8 @@ use soll_facts::custom::read_inputs::{
     IMAGE_SNAPSHOT, IMAGE_SNAPSHOT_ANY_NAME, MODULE_ANCHORED_LITERALS, MODULE_UNANCHORED_LITERALS,
     PLAYWRIGHT_IMPORT, SCREENSHOT_MATCHER, SNAPSHOT_CONFIG, SNAPSHOT_MATCHER, TEST_INPUT_LITERALS,
     TEST_PATH_ARGUMENT_LITERALS, TEST_RUNTIME_KINDS, TEST_SCANS_PACKAGE, TYPE_CHECKER,
-    TYPE_CHECKER_CWD_PREFIX, TYPE_CHECKER_OPEN, TYPE_CHECKER_PROJECT_PREFIX, UNNAMED_SNAPSHOT,
+    TYPE_CHECKER_BUILD_PREFIX, TYPE_CHECKER_CWD_PREFIX, TYPE_CHECKER_OPEN,
+    TYPE_CHECKER_PROJECT_PREFIX, UNNAMED_SNAPSHOT,
 };
 
 use soll_resolver::compiled_output::{is_compiled_script, CompiledOutputMap};
@@ -120,6 +121,12 @@ impl TestInputs<'_> {
         self.kinds
             .iter()
             .filter_map(|kind| kind.strip_prefix(TYPE_CHECKER_CWD_PREFIX))
+    }
+
+    fn checker_builds(&self) -> impl Iterator<Item = &str> {
+        self.kinds
+            .iter()
+            .filter_map(|kind| kind.strip_prefix(TYPE_CHECKER_BUILD_PREFIX))
     }
 
     fn checker_projects(&self) -> impl Iterator<Item = &str> {
@@ -757,12 +764,15 @@ impl Resolver<'_> {
         }
         let mut folders: Vec<String> = Vec::new();
         let mut files: Vec<String> = Vec::new();
+        let projects: Vec<&str> = test.checker_projects().collect();
         let complete = !test.has_kind(TYPE_CHECKER_OPEN)
-            && self.project_inputs(test, package, buffer, &mut folders, &mut files);
+            && self.project_inputs(test, &projects, package, buffer, &mut folders, &mut files);
         if !complete {
             folders = vec![package.to_string()];
             files.clear();
         }
+        let builds: Vec<&str> = test.checker_builds().collect();
+        self.project_inputs(test, &builds, package, buffer, &mut folders, &mut files);
         let mut readable: Vec<FileId> = Vec::new();
         for file in &files {
             if let Some(id) = self.index.exact.get(file.as_str()) {
@@ -794,6 +804,7 @@ impl Resolver<'_> {
     fn project_inputs(
         &self,
         test: &TestInputs<'_>,
+        projects: &[&str],
         package: &str,
         buffer: &mut String,
         folders: &mut Vec<String>,
@@ -819,7 +830,7 @@ impl Resolver<'_> {
             working.iter().map(String::as_str).collect()
         };
         let mut seen = 0;
-        for project in test.checker_projects() {
+        for project in projects.iter().copied() {
             seen += 1;
             if project.is_empty() || project.starts_with('/') || project.contains("://") {
                 return false;

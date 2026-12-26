@@ -150,7 +150,8 @@ use serde::{Deserialize, Serialize};
 /// - v59: A test has an edge to the snapshot baselines, the image snapshots, the input of a type
 ///   checker and the declared bundle that it reads. Facts and graphs of v58 are discarded.
 /// - v60: A type checker project reads `${configDir}` in `include` and `files` as the folder of the
-///   project, and a checker call with an options object that has a spread reads the whole package.
+///   project, a checker call with an options object that has a spread reads the whole package, and
+///   a `tsc -b` run also reads the files of the projects that it names and references.
 ///   Facts and graphs of v59 are discarded.
 pub const CACHE_SCHEMA_VERSION: u32 = 60;
 

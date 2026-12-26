@@ -1002,3 +1002,35 @@ fn literal_cwd_without_a_spread_keeps_the_narrow_input() {
     assert_runs(&files, "pkg/a/p.ts", "pkg/test/a.test.ts", true);
     assert_runs(&files, "pkg/src/only.ts", "pkg/test/a.test.ts", false);
 }
+
+fn build_files(test: &str) -> Vec<(&str, &str)> {
+    vec![
+        ("pkg/package.json", r#"{"name":"pkg"}"#),
+        ("pkg/test/a.test.ts", test),
+        (
+            "pkg/tsconfig.json",
+            r#"{"files":[],"references":[{"path":"../lib"}]}"#,
+        ),
+        ("pkg/other/o.ts", "export const o = 1;\n"),
+        ("lib/tsconfig.json", r#"{"include":["src"]}"#),
+        ("lib/src/l.ts", "export const l = 1;\n"),
+        ("lib/other/x.ts", "export const x = 1;\n"),
+    ]
+}
+
+#[test]
+fn build_mode_follows_a_reference_outside_the_package_and_keeps_the_package() {
+    let test = spec("execSync(\"tsc -b\");");
+    let files = build_files(&test);
+    assert_runs(&files, "lib/src/l.ts", "pkg/test/a.test.ts", true);
+    assert_runs(&files, "pkg/other/o.ts", "pkg/test/a.test.ts", true);
+    assert_runs(&files, "lib/other/x.ts", "pkg/test/a.test.ts", false);
+}
+
+#[test]
+fn build_mode_with_a_project_argument_follows_the_references_of_that_project() {
+    let test = spec("execSync(\"tsc --build --verbose tsconfig.json\");");
+    let files = build_files(&test);
+    assert_runs(&files, "lib/src/l.ts", "pkg/test/a.test.ts", true);
+    assert_runs(&files, "pkg/other/o.ts", "pkg/test/a.test.ts", true);
+}
