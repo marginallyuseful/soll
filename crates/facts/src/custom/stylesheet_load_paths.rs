@@ -1,12 +1,14 @@
 //! Reads the Sass and Less load paths of a Vite or Vitest config.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    Argument, ArrayExpressionElement, AssignmentExpression, BindingProperty,
-    ComputedMemberExpression, Expression, IdentifierReference, ObjectExpression, ObjectProperty,
-    ObjectPropertyKind, StaticMemberExpression,
+    Argument, ArrayExpressionElement, AssignmentExpression, BindingIdentifier, BindingProperty,
+    ComputedMemberExpression, ExportSpecifier, Expression, IdentifierReference, MemberExpression,
+    ObjectExpression, ObjectProperty, ObjectPropertyKind, PropertyDefinition,
+    StaticMemberExpression,
 };
 use oxc_ast_visit::{walk, Visit};
 use oxc_parser::Parser;
@@ -36,7 +38,7 @@ fn visit_config<'s>(path: &str, source: &'s str) -> OptionsVisitor<'s> {
         entries: Vec::new(),
         named: false,
         parents: Vec::new(),
-        literal_targets: Vec::new(),
+        literal_targets: HashSet::new(),
     };
     visitor.visit_program(&parsed.program);
     visitor
@@ -53,7 +55,7 @@ struct OptionsVisitor<'s> {
     entries: Vec<String>,
     named: bool,
     parents: Vec<String>,
-    literal_targets: Vec<Span>,
+    literal_targets: HashSet<Span>,
 }
 
 impl<'a> Visit<'a> for OptionsVisitor<'_> {
@@ -93,9 +95,8 @@ impl<'a> Visit<'a> for OptionsVisitor<'_> {
                 .and_then(|inner| inner.get_inner_expression().as_member_expression())
         });
         if let Some(member) = target {
-            if member.static_property_name() == Some(OPTIONS_NAME) && is_literal(&assignment.right)
-            {
-                self.literal_targets.push(member.span());
+            if names_options(member) && is_literal(&assignment.right) {
+                self.literal_targets.insert(member.span());
             }
         }
         walk::walk_assignment_expression(self, assignment);
@@ -109,11 +110,7 @@ impl<'a> Visit<'a> for OptionsVisitor<'_> {
     }
 
     fn visit_computed_member_expression(&mut self, member: &ComputedMemberExpression<'a>) {
-        if member
-            .static_property_name()
-            .is_some_and(|name| name == OPTIONS_NAME)
-            && !self.literal_targets.contains(&member.span)
-        {
+        if computed_names_options(member) && !self.literal_targets.contains(&member.span) {
             self.named = true;
         }
         walk::walk_computed_member_expression(self, member);
@@ -125,8 +122,44 @@ impl<'a> Visit<'a> for OptionsVisitor<'_> {
         walk::walk_binding_property(self, property);
     }
 
+    fn visit_binding_identifier(&mut self, identifier: &BindingIdentifier<'a>) {
+        self.named |= identifier.name == OPTIONS_NAME;
+    }
+
+    fn visit_property_definition(&mut self, property: &PropertyDefinition<'a>) {
+        let literal = property.value.as_ref().is_some_and(is_literal);
+        self.named |= !literal && property.key.static_name().as_deref() == Some(OPTIONS_NAME);
+        walk::walk_property_definition(self, property);
+    }
+
+    fn visit_export_specifier(&mut self, specifier: &ExportSpecifier<'a>) {
+        self.named |=
+            specifier.local.name() == OPTIONS_NAME || specifier.exported.name() == OPTIONS_NAME;
+        walk::walk_export_specifier(self, specifier);
+    }
+
     fn visit_identifier_reference(&mut self, identifier: &IdentifierReference<'a>) {
         self.named |= identifier.name == OPTIONS_NAME;
+    }
+}
+
+fn names_options(member: &MemberExpression<'_>) -> bool {
+    match member {
+        MemberExpression::StaticMemberExpression(member) => member.property.name == OPTIONS_NAME,
+        MemberExpression::ComputedMemberExpression(member) => computed_names_options(member),
+        MemberExpression::PrivateFieldExpression(_) => false,
+    }
+}
+
+fn computed_names_options(member: &ComputedMemberExpression<'_>) -> bool {
+    match member.expression.get_inner_expression() {
+        Expression::StringLiteral(text) => text.value == OPTIONS_NAME,
+        Expression::TemplateLiteral(template) => {
+            template.expressions.is_empty()
+                && template.quasis.len() == 1
+                && template.quasis[0].value.raw == OPTIONS_NAME
+        }
+        _ => false,
     }
 }
 
