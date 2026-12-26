@@ -2911,6 +2911,13 @@ fn compute_affected_jobs(
         .get(&soll_core::gha::GHA_JOB_USES)
         .unwrap_or_default();
 
+    let node_runs: HashSet<String> = node
+        .annotations
+        .get(&soll_core::gha::GHA_RUN_NODE)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|entry| entry.trim_end_matches('/').replace("/./", "/"))
+        .collect();
     let mut changed_jobs: HashSet<String> = HashSet::new();
 
     // 1. If workflow itself is directly changed, diff job hashes.
@@ -2935,17 +2942,17 @@ fn compute_affected_jobs(
     }
 
     // 2. Check which imports of the workflow are affected.
-    for edge in graph.imports(file_id) {
-        if affected.is_affected(edge.to) {
-            // Find which jobs use this import.
-            let import_path = graph.node(edge.to).map(|n| n.path.as_str()).unwrap_or("");
-            for (job_key, uses) in &job_uses {
-                if uses.iter().any(|u| u == import_path) {
-                    changed_jobs.insert(job_key.clone());
-                }
-            }
-        }
-    }
+    let affected_paths: Vec<&str> = graph
+        .imports(file_id)
+        .filter(|edge| affected.is_affected(edge.to))
+        .map(|edge| graph.node(edge.to).map(|n| n.path.as_str()).unwrap_or(""))
+        .collect();
+    changed_jobs.extend(soll_core::gha::jobs_with_affected_imports(
+        &affected_paths,
+        &job_uses,
+        &node_runs,
+        |manifest| std::fs::read_to_string(root.join(manifest)).ok(),
+    ));
 
     // 3. Expand through needs graph (reverse: if job A needs B, and B changed, A is affected).
     let expanded = expand_through_needs(&changed_jobs, &needs_graph);
