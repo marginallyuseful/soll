@@ -195,6 +195,8 @@ pub enum ConfigOption {
     TypecheckChecker,
     /// `test.browser.provider` — the browser automation provider (e.g. `"playwright"`, `"webdriverio"`).
     BrowserProvider,
+    /// The config takes a layer or its whole value from an export of the module in the specifier.
+    ImportedConfig { export: String },
 }
 
 /// A config key that could not be statically extracted.

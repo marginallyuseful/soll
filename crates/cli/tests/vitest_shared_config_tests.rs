@@ -250,7 +250,8 @@ fn setup_file_of_a_shared_config_selects_the_tests_of_a_re_exported_config() {
 
 #[test]
 fn setup_file_of_a_shared_config_selects_the_tests_of_an_imported_default() {
-    let repository = plant("import shared from \"@scope/vitest-config\";\nexport default shared;\n");
+    let repository =
+        plant("import shared from \"@scope/vitest-config\";\nexport default shared;\n");
     assert_selects(&repository, "configs/vitest-config/setup.mjs", &TESTS[..1]);
 }
 

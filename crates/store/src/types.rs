@@ -167,8 +167,10 @@ use serde::{Deserialize, Serialize};
 /// - v65: The `include` of a Vitest config that names a constant, spreads an array, is a
 ///   ternary or has an element that cannot be read gives the test an edge to the config. A
 ///   config that exports an imported value or re-exports the default of a module gives the
-///   same edge. The `vitest_config` fact changes, so FACTS_EXTRACTION_VERSION is 31. Facts and
-///   graphs of v64 are discarded.
+///   same edge. A merged config that imports a layer, and a config that exports an imported
+///   value, read the include and the setup files of the imported module. An include with a
+///   relative prefix matches the path below the config folder. The `vitest_config` fact
+///   changes, so FACTS_EXTRACTION_VERSION is 31. Facts and graphs of v64 are discarded.
 pub const CACHE_SCHEMA_VERSION: u32 = 65;
 
 /// A single key-value annotation entry in the cached format.
