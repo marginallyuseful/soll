@@ -68,6 +68,9 @@ pub const IMAGE_SNAPSHOT_ANY_NAME: &str = "image_snapshot_any_name";
 /// A process call that starts `tsc`, `tsgo` or `vue-tsc`.
 pub const TYPE_CHECKER: &str = "type_checker";
 
+/// A type checker call without a literal project, or with an argument or option that is not a literal.
+pub const TYPE_CHECKER_OPEN: &str = "type_checker_open";
+
 /// Path literals of a source module that start at the module itself, as in
 /// `join(import.meta.dirname, "..", "db")` or `new URL("../db", import.meta.url)`.
 pub const MODULE_ANCHORED_LITERALS: AnnotationKey<Vec<String>> =
@@ -159,6 +162,10 @@ const COMMAND_CALLS: [&str; 7] = [
 ];
 
 const TYPE_CHECKERS: [&str; 3] = ["tsc", "tsgo", "vue-tsc"];
+
+const PLAYWRIGHT_PACKAGE_PREFIX: &str = "@playwright/";
+
+const UNKNOWN: char = '\u{0}';
 
 const WORKER_CONSTRUCTORS: [&str; 2] = ["Worker", "SharedWorker"];
 
@@ -345,17 +352,19 @@ impl<'a> Visit<'a> for SnapshotConfigVisitor {
 }
 
 fn collect_helper_kinds(source: &str, program: &Program<'_>, output: &mut CollectorOutput) {
-    if !MATCHER_MARKERS.iter().any(|marker| source.contains(marker)) {
+    if !MATCHER_MARKERS.iter().any(|marker| source.contains(marker))
+        && !source.contains(PLAYWRIGHT_PACKAGE_PREFIX)
+    {
         return;
     }
     let mut visitor = InputVisitor::default();
     visitor.visit_program(program);
     visitor.kinds.retain(|kind| {
         kind != TYPE_CHECKER
+            && kind != TYPE_CHECKER_OPEN
             && !kind.starts_with(TYPE_CHECKER_PROJECT_PREFIX)
             && !kind.starts_with(TYPE_CHECKER_CWD_PREFIX)
     });
-    visitor.kinds.remove(PLAYWRIGHT_IMPORT);
     if !visitor.kinds.is_empty() {
         let kinds: Vec<String> = visitor.kinds.into_iter().collect();
         output.annotations.set(&TEST_RUNTIME_KINDS, &kinds);
@@ -398,6 +407,8 @@ enum Binding {
 struct ImportBindings {
     by_local: HashMap<String, Binding>,
     spawns_processes: bool,
+    process_names: HashMap<String, &'static str>,
+    regular_expressions: HashSet<String>,
 }
 
 #[derive(Default)]
@@ -422,10 +433,14 @@ impl InputVisitor {
         self.path_arguments.push(path);
     }
 
+    fn note_playwright(&mut self, module: &str) {
+        if module.starts_with(PLAYWRIGHT_PACKAGE_PREFIX) {
+            self.kinds.insert(PLAYWRIGHT_IMPORT.to_string());
+        }
+    }
+
     fn record_runtime_kinds(&mut self, call: &CallExpression<'_>) {
-        let Some(name) = callee_name(call) else {
-            return;
-        };
+        let name = callee_name(call).unwrap_or_default();
         let first = call.arguments.first().and_then(Argument::as_expression);
         if SNAPSHOT_MATCHERS.contains(&name) {
             self.kinds.insert(SNAPSHOT_MATCHER.to_string());
@@ -451,46 +466,60 @@ impl InputVisitor {
                 self.kinds.insert(IMAGE_SNAPSHOT_ANY_NAME.to_string());
             }
         }
-        if COMMAND_CALLS.contains(&name) && !is_regular_expression_call(call) {
-            let command = first.and_then(leading_text);
-            if command.as_deref().is_some_and(starts_type_checker) {
-                self.kinds.insert(TYPE_CHECKER.to_string());
-                let mut words: Vec<String> = command
-                    .as_deref()
-                    .map(|text| text.split_whitespace().map(str::to_string).collect())
-                    .unwrap_or_default();
-                if let Some(Expression::ArrayExpression(array)) = call
-                    .arguments
-                    .get(1)
-                    .and_then(Argument::as_expression)
-                    .map(Expression::get_inner_expression)
-                {
-                    words.extend(
-                        array
-                            .elements
-                            .iter()
-                            .filter_map(|element| element.as_expression().and_then(string_value)),
-                    );
-                }
-                for option in call
-                    .arguments
-                    .iter()
-                    .skip(1)
-                    .filter_map(Argument::as_expression)
-                {
-                    let cwd = object_property(option, "cwd").and_then(|value| {
-                        string_value(value).or_else(|| match value.get_inner_expression() {
-                            Expression::CallExpression(joined) => joined_literal(joined),
-                            _ => None,
-                        })
-                    });
-                    if let Some(cwd) = cwd {
-                        self.kinds.insert(format!("{TYPE_CHECKER_CWD_PREFIX}{cwd}"));
+        if let Some(tokens) = self
+            .bindings
+            .command_name(call)
+            .and_then(|_| command_tokens(call))
+        {
+            self.record_type_checker(call, &tokens);
+        }
+    }
+
+    fn record_type_checker(&mut self, call: &CallExpression<'_>, tokens: &[String]) {
+        let mut found = false;
+        for arguments in checker_arguments(tokens) {
+            found = true;
+            match segment_projects(&arguments) {
+                Some(projects) => {
+                    for project in projects {
+                        self.kinds
+                            .insert(format!("{TYPE_CHECKER_PROJECT_PREFIX}{project}"));
                     }
                 }
-                for project in project_arguments(&words) {
-                    self.kinds
-                        .insert(format!("{TYPE_CHECKER_PROJECT_PREFIX}{project}"));
+                None => {
+                    self.kinds.insert(TYPE_CHECKER_OPEN.to_string());
+                }
+            }
+        }
+        if !found {
+            return;
+        }
+        self.kinds.insert(TYPE_CHECKER.to_string());
+        for argument in call.arguments.iter().skip(1) {
+            let Some(option) = argument.as_expression() else {
+                self.kinds.insert(TYPE_CHECKER_OPEN.to_string());
+                continue;
+            };
+            if matches!(
+                option.get_inner_expression(),
+                Expression::Identifier(_)
+                    | Expression::StaticMemberExpression(_)
+                    | Expression::ComputedMemberExpression(_)
+                    | Expression::CallExpression(_)
+                    | Expression::ConditionalExpression(_)
+            ) {
+                self.kinds.insert(TYPE_CHECKER_OPEN.to_string());
+                continue;
+            }
+            let Some(value) = object_property(option, "cwd") else {
+                continue;
+            };
+            match working_folder(value) {
+                Some(cwd) => {
+                    self.kinds.insert(format!("{TYPE_CHECKER_CWD_PREFIX}{cwd}"));
+                }
+                None => {
+                    self.kinds.insert(TYPE_CHECKER_OPEN.to_string());
                 }
             }
         }
@@ -519,6 +548,70 @@ fn required_module(call: &CallExpression<'_>) -> Option<String> {
 }
 
 impl ImportBindings {
+    fn command_name(&self, call: &CallExpression<'_>) -> Option<&'static str> {
+        match call.callee.get_inner_expression() {
+            Expression::Identifier(identifier) => self
+                .process_names
+                .get(identifier.name.as_str())
+                .copied()
+                .or_else(|| command_call(identifier.name.as_str())),
+            Expression::StaticMemberExpression(member) => {
+                command_call(member.property.name.as_str())
+                    .filter(|_| !self.is_regular_expression(&member.object))
+            }
+            Expression::CallExpression(promised) if callee_name(promised) == Some("promisify") => {
+                self.promised_name(promised)
+            }
+            _ => None,
+        }
+    }
+
+    fn promised_name(&self, promised: &CallExpression<'_>) -> Option<&'static str> {
+        match promised
+            .arguments
+            .first()?
+            .as_expression()?
+            .get_inner_expression()
+        {
+            Expression::Identifier(identifier) => self
+                .process_names
+                .get(identifier.name.as_str())
+                .copied()
+                .or_else(|| command_call(identifier.name.as_str())),
+            Expression::StaticMemberExpression(member) => {
+                command_call(member.property.name.as_str())
+            }
+            _ => None,
+        }
+    }
+
+    fn is_regular_expression(&self, object: &Expression<'_>) -> bool {
+        match object.get_inner_expression() {
+            Expression::RegExpLiteral(_) => true,
+            Expression::Identifier(identifier) => {
+                self.regular_expressions.contains(identifier.name.as_str())
+            }
+            Expression::NewExpression(new) => is_regular_expression_constructor(new),
+            _ => false,
+        }
+    }
+
+    fn bind_process_names(&mut self, pattern: &BindingPattern<'_>) {
+        let BindingPattern::ObjectPattern(object) = pattern else {
+            return;
+        };
+        for property in &object.properties {
+            let (Some(key), BindingPattern::BindingIdentifier(local)) =
+                (property.key.static_name(), &property.value)
+            else {
+                continue;
+            };
+            if let Some(name) = command_call(&key) {
+                self.process_names.insert(local.name.to_string(), name);
+            }
+        }
+    }
+
     fn bind_required(&mut self, pattern: &BindingPattern<'_>) {
         match pattern {
             BindingPattern::BindingIdentifier(local) => {
@@ -576,6 +669,17 @@ impl<'a> Visit<'a> for ImportBindings {
         }
         if CHILD_PROCESS_MODULES.contains(&declaration.source.value.as_str()) {
             self.spawns_processes = true;
+            for specifier in declaration.specifiers.iter().flatten() {
+                if let ImportDeclarationSpecifier::ImportSpecifier(named) = specifier {
+                    if let (false, Some(name)) = (
+                        named.import_kind.is_type(),
+                        command_call(named.imported.name().as_str()),
+                    ) {
+                        self.process_names
+                            .insert(named.local.name.to_string(), name);
+                    }
+                }
+            }
         }
         if !INPUT_MODULES.contains(&declaration.source.value.as_str()) {
             return;
@@ -603,13 +707,35 @@ impl<'a> Visit<'a> for ImportBindings {
     }
 
     fn visit_variable_declarator(&mut self, declarator: &VariableDeclarator<'a>) {
-        if let Some(Expression::CallExpression(call)) = declarator
+        let init = declarator
             .init
             .as_ref()
-            .map(Expression::get_inner_expression)
-        {
+            .map(Expression::get_inner_expression);
+        if let Some(Expression::CallExpression(call)) = init {
             if required_module(call).is_some() {
                 self.bind_required(&declarator.id);
+            }
+            if required_source(call)
+                .is_some_and(|module| CHILD_PROCESS_MODULES.contains(&module.as_str()))
+            {
+                self.bind_process_names(&declarator.id);
+            }
+            if callee_name(call) == Some("promisify") {
+                if let (Some(name), BindingPattern::BindingIdentifier(local)) =
+                    (self.promised_name(call), &declarator.id)
+                {
+                    self.process_names.insert(local.name.to_string(), name);
+                }
+            }
+        }
+        if let BindingPattern::BindingIdentifier(local) = &declarator.id {
+            let is_expression = match init {
+                Some(Expression::RegExpLiteral(_)) => true,
+                Some(Expression::NewExpression(new)) => is_regular_expression_constructor(new),
+                _ => false,
+            };
+            if is_expression {
+                self.regular_expressions.insert(local.name.to_string());
             }
         }
         walk::walk_variable_declarator(self, declarator);
@@ -622,12 +748,151 @@ impl<'a> Visit<'a> for ImportBindings {
     }
 }
 
+fn command_call(name: &str) -> Option<&'static str> {
+    COMMAND_CALLS.iter().find(|call| **call == name).copied()
+}
+
+fn is_regular_expression_constructor(new: &NewExpression<'_>) -> bool {
+    matches!(
+        new.callee.get_inner_expression(),
+        Expression::Identifier(identifier) if identifier.name == "RegExp"
+    )
+}
+
 fn callee_name<'a>(call: &'a CallExpression<'_>) -> Option<&'a str> {
     match call.callee.get_inner_expression() {
         Expression::Identifier(identifier) => Some(identifier.name.as_str()),
         Expression::StaticMemberExpression(member) => Some(member.property.name.as_str()),
         _ => None,
     }
+}
+
+fn command_text(expression: &Expression<'_>) -> Option<String> {
+    match expression.get_inner_expression() {
+        Expression::StringLiteral(literal) => Some(literal.value.to_string()),
+        Expression::TemplateLiteral(template) => {
+            let mut text = String::new();
+            for (index, quasi) in template.quasis.iter().enumerate() {
+                if index > 0 {
+                    text.push(UNKNOWN);
+                }
+                text.push_str(quasi.value.cooked.as_ref()?.as_str());
+            }
+            Some(text)
+        }
+        Expression::BinaryExpression(binary) if binary.operator.is_arithmetic() => {
+            let mut text = command_text(&binary.left)?;
+            text.push_str(&command_text(&binary.right).unwrap_or_else(|| UNKNOWN.to_string()));
+            Some(text)
+        }
+        _ => None,
+    }
+}
+
+fn shell_tokens(text: &str, tokens: &mut Vec<String>) {
+    let separated = text
+        .replace("&&", " ; ")
+        .replace("||", " ; ")
+        .replace(['|', ';', '&', '\n'], " ; ");
+    tokens.extend(
+        separated
+            .split_whitespace()
+            .map(|token| token.trim_matches(['"', '\'']).to_string()),
+    );
+}
+
+fn command_tokens(call: &CallExpression<'_>) -> Option<Vec<String>> {
+    let text = command_text(call.arguments.first()?.as_expression()?)?;
+    let mut tokens = Vec::new();
+    shell_tokens(&text, &mut tokens);
+    if let Some(argument) = call.arguments.get(1) {
+        match argument
+            .as_expression()
+            .map(Expression::get_inner_expression)
+        {
+            Some(Expression::ArrayExpression(array)) => {
+                for element in &array.elements {
+                    match element.as_expression().and_then(command_text) {
+                        Some(text) => shell_tokens(&text, &mut tokens),
+                        None => tokens.push(UNKNOWN.to_string()),
+                    }
+                }
+            }
+            Some(Expression::ObjectExpression(_))
+            | Some(Expression::ArrowFunctionExpression(_))
+            | Some(Expression::FunctionExpression(_)) => {}
+            _ => tokens.push(UNKNOWN.to_string()),
+        }
+    }
+    Some(tokens)
+}
+
+fn is_checker_word(token: &str) -> bool {
+    TYPE_CHECKERS.contains(&token.rsplit('/').next().unwrap_or(token))
+}
+
+fn checker_arguments(tokens: &[String]) -> Vec<Vec<String>> {
+    tokens
+        .split(|token| token == ";")
+        .filter_map(|segment| {
+            let position = segment.iter().position(|token| is_checker_word(token))?;
+            Some(segment[position + 1..].to_vec())
+        })
+        .collect()
+}
+
+fn is_open_value(value: &str) -> bool {
+    value.is_empty()
+        || value.starts_with('-')
+        || value.contains(|character: char| matches!(character, UNKNOWN | '$' | '`' | '*' | '?'))
+}
+
+fn segment_projects(arguments: &[String]) -> Option<Vec<String>> {
+    if arguments.iter().any(|argument| argument.contains(UNKNOWN)) {
+        return None;
+    }
+    let mut projects = Vec::new();
+    let mut words = arguments.iter();
+    while let Some(word) = words.next() {
+        let value = if word == "-b" || word == "--build" {
+            return None;
+        } else if word == "-p" || word == "--project" {
+            words.next()?.as_str()
+        } else if let Some(value) = word.strip_prefix("--project=") {
+            value
+        } else {
+            continue;
+        };
+        if is_open_value(value) {
+            return None;
+        }
+        projects.push(value.to_string());
+    }
+    (!projects.is_empty()).then_some(projects)
+}
+
+fn working_folder(value: &Expression<'_>) -> Option<String> {
+    if let Some(folder) = string_value(value) {
+        return Some(folder);
+    }
+    match value.get_inner_expression() {
+        Expression::CallExpression(joined) => joined_literal(joined),
+        Expression::Identifier(identifier) if identifier.name == "__dirname" => {
+            Some(".".to_string())
+        }
+        member @ Expression::StaticMemberExpression(_) if is_import_meta_dirname(member) => {
+            Some(".".to_string())
+        }
+        _ => None,
+    }
+}
+
+fn is_import_meta_dirname(expression: &Expression<'_>) -> bool {
+    matches!(
+        expression,
+        Expression::StaticMemberExpression(member)
+            if member.property.name == "dirname" && is_import_meta(&member.object)
+    )
 }
 
 fn object_property<'a, 'b>(
@@ -648,50 +913,6 @@ fn object_property<'a, 'b>(
             }
             _ => None,
         })
-}
-
-fn leading_text(expression: &Expression<'_>) -> Option<String> {
-    match expression.get_inner_expression() {
-        Expression::TemplateLiteral(template) => template
-            .quasis
-            .first()
-            .and_then(|quasi| quasi.value.cooked.as_ref())
-            .map(|cooked| cooked.to_string()),
-        other => string_value(other),
-    }
-}
-
-fn is_regular_expression_call(call: &CallExpression<'_>) -> bool {
-    matches!(
-        call.callee.get_inner_expression(),
-        Expression::StaticMemberExpression(member)
-            if matches!(
-                member.object.get_inner_expression(),
-                Expression::RegExpLiteral(_)
-            )
-    )
-}
-
-fn project_arguments(words: &[String]) -> Vec<String> {
-    let mut projects = Vec::new();
-    let mut words = words.iter();
-    while let Some(word) = words.next() {
-        if word == "-p" || word == "--project" {
-            if let Some(value) = words.next() {
-                projects.push(value.clone());
-            }
-        } else if let Some(value) = word.strip_prefix("--project=") {
-            projects.push(value.to_string());
-        }
-    }
-    projects
-}
-
-fn starts_type_checker(command: &str) -> bool {
-    command.split_whitespace().any(|word| {
-        let word = word.rsplit('/').next().unwrap_or(word);
-        TYPE_CHECKERS.contains(&word)
-    })
 }
 
 fn plain_template(template: &TemplateLiteral<'_>) -> Option<String> {
@@ -985,21 +1206,21 @@ impl<'a> Visit<'a> for InputVisitor {
 
     fn visit_import_declaration(&mut self, declaration: &ImportDeclaration<'a>) {
         self.specifiers.insert(declaration.source.span);
-        if declaration.source.value.starts_with("@playwright/") {
-            self.kinds.insert(PLAYWRIGHT_IMPORT.to_string());
-        }
+        self.note_playwright(declaration.source.value.as_str());
         walk::walk_import_declaration(self, declaration);
     }
 
     fn visit_export_named_declaration(&mut self, declaration: &ExportNamedDeclaration<'a>) {
         if let Some(source) = &declaration.source {
             self.specifiers.insert(source.span);
+            self.note_playwright(source.value.as_str());
         }
         walk::walk_export_named_declaration(self, declaration);
     }
 
     fn visit_export_all_declaration(&mut self, declaration: &ExportAllDeclaration<'a>) {
         self.specifiers.insert(declaration.source.span);
+        self.note_playwright(declaration.source.value.as_str());
         walk::walk_export_all_declaration(self, declaration);
     }
 
@@ -1019,7 +1240,8 @@ impl<'a> Visit<'a> for InputVisitor {
     }
 
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
-        if required_source(call).is_some() {
+        if let Some(module) = required_source(call) {
+            self.note_playwright(&module);
             if let Some(argument) = call.arguments.first().and_then(Argument::as_expression) {
                 self.skip_specifier(argument);
             }

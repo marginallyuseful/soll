@@ -6,7 +6,9 @@ use soll_core::{FileId, Interner};
 
 use crate::affected::{AffectedSet, SelectionTask};
 use crate::reducer::builtins::python::PYTHON_DIRECTORY_DEPENDENCIES;
-use crate::reducer::builtins::read_inputs::READ_INPUT_DIRECTORY_DEPENDENCIES;
+use crate::reducer::builtins::read_inputs::{
+    READ_INPUT_CHECKER_DIRECTORIES, READ_INPUT_DIRECTORY_DEPENDENCIES,
+};
 use crate::types::ImportGraph;
 use soll_facts::custom::read_inputs::{TEST_RUNTIME_KINDS, TYPE_CHECKER};
 
@@ -35,21 +37,28 @@ impl DirectoryDependents {
                 .annotations
                 .get(&READ_INPUT_DIRECTORY_DEPENDENCIES)
                 .unwrap_or_default();
+            let checker_directories = node
+                .annotations
+                .get(&READ_INPUT_CHECKER_DIRECTORIES)
+                .unwrap_or_default();
             let runs_checker = node
                 .annotations
                 .get_strs(&TEST_RUNTIME_KINDS)
                 .is_some_and(|kinds| kinds.contains(&TYPE_CHECKER));
-            let checker_only = runs_checker && python.is_empty();
             if runs_checker {
                 checkers.insert(node.file_id);
             }
             for directory in python.into_iter().chain(read_inputs) {
-                if !checker_only {
-                    scanners_by_directory
-                        .entry(directory.clone())
-                        .or_default()
-                        .push(node.file_id);
-                }
+                scanners_by_directory
+                    .entry(directory.clone())
+                    .or_default()
+                    .push(node.file_id);
+                readers_by_directory
+                    .entry(directory)
+                    .or_default()
+                    .push(node.file_id);
+            }
+            for directory in checker_directories {
                 readers_by_directory
                     .entry(directory)
                     .or_default()

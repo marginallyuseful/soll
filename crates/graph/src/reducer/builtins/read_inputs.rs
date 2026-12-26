@@ -6,12 +6,13 @@ use std::sync::OnceLock;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use soll_core::annotations::{AnnotationKey, TypeTag};
+use soll_core::Vfs;
 use soll_core::{Diagnostic, ErrorCode, FileId, LineColumn};
 use soll_facts::custom::read_inputs::{
     IMAGE_SNAPSHOT, IMAGE_SNAPSHOT_ANY_NAME, MODULE_ANCHORED_LITERALS, MODULE_UNANCHORED_LITERALS,
     PLAYWRIGHT_IMPORT, SCREENSHOT_MATCHER, SNAPSHOT_CONFIG, SNAPSHOT_MATCHER, TEST_INPUT_LITERALS,
     TEST_PATH_ARGUMENT_LITERALS, TEST_RUNTIME_KINDS, TEST_SCANS_PACKAGE, TYPE_CHECKER,
-    TYPE_CHECKER_CWD_PREFIX, TYPE_CHECKER_PROJECT_PREFIX, UNNAMED_SNAPSHOT,
+    TYPE_CHECKER_CWD_PREFIX, TYPE_CHECKER_OPEN, TYPE_CHECKER_PROJECT_PREFIX, UNNAMED_SNAPSHOT,
 };
 
 use soll_resolver::compiled_output::{is_compiled_script, CompiledOutputMap};
@@ -29,6 +30,13 @@ use crate::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
 /// so that the reader of a deleted file below the directory is found.
 pub const READ_INPUT_DIRECTORY_DEPENDENCIES: AnnotationKey<Vec<String>> = AnnotationKey::new(
     "read_inputs.directory_dependencies",
+    TypeTag::ReadInputDirectoryDependencies,
+);
+
+/// The sorted directories that a test reads only because it starts a type checker.
+/// The directories have the same limit and the same edges as [`READ_INPUT_DIRECTORY_DEPENDENCIES`].
+pub const READ_INPUT_CHECKER_DIRECTORIES: AnnotationKey<Vec<String>> = AnnotationKey::new(
+    "read_inputs.checker_directories",
     TypeTag::ReadInputDirectoryDependencies,
 );
 
@@ -73,6 +81,7 @@ impl ReadInputsReducer {
 struct Targets {
     files: Vec<FileId>,
     directories: Vec<String>,
+    checker_directories: Vec<String>,
     checker_inputs: Vec<FileId>,
 }
 
@@ -80,6 +89,7 @@ impl Targets {
     fn clear(&mut self) {
         self.files.clear();
         self.directories.clear();
+        self.checker_directories.clear();
         self.checker_inputs.clear();
     }
 }
@@ -88,6 +98,7 @@ struct Reads {
     reader: FileId,
     edges: Vec<FileEdge>,
     directories: Vec<String>,
+    checker_directories: Vec<String>,
     checker_inputs: Vec<FileId>,
 }
 
@@ -407,6 +418,8 @@ struct Resolver<'a> {
     index: PathIndex<'a>,
     packages: PackageNames<'a>,
     compiled: CompiledOutputMap,
+    root: &'a std::path::Path,
+    vfs: &'a dyn Vfs,
 }
 
 #[derive(Default)]
@@ -428,6 +441,8 @@ impl Scratch {
         }
         self.raw.directories.sort_unstable();
         self.raw.directories.dedup();
+        self.raw.checker_directories.sort_unstable();
+        self.raw.checker_directories.dedup();
     }
 
     fn reads(&self, reader: FileId) -> Reads {
@@ -435,6 +450,7 @@ impl Scratch {
             reader,
             edges: resolved_edges(reader, &self.unique),
             directories: self.raw.directories.clone(),
+            checker_directories: self.raw.checker_directories.clone(),
             checker_inputs: self.raw.checker_inputs.clone(),
         }
     }
@@ -483,6 +499,32 @@ fn squashed(name: &str) -> String {
         .filter(char::is_ascii_alphanumeric)
         .map(|character| character.to_ascii_lowercase())
         .collect()
+}
+
+const MAX_CONFIG_DEPTH: usize = 10;
+
+fn join_config(directory: &str, name: &str) -> String {
+    if directory.is_empty() {
+        name.to_string()
+    } else {
+        format!("{directory}/{name}")
+    }
+}
+
+fn config_root(
+    buffer: &mut String,
+    directory: &str,
+    entry: &str,
+    is_include: bool,
+) -> Option<String> {
+    let mut literal: Vec<&str> = Vec::new();
+    for part in entry.split('/') {
+        if is_include && part.contains(['*', '?', '{', '[']) {
+            break;
+        }
+        literal.push(part);
+    }
+    normalize_into(buffer, directory, &literal.join("/")).then(|| buffer.clone())
 }
 
 const CHECKER_EXTENSIONS: [&str; 10] = [
@@ -706,57 +748,22 @@ impl Resolver<'_> {
         if !test.has_kind(TYPE_CHECKER) {
             return;
         }
-        let directory = parent(test.path);
-        let mut working: Vec<String> = Vec::new();
-        for cwd in test.checker_working_folders() {
-            if cwd.is_empty() || cwd.starts_with('/') || cwd.contains("://") {
-                continue;
-            }
-            for base in [directory, package] {
-                if normalize_into(buffer, base, cwd)
-                    && self.index.directories.contains(buffer.as_str())
-                {
-                    working.push(buffer.clone());
-                }
-            }
-        }
         let mut folders: Vec<String> = Vec::new();
-        for project in test.checker_projects() {
-            if project.is_empty() || project.starts_with('/') || project.contains("://") {
-                continue;
-            }
-            let bases: Vec<&str> = working
-                .iter()
-                .map(String::as_str)
-                .chain([directory, package])
-                .collect();
-            for base in bases {
-                if !normalize_into(buffer, base, project) {
-                    continue;
-                }
-                if self.index.directories.contains(buffer.as_str()) {
-                    folders.push(buffer.clone());
-                } else if self.index.exact.contains_key(buffer.as_str()) {
-                    let folder = parent(buffer);
-                    if !folder.is_empty() {
-                        folders.push(folder.to_string());
-                    }
-                }
+        let mut files: Vec<String> = Vec::new();
+        let complete = !test.has_kind(TYPE_CHECKER_OPEN)
+            && self.project_inputs(test, package, buffer, &mut folders, &mut files);
+        if !complete {
+            folders = vec![package.to_string()];
+            files.clear();
+        }
+        let mut readable: Vec<FileId> = Vec::new();
+        for file in &files {
+            if let Some(id) = self.index.exact.get(file.as_str()) {
+                readable.push(*id);
             }
         }
-        if folders.is_empty() {
-            folders = working;
-        }
-        if folders.is_empty() {
-            folders.push(
-                if package.is_empty() {
-                    directory
-                } else {
-                    package
-                }
-                .to_string(),
-            );
-        }
+        raw.files.extend(readable.iter().copied());
+        raw.checker_inputs.extend(readable);
         for folder in folders {
             let readable: Vec<FileId> = self
                 .index
@@ -771,10 +778,176 @@ impl Resolver<'_> {
             if readable.len() <= DIRECTORY_EDGE_LIMIT {
                 raw.files.extend(readable.iter().copied());
             } else {
-                raw.directories.push(folder);
+                raw.checker_directories.push(folder);
             }
             raw.checker_inputs.extend(readable);
         }
+    }
+
+    fn project_inputs(
+        &self,
+        test: &TestInputs<'_>,
+        package: &str,
+        buffer: &mut String,
+        folders: &mut Vec<String>,
+        files: &mut Vec<String>,
+    ) -> bool {
+        let directory = parent(test.path);
+        let mut working: Vec<String> = Vec::new();
+        for cwd in test.checker_working_folders() {
+            if cwd.is_empty() || cwd.starts_with('/') || cwd.contains("://") {
+                continue;
+            }
+            for base in [directory, package] {
+                if normalize_into(buffer, base, cwd)
+                    && (buffer.is_empty() || self.index.directories.contains(buffer.as_str()))
+                {
+                    working.push(buffer.clone());
+                }
+            }
+        }
+        let bases: Vec<&str> = if working.is_empty() {
+            vec![directory, package]
+        } else {
+            working.iter().map(String::as_str).collect()
+        };
+        let mut seen = 0;
+        for project in test.checker_projects() {
+            seen += 1;
+            if project.is_empty() || project.starts_with('/') || project.contains("://") {
+                return false;
+            }
+            let mut found = false;
+            for base in &bases {
+                if !normalize_into(buffer, base, project) {
+                    continue;
+                }
+                let candidate =
+                    if buffer.is_empty() || self.index.directories.contains(buffer.as_str()) {
+                        join_config(buffer, "tsconfig.json")
+                    } else {
+                        buffer.clone()
+                    };
+                if self.index.exact.contains_key(candidate.as_str()) {
+                    found = true;
+                    let mut visited: FxHashSet<String> = FxHashSet::default();
+                    if !self.config_inputs(&candidate, 0, &mut visited, folders, files) {
+                        return false;
+                    }
+                }
+            }
+            if !found {
+                return false;
+            }
+        }
+        seen > 0
+    }
+
+    fn config_inputs(
+        &self,
+        config: &str,
+        depth: usize,
+        visited: &mut FxHashSet<String>,
+        folders: &mut Vec<String>,
+        files: &mut Vec<String>,
+    ) -> bool {
+        if depth > MAX_CONFIG_DEPTH {
+            return false;
+        }
+        if !visited.insert(config.to_string()) {
+            return true;
+        }
+        files.push(config.to_string());
+        let Some(settings) = self.read_config(config) else {
+            return false;
+        };
+        let mut chain = vec![(config.to_string(), settings)];
+        while let Some(extends) = chain.last().and_then(|(_, value)| value.get("extends")) {
+            let directory = parent(&chain[chain.len() - 1].0).to_string();
+            let Some(next) = self.extended_config(&directory, extends) else {
+                return false;
+            };
+            if chain.len() > MAX_CONFIG_DEPTH || chain.iter().any(|(path, _)| *path == next) {
+                return false;
+            }
+            files.push(next.clone());
+            let Some(value) = self.read_config(&next) else {
+                return false;
+            };
+            chain.push((next, value));
+        }
+        let mut buffer = String::new();
+        let mut has_roots = false;
+        for (key, is_include) in [("include", true), ("files", false)] {
+            let Some((path, value)) = chain
+                .iter()
+                .find_map(|(path, value)| value.get(key).map(|value| (path, value)))
+            else {
+                continue;
+            };
+            let Some(entries) = value.as_array() else {
+                return false;
+            };
+            has_roots = true;
+            for entry in entries {
+                let Some(entry) = entry.as_str() else {
+                    return false;
+                };
+                let Some(root) = config_root(&mut buffer, parent(path), entry, is_include) else {
+                    return false;
+                };
+                if root.is_empty() || self.index.directories.contains(root.as_str()) {
+                    folders.push(root);
+                } else {
+                    files.push(root);
+                }
+            }
+        }
+        if !has_roots {
+            folders.push(parent(config).to_string());
+        }
+        let Some(references) = chain[0].1.get("references") else {
+            return true;
+        };
+        let Some(references) = references.as_array() else {
+            return false;
+        };
+        for reference in references {
+            let Some(path) = reference.get("path").and_then(serde_json::Value::as_str) else {
+                return false;
+            };
+            if !normalize_into(&mut buffer, parent(config), path) {
+                return false;
+            }
+            let target = if buffer.is_empty() || self.index.directories.contains(buffer.as_str()) {
+                join_config(&buffer, "tsconfig.json")
+            } else {
+                buffer.clone()
+            };
+            if !self.index.exact.contains_key(target.as_str())
+                || !self.config_inputs(&target, depth + 1, visited, folders, files)
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn extended_config(&self, directory: &str, extends: &serde_json::Value) -> Option<String> {
+        let path = extends.as_str()?;
+        let mut buffer = String::new();
+        if !path.starts_with('.') || !normalize_into(&mut buffer, directory, path) {
+            return None;
+        }
+        let with_extension = format!("{buffer}.json");
+        [buffer, with_extension]
+            .into_iter()
+            .find(|candidate| self.index.exact.contains_key(candidate.as_str()))
+    }
+
+    fn read_config(&self, path: &str) -> Option<serde_json::Value> {
+        let text = self.vfs.read_to_string(&self.root.join(path)).ok()?;
+        serde_json::from_str(&soll_core::jsonc::strip_jsonc(&text)).ok()
     }
 
     fn compiled_sources(&self, candidate: &str, raw: &mut Targets) {
@@ -913,6 +1086,7 @@ impl GraphReducer for ReadInputsReducer {
             ctx.diagnostics.push(diagnostic);
         }
         let mut directories: FxHashMap<FileId, BTreeSet<String>> = FxHashMap::default();
+        let mut checker_directories: FxHashMap<FileId, BTreeSet<String>> = FxHashMap::default();
         for read in reads {
             if !read.checker_inputs.is_empty() {
                 let targets = type_only_targets(ctx.graph, read.reader, &read.checker_inputs);
@@ -928,6 +1102,19 @@ impl GraphReducer for ReadInputsReducer {
                     .entry(read.reader)
                     .or_default()
                     .extend(read.directories);
+            }
+            if !read.checker_directories.is_empty() {
+                checker_directories
+                    .entry(read.reader)
+                    .or_default()
+                    .extend(read.checker_directories);
+            }
+        }
+        for (reader, directories) in checker_directories {
+            if let Some(node) = ctx.graph.node_mut(reader) {
+                let directories: Vec<String> = directories.into_iter().collect();
+                node.annotations
+                    .set(&READ_INPUT_CHECKER_DIRECTORIES, &directories);
             }
         }
         for (reader, directories) in directories {
@@ -994,7 +1181,10 @@ fn helper_kinds(ctx: &ReducerContext<'_>) -> FxHashMap<FileId, Vec<&'static str>
             .annotations
             .get_strs(&TEST_RUNTIME_KINDS)
             .unwrap_or_default();
-        if !kinds.contains(&SNAPSHOT_MATCHER) && !kinds.contains(&IMAGE_SNAPSHOT) {
+        if !kinds.contains(&SNAPSHOT_MATCHER)
+            && !kinds.contains(&IMAGE_SNAPSHOT)
+            && !kinds.contains(&PLAYWRIGHT_IMPORT)
+        {
             continue;
         }
         let mut visited: FxHashSet<FileId> = FxHashSet::default();
@@ -1109,6 +1299,8 @@ fn build_reads(ctx: &ReducerContext<'_>) -> Vec<Reads> {
         index: PathIndex::new(nodes.iter().map(|node| (node.path.as_str(), node.file_id))),
         packages: PackageNames::new(&packages),
         compiled: output_map(ctx, nodes.iter().map(|node| node.path.as_str())),
+        root: ctx.root,
+        vfs: ctx.vfs,
     };
     let roots = package_roots(
         ctx,
