@@ -1079,3 +1079,102 @@ fn rust_crate_path_drops_the_other_root_edge_when_the_tree_has_only_readable_ite
         assert!(by_lib.contains("appa/src/x.rs"), "{task:?}: {by_lib:?}");
     }
 }
+
+fn assert_both_tasks_select(sources: &[(&str, &str)], changed: &str, selected: &str) {
+    let repo = workspace(sources);
+    let failures: Vec<String> = [Some("test"), None]
+        .into_iter()
+        .filter_map(|task| {
+            let got = selection_for_task(repo.path(), changed, task);
+            (!got.contains(selected)).then(|| format!("{task:?}: {got:?}"))
+        })
+        .collect();
+    assert!(failures.is_empty(), "{changed}: {}", failures.join("; "));
+}
+
+#[test]
+fn rust_crate_path_keeps_both_root_edges_when_no_tree_has_the_file_and_one_tree_is_unreadable() {
+    let lib = "const _: () = {\n    #[path = \"x.rs\"]\n    mod x;\n};\npub const R: u8 = 0;\n";
+    let main = "thread_local! {\n    static A: u8 = 0;\n}\nconst R: u8 = 0;\nfn main() {}\n";
+    let sources = [
+        ("appa/src/lib.rs", lib),
+        ("appa/src/main.rs", main),
+        ("appa/src/x.rs", CRATE_ITEM_TEST),
+    ];
+    assert_both_tasks_select(&sources, "appa/src/lib.rs", "appa/src/x.rs");
+    assert_both_tasks_select(&sources, "appa/src/main.rs", "appa/src/x.rs");
+}
+
+#[test]
+fn rust_crate_path_keeps_the_lib_edge_when_the_lib_declares_the_module_in_a_block() {
+    let lib = "const _: () = {\n    mod x;\n};\npub const R: u8 = 0;\n";
+    let sources = [
+        ("appa/src/lib.rs", lib),
+        ("appa/src/main.rs", "mod x;\nconst R: u8 = 0;\nfn main() {}\n"),
+        ("appa/src/x.rs", CRATE_ITEM_TEST),
+    ];
+    assert_both_tasks_select(&sources, "appa/src/lib.rs", "appa/src/x.rs");
+}
+
+#[test]
+fn rust_crate_path_keeps_the_lib_edge_when_the_lib_declares_the_module_in_a_function_body() {
+    let lib = "fn f() {\n    mod x;\n}\npub const R: u8 = 0;\n";
+    let sources = [
+        ("appa/src/lib.rs", lib),
+        ("appa/src/main.rs", "mod x;\nconst R: u8 = 0;\nfn main() {}\n"),
+        ("appa/src/x.rs", CRATE_ITEM_TEST),
+    ];
+    assert_both_tasks_select(&sources, "appa/src/lib.rs", "appa/src/x.rs");
+}
+
+#[test]
+fn rust_crate_path_keeps_the_lib_edge_when_a_cfg_attr_path_is_a_raw_string() {
+    for path in ["r\"x.rs\"", "r#\"x.rs\"#", "r##\"x.rs\"##"] {
+        for attr in ["cfg_attr(unix, path = ", "path = "] {
+            let close = if attr.starts_with("cfg_attr") { ")" } else { "" };
+            let lib = format!("#[{attr}{path}{close}]\nmod imp;\npub const R: u8 = 0;\n");
+            let sources = [
+                ("appa/src/lib.rs", lib.as_str()),
+                ("appa/src/main.rs", "mod x;\nconst R: u8 = 0;\nfn main() {}\n"),
+                ("appa/src/x.rs", CRATE_ITEM_TEST),
+                ("appa/src/imp.rs", "pub fn f() {}\n"),
+            ];
+            assert_both_tasks_select(&sources, "appa/src/lib.rs", "appa/src/x.rs");
+        }
+    }
+}
+
+#[test]
+fn rust_crate_path_keeps_the_lib_edge_when_an_attribute_macro_may_declare_the_module() {
+    for attribute in [
+        "#[declare_x]",
+        "#[declare_x(\"x\")]",
+        "#[some::declare_x]",
+        "#[cfg_attr(unix, declare_x)]",
+        "#[cfg_attr(unix, cfg_attr(unix, declare_x))]",
+        "#[derive(Debug)]\n#[declare_x]",
+    ] {
+        let lib = format!("{attribute}\nstruct S;\npub const R: u8 = 0;\n");
+        let sources = [
+            ("appa/src/lib.rs", lib.as_str()),
+            ("appa/src/main.rs", "mod x;\nconst R: u8 = 0;\nfn main() {}\n"),
+            ("appa/src/x.rs", CRATE_ITEM_TEST),
+        ];
+        assert_both_tasks_select(&sources, "appa/src/lib.rs", "appa/src/x.rs");
+    }
+}
+
+#[test]
+fn rust_crate_path_drops_the_other_root_edge_when_the_tree_has_only_builtin_attributes() {
+    let lib = "#[derive(Debug, Clone)]\n#[allow(dead_code)]\nstruct S;\n\n#[cfg(test)]\n#[cfg_attr(unix, allow(unused))]\nmod t {\n    #[test]\n    #[ignore]\n    fn f() {}\n}\n\n#[inline]\n#[must_use]\n#[cfg_attr(unix, doc = \"a, b\")]\nfn g() {}\n\npub const R: u8 = 0;\n";
+    let sources = [
+        ("appa/src/lib.rs", lib),
+        ("appa/src/main.rs", "mod x;\nconst R: u8 = 0;\nfn main() {}\n"),
+        ("appa/src/x.rs", CRATE_ITEM_TEST),
+    ];
+    let repo = workspace(&sources);
+    for task in [Some("test"), None] {
+        let by_lib = selection_for_task(repo.path(), "appa/src/lib.rs", task);
+        assert!(!by_lib.contains("appa/src/x.rs"), "{task:?}: {by_lib:?}");
+    }
+}
