@@ -133,7 +133,15 @@ use serde::{Deserialize, Serialize};
 ///   `index`. An import of `x.d.ts` without a JavaScript extension has an edge to `x.jsx`. An import
 ///   through tsconfig paths, an alias, also a relative one, or a workspace package has the same
 ///   sibling edges. Graphs of v53 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 54;
+/// - v55: A Rust path to an item of the crate root, of the root of a `main.rs` tree or of the parent
+///   module has an edge to the file that declares the item, after the probe of the module file
+///   finds no file. A top-level `use super::item` has the same edge. The edge to a crate root is
+///   left out only when the module tree of that root is readable and one tree has the file. A
+///   tree is unreadable when it has an item macro call, an `include!`, a `mod x;` in a block or an
+///   inline module, or an attribute that is not built in. A `rust.tree_items` fact has these
+///   items of a Rust file. A `#[path]` or `#[cfg_attr(.., path = ..)]` attribute with a raw
+///   string gives a module edge. Facts and graphs of v54 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 55;
 
 /// A single key-value annotation entry in the cached format.
 ///

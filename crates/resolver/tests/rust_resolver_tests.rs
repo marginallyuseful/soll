@@ -38,6 +38,93 @@ mod rust_resolver {
         }
     }
 
+    fn module_file_of_item(
+        vfs: &MemoryFs,
+        specifier: &str,
+        from: &str,
+        kind: RustImportKind,
+    ) -> Option<PathBuf> {
+        make_resolver("/repo/src/lib.rs", "/repo/src")
+            .with_target_roots(vec![PathBuf::from("/repo/tests/it.rs")])
+            .module_file_of_item(specifier, Path::new(from), kind, vfs)
+    }
+
+    fn item_vfs() -> MemoryFs {
+        let mut vfs = MemoryFs::new();
+        vfs.add_file(
+            "/repo/src/lib.rs",
+            "pub mod a;\npub mod b;\npub const ROOT: u32 = 3;",
+        );
+        vfs.add_file("/repo/src/a.rs", "pub mod sub;\npub fn f() {}");
+        vfs.add_file("/repo/src/a/sub.rs", "");
+        vfs.add_file("/repo/src/b/mod.rs", "pub mod sub;\npub fn g() {}");
+        vfs.add_file("/repo/src/b/sub.rs", "");
+        vfs.add_file("/repo/src/bin/tool.rs", "");
+        vfs.add_file("/repo/tests/it.rs", "");
+        vfs
+    }
+
+    #[test]
+    fn crate_item_in_the_crate_root_tree_is_owned_by_the_crate_root() {
+        let vfs = item_vfs();
+        let owner = module_file_of_item(
+            &vfs,
+            "ROOT",
+            "/repo/src/a/sub.rs",
+            RustImportKind::CrateRelative,
+        );
+        assert_eq!(owner, Some(PathBuf::from("/repo/src/lib.rs")));
+    }
+
+    #[test]
+    fn crate_item_outside_the_crate_root_tree_has_no_owner() {
+        let vfs = item_vfs();
+        for from in ["/repo/src/bin/tool.rs", "/repo/tests/it.rs"] {
+            let owner = module_file_of_item(&vfs, "ROOT", from, RustImportKind::CrateRelative);
+            assert_eq!(owner, None, "{from}");
+        }
+    }
+
+    #[test]
+    fn super_item_is_owned_by_the_parent_module_file() {
+        let vfs = item_vfs();
+        let cases = [
+            ("f", "/repo/src/a/sub.rs", "/repo/src/a.rs"),
+            ("g", "/repo/src/b/sub.rs", "/repo/src/b/mod.rs"),
+            ("super::ROOT", "/repo/src/a/sub.rs", "/repo/src/lib.rs"),
+            ("ROOT", "/repo/src/a.rs", "/repo/src/lib.rs"),
+            ("ROOT", "/repo/src/b/mod.rs", "/repo/src/lib.rs"),
+        ];
+        for (specifier, from, owner) in cases {
+            let found = module_file_of_item(&vfs, specifier, from, RustImportKind::SuperRelative);
+            assert_eq!(found, Some(PathBuf::from(owner)), "{specifier} from {from}");
+        }
+    }
+
+    #[test]
+    fn super_item_without_a_parent_module_file_has_no_owner() {
+        let vfs = item_vfs();
+        let owner = module_file_of_item(
+            &vfs,
+            "h",
+            "/repo/src/c/sub.rs",
+            RustImportKind::SuperRelative,
+        );
+        assert_eq!(owner, None);
+    }
+
+    #[test]
+    fn module_file_of_item_ignores_other_kinds() {
+        let vfs = item_vfs();
+        let owner = module_file_of_item(
+            &vfs,
+            "f",
+            "/repo/src/a/sub.rs",
+            RustImportKind::SelfRelative,
+        );
+        assert_eq!(owner, None);
+    }
+
     // ──────────────────────────────────────────────────────
     // ModDeclaration — from lib.rs (module dir = src/)
     // ──────────────────────────────────────────────────────
