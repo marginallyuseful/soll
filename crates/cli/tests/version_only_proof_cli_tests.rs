@@ -273,6 +273,49 @@ fn a_lock_read_through_a_path_the_scan_cannot_resolve_keeps_the_member() {
     assert_selects(&version_bump_selection(files), &["c/src/lib.rs"]);
 }
 
+fn lock_reader_in_c(body: &str) -> Vec<(String, String)> {
+    with(
+        workspace(),
+        &[("c/src/lib.rs", &format!("{body}\n#[test]\nfn t() {{}}\n"))],
+    )
+}
+
+#[test]
+fn a_lock_read_through_a_renamed_fs_module_keeps_the_member() {
+    let files = lock_reader_in_c(
+        "use std::fs as f;\n\n#[test]\nfn r() {\n    for p in [\"../Cargo.lock\"] {\n        assert!(f::read_to_string(p).unwrap().contains(\"0.1.0\"));\n    }\n}",
+    );
+    assert_selects(&version_bump_selection(files), &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_lock_read_through_the_io_reader_and_open_options_keeps_the_member() {
+    let files = lock_reader_in_c(
+        "use std::fs::OpenOptions;\n\n#[test]\nfn r() -> std::io::Result<()> {\n    for p in [\"../Cargo.lock\"] {\n        let text = std::io::read_to_string(OpenOptions::new().read(true).open(p)?)?;\n        assert!(text.contains(\"0.1.0\"));\n    }\n    Ok(())\n}",
+    );
+    assert_selects(&version_bump_selection(files), &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_lock_read_through_a_renamed_function_keeps_the_member() {
+    let files = lock_reader_in_c(
+        "use std::fs::read as load;\n\n#[test]\nfn r() {\n    for p in [\"../Cargo.lock\"] {\n        assert!(!load(p).unwrap().is_empty());\n    }\n}",
+    );
+    assert_selects(&version_bump_selection(files), &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_loop_without_a_file_call_does_not_keep_an_unrelated_member() {
+    let files = lock_reader_in_c(
+        "#[test]\nfn r() {\n    for p in [\"alpha\"] {\n        assert_eq!(p.len(), 5);\n    }\n}",
+    );
+    let selected = version_bump_selection(files);
+    assert!(
+        !selected.contains("c/src/lib.rs"),
+        "c/src/lib.rs is selected in {selected:?}"
+    );
+}
+
 fn two_registry_dependencies(x: &str, y: &str) -> String {
     lock(
         &[
