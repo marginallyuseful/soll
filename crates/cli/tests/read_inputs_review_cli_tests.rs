@@ -1,0 +1,423 @@
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::process::Command;
+
+use tempfile::TempDir;
+
+const TASKS: [&str; 2] = ["test", "typecheck"];
+
+fn git(root: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "commit.gpgsign")
+        .env("GIT_CONFIG_VALUE_0", "false")
+        .env("GIT_AUTHOR_NAME", "Fixture")
+        .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Fixture")
+        .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
+        .output()
+        .expect("git runs");
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn repository(files: &[(&str, &str)]) -> TempDir {
+    let repository = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    for (path, content) in files {
+        let file = repository.path().join(path);
+        std::fs::create_dir_all(file.parent().expect("a parent directory")).expect("directories");
+        std::fs::write(file, content).expect("a fixture file");
+    }
+    git(repository.path(), &["init", "--quiet"]);
+    git(repository.path(), &["add", "--all"]);
+    git(repository.path(), &["commit", "--quiet", "-m", "fixture"]);
+    repository
+}
+
+struct Run {
+    status: i32,
+    envelope: serde_json::Value,
+}
+
+fn run(root: &Path, changed: &str, task: &str) -> Run {
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args([
+            "affected",
+            "--no-cache",
+            "--task",
+            task,
+            "--changed",
+            changed,
+        ])
+        .current_dir(root)
+        .output()
+        .expect("soll runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    Run {
+        status: output.status.code().unwrap_or(-1),
+        envelope: serde_json::from_str(&stdout)
+            .unwrap_or_else(|error| panic!("soll printed no JSON envelope: {error}: {stdout}")),
+    }
+}
+
+fn selected(root: &Path, changed: &str, task: &str) -> BTreeSet<String> {
+    run(root, changed, task).envelope["data"]["files"]
+        .as_array()
+        .map(|files| {
+            files
+                .iter()
+                .filter_map(|file| file["path"].as_str())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn errors(root: &Path, changed: &str, task: &str) -> Vec<serde_json::Value> {
+    run(root, changed, task).envelope["errors"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn assert_selects(files: &[(&str, &str)], changed: &str, test: &str) {
+    let repository = repository(files);
+    for task in TASKS {
+        let found = selected(repository.path(), changed, task);
+        assert!(found.contains(test), "task {task}, selected: {found:?}");
+    }
+}
+
+fn assert_skips(files: &[(&str, &str)], changed: &str, test: &str) {
+    let repository = repository(files);
+    for task in TASKS {
+        let found = selected(repository.path(), changed, task);
+        assert!(!found.contains(test), "task {task}, selected: {found:?}");
+    }
+}
+
+const NODE: &str = "import { execSync, spawnSync } from \"node:child_process\";\nimport fs from \"node:fs\";\nimport path from \"node:path\";\nimport { expect, it } from \"vitest\";\n";
+
+fn spec(body: &str) -> String {
+    format!("{NODE}it(\"case\", () => {{\n{body}\n}});\n")
+}
+
+#[test]
+fn type_checker_test_follows_a_type_import_below_its_input_in_each_task() {
+    let test =
+        spec("execSync(\"tsc -p tsconfig.json\", { cwd: path.join(__dirname, \"../fixtures\") });");
+    assert_selects(
+        &[
+            ("pkg/package.json", r#"{"name":"pkg"}"#),
+            ("pkg/test/types.test.ts", &test),
+            ("pkg/fixtures/tsconfig.json", "{}"),
+            (
+                "pkg/fixtures/program.ts",
+                "import type { Shape } from \"../src/shape\";\nexport const s: Shape = 1;\n",
+            ),
+            ("pkg/src/shape.ts", "export type Shape = number;\n"),
+        ],
+        "pkg/src/shape.ts",
+        "pkg/test/types.test.ts",
+    );
+}
+
+#[test]
+fn type_checker_test_follows_a_chain_of_type_imports() {
+    let test = spec("spawnSync(\"tsc\", [\"-p\", \"../fixtures\"]);");
+    assert_selects(
+        &[
+            ("pkg/package.json", r#"{"name":"pkg"}"#),
+            ("pkg/test/types.test.ts", &test),
+            (
+                "pkg/fixtures/program.ts",
+                "import type { A } from \"../src/a\";\nexport const s: A = 1;\n",
+            ),
+            (
+                "pkg/src/a.ts",
+                "import type { B } from \"./b\";\nexport type A = B;\n",
+            ),
+            ("pkg/src/b.ts", "export type B = number;\n"),
+        ],
+        "pkg/src/b.ts",
+        "pkg/test/types.test.ts",
+    );
+}
+
+#[test]
+fn changed_path_that_is_absent_from_the_revision_keeps_the_error_of_main() {
+    let test = spec("execSync(\"tsc --noEmit\");");
+    let repository = repository(&[
+        ("pkg/package.json", r#"{"name":"pkg"}"#),
+        ("pkg/src/lib.ts", "export const l = 1;\n"),
+        ("pkg/test/a.test.ts", &test),
+    ]);
+    for task in TASKS {
+        let result = run(repository.path(), "pkg/src/gone.ts", task);
+        let codes: Vec<&str> = result.envelope["errors"]
+            .as_array()
+            .expect("errors")
+            .iter()
+            .filter_map(|error| error["code"].as_str())
+            .collect();
+        assert_eq!(result.status, 1, "task {task}: {}", result.envelope);
+        assert_eq!(codes, ["CHANGED_FILE_NOT_IN_GRAPH"], "task {task}");
+    }
+}
+
+fn comparison_files<'a>(extra: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+    let mut files = vec![
+        ("pkg/package.json", r#"{"name":"pkg"}"#),
+        (".gitignore", "dist/\n"),
+        ("pkg/src/index.ts", "export const x = 1;\n"),
+    ];
+    files.extend_from_slice(extra);
+    files
+}
+
+const COMPARE_ONLY: &str = "import { expect, it } from \"vitest\";\nit(\"names\", () => {\n  expect(out(1)).toBe(\"dist/index.js\");\n  expect(out(2)).toEqual([\"./dist/b.js\"]);\n});\nconst out = (n: number) => (n === 1 ? \"dist/index.js\" : [\"./dist/b.js\"]);\n";
+
+#[test]
+fn string_compare_of_an_output_path_gives_no_diagnostic() {
+    let other = COMPARE_ONLY.replace("names", "other");
+    let repository = repository(&comparison_files(&[
+        ("pkg/test/a.test.ts", COMPARE_ONLY),
+        ("pkg/test/b.test.ts", &other),
+    ]));
+    for task in TASKS {
+        let found = errors(repository.path(), "pkg/src/index.ts", task);
+        assert!(found.is_empty(), "task {task}: {found:?}");
+    }
+}
+
+fn read_of(path: &str) -> String {
+    spec(&format!(
+        "expect(fs.readFileSync(path.join(__dirname, \"{path}\"), \"utf8\")).toContain(\"x\");"
+    ))
+}
+
+#[test]
+fn read_of_an_undeclared_output_gives_a_diagnostic_with_a_working_remedy() {
+    let read = read_of("../dist/x.js");
+    let repository = repository(&comparison_files(&[("pkg/test/a.test.ts", &read)]));
+    for task in TASKS {
+        let found = errors(repository.path(), "pkg/src/index.ts", task);
+        assert_eq!(found.len(), 1, "task {task}: {found:?}");
+        let help = found[0]["help"].as_str().unwrap_or_default();
+        assert!(!help.contains("read rule"), "{help}");
+        assert!(help.contains("manifest"), "{help}");
+    }
+}
+
+#[test]
+fn declaring_the_read_output_in_the_manifest_clears_the_diagnostic_and_links_the_entry() {
+    let read = read_of("../dist/x.js");
+    let repository = repository(&[
+        ("pkg/package.json", r#"{"name":"pkg","main":"dist/x.js"}"#),
+        (".gitignore", "dist/\n"),
+        ("pkg/src/index.ts", "export const x = 1;\n"),
+        ("pkg/test/a.test.ts", &read),
+    ]);
+    for task in TASKS {
+        let found = errors(repository.path(), "pkg/src/index.ts", task);
+        assert!(found.is_empty(), "task {task}: {found:?}");
+        let files = selected(repository.path(), "pkg/src/index.ts", task);
+        assert!(
+            files.contains("pkg/test/a.test.ts"),
+            "task {task}: {files:?}"
+        );
+    }
+}
+
+const BUNDLE_MANIFEST: &str = r#"{"name":"pkg","unpkg":"dist/pkg.global.js"}"#;
+
+fn bundle_case(test_path: &str, body: &str) {
+    let test = spec(body);
+    let repository = repository(&[
+        ("pkg/package.json", BUNDLE_MANIFEST),
+        (".gitignore", "dist/\n"),
+        ("pkg/src/index.ts", "export const x = 1;\n"),
+        (test_path, &test),
+    ]);
+    for task in TASKS {
+        let files = selected(repository.path(), "pkg/src/index.ts", task);
+        assert!(files.contains(test_path), "{body}, task {task}: {files:?}");
+        let found = errors(repository.path(), "pkg/src/index.ts", task);
+        assert!(found.is_empty(), "{body}, task {task}: {found:?}");
+    }
+}
+
+#[test]
+fn declared_bundle_links_from_the_package_root() {
+    bundle_case(
+        "pkg/test/e/a.test.ts",
+        "fs.readFileSync(path.resolve(process.cwd(), \"./dist/pkg.global.js\"));",
+    );
+}
+
+#[test]
+fn declared_bundle_links_from_the_repository_root() {
+    bundle_case(
+        "pkg/test/a.test.ts",
+        "fs.readFileSync(\"pkg/dist/pkg.global.js\");",
+    );
+}
+
+#[test]
+fn declared_bundle_links_a_join_on_a_root_constant() {
+    bundle_case(
+        "pkg/test/a.test.ts",
+        "const root = path.resolve(__dirname, \"..\");\nfs.readFileSync(path.join(root, \"dist/pkg.global.js\"));",
+    );
+}
+
+#[test]
+fn declared_bundle_still_links_from_the_test_folder() {
+    bundle_case(
+        "pkg/test/a.test.ts",
+        "fs.readFileSync(path.resolve(__dirname, \"../dist/pkg.global.js\"));",
+    );
+}
+
+const PLAYWRIGHT: &str = "import { expect, test } from \"@playwright/test\";\n";
+
+#[test]
+fn helper_with_a_screenshot_matcher_gives_the_baselines_to_the_spec_that_imports_it() {
+    let helper = "export async function shot(expect: any, page: any) {\n  await expect(page).toHaveScreenshot();\n}\n";
+    let spec_source = format!("{PLAYWRIGHT}import {{ shot }} from \"./util\";\ntest(\"case\", async ({{ page }}) => shot(expect, page));\n");
+    assert_selects(
+        &[
+            ("e2e/util.ts", helper),
+            ("e2e/a.spec.ts", &spec_source),
+            ("e2e/a.spec.ts-snapshots/frame-1.png", "x"),
+        ],
+        "e2e/a.spec.ts-snapshots/frame-1.png",
+        "e2e/a.spec.ts",
+    );
+}
+
+#[test]
+fn helper_with_an_image_snapshot_gives_the_baselines_to_the_test_that_imports_it() {
+    let helper = "export const m = (expect: any) => expect(1).toMatchImageSnapshot();\n";
+    let source = "import { it, expect } from \"vitest\";\nimport { m } from \"./helpers/h\";\nit(\"zz\", () => m(expect));\n";
+    assert_selects(
+        &[
+            ("p/package.json", r#"{"name":"p"}"#),
+            ("p/test/helpers/h.ts", helper),
+            ("p/test/a.test.ts", source),
+            ("p/test/__image_snapshots__/a-test-ts-zz-1-snap.png", "x"),
+        ],
+        "p/test/__image_snapshots__/a-test-ts-zz-1-snap.png",
+        "p/test/a.test.ts",
+    );
+}
+
+#[test]
+fn helper_without_a_matcher_gives_no_baseline_to_the_spec() {
+    let helper = "export const shot = () => 1;\n";
+    let spec_source = format!(
+        "{PLAYWRIGHT}import {{ shot }} from \"./util\";\ntest(\"case\", async () => shot());\n"
+    );
+    assert_skips(
+        &[
+            ("e2e/util.ts", helper),
+            ("e2e/a.spec.ts", &spec_source),
+            ("e2e/a.spec.ts-snapshots/frame-1.png", "x"),
+        ],
+        "e2e/a.spec.ts-snapshots/frame-1.png",
+        "e2e/a.spec.ts",
+    );
+}
+
+const DYNAMIC_CONFIG: &str =
+    "import path from \"node:path\";\nexport default { testDir: path.join(__dirname, \"e2e\") };\n";
+
+#[test]
+fn text_snapshot_of_a_vitest_test_does_not_link_to_the_images_of_a_playwright_config() {
+    let source = "import { expect, test } from \"vitest\";\ntest(\"text\", () => expect(1).toMatchSnapshot());\n";
+    assert_skips(
+        &[
+            ("playwright.config.ts", DYNAMIC_CONFIG),
+            ("web/public/img/logo.png", "x"),
+            ("packages/p1/test/t1.test.ts", source),
+        ],
+        "web/public/img/logo.png",
+        "packages/p1/test/t1.test.ts",
+    );
+}
+
+#[test]
+fn text_snapshot_of_a_playwright_spec_keeps_the_images_of_its_config() {
+    let source = format!(
+        "{PLAYWRIGHT}test(\"image\", async () => expect(Buffer.from(\"\")).toMatchSnapshot());\n"
+    );
+    assert_selects(
+        &[
+            ("playwright.config.ts", DYNAMIC_CONFIG),
+            ("web/public/img/logo.png", "x"),
+            ("e2e/a.spec.ts", &source),
+        ],
+        "web/public/img/logo.png",
+        "e2e/a.spec.ts",
+    );
+}
+
+#[test]
+fn regular_expression_exec_is_no_process_call() {
+    let test = spec("const m = /x/.exec(\"run tsc now\");\nexpect(m).toBeTruthy();");
+    assert_skips(
+        &[
+            ("pkg/package.json", r#"{"name":"pkg"}"#),
+            ("pkg/test/a.test.ts", &test),
+            ("pkg/src/shape.ts", "export type S = number;\n"),
+        ],
+        "pkg/src/shape.ts",
+        "pkg/test/a.test.ts",
+    );
+}
+
+#[test]
+fn type_checker_test_without_a_folder_ignores_a_markdown_file() {
+    let test = spec("execSync(\"tsc --noEmit\");");
+    let files = [
+        ("pkg/package.json", r#"{"name":"pkg"}"#),
+        ("pkg/test/a.test.ts", test.as_str()),
+        ("pkg/src/shape.ts", "export type S = number;\n"),
+        ("pkg/docs/readme.md", "docs\n"),
+    ];
+    assert_skips(&files, "pkg/docs/readme.md", "pkg/test/a.test.ts");
+    assert_selects(&files, "pkg/src/shape.ts", "pkg/test/a.test.ts");
+}
+
+#[test]
+fn unrelated_literal_folder_keeps_the_package_fallback_of_the_type_checker() {
+    let test = spec("execSync(\"tsc --noEmit -p ../tsconfig.json\");\nconst out = path.join(__dirname, \"../out\");");
+    assert_selects(
+        &[
+            ("pkg/package.json", r#"{"name":"pkg"}"#),
+            ("pkg/test/a.test.ts", &test),
+            ("pkg/out/keep.txt", "k"),
+            ("pkg/src/shape.ts", "export type S = number;\n"),
+        ],
+        "pkg/src/shape.ts",
+        "pkg/test/a.test.ts",
+    );
+}
+
+#[test]
+fn project_folder_of_the_type_checker_limits_its_input() {
+    let test = spec("spawnSync(\"tsc\", [\"-p\", \"../fixtures\"]);");
+    let files = [
+        ("pkg/package.json", r#"{"name":"pkg"}"#),
+        ("pkg/test/a.test.ts", test.as_str()),
+        ("pkg/fixtures/p.ts", "export const p = 1;\n"),
+        ("pkg/src/other.ts", "export const o = 1;\n"),
+    ];
+    assert_selects(&files, "pkg/fixtures/p.ts", "pkg/test/a.test.ts");
+    assert_skips(&files, "pkg/src/other.ts", "pkg/test/a.test.ts");
+}
