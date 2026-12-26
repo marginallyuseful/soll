@@ -171,7 +171,9 @@ use serde::{Deserialize, Serialize};
 ///   file, and a crate path through a `#[path]` module also has an edge to the file of that
 ///   module when a file at the default place exists. The `rust.kind` and `rust.path_override`
 ///   keys of such a module carry the path in the segment of the inline module, so
-///   FACTS_EXTRACTION_VERSION is 31. Facts and graphs of v65 are discarded.
+///   FACTS_EXTRACTION_VERSION is 31. Such a path also has an edge to each cfg variant of a `#[path]`
+///   module and to each file below the first `#[path]` module. Facts and graphs of v65 are
+///   discarded.
 pub const CACHE_SCHEMA_VERSION: u32 = 66;
 
 /// A single key-value annotation entry in the cached format.
