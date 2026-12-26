@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use soll_core::annotations::{AnnotationKey, TypeTag};
-use soll_core::FileId;
+use soll_core::{Diagnostic, ErrorCode, FileId, LineColumn};
 use soll_facts::custom::read_inputs::{
     IMAGE_SNAPSHOT, IMAGE_SNAPSHOT_ANY_NAME, MODULE_ANCHORED_LITERALS, MODULE_UNANCHORED_LITERALS,
     TEST_INPUT_LITERALS, TEST_PATH_ARGUMENT_LITERALS, TEST_RUNTIME_KINDS, TEST_SCANS_PACKAGE,
@@ -667,8 +667,11 @@ impl GraphReducer for ReadInputsReducer {
         let reads = build_reads(ctx);
         let build_output_edges = build_output_reads(ctx);
         drop_literals(ctx);
-        for edge in build_output_edges {
+        for edge in build_output_edges.edges {
             ctx.graph.add_edge(edge);
+        }
+        for diagnostic in build_output_edges.diagnostics {
+            ctx.diagnostics.push(diagnostic);
         }
         let mut directories: FxHashMap<FileId, BTreeSet<String>> = FxHashMap::default();
         for read in reads {
@@ -822,11 +825,51 @@ fn build_reads(ctx: &ReducerContext<'_>) -> Vec<Reads> {
     reads
 }
 
-fn build_output_reads(ctx: &mut ReducerContext<'_>) -> Vec<FileEdge> {
-    let Some(files) = ctx.file_set else {
-        return Vec::new();
+struct BuildOutputReads {
+    edges: Vec<FileEdge>,
+    diagnostics: Vec<Diagnostic>,
+}
+
+fn line_of_name(source: &str, path: &str) -> Option<u32> {
+    let name = file_name(path);
+    let offset = source.find(name)?;
+    let line = source[..offset]
+        .bytes()
+        .filter(|byte| *byte == b'\n')
+        .count()
+        + 1;
+    u32::try_from(line).ok()
+}
+
+fn unresolved_output(ctx: &ReducerContext<'_>, reader: &str, path: &str) -> Diagnostic {
+    let line = ctx
+        .vfs
+        .read_to_string(&ctx.root.join(reader))
+        .ok()
+        .and_then(|source| line_of_name(&source, path));
+    let diagnostic = Diagnostic::new(
+        ErrorCode::UnresolvedImport,
+        format!(
+            "cannot link '{reader}' to the source of the build output '{path}': the package manifest does not declare it"
+        ),
+    )
+    .with_file(reader)
+    .with_help("declare the output in the package manifest or add a read rule to soll.toml");
+    match line {
+        Some(line) => diagnostic.with_location(LineColumn { line, column: 1 }),
+        None => diagnostic,
+    }
+}
+
+fn build_output_reads(ctx: &mut ReducerContext<'_>) -> BuildOutputReads {
+    let mut reads = BuildOutputReads {
+        edges: Vec::new(),
+        diagnostics: Vec::new(),
     };
-    let mut candidates: Vec<(FileId, String)> = Vec::new();
+    let Some(files) = ctx.file_set else {
+        return reads;
+    };
+    let mut candidates: Vec<(FileId, String, String)> = Vec::new();
     let mut buffer = String::new();
     for node in ctx.graph.nodes_by_path() {
         let literals = node
@@ -844,23 +887,32 @@ fn build_output_reads(ctx: &mut ReducerContext<'_>) -> Vec<FileEdge> {
             if normalize_into(&mut buffer, parent(node.path.as_str()), literal)
                 && !files.contains(buffer.as_str())
             {
-                candidates.push((node.file_id, buffer.clone()));
+                candidates.push((node.file_id, node.path.to_string(), buffer.clone()));
             }
         }
     }
     if candidates.is_empty() {
-        return Vec::new();
+        return reads;
     }
     let sources = BuildOutputSources::default();
-    let mut edges = Vec::new();
-    for (reader, path) in candidates {
-        if let Some(source) = sources.source_of_path(&path, ctx) {
-            if source != reader {
-                edges.extend(resolved_edges(reader, &[source]));
+    for (reader, reader_path, path) in candidates {
+        let source = sources
+            .source_of_path(&path, ctx)
+            .or_else(|| sources.source_of_declared_output(&path, ctx));
+        match source {
+            Some(source) if source != reader => {
+                reads.edges.extend(resolved_edges(reader, &[source]));
             }
+            Some(_) => {}
+            None if sources.is_ignored_output(&path, ctx) => {
+                reads
+                    .diagnostics
+                    .push(unresolved_output(ctx, &reader_path, &path));
+            }
+            None => {}
         }
     }
-    edges
+    reads
 }
 
 fn resolved_edges(from: FileId, targets: &[FileId]) -> Vec<FileEdge> {

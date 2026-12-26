@@ -72,6 +72,51 @@ impl BuildOutputSources {
         self.source_of_output(path, false, ctx)
     }
 
+    pub fn source_of_declared_output(
+        &self,
+        path: &str,
+        ctx: &mut ReducerContext<'_>,
+    ) -> Option<FileId> {
+        let files = ctx.file_set?;
+        let directory = self.rules(files, ctx.root).ignored_prefix(path)?;
+        if directory == path || directory.split('/').any(|part| part == "node_modules") {
+            return None;
+        }
+        let package_directory = directory.rsplit_once('/').map_or("", |(parent, _)| parent);
+        let manifest_path = if package_directory.is_empty() {
+            "package.json".to_string()
+        } else {
+            format!("{package_directory}/package.json")
+        };
+        let content = ctx.vfs.read_to_string(&ctx.root.join(manifest_path)).ok()?;
+        let manifest: serde_json::Value = serde_json::from_str(&content).ok()?;
+        let declared = declared_outputs(&manifest).into_iter().any(|output| {
+            let joined = Path::new(package_directory).join(output.trim_start_matches("./"));
+            normalize_path(&joined).to_string_lossy() == path
+        });
+        if !declared {
+            return None;
+        }
+        let entry = if package_directory.is_empty() {
+            format!("{SOURCE_DIRECTORY}/index")
+        } else {
+            format!("{package_directory}/{SOURCE_DIRECTORY}/index")
+        };
+        let source = probe_extensions_with_set(&entry, files)?;
+        Some(FileId::new(ctx.interner.intern(&source)))
+    }
+
+    pub fn is_ignored_output(&self, path: &str, ctx: &ReducerContext<'_>) -> bool {
+        let Some(files) = ctx.file_set else {
+            return false;
+        };
+        self.rules(files, ctx.root)
+            .ignored_prefix(path)
+            .is_some_and(|directory| {
+                directory != path && !directory.split('/').any(|part| part == "node_modules")
+            })
+    }
+
     fn source_of_output(
         &self,
         base: &str,
@@ -125,6 +170,27 @@ impl BuildOutputSources {
             })
             .0
     }
+}
+
+const MANIFEST_OUTPUT_FIELDS: [&str; 6] =
+    ["main", "module", "browser", "unpkg", "jsdelivr", "exports"];
+
+fn declared_outputs(manifest: &serde_json::Value) -> Vec<&str> {
+    fn collect<'a>(value: &'a serde_json::Value, outputs: &mut Vec<&'a str>) {
+        match value {
+            serde_json::Value::String(output) => outputs.push(output),
+            serde_json::Value::Array(items) => items.iter().for_each(|item| collect(item, outputs)),
+            serde_json::Value::Object(map) => map.values().for_each(|item| collect(item, outputs)),
+            _ => {}
+        }
+    }
+    let mut outputs = Vec::new();
+    for field in MANIFEST_OUTPUT_FIELDS {
+        if let Some(value) = manifest.get(field) {
+            collect(value, &mut outputs);
+        }
+    }
+    outputs
 }
 
 #[derive(Debug, Default)]

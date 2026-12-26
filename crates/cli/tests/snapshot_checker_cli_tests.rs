@@ -249,10 +249,15 @@ fn bundle_with_another_name_does_not_select_the_test_for_another_source() {
 fn bundle_without_proof_gives_a_diagnostic_with_file_and_line() {
     let repository = repository(&bundle_files());
     let envelope = envelope(repository.path(), UNPROVEN_SOURCE);
-    let text = envelope.to_string();
+    let found = envelope["errors"].as_array().is_some_and(|errors| {
+        errors
+            .iter()
+            .any(|error| error["file"] == UNPROVEN_TEST && error["line"] == 5)
+    });
     assert!(
-        text.contains(&format!("{UNPROVEN_TEST}:5")),
-        "no diagnostic with file and line: {text}"
+        found,
+        "no diagnostic with file and line: {}",
+        envelope["errors"]
     );
 }
 
