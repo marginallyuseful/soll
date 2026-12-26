@@ -15,6 +15,7 @@
 //! [`compose_pipeline`]: crate::compose::compose_pipeline
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -238,6 +239,7 @@ impl GraphReducer for VitestConfigReducer {
         }
 
         // Step 3: Compile test matchers and assign tests to configs.
+        let mut glob_sets = GlobSetMemo::default();
         let compiled_configs: Vec<CompiledConfig> = configs
             .iter()
             .map(|(config_id, config_path, config)| {
@@ -249,17 +251,17 @@ impl GraphReducer for VitestConfigReducer {
                 CompiledConfig {
                     config_id: *config_id,
                     config_dir: parent_dir(config_path),
-                    include: build_glob_set(&without_open(&config.include)),
-                    open_include: build_glob_set(&only_open(&config.include)),
+                    include: glob_sets.get(&without_open(&config.include)),
+                    open_include: glob_sets.get(&only_open(&config.include)),
                     open_only: is_open_only(config),
-                    exclude: build_glob_set(&config.exclude),
-                    include_source: build_glob_set(&config.include_source),
+                    exclude: glob_sets.get(&config.exclude),
+                    include_source: glob_sets.get(&config.include_source),
                     has_include_source: !config.include_source.is_empty(),
-                    benchmark_include: build_glob_set(&config.benchmark_include),
-                    benchmark_exclude: build_glob_set(&config.benchmark_exclude),
+                    benchmark_include: glob_sets.get(&config.benchmark_include),
+                    benchmark_exclude: glob_sets.get(&config.benchmark_exclude),
                     has_benchmark: !config.benchmark_include.is_empty(),
-                    typecheck_include: build_glob_set(&config.typecheck_include),
-                    typecheck_exclude: build_glob_set(&config.typecheck_exclude),
+                    typecheck_include: glob_sets.get(&config.typecheck_include),
+                    typecheck_exclude: glob_sets.get(&config.typecheck_exclude),
                     has_typecheck: !config.typecheck_include.is_empty(),
                     resolve_alias_map,
                     test_alias_map,
@@ -491,25 +493,25 @@ struct CompiledConfig {
     /// Parent directory of the config file (root-relative, no trailing slash).
     config_dir: String,
     /// Pre-compiled glob set built from `include` patterns.
-    include: GlobSet,
-    open_include: GlobSet,
+    include: Arc<GlobSet>,
+    open_include: Arc<GlobSet>,
     open_only: bool,
     /// Pre-compiled glob set built from `exclude` patterns.
-    exclude: GlobSet,
+    exclude: Arc<GlobSet>,
     /// Pre-compiled glob set built from `includeSource` patterns.
-    include_source: GlobSet,
+    include_source: Arc<GlobSet>,
     /// Whether the config has any includeSource patterns.
     has_include_source: bool,
     /// Pre-compiled glob set built from `benchmark.include` patterns.
-    benchmark_include: GlobSet,
+    benchmark_include: Arc<GlobSet>,
     /// Pre-compiled glob set built from `benchmark.exclude` patterns.
-    benchmark_exclude: GlobSet,
+    benchmark_exclude: Arc<GlobSet>,
     /// Whether the config has any benchmark include patterns.
     has_benchmark: bool,
     /// Pre-compiled glob set built from `typecheck.include` patterns.
-    typecheck_include: GlobSet,
+    typecheck_include: Arc<GlobSet>,
     /// Pre-compiled glob set built from `typecheck.exclude` patterns.
-    typecheck_exclude: GlobSet,
+    typecheck_exclude: Arc<GlobSet>,
     /// Whether the config has any typecheck include patterns.
     has_typecheck: bool,
     /// Pre-built `AliasMap` for resolve.alias entries only (used for non-test files).
@@ -995,6 +997,22 @@ fn split_top_level_alternatives(group: &str) -> Vec<&str> {
     alternatives
 }
 
+#[derive(Default)]
+struct GlobSetMemo {
+    sets: FxHashMap<Vec<String>, Arc<GlobSet>>,
+}
+
+impl GlobSetMemo {
+    fn get(&mut self, patterns: &[String]) -> Arc<GlobSet> {
+        if let Some(set) = self.sets.get(patterns) {
+            return Arc::clone(set);
+        }
+        let set = Arc::new(build_glob_set(patterns));
+        self.sets.insert(patterns.to_vec(), Arc::clone(&set));
+        set
+    }
+}
+
 /// Build a `GlobSet` from a slice of glob pattern strings.
 ///
 /// Compiles each pattern into a `globset::Glob` and combines them into a
@@ -1239,5 +1257,18 @@ mod tests {
         ];
         let found = candidates_for(&dirs, &["packages/p0/a.test.ts".to_owned()]);
         assert_eq!(found, vec![vec![0, 1, 2]]);
+    }
+
+    #[test]
+    fn equal_pattern_lists_share_one_glob_set() {
+        let mut memo = GlobSetMemo::default();
+        let patterns = vec!["**/*.test.ts".to_owned()];
+        let first = memo.get(&patterns);
+        let second = memo.get(&patterns);
+        let other = memo.get(&["**/*.spec.ts".to_owned()]);
+        assert!(Arc::ptr_eq(&first, &second));
+        assert!(!Arc::ptr_eq(&first, &other));
+        assert!(first.is_match("a/b.test.ts"));
+        assert!(!other.is_match("a/b.test.ts"));
     }
 }
