@@ -1172,7 +1172,7 @@ pub fn revision_of_deleted_paths(root: &Path, paths: &[String]) -> String {
         RevisionTree::open(root, revision).map_or(0, |tree| {
             paths
                 .iter()
-                .filter(|path| tree.blob(path.as_str()).is_some())
+                .filter(|path| tree.has_file(path.as_str()))
                 .count()
         })
     };
