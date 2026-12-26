@@ -157,9 +157,28 @@ fn git(root: &Path, args: &[&str]) {
     );
 }
 
+const JEST_DEPENDENCY: (&str, &str) = (
+    "package.json",
+    r#"{ "name": "fixture", "private": true, "workspaces": ["packages/*"], "devDependencies": { "jest": "30.0.0" } }"#,
+);
+const JEST_CONFIG: (&str, &str) = ("jest.config.js", "module.exports = {};\n");
+const JEST_KEY: (&str, &str) = (
+    "package.json",
+    r#"{ "name": "fixture", "private": true, "workspaces": ["packages/*"], "jest": {} }"#,
+);
+
 fn repository() -> TempDir {
+    repository_with(&[])
+}
+
+fn repository_with(extra: &[(&str, &str)]) -> TempDir {
     let repository = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
-    for (path, content) in fixture_files() {
+    let mut files = fixture_files();
+    for (path, content) in extra {
+        files.retain(|(existing, _)| existing != path);
+        files.push(((*path).into(), (*content).into()));
+    }
+    for (path, content) in files {
         let file = repository.path().join(path);
         std::fs::create_dir_all(file.parent().expect("a parent directory")).expect("directories");
         std::fs::write(file, content).expect("a fixture file");
@@ -193,7 +212,11 @@ fn selected(root: &Path, changed: &str, task: &[&str]) -> BTreeSet<String> {
 const TASKS: [&[&str]; 2] = [&[], &["--task", "test"]];
 
 fn assert_selects(changed: &str, reader: &str) {
-    let repository = repository();
+    assert_selects_with(&[], changed, reader);
+}
+
+fn assert_selects_with(extra: &[(&str, &str)], changed: &str, reader: &str) {
+    let repository = repository_with(extra);
     for task in TASKS {
         let files = selected(repository.path(), changed, task);
         assert!(
@@ -204,7 +227,11 @@ fn assert_selects(changed: &str, reader: &str) {
 }
 
 fn assert_does_not_select(changed: &str, reader: &str) {
-    let repository = repository();
+    assert_does_not_select_with(&[], changed, reader);
+}
+
+fn assert_does_not_select_with(extra: &[(&str, &str)], changed: &str, reader: &str) {
+    let repository = repository_with(extra);
     for task in TASKS {
         let files = selected(repository.path(), changed, task);
         assert!(
@@ -377,11 +404,37 @@ fn extensionless_import_keeps_the_edge_that_main_resolves_beside_the_jest_files(
     assert_selects("src/ctstsx.tsx", "test/ctstsx.test.ts");
 }
 
+const JEST_CASES: [(&str, &str); 5] = [
+    ("src/jestjsx.jsx", "test/jestjsx.test.ts"),
+    ("src/cjsts.cjs", "test/cjsts.test.ts"),
+    ("src/cjstsx.cjs", "test/cjstsx.test.ts"),
+    ("src/cjsjsx.cjs", "test/cjsjsx.test.ts"),
+    ("src/ctstsx.cts", "test/ctstsx.test.ts"),
+];
+
 #[test]
 fn extensionless_import_selects_on_change_of_the_file_that_jest_loads() {
-    assert_selects("src/jestjsx.jsx", "test/jestjsx.test.ts");
-    assert_selects("src/cjsts.cjs", "test/cjsts.test.ts");
-    assert_selects("src/cjstsx.cjs", "test/cjstsx.test.ts");
-    assert_selects("src/cjsjsx.cjs", "test/cjsjsx.test.ts");
-    assert_selects("src/ctstsx.cts", "test/ctstsx.test.ts");
+    for extra in [&[JEST_DEPENDENCY][..], &[JEST_CONFIG], &[JEST_KEY]] {
+        for (changed, reader) in JEST_CASES {
+            assert_selects_with(extra, changed, reader);
+        }
+    }
+}
+
+#[test]
+fn extensionless_import_does_not_select_on_change_of_a_file_that_only_jest_loads_without_jest() {
+    for (changed, reader) in JEST_CASES {
+        assert_does_not_select(changed, reader);
+    }
+}
+
+#[test]
+fn extensionless_import_keeps_the_edge_that_main_resolves_with_jest() {
+    for extra in [&[JEST_DEPENDENCY][..], &[JEST_CONFIG]] {
+        assert_selects_with(extra, "src/jestjsx.ts", "test/jestjsx.test.ts");
+        assert_selects_with(extra, "src/cjsts.ts", "test/cjsts.test.ts");
+        assert_selects_with(extra, "src/cjstsx.tsx", "test/cjstsx.test.ts");
+        assert_selects_with(extra, "src/cjsjsx.jsx", "test/cjsjsx.test.ts");
+        assert_selects_with(extra, "src/ctstsx.tsx", "test/ctstsx.test.ts");
+    }
 }
