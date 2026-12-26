@@ -152,10 +152,16 @@ use serde::{Deserialize, Serialize};
 /// - v60: The `rust.path_refs` fact also has a path that starts with a crate name in the argument
 ///   of a macro, in a `macro_rules!` body and in a derive list. Facts and graphs of v59 are
 ///   discarded.
-/// - v61: The `rust.path_refs` fact also has a rooted use path, a use of a crate root item and a
-///   concat name that nests another concat or holds a comment. Facts and graphs of v60 are
+/// - v61: A Vitest config that returns from a loop body has the include, setup and config
+///   references of that return. A config with several returns keeps a typecheck or benchmark
+///   exclude pattern only when every return has it. The `vitest_config` fact changes, so
+///   FACTS_EXTRACTION_VERSION is 30. Facts and graphs of v60 are discarded.
+/// - v62: A Playwright spec has an edge to the config that names its test directory. Graphs of
+///   v61 are discarded.
+/// - v63: The `rust.path_refs` fact also has a rooted use path, a use of a crate root item and a
+///   concat name that nests another concat or holds a comment. Facts and graphs of v62 are
 ///   discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 61;
+pub const CACHE_SCHEMA_VERSION: u32 = 63;
 
 /// A single key-value annotation entry in the cached format.
 ///
