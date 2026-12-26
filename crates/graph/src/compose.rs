@@ -25,6 +25,7 @@ use crate::reducer::builtins::package_node::PackageNodeReducer;
 use crate::reducer::builtins::playwright_config::PlaywrightConfigReducer;
 use crate::reducer::builtins::root_dirs::RootDirsReducer;
 use crate::reducer::builtins::stylesheet_loads::StylesheetLoadEdgeReducer;
+use crate::reducer::builtins::symlink_targets::SymlinkTargetEdgeReducer;
 use crate::reducer::builtins::ts_replay::{SharedReplay, TsReplayReducer};
 use crate::reducer::builtins::tsconfig_dep::TsconfigDepReducer;
 use crate::reducer::builtins::vite_config::ViteConfigReducer;
@@ -57,6 +58,7 @@ use crate::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 ///    bare specifier as an unresolved workspace import or as external
 /// 10. Graph reducers (Jest/Vitest/Bun config wiring)
 ///     10b. Core: BundlerReducer (if bundler), BrowserTestReducer (if browser-test)
+///     10c. Core: SymlinkTargetEdgeReducer (always)
 /// 11. Core: BarrelClassifierReducer (if barrels)
 /// 12. Enrichment reducers (RustTestFilter)
 pub struct PluginReducers {
@@ -111,6 +113,7 @@ impl PluginReducers {
 ///    package, and is classified as external otherwise
 /// 10. Plugin graph reducers (Jest/Vitest/Bun config wiring)
 ///     10b. Core: BundlerReducer (if bundler), BrowserTestReducer (if browser-test)
+///     10c. Core: SymlinkTargetEdgeReducer (always)
 /// 11. Core: BarrelClassifierReducer (if barrels)
 /// 12. Plugin enrichment reducers (RustTestFilter)
 pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeline {
@@ -191,6 +194,7 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
         p = p.add_graph_reducer(BrowserTestReducer::new());
     }
     p = p.add_graph_reducer(PlaywrightConfigReducer::new());
+    p = p.add_graph_reducer(SymlinkTargetEdgeReducer::new());
 
     // 11. Core: BarrelClassifierReducer (conditional).
     if config.analysis.barrels {

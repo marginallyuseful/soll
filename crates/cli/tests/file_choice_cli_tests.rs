@@ -93,6 +93,8 @@ fn fixture_files() -> Vec<(String, String)> {
         ("src/jsxdecl.jsx".into(), SOURCE.into()),
         ("src/jestjsx.ts".into(), SOURCE.into()),
         ("src/jestjsx.jsx".into(), SOURCE.into()),
+        ("src/jestpaths.ts".into(), SOURCE.into()),
+        ("src/jestpaths.jsx".into(), SOURCE.into()),
         ("src/cjsts.ts".into(), SOURCE.into()),
         ("src/cjsts.cjs".into(), SOURCE.into()),
         ("src/cjstsx.tsx".into(), SOURCE.into()),
@@ -131,6 +133,7 @@ fn fixture_files() -> Vec<(String, String)> {
         ("test/upslash.test.ts", "../"),
         ("test/jsxdecl.test.ts", "../src/jsxdecl.js"),
         ("test/jestjsx.test.ts", "../src/jestjsx"),
+        ("test/jestpaths.test.ts", "@paths/jestpaths"),
         ("test/cjsts.test.ts", "../src/cjsts"),
         ("test/cjstsx.test.ts", "../src/cjstsx"),
         ("test/cjsjsx.test.ts", "../src/cjsjsx"),
@@ -423,7 +426,8 @@ fn extensionless_import_selects_on_change_of_the_file_that_jest_loads() {
 }
 
 #[test]
-fn extensionless_import_does_not_select_on_change_of_a_file_that_only_jest_loads_without_jest() {
+fn extensionless_import_does_not_select_on_change_of_a_file_that_only_jest_loads_without_a_jest_signal(
+) {
     for (changed, reader) in JEST_CASES {
         assert_does_not_select(changed, reader);
     }
@@ -446,4 +450,171 @@ fn stylesheet_edges_stay_beside_the_sibling_script_edge() {
     assert_selects("src/styled-base.css", "test/styled.test.ts");
     assert_selects("src/styled.ts", "test/styled.test.ts");
     assert_selects("src/styled.js", "test/styled.test.ts");
+}
+
+fn manifest_with(dependency: &str) -> String {
+    format!(
+        r#"{{ "name": "fixture", "private": true, "workspaces": ["packages/*"], "devDependencies": {{ "{dependency}": "1.0.0" }} }}"#
+    )
+}
+
+const RUNNER_DEPENDENCIES: [&str; 6] = [
+    "react-scripts",
+    "@nx/jest",
+    "@swc/jest",
+    "@angular-builders/jest",
+    "@react-native/jest-preset",
+    "@craco/craco",
+];
+
+#[test]
+fn dependency_that_runs_jest_selects_on_change_of_the_file_that_jest_loads() {
+    for dependency in RUNNER_DEPENDENCIES {
+        let manifest = manifest_with(dependency);
+        let extra = [("package.json", manifest.as_str())];
+        for (changed, reader) in JEST_CASES {
+            assert_selects_with(&extra, changed, reader);
+        }
+    }
+}
+
+#[test]
+fn dependency_that_runs_jest_keeps_the_edge_that_main_resolves() {
+    for dependency in RUNNER_DEPENDENCIES {
+        let manifest = manifest_with(dependency);
+        let extra = [("package.json", manifest.as_str())];
+        assert_selects_with(&extra, "src/jestjsx.ts", "test/jestjsx.test.ts");
+        assert_selects_with(&extra, "src/cjsts.ts", "test/cjsts.test.ts");
+        assert_selects_with(&extra, "src/ctstsx.tsx", "test/ctstsx.test.ts");
+    }
+}
+
+#[test]
+fn jest_order_adds_an_edge_beside_the_edge_of_the_tsconfig_paths_reducer() {
+    let manifest = manifest_with("@swc/jest");
+    let extra = [("package.json", manifest.as_str())];
+    assert_selects_with(&extra, "src/jestpaths.ts", "test/jestpaths.test.ts");
+    assert_selects_with(&extra, "src/jestpaths.jsx", "test/jestpaths.test.ts");
+    assert_does_not_select("src/jestpaths.jsx", "test/jestpaths.test.ts");
+}
+
+#[test]
+fn type_declarations_alone_do_not_turn_on_the_jest_order() {
+    for dependency in ["@types/jest", "@types/mocha"] {
+        let manifest = manifest_with(dependency);
+        let extra = [("package.json", manifest.as_str())];
+        for (changed, reader) in JEST_CASES {
+            assert_does_not_select_with(&extra, changed, reader);
+        }
+        assert_selects_with(&extra, "src/jestjsx.ts", "test/jestjsx.test.ts");
+    }
+}
+
+#[test]
+fn lint_package_named_for_jest_keeps_the_jest_order_that_main_has() {
+    for dependency in [
+        "eslint-plugin-jest",
+        "@acme/eslint-plugin-jest",
+        "eslint-config-jest",
+        "@acme/eslint-config-jest",
+    ] {
+        let manifest = manifest_with(dependency);
+        let extra = [("package.json", manifest.as_str())];
+        for (changed, reader) in JEST_CASES {
+            assert_selects_with(&extra, changed, reader);
+        }
+        assert_selects_with(&extra, "src/jestjsx.ts", "test/jestjsx.test.ts");
+    }
+}
+
+#[test]
+fn runner_outside_the_preset_list_beside_a_lint_plugin_keeps_the_jest_order() {
+    for runner in [
+        "@wordpress/scripts",
+        "tsdx",
+        "@nrwl/jest",
+        "kcd-scripts",
+        "@umijs/test",
+        "aegir",
+        "@shopify/cli-kit",
+    ] {
+        let manifest = format!(
+            r#"{{ "name": "fixture", "private": true, "workspaces": ["packages/*"], "scripts": {{ "test": "run" }}, "devDependencies": {{ "{runner}": "1.0.0", "eslint-plugin-jest": "1.0.0" }} }}"#
+        );
+        let extra = [("package.json", manifest.as_str())];
+        for (changed, reader) in JEST_CASES {
+            assert_selects_with(&extra, changed, reader);
+        }
+    }
+}
+
+#[test]
+fn test_script_that_calls_jest_beside_a_lint_plugin_keeps_the_jest_order() {
+    for (script, config) in [
+        ("npx jest", None),
+        (
+            "npx jest -c jest-unit.config.js",
+            Some(("jest-unit.config.js", "module.exports = {};\n")),
+        ),
+    ] {
+        let manifest = format!(
+            r#"{{ "name": "fixture", "private": true, "workspaces": ["packages/*"], "scripts": {{ "test": "{script}" }}, "devDependencies": {{ "eslint-plugin-jest": "1.0.0" }} }}"#
+        );
+        let mut extra = vec![("package.json", manifest.as_str())];
+        extra.extend(config);
+        for (changed, reader) in JEST_CASES {
+            assert_selects_with(&extra, changed, reader);
+        }
+    }
+}
+
+#[test]
+fn lint_config_named_for_jest_beside_a_json_jest_config_keeps_the_jest_order() {
+    let manifest = manifest_with("eslint-config-jest");
+    let extra = [
+        ("package.json", manifest.as_str()),
+        ("test/jest-e2e.json", "{}\n"),
+    ];
+    for (changed, reader) in JEST_CASES {
+        assert_selects_with(&extra, changed, reader);
+    }
+}
+
+#[test]
+fn transformer_named_for_jest_turns_on_the_jest_order() {
+    for dependency in [
+        "ts-jest",
+        "babel-jest",
+        "@vue/vue3-jest",
+        "jest-environment-jsdom",
+    ] {
+        let manifest = manifest_with(dependency);
+        let extra = [("package.json", manifest.as_str())];
+        for (changed, reader) in JEST_CASES {
+            assert_selects_with(&extra, changed, reader);
+        }
+    }
+}
+
+#[test]
+fn manifest_with_a_byte_order_mark_turns_on_the_jest_order() {
+    for manifest in [
+        format!("\u{feff}{}", JEST_DEPENDENCY.1),
+        format!("\u{feff}{}", JEST_KEY.1),
+    ] {
+        let extra = [("package.json", manifest.as_str())];
+        for (changed, reader) in JEST_CASES {
+            assert_selects_with(&extra, changed, reader);
+        }
+        assert_selects_with(&extra, "src/jestjsx.ts", "test/jestjsx.test.ts");
+    }
+}
+
+#[test]
+fn lint_plugin_for_jest_beside_jest_keeps_the_jest_order() {
+    let manifest = r#"{ "name": "fixture", "private": true, "workspaces": ["packages/*"], "devDependencies": { "eslint-plugin-jest": "1.0.0", "jest": "30.0.0" } }"#;
+    let extra = [("package.json", manifest)];
+    for (changed, reader) in JEST_CASES {
+        assert_selects_with(&extra, changed, reader);
+    }
 }
