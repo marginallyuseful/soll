@@ -310,6 +310,7 @@ fn target_dirs_of(
         .entry(crate_info.crate_root.clone())
         .or_insert_with(|| {
             let mut index = TargetIndex::default();
+            let mut nodes = TreeNodes::new();
             for root in crate_info
                 .harness_roots
                 .iter()
@@ -317,7 +318,7 @@ fn target_dirs_of(
             {
                 let tree = trees
                     .entry(root.clone())
-                    .or_insert_with(|| module_tree(ctx, root));
+                    .or_insert_with(|| module_tree(ctx, root, &mut nodes));
                 for file in &tree.files {
                     index
                         .by_file
@@ -565,7 +566,7 @@ fn owners_declaring(
         .map(|owner| {
             trees
                 .entry(owner.clone())
-                .or_insert_with(|| module_tree(ctx, owner))
+                .or_insert_with(|| module_tree(ctx, owner, &mut TreeNodes::new()))
                 .files
                 .contains(&from)
         })
@@ -581,28 +582,24 @@ fn owners_declaring(
         .collect()
 }
 
-fn module_tree(ctx: &ReducerContext<'_>, root_file: &Path) -> ModuleTree {
-    let mut tree = ModuleTree {
-        files: HashSet::new(),
-        readable: true,
-    };
-    let Some(root_rel) = RootRelativePath::from_absolute(&normalize_path(root_file), ctx.root)
-    else {
-        tree.readable = false;
-        return tree;
-    };
-    let Some(root_id) = ctx.interner.lookup(root_rel.as_str()).map(FileId::new) else {
-        tree.readable = false;
-        return tree;
-    };
-    let mut stack = vec![root_id];
-    while let Some(file) = stack.pop() {
-        if !tree.files.insert(file) {
-            continue;
-        }
+struct TreeNode {
+    children: Vec<FileId>,
+    readable: bool,
+}
+
+type TreeNodes = HashMap<FileId, TreeNode>;
+
+fn tree_node_of<'a>(
+    ctx: &ReducerContext<'_>,
+    nodes: &'a mut TreeNodes,
+    file: FileId,
+) -> &'a TreeNode {
+    nodes.entry(file).or_insert_with(|| {
         let Some(fact) = ctx.facts.get(file) else {
-            tree.readable = false;
-            continue;
+            return TreeNode {
+                children: Vec::new(),
+                readable: false,
+            };
         };
         let kinds: HashMap<String, String> = fact.annotations.get(&RUST_KIND).unwrap_or_default();
         let declared: Vec<(String, FileId)> = ctx
@@ -626,10 +623,37 @@ fn module_tree(ctx: &ReducerContext<'_>, root_file: &Path) -> ModuleTree {
                     .strip_prefix("Mod:")
                     .is_some_and(|name| !declared.iter().any(|(declared, _)| declared == name))
         }) || includes.values().any(|name| name == "include");
-        if hides_modules {
+        TreeNode {
+            children: declared.into_iter().map(|(_, to)| to).collect(),
+            readable: !hides_modules,
+        }
+    })
+}
+
+fn module_tree(ctx: &ReducerContext<'_>, root_file: &Path, nodes: &mut TreeNodes) -> ModuleTree {
+    let mut tree = ModuleTree {
+        files: HashSet::new(),
+        readable: true,
+    };
+    let Some(root_rel) = RootRelativePath::from_absolute(&normalize_path(root_file), ctx.root)
+    else {
+        tree.readable = false;
+        return tree;
+    };
+    let Some(root_id) = ctx.interner.lookup(root_rel.as_str()).map(FileId::new) else {
+        tree.readable = false;
+        return tree;
+    };
+    let mut stack = vec![root_id];
+    while let Some(file) = stack.pop() {
+        if !tree.files.insert(file) {
+            continue;
+        }
+        let node = tree_node_of(ctx, nodes, file);
+        if !node.readable {
             tree.readable = false;
         }
-        stack.extend(declared.into_iter().map(|(_, to)| to));
+        stack.extend(node.children.iter().copied());
     }
     tree
 }
