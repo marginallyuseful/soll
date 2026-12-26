@@ -17,6 +17,16 @@ pub fn edit(path: &'static str, from: &'static str, to: &'static str) -> Edit {
     Edit { path, from, to }
 }
 
+pub const REMOVED: &str = "\u{0}removed";
+
+pub fn remove(path: &'static str) -> Edit {
+    Edit {
+        path,
+        from: "",
+        to: REMOVED,
+    }
+}
+
 pub fn test_file(package: &str) -> String {
     if package == "rootpkg" {
         "tests/rootpkg_it.rs".to_string()
@@ -314,6 +324,10 @@ pub fn repository_from(
             edit.from,
             edit.path
         );
+        if edit.to == REMOVED {
+            std::fs::remove_file(root.join(edit.path)).unwrap();
+            continue;
+        }
         write(root, edit.path, &current.replacen(edit.from, edit.to, 1));
     }
     repository
