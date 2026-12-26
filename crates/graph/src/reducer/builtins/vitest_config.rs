@@ -18,7 +18,7 @@ use std::path::PathBuf;
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use rustc_hash::{FxHashMap, FxHashSet};
-use soll_core::{AnnotationKey, FileId, TypeTag};
+use soll_core::{AnnotationKey, Diagnostic, ErrorCode, FileId, TypeTag};
 use soll_facts::custom::vitest_config::{VITEST_ALIASES_NAME, VITEST_CONFIG, VITEST_WORKSPACE};
 use soll_facts::custom::vitest_in_source::{VITEST_ENVIRONMENT, VITEST_IN_SOURCE};
 use soll_resolver::alias::{AliasEntry as ResolverAliasEntry, AliasMap};
@@ -600,6 +600,7 @@ fn read_imported_layers(
     file_set: &FxHashSet<String>,
 ) {
     let mut linked: FxHashSet<(FileId, String)> = FxHashSet::default();
+    let mut reported: FxHashSet<(String, String)> = FxHashSet::default();
     for (config_id, config_path, config) in configs.iter_mut() {
         let mut pending: Vec<(FileId, ConfigFileRef, usize)> = config
             .file_refs
@@ -624,6 +625,20 @@ fn read_imported_layers(
             else {
                 continue;
             };
+            for skipped in &layer.skipped {
+                if reported.insert((path.clone(), skipped.option.clone())) {
+                    ctx.diagnostics.push(
+                        Diagnostic::new(
+                            ErrorCode::ParseError,
+                            format!(
+                                "vitest config key '{}' could not be statically analyzed: {:?}",
+                                skipped.option, skipped.reason
+                            ),
+                        )
+                        .with_file(path.clone()),
+                    );
+                }
+            }
             for pattern in layer.include {
                 if !config.include.contains(&pattern) {
                     config.include.push(pattern);

@@ -194,23 +194,6 @@ fn open_pattern_stays_below_the_config_folder() {
 }
 
 #[test]
-fn config_listed_as_default_is_read_like_a_default_export() {
-    let files = [
-        ("package.json", "{\"name\":\"r\"}\n"),
-        (
-            "vitest.config.ts",
-            "const c = { test: { include: [\"t/**/*.ts\"], exclude: [\"gen/**\"] } };\nexport { c as default };\n",
-        ),
-        ("t/x.ts", SOURCE),
-        ("gen/g.ts", SOURCE),
-        ("src/s.ts", SOURCE),
-    ];
-    assert_selects(&files, "vitest.config.ts", "t/x.ts");
-    assert_skips(&files, "vitest.config.ts", "gen/");
-    assert_skips(&files, "vitest.config.ts", "src/");
-}
-
-#[test]
 fn define_config_of_an_imported_value_reads_the_imported_include() {
     let files = [
         ("package.json", "{\"name\":\"r\"}\n"),
@@ -342,4 +325,42 @@ fn listed_default_with_a_closed_include_keeps_the_test_outside_both() {
     let files =
         two_packages("export { c as default };\nconst c = { test: { include: [\"none/**\"] } };\n");
     assert_selects(&files, "packages/a/vitest.config.ts", "tools/t.test.ts");
+}
+
+fn error_messages(root: &Path, changed: &str, task: Option<&str>) -> Vec<String> {
+    let mut args = vec!["affected", "--changed", changed];
+    if let Some(task) = task {
+        args.extend(["--task", task]);
+    }
+    soll(root, &args)["errors"]
+        .as_array()
+        .expect("the envelope has errors")
+        .iter()
+        .filter_map(|entry| entry["message"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn unreadable_include_in_an_imported_layer_gives_the_diagnostic() {
+    let files = [
+        ("package.json", "{\"name\":\"r\"}\n"),
+        (
+            "vitest.config.ts",
+            "import { mergeConfig } from \"vitest/config\";\nimport shared from \"./shared\";\nexport default mergeConfig(shared, {});\n",
+        ),
+        (
+            "shared.ts",
+            "const list = get();\nexport default { test: { include: list } };\n",
+        ),
+        ("src/s.ts", SOURCE),
+    ];
+    let repository = repository(&files);
+    for task in TASKS {
+        let messages = error_messages(repository.path(), "vitest.config.ts", task);
+        assert!(
+            messages.iter().any(|message| message
+                == "vitest config key 'include' could not be statically analyzed: OpenPattern"),
+            "task {task:?}: {messages:?}"
+        );
+    }
 }

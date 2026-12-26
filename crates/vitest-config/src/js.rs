@@ -133,13 +133,13 @@ fn unreadable_default_refs(
             .find(|specifier| specifier.exported.name() == "default")?;
         let local = specifier.local.name().to_string();
         let file_ref = match &export.source {
-            Some(source) => Some(config_file_ref(source.value.to_string(), local)),
-            None => consts
-                .imports
-                .get(&local)
-                .map(|(module, export)| config_file_ref(module.clone(), export.clone())),
+            Some(source) => config_file_ref(source.value.to_string(), local),
+            None => {
+                let (module, export) = consts.imports.get(&local)?;
+                config_file_ref(module.clone(), export.clone())
+            }
         };
-        Some(file_ref.into_iter().collect())
+        Some(vec![file_ref])
     })
 }
 
@@ -548,9 +548,7 @@ fn extract_workspace_from_array(
 fn find_config_expression<'a, 'b>(
     program: &'b oxc_ast::ast::Program<'a>,
 ) -> Option<&'b Expression<'a>> {
-    let Some(expr) = find_raw_config_expression(program) else {
-        return find_listed_default(program);
-    };
+    let expr = find_raw_config_expression(program)?;
 
     // If the expression is an identifier, resolve single-hop binding
     if let Expression::Identifier(id) = expr {
@@ -558,24 +556,6 @@ fn find_config_expression<'a, 'b>(
     }
 
     Some(expr)
-}
-
-fn find_listed_default<'a, 'b>(
-    program: &'b oxc_ast::ast::Program<'a>,
-) -> Option<&'b Expression<'a>> {
-    program.body.iter().find_map(|stmt| {
-        let Statement::ExportNamedDeclaration(export) = stmt else {
-            return None;
-        };
-        if export.source.is_some() {
-            return None;
-        }
-        let specifier = export
-            .specifiers
-            .iter()
-            .find(|specifier| specifier.exported.name() == "default")?;
-        resolve_identifier(program, &specifier.local.name())
-    })
 }
 
 /// Find the raw config expression without resolving identifiers.
