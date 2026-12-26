@@ -54,6 +54,7 @@ pub struct CacheValidator {
     index_stats: HashMap<BString, IndexStat>,
     racy_oids: HashMap<BString, [u8; 20]>,
     stat_scan: Option<FxHashSet<BString>>,
+    symlinks: FxHashSet<BString>,
 }
 
 impl CacheValidator {
@@ -96,6 +97,7 @@ impl CacheValidator {
             index_stats,
             racy_oids,
             stat_scan: None,
+            symlinks: current_index.symlink_paths().iter().cloned().collect(),
         }
     }
 
@@ -152,6 +154,10 @@ impl CacheValidator {
 
         // Convert to a byte string for index lookups (paths may be non-UTF-8).
         let rel_bstr = BString::from(rel.to_string_lossy().as_bytes());
+
+        if self.symlinks.contains(&rel_bstr) {
+            return false;
+        }
 
         // Step 2: OID check — if the path is in the changed set it's stale.
         if self.changed_oids.contains(&rel_bstr) {
