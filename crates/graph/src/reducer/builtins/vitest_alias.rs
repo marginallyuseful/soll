@@ -60,16 +60,16 @@ impl VitestAliasCache {
     /// Walks up the directory hierarchy of `file_path` and returns the first
     /// config whose `config_dir` is a prefix of (or equal to) the file's
     /// parent directory. Falls back to root-level config if none match.
-    fn find_aliases_for(&self, file_path: &str) -> Option<&AliasMap> {
+    fn find_aliases_for(&self, file_path: &str) -> Option<&ConfigAliases> {
         if self.configs.len() == 1 {
             // Single config — skip directory walking.
-            return Some(&self.configs[0].alias_map);
+            return Some(&self.configs[0]);
         }
 
         let mut dir = parent_dir(file_path);
         loop {
             if let Some(cfg) = self.configs.iter().find(|c| c.config_dir == dir) {
-                return Some(&cfg.alias_map);
+                return Some(cfg);
             }
             match dir.rfind('/') {
                 Some(pos) => dir = &dir[..pos],
@@ -150,8 +150,8 @@ impl SpecifierReducer for VitestAliasReducer {
         };
 
         // Find the closest config's alias map for this file.
-        let alias_map = match cache.find_aliases_for(&from_rel) {
-            Some(map) => map.clone(),
+        let (alias_map, config_dir) = match cache.find_aliases_for(&from_rel) {
+            Some(cfg) => (cfg.alias_map.clone(), cfg.config_dir.clone()),
             None => {
                 ctx.reducer_cache.insert(cache);
                 return SpecifierResolution::Skip;
@@ -170,44 +170,82 @@ impl SpecifierReducer for VitestAliasReducer {
         // Persist the cache before attempting resolution.
         ctx.reducer_cache.insert(cache);
 
-        // Try to resolve the rewritten specifier to a known file.
-        // First: direct lookup by exact path.
-        if let Some(id) = ctx.interner.lookup(&rewritten) {
-            let file_id = FileId(id);
-            if ctx.graph.node(file_id).is_some() {
-                return SpecifierResolution::Resolved { file_id };
+        if let Some(file_id) = probe_alias_target(&rewritten, ctx) {
+            return SpecifierResolution::Resolved { file_id };
+        }
+        if is_relative(&rewritten) {
+            for candidate in [parent_dir(&from_rel), config_dir.as_str()]
+                .map(|dir| join_relative(dir, &rewritten))
+            {
+                if let Some(file_id) = probe_alias_target(&candidate, ctx) {
+                    return SpecifierResolution::Resolved { file_id };
+                }
             }
         }
-
-        // Extension probing: try index, file_set, then VFS (same cascade as
-        // TsconfigPathsReducer) so alias resolution works in all pipeline modes.
-        let abs_candidate = ctx.root.join(&rewritten);
-        if let Some(idx) = ctx.extension_index {
-            if let Some(probed) =
-                soll_resolver::extension_probing::probe_extensions_with_index(&rewritten, idx)
-            {
-                let probed_id = FileId::new(ctx.interner.intern(probed));
-                return SpecifierResolution::Resolved { file_id: probed_id };
-            }
-        } else if let Some(set) = ctx.file_set {
-            if let Some(probed) =
-                soll_resolver::extension_probing::probe_extensions_with_set(&rewritten, set)
-            {
-                let probed_id = FileId::new(ctx.interner.intern(&probed));
-                return SpecifierResolution::Resolved { file_id: probed_id };
-            }
-        } else if let Some(resolved_path) =
-            soll_resolver::extension_probing::probe_extensions(&abs_candidate, ctx.vfs)
-        {
-            if let Some(rel) = RootRelativePath::from_absolute(&resolved_path, ctx.root) {
-                let file_id = FileId::from_root_relative(&rel, ctx.interner);
-                return SpecifierResolution::Resolved { file_id };
-            }
-        }
-
-        // No resolution found — skip so other reducers can try.
         SpecifierResolution::Skip
     }
+}
+
+fn is_relative(path: &str) -> bool {
+    path.starts_with("./") || path.starts_with("../") || path == "." || path == ".."
+}
+
+fn join_relative(dir: &str, relative: &str) -> String {
+    let joined = if dir.is_empty() {
+        relative.to_owned()
+    } else {
+        format!("{dir}/{relative}")
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    for part in joined.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    parts.join("/")
+}
+
+fn probe_alias_target(rewritten: &str, ctx: &mut ReducerContext<'_>) -> Option<FileId> {
+    // Try to resolve the rewritten specifier to a known file.
+    // First: direct lookup by exact path.
+    if let Some(id) = ctx.interner.lookup(rewritten) {
+        let file_id = FileId(id);
+        if ctx.graph.node(file_id).is_some() {
+            return Some(file_id);
+        }
+    }
+
+    // Extension probing: try index, file_set, then VFS (same cascade as
+    // TsconfigPathsReducer) so alias resolution works in all pipeline modes.
+    let abs_candidate = ctx.root.join(rewritten);
+    if let Some(idx) = ctx.extension_index {
+        if let Some(probed) =
+            soll_resolver::extension_probing::probe_extensions_with_index(rewritten, idx)
+        {
+            let probed_id = FileId::new(ctx.interner.intern(probed));
+            return Some(probed_id);
+        }
+    } else if let Some(set) = ctx.file_set {
+        if let Some(probed) =
+            soll_resolver::extension_probing::probe_extensions_with_set(rewritten, set)
+        {
+            let probed_id = FileId::new(ctx.interner.intern(&probed));
+            return Some(probed_id);
+        }
+    } else if let Some(resolved_path) =
+        soll_resolver::extension_probing::probe_extensions(&abs_candidate, ctx.vfs)
+    {
+        if let Some(rel) = RootRelativePath::from_absolute(&resolved_path, ctx.root) {
+            let file_id = FileId::from_root_relative(&rel, ctx.interner);
+            return Some(file_id);
+        }
+    }
+
+    None
 }
 
 /// Returns the parent directory of a root-relative path.
