@@ -144,3 +144,18 @@ fn rule4_a_lock_that_does_not_resolve_selects_all_and_prints_the_reason() {
         "stderr: {stderr}"
     );
 }
+
+#[test]
+fn a_changed_npm_manifest_or_lock_selects_no_rust_test() {
+    for path in ["package.json", "bun.lock", "pnpm-lock.yaml"] {
+        assert_selects(&[edit(path, "", "{}\n")], &[]);
+    }
+}
+
+#[test]
+fn control_a_changed_cargo_config_still_selects_every_package() {
+    assert_selects(
+        &[edit(".cargo/config.toml", "MODE = \"a\"", "MODE = \"b\"")],
+        &PACKAGES,
+    );
+}
