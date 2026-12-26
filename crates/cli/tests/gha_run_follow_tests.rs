@@ -277,13 +277,16 @@ fn a_missing_file_of_the_require_option_warns() {
         ("node -r ./scripts/nope x.js", "scripts/nope"),
         ("node --require scripts/nope.js x.js", "scripts/nope.js"),
         ("node -r scripts/setup x.js", "scripts/setup"),
-        (
-            "node -r ./scripts/setup.js scripts/nope.js",
-            "scripts/nope.js",
-        ),
     ] {
         assert_warns(run, None, &others, &[name]);
     }
+    let with_setup = [("scripts/setup.js", JS), ("x.js", JS)];
+    assert_warns(
+        "node -r ./scripts/setup.js scripts/nope.js",
+        None,
+        &with_setup,
+        &["scripts/nope.js"],
+    );
 }
 
 #[test]

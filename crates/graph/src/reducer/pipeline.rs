@@ -22,7 +22,10 @@ use crate::reducer::builtins::root_dirs::root_target_of_dot_specifier;
 use crate::types::{EdgeKind, FileEdge};
 use soll_core::category::{FileCategory, Language};
 use soll_core::error::{Diagnostic, ErrorCode};
-use soll_core::gha::{node_script_candidates, GHA_RUN_NAMED, GHA_RUN_NODE, GHA_RUN_TOKENS};
+use soll_core::gha::{
+    node_extension_candidates, node_index_candidates, node_main_candidates, node_main_field,
+    GHA_RUN_NAMED, GHA_RUN_NODE, GHA_RUN_TOKENS, GHA_RUN_UNKNOWN_DIRECTORY,
+};
 use soll_core::symbol_flow::SymbolFlow;
 use soll_core::{FileId, SymbolId, Vfs, WorkspaceTopology};
 use soll_parser::types::{ExportKind, ImportRecord};
@@ -148,11 +151,31 @@ impl std::fmt::Debug for Pipeline {
 }
 
 pub const RUN_FILE_MISSING: &str = "a run step names a file that does not exist:";
+pub const RUN_DIRECTORY_UNKNOWN: &str =
+    "a run step has a working directory that is not known, so the files it names are not read:";
 
 struct RunMarks {
     tokens: rustc_hash::FxHashSet<String>,
     named: rustc_hash::FxHashSet<String>,
     node: rustc_hash::FxHashSet<String>,
+    unknown_directory: rustc_hash::FxHashMap<String, Vec<(String, String)>>,
+}
+
+fn unknown_directories(
+    entries: Vec<String>,
+) -> rustc_hash::FxHashMap<String, Vec<(String, String)>> {
+    let mut by_specifier: rustc_hash::FxHashMap<String, Vec<(String, String)>> =
+        rustc_hash::FxHashMap::default();
+    for entry in entries {
+        let parts: Vec<&str> = entry.split('\u{1f}').collect();
+        if let [job, index, directory, specifier] = parts[..] {
+            by_specifier
+                .entry(specifier.to_owned())
+                .or_default()
+                .push((format!("{job}\u{1f}{index}"), directory.to_owned()));
+        }
+    }
+    by_specifier
 }
 
 impl RunMarks {
@@ -173,6 +196,11 @@ impl RunMarks {
                 .unwrap_or_default()
                 .into_iter()
                 .collect(),
+            unknown_directory: unknown_directories(
+                annotations
+                    .get(&GHA_RUN_UNKNOWN_DIRECTORY)
+                    .unwrap_or_default(),
+            ),
         }
     }
 }
@@ -477,6 +505,8 @@ impl Pipeline {
         let mut inline_type_imports = soll_resolver::tsconfig::InlineTypeImportCache::default();
 
         let mut repository_directories: Option<rustc_hash::FxHashSet<String>> = None;
+        let mut warned_steps: rustc_hash::FxHashSet<(FileId, String)> =
+            rustc_hash::FxHashSet::default();
         let uses_jest = repository_uses_jest(ctx);
 
         let resolve_loop_start = Instant::now();
@@ -595,10 +625,34 @@ impl Pipeline {
             let resolution = match resolution {
                 unresolved @ (SpecifierResolution::Unresolved | SpecifierResolution::Skip)
                     if is_run_token
-                        && marks.is_some_and(|marks| marks.node.contains(&specifier)) =>
+                        && marks.is_some_and(|marks| {
+                            marks.node.contains(&specifier)
+                                || marks.node.contains(&format!("{specifier}/"))
+                        }) =>
                 {
+                    let folder_only = !marks.is_some_and(|marks| marks.node.contains(&specifier));
                     let path = specifier.replace("/./", "/");
-                    node_script_candidates(&path)
+                    let path = if path == "." { "" } else { path.as_str() };
+                    let mut candidates = if folder_only {
+                        Vec::new()
+                    } else {
+                        node_extension_candidates(path)
+                    };
+                    let manifest = if path.is_empty() {
+                        "package.json".to_owned()
+                    } else {
+                        format!("{path}/package.json")
+                    };
+                    let main = ctx
+                        .vfs
+                        .read_to_string(&ctx.root.join(manifest))
+                        .ok()
+                        .and_then(|text| node_main_field(&text));
+                    if let Some(main) = main {
+                        candidates.extend(node_main_candidates(path, &main));
+                    }
+                    candidates.extend(node_index_candidates(path));
+                    candidates
                         .iter()
                         .map(|candidate| FileId::new(ctx.interner.intern(candidate)))
                         .find(|candidate| ctx.graph.node(*candidate).is_some())
@@ -674,7 +728,12 @@ impl Pipeline {
                         .add_file_to_external_edge(from_file_id, &package_name);
                 }
                 SpecifierResolution::Unresolved | SpecifierResolution::Skip => {
-                    if is_run_token && marks.is_some_and(|marks| marks.named.contains(&specifier)) {
+                    let named =
+                        is_run_token && marks.is_some_and(|marks| marks.named.contains(&specifier));
+                    let unknown_steps = marks
+                        .filter(|_| is_run_token)
+                        .and_then(|marks| marks.unknown_directory.get(&specifier));
+                    if named || unknown_steps.is_some() {
                         let path = specifier.replace("/./", "/");
                         let directories = repository_directories.get_or_insert_with(|| {
                             ctx.graph
@@ -690,7 +749,7 @@ impl Pipeline {
                         let directory_exists = path
                             .rsplit_once('/')
                             .is_none_or(|(directory, _)| directories.contains(directory));
-                        if directory_exists {
+                        if directory_exists && named {
                             ctx.diagnostics.push(
                                 Diagnostic::new(
                                     ErrorCode::MissingRunFile,
@@ -698,6 +757,19 @@ impl Pipeline {
                                 )
                                 .with_file(from_path.to_string_lossy().into_owned()),
                             );
+                        }
+                        if directory_exists {
+                            for (step, directory) in unknown_steps.into_iter().flatten() {
+                                if warned_steps.insert((from_file_id, step.clone())) {
+                                    ctx.diagnostics.push(
+                                        Diagnostic::new(
+                                            ErrorCode::MissingRunFile,
+                                            format!("{RUN_DIRECTORY_UNKNOWN} {directory}"),
+                                        )
+                                        .with_file(from_path.to_string_lossy().into_owned()),
+                                    );
+                                }
+                            }
                         }
                     }
                     if !is_run_token {

@@ -27,7 +27,7 @@ use serde_yaml::Value;
 use soll_core::category::Language;
 use soll_core::gha::{
     node_script_candidates, GhaJobInfo, GHA_ALL_JOBS, GHA_JOB_HASHES, GHA_JOB_USES,
-    GHA_NEEDS_GRAPH, GHA_RUN_NAMED, GHA_RUN_NODE, GHA_RUN_TOKENS,
+    GHA_NEEDS_GRAPH, GHA_RUN_NAMED, GHA_RUN_NODE, GHA_RUN_TOKENS, GHA_RUN_UNKNOWN_DIRECTORY,
 };
 use soll_core::path::RootRelativePath;
 use soll_core::{Annotations, DiagnosticBag, FileId, Interner, ModuleSpecifier, Span};
@@ -195,7 +195,9 @@ fn parse_composite_action(
         for import in &imports {
             tokens.uses(import.specifier.resolve(interner));
         }
-        for run_path in run_script_paths(&doc, None) {
+        let (run_paths, unknown_directories) = run_script_paths("action", &doc, None);
+        tokens.unknown_directories(unknown_directories);
+        for run_path in run_paths {
             tokens.add(&run_path);
             imports.push(side_effect_import(interner, &run_path.specifier));
         }
@@ -295,18 +297,20 @@ fn parse_workflow(
         }
 
         let job_directory = default_working_directory(job_val).or(workflow_directory);
-        for run_path in run_script_paths(job_val, job_directory) {
+        let (run_paths, unknown_directories) = run_script_paths(job_key, job_val, job_directory);
+        run_tokens.unknown_directories(unknown_directories);
+        for run_path in run_paths {
             run_tokens.add(&run_path);
             if seen_specifiers.insert(run_path.specifier.clone()) {
                 file_imports.push(side_effect_import(interner, &run_path.specifier));
             }
             let candidates = if run_path.node {
-                node_script_candidates(&run_path.path)
+                node_script_candidates(&run_path.path, run_path.folder)
             } else {
                 Vec::new()
             };
             for path in std::iter::once(run_path.path).chain(candidates) {
-                if !per_job_uses.contains(&path) {
+                if !path.is_empty() && !per_job_uses.contains(&path) {
                     per_job_uses.push(path);
                 }
             }
@@ -416,10 +420,12 @@ struct RunPath {
     specifier: String,
     named: bool,
     node: bool,
+    folder: bool,
 }
 
 #[derive(Default)]
 struct RunTokens {
+    unknown: BTreeSet<String>,
     uses: std::collections::HashSet<String>,
     tokens: BTreeSet<String>,
     named: BTreeSet<String>,
@@ -432,6 +438,11 @@ impl RunTokens {
         self.tokens.remove(specifier);
         self.named.remove(specifier);
         self.node.remove(specifier);
+        self.node.remove(&format!("{specifier}/"));
+    }
+
+    fn unknown_directories(&mut self, entries: Vec<String>) {
+        self.unknown.extend(entries);
     }
 
     fn add(&mut self, run_path: &RunPath) {
@@ -443,7 +454,12 @@ impl RunTokens {
             self.named.insert(run_path.specifier.clone());
         }
         if run_path.node {
-            self.node.insert(run_path.specifier.clone());
+            let entry = if run_path.folder {
+                format!("{}/", run_path.specifier)
+            } else {
+                run_path.specifier.clone()
+            };
+            self.node.insert(entry);
         }
     }
 
@@ -458,16 +474,29 @@ impl RunTokens {
         if !self.node.is_empty() {
             annotations.set(&GHA_RUN_NODE, &self.node.into_iter().collect());
         }
+        if !self.unknown.is_empty() {
+            annotations.set(
+                &GHA_RUN_UNKNOWN_DIRECTORY,
+                &self.unknown.into_iter().collect(),
+            );
+        }
     }
 }
 
-fn run_script_paths(node: &Value, default_directory: Option<&str>) -> Vec<RunPath> {
+const UNKNOWN_SEPARATOR: char = '\u{1f}';
+
+fn run_script_paths(
+    job_key: &str,
+    node: &Value,
+    default_directory: Option<&str>,
+) -> (Vec<RunPath>, Vec<String>) {
     let steps = node
         .get("steps")
         .or_else(|| node.get("runs").and_then(|runs| runs.get("steps")))
         .and_then(Value::as_sequence);
     let mut paths: Vec<RunPath> = Vec::new();
-    for step in steps.into_iter().flatten() {
+    let mut unknown: Vec<String> = Vec::new();
+    for (index, step) in steps.into_iter().flatten().enumerate() {
         let directory = match step.get("working-directory") {
             Some(value) => value.as_str(),
             None => default_directory,
@@ -481,6 +510,13 @@ fn run_script_paths(node: &Value, default_directory: Option<&str>) -> Vec<RunPat
         let exact = directory.is_none_or(is_exact_directory);
         for mut run_path in run_file_paths(run, &base) {
             if !exact {
+                if run_path.named || run_path.node {
+                    unknown.push(format!(
+                        "{job_key}{UNKNOWN_SEPARATOR}{index}{UNKNOWN_SEPARATOR}{}{UNKNOWN_SEPARATOR}{}",
+                        directory.unwrap_or_default(),
+                        run_path.specifier
+                    ));
+                }
                 run_path.named = false;
                 run_path.node = false;
             }
@@ -490,13 +526,20 @@ fn run_script_paths(node: &Value, default_directory: Option<&str>) -> Vec<RunPat
             {
                 Some(known) => {
                     known.named |= run_path.named;
-                    known.node |= run_path.node;
+                    if run_path.node {
+                        known.folder = if known.node {
+                            known.folder && run_path.folder
+                        } else {
+                            run_path.folder
+                        };
+                        known.node = true;
+                    }
                 }
                 None => paths.push(run_path),
             }
         }
     }
-    paths
+    (paths, unknown)
 }
 
 type Base = Vec<String>;
@@ -538,7 +581,8 @@ fn scan_commands(text: &str, bases: Vec<Base>, paths: &mut Vec<RunPath>) {
     };
     let mut at_command = true;
     let mut script_expected = false;
-    let mut option_value = false;
+    let mut expected = Expected::Nothing;
+    let mut after_test = false;
     let mut runs_node = false;
     let mut runs_shell = false;
     let mut tokens = shell_tokens(text).into_iter().peekable();
@@ -563,6 +607,10 @@ fn scan_commands(text: &str, bases: Vec<Base>, paths: &mut Vec<RunPath>) {
             Token::Word(word) => {
                 scan_nested(&word, &scan, paths);
                 let plain = !word.quoted && word.nested.is_empty();
+                let literal = word.nested.is_empty()
+                    && (!word.quoted
+                        || !word.text.contains('$')
+                        || workspace_rest(&word.text).is_some());
                 if at_command && plain {
                     match word.text.as_str() {
                         "cd" | "pushd" => {
@@ -598,21 +646,43 @@ fn scan_commands(text: &str, bases: Vec<Base>, paths: &mut Vec<RunPath>) {
                 let mut node = false;
                 if at_command && plain && INTERPRETERS.contains(&word.text.as_str()) {
                     script_expected = true;
-                    option_value = false;
+                    expected = Expected::Nothing;
+                    after_test = false;
                     runs_node = matches!(word.text.as_str(), "node" | "nodejs");
                     runs_shell = matches!(word.text.as_str(), "bash" | "sh");
                 } else if script_expected && !at_command {
-                    if option_value {
-                        option_value = false;
-                    } else if word.text.starts_with('-') {
-                        let option = word.text.as_str();
-                        script_expected = !matches!(option, "-c" | "-m" | "-e" | "-p" | "--test");
-                        option_value = (runs_shell && ends_with_o_option(option))
-                            || (runs_node && matches!(option, "-r" | "--require"));
-                    } else {
-                        named = plain;
-                        node = plain && runs_node;
-                        script_expected = false;
+                    let is_option = word.text.starts_with('-');
+                    match std::mem::replace(&mut expected, Expected::Nothing) {
+                        Expected::Skip => {}
+                        Expected::Module { path_is_file } => {
+                            let is_path = ["./", "../", "/"]
+                                .iter()
+                                .any(|prefix| word.text.starts_with(prefix));
+                            named = plain && (is_path || word.text.contains('/'));
+                            node = literal && path_is_file && is_path;
+                        }
+                        Expected::File => named = plain,
+                        Expected::ShellName if SHELL_OPTION_NAMES.contains(&word.text.as_str()) => {
+                        }
+                        Expected::ShellName | Expected::Nothing if is_option => {
+                            let option = word.text.as_str();
+                            if runs_node && option == "--test" {
+                                after_test = true;
+                            }
+                            script_expected = !matches!(option, "-c" | "-m" | "-e" | "-p");
+                            expected = if runs_shell && ends_with_o_option(option) {
+                                Expected::ShellName
+                            } else if runs_node {
+                                node_option_value(option)
+                            } else {
+                                Expected::Nothing
+                            };
+                        }
+                        Expected::ShellName | Expected::Nothing => {
+                            named = plain;
+                            node = literal && runs_node && !after_test;
+                            script_expected = after_test;
+                        }
                     }
                 }
                 at_command = false;
@@ -657,16 +727,47 @@ impl Scan {
             Some(rest) => (rest, &root[..]),
             None => (text, &self.bases[..]),
         };
-        if is_file_token(token) {
+        let folder = is_folder_token(token);
+        let token_is_path = is_file_token(token) || (node && is_dot_folder(token));
+        if token_is_path {
             paths.extend(bases.iter().filter_map(|base| {
-                join_inside_repository(base, token).map(|run_path| RunPath {
-                    named: named && !text.contains('$'),
-                    node: node && !text.contains('$'),
-                    ..run_path
-                })
+                join_inside_repository(base, token)
+                    .or_else(|| (node && folder).then(|| root_folder(base, token)).flatten())
+                    .map(|run_path| RunPath {
+                        named: named && !text.contains('$'),
+                        node: node && (workspace_rest(text).is_some() || !text.contains('$')),
+                        folder: node && folder,
+                        ..run_path
+                    })
             }));
         }
     }
+}
+
+fn is_dot_folder(token: &str) -> bool {
+    token.split('/').all(|part| matches!(part, "" | "." | ".."))
+}
+
+fn is_folder_token(token: &str) -> bool {
+    token.ends_with('/')
+        || token
+            .rsplit('/')
+            .next()
+            .is_some_and(|last| matches!(last, "." | ".."))
+}
+
+fn root_folder(base: &[String], token: &str) -> Option<RunPath> {
+    let segments = join_segments(base, token)?;
+    if !segments.is_empty() {
+        return None;
+    }
+    Some(RunPath {
+        path: String::new(),
+        specifier: ".".to_owned(),
+        named: false,
+        node: false,
+        folder: false,
+    })
 }
 
 fn workspace_rest(text: &str) -> Option<&str> {
@@ -975,6 +1076,69 @@ fn is_file_token(token: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-'))
 }
 
+#[derive(Clone, Copy)]
+enum Expected {
+    Nothing,
+    Skip,
+    Module { path_is_file: bool },
+    File,
+    ShellName,
+}
+
+const SHELL_OPTION_NAMES: [&str; 27] = [
+    "allexport",
+    "braceexpand",
+    "emacs",
+    "errexit",
+    "errtrace",
+    "functrace",
+    "hashall",
+    "histexpand",
+    "history",
+    "ignoreeof",
+    "interactive-comments",
+    "keyword",
+    "monitor",
+    "noclobber",
+    "noexec",
+    "noglob",
+    "nolog",
+    "notify",
+    "nounset",
+    "onecmd",
+    "physical",
+    "pipefail",
+    "posix",
+    "privileged",
+    "verbose",
+    "vi",
+    "xtrace",
+];
+
+fn node_option_value(option: &str) -> Expected {
+    match option {
+        "-r" | "--require" => Expected::Module { path_is_file: true },
+        "--import" | "--loader" | "--experimental-loader" | "--test-reporter" => Expected::Module {
+            path_is_file: false,
+        },
+        "--env-file" => Expected::File,
+        "-C"
+        | "--conditions"
+        | "--title"
+        | "--input-type"
+        | "--disable-warning"
+        | "--test-name-pattern"
+        | "--test-skip-pattern"
+        | "--test-concurrency"
+        | "--test-timeout"
+        | "--test-shard"
+        | "--test-reporter-destination"
+        | "--watch-path"
+        | "--env-file-if-exists" => Expected::Skip,
+        _ => Expected::Nothing,
+    }
+}
+
 fn ends_with_o_option(option: &str) -> bool {
     option.len() > 1
         && option.ends_with('o')
@@ -1041,6 +1205,7 @@ fn join_inside_repository(base: &[String], token: &str) -> Option<RunPath> {
         specifier,
         named: false,
         node: false,
+        folder: false,
     })
 }
 

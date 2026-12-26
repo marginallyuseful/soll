@@ -2953,6 +2953,13 @@ fn compute_affected_jobs(
         .get(&soll_core::gha::GHA_JOB_USES)
         .unwrap_or_default();
 
+    let node_runs: HashSet<String> = node
+        .annotations
+        .get(&soll_core::gha::GHA_RUN_NODE)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|entry| entry.trim_end_matches('/').replace("/./", "/"))
+        .collect();
     let mut changed_jobs: HashSet<String> = HashSet::new();
 
     // 1. If workflow itself is directly changed, diff job hashes.
@@ -2982,7 +2989,13 @@ fn compute_affected_jobs(
             // Find which jobs use this import.
             let import_path = graph.node(edge.to).map(|n| n.path.as_str()).unwrap_or("");
             for (job_key, uses) in &job_uses {
-                if uses.iter().any(|u| u == import_path) {
+                let runs_folder = |u: &String| {
+                    node_runs.contains(u)
+                        && import_path
+                            .strip_prefix(u.as_str())
+                            .is_some_and(|rest| u.is_empty() || rest.starts_with('/'))
+                };
+                if uses.iter().any(|u| u == import_path || runs_folder(u)) {
                     changed_jobs.insert(job_key.clone());
                 }
             }
