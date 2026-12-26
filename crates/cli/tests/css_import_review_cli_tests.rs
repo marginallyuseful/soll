@@ -187,6 +187,17 @@ fn css_import_review_dot_specifier_links_the_sibling_beside_the_root_file() {
         affected_files(repository.path(), "src/x.css"),
         ["src/app.css", "src/app.ts", "src/x.css"]
     );
+}
+
+#[test]
+fn css_import_review_dot_specifier_keeps_the_root_edge_when_no_sibling_exists() {
+    let repository = synthetic_repository(&[
+        ("package.json", r#"{ "name": "demo", "private": true }"#),
+        ("src/app.ts", "import './app.css';\n"),
+        ("src/app.css", "@import \"./x.css\";\n"),
+        ("x.css", ".root {}\n"),
+    ]);
+
     assert_eq!(
         affected_files(repository.path(), "x.css"),
         ["src/app.css", "src/app.ts", "x.css"]
