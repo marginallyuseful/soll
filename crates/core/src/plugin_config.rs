@@ -52,6 +52,14 @@ impl PluginEntry {
         }
     }
 
+    /// Returns `true` when the entry disables the plugin or sets its feature `enabled` to `false`.
+    pub fn is_switched_off(&self) -> bool {
+        !self.is_enabled()
+            || self
+                .feature_overrides()
+                .is_some_and(|features| features.get("enabled") == Some(&false))
+    }
+
     /// Returns the feature overrides, if any.
     pub fn feature_overrides(&self) -> Option<&BTreeMap<String, bool>> {
         match self {

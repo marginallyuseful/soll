@@ -179,12 +179,20 @@ fn borrowed(files: &[(String, String)]) -> Vec<(&str, &str)> {
 #[test]
 fn a_disabled_gha_plugin_gives_no_run_token_edge() {
     let on = run_token_files(None);
-    for changed in ["scripts/t.sh", ".github/scripts/s.sh", "tools/act/action.yml"] {
+    for changed in [
+        "scripts/t.sh",
+        ".github/scripts/s.sh",
+        "tools/act/action.yml",
+    ] {
         assert_selects(&borrowed(&on), changed, true);
     }
     for form in GHA_OFF_FORMS {
         let off = run_token_files(Some(form));
-        for changed in ["scripts/t.sh", ".github/scripts/s.sh", "tools/act/action.yml"] {
+        for changed in [
+            "scripts/t.sh",
+            ".github/scripts/s.sh",
+            "tools/act/action.yml",
+        ] {
             assert_selects(&borrowed(&off), changed, false);
         }
     }
@@ -200,7 +208,11 @@ fn warm(repository: &Path, changed: &str) -> BTreeSet<String> {
 
 #[test]
 fn a_warm_run_after_a_toggle_of_the_gha_plugin_equals_a_cold_run() {
-    let changed = ["scripts/t.sh", ".github/scripts/s.sh", "tools/act/action.yml"];
+    let changed = [
+        "scripts/t.sh",
+        ".github/scripts/s.sh",
+        "tools/act/action.yml",
+    ];
     for form in GHA_OFF_FORMS {
         let files = run_token_files(None);
         let repository = repository(&borrowed(&files));
@@ -368,7 +380,11 @@ fn a_named_script_that_does_not_exist_gives_one_warning() {
         extra.extend_from_slice(task);
         let run = run_soll(repository.path(), "scripts/real.sh", &extra);
         assert_eq!(run.code, Some(0), "task {task:?}");
-        assert_eq!(run.envelope["errors"], serde_json::json!([]), "task {task:?}");
+        assert_eq!(
+            run.envelope["errors"],
+            serde_json::json!([]),
+            "task {task:?}"
+        );
         let found = warnings(&run);
         let expected = [
             "scripts/missing.sh",
