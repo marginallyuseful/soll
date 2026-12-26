@@ -10,7 +10,7 @@ use soll_parser::python::{
 };
 use soll_store::types::CACHE_SCHEMA_VERSION;
 
-const PINNED_SCHEMA_VERSION: u32 = 27;
+const PINNED_SCHEMA_VERSION: u32 = 31;
 
 const SHAPE_CHANGED: &str =
     "the stored shape changed: bump CACHE_SCHEMA_VERSION in crates/store/src/types.rs and update the golden";

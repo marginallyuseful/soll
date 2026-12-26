@@ -9,6 +9,7 @@ use soll_core::config::SollConfig;
 use crate::reducer::builtins::barrel_classifier::BarrelClassifierReducer;
 use crate::reducer::builtins::browser_test::BrowserTestReducer;
 use crate::reducer::builtins::bundler::BundlerReducer;
+use crate::reducer::builtins::compiled_output::CompiledOutputReducer;
 use crate::reducer::builtins::css_pipeline::CssPipelineReducer;
 use crate::reducer::builtins::exact_match::ExactMatchReducer;
 use crate::reducer::builtins::extension_probe::ExtensionProbeReducer;
@@ -39,7 +40,9 @@ use crate::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 /// 2. Core: ExactMatchReducer
 /// 3. Late specifier reducers for script files (framework aliases:
 ///    VitestAlias), then TsReplayReducer (always)
-/// 4. Core: FileRelativeReducer + ExtensionProbeReducer (if file_relative)
+/// 4. Core: FileRelativeReducer (if file_relative), CompiledOutputReducer
+///    (always): a relative `.js` path without a file resolves to its
+///    TypeScript source, then ExtensionProbeReducer (if file_relative)
 /// 5. Core: PackageManagerReducer (if package_manager), then the late
 ///    specifier reducers for other files
 /// 6. Core: PackageImportsReducer (if package_imports)
@@ -88,7 +91,9 @@ impl PluginReducers {
 ///    TsReplayReducer is the only other resolver for bare and relative
 ///    specifiers of script files in every configuration. Later reducers see
 ///    only the specifiers of other files.
-/// 4. Core: FileRelativeReducer + ExtensionProbeReducer (if file_relative)
+/// 4. Core: FileRelativeReducer (if file_relative), CompiledOutputReducer
+///    (always): a relative `.js` path without a file resolves to its
+///    TypeScript source, then ExtensionProbeReducer (if file_relative)
 /// 5. Core: PackageManagerReducer (if package_manager), then the plugin late
 ///    specifier reducers for other files. The order for other files is the
 ///    order that applied before the TypeScript replay became always on.
@@ -127,6 +132,9 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
     // 4-5. Core: file-relative and package-manager reducers.
     if config.resolve.file_relative {
         p = p.add_specifier_reducer(FileRelativeReducer);
+    }
+    p = p.add_specifier_reducer(CompiledOutputReducer::new());
+    if config.resolve.file_relative {
         p = p.add_specifier_reducer(ExtensionProbeReducer::new());
     }
     if config.resolve.package_manager {

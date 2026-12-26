@@ -65,8 +65,17 @@ use serde::{Deserialize, Serialize};
 /// - v26: A `tsconfig*.json` file has an edge to each file that its `extends` chain reads, also a
 ///   package name, an array entry or a file that is not named `tsconfig*.json`. Facts and graphs
 ///   of v25 are discarded.
-/// - v27: A Rust `mod r#name;` resolves to `name.rs`. Facts and graphs of v26 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 27;
+/// - v27: The collector fingerprint stored with a fact covers the root-relative path of the file,
+///   because the facts of a file depend on its name and folder. Facts and graphs of v26 are
+///   discarded.
+/// - v28: A literal path to compiled JavaScript output gives an edge to its TypeScript source.
+///   Facts and graphs of v27 are discarded.
+/// - v29: A TypeScript `import x = require(...)` declaration is a module edge. Facts and graphs of
+///   v28 are discarded.
+/// - v30: A change of a JavaScript file that sits beside its declaration file selects the importers of the
+///   declaration. Facts and graphs of v29 are discarded.
+/// - v31: A Rust `mod r#name;` resolves to `name.rs`. Facts and graphs of v30 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 31;
 
 /// A single key-value annotation entry in the cached format.
 ///
