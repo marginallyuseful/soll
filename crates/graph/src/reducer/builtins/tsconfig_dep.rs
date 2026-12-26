@@ -30,6 +30,8 @@
 //! [`ReducerCache`]: crate::reducer::cache::ReducerCache
 
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use soll_core::path::{normalize_path, RootRelativePath};
 use soll_core::FileId;
@@ -40,7 +42,7 @@ use soll_resolver::ts_replay::TsReplay;
 use soll_resolver::tsconfig::TsconfigStore;
 
 use super::bundler::CHUNK_KIND_KEY;
-use super::ts_replay::build_snapshot;
+use super::ts_replay::repo_snapshot;
 use crate::reducer::traits::GraphReducer;
 use crate::reducer::types::ReducerContext;
 use crate::types::{EdgeKind, FileEdge};
@@ -59,6 +61,19 @@ use crate::types::{EdgeKind, FileEdge};
 /// [`TsconfigPathsReducer`]: super::tsconfig_paths::TsconfigPathsReducer
 #[derive(Debug)]
 pub struct TsconfigDepReducer;
+
+fn deleted_json_contents(root: &Path, ctx: &ReducerContext<'_>) -> Vec<(PathBuf, String)> {
+    ctx.graph
+        .nodes_by_path()
+        .filter(|n| n.path.as_str().ends_with(".json"))
+        .map(|n| root.join(n.path.as_str()))
+        .filter(|path| std::fs::symlink_metadata(path).is_err())
+        .filter_map(|path| {
+            let content = ctx.vfs.read_to_string(&path).ok()?;
+            Some((path, content))
+        })
+        .collect()
+}
 
 impl TsconfigDepReducer {
     /// Creates a new `TsconfigDepReducer`.
@@ -191,7 +206,9 @@ impl GraphReducer for TsconfigDepReducer {
                 .root
                 .canonicalize()
                 .unwrap_or_else(|_| ctx.root.to_path_buf());
-            if let Some(replay) = TsReplay::new(&root, ctx.topology, build_snapshot(&root, ctx)) {
+            let snapshot =
+                repo_snapshot(&root, ctx).with_contents(deleted_json_contents(&root, ctx));
+            if let Some(replay) = TsReplay::new(&root, ctx.topology, Arc::new(snapshot)) {
                 let mut seen: HashSet<(FileId, FileId)> =
                     edges_to_add.iter().map(|e| (e.from, e.to)).collect();
                 for (tsconfig_fid, tsconfig_path, _) in &extends_info {

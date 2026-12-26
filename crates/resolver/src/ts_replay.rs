@@ -153,6 +153,11 @@ impl RepoSnapshot {
         snapshot
     }
 
+    pub fn with_contents(mut self, contents: impl IntoIterator<Item = (PathBuf, String)>) -> Self {
+        self.contents.extend(contents);
+        self
+    }
+
     pub fn listed(root: &Path, files: Arc<FxHashSet<String>>) -> Self {
         Self {
             listed: Some(Listed {
