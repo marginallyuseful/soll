@@ -172,9 +172,18 @@ use serde::{Deserialize, Serialize};
 /// - v69: The facts of a tracked symlink come from the file that it points to, not from the link text.
 ///   Graphs of v68 are discarded. A stored fact keeps its shape, so FACTS_EXTRACTION_VERSION does
 ///   not change.
-/// - v76: `cargo nextest-soll` restores a deleted or renamed file before the graph build. Graphs of
-///   v75 are discarded. No stored fact changes.
-pub const CACHE_SCHEMA_VERSION: u32 = 76;
+/// - v81: A type checker project reads `${configDir}` in `include` and `files` as the folder of the
+///   project, a checker call with an options object that has a spread reads the named project and
+///   the whole package, and a `tsc -b` run also reads the files of the projects that it names and
+///   references.
+///   FACTS_EXTRACTION_VERSION is 31. Facts and graphs of v80 are discarded.
+/// - v82: A `node` command in a GitHub Actions step has an edge to the file that Node loads for the
+///   named path: the path with `.js`, `.json` or `.node`, the `main` file of the folder, or the
+///   folder index. The new annotation `gha.run_node` names these paths. The new annotation
+///   `gha.run_unknown_directory` names a step with a working directory that has an expression.
+///   The `gha.run_node` fact changes, so FACTS_EXTRACTION_VERSION is 32. Facts and graphs of v81 are
+///   discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 82;
 
 /// A single key-value annotation entry in the cached format.
 ///
