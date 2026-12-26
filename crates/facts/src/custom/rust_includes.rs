@@ -165,6 +165,7 @@ fn collect_includes(
         let mut cursor = node.walk();
         let children: Vec<Node<'_>> = node.children(&mut cursor).collect();
         let mut body = macro_body;
+        let mut wrapped: Vec<(usize, &str)> = Vec::new();
         match node.kind() {
             "macro_definition" => {
                 body = node
@@ -182,6 +183,7 @@ fn collect_includes(
                 }
             }
             "token_tree" => {
+                wrapped = wrapped_macro_bodies(&children, source);
                 for window in children.windows(3) {
                     if window[0].kind() == "identifier"
                         && window[1].kind() == "!"
@@ -195,8 +197,28 @@ fn collect_includes(
             }
             _ => {}
         }
-        stack.extend(children.into_iter().map(|child| (child, body)));
+        stack.extend(children.into_iter().enumerate().map(|(index, child)| {
+            let child_body = wrapped
+                .iter()
+                .find(|(body_index, _)| *body_index == index)
+                .map_or(body, |(_, name)| Some(*name));
+            (child, child_body)
+        }));
     }
+}
+
+fn wrapped_macro_bodies<'s>(children: &[Node<'_>], source: &'s [u8]) -> Vec<(usize, &'s str)> {
+    children
+        .windows(4)
+        .enumerate()
+        .filter(|(_, window)| {
+            text(window[0], source) == Some("macro_rules")
+                && window[1].kind() == "!"
+                && window[2].kind() == "identifier"
+                && window[3].kind() == "token_tree"
+        })
+        .filter_map(|(index, window)| Some((index + 3, text(window[2], source)?)))
+        .collect()
 }
 
 fn text<'s>(node: Node<'_>, source: &'s [u8]) -> Option<&'s str> {

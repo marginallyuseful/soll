@@ -1128,3 +1128,30 @@ fn an_include_in_a_macro_that_another_macro_calls_selects_the_invoker() {
 fn a_file_that_a_nested_macro_include_does_not_name_does_not_select_the_invoker() {
     assert_does_not_select(&NESTED_MACRO_FIXTURE, "src/sub/other.txt", "src/sub/mod.rs");
 }
+
+const WRAPPED_MACRO_FIXTURE: [(&str, &str); 7] = [
+    MANIFEST,
+    (
+        "src/lib.rs",
+        "macro_rules! wrap {\n    ($($t:tt)*) => {\n        $($t)*\n    };\n}\nwrap! {\n    macro_rules! m {\n        () => {\n            include_str!(\"data.txt\")\n        };\n    }\n}\npub mod sub;\npub mod other;\n",
+    ),
+    OTHER,
+    ("src/sub/mod.rs", "pub const T: &str = m!();\n"),
+    ("src/sub/data.txt", "one\n"),
+    ("src/sub/other.txt", "two\n"),
+    ("src/data.txt", "three\n"),
+];
+
+#[test]
+fn an_include_in_a_macro_defined_in_a_macro_call_selects_the_invoker_in_another_folder() {
+    assert_selects(&WRAPPED_MACRO_FIXTURE, "src/sub/data.txt", "src/sub/mod.rs");
+}
+
+#[test]
+fn a_file_that_a_wrapped_macro_include_does_not_name_does_not_select_the_invoker() {
+    assert_does_not_select(
+        &WRAPPED_MACRO_FIXTURE,
+        "src/sub/other.txt",
+        "src/sub/mod.rs",
+    );
+}
