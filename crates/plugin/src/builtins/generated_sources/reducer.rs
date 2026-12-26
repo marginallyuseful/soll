@@ -19,6 +19,10 @@ use soll_resolver::typescript::strip_vite_query;
 
 use super::config::GeneratedSourcesConfig;
 
+const SCRIPT_EXTENSIONS: &[&str] = &[".js", ".jsx", ".mjs", ".cjs"];
+
+const SCRIPT_INDEX_FILES: &[&str] = &["index.js", "index.jsx", "index.mjs", "index.cjs"];
+
 pub const GENERATED_OUTPUT: AnnotationKey<bool> =
     AnnotationKey::new("generated-output", TypeTag::Bool);
 
@@ -46,10 +50,35 @@ pub fn probe_candidates(base: &str) -> Vec<String> {
     candidates.extend(
         TYPESCRIPT_EXTENSIONS
             .iter()
+            .chain(SCRIPT_EXTENSIONS)
             .map(|extension| format!("{base}{extension}")),
     );
-    candidates.extend(INDEX_FILES.iter().map(|index| format!("{base}/{index}")));
+    candidates.extend(
+        INDEX_FILES
+            .iter()
+            .chain(SCRIPT_INDEX_FILES)
+            .map(|index| format!("{base}/{index}")),
+    );
     candidates
+}
+
+fn directory_entry_exists(ctx: &ReducerContext<'_>, directory: &str) -> bool {
+    let manifest = format!("{directory}/package.json");
+    if !is_discovered(ctx, &manifest) {
+        return false;
+    }
+    let Ok(package_json) = PackageJson::from_path(&ctx.root.join(&manifest), ctx.vfs) else {
+        return false;
+    };
+    [package_json.main, package_json.types]
+        .into_iter()
+        .flatten()
+        .map(|entry| join_package_path(directory, &entry))
+        .any(|entry| {
+            probe_candidates(&entry)
+                .iter()
+                .any(|candidate| is_discovered(ctx, candidate))
+        })
 }
 
 fn is_discovered(ctx: &ReducerContext<'_>, path: &str) -> bool {
@@ -130,6 +159,44 @@ impl GeneratedSourcesSpecifierReducer {
             self.config.can_match_below(directory)
         })
     }
+
+    fn unwritten_output(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        ctx: &ReducerContext<'_>,
+    ) -> Option<String> {
+        let relative = is_relative_specifier(specifier);
+        let bases: Vec<String> = if relative {
+            resolve_relative_base(specifier, from_file)
+                .filter(|base| self.config.can_match_below(base))
+                .into_iter()
+                .collect()
+        } else {
+            self.workspace_bases(specifier, ctx)
+        };
+        if bases.is_empty() {
+            return None;
+        }
+
+        let candidates: Vec<String> = bases
+            .iter()
+            .flat_map(|base| probe_candidates(base))
+            .collect();
+        if candidates
+            .iter()
+            .any(|candidate| is_discovered(ctx, candidate))
+            || bases.iter().any(|base| directory_entry_exists(ctx, base))
+        {
+            return None;
+        }
+
+        candidates.into_iter().find(|candidate| {
+            self.config
+                .sources_for(candidate)
+                .is_some_and(|sources| sources.iter().any(|source| is_discovered(ctx, source)))
+        })
+    }
 }
 
 impl SpecifierReducer for GeneratedSourcesSpecifierReducer {
@@ -148,40 +215,29 @@ impl SpecifierReducer for GeneratedSourcesSpecifierReducer {
         ctx: &mut ReducerContext<'_>,
     ) -> SpecifierResolution {
         let specifier = strip_vite_query(specifier);
-        let bases: Vec<String> = if is_relative_specifier(specifier) {
-            resolve_relative_base(specifier, from_file)
-                .filter(|base| self.config.can_match_below(base))
-                .into_iter()
-                .collect()
-        } else {
-            self.workspace_bases(specifier, ctx)
-        };
-        if bases.is_empty() {
-            return SpecifierResolution::Skip;
-        }
-
-        let candidates: Vec<String> = bases
-            .iter()
-            .flat_map(|base| probe_candidates(base))
-            .collect();
-        if candidates
-            .iter()
-            .any(|candidate| is_discovered(ctx, candidate))
-        {
-            return SpecifierResolution::Skip;
-        }
-
-        let output = candidates.iter().find(|candidate| {
-            self.config
-                .sources_for(candidate)
-                .is_some_and(|sources| sources.iter().any(|source| is_discovered(ctx, source)))
-        });
-        match output {
-            Some(output) => SpecifierResolution::Resolved {
-                file_id: FileId::new(ctx.interner.intern(output)),
+        match self.unwritten_output(specifier, from_file, ctx) {
+            Some(output) if is_relative_specifier(specifier) => SpecifierResolution::Resolved {
+                file_id: FileId::new(ctx.interner.intern(&output)),
             },
+            Some(_) => SpecifierResolution::Unresolved,
             None => SpecifierResolution::Skip,
         }
+    }
+
+    fn extra_resolutions(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        ctx: &mut ReducerContext<'_>,
+    ) -> Vec<FileId> {
+        let specifier = strip_vite_query(specifier);
+        if is_relative_specifier(specifier) {
+            return Vec::new();
+        }
+        self.unwritten_output(specifier, from_file, ctx)
+            .map(|output| FileId::new(ctx.interner.intern(&output)))
+            .into_iter()
+            .collect()
     }
 }
 
@@ -267,8 +323,16 @@ mod tests {
                 "src/generated/file_pb.ts",
                 "src/generated/file_pb.tsx",
                 "src/generated/file_pb.d.ts",
+                "src/generated/file_pb.js",
+                "src/generated/file_pb.jsx",
+                "src/generated/file_pb.mjs",
+                "src/generated/file_pb.cjs",
                 "src/generated/file_pb/index.ts",
                 "src/generated/file_pb/index.tsx",
+                "src/generated/file_pb/index.js",
+                "src/generated/file_pb/index.jsx",
+                "src/generated/file_pb/index.mjs",
+                "src/generated/file_pb/index.cjs",
             ]
         );
     }
