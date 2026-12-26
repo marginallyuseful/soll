@@ -52,6 +52,21 @@ pub const GHA_RUN_TOKENS: AnnotationKey<Vec<String>> =
 pub const GHA_RUN_NAMED: AnnotationKey<Vec<String>> =
     AnnotationKey::new("gha.run_named", TypeTag::VecString);
 
+pub const GHA_RUN_NODE: AnnotationKey<Vec<String>> =
+    AnnotationKey::new("gha.run_node", TypeTag::VecString);
+
+pub fn node_script_candidates(path: &str) -> Vec<String> {
+    ["js", "json", "node"]
+        .iter()
+        .map(|extension| format!("{path}.{extension}"))
+        .chain(
+            ["index.js", "index.json", "index.node"]
+                .iter()
+                .map(|index| format!("{path}/{index}")),
+        )
+        .collect()
+}
+
 /// Typed annotation key for all jobs metadata on workflow files.
 ///
 /// Value type: `Vec<GhaJobInfo>`, containing full metadata for every job

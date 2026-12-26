@@ -28,7 +28,7 @@ pub use config::SollConfig;
 pub use error::{Diagnostic, DiagnosticBag, ErrorCode, LineColumn, Span};
 pub use gha::{
     GhaJobInfo, GHA_AFFECTED_JOBS, GHA_ALL_JOBS, GHA_JOB, GHA_JOB_HASHES, GHA_JOB_USES,
-    GHA_NEEDS_GRAPH, GHA_RUN_NAMED, GHA_RUN_TOKENS,
+    GHA_NEEDS_GRAPH, GHA_RUN_NAMED, GHA_RUN_NODE, GHA_RUN_TOKENS,
 };
 pub use ids::{FileId, ModuleSpecifier, SymbolId};
 pub use interner::{InternId, Interner, InternerExt};

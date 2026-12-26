@@ -26,8 +26,8 @@ use std::collections::{BTreeSet, HashMap};
 use serde_yaml::Value;
 use soll_core::category::Language;
 use soll_core::gha::{
-    GhaJobInfo, GHA_ALL_JOBS, GHA_JOB_HASHES, GHA_JOB_USES, GHA_NEEDS_GRAPH, GHA_RUN_NAMED,
-    GHA_RUN_TOKENS,
+    node_script_candidates, GhaJobInfo, GHA_ALL_JOBS, GHA_JOB_HASHES, GHA_JOB_USES,
+    GHA_NEEDS_GRAPH, GHA_RUN_NAMED, GHA_RUN_NODE, GHA_RUN_TOKENS,
 };
 use soll_core::path::RootRelativePath;
 use soll_core::{Annotations, DiagnosticBag, FileId, Interner, ModuleSpecifier, Span};
@@ -300,8 +300,15 @@ fn parse_workflow(
             if seen_specifiers.insert(run_path.specifier.clone()) {
                 file_imports.push(side_effect_import(interner, &run_path.specifier));
             }
-            if !per_job_uses.contains(&run_path.path) {
-                per_job_uses.push(run_path.path);
+            let candidates = if run_path.node {
+                node_script_candidates(&run_path.path)
+            } else {
+                Vec::new()
+            };
+            for path in std::iter::once(run_path.path).chain(candidates) {
+                if !per_job_uses.contains(&path) {
+                    per_job_uses.push(path);
+                }
             }
         }
 
@@ -408,6 +415,7 @@ struct RunPath {
     path: String,
     specifier: String,
     named: bool,
+    node: bool,
 }
 
 #[derive(Default)]
@@ -415,6 +423,7 @@ struct RunTokens {
     uses: std::collections::HashSet<String>,
     tokens: BTreeSet<String>,
     named: BTreeSet<String>,
+    node: BTreeSet<String>,
 }
 
 impl RunTokens {
@@ -422,6 +431,7 @@ impl RunTokens {
         self.uses.insert(specifier.to_owned());
         self.tokens.remove(specifier);
         self.named.remove(specifier);
+        self.node.remove(specifier);
     }
 
     fn add(&mut self, run_path: &RunPath) {
@@ -432,6 +442,9 @@ impl RunTokens {
         if run_path.named {
             self.named.insert(run_path.specifier.clone());
         }
+        if run_path.node {
+            self.node.insert(run_path.specifier.clone());
+        }
     }
 
     fn write(self, annotations: &mut Annotations) {
@@ -441,6 +454,9 @@ impl RunTokens {
         annotations.set(&GHA_RUN_TOKENS, &self.tokens.into_iter().collect());
         if !self.named.is_empty() {
             annotations.set(&GHA_RUN_NAMED, &self.named.into_iter().collect());
+        }
+        if !self.node.is_empty() {
+            annotations.set(&GHA_RUN_NODE, &self.node.into_iter().collect());
         }
     }
 }
@@ -462,12 +478,20 @@ fn run_script_paths(node: &Value, default_directory: Option<&str>) -> Vec<RunPat
         let Some(run) = step.get("run").and_then(Value::as_str) else {
             continue;
         };
-        for run_path in run_file_paths(run, &base) {
+        let exact = directory.is_none_or(is_exact_directory);
+        for mut run_path in run_file_paths(run, &base) {
+            if !exact {
+                run_path.named = false;
+                run_path.node = false;
+            }
             match paths
                 .iter_mut()
                 .find(|known| known.specifier == run_path.specifier)
             {
-                Some(known) => known.named |= run_path.named,
+                Some(known) => {
+                    known.named |= run_path.named;
+                    known.node |= run_path.node;
+                }
                 None => paths.push(run_path),
             }
         }
@@ -514,6 +538,9 @@ fn scan_commands(text: &str, bases: Vec<Base>, paths: &mut Vec<RunPath>) {
     };
     let mut at_command = true;
     let mut script_expected = false;
+    let mut option_value = false;
+    let mut runs_node = false;
+    let mut runs_shell = false;
     let mut tokens = shell_tokens(text).into_iter().peekable();
     while let Some(token) = tokens.next() {
         match token {
@@ -568,18 +595,28 @@ fn scan_commands(text: &str, bases: Vec<Base>, paths: &mut Vec<RunPath>) {
                     }
                 }
                 let mut named = at_command && plain && word.text.starts_with("./");
+                let mut node = false;
                 if at_command && plain && INTERPRETERS.contains(&word.text.as_str()) {
                     script_expected = true;
+                    option_value = false;
+                    runs_node = matches!(word.text.as_str(), "node" | "nodejs");
+                    runs_shell = matches!(word.text.as_str(), "bash" | "sh");
                 } else if script_expected && !at_command {
-                    if word.text.starts_with('-') {
-                        script_expected = !matches!(word.text.as_str(), "-c" | "-m" | "-e" | "-p");
+                    if option_value {
+                        option_value = false;
+                    } else if word.text.starts_with('-') {
+                        let option = word.text.as_str();
+                        script_expected = !matches!(option, "-c" | "-m" | "-e" | "-p" | "--test");
+                        option_value = (runs_shell && ends_with_o_option(option))
+                            || (runs_node && matches!(option, "-r" | "--require"));
                     } else {
                         named = plain;
+                        node = plain && runs_node;
                         script_expected = false;
                     }
                 }
                 at_command = false;
-                scan.add_file_token(&word.text, named, paths);
+                scan.add_file_token(&word.text, named, node, paths);
             }
         }
     }
@@ -614,7 +651,7 @@ impl Scan {
         }
     }
 
-    fn add_file_token(&self, text: &str, named: bool, paths: &mut Vec<RunPath>) {
+    fn add_file_token(&self, text: &str, named: bool, node: bool, paths: &mut Vec<RunPath>) {
         let root = [Vec::new()];
         let (token, bases) = match workspace_rest(text) {
             Some(rest) => (rest, &root[..]),
@@ -624,6 +661,7 @@ impl Scan {
             paths.extend(bases.iter().filter_map(|base| {
                 join_inside_repository(base, token).map(|run_path| RunPath {
                     named: named && !text.contains('$'),
+                    node: node && !text.contains('$'),
                     ..run_path
                 })
             }));
@@ -937,6 +975,20 @@ fn is_file_token(token: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-'))
 }
 
+fn ends_with_o_option(option: &str) -> bool {
+    option.len() > 1
+        && option.ends_with('o')
+        && option[1..].chars().all(|c| c.is_ascii_alphabetic())
+        && option.starts_with('-')
+}
+
+fn is_exact_directory(directory: &str) -> bool {
+    match workspace_rest(directory) {
+        Some(rest) => rest.is_empty() || is_file_token(rest),
+        None => !directory.contains('$'),
+    }
+}
+
 fn step_base(directory: &str) -> Option<Base> {
     if let Some(rest) = workspace_rest(directory) {
         return Some(
@@ -988,6 +1040,7 @@ fn join_inside_repository(base: &[String], token: &str) -> Option<RunPath> {
         path,
         specifier,
         named: false,
+        node: false,
     })
 }
 

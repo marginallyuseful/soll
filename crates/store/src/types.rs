@@ -143,7 +143,10 @@ use serde::{Deserialize, Serialize};
 ///   string gives a module edge. Facts and graphs of v54 are discarded.
 /// - v56: A GitHub Actions step that runs a `./` path or names a file in its `run` command has an
 ///   edge to that file. Facts and graphs of v55 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 56;
+/// - v57: A `node` command in a GitHub Actions step has an edge to the file that Node loads for the
+///   named path: the path with `.js`, `.json` or `.node`, or the folder index. Facts and graphs of
+///   v56 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 57;
 
 /// A single key-value annotation entry in the cached format.
 ///

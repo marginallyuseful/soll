@@ -22,7 +22,7 @@ use crate::reducer::builtins::root_dirs::root_target_of_dot_specifier;
 use crate::types::{EdgeKind, FileEdge};
 use soll_core::category::{FileCategory, Language};
 use soll_core::error::{Diagnostic, ErrorCode};
-use soll_core::gha::{GHA_RUN_NAMED, GHA_RUN_TOKENS};
+use soll_core::gha::{node_script_candidates, GHA_RUN_NAMED, GHA_RUN_NODE, GHA_RUN_TOKENS};
 use soll_core::symbol_flow::SymbolFlow;
 use soll_core::{FileId, SymbolId, Vfs, WorkspaceTopology};
 use soll_parser::types::{ExportKind, ImportRecord};
@@ -152,6 +152,7 @@ pub const RUN_FILE_MISSING: &str = "a run step names a file that does not exist:
 struct RunMarks {
     tokens: rustc_hash::FxHashSet<String>,
     named: rustc_hash::FxHashSet<String>,
+    node: rustc_hash::FxHashSet<String>,
 }
 
 impl RunMarks {
@@ -164,6 +165,11 @@ impl RunMarks {
                 .collect(),
             named: annotations
                 .get(&GHA_RUN_NAMED)
+                .unwrap_or_default()
+                .into_iter()
+                .collect(),
+            node: annotations
+                .get(&GHA_RUN_NODE)
                 .unwrap_or_default()
                 .into_iter()
                 .collect(),
@@ -583,6 +589,22 @@ impl Pipeline {
                     SpecifierResolution::Resolved {
                         file_id: extra_targets.remove(0),
                     }
+                }
+                other => other,
+            };
+            let resolution = match resolution {
+                unresolved @ (SpecifierResolution::Unresolved | SpecifierResolution::Skip)
+                    if is_run_token
+                        && marks.is_some_and(|marks| marks.node.contains(&specifier)) =>
+                {
+                    let path = specifier.replace("/./", "/");
+                    node_script_candidates(&path)
+                        .iter()
+                        .map(|candidate| FileId::new(ctx.interner.intern(candidate)))
+                        .find(|candidate| ctx.graph.node(*candidate).is_some())
+                        .map_or(unresolved, |file_id| SpecifierResolution::Resolved {
+                            file_id,
+                        })
                 }
                 other => other,
             };
