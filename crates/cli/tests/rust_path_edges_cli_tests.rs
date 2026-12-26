@@ -589,8 +589,7 @@ fn rust_path_to_an_item_of_the_crate_root_selects_the_file_for_a_change_of_the_c
 }
 
 #[test]
-fn rust_super_use_in_a_function_of_a_submodule_file_selects_it_for_a_change_of_the_parent_module()
-{
+fn rust_super_use_in_a_function_of_a_submodule_file_selects_it_for_a_change_of_the_parent_module() {
     assert_change_selects(
         &[
             ("appa/src/a.rs", "pub mod sub;\n\npub fn f() -> i32 {\n    3\n}\n"),

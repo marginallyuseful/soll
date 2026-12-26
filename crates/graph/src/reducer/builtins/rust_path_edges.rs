@@ -97,7 +97,7 @@ fn add_edges(
                     ctx.vfs,
                 ) {
                     Ok(ResolvedModule::Source { path, .. }) => Some(path),
-                    _ => None,
+                    _ => resolver.module_file_of_item(specifier, &from_abs, kind, ctx.vfs),
                 }
             })
         };
