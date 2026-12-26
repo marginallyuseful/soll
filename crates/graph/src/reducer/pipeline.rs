@@ -514,14 +514,22 @@ impl Pipeline {
             };
             if let SpecifierResolution::Resolved { file_id, .. } = &resolution {
                 extra_targets.retain(|target| target != file_id);
-                if let Some(runtime) = declaration_runtime_sibling(file_id.resolve(ctx.interner)) {
+                let declarations: Vec<FileId> = std::iter::once(*file_id)
+                    .chain(extra_targets.iter().copied())
+                    .collect();
+                for declaration in declarations {
+                    let Some(runtime) =
+                        declaration_runtime_sibling(declaration.resolve(ctx.interner))
+                    else {
+                        continue;
+                    };
                     let exists = match ctx.file_set {
                         Some(set) => set.contains(&runtime),
                         None => ctx.vfs.is_file(&ctx.root.join(&runtime)),
                     };
                     if exists {
                         let runtime_id = FileId::new(ctx.interner.intern(&runtime));
-                        if !extra_targets.contains(&runtime_id) {
+                        if runtime_id != *file_id && !extra_targets.contains(&runtime_id) {
                             extra_targets.push(runtime_id);
                         }
                     }

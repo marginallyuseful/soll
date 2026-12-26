@@ -38,18 +38,81 @@ fn taken_next_to_importer(
         )
 }
 
-fn is_next_to_importer(target: &str, resolved: &str) -> bool {
-    let stem = SCRIPT_EXTENSIONS
+fn loaded_next_to_importer(
+    specifier: &str,
+    resolved: &str,
+    from_file: &Path,
+    set: &FxHashSet<String>,
+    ctx: &mut ReducerContext<'_>,
+) -> bool {
+    if loadable_candidates(resolved)
         .iter()
-        .find_map(|ext| resolved.strip_suffix(ext))
-        .unwrap_or(resolved);
-    target == resolved
-        || target
-            .strip_prefix(stem)
-            .is_some_and(|rest| rest.starts_with('.') || rest.starts_with('/'))
+        .any(|path| set.contains(path) || ctx.vfs.is_file(&ctx.root.join(path)))
+    {
+        return true;
+    }
+    match ExtensionProbeReducer::new().resolve_specifier(specifier, from_file, ctx) {
+        SpecifierResolution::Resolved { file_id } => {
+            is_next_to_importer(file_id.resolve(ctx.interner), resolved)
+        }
+        _ => false,
+    }
 }
 
-const SCRIPT_EXTENSIONS: [&str; 8] = [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"];
+fn is_declaration(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    [".ts", ".mts", ".cts"].iter().any(|ext| {
+        name.strip_suffix(ext)
+            .is_some_and(|stem| stem.ends_with(".d") || stem.contains(".d."))
+    })
+}
+
+fn is_next_to_importer(target: &str, resolved: &str) -> bool {
+    if is_declaration(target) {
+        return false;
+    }
+    if target == resolved {
+        return true;
+    }
+    if let Some(rest) = target.strip_prefix(resolved) {
+        let added_extension = rest.starts_with('.') && !rest.contains('/');
+        if added_extension || rest.starts_with("/index.") {
+            return true;
+        }
+    }
+    script_swaps(resolved).contains(&target.to_owned())
+}
+
+const SCRIPT_SWAPS: [(&str, &[&str]); 4] = [
+    (".js", &[".ts", ".tsx"]),
+    (".jsx", &[".tsx"]),
+    (".mjs", &[".mts"]),
+    (".cjs", &[".cts"]),
+];
+
+fn script_swaps(resolved: &str) -> Vec<String> {
+    SCRIPT_SWAPS
+        .iter()
+        .find_map(|(ext, swaps)| {
+            resolved
+                .strip_suffix(ext)
+                .map(|stem| swaps.iter().map(|swap| format!("{stem}{swap}")).collect())
+        })
+        .unwrap_or_default()
+}
+
+const LOADABLE_EXTENSIONS: [&str; 4] = ["ts", "tsx", "js", "jsx"];
+
+fn loadable_candidates(base: &str) -> Vec<String> {
+    let mut out = vec![base.to_owned()];
+    out.extend(
+        LOADABLE_EXTENSIONS
+            .iter()
+            .map(|ext| format!("{base}.{ext}")),
+    );
+    out.extend(script_swaps(base));
+    out
+}
 
 pub(crate) fn root_target_of_dot_specifier(
     specifier: &str,
@@ -71,7 +134,7 @@ pub(crate) fn root_target_of_dot_specifier(
             return None;
         }
     }
-    if taken_next_to_importer(specifier, &resolved, from_file, set, ctx) {
+    if loaded_next_to_importer(specifier, &resolved, from_file, set, ctx) {
         return None;
     }
     Some(FileId::new(ctx.interner.intern(from_root)))
