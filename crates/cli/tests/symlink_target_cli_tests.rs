@@ -579,3 +579,35 @@ fn an_index_js_target_without_an_extension_is_selected() {
         "import { a } from '../src/{l}/subj/index';",
     );
 }
+
+#[test]
+fn the_type_edge_of_main_stays_next_to_the_value_edge_through_the_link() {
+    let importer = format!(
+        "import type {{ T }} from '../src/real/a';\nimport {{ a }} from '../src/linkdir/a';\n{USER}"
+    );
+    let repository = form_repository(&[A_TS], true, &importer);
+    let value = envelope(repository.path(), &["inspect", TEST_FILE]);
+    let to_real: Vec<(bool, String)> = value["data"]["edges"]
+        .as_array()
+        .expect("edges")
+        .iter()
+        .filter(|edge| edge["to"] == "src/real/a.ts" && edge["from"] == TEST_FILE)
+        .map(|edge| {
+            (
+                edge["isTypeOnly"].as_bool().unwrap_or_default(),
+                edge["rawSpecifier"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+            )
+        })
+        .collect();
+    assert!(
+        to_real.contains(&(true, "../src/real/a".to_string())),
+        "the type edge of main is gone: {to_real:?}"
+    );
+    assert!(
+        to_real.iter().any(|(type_only, _)| !type_only),
+        "the value edge is missing: {to_real:?}"
+    );
+}

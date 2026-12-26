@@ -145,7 +145,7 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
     }
     p = p.add_specifier_reducer(CompiledOutputReducer::new());
     p = p.add_specifier_reducer(BuildOutputReducer::new());
-    p = p.add_specifier_reducer(RootDirsReducer::sharing(replay));
+    p = p.add_specifier_reducer(RootDirsReducer::sharing(Arc::clone(&replay)));
     if config.resolve.file_relative {
         p = p.add_specifier_reducer(ExtensionProbeReducer::new());
     }
@@ -195,7 +195,7 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
         p = p.add_graph_reducer(BrowserTestReducer::new());
     }
     p = p.add_graph_reducer(PlaywrightConfigReducer::new());
-    p = p.add_graph_reducer(SymlinkFolderEdgeReducer::new());
+    p = p.add_graph_reducer(SymlinkFolderEdgeReducer::sharing(Arc::clone(&replay)));
     p = p.add_graph_reducer(SymlinkTargetEdgeReducer::new());
 
     // 11. Core: BarrelClassifierReducer (conditional).
