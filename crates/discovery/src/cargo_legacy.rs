@@ -7,7 +7,8 @@ use soll_core::{
 };
 
 use crate::cargo::{
-    build_package, extract_crate_metadata, normalise_name, parse_member_manifest, CargoCrateMap,
+    build_package, extract_crate_metadata, inherited_dependencies, normalise_name,
+    parse_member_manifest, CargoCrateMap, InheritedDependencies,
 };
 
 fn read_root_manifest(root: &Path, vfs: &dyn Vfs) -> Option<Manifest> {
@@ -108,25 +109,33 @@ pub fn legacy_cargo_crate_map(root: &Path, vfs: &dyn Vfs) -> CargoCrateMap {
     let Some(manifest) = read_root_manifest(root, vfs) else {
         return map;
     };
+    let inherited = inherited_dependencies(root, Some(&manifest));
     if let Some(workspace) = &manifest.workspace {
         for pattern in &workspace.members {
             if pattern.contains('*') {
                 for (rel_path, _) in glob_member_dirs(root, pattern, vfs) {
-                    collect_member_metadata(root, &rel_path.to_string_lossy(), vfs, &mut map);
+                    let rel_path = rel_path.to_string_lossy();
+                    collect_member_metadata(root, &rel_path, inherited, vfs, &mut map);
                 }
             } else {
-                collect_member_metadata(root, pattern, vfs, &mut map);
+                collect_member_metadata(root, pattern, inherited, vfs, &mut map);
             }
         }
     } else if let Some(package) = &manifest.package {
-        if let Some(meta) = extract_crate_metadata(root, &manifest) {
+        if let Some(meta) = extract_crate_metadata(root, &manifest, None) {
             map.insert(normalise_name(package.name()), meta);
         }
     }
     map
 }
 
-fn collect_member_metadata(root: &Path, rel_path: &str, vfs: &dyn Vfs, map: &mut CargoCrateMap) {
+fn collect_member_metadata(
+    root: &Path,
+    rel_path: &str,
+    inherited: Option<InheritedDependencies<'_>>,
+    vfs: &dyn Vfs,
+    map: &mut CargoCrateMap,
+) {
     let crate_dir = root.join(rel_path);
     let manifest_path = crate_dir.join("Cargo.toml");
     if !vfs.is_file(&manifest_path) {
@@ -141,7 +150,7 @@ fn collect_member_metadata(root: &Path, rel_path: &str, vfs: &dyn Vfs, map: &mut
     let Some(package) = manifest.package.as_ref() else {
         return;
     };
-    if let Some(meta) = extract_crate_metadata(&crate_dir, &manifest) {
+    if let Some(meta) = extract_crate_metadata(&crate_dir, &manifest, inherited) {
         map.insert(normalise_name(package.name()), meta);
     }
 }

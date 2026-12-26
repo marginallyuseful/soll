@@ -407,14 +407,46 @@ impl RustResolver {
         vfs: &dyn Vfs,
     ) -> Result<ResolvedModule, Diagnostic> {
         let segments: Vec<&str> = specifier.split("::").collect();
-        self.probe_segments(
+        let exact = self.probe_segments(
             &self.crate_src_dir,
             &segments,
             specifier,
             from_file,
             interner,
             vfs,
-        )
+        );
+        if exact.is_ok() || !from_file.starts_with(&self.crate_src_dir) {
+            return exact;
+        }
+        match self
+            .enclosing_module_file(&self.crate_src_dir, &segments, vfs)
+            .filter(|path| path != from_file)
+        {
+            Some(path) => Ok(make_source(path, interner)),
+            None => exact,
+        }
+    }
+
+    fn enclosing_module_file(
+        &self,
+        base_dir: &Path,
+        segments: &[&str],
+        vfs: &dyn Vfs,
+    ) -> Option<PathBuf> {
+        (1..segments.len())
+            .rev()
+            .find_map(|count| module_file(base_dir, &segments[..count], vfs))
+            .or_else(|| self.module_file_of_dir(base_dir, vfs))
+    }
+
+    fn module_file_of_dir(&self, dir: &Path, vfs: &dyn Vfs) -> Option<PathBuf> {
+        if dir == self.crate_src_dir {
+            return vfs
+                .is_file(&self.crate_root)
+                .then(|| self.crate_root.clone());
+        }
+        let name = dir.file_name()?.to_str()?;
+        module_file(dir.parent()?, &[name], vfs)
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -423,14 +455,11 @@ impl RustResolver {
 
     /// Resolves a `super::name` path.
     ///
-    /// `super` refers to the *parent module*, which is the parent of the
-    /// directory that contains the calling file.
+    /// `super` refers to the *parent module*. Its children live in the parent
+    /// of the module directory of the calling file.
     ///
-    /// - For `src/foo/bar.rs` (lives in `src/foo/`): `super` = `src/`.
-    /// - For `src/foo/mod.rs` (lives in `src/foo/`): `super` = `src/`.
-    ///
-    /// The rule is simply: take `from_file`'s parent directory (the directory
-    /// that contains the file), then take *its* parent.
+    /// - For `src/foo/bar.rs` (module `foo::bar`): `super` = `src/foo/`.
+    /// - For `src/foo/mod.rs` (module `foo`): `super` = `src/`.
     fn resolve_super_relative(
         &self,
         specifier: &str,
@@ -438,10 +467,29 @@ impl RustResolver {
         interner: &mut Interner,
         vfs: &dyn Vfs,
     ) -> Result<ResolvedModule, Diagnostic> {
-        let containing_dir = from_file.parent().unwrap_or(Path::new("."));
-        let super_dir = containing_dir.parent().unwrap_or(containing_dir);
         let segments: Vec<&str> = specifier.split("::").collect();
-        self.probe_segments(super_dir, &segments, specifier, from_file, interner, vfs)
+        let ups = segments
+            .iter()
+            .take_while(|segment| **segment == "super")
+            .count();
+        let rest = &segments[ups..];
+        let module_dir = self.module_dir_of(from_file);
+        let parent_dir = module_dir
+            .ancestors()
+            .nth(ups + 1)
+            .unwrap_or(&module_dir)
+            .to_path_buf();
+        let exact = self.probe_segments(&parent_dir, rest, specifier, from_file, interner, vfs);
+        if exact.is_ok() || !parent_dir.starts_with(&self.crate_src_dir) {
+            return exact;
+        }
+        match self
+            .enclosing_module_file(&parent_dir, rest, vfs)
+            .filter(|path| path != from_file)
+        {
+            Some(path) => Ok(make_source(path, interner)),
+            None => exact,
+        }
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -520,23 +568,14 @@ impl RustResolver {
             ));
         }
 
-        // Walk all segments except the last as directory components.
-        let mut dir = base_dir.to_path_buf();
-        for seg in &segments[..segments.len() - 1] {
-            dir = dir.join(seg);
+        if let Some(path) = module_file(base_dir, segments, vfs) {
+            return Ok(make_source(path, interner));
         }
 
+        let dir = segments[..segments.len() - 1]
+            .iter()
+            .fold(base_dir.to_path_buf(), |dir, seg| dir.join(seg));
         let last = segments[segments.len() - 1];
-        let file_candidate = dir.join(format!("{}.rs", last));
-        let mod_candidate = dir.join(last).join("mod.rs");
-
-        if vfs.is_file(&file_candidate) {
-            return Ok(make_source(file_candidate, interner));
-        }
-        if vfs.is_file(&mod_candidate) {
-            return Ok(make_source(mod_candidate, interner));
-        }
-
         Err(unresolved(
             specifier,
             from_file,
@@ -591,6 +630,22 @@ impl Resolve for RustResolver {
 // ──────────────────────────────────────────────────────────────────────────────
 // Private helpers
 // ──────────────────────────────────────────────────────────────────────────────
+
+fn module_file(base_dir: &Path, segments: &[&str], vfs: &dyn Vfs) -> Option<PathBuf> {
+    let (last, parents) = segments.split_last()?;
+    if last.is_empty() {
+        return None;
+    }
+    let dir = parents
+        .iter()
+        .fold(base_dir.to_path_buf(), |dir, seg| dir.join(seg));
+    let file_candidate = dir.join(format!("{last}.rs"));
+    if vfs.is_file(&file_candidate) {
+        return Some(file_candidate);
+    }
+    let mod_candidate = dir.join(last).join("mod.rs");
+    vfs.is_file(&mod_candidate).then_some(mod_candidate)
+}
 
 /// Interns `path` and wraps it in [`ResolvedModule::Source`].
 ///
