@@ -821,3 +821,44 @@ fn rust_top_level_super_glob_in_a_child_of_a_file_module_keeps_its_edge_in_each_
         "a/sub.rs",
     );
 }
+
+#[test]
+fn rust_top_level_super_use_that_names_a_module_file_keeps_its_edge_in_each_layout() {
+    for (layout, prefix, manifests) in package_layouts() {
+        let sources = [
+            ("lib.rs", "pub mod a;\n"),
+            (
+                "a.rs",
+                "pub mod sub;\npub mod sib;\n\npub fn f() -> i32 {\n    3\n}\n",
+            ),
+            ("a/sib.rs", "pub fn f() -> i32 {\n    1\n}\n"),
+            (
+                "a/sub.rs",
+                "use super::sib::f;\n\n#[test]\nfn t() {\n    assert_eq!(f(), 1);\n}\n",
+            ),
+        ];
+        let paths: Vec<(String, &str)> = sources
+            .iter()
+            .map(|(path, content)| (format!("{prefix}src/{path}"), *content))
+            .collect();
+        let mut files: Vec<(&str, &str)> = manifests;
+        files.extend(
+            paths
+                .iter()
+                .map(|(path, content)| (path.as_str(), *content)),
+        );
+        let repo = repository(&files);
+
+        let by_module = selection(repo.path(), &format!("{prefix}src/a/sib.rs"));
+        let by_parent = selection(repo.path(), &format!("{prefix}src/a.rs"));
+
+        assert!(
+            by_module.contains(&format!("{prefix}src/a/sub.rs")),
+            "{layout}: {by_module:?}"
+        );
+        assert!(
+            !by_parent.contains(&format!("{prefix}src/a/sub.rs")),
+            "{layout}: {by_parent:?}"
+        );
+    }
+}
