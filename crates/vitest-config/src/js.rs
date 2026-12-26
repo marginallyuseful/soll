@@ -48,10 +48,29 @@ use crate::types::{
 /// AST. This prevents non-config files from producing spurious `VitestConfig`
 /// annotations when the collector runs on all TypeScript files.
 pub fn parse_js<'a>(program: &'a oxc_ast::ast::Program<'a>) -> Option<VitestConfig> {
-    let config_expr = find_config_expression(program)?;
+    let Some(config_expr) = find_config_expression(program) else {
+        return exports_default_unreadably(program).then(open_config);
+    };
     let consts = collect_consts(program);
 
     Some(config_project(config_expr, &consts).map_or_else(empty_config, |project| project.config))
+}
+
+fn exports_default_unreadably(program: &oxc_ast::ast::Program<'_>) -> bool {
+    find_raw_config_expression(program).is_some()
+        || program.body.iter().any(|stmt| match stmt {
+            Statement::ExportNamedDeclaration(export) => export
+                .specifiers
+                .iter()
+                .any(|specifier| specifier.exported.name() == "default"),
+            _ => false,
+        })
+}
+
+fn open_config() -> VitestConfig {
+    let mut config = empty_config();
+    append_missing(&mut config.include, &[OPEN_INCLUDE.to_string()]);
+    config
 }
 
 #[derive(Clone, Copy, PartialEq)]
