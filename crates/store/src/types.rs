@@ -143,7 +143,11 @@ use serde::{Deserialize, Serialize};
 ///   string gives a module edge. Facts and graphs of v54 are discarded.
 /// - v56: A GitHub Actions step that runs a `./` path or names a file in its `run` command has an
 ///   edge to that file. Facts and graphs of v55 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 56;
+/// - v57: A `.scss` or `.less` file with an `@use`, `@forward`, `@import` or `@include meta.load-css`
+///   has a fact with its load specifiers, and a stylesheet has an edge to each file that the lookup
+///   rules of Sass and Less find. The reducer reads the Vite or Vitest config file itself for the
+///   load paths, so a config has no fact for them. Facts and graphs of v56 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 57;
 
 /// A single key-value annotation entry in the cached format.
 ///
