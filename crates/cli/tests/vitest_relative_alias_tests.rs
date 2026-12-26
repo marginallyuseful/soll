@@ -592,3 +592,20 @@ fn edge_of_a_vitest_alias_stays_next_to_the_edge_of_a_vite_alias() {
         ]
     );
 }
+
+#[test]
+fn vite_configs_of_one_folder_add_the_edge_of_each_config() {
+    let repository = repository(&[
+        ("vite.config.ts", &alias_config("'@app': './one'")),
+        ("vite.config.js", &alias_config("'@app': './two'")),
+        ("one/u.ts", EXPORT_X),
+        ("two/u.ts", "export const x = 2;\n"),
+        (
+            "test/a.test.ts",
+            "import { x } from \"@app/u\";\nexport const check = x;\n",
+        ),
+    ]);
+    let root = repository.path();
+    assert_selected(root, "one/u.ts", "test/a.test.ts");
+    assert_selected(root, "two/u.ts", "test/a.test.ts");
+}

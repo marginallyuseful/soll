@@ -201,22 +201,32 @@ impl SpecifierReducer for VitestAliasReducer {
             .cloned()
             .unwrap_or_else(|| build_alias_cache(ctx));
         let from_rel = root_relative(from_file, ctx);
-        let candidates: Vec<(String, String, bool)> =
+        let groups: Vec<(String, Vec<String>, bool)> =
             [(&cache.configs, false), (&cache.vite_configs, true)]
                 .into_iter()
                 .filter_map(|(configs, reads_literal_path)| {
-                    let config = find_enclosing(configs, &from_rel)?;
-                    let rewritten = config.alias_map.resolve(specifier)?;
-                    Some((rewritten, config.config_dir.clone(), reads_literal_path))
+                    let config_dir = find_enclosing(configs, &from_rel)?.config_dir.clone();
+                    let rewrites = configs
+                        .iter()
+                        .filter(|config| config.config_dir == config_dir)
+                        .filter_map(|config| config.alias_map.resolve(specifier))
+                        .collect();
+                    Some((config_dir, rewrites, reads_literal_path))
                 })
                 .collect();
         ctx.reducer_cache.insert(cache);
 
-        for (rewritten, config_dir, reads_literal_path) in candidates {
-            if let Some(file_id) =
-                resolve_rewritten(&rewritten, &from_rel, &config_dir, reads_literal_path, ctx)
-            {
-                return vec![file_id];
+        for (config_dir, rewrites, reads_literal_path) in groups {
+            let mut found: Vec<FileId> = rewrites
+                .iter()
+                .filter_map(|rewritten| {
+                    resolve_rewritten(rewritten, &from_rel, &config_dir, reads_literal_path, ctx)
+                })
+                .collect();
+            if !found.is_empty() {
+                found.sort_by_key(|file_id| file_id.resolve(ctx.interner).to_owned());
+                found.dedup();
+                return found;
             }
         }
         Vec::new()
