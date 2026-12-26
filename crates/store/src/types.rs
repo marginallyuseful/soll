@@ -123,6 +123,8 @@ use serde::{Deserialize, Serialize};
 ///   discarded.
 /// - v52: A `use super::…` in a child module of a file that a `#[path]` attribute loads has an
 ///   edge to that file. Graphs of v51 are discarded.
+/// - v53: The `rust.path_refs` fact has the `CARGO_BIN_EXE_<name>` name that a `concat!` of string
+///   literals joins, next to the first literal. Facts and graphs of v52 are discarded.
 /// - v54: A `.scss` or `.less` file with an `@use`, `@forward` or `@import` has a fact with its load
 ///   specifiers, a Vite or Vitest config has a fact with its Sass and Less load paths, and a stylesheet
 ///   has an edge to each file that the lookup rules of Sass and Less find. Facts and graphs of

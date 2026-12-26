@@ -289,3 +289,48 @@ fn bin_exe_of_a_named_binary_selects_the_test_for_a_change_of_a_library_module_i
     );
     assert!(!selected.contains("alpha/tests/plain.rs"), "{selected:?}");
 }
+
+const CONCAT_ADMIN_FILES: [(&str, &str); 2] = [
+    ("alpha/src/bin/alpha-admin.rs", "fn main() {}\n"),
+    (
+        "alpha/tests/spawns_admin.rs",
+        "#[test]\nfn runs() {\n    let _ = env!(concat!(\"CARGO_BIN_EXE_alpha\", \"-admin\"));\n}\n",
+    ),
+];
+
+#[test]
+fn bin_exe_name_joined_by_concat_selects_the_test_for_a_change_of_the_named_binary() {
+    let repo = workspace(&CONCAT_ADMIN_FILES);
+    let selected = selection(repo.path(), "alpha/src/bin/alpha-admin.rs");
+    assert!(
+        selected.contains("alpha/tests/spawns_admin.rs"),
+        "{selected:?}"
+    );
+    assert!(!selected.contains("alpha/tests/plain.rs"), "{selected:?}");
+}
+
+#[test]
+fn bin_exe_name_joined_by_concat_keeps_the_edge_of_main_to_the_binary_of_its_first_part() {
+    let repo = workspace(&CONCAT_ADMIN_FILES);
+    let selected = selection(repo.path(), "alpha/src/main.rs");
+    assert!(
+        selected.contains("alpha/tests/spawns_admin.rs"),
+        "{selected:?}"
+    );
+}
+
+#[test]
+fn concat_of_a_name_that_is_not_a_binary_does_not_select_the_test_for_a_change_of_a_binary() {
+    let repo = workspace(&[
+        ("alpha/src/bin/alpha-admin.rs", "fn main() {}\n"),
+        (
+            "alpha/tests/dir_concat.rs",
+            "#[test]\nfn dir() {\n    let _ = env!(concat!(\"CARGO_MANIFEST\", \"_DIR\"));\n}\n",
+        ),
+    ]);
+    let selected = selection(repo.path(), "alpha/src/bin/alpha-admin.rs");
+    assert!(
+        !selected.contains("alpha/tests/dir_concat.rs"),
+        "{selected:?}"
+    );
+}
