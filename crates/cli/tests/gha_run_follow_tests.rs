@@ -738,19 +738,33 @@ fn an_output_redirect_before_the_script_keeps_the_edge_of_the_target() {
 
 #[test]
 fn the_literal_output_target_is_linked_beside_a_file_with_an_extension() {
-    let others = [("scripts/a.js", JS), ("scripts/gen", "x\n"), ("scripts/gen.js", JS)];
-    assert_selects("node scripts/a.js > scripts/gen", &others, "scripts/gen", true);
+    let others = [
+        ("scripts/a.js", JS),
+        ("scripts/gen", "x\n"),
+        ("scripts/gen.js", JS),
+    ];
+    assert_selects(
+        "node scripts/a.js > scripts/gen",
+        &others,
+        "scripts/gen",
+        true,
+    );
 }
 
 #[test]
-fn a_target_that_main_resolves_through_another_reducer_stays_linked() {
+fn a_path_alias_for_the_target_does_not_change_the_edge_of_main() {
     let others = [
-        ("tsconfig.json", "{\"compilerOptions\":{\"baseUrl\":\".\"}}\n"),
+        (
+            "tsconfig.json",
+            "{\"compilerOptions\":{\"baseUrl\":\".\",\"paths\":{\"scripts/*\":[\"tools/*\"]}}}\n",
+        ),
         ("scripts/a.js", JS),
         ("scripts/out.js", JS),
+        ("tools/out.js", JS),
     ];
     for form in OUTPUT_FORMS {
         let run = format!("node scripts/a.js {form} scripts/out.js");
         assert_selects(&run, &others, "scripts/out.js", true);
+        assert_selects(&run, &others, "tools/out.js", false);
     }
 }
