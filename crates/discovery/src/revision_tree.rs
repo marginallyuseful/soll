@@ -13,7 +13,7 @@ type Entries = HashMap<Vec<u8>, ([u8; 20], Vec<u8>)>;
 ///
 /// [`RevisionTree::blob`] walks the trees from the root for one path and
 /// reads nothing else, so the cost follows the number of paths asked for and
-/// not the size of the repository. Each tree is read and indexed one time.
+/// not the size of the repository.
 pub struct RevisionTree {
     odb: GitOdb,
     root_tree: [u8; 20],
@@ -71,9 +71,6 @@ impl RevisionTree {
         None
     }
 
-    /// Tells whether the revision has a file at the root-relative `path`.
-    ///
-    /// Reads trees only. It does not read the blob.
     pub fn has_file(&self, path: &str) -> bool {
         self.file_entry(path).is_some()
     }

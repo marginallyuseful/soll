@@ -331,10 +331,6 @@ fn names_missing_target(filter: &str, existing_packages: Option<&HashSet<String>
 /// Reads the `rust.nextest_filter` annotation from each affected node. The
 /// annotation value is a JSON-serialized string containing a nextest filter
 /// expression fragment. Nodes without the annotation are silently skipped.
-///
-/// A restored node is not a file of the working tree. Its own fragment would
-/// name a test binary or a package that nextest cannot find, and nextest
-/// rejects the whole filter for that. The fragments of its dependents stay.
 fn extract_filter_fragments(
     affected_files: &HashSet<FileId>,
     graph: &ImportGraph,

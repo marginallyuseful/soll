@@ -305,10 +305,6 @@ pub fn cargo_filter_member_dirs(root: &Path, vfs: &dyn Vfs) -> Option<Vec<PathBu
     )
 }
 
-/// Returns the package names of the workspace members that `vfs` shows.
-///
-/// Uses the member rules of [`cargo_filter_member_dirs`]. Returns `None` when
-/// `root` has no manifest, so the caller has no workspace to check against.
 pub fn cargo_filter_member_names(root: &Path, vfs: &dyn Vfs) -> Option<HashSet<String>> {
     let dirs = cargo_filter_member_dirs(root, vfs)?;
     Some(
