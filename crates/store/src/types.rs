@@ -141,7 +141,10 @@ use serde::{Deserialize, Serialize};
 ///   inline module, or an attribute that is not built in. A `rust.tree_items` fact has these
 ///   items of a Rust file. A `#[path]` or `#[cfg_attr(.., path = ..)]` attribute with a raw
 ///   string gives a module edge. Facts and graphs of v54 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 55;
+/// - v57: The `rust.path_refs` fact also has a path that starts with a crate name in the argument
+///   of a macro, in a `macro_rules!` body and in a derive list. Facts and graphs of v56 are
+///   discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 57;
 
 /// A single key-value annotation entry in the cached format.
 ///

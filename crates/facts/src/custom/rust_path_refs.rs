@@ -335,7 +335,7 @@ impl Walker<'_> {
                     continue;
                 }
                 "token_tree" => {
-                    self.scan_token_tree(node, refs);
+                    self.scan_token_tree(node, depth, refs);
                     continue;
                 }
                 "string_literal" | "raw_string_literal" => {
@@ -442,30 +442,63 @@ impl Walker<'_> {
         }
     }
 
-    fn scan_token_tree(&self, root: Node<'_>, refs: &mut HashMap<String, String>) {
+    fn scan_token_tree(&self, root: Node<'_>, depth: usize, refs: &mut HashMap<String, String>) {
         let mut trees = vec![root];
         while let Some(node) = trees.pop() {
             let mut cursor = node.walk();
             let mut last_ident: Option<&str> = None;
             let mut concat_bang = false;
-            for child in node.children(&mut cursor) {
+            let tokens: Vec<Node<'_>> = node.children(&mut cursor).collect();
+            for child in &tokens {
                 match child.kind() {
                     "token_tree" => {
                         if concat_bang {
-                            self.record_concat(child, refs);
+                            self.record_concat(*child, refs);
                         }
-                        trees.push(child);
+                        trees.push(*child);
                     }
-                    "string_literal" | "raw_string_literal" => self.record_bin_exe(child, refs),
+                    "string_literal" | "raw_string_literal" => self.record_bin_exe(*child, refs),
                     _ => {}
                 }
                 concat_bang = child.kind() == "!" && last_ident == Some("concat");
                 last_ident = if child.kind() == "identifier" {
-                    self.text(child)
+                    self.text(*child)
                 } else {
                     None
                 };
             }
+            self.token_paths(&tokens, depth, refs);
+        }
+    }
+
+    fn token_paths(&self, tokens: &[Node<'_>], depth: usize, refs: &mut HashMap<String, String>) {
+        let mut index = 0;
+        while index < tokens.len() {
+            let starts_path = tokens[index].kind() == "identifier"
+                && !index
+                    .checked_sub(1)
+                    .is_some_and(|before| is_path_prefix_blocker(tokens[before]));
+            if !starts_path {
+                index += 1;
+                continue;
+            }
+            let mut segments: Vec<String> = Vec::new();
+            let mut end = index;
+            loop {
+                if let Some(text) = self.text(tokens[end]) {
+                    segments.push(text.to_owned());
+                }
+                let continues = tokens.get(end + 1).is_some_and(|n| n.kind() == "::")
+                    && tokens
+                        .get(end + 2)
+                        .is_some_and(|n| n.kind() == "identifier");
+                if !continues {
+                    break;
+                }
+                end += 2;
+            }
+            record(segments, depth, refs);
+            index = end + 1;
         }
     }
 
@@ -508,6 +541,10 @@ impl Walker<'_> {
             refs.insert(literal.to_owned(), BIN_EXE_KIND.to_owned());
         }
     }
+}
+
+fn is_path_prefix_blocker(node: Node<'_>) -> bool {
+    matches!(node.kind(), "::" | "." | "$" | "metavariable")
 }
 
 fn is_scoped_path(node: Node<'_>) -> bool {
