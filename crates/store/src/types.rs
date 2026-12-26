@@ -100,11 +100,14 @@ use serde::{Deserialize, Serialize};
 ///   discarded.
 /// - v41: An import through a relative alias replacement of a Vite or Vitest config has an edge to
 ///   the file of the replacement. Graphs of v40 are discarded.
-/// - v42: A `.scss` or `.less` file with an `@use`, `@forward` or `@import` has a fact with its load
+/// - v46: A `.css` file with an `@import` has a fact with one side-effect import per `@import`. A
+///   bare stylesheet target resolves next to the importer. The resolution of a stylesheet import
+///   does not depend on the scripts in its folder. Facts and graphs of v41 are discarded.
+/// - v53: A `.scss` or `.less` file with an `@use`, `@forward` or `@import` has a fact with its load
 ///   specifiers, a Vite or Vitest config has a fact with its Sass and Less load paths, and a stylesheet
-///   has an edge to each file that the lookup rules of Sass and Less find. Facts and graphs of v41 are
-///   discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 42;
+///   has an edge to each file that the lookup rules of Sass and Less find. Facts and graphs of
+///   earlier versions are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 53;
 
 /// A single key-value annotation entry in the cached format.
 ///
