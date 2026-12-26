@@ -300,7 +300,10 @@ fn the_edge_of_main_stays_next_to_the_edge_through_a_symlinked_folder() {
     commit(root);
     let graph = edges(root, TEST_FILE);
     let literal = (TEST_FILE.to_string(), "src/real/a.ts".to_string());
-    assert!(graph.contains(&literal), "the edge of main is gone: {graph:?}");
+    assert!(
+        graph.contains(&literal),
+        "the edge of main is gone: {graph:?}"
+    );
     let value = envelope(root, &["inspect", TEST_FILE]);
     let count = value["data"]["edges"]
         .as_array()
@@ -318,7 +321,10 @@ fn an_alias_that_another_reducer_resolves_keeps_its_edge() {
     let root = repository.path();
     let graph = edges(root, TEST_FILE);
     let literal = (TEST_FILE.to_string(), "src/real/a.ts".to_string());
-    assert!(graph.contains(&literal), "the edge of main is gone: {graph:?}");
+    assert!(
+        graph.contains(&literal),
+        "the edge of main is gone: {graph:?}"
+    );
     assert!(affected(root, "src/real/a.ts", "test", true).contains(TEST_FILE));
 }
 
@@ -332,7 +338,9 @@ fn a_symlinked_folder_that_points_outside_the_repository_adds_no_edge() {
     commit(root);
     let graph = edges(root, TEST_FILE);
     assert!(
-        graph.iter().all(|(_, to)| to == "tsconfig.json" || !to.contains("a.ts")),
+        graph
+            .iter()
+            .all(|(_, to)| to == "tsconfig.json" || !to.contains("a.ts")),
         "{graph:?}"
     );
     assert!(!affected(root, "src/real/a.ts", "test", true).contains(TEST_FILE));
