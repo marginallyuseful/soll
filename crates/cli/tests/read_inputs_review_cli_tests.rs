@@ -840,3 +840,22 @@ fn spec_that_imports_the_playwright_test_entry_keeps_the_images() {
         );
     }
 }
+
+#[test]
+fn spec_under_a_literal_test_folder_keeps_the_images_with_an_outside_fixtures_package() {
+    assert_fixture_chain(&[], "@acme/outside-kit");
+}
+
+#[test]
+fn vitest_text_snapshot_beside_a_literal_playwright_test_folder_keeps_no_image() {
+    let source = "import { expect, test } from \"vitest\";\ntest(\"text\", () => expect(1).toMatchSnapshot());\n";
+    assert_skips(
+        &[
+            ("playwright.config.ts", SHOT_CONFIG),
+            ("shots/home.png", "x"),
+            ("src/a.test.ts", source),
+        ],
+        "shots/home.png",
+        "src/a.test.ts",
+    );
+}

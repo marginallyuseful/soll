@@ -411,6 +411,7 @@ impl SnapshotConfig {
 struct SnapshotFolders {
     folders: Vec<(String, bool)>,
     dynamic: bool,
+    in_test_folder: bool,
 }
 
 struct Resolver<'a> {
@@ -587,6 +588,7 @@ impl Resolver<'_> {
         let mut folders = SnapshotFolders {
             folders: Vec::new(),
             dynamic: config.dynamic,
+            in_test_folder: false,
         };
         let join = |buffer: &mut String, base: &str, path: &str| -> Option<String> {
             normalize_into(buffer, base, path).then(|| buffer.clone())
@@ -595,6 +597,7 @@ impl Resolver<'_> {
         for candidate in &config.test_directories {
             if let Some(directory) = join(buffer, &config.directory, candidate) {
                 if contains(&directory, test) {
+                    folders.in_test_folder |= directory != config.directory;
                     test_directory = directory;
                 }
             }
@@ -677,7 +680,9 @@ impl Resolver<'_> {
                 }
             }
             if folders.dynamic
-                && (test.has_kind(SCREENSHOT_MATCHER) || test.has_kind(PLAYWRIGHT_IMPORT))
+                && (test.has_kind(SCREENSHOT_MATCHER)
+                    || test.has_kind(PLAYWRIGHT_IMPORT)
+                    || folders.in_test_folder)
             {
                 for (path, id) in self.index.files_under(&config.directory) {
                     if without_screenshot_extension(path).is_some() {
