@@ -28,7 +28,7 @@ use oxc_ast::ast::{Argument, ArrayExpressionElement, Expression, ObjectPropertyK
 
 use crate::types::{
     AliasEntry, ConfigFileRef, ConfigOption, SkipReason, SkippedConfigKey, VitestConfig,
-    VitestWorkspace, DEFAULT_EXCLUDE, DEFAULT_INCLUDE,
+    VitestWorkspace, DEFAULT_EXCLUDE, DEFAULT_INCLUDE, OPEN_INCLUDE,
 };
 
 /// Extract Vitest configuration metadata from a parsed JS/TS AST.
@@ -164,9 +164,17 @@ fn imported_part(file_ref: ConfigFileRef) -> ExtractedProject {
     part
 }
 
+fn open_pattern_note(option: &str) -> SkippedConfigKey {
+    SkippedConfigKey {
+        option: option.to_string(),
+        reason: SkipReason::OpenPattern,
+    }
+}
+
 fn open_config(file_refs: Vec<ConfigFileRef>) -> VitestConfig {
     let mut config = empty_config();
     append_missing(&mut config.include, &[OPEN_INCLUDE.to_string()]);
+    config.skipped.push(open_pattern_note("default"));
     config.file_refs = file_refs;
     config
 }
@@ -540,7 +548,9 @@ fn extract_workspace_from_array(
 fn find_config_expression<'a, 'b>(
     program: &'b oxc_ast::ast::Program<'a>,
 ) -> Option<&'b Expression<'a>> {
-    let expr = find_raw_config_expression(program)?;
+    let Some(expr) = find_raw_config_expression(program) else {
+        return find_listed_default(program);
+    };
 
     // If the expression is an identifier, resolve single-hop binding
     if let Expression::Identifier(id) = expr {
@@ -548,6 +558,24 @@ fn find_config_expression<'a, 'b>(
     }
 
     Some(expr)
+}
+
+fn find_listed_default<'a, 'b>(
+    program: &'b oxc_ast::ast::Program<'a>,
+) -> Option<&'b Expression<'a>> {
+    program.body.iter().find_map(|stmt| {
+        let Statement::ExportNamedDeclaration(export) = stmt else {
+            return None;
+        };
+        if export.source.is_some() {
+            return None;
+        }
+        let specifier = export
+            .specifiers
+            .iter()
+            .find(|specifier| specifier.exported.name() == "default")?;
+        resolve_identifier(program, &specifier.local.name())
+    })
 }
 
 /// Find the raw config expression without resolving identifiers.
@@ -978,7 +1006,7 @@ fn extract_test_options(
 
                     // ── glob pattern fields ──────────────────────────────
                     "include" => {
-                        *include = Some(extract_include_patterns(&p.value, consts));
+                        *include = Some(extract_include_patterns(&p.value, consts, skipped));
                     }
                     "exclude" => {
                         *exclude = Some(extract_plain_string_array(&p.value));
@@ -1435,7 +1463,11 @@ fn extract_string_array_valued(
     }
 }
 
-fn extract_include_patterns(expr: &Expression<'_>, consts: &Consts) -> Vec<String> {
+fn extract_include_patterns(
+    expr: &Expression<'_>,
+    consts: &Consts,
+    skipped: &mut Vec<SkippedConfigKey>,
+) -> Vec<String> {
     let mut patterns = extract_plain_string_array(expr);
     let is_static = matches!(expr, Expression::ArrayExpression(arr)
         if arr.elements.iter().all(|elem| elem.as_expression().is_some_and(|e| try_extract_static_string(e).is_some())));
@@ -1450,6 +1482,7 @@ fn extract_include_patterns(expr: &Expression<'_>, consts: &Consts) -> Vec<Strin
         );
         if value.open && named_or_listed {
             append_missing(&mut patterns, &[OPEN_INCLUDE.to_string()]);
+            skipped.push(open_pattern_note("include"));
         }
         append_missing(&mut patterns, &default_include());
     }
@@ -1501,8 +1534,6 @@ fn map_environment(s: &str) -> Option<String> {
         other => Some(format!("vitest-environment-{other}")),
     }
 }
-
-const OPEN_INCLUDE: &str = "**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}";
 
 const CONST_DEPTH_LIMIT: usize = 16;
 
@@ -1602,6 +1633,15 @@ fn pattern_value(expr: &Expression<'_>, consts: &Consts, depth: usize) -> Patter
         };
     }
     match expr {
+        Expression::StaticMemberExpression(member)
+            if member.property.name.as_str() == "include"
+                && is_config_defaults(&member.object, consts) =>
+        {
+            PatternValue {
+                patterns: default_include(),
+                open: false,
+            }
+        }
         Expression::Identifier(id) => consts.values.get(id.name.as_str()).cloned().unwrap_or(open),
         Expression::ConditionalExpression(cond) => {
             let mut value = pattern_value(&cond.consequent, consts, depth + 1);
@@ -1633,6 +1673,18 @@ fn pattern_value(expr: &Expression<'_>, consts: &Consts, depth: usize) -> Patter
         }
         _ => open,
     }
+}
+
+fn is_config_defaults(object: &Expression<'_>, consts: &Consts) -> bool {
+    let Expression::Identifier(id) = peel_type_wrappers(object) else {
+        return false;
+    };
+    consts
+        .imports
+        .get(id.name.as_str())
+        .is_some_and(|(module, export)| {
+            export == "configDefaults" && matches!(module.as_str(), "vitest/config" | "vitest")
+        })
 }
 
 /// Return Vitest's default `include` globs as owned strings.

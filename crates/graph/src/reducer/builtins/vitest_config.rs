@@ -22,7 +22,9 @@ use soll_core::{AnnotationKey, FileId, TypeTag};
 use soll_facts::custom::vitest_config::{VITEST_ALIASES_NAME, VITEST_CONFIG, VITEST_WORKSPACE};
 use soll_facts::custom::vitest_in_source::{VITEST_ENVIRONMENT, VITEST_IN_SOURCE};
 use soll_resolver::alias::{AliasEntry as ResolverAliasEntry, AliasMap};
-use soll_vitest_config::types::{ConfigFileRef, ConfigOption, VitestConfig, VitestWorkspace};
+use soll_vitest_config::types::{
+    ConfigFileRef, ConfigOption, SkipReason, VitestConfig, VitestWorkspace, OPEN_INCLUDE,
+};
 
 use crate::reducer::traits::GraphReducer;
 use crate::reducer::types::ReducerContext;
@@ -247,7 +249,9 @@ impl GraphReducer for VitestConfigReducer {
                 CompiledConfig {
                     config_id: *config_id,
                     config_dir: parent_dir(config_path),
-                    include: build_glob_set(&config.include),
+                    include: build_glob_set(&without_open(&config.include)),
+                    open_include: build_glob_set(&only_open(&config.include)),
+                    open_only: is_open_only(config),
                     exclude: build_glob_set(&config.exclude),
                     include_source: build_glob_set(&config.include_source),
                     has_include_source: !config.include_source.is_empty(),
@@ -295,30 +299,47 @@ impl GraphReducer for VitestConfigReducer {
             })
             .collect();
 
+        let plain_indices: Vec<usize> = (0..compiled_configs.len())
+            .filter(|&i| !compiled_configs[i].open_only)
+            .collect();
+        let open_indices: Vec<(usize, &str)> = (0..compiled_configs.len())
+            .filter(|&i| compiled_configs[i].open_only)
+            .map(|i| (i, compiled_configs[i].config_dir.as_str()))
+            .collect();
+
         // Pre-build directory → config indices for O(1) lookups.
         let mut config_dir_index: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
         let package_dirs: Vec<Option<String>> = compiled_configs
             .iter()
             .map(|c| package_root_above(&c.config_dir, file_set))
             .collect();
-        for (i, c) in compiled_configs.iter().enumerate() {
+        for &i in &plain_indices {
             config_dir_index
-                .entry(c.config_dir.as_str())
+                .entry(compiled_configs[i].config_dir.as_str())
                 .or_default()
                 .push(i);
         }
         let mut package_dir_index: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
-        for (i, package_dir) in package_dirs.iter().enumerate() {
-            if let Some(dir) = package_dir {
+        for &i in &plain_indices {
+            if let Some(dir) = &package_dirs[i] {
                 package_dir_index.entry(dir.as_str()).or_default().push(i);
             }
         }
 
         // Pre-build config ID set for O(1) skip check.
         let config_ids: FxHashSet<FileId> = compiled_configs.iter().map(|c| c.config_id).collect();
+        let plain_ids: FxHashSet<FileId> = plain_indices
+            .iter()
+            .map(|&i| compiled_configs[i].config_id)
+            .collect();
 
-        let single_config = config_ids.len() == 1;
-        let all_config_indices: Vec<usize> = (0..compiled_configs.len()).collect();
+        let candidates_of = Candidates {
+            single_config: plain_ids.len() == 1,
+            all_config_indices: &plain_indices,
+            config_dir_index: &config_dir_index,
+            package_dir_index: &package_dir_index,
+            open_indices: &open_indices,
+        };
 
         let mut linked: FxHashSet<(FileId, FileId)> = FxHashSet::default();
         let mut test_edges: Vec<FileEdge> = Vec::new();
@@ -331,18 +352,11 @@ impl GraphReducer for VitestConfigReducer {
                 continue;
             }
 
-            let candidates = candidate_configs(
-                file_path,
-                single_config,
-                &all_config_indices,
-                &config_dir_index,
-                &package_dir_index,
-            );
+            let candidates = candidates_of.for_file(file_path);
 
             for &idx in &candidates {
                 let cfg = &compiled_configs[idx];
-                let matches_test =
-                    matches_in_config(file_path, &cfg.config_dir, &cfg.include, &cfg.exclude);
+                let matches_test = cfg.matches_test(file_path);
                 let matches_benchmark = cfg.has_benchmark
                     && matches_in_config(
                         file_path,
@@ -374,13 +388,7 @@ impl GraphReducer for VitestConfigReducer {
                 continue;
             }
 
-            let candidates = candidate_configs(
-                file_path,
-                single_config,
-                &all_config_indices,
-                &config_dir_index,
-                &package_dir_index,
-            );
+            let candidates = candidates_of.for_file(file_path);
 
             for &idx in &candidates {
                 let cfg = &compiled_configs[idx];
@@ -426,13 +434,7 @@ impl GraphReducer for VitestConfigReducer {
                     continue;
                 }
 
-                let candidates = candidate_configs(
-                    file_path,
-                    single_config,
-                    &all_config_indices,
-                    &config_dir_index,
-                    &package_dir_index,
-                );
+                let candidates = candidates_of.for_file(file_path);
 
                 let with_aliases = candidates
                     .iter()
@@ -441,6 +443,7 @@ impl GraphReducer for VitestConfigReducer {
                 let including = with_aliases.clone().find(|&idx| {
                     let cfg = &compiled_configs[idx];
                     matches_include_exclude(file_path, &cfg.include, &cfg.exclude)
+                        || cfg.matches_open(file_path)
                 });
                 if let Some(idx) = including.or_else(|| with_aliases.clone().next()) {
                     let is_test = test_file_ids.contains(file_id);
@@ -484,8 +487,12 @@ struct CompiledConfig {
     config_id: FileId,
     /// Parent directory of the config file (root-relative, no trailing slash).
     config_dir: String,
-    /// Pre-compiled glob set built from `include` patterns.
+    /// Pre-compiled glob set built from `include` patterns, without the open pattern.
     include: GlobSet,
+    /// The open pattern, when the include used it. It matches below the config folder only.
+    open_include: GlobSet,
+    /// The config has only the open pattern as its own include.
+    open_only: bool,
     /// Pre-compiled glob set built from `exclude` patterns.
     exclude: GlobSet,
     /// Pre-compiled glob set built from `includeSource` patterns.
@@ -512,6 +519,24 @@ struct CompiledConfig {
     test_alias_map: AliasMap,
     /// Whether this config has any alias entries (either resolve or test).
     has_aliases: bool,
+}
+
+impl CompiledConfig {
+    fn matches_test(&self, file_path: &str) -> bool {
+        matches_in_config(file_path, &self.config_dir, &self.include, &self.exclude)
+            || self.matches_open(file_path)
+    }
+
+    fn matches_open(&self, file_path: &str) -> bool {
+        if self.open_include.is_empty() || !is_below(file_path, &self.config_dir) {
+            return false;
+        }
+        let relative = file_path
+            .strip_prefix(self.config_dir.as_str())
+            .map_or(file_path, |rest| rest.trim_start_matches('/'));
+        matches_include_exclude(relative, &self.open_include, &self.exclude)
+            && !self.exclude.is_match(file_path)
+    }
 }
 
 /// Resolve a single file reference from a Vitest config.
@@ -742,6 +767,66 @@ fn resolve_relative_path(config_dir: &str, specifier: &str) -> String {
     }
 
     segments.join("/")
+}
+
+/// The configs that can select a file.
+///
+/// A config that has only the open pattern takes no part in the closest-config choice. It
+/// adds its edge next to the others for each file below its folder.
+struct Candidates<'a> {
+    single_config: bool,
+    all_config_indices: &'a [usize],
+    config_dir_index: &'a FxHashMap<&'a str, Vec<usize>>,
+    package_dir_index: &'a FxHashMap<&'a str, Vec<usize>>,
+    open_indices: &'a [(usize, &'a str)],
+}
+
+impl Candidates<'_> {
+    fn for_file(&self, file_path: &str) -> Vec<usize> {
+        let mut candidates = candidate_configs(
+            file_path,
+            self.single_config,
+            self.all_config_indices,
+            self.config_dir_index,
+            self.package_dir_index,
+        );
+        for &(idx, dir) in self.open_indices {
+            if is_below(file_path, dir) && !candidates.contains(&idx) {
+                candidates.push(idx);
+            }
+        }
+        candidates
+    }
+}
+
+fn is_below(file_path: &str, dir: &str) -> bool {
+    dir.is_empty()
+        || file_path
+            .strip_prefix(dir)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn without_open(patterns: &[String]) -> Vec<String> {
+    patterns
+        .iter()
+        .filter(|pattern| pattern.as_str() != OPEN_INCLUDE)
+        .cloned()
+        .collect()
+}
+
+fn only_open(patterns: &[String]) -> Vec<String> {
+    patterns
+        .iter()
+        .filter(|pattern| pattern.as_str() == OPEN_INCLUDE)
+        .cloned()
+        .collect()
+}
+
+fn is_open_only(config: &VitestConfig) -> bool {
+    config
+        .skipped
+        .iter()
+        .any(|key| key.option == "default" && key.reason == SkipReason::OpenPattern)
 }
 
 /// Find the closest configs to a file by walking up directory segments.
