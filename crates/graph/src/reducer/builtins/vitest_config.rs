@@ -302,10 +302,13 @@ impl GraphReducer for VitestConfigReducer {
         let plain_indices: Vec<usize> = (0..compiled_configs.len())
             .filter(|&i| !compiled_configs[i].open_only)
             .collect();
-        let open_indices: Vec<(usize, &str)> = (0..compiled_configs.len())
-            .filter(|&i| compiled_configs[i].open_only)
-            .map(|i| (i, compiled_configs[i].config_dir.as_str()))
-            .collect();
+        let mut open_dir_index: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
+        for i in (0..compiled_configs.len()).filter(|&i| compiled_configs[i].open_only) {
+            open_dir_index
+                .entry(compiled_configs[i].config_dir.as_str())
+                .or_default()
+                .push(i);
+        }
 
         // Pre-build directory → config indices for O(1) lookups.
         let mut config_dir_index: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
@@ -338,7 +341,7 @@ impl GraphReducer for VitestConfigReducer {
             all_config_indices: &plain_indices,
             config_dir_index: &config_dir_index,
             package_dir_index: &package_dir_index,
-            open_indices: &open_indices,
+            open_dir_index: &open_dir_index,
         };
 
         let mut linked: FxHashSet<(FileId, FileId)> = FxHashSet::default();
@@ -787,7 +790,7 @@ struct Candidates<'a> {
     all_config_indices: &'a [usize],
     config_dir_index: &'a FxHashMap<&'a str, Vec<usize>>,
     package_dir_index: &'a FxHashMap<&'a str, Vec<usize>>,
-    open_indices: &'a [(usize, &'a str)],
+    open_dir_index: &'a FxHashMap<&'a str, Vec<usize>>,
 }
 
 impl Candidates<'_> {
@@ -799,12 +802,28 @@ impl Candidates<'_> {
             self.config_dir_index,
             self.package_dir_index,
         );
-        for &(idx, dir) in self.open_indices {
-            if is_below(file_path, dir) && !candidates.contains(&idx) {
+        let mut open = self.open_above(file_path);
+        open.sort_unstable();
+        for idx in open {
+            if !candidates.contains(&idx) {
                 candidates.push(idx);
             }
         }
         candidates
+    }
+
+    fn open_above(&self, file_path: &str) -> Vec<usize> {
+        let mut found: Vec<usize> = Vec::new();
+        let mut dir = file_path.rfind('/').map_or("", |end| &file_path[..end]);
+        loop {
+            if let Some(indices) = self.open_dir_index.get(dir) {
+                found.extend_from_slice(indices);
+            }
+            if dir.is_empty() {
+                return found;
+            }
+            dir = dir.rfind('/').map_or("", |end| &dir[..end]);
+        }
     }
 }
 
@@ -1130,11 +1149,10 @@ mod tests {
     }
 
     fn candidates_for(dirs: &[String], files: &[String]) -> Vec<Vec<usize>> {
-        let open_indices: Vec<(usize, &str)> = dirs
-            .iter()
-            .enumerate()
-            .map(|(index, dir)| (index, dir.as_str()))
-            .collect();
+        let mut open_dir_index: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
+        for (index, dir) in dirs.iter().enumerate() {
+            open_dir_index.entry(dir.as_str()).or_default().push(index);
+        }
         let config_dir_index = FxHashMap::default();
         let package_dir_index = FxHashMap::default();
         let candidates = Candidates {
@@ -1142,7 +1160,7 @@ mod tests {
             all_config_indices: &[],
             config_dir_index: &config_dir_index,
             package_dir_index: &package_dir_index,
-            open_indices: &open_indices,
+            open_dir_index: &open_dir_index,
         };
         files.iter().map(|file| candidates.for_file(file)).collect()
     }

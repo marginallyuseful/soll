@@ -381,3 +381,57 @@ fn unreadable_default_beside_an_alias_config_keeps_the_alias_edge() {
         assert_selects(&files, "packages/a/src/u.ts", "tools/t.test.ts");
     }
 }
+
+fn open_config_beside_tests() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("package.json", "{\"name\":\"r\"}\n"),
+        ("packages/b/vitest.config.ts", REEXPORT),
+        ("packages/b/same.test.ts", TEST_FILE),
+        ("packages/b/src/below.test.ts", TEST_FILE),
+        ("packages/c/sibling.test.ts", TEST_FILE),
+        ("packages/bb/near.test.ts", TEST_FILE),
+    ]
+}
+
+#[test]
+fn open_config_reaches_a_test_in_its_own_folder() {
+    assert_selects(
+        &open_config_beside_tests(),
+        "packages/b/vitest.config.ts",
+        "packages/b/same.test.ts",
+    );
+}
+
+#[test]
+fn open_config_reaches_a_test_in_a_folder_below() {
+    assert_selects(
+        &open_config_beside_tests(),
+        "packages/b/vitest.config.ts",
+        "packages/b/src/below.test.ts",
+    );
+}
+
+#[test]
+fn open_config_does_not_reach_a_test_in_a_sibling_folder() {
+    let files = open_config_beside_tests();
+    assert_skips(&files, "packages/b/vitest.config.ts", "packages/c/");
+    assert_skips(&files, "packages/b/vitest.config.ts", "packages/bb/");
+}
+
+#[test]
+fn open_config_in_a_parent_folder_reaches_the_tests_of_its_children() {
+    let files = [
+        ("package.json", "{\"name\":\"r\"}\n"),
+        ("packages/vitest.config.ts", REEXPORT),
+        ("packages/a/x.test.ts", TEST_FILE),
+        ("packages/a/deep/y.test.ts", TEST_FILE),
+        ("other/z.test.ts", TEST_FILE),
+    ];
+    assert_selects(&files, "packages/vitest.config.ts", "packages/a/x.test.ts");
+    assert_selects(
+        &files,
+        "packages/vitest.config.ts",
+        "packages/a/deep/y.test.ts",
+    );
+    assert_skips(&files, "packages/vitest.config.ts", "other/");
+}
