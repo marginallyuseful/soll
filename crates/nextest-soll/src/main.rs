@@ -36,7 +36,8 @@ use soll_core::config::SollConfig;
 use soll_core::vfs::OsFs;
 use soll_core::FileId;
 use soll_discovery::cargo::{
-    cargo_default_member_packages, cargo_member_dirs, cargo_root_has_workspace,
+    cargo_default_member_packages, cargo_filter_member_names, cargo_member_dirs,
+    cargo_root_has_workspace,
 };
 use soll_facts::custom::rust_test::RUST_OVERSIZED;
 use soll_facts::extract::{MAX_RUST_SYNTAX_DEPTH, MAX_TYPESCRIPT_PARSE_SIZE};
@@ -260,7 +261,19 @@ fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
     let total_test_targets = count_test_targets(graph);
 
     // Extract nextest filter fragments from affected nodes.
-    let fragments = extract_filter_fragments(affected.all_files(), graph);
+    let restored_ids: HashSet<FileId> = graph_input
+        .restored
+        .iter()
+        .filter_map(|restored| interner.lookup(&restored.path))
+        .map(FileId::new)
+        .collect();
+    let existing_packages = cargo_filter_member_names(&graph_input.root, &OsFs);
+    let fragments = extract_filter_fragments(
+        affected.all_files(),
+        graph,
+        &restored_ids,
+        existing_packages.as_ref(),
+    );
     let affected_test_targets = fragments.len();
     let oversized_warnings = oversized_source_warnings(affected.all_files(), graph);
 
@@ -301,9 +314,15 @@ fn count_test_targets(graph: &ImportGraph) -> usize {
 /// Reads the `rust.nextest_filter` annotation from each affected node. The
 /// annotation value is a JSON-serialized string containing a nextest filter
 /// expression fragment. Nodes without the annotation are silently skipped.
+///
+/// A restored node is not a file of the working tree. Its own fragment would
+/// name a test binary or a package that nextest cannot find, and nextest
+/// rejects the whole filter for that. The fragments of its dependents stay.
 fn extract_filter_fragments(
     affected_files: &HashSet<FileId>,
     graph: &ImportGraph,
+    restored: &HashSet<FileId>,
+    existing_packages: Option<&HashSet<String>>,
 ) -> Vec<FilterFragment> {
     let mut fragments = Vec::new();
     for &file_id in affected_files {
@@ -314,6 +333,12 @@ fn extract_filter_fragments(
             continue;
         };
         if let Some(pkg) = extract_package_name(&filter) {
+            if restored.contains(&file_id)
+                && (filter.contains(" & binary(")
+                    || existing_packages.is_some_and(|packages| !packages.contains(&pkg)))
+            {
+                continue;
+            }
             fragments.push(FilterFragment {
                 package: pkg,
                 filter,
