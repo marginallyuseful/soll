@@ -149,12 +149,14 @@ use serde::{Deserialize, Serialize};
 ///   load paths, so a config has no fact for them. Facts and graphs of v56 are discarded.
 /// - v59: A test has an edge to the snapshot baselines, the image snapshots, the input of a type
 ///   checker and the declared bundle that it reads. Facts and graphs of v58 are discarded.
-/// - v60: The Jest extension order also applies to a repository with a dependency on a package that
-///   runs Jest (`react-scripts`, `@craco/craco`, `@nx/jest`, `@swc/jest`, `@angular-builders/jest`,
-///   `@react-native/jest-preset`) and to a `package.json` that starts with a byte order mark. A
-///   dependency on a lint plugin or lint config named for Jest does not apply it. Graphs of v59 are
+/// - v60: The `rust.path_refs` fact also has a path that starts with a crate name in the argument
+///   of a macro, in a `macro_rules!` body and in a derive list. Facts and graphs of v59 are
 ///   discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 60;
+/// - v61: The Jest extension order also applies to a repository with a dependency on a package that
+///   runs Jest (`react-scripts`, `@craco/craco`, `@nx/jest`, `@swc/jest`, `@angular-builders/jest`,
+///   `@react-native/jest-preset`) and to a `package.json` that starts with a byte order mark.
+///   Graphs of v60 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 61;
 
 /// A single key-value annotation entry in the cached format.
 ///
