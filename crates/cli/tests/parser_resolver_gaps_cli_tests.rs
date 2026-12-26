@@ -477,8 +477,7 @@ const ASSET_FILES: [(&str, &str); 3] = [
 ];
 
 #[test]
-fn parser_resolver_gaps_cli_plain_subpath_to_a_tracked_asset_is_unresolved_and_selects_the_importer(
-) {
+fn parser_resolver_gaps_cli_plain_subpath_to_a_tracked_asset_resolves_and_selects_the_importer() {
     let repository = synthetic_repository_with(&ASSET_FILES);
 
     let inspected = soll(repository.path(), &["inspect", ASSETS_TS]);
@@ -486,7 +485,7 @@ fn parser_resolver_gaps_cli_plain_subpath_to_a_tracked_asset_is_unresolved_and_s
 
     assert_eq!(
         inspected.edge("@acme/assets/theme.css"),
-        ("@acme/assets/theme.css", "Unresolved")
+        (THEME_CSS, "Resolved")
     );
     assert_eq!(
         inspected.edge("@acme/assets/missing.css"),

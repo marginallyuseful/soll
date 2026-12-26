@@ -155,9 +155,16 @@ const VITE_QUERY_PARAMETERS: &[&str] = &[
 ///
 /// The query selects how the bundler loads the file; the import still
 /// depends on the file itself, so resolution must use the path without the
-/// query. A specifier with any other query is returned unchanged and stays
-/// subject to the normal unresolved-import report.
+/// query. A relative specifier loses any query and any hash. A bare specifier with
+/// another query is returned unchanged and stays subject to the normal
+/// unresolved-import report.
 pub fn strip_vite_query(specifier: &str) -> &str {
+    if specifier.starts_with("./") || specifier.starts_with("../") {
+        return match specifier.find(['?', '#']) {
+            Some(at) if at > 0 => &specifier[..at],
+            _ => specifier,
+        };
+    }
     match specifier.split_once('?') {
         Some((path, query))
             if !path.is_empty()

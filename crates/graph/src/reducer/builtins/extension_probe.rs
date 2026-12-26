@@ -14,7 +14,7 @@ use soll_resolver::extension_probing::{
 };
 use soll_resolver::typescript::strip_vite_query;
 
-use super::resolve_utils::is_relative_specifier;
+use super::resolve_utils::{is_relative_specifier, resolve_relative_base};
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 
@@ -50,6 +50,40 @@ impl SpecifierReducer for ExtensionProbeReducer {
     }
 
     fn resolve_specifier(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        ctx: &mut ReducerContext<'_>,
+    ) -> SpecifierResolution {
+        match self.probe(specifier, from_file, ctx) {
+            SpecifierResolution::Unresolved => bundler_extension_match(specifier, from_file, ctx)
+                .unwrap_or(SpecifierResolution::Unresolved),
+            other => other,
+        }
+    }
+}
+
+const BUNDLER_EXTENSIONS: [&str; 3] = [".mjs", ".cjs", ".json"];
+
+fn bundler_extension_match(
+    specifier: &str,
+    from_file: &Path,
+    ctx: &mut ReducerContext<'_>,
+) -> Option<SpecifierResolution> {
+    let specifier = strip_vite_query(specifier);
+    let base = resolve_relative_base(specifier, from_file)?;
+    let files = ctx.file_set?;
+    let found = BUNDLER_EXTENSIONS
+        .iter()
+        .map(|extension| format!("{base}{extension}"))
+        .find(|candidate| files.contains(candidate))?;
+    Some(SpecifierResolution::Resolved {
+        file_id: FileId::new(ctx.interner.intern(&found)),
+    })
+}
+
+impl ExtensionProbeReducer {
+    fn probe(
         &self,
         specifier: &str,
         from_file: &Path,

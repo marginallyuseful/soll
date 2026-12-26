@@ -163,7 +163,7 @@ fn exports_target_relative_import_with_a_vite_query_resolves_without_the_query()
 
 #[test]
 fn exports_target_relative_import_with_a_query_and_no_file_stays_unresolved() {
-    for specifier in ["./missing?raw", "./helper?version=2", "./helper?"] {
+    for specifier in ["./missing?raw", "./missing?version=2", "./missing?"] {
         let error = resolve(
             r#"{ "name": "@acme/kit" }"#,
             &["apps/web/src/helper.ts"],

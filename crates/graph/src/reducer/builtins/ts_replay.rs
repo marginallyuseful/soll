@@ -2,10 +2,12 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use soll_core::error::{Diagnostic, ErrorCode};
+use soll_core::path::normalize_path;
 use soll_core::path::RootRelativePath;
 use soll_core::FileId;
 use soll_core::Vfs;
 use soll_resolver::ts_replay::{ReplayErrorKind, ReplayOutcome, RepoSnapshot, TsReplay};
+use soll_resolver::types::PackageJson;
 
 use crate::reducer::builtins::resolve_utils::{
     bare_package_name, is_relative_specifier, is_script_file,
@@ -152,6 +154,60 @@ impl SpecifierReducer for TsReplayReducer {
             }
         }
     }
+
+    fn extra_resolutions(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        ctx: &mut ReducerContext<'_>,
+    ) -> Vec<FileId> {
+        let names_workspace_package = !is_relative_specifier(specifier)
+            && ctx
+                .topology
+                .find_by_name(bare_package_name(specifier))
+                .is_some();
+        let unresolved = names_workspace_package
+            && self
+                .replay
+                .get()
+                .and_then(Option::as_ref)
+                .is_some_and(|replay| {
+                    matches!(
+                        replay.resolve(from_file, specifier),
+                        ReplayOutcome::NotFound
+                    )
+                });
+        if !unresolved {
+            return Vec::new();
+        }
+        package_file(specifier, ctx).into_iter().collect()
+    }
+}
+
+fn package_file(specifier: &str, ctx: &mut ReducerContext<'_>) -> Option<FileId> {
+    let files = ctx.file_set?;
+    let name = bare_package_name(specifier);
+    let package = ctx.topology.find_by_name(name)?;
+    let directory = RootRelativePath::from_absolute(&package.path, ctx.root)?;
+    let subpath = specifier[name.len()..].trim_start_matches('/');
+    let key = if subpath.is_empty() {
+        ".".to_string()
+    } else {
+        format!("./{subpath}")
+    };
+    let manifest = PackageJson::from_path(&package.path.join("package.json"), ctx.vfs).ok()?;
+    let mut targets = vec![manifest.resolve_export(&key)];
+    if subpath.is_empty() {
+        targets.push(manifest.main);
+    } else {
+        targets.push(Some(subpath.to_string()));
+    }
+    let found = targets.into_iter().flatten().find_map(|target| {
+        let joined = Path::new(directory.as_str()).join(target.trim_start_matches("./"));
+        let path = normalize_path(&joined).to_string_lossy().into_owned();
+        files.contains(&path).then_some(path)
+    })?;
+    Some(FileId::new(ctx.interner.intern(&found)))
 }
 
 #[cfg(test)]
