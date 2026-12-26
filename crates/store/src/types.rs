@@ -102,9 +102,11 @@ use serde::{Deserialize, Serialize};
 ///   the file of the replacement. Graphs of v40 are discarded.
 /// - v44: An import of `./x.js` has an edge to `x.js` on disk beside its TypeScript edge. An extensionless
 ///   relative import has an edge to each script beside the resolved file with the same stem when the
-///   default Vite, Node or TypeScript order tries that extension before the extension of the resolved
-///   file. An import of `x.d.ts` has an edge to `x.jsx`. An import through tsconfig paths, an alias or
-///   a workspace package has the same sibling edges. Graphs of v41 are discarded.
+///   default Vite, Node, TypeScript or Jest order tries that extension before the extension of the
+///   resolved file. An import of a folder through `.`, `..` or a trailing slash has the same edges for
+///   `index`. An import of `x.d.ts` without a JavaScript extension has an edge to `x.jsx`. An import
+///   through tsconfig paths, an alias, also a relative one, or a workspace package has the same
+///   sibling edges. Graphs of v41 are discarded.
 pub const CACHE_SCHEMA_VERSION: u32 = 44;
 
 /// A single key-value annotation entry in the cached format.
