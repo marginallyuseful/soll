@@ -53,6 +53,9 @@ pub const PLAYWRIGHT_IMPORT: &str = "playwright_import";
 /// Prefix of the entries that give the literal project argument of a type checker run.
 pub const TYPE_CHECKER_PROJECT_PREFIX: &str = "type_checker_project=";
 
+/// Prefix of the entries that give a literal project of a `tsc -b` run, `.` when it has none.
+pub const TYPE_CHECKER_BUILD_PREFIX: &str = "type_checker_build=";
+
 /// Prefix of the entries that give the literal `cwd` option of a type checker run.
 pub const TYPE_CHECKER_CWD_PREFIX: &str = "type_checker_cwd=";
 
@@ -70,6 +73,9 @@ pub const TYPE_CHECKER: &str = "type_checker";
 
 /// A type checker call without a literal project, or with an argument or option that is not a literal.
 pub const TYPE_CHECKER_OPEN: &str = "type_checker_open";
+
+/// A type checker call whose options object has a spread, so the options can change the `cwd`.
+pub const TYPE_CHECKER_SPREAD: &str = "type_checker_spread";
 
 /// Path literals of a source module that start at the module itself, as in
 /// `join(import.meta.dirname, "..", "db")` or `new URL("../db", import.meta.url)`.
@@ -362,7 +368,9 @@ fn collect_helper_kinds(source: &str, program: &Program<'_>, output: &mut Collec
     visitor.kinds.retain(|kind| {
         kind != TYPE_CHECKER
             && kind != TYPE_CHECKER_OPEN
+            && kind != TYPE_CHECKER_SPREAD
             && !kind.starts_with(TYPE_CHECKER_PROJECT_PREFIX)
+            && !kind.starts_with(TYPE_CHECKER_BUILD_PREFIX)
             && !kind.starts_with(TYPE_CHECKER_CWD_PREFIX)
     });
     if !visitor.kinds.is_empty() {
@@ -482,6 +490,10 @@ impl InputVisitor {
         let mut found = false;
         for arguments in checker_arguments(tokens) {
             found = true;
+            for project in build_projects(&arguments) {
+                self.kinds
+                    .insert(format!("{TYPE_CHECKER_BUILD_PREFIX}{project}"));
+            }
             match segment_projects(&arguments) {
                 Some(projects) => {
                     for project in projects {
@@ -513,6 +525,9 @@ impl InputVisitor {
             ) {
                 self.kinds.insert(TYPE_CHECKER_OPEN.to_string());
                 continue;
+            }
+            if has_spread(option) {
+                self.kinds.insert(TYPE_CHECKER_SPREAD.to_string());
             }
             let Some(value) = object_property(option, "cwd") else {
                 continue;
@@ -850,6 +865,27 @@ fn is_open_value(value: &str) -> bool {
         || value.contains(|character: char| matches!(character, UNKNOWN | '$' | '`' | '*' | '?'))
 }
 
+fn build_projects(arguments: &[String]) -> Vec<String> {
+    if arguments.iter().any(|argument| argument.contains(UNKNOWN))
+        || !arguments
+            .iter()
+            .any(|argument| argument == "-b" || argument == "--build")
+    {
+        return Vec::new();
+    }
+    let projects: Vec<&String> = arguments
+        .iter()
+        .filter(|argument| !argument.starts_with('-'))
+        .collect();
+    if projects.iter().any(|project| is_open_value(project)) {
+        return Vec::new();
+    }
+    if projects.is_empty() {
+        return vec![".".to_string()];
+    }
+    projects.into_iter().cloned().collect()
+}
+
 fn segment_projects(arguments: &[String]) -> Option<Vec<String>> {
     if arguments.iter().any(|argument| argument.contains(UNKNOWN)) {
         return None;
@@ -896,6 +932,16 @@ fn is_import_meta_dirname(expression: &Expression<'_>) -> bool {
         Expression::StaticMemberExpression(member)
             if member.property.name == "dirname" && is_import_meta(&member.object)
     )
+}
+
+fn has_spread(expression: &Expression<'_>) -> bool {
+    let Expression::ObjectExpression(object) = expression.get_inner_expression() else {
+        return false;
+    };
+    object
+        .properties
+        .iter()
+        .any(|property| matches!(property, ObjectPropertyKind::SpreadProperty(_)))
 }
 
 fn object_property<'a, 'b>(

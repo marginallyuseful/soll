@@ -167,7 +167,12 @@ use serde::{Deserialize, Serialize};
 /// - v65: A Rust `use crate::..` declaration that no file path resolves, for example a path through
 ///   a `#[path]` module, has an edge to the file of the deepest module that the path reaches. The
 ///   edge comes from the graph. No stored fact changes. Graphs of v64 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 65;
+/// - v67: A type checker project reads `${configDir}` in `include` and `files` as the folder of the
+///   project, a checker call with an options object that has a spread reads the named project and
+///   the whole package, and a `tsc -b` run also reads the files of the projects that it names and
+///   references.
+///   Facts and graphs of v66 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 67;
 
 /// A single key-value annotation entry in the cached format.
 ///
