@@ -31,53 +31,301 @@ impl Dialect {
     }
 }
 
-/// Returns the specifiers that `@use`, `@forward` and `@import` rules name and that the compiler loads from a file.
+/// Marks a Sass `@import` specifier in [`STYLESHEET_LOADS`]. The compiler also reads an import-only file for it.
+pub const IMPORT_MARK: &str = "import:";
+
+/// Returns the specifiers of the files that a Sass or Less file loads, in source order.
 ///
-/// A plain CSS import, a URL, a Sass built-in module and a specifier with interpolation load no file.
+/// Rules that load a file:
+/// - `@use`, `@forward` and `@include meta.load-css(...)` with a quoted literal (SCSS).
+///   The `meta` namespace can have any name. A computed argument gives no specifier.
+/// - `@import` of one or more quoted strings (SCSS, with [`IMPORT_MARK`] before each),
+///   or of one quoted string or `url(...)` (Less, with the options `reference`, `less`, `css`, `inline`).
+///
+/// The scanner skips block comments and line comments between the tokens of a rule and
+/// outside of rules. It skips the body of an unquoted `url(...)`, so a `//` in it starts no comment.
+/// A plain CSS import loads no file: a `url(...)`, a string followed by a media query or
+/// `supports(...)`, a name that ends with `.css`, a URL and an interpolated name.
 pub fn stylesheet_loads(source: &str, dialect: Dialect) -> Vec<String> {
-    let bytes = source.as_bytes();
-    let mut found = Vec::new();
-    let mut index = 0;
-    while index < bytes.len() {
-        match bytes[index] {
-            b'/' if bytes.get(index + 1) == Some(&b'*') => {
-                index = source[index + 2..]
-                    .find("*/")
-                    .map_or(bytes.len(), |end| index + 2 + end + 2);
-            }
-            b'/' if bytes.get(index + 1) == Some(&b'/') => {
-                index = source[index..]
-                    .find('\n')
-                    .map_or(bytes.len(), |end| index + end);
-            }
-            b'"' | b'\'' => index = string_end(bytes, index),
-            b'@' => {
-                let (rule, end) = rule_name(source, index + 1);
-                index = end;
-                match (rule, dialect) {
-                    ("use" | "forward", Dialect::Scss) => {
-                        let (specifier, end) = first_string(source, index);
-                        index = end;
-                        found.extend(specifier.filter(|text| loads_a_file(text, false)));
-                    }
-                    ("import", _) => {
-                        let (specifiers, options, end) = import_list(source, index, dialect);
-                        index = end;
-                        let as_css = options.split(',').any(|option| option.trim() == "css");
-                        let as_less = options.split(',').any(|option| option.trim() == "less");
-                        found.extend(
-                            specifiers
-                                .into_iter()
-                                .filter(|text| !as_css && loads_a_file(text, as_less)),
-                        );
-                    }
-                    _ => {}
-                }
-            }
-            _ => index += 1,
+    Scanner::new(source, dialect).scan()
+}
+
+struct Scanner<'s> {
+    source: &'s str,
+    bytes: &'s [u8],
+    dialect: Dialect,
+    #[cfg(test)]
+    reads: std::cell::Cell<usize>,
+}
+
+impl<'s> Scanner<'s> {
+    fn new(source: &'s str, dialect: Dialect) -> Self {
+        Self {
+            source,
+            bytes: source.as_bytes(),
+            dialect,
+            #[cfg(test)]
+            reads: std::cell::Cell::new(0),
         }
     }
-    found
+
+    fn at(&self, index: usize) -> Option<u8> {
+        #[cfg(test)]
+        self.reads.set(self.reads.get() + 1);
+        self.bytes.get(index).copied()
+    }
+
+    fn scan(&self) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut index = 0;
+        while let Some(byte) = self.at(index) {
+            index = match byte {
+                b'/' if self.at(index + 1) == Some(b'*') => self.block_comment_end(index),
+                b'/' if self.at(index + 1) == Some(b'/') => self.line_end(index),
+                b'"' | b'\'' => self.string_end(index).0,
+                b'@' => self.rule(index, &mut found),
+                b'u' | b'U' if self.is_url_start(index) => self.url(index).1,
+                _ => index + 1,
+            };
+        }
+        found
+    }
+
+    fn rule(&self, at: usize, found: &mut Vec<String>) -> usize {
+        let start = at + 1;
+        let mut end = start;
+        while self
+            .at(end)
+            .is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'-')
+        {
+            end += 1;
+        }
+        match (&self.source[start..end], self.dialect) {
+            ("use" | "forward", Dialect::Scss) => self.first_string(end, found),
+            ("include", Dialect::Scss) => self.include(end, found),
+            ("import", Dialect::Scss) => self.scss_import(end, found),
+            ("import", Dialect::Less) => self.less_import(end, found),
+            _ => end,
+        }
+    }
+
+    fn first_string(&self, from: usize, found: &mut Vec<String>) -> usize {
+        let at = self.trivia(from);
+        if !matches!(self.at(at), Some(b'"' | b'\'')) {
+            return at;
+        }
+        let Some((text, end)) = self.quoted(at) else {
+            return at + 1;
+        };
+        if loads_a_file(&text, true) {
+            found.push(text);
+        }
+        end
+    }
+
+    fn include(&self, from: usize, found: &mut Vec<String>) -> usize {
+        let mut at = self.trivia(from);
+        let (name, end) = self.identifier(at);
+        at = end;
+        if name != "load-css" {
+            if self.at(at) != Some(b'.') {
+                return at;
+            }
+            let (member, end) = self.identifier(at + 1);
+            if member != "load-css" {
+                return end;
+            }
+            at = end;
+        }
+        at = self.trivia(at);
+        if self.at(at) != Some(b'(') {
+            return at;
+        }
+        at = self.trivia(at + 1);
+        if !matches!(self.at(at), Some(b'"' | b'\'')) {
+            return at;
+        }
+        let Some((text, end)) = self.quoted(at) else {
+            return at + 1;
+        };
+        let after = self.trivia(end);
+        if matches!(self.at(after), Some(b',' | b')')) && loads_a_file(&text, true) {
+            found.push(text);
+        }
+        end
+    }
+
+    fn scss_import(&self, from: usize, found: &mut Vec<String>) -> usize {
+        let mut at = from;
+        loop {
+            at = self.trivia(at);
+            let after = match self.at(at) {
+                Some(b'"' | b'\'') => {
+                    let Some((text, end)) = self.quoted(at) else {
+                        return at + 1;
+                    };
+                    let after = self.trivia(end);
+                    let ends_rule = matches!(self.at(after), None | Some(b',' | b';' | b'}'));
+                    if ends_rule && loads_a_file(&text, false) {
+                        found.push(format!("{IMPORT_MARK}{text}"));
+                    }
+                    after
+                }
+                Some(b'u' | b'U') if self.is_url_start(at) => self.trivia(self.url(at).1),
+                _ => return at,
+            };
+            if self.at(after) != Some(b',') {
+                return after;
+            }
+            at = after + 1;
+        }
+    }
+
+    fn less_import(&self, from: usize, found: &mut Vec<String>) -> usize {
+        let mut at = self.trivia(from);
+        let mut options = "";
+        if self.at(at) == Some(b'(') {
+            let mut close = at + 1;
+            while self.at(close).is_some_and(|byte| byte != b')') {
+                close += 1;
+            }
+            options = &self.source[at + 1..close.min(self.bytes.len())];
+            at = self.trivia(close + 1);
+        }
+        let (text, end) = match self.at(at) {
+            Some(b'"' | b'\'') => match self.quoted(at) {
+                Some((text, end)) => (Some(text), end),
+                None => return at + 1,
+            },
+            Some(b'u' | b'U') if self.is_url_start(at) => self.url(at),
+            _ => return at,
+        };
+        let has = |name: &str| options.split(',').any(|option| option.trim() == name);
+        if let Some(text) = text {
+            if !has("css") && loads_a_file(&text, has("less") || has("inline")) {
+                found.push(text);
+            }
+        }
+        end
+    }
+
+    fn identifier(&self, from: usize) -> (&'s str, usize) {
+        let mut end = from;
+        while self.at(end).is_some_and(is_identifier_byte) {
+            end += 1;
+        }
+        (&self.source[from..end], end)
+    }
+
+    fn trivia(&self, from: usize) -> usize {
+        let mut index = from;
+        loop {
+            match self.at(index) {
+                Some(byte) if byte.is_ascii_whitespace() => index += 1,
+                Some(b'/') if self.at(index + 1) == Some(b'*') => {
+                    index = self.block_comment_end(index);
+                }
+                Some(b'/') if self.at(index + 1) == Some(b'/') => index = self.line_end(index),
+                _ => return index,
+            }
+        }
+    }
+
+    fn block_comment_end(&self, open: usize) -> usize {
+        let mut index = open + 2;
+        while self.at(index).is_some() {
+            if self.at(index) == Some(b'*') && self.at(index + 1) == Some(b'/') {
+                return index + 2;
+            }
+            index += 1;
+        }
+        self.bytes.len()
+    }
+
+    fn line_end(&self, from: usize) -> usize {
+        let mut index = from;
+        while self.at(index).is_some_and(|byte| byte != b'\n') {
+            index += 1;
+        }
+        index
+    }
+
+    fn string_end(&self, open: usize) -> (usize, bool) {
+        let quote = self.bytes[open];
+        let mut index = open + 1;
+        while let Some(byte) = self.at(index) {
+            match byte {
+                b'\\' => index += 2,
+                byte if byte == quote => return (index + 1, true),
+                b'\n' => return (index + 1, false),
+                _ => index += 1,
+            }
+        }
+        (self.bytes.len(), false)
+    }
+
+    fn quoted(&self, open: usize) -> Option<(String, usize)> {
+        let (end, closed) = self.string_end(open);
+        closed.then(|| (self.source[open + 1..end - 1].to_owned(), end))
+    }
+
+    fn is_url_start(&self, index: usize) -> bool {
+        let named = (0..4).all(|offset| {
+            self.at(index + offset)
+                .is_some_and(|byte| byte.eq_ignore_ascii_case(&b"url("[offset]))
+        });
+        named && (index == 0 || !is_identifier_byte(self.bytes[index - 1]))
+    }
+
+    fn url(&self, start: usize) -> (Option<String>, usize) {
+        let mut at = start + 4;
+        while self.at(at).is_some_and(|byte| byte.is_ascii_whitespace()) {
+            at += 1;
+        }
+        if matches!(self.at(at), Some(b'"' | b'\'')) {
+            let Some((text, end)) = self.quoted(at) else {
+                return (None, at + 1);
+            };
+            let mut close = end;
+            while self
+                .at(close)
+                .is_some_and(|byte| byte.is_ascii_whitespace())
+            {
+                close += 1;
+            }
+            let after = if self.at(close) == Some(b')') {
+                close + 1
+            } else {
+                end
+            };
+            return (Some(text), after);
+        }
+        let mut index = at;
+        let mut depth = 0usize;
+        while let Some(byte) = self.at(index) {
+            match byte {
+                b'\\' => index += 2,
+                b'#' if self.at(index + 1) == Some(b'{') => {
+                    depth += 1;
+                    index += 2;
+                }
+                b'}' if depth > 0 => {
+                    depth -= 1;
+                    index += 1;
+                }
+                b')' if depth == 0 => {
+                    let text = self.source[at..index].trim();
+                    return ((!text.is_empty()).then(|| text.to_owned()), index + 1);
+                }
+                _ => index += 1,
+            }
+        }
+        (None, self.bytes.len())
+    }
+}
+
+fn is_identifier_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'
 }
 
 pub(crate) fn extract_stylesheet_file(
@@ -110,109 +358,11 @@ pub(crate) fn extract_stylesheet_file(
     })
 }
 
-fn rule_name(source: &str, start: usize) -> (&str, usize) {
-    let length = source[start..]
-        .find(|character: char| !character.is_ascii_alphabetic() && character != '-')
-        .unwrap_or(source.len() - start);
-    (&source[start..start + length], start + length)
-}
-
-fn string_end(bytes: &[u8], open: usize) -> usize {
-    let quote = bytes[open];
-    let mut index = open + 1;
-    while index < bytes.len() {
-        match bytes[index] {
-            b'\\' => index += 2,
-            byte if byte == quote || byte == b'\n' => return index + 1,
-            _ => index += 1,
-        }
-    }
-    bytes.len()
-}
-
-fn quoted(source: &str, open: usize) -> Option<(String, usize)> {
-    let bytes = source.as_bytes();
-    let end = string_end(bytes, open);
-    (end > open + 1 && bytes.get(end - 1) == Some(&bytes[open]))
-        .then(|| (source[open + 1..end - 1].to_owned(), end))
-}
-
-fn skip_space(source: &str, from: usize) -> usize {
-    from + source[from..].len() - source[from..].trim_start().len()
-}
-
-fn first_string(source: &str, from: usize) -> (Option<String>, usize) {
-    let at = skip_space(source, from);
-    match source.as_bytes().get(at) {
-        Some(b'"' | b'\'') => match quoted(source, at) {
-            Some((text, end)) => (Some(text), end),
-            None => (None, at + 1),
-        },
-        _ => (None, at),
-    }
-}
-
-fn import_list(source: &str, from: usize, dialect: Dialect) -> (Vec<String>, String, usize) {
-    let mut specifiers = Vec::new();
-    let mut options = String::new();
-    let mut at = skip_space(source, from);
-    if dialect == Dialect::Less && source.as_bytes().get(at) == Some(&b'(') {
-        let close = source[at..]
-            .find(')')
-            .map_or(source.len(), |close| at + close);
-        options = source[at + 1..close.max(at + 1)].to_owned();
-        at = (close + 1).min(source.len());
-    }
-    loop {
-        at = skip_space(source, at);
-        let (specifier, end) = import_item(source, at);
-        let Some(specifier) = specifier else {
-            return (specifiers, options, end.max(at));
-        };
-        specifiers.push(specifier);
-        at = skip_space(source, end);
-        if dialect == Dialect::Scss && source.as_bytes().get(at) == Some(&b',') {
-            at += 1;
-        } else {
-            return (specifiers, options, at);
-        }
-    }
-}
-
-fn import_item(source: &str, at: usize) -> (Option<String>, usize) {
-    let rest = &source[at..];
-    match rest.as_bytes().first() {
-        Some(b'"' | b'\'') => match quoted(source, at) {
-            Some((text, end)) => (Some(text), end),
-            None => (None, at + 1),
-        },
-        _ if rest.len() >= 4 && rest.as_bytes()[..4].eq_ignore_ascii_case(b"url(") => {
-            let inner = skip_space(source, at + 4);
-            match source.as_bytes().get(inner) {
-                Some(b'"' | b'\'') => match quoted(source, inner) {
-                    Some((text, end)) => (
-                        Some(text),
-                        source[end..].find(')').map_or(end, |close| end + close + 1),
-                    ),
-                    None => (None, inner),
-                },
-                _ => (
-                    None,
-                    source[inner..]
-                        .find(')')
-                        .map_or(inner, |close| inner + close + 1),
-                ),
-            }
-        }
-        _ => (None, at),
-    }
-}
-
-fn loads_a_file(specifier: &str, as_less: bool) -> bool {
+fn loads_a_file(specifier: &str, reads_css: bool) -> bool {
     let has_scheme = specifier
         .split_once(':')
         .is_some_and(|(scheme, _)| !scheme.is_empty() && !scheme.contains('/'));
-    let plain_css = (specifier.ends_with(".css") && !as_less) || specifier.starts_with("//");
+    let plain_css = (specifier.ends_with(".css") && !reads_css) || specifier.starts_with("//");
     let interpolated = specifier.contains("#{") || specifier.contains("@{");
     !(specifier.is_empty() || has_scheme || plain_css || interpolated)
 }
@@ -238,7 +388,14 @@ mod tests {
             @use \"last\"\n";
         assert_eq!(
             stylesheet_loads(source, Dialect::Scss),
-            ["theme", "./colors", "tokens", "one", "./two", "last"]
+            [
+                "theme",
+                "./colors",
+                "tokens",
+                "import:one",
+                "import:./two",
+                "last"
+            ]
         );
     }
 
@@ -255,5 +412,108 @@ mod tests {
             stylesheet_loads(source, Dialect::Less),
             ["vars", "./mixins.less", "theme.css", "urlform.less"]
         );
+    }
+
+    fn loads(source: &str, dialect: Dialect) -> Vec<String> {
+        stylesheet_loads(source, dialect)
+    }
+
+    #[test]
+    fn a_comment_between_the_tokens_of_a_rule_keeps_the_specifier() {
+        let scss = "@import 'a', // c\n'b', /* c */ 'c';\n\
+            @use /* c */ 'd';\n@forward // c\n 'e' /* c */ show $x;\n@use 'f' as /* c */ g;\n";
+        assert_eq!(
+            loads(scss, Dialect::Scss),
+            ["import:a", "import:b", "import:c", "d", "e", "f"]
+        );
+        let less = "@import // c\n'a';\n@import (reference) /* c */ 'b';\n";
+        assert_eq!(loads(less, Dialect::Less), ["a", "b"]);
+    }
+
+    #[test]
+    fn a_literal_load_css_gives_a_specifier_under_any_namespace() {
+        let source = "@use 'sass:meta';\n@use 'sass:meta' as m;\n\
+            .a { @include meta.load-css('one'); @include m.load-css(\"two\", $with: (a: 1)); }\n\
+            .b { @include load-css('three'); @include meta.load-css($name); }\n\
+            .c { @include meta.load-css('four' + $x); @include meta.load-css('#{$y}'); }\n";
+        assert_eq!(loads(source, Dialect::Scss), ["one", "two", "three"]);
+    }
+
+    #[test]
+    fn an_unquoted_url_with_slashes_hides_nothing() {
+        let forms = [
+            ".a{b:url(http://x.invalid/y.png)} @import 'm';",
+            ".a{b:url(data:image/png;base64,AA//BB)} @import 'm';",
+            ".a{b:url(a\\)b//c)} @import 'm';",
+            ".a{b:url(#{$x}//y)} @import 'm';",
+            ".a{b:URL( http://x.invalid/y.png )}\n@import 'm';",
+        ];
+        for form in forms {
+            assert_eq!(loads(form, Dialect::Scss), ["import:m"], "{form}");
+            assert_eq!(loads(form, Dialect::Less), ["m"], "{form}");
+        }
+        for form in [
+            "@import url(foo), 'm';",
+            "@import url(#{$x}), 'm';",
+            "@import url(data:a//b), 'm';",
+        ] {
+            assert_eq!(loads(form, Dialect::Scss), ["import:m"], "{form}");
+        }
+    }
+
+    #[test]
+    fn a_plain_css_import_of_sass_gives_no_specifier() {
+        let forms = [
+            "@import url('theme');",
+            "@import url(theme);",
+            "@import 'theme' screen;",
+            "@import 'theme' screen and (min-width: 1px);",
+            "@import 'theme' supports(display: grid);",
+            "@import 'theme.css';",
+            "@import 'http://x.invalid/theme';",
+            "@import '//x.invalid/theme';",
+        ];
+        for form in forms {
+            assert_eq!(loads(form, Dialect::Scss), Vec::<String>::new(), "{form}");
+        }
+    }
+
+    #[test]
+    fn a_less_import_names_the_file_that_the_compiler_reads() {
+        let source =
+            "@import url(a.less);\n@import (inline) 'b.css';\n@import (less) url(c.css);\n\
+            @import (css) 'd.less';\n@import (reference) 'e.css';\n@import url(f.css);\n\
+            @import 'g' screen;\n@import (optional, reference) 'h';\n";
+        assert_eq!(
+            loads(source, Dialect::Less),
+            ["a.less", "b.css", "c.css", "g", "h"]
+        );
+    }
+
+    fn reads_of(source: &str, dialect: Dialect) -> usize {
+        let scanner = Scanner::new(source, dialect);
+        scanner.scan();
+        scanner.reads.get()
+    }
+
+    #[test]
+    fn the_scan_reads_each_byte_a_bounded_number_of_times() {
+        for (unit, dialect) in [
+            ("@import url(", Dialect::Scss),
+            ("@import url(", Dialect::Less),
+            ("@import (", Dialect::Less),
+            ("@use /*", Dialect::Scss),
+            ("@import 'a', url(", Dialect::Scss),
+            ("a{b:url(", Dialect::Scss),
+            ("@include meta.load-css(", Dialect::Scss),
+        ] {
+            let source = unit.repeat(20_000);
+            let reads = reads_of(&source, dialect);
+            assert!(
+                reads <= 8 * source.len(),
+                "{unit}: {reads} reads for {} bytes",
+                source.len()
+            );
+        }
     }
 }

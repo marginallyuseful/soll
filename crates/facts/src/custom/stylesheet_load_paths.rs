@@ -37,8 +37,19 @@ struct OptionsVisitor<'s> {
 
 impl<'a> Visit<'a> for OptionsVisitor<'_> {
     fn visit_object_property(&mut self, property: &ObjectProperty<'a>) {
-        if property.key.static_name().as_deref() == Some("preprocessorOptions") {
-            self.read_options(&property.value);
+        match property.key.static_name().as_deref() {
+            Some("preprocessorOptions") => self.read_options(&property.value),
+            Some("css")
+                if matches!(
+                    property.value,
+                    Expression::Identifier(_)
+                        | Expression::StaticMemberExpression(_)
+                        | Expression::CallExpression(_)
+                ) =>
+            {
+                self.computed("scss", &property.value);
+            }
+            _ => {}
         }
         walk::walk_object_property(self, property);
     }

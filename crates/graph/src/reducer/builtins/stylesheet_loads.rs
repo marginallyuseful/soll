@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use soll_core::path::normalize_path;
 use soll_core::{Diagnostic, ErrorCode, FileId, ModuleSpecifier};
 use soll_facts::custom::stylesheet_load_paths::stylesheet_load_paths;
-use soll_facts::stylesheet::{Dialect, STYLESHEET_LOADS};
+use soll_facts::stylesheet::{Dialect, IMPORT_MARK, STYLESHEET_LOADS};
 
 use crate::reducer::traits::GraphReducer;
 use crate::reducer::types::ReducerContext;
@@ -18,7 +18,9 @@ use crate::types::{EdgeKind, FileEdge};
 /// above the importer, in the order of the config. The first directory with a match wins,
 /// and the reducer links each match of that directory. Sass tries `name.scss`, `name.sass`,
 /// `name.css`, the same names with a leading underscore, then `name/index` and
-/// `name/_index` with those extensions. Less appends `.less` to a specifier. The reducer
+/// `name/_index` with those extensions. An `@import` also reads the import-only files
+/// `name.import.ext` and `_name.import.ext`, which the compiler uses in place of the plain
+/// file, so the reducer links both. `@use` and `@forward` never read them. Less appends `.less` to a specifier. The reducer
 /// only adds edges. An edge that another reducer added stays as it is.
 #[derive(Debug, Default)]
 pub struct StylesheetLoadEdgeReducer;
@@ -74,8 +76,12 @@ impl GraphReducer for StylesheetLoadEdgeReducer {
                     stages.extend(paths.iter().map(|path| join(&config.directory, path)));
                 }
             }
-            for specifier in loads {
-                link(ctx, *from, specifier, dialect, &stages);
+            for load in loads {
+                let (specifier, importing) = match load.strip_prefix(IMPORT_MARK) {
+                    Some(specifier) => (specifier, true),
+                    None => (load.as_str(), false),
+                };
+                link(ctx, *from, specifier, dialect, importing, &stages);
             }
         }
         drop_annotations(ctx);
@@ -87,19 +93,46 @@ fn config_paths(
     stylesheet_directories: &[String],
 ) -> Vec<ConfigPaths> {
     let mut found: Vec<(String, Vec<String>)> = Vec::new();
+    let mut unread: Vec<String> = Vec::new();
     for (_, fact) in ctx.facts.iter() {
         let path = fact.path.as_str();
         let name = path.rsplit('/').next().unwrap_or(path);
-        if !(name.starts_with("vite.config.") || name.starts_with("vitest.config.")) {
+        let read = name.starts_with("vite.config.") || name.starts_with("vitest.config.");
+        let other = !read && name.starts_with("vite") && name.contains(".config.");
+        if !(read || other) {
             continue;
         }
         let Ok(source) = ctx.vfs.read_to_string(&ctx.root.join(path)) else {
             continue;
         };
+        if other {
+            if source.contains("preprocessorOptions") {
+                unread.push(path.to_owned());
+            }
+            continue;
+        }
         let entries = stylesheet_load_paths(path, &source);
         if !entries.is_empty() {
             found.push((path.to_owned(), entries));
         }
+    }
+    unread.sort();
+    for file in unread {
+        let directory = parent_of(&file);
+        if !stylesheet_directories
+            .iter()
+            .any(|stylesheet| is_below(stylesheet, &directory))
+        {
+            continue;
+        }
+        ctx.diagnostics.push(
+            Diagnostic::new(
+                ErrorCode::UnresolvedImport,
+                "cannot read the load paths of css.preprocessorOptions in a config with this name; \
+                 a stylesheet that loads a file from them has no edge to it, so run the full suite",
+            )
+            .with_file(file),
+        );
     }
     found.sort_by(|left, right| left.0.cmp(&right.0));
     let mut configs: Vec<ConfigPaths> = Vec::new();
@@ -176,13 +209,14 @@ fn link(
     from: FileId,
     specifier: &str,
     dialect: Dialect,
+    importing: bool,
     stages: &[String],
 ) {
     if specifier.starts_with('/') {
         return;
     }
     for stage in stages {
-        let hits = lookup(ctx, stage, specifier, dialect);
+        let hits = lookup(ctx, stage, specifier, dialect, importing);
         if hits.is_empty() {
             continue;
         }
@@ -213,6 +247,7 @@ fn lookup(
     directory: &str,
     specifier: &str,
     dialect: Dialect,
+    importing: bool,
 ) -> Vec<String> {
     let base = join(directory, specifier);
     let (parent, name) = base
@@ -234,27 +269,63 @@ fn lookup(
     match dialect {
         Dialect::Less => existing(vec![base.clone(), format!("{base}.less")]),
         Dialect::Scss => {
-            let has_extension = [".scss", ".sass", ".css"]
-                .iter()
-                .any(|extension| name.ends_with(extension));
-            let files = if has_extension {
-                vec![at(name), at(&format!("_{name}"))]
-            } else {
-                sass_names(name).into_iter().map(|file| at(&file)).collect()
+            let extension = [".scss", ".sass", ".css"]
+                .into_iter()
+                .find(|extension| name.ends_with(extension));
+            let files = match extension {
+                Some(extension) => {
+                    let mut files = vec![at(name), at(&format!("_{name}"))];
+                    if importing && extension != ".css" {
+                        let stem = &name[..name.len() - extension.len()];
+                        files.extend(
+                            import_only_names(stem, &[&extension[1..]]).map(|file| at(&file)),
+                        );
+                    }
+                    files
+                }
+                None => {
+                    let mut files: Vec<String> =
+                        sass_names(name).into_iter().map(|file| at(&file)).collect();
+                    if importing {
+                        files.extend(
+                            import_only_names(name, &SASS_EXTENSIONS).map(|file| at(&file)),
+                        );
+                    }
+                    files
+                }
             };
             let found = existing(files);
-            if !found.is_empty() || has_extension {
+            if !found.is_empty() || extension.is_some() {
                 return found;
             }
+            let mut index_files: Vec<String> = sass_names("index")
+                .into_iter()
+                .chain(sass_names("_index"))
+                .collect();
+            if importing {
+                index_files.extend(import_only_names("index", &SASS_EXTENSIONS));
+            }
             existing(
-                sass_names("index")
+                index_files
                     .into_iter()
-                    .chain(sass_names("_index"))
                     .map(|file| format!("{base}/{file}"))
                     .collect(),
             )
         }
     }
+}
+
+const SASS_EXTENSIONS: [&str; 3] = ["scss", "sass", "css"];
+
+fn import_only_names<'a>(
+    stem: &'a str,
+    extensions: &'a [&'a str],
+) -> impl Iterator<Item = String> + 'a {
+    ["", "_"].into_iter().flat_map(move |prefix| {
+        extensions
+            .iter()
+            .map(move |extension| format!("{prefix}{stem}.import.{extension}"))
+    })
 }
 
 fn sass_names(name: &str) -> Vec<String> {
