@@ -38,7 +38,7 @@ use crate::reducer::types::{ReducerContext, SpecifierResolution};
 ///
 /// Defined locally because the parser crate's `RUST_KIND` constant is private.
 /// The key name and tag must match the parser's definition exactly.
-const RUST_KIND: AnnotationKey<HashMap<String, String>> =
+pub(crate) const RUST_KIND: AnnotationKey<HashMap<String, String>> =
     AnnotationKey::new("rust.kind", TypeTag::HashMapStringString);
 
 /// Typed annotation key for Rust `#[path = "..."]` overrides.

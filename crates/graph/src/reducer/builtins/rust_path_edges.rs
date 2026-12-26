@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use soll_core::path::{normalize_path, RootRelativePath};
@@ -9,7 +9,7 @@ use soll_resolver::cargo_targets::{cargo_targets, package_dir_of, TargetKind};
 use soll_resolver::rust::{DepScope, RustImportKind, RustResolver};
 use soll_resolver::types::ResolvedModule;
 
-use crate::reducer::builtins::rust::{workspace_crates_of, CrateInfo, CrateMap};
+use crate::reducer::builtins::rust::{workspace_crates_of, CrateInfo, CrateMap, RUST_KIND};
 use crate::reducer::traits::GraphReducer;
 use crate::reducer::types::ReducerContext;
 use crate::types::{EdgeKind, FileEdge};
@@ -61,8 +61,9 @@ impl GraphReducer for RustPathEdgeReducer {
             );
             let mut resolvers: HashMap<PathBuf, (RustResolver, HashMap<String, PathBuf>)> =
                 HashMap::new();
+            let mut trees: HashMap<PathBuf, HashSet<FileId>> = HashMap::new();
             for item in &pending {
-                add_edges(ctx, &crate_map, &mut resolvers, item);
+                add_edges(ctx, &crate_map, &mut resolvers, &mut trees, item);
             }
         }
         drop_annotations(ctx);
@@ -73,6 +74,7 @@ fn add_edges(
     ctx: &mut ReducerContext<'_>,
     crate_map: &CrateMap,
     resolvers: &mut HashMap<PathBuf, (RustResolver, HashMap<String, PathBuf>)>,
+    trees: &mut HashMap<PathBuf, HashSet<FileId>>,
     item: &Pending,
 ) {
     let Some(crate_info) = crate_map.find_owning_crate(&item.from_rel) else {
@@ -97,7 +99,7 @@ fn add_edges(
                     ctx.vfs,
                 ) {
                     Ok(ResolvedModule::Source { path, .. }) => vec![path],
-                    _ => item_owners(ctx, crate_info, specifier, &from_abs, kind, resolver),
+                    _ => item_owners(ctx, crate_info, specifier, &from_abs, kind, resolver, trees),
                 }
             })
         };
@@ -134,6 +136,7 @@ fn item_owners(
     from_abs: &Path,
     kind: RustImportKind,
     resolver: &RustResolver,
+    trees: &mut HashMap<PathBuf, HashSet<FileId>>,
 ) -> Vec<PathBuf> {
     match resolver.module_file_of_item(specifier, from_abs, kind, ctx.vfs) {
         Some(root) if kind == RustImportKind::CrateRelative => {
@@ -148,11 +151,77 @@ fn item_owners(
                     .cloned()
                     .collect::<Vec<_>>(),
             );
-            owners
+            owners_declaring(ctx, owners, from_abs, trees)
         }
         Some(owner) => vec![owner],
         None => Vec::new(),
     }
+}
+
+fn owners_declaring(
+    ctx: &ReducerContext<'_>,
+    owners: Vec<PathBuf>,
+    from_abs: &Path,
+    trees: &mut HashMap<PathBuf, HashSet<FileId>>,
+) -> Vec<PathBuf> {
+    let Some(from_rel) = RootRelativePath::from_absolute(&normalize_path(from_abs), ctx.root)
+    else {
+        return owners;
+    };
+    let from = ctx.interner.lookup(from_rel.as_str()).map(FileId::new);
+    let Some(from) = from else {
+        return owners;
+    };
+    let declaring: Vec<PathBuf> = owners
+        .iter()
+        .filter(|owner| {
+            trees
+                .entry((*owner).clone())
+                .or_insert_with(|| module_tree(ctx, owner))
+                .contains(&from)
+        })
+        .cloned()
+        .collect();
+    if declaring.is_empty() {
+        owners
+    } else {
+        declaring
+    }
+}
+
+fn module_tree(ctx: &ReducerContext<'_>, root_file: &Path) -> HashSet<FileId> {
+    let mut tree = HashSet::new();
+    let Some(root_rel) = RootRelativePath::from_absolute(&normalize_path(root_file), ctx.root)
+    else {
+        return tree;
+    };
+    let Some(root_id) = ctx.interner.lookup(root_rel.as_str()).map(FileId::new) else {
+        return tree;
+    };
+    let mut stack = vec![root_id];
+    while let Some(file) = stack.pop() {
+        if !tree.insert(file) {
+            continue;
+        }
+        let Some(fact) = ctx.facts.get(file) else {
+            continue;
+        };
+        let kinds: Option<HashMap<String, String>> = fact.annotations.get(&RUST_KIND);
+        let Some(kinds) = kinds else {
+            continue;
+        };
+        for edge in ctx.graph.imports(file) {
+            let declares_module = edge
+                .raw_specifier
+                .and_then(|id| ctx.interner.get(id.0))
+                .and_then(|specifier| kinds.get(specifier))
+                .is_some_and(|kind| kind == "ModDeclaration");
+            if declares_module {
+                stack.push(edge.to);
+            }
+        }
+    }
+    tree
 }
 
 fn bin_target_root(ctx: &ReducerContext<'_>, from_abs: &Path, reference: &str) -> Option<PathBuf> {
