@@ -664,6 +664,26 @@ fn find_cfg_condition(attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Option<
 /// The path value is the content of the string literal — e.g. for
 /// `#[path = "custom_path.rs"]` the returned string is `"custom_path.rs"` (no
 /// surrounding quote characters).
+fn cfg_attr_path(tree: tree_sitter::Node<'_>, source: &[u8]) -> Option<String> {
+    let tokens: Vec<tree_sitter::Node<'_>> = {
+        let mut cur = tree.walk();
+        tree.children(&mut cur).collect()
+    };
+    tokens.windows(3).find_map(|window| {
+        let [name, equals, value] = window else {
+            return None;
+        };
+        let is_path_key = name.utf8_text(source).ok() == Some("path")
+            && equals.utf8_text(source).ok() == Some("=")
+            && value.kind() == "string_literal";
+        if !is_path_key {
+            return None;
+        }
+        let raw = value.utf8_text(source).ok()?;
+        Some(raw.trim_matches('"').to_owned())
+    })
+}
+
 fn find_path_override(attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Option<String> {
     for attr_item in attrs {
         // Collect children of the attribute_item to find the inner `attribute` node.
@@ -691,6 +711,16 @@ fn find_path_override(attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Option<
             Ok(t) => t,
             Err(_) => continue,
         };
+        if name_text == "cfg_attr" {
+            if let Some(path) = attr_children
+                .iter()
+                .find(|n| n.kind() == "token_tree")
+                .and_then(|tree| cfg_attr_path(*tree, source))
+            {
+                return Some(path);
+            }
+            continue;
+        }
         if name_text != "path" {
             continue;
         }
