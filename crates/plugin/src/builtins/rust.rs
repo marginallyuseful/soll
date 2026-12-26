@@ -9,11 +9,13 @@ use std::collections::HashSet;
 use soll_facts::custom::rust_cfg::RustCfgCollector;
 use soll_facts::custom::rust_includes::RustIncludeCollector;
 use soll_facts::custom::rust_macro_use::RustMacroUseCollector;
+use soll_facts::custom::rust_path_refs::RustPathRefCollector;
 use soll_facts::custom::rust_test::RustTestDetector;
 use soll_facts::custom::rust_visibility::RustVisibilityCollector;
 use soll_facts::custom::traits::FactCollector;
 use soll_graph::reducer::builtins::rust::RustReducer;
 use soll_graph::reducer::builtins::rust_include_edges::RustIncludeEdgeReducer;
+use soll_graph::reducer::builtins::rust_path_edges::RustPathEdgeReducer;
 use soll_graph::reducer::builtins::rust_test_filter::RustTestFilterEnricher;
 use soll_graph::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 
@@ -62,6 +64,12 @@ impl Plugin for RustPlugin {
                 default_enabled: true,
             },
             PluginFeature {
+                name: "path-edges".to_string(),
+                description: "Add import edges for Rust paths named without a top-level use"
+                    .to_string(),
+                default_enabled: true,
+            },
+            PluginFeature {
                 name: "test-filters".to_string(),
                 description: "Enrich graph nodes with Rust test-filter metadata".to_string(),
                 default_enabled: true,
@@ -86,6 +94,9 @@ impl Plugin for RustPlugin {
         if enabled.contains("include-edges") {
             collectors.push(Box::new(RustIncludeCollector::new()));
         }
+        if enabled.contains("path-edges") {
+            collectors.push(Box::new(RustPathRefCollector::new()));
+        }
         collectors
     }
 
@@ -100,6 +111,9 @@ impl Plugin for RustPlugin {
         let mut reducers: Vec<Box<dyn GraphReducer>> = Vec::new();
         if enabled.contains("include-edges") {
             reducers.push(Box::new(RustIncludeEdgeReducer::new()));
+        }
+        if enabled.contains("path-edges") {
+            reducers.push(Box::new(RustPathEdgeReducer::new()));
         }
         reducers
     }
@@ -124,10 +138,10 @@ mod tests {
     }
 
     #[test]
-    fn features_returns_six_with_correct_defaults() {
+    fn features_returns_seven_with_correct_defaults() {
         let plugin = RustPlugin;
         let features = plugin.features();
-        assert_eq!(features.len(), 6);
+        assert_eq!(features.len(), 7);
 
         let names: Vec<&str> = features.iter().map(|f| f.name.as_str()).collect();
         assert!(names.contains(&"cfg-propagation"));
@@ -136,6 +150,7 @@ mod tests {
         assert!(names.contains(&"visibility"));
         assert!(names.contains(&"test-filters"));
         assert!(names.contains(&"include-edges"));
+        assert!(names.contains(&"path-edges"));
 
         // All features are enabled by default.
         for feat in &features {
@@ -152,10 +167,20 @@ mod tests {
         let plugin = RustPlugin;
         let all: HashSet<String> = plugin.features().into_iter().map(|f| f.name).collect();
 
-        assert_eq!(plugin.fact_collectors(&all).len(), 5);
+        assert_eq!(plugin.fact_collectors(&all).len(), 6);
         assert_eq!(plugin.specifier_reducers(&all).len(), 1);
-        assert_eq!(plugin.graph_reducers(&all).len(), 1);
+        assert_eq!(plugin.graph_reducers(&all).len(), 2);
         assert_eq!(plugin.enrichment_reducers(&all).len(), 1);
+    }
+
+    #[test]
+    fn path_edges_disabled_drops_its_collector_and_its_graph_reducer() {
+        let plugin = RustPlugin;
+        let mut enabled: HashSet<String> = plugin.features().into_iter().map(|f| f.name).collect();
+        enabled.remove("path-edges");
+
+        assert_eq!(plugin.fact_collectors(&enabled).len(), 5);
+        assert_eq!(plugin.graph_reducers(&enabled).len(), 1);
     }
 
     #[test]

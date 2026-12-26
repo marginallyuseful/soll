@@ -1,0 +1,294 @@
+mod common;
+
+use std::collections::{BTreeMap, HashMap};
+
+use common::collect_for_test;
+use soll_core::{DiagnosticBag, FileId, Interner, RootRelativePath};
+use soll_facts::custom::rust_path_refs::{RustPathRefCollector, RUST_PATH_REFS};
+use soll_facts::custom::traits::{AstContext, CollectorContext};
+
+fn path_refs(source: &str) -> BTreeMap<String, String> {
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .expect("tree-sitter-rust grammar must load");
+    let tree = parser.parse(source, None).expect("tree");
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let path = RootRelativePath::new("src/unit.rs".to_string());
+    let file_id = FileId::from_root_relative(&path, &mut interner);
+    let ctx = CollectorContext {
+        ast: AstContext::Rust { tree: &tree },
+        source,
+        path: &path,
+        file_id,
+        imports: &[],
+    };
+    let output = collect_for_test(
+        &RustPathRefCollector::new(),
+        &ctx,
+        &mut interner,
+        &mut diagnostics,
+    );
+    let refs: HashMap<String, String> = output.annotations.get(&RUST_PATH_REFS).unwrap_or_default();
+    refs.into_iter().collect()
+}
+
+fn refs(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
+    entries
+        .iter()
+        .map(|(path, kind)| (path.to_string(), kind.to_string()))
+        .collect()
+}
+
+#[test]
+fn rust_path_refs_record_a_full_path_in_an_expression() {
+    let found = path_refs("fn t() { let x = basec::util::f(); }");
+
+    assert_eq!(found, refs(&[("basec::util::f", "ExternCrate")]));
+}
+
+#[test]
+fn rust_path_refs_record_a_global_path_without_the_leading_separator() {
+    let found = path_refs("fn t() { ::basec::util::f(); }");
+
+    assert_eq!(found, refs(&[("basec::util::f", "ExternCrate")]));
+}
+
+#[test]
+fn rust_path_refs_record_a_path_with_a_turbofish() {
+    let found = path_refs("fn t() { basec::util::f::<i32>(); }");
+
+    assert_eq!(found, refs(&[("basec::util::f", "ExternCrate")]));
+}
+
+#[test]
+fn rust_path_refs_skip_the_paths_in_macro_arguments() {
+    let found = path_refs(
+        "fn t() {\n    assert_eq!(basec::util::f(), 1);\n    let v = vec![basec::util::g()];\n    \
+         println!(\"{}\", basec::other::h());\n}",
+    );
+
+    assert_eq!(found, refs(&[]));
+}
+
+#[test]
+fn rust_path_refs_skip_the_paths_in_a_macro_rules_body() {
+    let found = path_refs(
+        "macro_rules! call_it {\n    () => { basec::util::f() };\n    (c) => { $crate::a::f() };\n}",
+    );
+
+    assert_eq!(found, refs(&[]));
+}
+
+#[test]
+fn rust_path_refs_record_crate_self_and_super_paths() {
+    let found = path_refs("fn t() { crate::a::f(); self::b::g(); super::c::h(); }");
+
+    assert_eq!(
+        found,
+        refs(&[
+            ("crate::a::f", "CrateRelative"),
+            ("self::b::g", "SelfRelative"),
+            ("super::c::h", "SuperRelative"),
+        ])
+    );
+}
+
+#[test]
+fn rust_path_refs_record_the_paths_in_type_and_trait_positions() {
+    let found = path_refs(
+        "struct X;\nimpl basec::util::Tr for X {}\nfn f(a: &dyn other::Tr, b: Option<basec::util::U>) {}\n\
+         struct S { field: third::Ty }",
+    );
+
+    assert_eq!(
+        found,
+        refs(&[
+            ("basec::util::Tr", "ExternCrate"),
+            ("other::Tr", "ExternCrate"),
+            ("basec::util::U", "ExternCrate"),
+            ("third::Ty", "ExternCrate"),
+        ])
+    );
+}
+
+#[test]
+fn rust_path_refs_record_the_trait_of_a_qualified_path() {
+    let found = path_refs("fn t() { <X as basec::util::Tr>::f(); }");
+
+    assert_eq!(found, refs(&[("basec::util::Tr", "ExternCrate")]));
+}
+
+#[test]
+fn rust_path_refs_record_the_path_of_an_attribute_and_skip_the_paths_in_a_derive() {
+    let found = path_refs(
+        "#[basec::util::attr]\nfn marked() {}\n#[derive(Clone, basec::util::Derive)]\nstruct S;",
+    );
+
+    assert_eq!(found, refs(&[("basec::util::attr", "ExternCrate")]));
+}
+
+#[test]
+fn rust_path_refs_skip_a_path_in_the_string_argument_of_an_attribute() {
+    let found = path_refs(
+        "struct S {\n    #[serde(with = \"basec::util\")]\n    v: i32,\n    #[serde(default = \"crate::a::dflt\")]\n    w: i32,\n}",
+    );
+
+    assert_eq!(found, refs(&[]));
+}
+
+#[test]
+fn rust_path_refs_skip_a_path_in_the_arguments_of_a_test_case_attribute() {
+    let found = path_refs("#[test_case(basec::util::f() => 1)]\nfn t(x: i32) -> i32 { x }");
+
+    assert_eq!(found, refs(&[]));
+}
+
+#[test]
+fn rust_path_refs_record_a_use_declaration_inside_a_function_body() {
+    let found = path_refs(
+        "fn t() {\n    use crate::helper::h;\n    use crate::{a::f, b::g as gg};\n    use crate::c::*;\n}",
+    );
+
+    assert_eq!(
+        found,
+        refs(&[
+            ("crate::helper::h", "CrateRelative"),
+            ("crate::a::f", "CrateRelative"),
+            ("crate::b::g", "CrateRelative"),
+            ("crate::c", "CrateRelative"),
+        ])
+    );
+}
+
+#[test]
+fn rust_path_refs_record_a_use_declaration_inside_an_inline_module() {
+    let found = path_refs(
+        "#[cfg(test)]\nmod tests {\n    use crate::helper::h;\n    use super::*;\n    use basec::util::f;\n}",
+    );
+
+    assert_eq!(
+        found,
+        refs(&[
+            ("crate::helper::h", "CrateRelative"),
+            ("basec::util::f", "ExternCrate"),
+        ])
+    );
+}
+
+#[test]
+fn rust_path_refs_leave_a_top_level_use_declaration_to_the_parser() {
+    let found = path_refs("use crate::helper::h;\nuse basec::util::f;\nfn t() {}");
+
+    assert_eq!(found, refs(&[]));
+}
+
+#[test]
+fn rust_path_refs_count_the_super_steps_from_the_file_module() {
+    let found = path_refs(
+        "mod tests {\n    fn a() { super::a::f(); }\n    fn b() { super::super::b::g(); }\n    \
+         fn c() { self::c::h(); }\n    mod deeper {\n        fn d() { super::super::super::d::i(); }\n    }\n}",
+    );
+
+    assert_eq!(
+        found,
+        refs(&[
+            ("super::b::g", "SuperRelative"),
+            ("super::d::i", "SuperRelative"),
+        ])
+    );
+}
+
+#[test]
+fn rust_path_refs_skip_standard_library_primitive_type_and_type_paths() {
+    let found = path_refs(
+        "fn t<T: Default>() {\n    let _ = std::collections::HashMap::<u8, u8>::new();\n    \
+         let _ = core::mem::size_of::<u8>();\n    let _ = alloc::vec::Vec::<u8>::new();\n    \
+         let _ = Vec::<u8>::new();\n    let _ = u32::MAX;\n    let _ = f64::from(1u8);\n    \
+         let _ = Option::Some(1);\n    let _ = T::default();\n    let _ = Self::new();\n    \
+         let _ = Color::Red;\n}",
+    );
+
+    assert_eq!(found, refs(&[]));
+}
+
+#[test]
+fn rust_path_refs_skip_a_local_variable_and_a_method_call() {
+    let found = path_refs(
+        "fn t() {\n    let basec = 1;\n    let util = basec + 1;\n    let v = (0..util).collect::<Vec<_>>();\n    \
+         let n = v.len();\n}",
+    );
+
+    assert_eq!(found, refs(&[]));
+}
+
+#[test]
+fn rust_path_refs_are_empty_for_a_file_without_paths() {
+    let found = path_refs("fn t() {}");
+
+    assert_eq!(found, refs(&[]));
+}
+
+#[test]
+fn rust_path_refs_record_the_binary_of_an_env_macro() {
+    let found = path_refs("fn t() { let p = env!(\"CARGO_BIN_EXE_alpha\"); }");
+
+    assert_eq!(found, refs(&[("CARGO_BIN_EXE_alpha", "BinExe")]));
+}
+
+#[test]
+fn rust_path_refs_record_the_binary_of_an_option_env_macro() {
+    let found = path_refs("fn t() { let p = option_env!(\"CARGO_BIN_EXE_alpha\"); }");
+
+    assert_eq!(found, refs(&[("CARGO_BIN_EXE_alpha", "BinExe")]));
+}
+
+#[test]
+fn rust_path_refs_record_the_binary_of_an_env_macro_in_the_argument_of_a_macro() {
+    let found = path_refs(
+        "fn t() { assert!(std::process::Command::new(env!(\"CARGO_BIN_EXE_my-tool\")).status().is_ok()); }",
+    );
+
+    assert_eq!(found, refs(&[("CARGO_BIN_EXE_my-tool", "BinExe")]));
+}
+
+#[test]
+fn rust_path_refs_record_the_binary_of_an_env_macro_in_a_macro_rules_body() {
+    let found = path_refs(
+        "macro_rules! exe { () => { env!(\"CARGO_BIN_EXE_alpha\") }; }\nfn t() { let _ = exe!(); }",
+    );
+
+    assert_eq!(found, refs(&[("CARGO_BIN_EXE_alpha", "BinExe")]));
+}
+
+#[test]
+fn rust_path_refs_record_no_binary_for_other_env_macros_or_strings() {
+    let found = path_refs(
+        "fn t() {\n    let a = env!(\"CARGO_MANIFEST_DIR\");\n    let b = \"alpha\";\n    \
+         let c = option_env!(\"CARGO_BIN_NAME\");\n    let d = \"CARGO_BIN_EXE_\";\n}\n",
+    );
+
+    assert_eq!(found, refs(&[]));
+}
+
+#[test]
+fn rust_path_refs_join_the_prefixes_of_nested_use_lists_in_a_function_body() {
+    let found = path_refs("fn t() { use basec::{util::{f, g::h}, other::*}; }");
+
+    assert_eq!(
+        found,
+        refs(&[
+            ("basec::util::f", "ExternCrate"),
+            ("basec::util::g::h", "ExternCrate"),
+            ("basec::other", "ExternCrate"),
+        ])
+    );
+}
+
+#[test]
+fn rust_path_refs_record_the_path_after_a_bracketed_type() {
+    let found = path_refs("fn t() { <T>::a::b(); let _: Vec<basec::util::T> = <T>::x::y(); }");
+
+    assert_eq!(found, refs(&[("basec::util::T", "ExternCrate")]));
+}
