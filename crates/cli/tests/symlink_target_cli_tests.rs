@@ -236,3 +236,115 @@ fn a_symlinked_folder_gives_the_same_selection_in_a_warm_run_and_without_cache()
     edit(root, "lib/a.ts");
     warm_equals_cold(root, "lib/a.ts", "test");
 }
+
+fn folder_repository(specifier: &str) -> TempDir {
+    let repository = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let root = repository.path();
+    write(root, "soll.toml", SOLL_TOML);
+    write(root, "tsconfig.json", TSCONFIG);
+    write(root, "src/real/a.ts", "export const a = 1;\n");
+    write(root, "src/real/index.ts", "export const i = 1;\n");
+    link(root, "real", "src/linkdir");
+    write(
+        root,
+        TEST_FILE,
+        &format!(
+            "import {{ a }} from '{specifier}';\ntest('k', () => {{ expect(a).toBe(1); }});\n"
+        ),
+    );
+    git(root, &["init", "--quiet"]);
+    commit(root);
+    repository
+}
+
+fn folder_case(specifier: &str, task: &str) {
+    let repository = folder_repository(specifier);
+    let root = repository.path();
+    let cold = affected(root, "src/real/a.ts", task, true);
+    assert!(cold.contains(TEST_FILE), "task {task}: {cold:?}");
+    affected(root, "src/real/a.ts", task, false);
+    edit(root, "src/real/a.ts");
+    let warm = warm_equals_cold(root, "src/real/a.ts", task);
+    assert!(warm.contains(TEST_FILE), "task {task}: {warm:?}");
+}
+
+#[test]
+fn a_test_behind_a_symlinked_folder_is_selected_for_the_test_task() {
+    folder_case("../src/linkdir/a", "test");
+}
+
+#[test]
+fn a_test_behind_a_symlinked_folder_is_selected_for_the_default_task() {
+    folder_case("../src/linkdir/a", "typecheck");
+}
+
+#[test]
+fn a_test_behind_a_symlinked_folder_is_selected_with_an_extension() {
+    folder_case("../src/linkdir/a.ts", "test");
+}
+
+#[test]
+fn a_test_behind_a_symlinked_folder_is_selected_for_a_dot_segment_path() {
+    folder_case("../src/./linkdir/../linkdir/a", "test");
+}
+
+#[test]
+fn the_edge_of_main_stays_next_to_the_edge_through_a_symlinked_folder() {
+    let repository = folder_repository("../src/linkdir/a");
+    let root = repository.path();
+    write(
+        root,
+        TEST_FILE,
+        "import { a } from '../src/real/a';\nimport { b } from '../src/linkdir/a';\ntest('k', () => { expect(a + b).toBe(2); });\n",
+    );
+    commit(root);
+    let graph = edges(root, TEST_FILE);
+    let literal = (TEST_FILE.to_string(), "src/real/a.ts".to_string());
+    assert!(graph.contains(&literal), "the edge of main is gone: {graph:?}");
+    let value = envelope(root, &["inspect", TEST_FILE]);
+    let count = value["data"]["edges"]
+        .as_array()
+        .expect("edges")
+        .iter()
+        .filter(|edge| edge["to"] == "src/real/a.ts")
+        .count();
+    assert_eq!(count, 1, "{value}");
+    assert!(affected(root, "src/real/a.ts", "test", true).contains(TEST_FILE));
+}
+
+#[test]
+fn an_alias_that_another_reducer_resolves_keeps_its_edge() {
+    let repository = folder_repository("@app/real/a");
+    let root = repository.path();
+    let graph = edges(root, TEST_FILE);
+    let literal = (TEST_FILE.to_string(), "src/real/a.ts".to_string());
+    assert!(graph.contains(&literal), "the edge of main is gone: {graph:?}");
+    assert!(affected(root, "src/real/a.ts", "test", true).contains(TEST_FILE));
+}
+
+#[test]
+fn a_symlinked_folder_that_points_outside_the_repository_adds_no_edge() {
+    let outside = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    write(outside.path(), "a.ts", "export const a = 3;\n");
+    let repository = folder_repository("../src/linkdir/a");
+    let root = repository.path();
+    link(root, outside.path(), "src/linkdir");
+    commit(root);
+    let graph = edges(root, TEST_FILE);
+    assert!(
+        graph.iter().all(|(_, to)| to == "tsconfig.json" || !to.contains("a.ts")),
+        "{graph:?}"
+    );
+    assert!(!affected(root, "src/real/a.ts", "test", true).contains(TEST_FILE));
+}
+
+#[test]
+fn a_symlinked_folder_that_changes_its_target_follows_the_new_target() {
+    let repository = folder_repository("../src/linkdir/a");
+    let root = repository.path();
+    write(root, "src/other/a.ts", "export const a = 5;\n");
+    link(root, "other", "src/linkdir");
+    commit(root);
+    assert!(affected(root, "src/other/a.ts", "test", true).contains(TEST_FILE));
+    assert!(!affected(root, "src/real/a.ts", "test", true).contains(TEST_FILE));
+}
