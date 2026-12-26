@@ -105,12 +105,15 @@ The base is `--base`, or `HEAD`, or the parent of `HEAD` when `HEAD` has the cha
    It walks up from each changed, added or removed entry to the members, in the base graph and in the head graph.
    The version line of a member entry is ignored, because the manifest change of the member selects it.
    The version line of a path package that is not a member of a read workspace selects its dependents.
+   A dependency string without a source names the entry without a source when several entries have the same name and version, as Cargo writes it for a path package.
 2. `Cargo.toml`: a changed requirement, feature, `default-features`, `optional`, rename, `git`, `path` or `[workspace.dependencies]` entry starts at that dependency.
    Features unify over the workspace, so the walk selects all members that reach the dependency, also when `Cargo.lock` does not change.
    A change of `features` or `default-features`, a dependency that is added or removed, and a `dep/feature` entry of a `[features]` table, also when the entry is reached through other features of the member, can enable features on the packages below the dependency.
    So the walk also starts at each package below the dependency, in the base graph and in the head graph.
    A workspace without a `Cargo.lock` does not know these packages for a registry dependency, and a change of that kind selects every test.
    An entry of `[workspace.dependencies]` that no member inherits does not start a walk.
+   The walk stops at a member that reaches a changed package only by dev dependencies. It selects that member and not its dependents, because a dependent does not build the dev dependencies of the packages below it.
+   A change of a dev dependency declaration selects the declaring member without its dependents, and the members that reach the dependency.
 3. A change of the `[package]`, `[lib]`, `[bin]`, `[test]`, `[bench]` or `[example]` table of a member, including a version-only change, selects the member and its dependents.
    This holds for the root package too: its tests are the files that are not in another member and not in an excluded directory.
    A `[workspace.package]` key selects the members that inherit it.
@@ -118,7 +121,10 @@ The base is `--base`, or `HEAD`, or the parent of `HEAD` when `HEAD` has the cha
 4. A change that is not a dependency and can affect every build selects every test: `[profile]`, `resolver`, the edition of a root package with no explicit resolver, `members`, `exclude`, `default-members`, `[workspace.metadata]`, a `[workspace.lints]` table of a build tool, an unknown table, `rust-toolchain` and `.cargo/config`.
    `[patch]` and `[replace]` start at the replaced dependency when the base graph and the head graph both have it, and select every test when one has not.
 
-A file that does not parse, a manifest with no base text, a lock that does not list a member, a lock dependency that does not resolve and a dependency that no graph has select every test.
+A `Cargo.toml` or `Cargo.lock` that the commit adds has an empty base text. All its entries count as added.
+`cargo nextest-soll` reads only Cargo files, `build.rs` and the Rust build configuration. A change of `package.json`, a JS lock file or a Bazel file selects no Rust test.
+
+A file that does not parse, a manifest with no base text because the base commit cannot be read, a lock that does not list a member, a lock dependency that does not resolve and a dependency that no graph has select every test.
 The deopt record in `data.deopts` has the reason, which starts with `rule 1` to `rule 4`.
 
 The graph comes from `Cargo.lock`.
@@ -132,6 +138,7 @@ Known limits:
 - A source file of a path package outside the workspaces that soll reads is not a manifest change. The import graph does not select the tests that depend on it.
 - `soll-napi` and `soll-jni` read the base with their own code. They keep the select-all result for a changed `Cargo.toml` or `Cargo.lock`.
 - A `Cargo.lock` change that adds an entry can enable features on a package below it, for example `syn`, through feature unification of a build of the whole workspace. Soll selects the members that reach the added entry, not the members that reach only the packages below it. The tests of the other members run with the same code, and the extra features only add items. A build with `-p` does not unify these features.
+- A dev dependency can enable features on a package that other members build. A build of the whole workspace unifies them, as in the lock case above. The walk does not select the dependents of the declaring member for this.
 - A lock checksum that changed with no version change selects the members that reach the entry. Cargo itself stops on a checksum that the registry does not confirm.
 
 The sole enable/disable mechanism is `soll.toml`:
