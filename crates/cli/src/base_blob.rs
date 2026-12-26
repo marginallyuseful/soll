@@ -10,6 +10,7 @@ pub const BASE_BLOB_UNREADABLE: &str = "BASE_BLOB_UNREADABLE";
 pub enum BaseRead {
     Text(String),
     Absent,
+    RootCommit,
     Unreadable(String),
 }
 
@@ -65,6 +66,30 @@ fn show_blob(base: &str, rel_path: &str) -> BaseRead {
     }
 }
 
+pub fn is_root_commit(rev: &str) -> bool {
+    let parents = Command::new("git")
+        .args(["rev-list", "--parents", "-n", "1", rev])
+        .output();
+    let Ok(parents) = parents else {
+        return false;
+    };
+    if !parents.status.success()
+        || String::from_utf8_lossy(&parents.stdout)
+            .split_whitespace()
+            .count()
+            != 1
+    {
+        return false;
+    }
+    Command::new("git")
+        .args(["rev-parse", "--is-shallow-repository"])
+        .output()
+        .map(|shallow| {
+            shallow.status.success() && String::from_utf8_lossy(&shallow.stdout).trim() == "false"
+        })
+        .unwrap_or(false)
+}
+
 fn git_message(output: &std::process::Output) -> String {
     let stderr = String::from_utf8_lossy(&output.stderr);
     let message = stderr
@@ -89,18 +114,32 @@ impl BaseReadErrors {
     pub fn read(&self, base: &str, rel_path: &str) -> Option<String> {
         match self.read_outcome(base, rel_path) {
             BaseRead::Text(text) => Some(text),
-            BaseRead::Absent | BaseRead::Unreadable(_) => None,
+            BaseRead::Absent | BaseRead::RootCommit | BaseRead::Unreadable(_) => None,
         }
     }
 
     pub fn read_outcome(&self, base: &str, rel_path: &str) -> BaseRead {
         let outcome = read_base(base, rel_path);
-        if let BaseRead::Unreadable(message) = &outcome {
+        self.record(base, rel_path, &outcome);
+        outcome
+    }
+
+    pub fn read_parent_outcome(&self, rev: &str, rel_path: &str) -> BaseRead {
+        let parent = format!("{rev}~1");
+        let outcome = read_base(&parent, rel_path);
+        if matches!(outcome, BaseRead::Unreadable(_)) && is_root_commit(rev) {
+            return BaseRead::RootCommit;
+        }
+        self.record(&parent, rel_path, &outcome);
+        outcome
+    }
+
+    fn record(&self, base: &str, rel_path: &str, outcome: &BaseRead) {
+        if let BaseRead::Unreadable(message) = outcome {
             self.seen
                 .borrow_mut()
                 .insert((rel_path.to_owned(), base.to_owned(), message.clone()));
         }
-        outcome
     }
 
     pub fn take(&self) -> Vec<CliError> {

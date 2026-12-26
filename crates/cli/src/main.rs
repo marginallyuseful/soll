@@ -2867,10 +2867,10 @@ fn base_text(
         if let Some(ref current) = candidate {
             let disk_path = root.join(rel_path);
             if std::fs::read_to_string(&disk_path).ok().as_ref() == Some(current) {
-                match errors.read_outcome(&format!("{base_ref}~1"), rel_path) {
+                match errors.read_parent_outcome(base_ref, rel_path) {
                     BaseRead::Text(parent) => return Some(parent),
                     BaseRead::Absent => {}
-                    BaseRead::Unreadable(_) => return None,
+                    BaseRead::RootCommit | BaseRead::Unreadable(_) => return None,
                 }
             }
         }

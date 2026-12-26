@@ -359,7 +359,14 @@ fn explicit_base_that_does_not_exist_in_a_root_commit_repository_gives_a_message
 
     let run = run_soll(
         &origin,
-        &["affected", "--changed", LOCKFILE, "--base", "HEAD~1", "--strict"],
+        &[
+            "affected",
+            "--changed",
+            LOCKFILE,
+            "--base",
+            "HEAD~1",
+            "--strict",
+        ],
     );
 
     assert_eq!(base_errors(&run).len(), 1, "envelope: {}", run.envelope);
