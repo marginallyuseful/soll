@@ -841,3 +841,110 @@ fn a_committed_deletion_of_the_lock_of_a_registry_workspace_selects_every_test_f
     let selected = affected(root, &["--base", "HEAD~1"]);
     assert_selects(&selected, &["a/src/lib.rs", "b/src/lib.rs", "c/src/lib.rs"]);
 }
+
+fn registry_reader_workspace(c: &str, extra: &[(&str, &str)]) -> Vec<(String, String)> {
+    let mut changes = vec![
+        (
+            "c/Cargo.toml",
+            package("c", "0.1.0", "[dependencies]\nregistry_dep = \"1\"\n"),
+        ),
+        (
+            "Cargo.lock",
+            lock(
+                &[
+                    ("a", "0.1.0", &[]),
+                    ("b", "0.1.0", &["a"]),
+                    ("c", "0.1.0", &["registry_dep"]),
+                ],
+                &[("registry_dep", "1.0.0", "1")],
+            ),
+        ),
+        ("c/src/lib.rs", format!("{c}{TEST}")),
+    ];
+    let owned: Vec<(&str, String)> = extra
+        .iter()
+        .map(|(path, text)| (*path, text.to_string()))
+        .collect();
+    changes.extend(owned);
+    let borrowed: Vec<(&str, &str)> = changes
+        .iter()
+        .map(|(path, text)| (*path, text.as_str()))
+        .collect();
+    with(workspace(), &borrowed)
+}
+
+fn registry_reader(head: &str, body: &str) -> Vec<(String, String)> {
+    registry_reader_workspace(
+        &format!("{head}\n\n#[test]\nfn r() {{\n    let paths = {LOCK_PATH};\n    {body}\n}}"),
+        &[],
+    )
+}
+
+#[test]
+fn a_lock_read_through_an_imported_function_of_a_registry_crate_keeps_the_member() {
+    let files = registry_reader(
+        "use registry_dep::slurp;",
+        "let _ = paths.into_iter().map(slurp).count();",
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_lock_read_through_an_imported_trait_of_a_registry_crate_keeps_the_member() {
+    let files = registry_reader(
+        "use registry_dep::Slurp;",
+        "let _ = paths.into_iter().map(|p| p.slurp()).count();",
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_lock_read_through_a_qualified_function_of_a_registry_crate_keeps_the_member() {
+    let files = registry_reader(
+        "",
+        "let _ = paths.into_iter().map(registry_dep::slurp).count();",
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_lock_read_through_a_call_of_a_registry_function_with_a_variable_keeps_the_member() {
+    let files = registry_reader(
+        "use registry_dep::slurp as load;",
+        "for p in paths {\n        let _ = load(p);\n    }",
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_registry_function_in_a_member_that_main_keeps_for_its_version_read_stays_kept() {
+    let files = with(
+        registry_workspace(),
+        &[(
+            "a/src/lib.rs",
+            &format!("use y::slurp;\n{READS_VERSION}\npub fn f() -> String {{\n    slurp(\"data.txt\")\n}}\n{TEST}"),
+        )],
+    );
+    assert_selects(
+        &version_bump_selection(files),
+        &["a/src/lib.rs", "b/src/lib.rs"],
+    );
+}
+
+#[test]
+fn a_call_of_a_registry_function_with_a_literal_path_does_not_keep_an_unrelated_member() {
+    let files = registry_reader_workspace(
+        "use registry_dep::slurp;\n\n#[test]\nfn r() {\n    assert!(slurp(\"data.txt\").is_empty());\n    assert!(registry_dep::slurp(\"data.txt\").is_empty());\n}\n",
+        &[],
+    );
+    assert_dropped_in_both_tasks(files, "c/src/lib.rs");
+}
+
+#[test]
+fn a_member_without_a_registry_import_does_not_keep_an_unrelated_member() {
+    let files = registry_reader_workspace(
+        "#[test]\nfn r() {\n    assert_eq!(1, 1);\n}\n",
+        &[],
+    );
+    assert_dropped_in_both_tasks(files, "c/src/lib.rs");
+}
