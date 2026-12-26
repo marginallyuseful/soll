@@ -570,6 +570,96 @@ fn a_type_that_another_file_re_exports_under_an_alias_keeps_the_member_for_a_val
     assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
 }
 
+fn reader_with_head(head: &str, body: &str) -> Vec<(String, String)> {
+    lock_reader_in_c(&format!(
+        "{head}\n\n#[test]\nfn r() {{\n    let paths = {LOCK_PATH};\n    {body}\n}}"
+    ))
+}
+
+#[test]
+fn a_lock_read_through_a_qualified_path_in_angle_brackets_keeps_the_member() {
+    let files = reader_with_head(
+        "",
+        "let _ = paths.into_iter().map(<std::fs::File>::open).count();",
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_lock_read_through_an_imported_type_in_angle_brackets_keeps_the_member() {
+    let files = reader_with_head(
+        "use std::fs::File;",
+        "let _ = paths.into_iter().map(<File>::open).count();",
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_lock_read_through_a_type_alias_of_a_file_type_keeps_the_member() {
+    for (head, body) in [
+        (
+            "type F = std::fs::File;",
+            "let _ = paths.into_iter().map(F::open).count();",
+        ),
+        (
+            "use std::fs::File;\ntype G = File;",
+            "let _ = paths.into_iter().map(G::open).count();",
+        ),
+        (
+            "use std::fs::File;\ntype G = File;\ntype H = G;",
+            "let _ = paths.into_iter().map(H::open).count();",
+        ),
+    ] {
+        assert_kept_in_both_tasks(reader_with_head(head, body), &["c/src/lib.rs"]);
+    }
+}
+
+#[test]
+fn a_lock_read_through_an_impl_for_a_file_type_keeps_the_member() {
+    let files = lock_reader_in_c(&format!(
+        "trait R {{\n    fn all(paths: Vec<&str>) -> usize;\n}}\n\nimpl R for std::fs::File {{\n    fn all(paths: Vec<&str>) -> usize {{\n        paths.into_iter().map(Self::open).count()\n    }}\n}}\n\n#[test]\nfn r() {{\n    let _ = {LOCK_PATH};\n}}"
+    ));
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_public_type_alias_of_a_file_type_keeps_the_dependent_member() {
+    let files = with(
+        workspace(),
+        &[
+            (
+                "Cargo.toml",
+                "[workspace]\nmembers = [\"a\", \"b\", \"c\", \"e\"]\nresolver = \"2\"\n",
+            ),
+            (
+                "Cargo.lock",
+                &lock(
+                    &[
+                        ("a", "0.1.0", &[]),
+                        ("b", "0.1.0", &["a"]),
+                        ("c", "0.1.0", &["e"]),
+                        ("e", "0.1.0", &[]),
+                    ],
+                    &[],
+                ),
+            ),
+            (
+                "c/Cargo.toml",
+                &package("c", "0.1.0", "[dependencies]\ne = { path = \"../e\" }\n"),
+            ),
+            (
+                "c/src/lib.rs",
+                &format!(
+                    "use e::F;\n\n#[test]\nfn r() {{\n    let _ = {LOCK_PATH}.into_iter().map(F::open).count();\n}}\n"
+                ),
+            ),
+            ("e/Cargo.toml", &package("e", "0.1.0", "")),
+            ("e/src/lib.rs", &format!("pub type F = std::fs::File;\n{TEST}")),
+        ],
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
 #[test]
 fn a_member_that_main_keeps_for_its_version_read_stays_kept_with_a_seek_re_export() {
     let files = with(
