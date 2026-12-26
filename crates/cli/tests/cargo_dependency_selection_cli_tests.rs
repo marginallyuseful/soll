@@ -629,3 +629,88 @@ fn rule3_a_root_package_version_leaves_out_a_package_below_the_root_that_is_not_
     ]);
     assert!(!outcome.helper_selected, "{:?}", outcome.reasons);
 }
+
+fn other_reaches_ext_t() -> [Edit; 2] {
+    [
+        edit(
+            OTHER,
+            "helper = { path = \"../../vendor/helper\" }",
+            "helper = { path = \"../../vendor/helper\" }\next_t = \"1\"",
+        ),
+        edit(
+            LOCK,
+            "dependencies = [\n \"ext_c\",\n \"helper\",\n]",
+            "dependencies = [\n \"ext_c\",\n \"ext_t\",\n \"helper\",\n]",
+        ),
+    ]
+}
+
+fn selects_with_other_reaching_ext_t(edits: &[Edit], expected: &[&str]) {
+    selects_with_base(&other_reaches_ext_t(), edits, expected);
+}
+
+fn selects_with_base(base_edits: &[Edit], edits: &[Edit], expected: &[&str]) {
+    let outcome = run_from(&[], base_edits, edits);
+    let expected: BTreeSet<&str> = expected.iter().copied().collect();
+    assert_eq!(outcome.packages, expected, "reasons: {:?}", outcome.reasons);
+}
+
+#[test]
+fn rule2_a_feature_of_a_dependency_selects_the_members_that_reach_what_it_forwards_to() {
+    selects_with_other_reaching_ext_t(
+        &[edit(
+            COREL,
+            "ext_b = \"1\"",
+            "ext_b = { version = \"1\", features = [\"x\"] }",
+        )],
+        &["app", "corelib", "other"],
+    );
+}
+
+#[test]
+fn rule2_default_features_of_a_dependency_select_the_members_that_reach_what_it_forwards_to() {
+    selects_with_other_reaching_ext_t(
+        &[edit(
+            COREL,
+            "ext_b = \"1\"",
+            "ext_b = { version = \"1\", default-features = false }",
+        )],
+        &["app", "corelib", "other"],
+    );
+}
+
+#[test]
+fn rule2_a_workspace_dependency_feature_selects_the_members_that_reach_what_it_forwards_to() {
+    let [other_manifest, other_lock] = other_reaches_ext_t();
+    selects_with_base(
+        &[
+            other_manifest,
+            other_lock,
+            edit(ROOT, "ext_a = \"1.0\"", "ext_a = \"1.0\"\next_b = \"1\""),
+            edit(COREL, "ext_b = \"1\"", "ext_b = { workspace = true }"),
+        ],
+        &[edit(
+            ROOT,
+            "ext_b = \"1\"",
+            "ext_b = { version = \"1\", features = [\"x\"] }",
+        )],
+        &["app", "corelib", "other"],
+    );
+}
+
+#[test]
+fn rule2_a_feature_entry_of_a_member_selects_the_members_that_reach_what_it_forwards_to() {
+    selects_with_other_reaching_ext_t(
+        &[edit(COREL, "fast = []", "fast = []\nx = [\"ext_b/x\"]")],
+        &["app", "corelib", "other"],
+    );
+}
+
+#[test]
+fn rule2_control_a_requirement_of_a_dependency_does_not_select_the_members_that_reach_what_it_forwards_to(
+) {
+    selects_with_other_reaching_ext_t(
+        &[edit(COREL, "ext_b = \"1\"", "ext_b = \"1.0\"")],
+        &["app", "corelib"],
+    );
+}
