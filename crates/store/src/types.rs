@@ -111,9 +111,21 @@ use serde::{Deserialize, Serialize};
 ///   of a package outside a root Cargo workspace resolves the path dependencies of its own
 ///   manifest, also in a target table, in `[build-dependencies]` and through
 ///   `workspace = true`. Facts and graphs of v46 are discarded.
-/// - v49: A GitHub Actions step that runs a `./` path or names a file in its `run` command has an
-///   edge to that file. Facts and graphs of v48 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 49;
+/// - v49: A Rust file of a root package that a workspace table does not list as `.` in its
+///   members gets path edges. Graphs of v48 are discarded.
+/// - v50: A Vitest config gives setupFiles as a string, globalSetup as an array, and the test options of a
+///   function form or of mergeConfig. These two forms read no alias and keep the default include next to
+///   a part with projects. A Vitest config in a subdirectory resolves files against its package
+///   root, a Jest config resolves <rootDir> and rootDir, and a Playwright spec has an edge to its config.
+///   Facts and graphs of v49 are discarded.
+/// - v51: A `workspace = true` dependency of a Cargo member names the crate at the `path` of its
+///   `[workspace.dependencies]` entry, also when that entry renames the package. Graphs of v50 are
+///   discarded.
+/// - v52: A `use super::…` in a child module of a file that a `#[path]` attribute loads has an
+///   edge to that file. Graphs of v51 are discarded.
+/// - v55: A GitHub Actions step that runs a `./` path or names a file in its `run` command has an
+///   edge to that file. Facts and graphs of v52 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 55;
 
 /// A single key-value annotation entry in the cached format.
 ///
