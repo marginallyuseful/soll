@@ -11,8 +11,14 @@ const WORKFLOW: (&str, &str) = (
 
 const FILES: [(&str, &str); 9] = [
     WORKFLOW,
-    ("package.json", "{\"name\":\"root\",\"private\":true,\"workspaces\":[\"packages/*\"]}\n"),
-    ("packages/app/package.json", "{\"name\":\"app\",\"version\":\"1.0.0\"}\n"),
+    (
+        "package.json",
+        "{\"name\":\"root\",\"private\":true,\"workspaces\":[\"packages/*\"]}\n",
+    ),
+    (
+        "packages/app/package.json",
+        "{\"name\":\"app\",\"version\":\"1.0.0\"}\n",
+    ),
     ("packages/app/build.sh", "exit 0\n"),
     ("packages/shared/gen.mjs", "export {};\n"),
     ("scripts/bare.sh", "exit 0\n"),

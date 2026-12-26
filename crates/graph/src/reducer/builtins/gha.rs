@@ -57,10 +57,20 @@ impl SpecifierReducer for GhaReducer {
             return SpecifierResolution::Resolved { file_id };
         }
 
+        if is_run_script_specifier(specifier, from_file) {
+            return SpecifierResolution::Unresolved;
+        }
+
         // Fall through to let other reducers try (e.g., the file might be
         // discovered but not yet in the graph as a node).
         SpecifierResolution::Skip
     }
+}
+
+pub(crate) fn is_run_script_specifier(specifier: &str, from_file: &Path) -> bool {
+    is_actions_yaml(from_file)
+        && !specifier.starts_with(".github/")
+        && !specifier.ends_with("/action.yml")
 }
 
 fn is_actions_yaml(file: &Path) -> bool {

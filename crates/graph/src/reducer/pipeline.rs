@@ -14,6 +14,7 @@ use rustc_hash::FxHashMap;
 use super::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 use super::types::{CacheScope, ReducerContext, SpecifierResolution};
 use crate::reducer::builtins::barrel_classifier::mixes_local_exports_and_reexports;
+use crate::reducer::builtins::gha::is_run_script_specifier;
 use crate::reducer::builtins::resolve_utils::{bare_package_name, is_relative_specifier};
 use crate::types::{EdgeKind, FileEdge};
 use soll_core::category::{FileCategory, Language};
@@ -577,6 +578,7 @@ impl Pipeline {
                         }
 
                         ctx.diagnostics.push(diag);
+                    } else if is_run_script_specifier(&specifier, &from_path) {
                     } else if let Some(reason) = unresolved_reason(&specifier, ctx.topology) {
                         let site = ImportSite {
                             file: &from_path,

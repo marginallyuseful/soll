@@ -117,9 +117,9 @@ fn change_of_a_local_action_still_selects_the_job_that_uses_it() {
 }
 
 #[test]
-fn step_with_a_working_directory_gives_no_edge_from_the_workspace_root() {
+fn step_with_a_working_directory_runs_the_script_of_that_directory() {
     let envelope = affected("tools/scripts/t.sh");
-    assert!(file_entry(&envelope, WORKFLOW.0).is_none(), "{envelope}");
+    assert_eq!(affected_jobs(&envelope), vec!["nested"], "{envelope}");
 }
 
 #[test]

@@ -187,7 +187,7 @@ fn parse_composite_action(
     } else {
         // Composite action (or unknown): extract step-level uses imports.
         let mut imports = extract_step_uses_imports(&doc, interner);
-        for path in run_script_paths(&doc, false) {
+        for path in run_script_paths(&doc, None) {
             imports.push(side_effect_import(interner, &path));
         }
         imports
@@ -231,7 +231,7 @@ fn parse_workflow(
 
     // Compute shared-key bytes once and reuse for every job's hash.
     let shared_bytes = canonicalize_shared_keys(&doc);
-    let workflow_has_working_directory = has_default_working_directory(&doc);
+    let workflow_directory = default_working_directory(&doc);
 
     let mut all_jobs: Vec<GhaJobInfo> = Vec::new();
     let mut job_hashes: HashMap<String, Vec<u8>> = HashMap::new();
@@ -281,9 +281,8 @@ fn parse_workflow(
             }
         }
 
-        let inherits_working_directory =
-            workflow_has_working_directory || has_default_working_directory(job_val);
-        for path in run_script_paths(job_val, inherits_working_directory) {
+        let job_directory = default_working_directory(job_val).or(workflow_directory);
+        for path in run_script_paths(job_val, job_directory) {
             let specifier = path.clone();
             if seen_specifiers.insert(specifier.clone()) {
                 file_imports.push(side_effect_import(interner, &specifier));
@@ -382,30 +381,31 @@ fn side_effect_import(interner: &mut Interner, specifier: &str) -> ImportRecord 
     }
 }
 
-fn has_default_working_directory(node: &Value) -> bool {
+fn default_working_directory(node: &Value) -> Option<&str> {
     node.get("defaults")
         .and_then(|defaults| defaults.get("run"))
         .and_then(|run| run.get("working-directory"))
-        .is_some()
+        .and_then(Value::as_str)
 }
 
-fn run_script_paths(node: &Value, inherits_working_directory: bool) -> Vec<String> {
-    if inherits_working_directory {
-        return vec![];
-    }
+fn run_script_paths(node: &Value, default_directory: Option<&str>) -> Vec<String> {
     let steps = node
         .get("steps")
         .or_else(|| node.get("runs").and_then(|runs| runs.get("steps")))
         .and_then(Value::as_sequence);
     let mut paths: Vec<String> = Vec::new();
     for step in steps.into_iter().flatten() {
-        if step.get("working-directory").is_some() {
+        let directory = match step.get("working-directory") {
+            Some(value) => value.as_str(),
+            None => default_directory,
+        };
+        let Some(base) = directory.map_or(Some(Vec::new()), repository_segments) else {
             continue;
-        }
+        };
         let Some(run) = step.get("run").and_then(Value::as_str) else {
             continue;
         };
-        for path in dot_slash_paths_of_run(run) {
+        for path in run_tokens(run).filter_map(|token| join_inside_repository(&base, token)) {
             if !paths.contains(&path) {
                 paths.push(path);
             }
@@ -414,7 +414,11 @@ fn run_script_paths(node: &Value, inherits_working_directory: bool) -> Vec<Strin
     paths
 }
 
-fn dot_slash_paths_of_run(run: &str) -> Vec<String> {
+const SCRIPT_EXTENSIONS: [&str; 12] = [
+    "sh", "bash", "js", "mjs", "cjs", "ts", "mts", "cts", "py", "rb", "pl", "ps1",
+];
+
+fn run_tokens(run: &str) -> impl Iterator<Item = &str> {
     run.split(|c: char| {
         c.is_whitespace()
             || matches!(
@@ -422,20 +426,51 @@ fn dot_slash_paths_of_run(run: &str) -> Vec<String> {
                 ';' | '&' | '|' | '(' | ')' | '<' | '>' | '`' | '"' | '\''
             )
     })
-    .filter_map(|word| word.strip_prefix("./"))
-    .filter(|path| is_plain_relative_path(path))
-    .map(str::to_owned)
-    .collect()
+    .filter(|token| is_path_token(token))
 }
 
-fn is_plain_relative_path(path: &str) -> bool {
-    !path.is_empty()
-        && path
-            .split('/')
-            .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
-        && path
+fn is_path_token(token: &str) -> bool {
+    let explicit = token.starts_with("./") || token.starts_with("../");
+    let has_script_extension = token
+        .rsplit_once('.')
+        .is_some_and(|(_, extension)| SCRIPT_EXTENSIONS.contains(&extension));
+    !token.is_empty()
+        && !token.starts_with('/')
+        && !token.starts_with('-')
+        && token
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-'))
+        && (explicit || token.contains('/') || has_script_extension)
+}
+
+fn repository_segments(directory: &str) -> Option<Vec<&str>> {
+    if !is_path_token(&format!("./{directory}")) {
+        return None;
+    }
+    join_segments(&[], directory)
+}
+
+fn join_segments<'a>(base: &[&'a str], path: &'a str) -> Option<Vec<&'a str>> {
+    let mut segments = base.to_vec();
+    for segment in path.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                segments.pop()?;
+            }
+            name => segments.push(name),
+        }
+    }
+    Some(segments)
+}
+
+fn join_inside_repository(base: &[&str], token: &str) -> Option<String> {
+    let segments = join_segments(base, token)?;
+    let last = segments.last()?;
+    if last.chars().all(|c| c == '.') {
+        return None;
+    }
+    Some(segments.join("/"))
 }
 
 /// Converts a local step `uses:` reference to a canonical `action.yml` path.
