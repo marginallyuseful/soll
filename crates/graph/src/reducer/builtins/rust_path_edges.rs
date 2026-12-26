@@ -4,7 +4,10 @@ use std::path::{Path, PathBuf};
 use soll_core::path::{normalize_path, RootRelativePath};
 use soll_core::{FileCategory, FileId, Language};
 use soll_discovery::cargo::build_cargo_crate_map;
-use soll_facts::custom::rust_path_refs::{BIN_EXE_KIND, BIN_EXE_PREFIX, RUST_PATH_REFS};
+use soll_facts::custom::rust_includes::RUST_INCLUDES;
+use soll_facts::custom::rust_path_refs::{
+    BIN_EXE_KIND, BIN_EXE_PREFIX, RUST_PATH_REFS, RUST_TREE_ITEMS,
+};
 use soll_resolver::cargo_targets::{cargo_targets, package_dir_of, TargetKind};
 use soll_resolver::rust::{DepScope, RustImportKind, RustResolver};
 use soll_resolver::types::ResolvedModule;
@@ -21,6 +24,11 @@ impl RustPathEdgeReducer {
     pub fn new() -> Self {
         Self
     }
+}
+
+struct ModuleTree {
+    files: HashSet<FileId>,
+    readable: bool,
 }
 
 struct Pending {
@@ -61,7 +69,7 @@ impl GraphReducer for RustPathEdgeReducer {
             );
             let mut resolvers: HashMap<PathBuf, (RustResolver, HashMap<String, PathBuf>)> =
                 HashMap::new();
-            let mut trees: HashMap<PathBuf, HashSet<FileId>> = HashMap::new();
+            let mut trees: HashMap<PathBuf, ModuleTree> = HashMap::new();
             for item in &pending {
                 add_edges(ctx, &crate_map, &mut resolvers, &mut trees, item);
             }
@@ -74,7 +82,7 @@ fn add_edges(
     ctx: &mut ReducerContext<'_>,
     crate_map: &CrateMap,
     resolvers: &mut HashMap<PathBuf, (RustResolver, HashMap<String, PathBuf>)>,
-    trees: &mut HashMap<PathBuf, HashSet<FileId>>,
+    trees: &mut HashMap<PathBuf, ModuleTree>,
     item: &Pending,
 ) {
     let Some(crate_info) = crate_map.find_owning_crate(&item.from_rel) else {
@@ -136,7 +144,7 @@ fn item_owners(
     from_abs: &Path,
     kind: RustImportKind,
     resolver: &RustResolver,
-    trees: &mut HashMap<PathBuf, HashSet<FileId>>,
+    trees: &mut HashMap<PathBuf, ModuleTree>,
 ) -> Vec<PathBuf> {
     match resolver.module_file_of_item(specifier, from_abs, kind, ctx.vfs) {
         Some(root) if kind == RustImportKind::CrateRelative => {
@@ -162,7 +170,7 @@ fn owners_declaring(
     ctx: &ReducerContext<'_>,
     owners: Vec<PathBuf>,
     from_abs: &Path,
-    trees: &mut HashMap<PathBuf, HashSet<FileId>>,
+    trees: &mut HashMap<PathBuf, ModuleTree>,
 ) -> Vec<PathBuf> {
     let Some(from_rel) = RootRelativePath::from_absolute(&normalize_path(from_abs), ctx.root)
     else {
@@ -175,10 +183,10 @@ fn owners_declaring(
     let declaring: Vec<PathBuf> = owners
         .iter()
         .filter(|owner| {
-            trees
+            let tree = trees
                 .entry((*owner).clone())
-                .or_insert_with(|| module_tree(ctx, owner))
-                .contains(&from)
+                .or_insert_with(|| module_tree(ctx, owner));
+            tree.files.contains(&from) || !tree.readable
         })
         .cloned()
         .collect();
@@ -189,37 +197,54 @@ fn owners_declaring(
     }
 }
 
-fn module_tree(ctx: &ReducerContext<'_>, root_file: &Path) -> HashSet<FileId> {
-    let mut tree = HashSet::new();
+fn module_tree(ctx: &ReducerContext<'_>, root_file: &Path) -> ModuleTree {
+    let mut tree = ModuleTree {
+        files: HashSet::new(),
+        readable: true,
+    };
     let Some(root_rel) = RootRelativePath::from_absolute(&normalize_path(root_file), ctx.root)
     else {
+        tree.readable = false;
         return tree;
     };
     let Some(root_id) = ctx.interner.lookup(root_rel.as_str()).map(FileId::new) else {
+        tree.readable = false;
         return tree;
     };
     let mut stack = vec![root_id];
     while let Some(file) = stack.pop() {
-        if !tree.insert(file) {
+        if !tree.files.insert(file) {
             continue;
         }
         let Some(fact) = ctx.facts.get(file) else {
+            tree.readable = false;
             continue;
         };
-        let kinds: Option<HashMap<String, String>> = fact.annotations.get(&RUST_KIND);
-        let Some(kinds) = kinds else {
-            continue;
-        };
-        for edge in ctx.graph.imports(file) {
-            let declares_module = edge
-                .raw_specifier
-                .and_then(|id| ctx.interner.get(id.0))
-                .and_then(|specifier| kinds.get(specifier))
-                .is_some_and(|kind| kind == "ModDeclaration");
-            if declares_module {
-                stack.push(edge.to);
-            }
+        let kinds: HashMap<String, String> = fact.annotations.get(&RUST_KIND).unwrap_or_default();
+        let declared: Vec<(String, FileId)> = ctx
+            .graph
+            .imports(file)
+            .filter_map(|edge| {
+                let specifier = edge.raw_specifier.and_then(|id| ctx.interner.get(id.0))?;
+                (kinds.get(specifier).map(String::as_str) == Some("ModDeclaration"))
+                    .then(|| (specifier.to_owned(), edge.to))
+            })
+            .collect();
+        let items: HashMap<String, String> =
+            fact.annotations.get(&RUST_TREE_ITEMS).unwrap_or_default();
+        let includes: HashMap<String, String> =
+            fact.annotations.get(&RUST_INCLUDES).unwrap_or_default();
+        let hides_modules = items.keys().any(|key| {
+            key.starts_with("Item:")
+                || key.starts_with("Nested:")
+                || key
+                    .strip_prefix("Mod:")
+                    .is_some_and(|name| !declared.iter().any(|(declared, _)| declared == name))
+        }) || includes.values().any(|name| name == "include");
+        if hides_modules {
+            tree.readable = false;
         }
+        stack.extend(declared.into_iter().map(|(_, to)| to));
     }
     tree
 }
@@ -271,12 +296,15 @@ fn drop_annotations(ctx: &mut ReducerContext<'_>) {
     let carriers: Vec<FileId> = ctx
         .graph
         .nodes_by_path()
-        .filter(|node| node.annotations.has(&RUST_PATH_REFS))
+        .filter(|node| {
+            node.annotations.has(&RUST_PATH_REFS) || node.annotations.has(&RUST_TREE_ITEMS)
+        })
         .map(|node| node.file_id)
         .collect();
     for id in carriers {
         if let Some(node) = ctx.graph.node_mut(id) {
             node.annotations.remove(&RUST_PATH_REFS);
+            node.annotations.remove(&RUST_TREE_ITEMS);
         }
     }
 }

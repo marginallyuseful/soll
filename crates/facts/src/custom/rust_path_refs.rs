@@ -10,6 +10,9 @@ use crate::custom::traits::{
 pub const RUST_PATH_REFS: AnnotationKey<HashMap<String, String>> =
     AnnotationKey::new("rust.path_refs", TypeTag::HashMapStringString);
 
+pub const RUST_TREE_ITEMS: AnnotationKey<HashMap<String, String>> =
+    AnnotationKey::new("rust.tree_items", TypeTag::HashMapStringString);
+
 pub const BIN_EXE_PREFIX: &str = "CARGO_BIN_EXE_";
 
 pub const BIN_EXE_KIND: &str = "BinExe";
@@ -81,8 +84,63 @@ impl FactCollector for RustPathRefCollector {
         if !refs.is_empty() {
             output.annotations.set_map(&RUST_PATH_REFS, &refs);
         }
+        let items = tree_items(tree.root_node(), ctx.source.as_bytes());
+        if !items.is_empty() {
+            output.annotations.set_map(&RUST_TREE_ITEMS, &items);
+        }
         output
     }
+}
+
+/// Items that decide whether the module tree of a file is readable from its `mod` edges.
+///
+/// `Mod:<name>` is a top-level `mod <name>;`. `Nested:<name>` is a `mod <name>;` inside an
+/// inline module. `Item:<macro>` is a macro call in item position.
+fn tree_items(root: Node<'_>, source: &[u8]) -> HashMap<String, String> {
+    let mut items = HashMap::new();
+    let mut stack = vec![root];
+    while let Some(scope) = stack.pop() {
+        let top_level = scope.kind() == "source_file";
+        let mut cursor = scope.walk();
+        for child in scope.children(&mut cursor) {
+            match child.kind() {
+                "mod_item" => {
+                    let name = child
+                        .child_by_field_name("name")
+                        .and_then(|n| n.utf8_text(source).ok())
+                        .unwrap_or_default();
+                    match child.child_by_field_name("body") {
+                        Some(body) => stack.push(body),
+                        None if top_level => {
+                            items.insert(format!("Mod:{name}"), "Mod".to_owned());
+                        }
+                        None => {
+                            items.insert(format!("Nested:{name}"), "Mod".to_owned());
+                        }
+                    }
+                }
+                "macro_invocation" | "expression_statement" => {
+                    let call = if child.kind() == "macro_invocation" {
+                        Some(child)
+                    } else {
+                        child
+                            .named_child(0)
+                            .filter(|n| n.kind() == "macro_invocation")
+                    };
+                    if let Some(call) = call {
+                        let name = call
+                            .child_by_field_name("macro")
+                            .and_then(|n| n.utf8_text(source).ok())
+                            .unwrap_or_default();
+                        let last = name.rsplit("::").next().unwrap_or(name).trim();
+                        items.insert(format!("Item:{last}"), "Macro".to_owned());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    items
 }
 
 struct Walker<'a> {
