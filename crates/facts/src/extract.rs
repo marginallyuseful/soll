@@ -24,6 +24,7 @@ use soll_parser::types::{ExportKind, ImportRecord};
 
 use std::collections::{HashMap, HashSet};
 
+use crate::css::{css_imports, is_css_path};
 use crate::custom::non_literal::report_non_literal_specifiers;
 use crate::custom::registry::FactCollectorRegistry;
 use crate::custom::rust_cfg::RUST_CFG;
@@ -38,6 +39,34 @@ use crate::python::{
     PYTHON_OVERSIZED,
 };
 use crate::types::{ContentHash, FileFact};
+
+fn extract_css_file(
+    path: &Path,
+    rel_path: RootRelativePath,
+    category: FileCategory,
+    file_id: FileId,
+    interner: &mut Interner,
+    vfs: &dyn Vfs,
+) -> Option<FileFact> {
+    let content = vfs.read_to_string(path).ok()?;
+    let imports = css_imports(&content, interner);
+    if imports.is_empty() {
+        return None;
+    }
+    Some(FileFact {
+        file_id,
+        path: rel_path,
+        category,
+        content_hash: ContentHash::from_bytes(content.as_bytes()),
+        parsed: soll_parser::types::ParsedFile {
+            file_id,
+            imports,
+            exports: Vec::new(),
+            annotations: Annotations::new(),
+        },
+        annotations: Annotations::new(),
+    })
+}
 
 /// Gives a text file with doctest examples a Python fact, so the Python reducer adds its edges.
 /// The examples get the path refs, sites and reports of the code of a Python file.
@@ -481,6 +510,10 @@ fn extract_file_fact_in_pass(
             diagnostics,
             registry,
         );
+    }
+
+    if category == FileCategory::Config && is_css_path(rel_path.as_str()) {
+        return extract_css_file(path, rel_path, category, file_id, interner, vfs);
     }
 
     let language = match category {

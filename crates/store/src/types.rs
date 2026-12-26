@@ -100,14 +100,25 @@ use serde::{Deserialize, Serialize};
 ///   discarded.
 /// - v41: An import through a relative alias replacement of a Vite or Vitest config has an edge to
 ///   the file of the replacement. Graphs of v40 are discarded.
-/// - v44: An import of `./x.js` has an edge to `x.js` on disk beside its TypeScript edge. An extensionless
+/// - v46: A `.css` file with an `@import` has a fact with one side-effect import per `@import`. A
+///   bare stylesheet target resolves next to the importer. The resolution of a stylesheet import
+///   does not depend on the scripts in its folder. Facts and graphs of v41 are discarded.
+/// - v48: A `require(...)` call with an argument that is not a string literal, or that spreads its
+///   arguments, gives an unresolved-import diagnostic. So do `require.resolve(...)`,
+///   `module.require(...)` and a call of `createRequire(...)(...)` with such an argument. A
+///   `require` that a function parameter or a local declaration shadows gives no diagnostic. A
+///   `require` of a template without parts or of a parenthesised literal has an edge. A Rust file
+///   of a package outside a root Cargo workspace resolves the path dependencies of its own
+///   manifest, also in a target table, in `[build-dependencies]` and through
+///   `workspace = true`. Facts and graphs of v46 are discarded.
+/// - v49: An import of `./x.js` has an edge to `x.js` on disk beside its TypeScript edge. An extensionless
 ///   relative import has an edge to each script beside the resolved file with the same stem when the
 ///   default Vite, Node, TypeScript or Jest order tries that extension before the extension of the
 ///   resolved file. An import of a folder through `.`, `..` or a trailing slash has the same edges for
 ///   `index`. An import of `x.d.ts` without a JavaScript extension has an edge to `x.jsx`. An import
 ///   through tsconfig paths, an alias, also a relative one, or a workspace package has the same
-///   sibling edges. Graphs of v41 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 44;
+///   sibling edges. Graphs of v48 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 49;
 
 /// A single key-value annotation entry in the cached format.
 ///
