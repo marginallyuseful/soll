@@ -24,6 +24,7 @@ use crate::reducer::types::ReducerContext;
 use crate::types::{EdgeKind, FileEdge};
 
 const USE_KIND: &str = "CrateUse";
+const RESOLVED_USE_KIND: &str = "ResolvedCrateUse";
 
 #[derive(Debug, Default)]
 pub struct RustPathEdgeReducer;
@@ -121,14 +122,19 @@ fn crate_uses(
     ctx.graph
         .imports(fact.file_id)
         .filter(|edge| has_path_modules || edge.kind == EdgeKind::Unresolved)
-        .filter_map(|edge| ctx.interner.get(edge.raw_specifier?.0))
-        .filter_map(|specifier| {
+        .filter_map(|edge| Some((edge.kind, ctx.interner.get(edge.raw_specifier?.0)?)))
+        .filter_map(|(edge_kind, specifier)| {
             let module = specifier.strip_suffix("::*").unwrap_or(specifier);
             let crate_relative = kinds
                 .get(specifier)
                 .or_else(|| kinds.get(module))
                 .is_some_and(|kind| kind == "CrateRelative");
-            crate_relative.then(|| (format!("crate::{module}"), USE_KIND.to_owned()))
+            let kind = if edge_kind == EdgeKind::Unresolved {
+                USE_KIND
+            } else {
+                RESOLVED_USE_KIND
+            };
+            crate_relative.then(|| (format!("crate::{module}"), kind.to_owned()))
         })
         .collect()
 }
@@ -172,8 +178,10 @@ fn add_edges(
     for (path, kind) in &item.refs {
         let resolved: Vec<PathBuf> = if kind == BIN_EXE_KIND {
             bin_target_root(ctx, &from_abs, path).into_iter().collect()
-        } else if kind == USE_KIND {
-            used_module_files(ctx, crate_info, path, &from_abs, resolver, trees, declared)
+        } else if kind == USE_KIND || kind == RESOLVED_USE_KIND {
+            let narrow = kind == RESOLVED_USE_KIND;
+            let used = UsedPath { path, narrow };
+            used_module_files(ctx, crate_info, used, &from_abs, resolver, trees, declared)
         } else {
             let mut found =
                 classify(path, kind, crates).map_or_else(Vec::new, |(kind, specifier)| {
@@ -192,8 +200,9 @@ fn add_edges(
                     }
                 });
             if owners.has_path_modules && kind == "CrateRelative" {
+                let used = UsedPath { path, narrow: true };
                 found.extend(used_module_files(
-                    ctx, crate_info, path, &from_abs, resolver, trees, declared,
+                    ctx, crate_info, used, &from_abs, resolver, trees, declared,
                 ));
             }
             found
@@ -224,22 +233,32 @@ fn add_edges(
     }
 }
 
+struct UsedPath<'a> {
+    path: &'a str,
+    narrow: bool,
+}
+
 fn used_module_files(
     ctx: &ReducerContext<'_>,
     crate_info: &CrateInfo,
-    path: &str,
+    used: UsedPath<'_>,
     from_abs: &Path,
     resolver: &RustResolver,
     trees: &mut HashMap<PathBuf, ModuleTree>,
     declared: &mut DeclaredModules,
 ) -> Vec<PathBuf> {
-    let Some(specifier) = path.strip_prefix("crate::") else {
+    let Some(specifier) = used.path.strip_prefix("crate::") else {
         return Vec::new();
     };
     let segments: Vec<&str> = specifier.split("::").collect();
     let kind = RustImportKind::CrateRelative;
     let owners = candidate_owners(ctx, crate_info, specifier, from_abs, kind, resolver);
-    owners_with_path_modules(ctx, owners, from_abs, trees)
+    let owners = if used.narrow {
+        owners_with_path_modules(ctx, owners, from_abs, trees)
+    } else {
+        owners_declaring(ctx, owners, from_abs, trees)
+    };
+    owners
         .iter()
         .flat_map(|root| module_files_of_path(ctx, root, &segments, declared))
         .collect()
