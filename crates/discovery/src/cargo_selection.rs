@@ -728,10 +728,25 @@ fn diff_features(base: &Table, head: &Table, member: &str, starts: &mut Starts) 
 
 struct WorkspaceView<'a> {
     member_dirs: &'a [PathBuf],
+    manifest_dir: PathBuf,
     ctx: &'a Context<'a>,
 }
 
 impl WorkspaceView<'_> {
+    fn member_dir(&self, entry: &str) -> PathBuf {
+        normalize_path(&self.ctx.root.join(&self.manifest_dir).join(entry))
+    }
+
+    fn member_manifest(&self, entry: &str, added: bool) -> Option<Table> {
+        let path = self.manifest_dir.join(entry).join("Cargo.toml");
+        let text = if added {
+            self.ctx.head(&path)
+        } else {
+            self.ctx.base(&path)
+        };
+        text?.parse::<Table>().ok()
+    }
+
     fn surface(&self, name: &str, side: Side, workspace_dependencies: &Table) -> FeatureSurface {
         let mut surface = FeatureSurface::default();
         for dir in self.member_dirs {
@@ -966,9 +981,53 @@ fn diff_workspace(
                         .push("a workspace lint of a build tool changed".to_string());
                 }
             }
+            "members" => diff_members(base, head, view, starts),
             other => starts
                 .all
                 .push(format!("the workspace key {other} changed")),
+        }
+    }
+}
+
+fn member_entries(table: &Table) -> Vec<String> {
+    table
+        .get("members")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect()
+}
+
+fn diff_members(base: &Table, head: &Table, view: &WorkspaceView, starts: &mut Starts) {
+    let (before, after) = (member_entries(base), member_entries(head));
+    let changed: Vec<&String> = before
+        .iter()
+        .filter(|entry| !after.contains(entry))
+        .chain(after.iter().filter(|entry| !before.contains(entry)))
+        .collect();
+    let unchanged_set = changed.is_empty();
+    let pattern = changed.iter().any(|entry| entry.contains(['*', '?', '[']));
+    if unchanged_set || pattern {
+        starts
+            .all
+            .push("the workspace key members changed".to_string());
+        return;
+    }
+    for entry in changed {
+        let added = !before.contains(entry);
+        let manifest = view.member_manifest(entry, added);
+        match manifest.as_ref().and_then(package_name) {
+            Some(name) => {
+                starts.members.insert(name);
+                if added {
+                    starts.own_dirs.insert(view.member_dir(entry));
+                }
+            }
+            None => starts
+                .all
+                .push(format!("the manifest of the member {entry} cannot be read")),
         }
     }
 }
@@ -1393,6 +1452,7 @@ fn manifest_findings(
     let is_member = workspace.member_dirs.contains(&dir);
     let view = WorkspaceView {
         member_dirs: &workspace.member_dirs,
+        manifest_dir: path.parent().unwrap_or(Path::new("")).to_path_buf(),
         ctx: context,
     };
     let declarations_context = Declarations {
