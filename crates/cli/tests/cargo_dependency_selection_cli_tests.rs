@@ -706,6 +706,44 @@ fn rule2_a_feature_entry_of_a_member_selects_the_members_that_reach_what_it_forw
     );
 }
 
+fn corelib_with_features(features: &'static str) -> Vec<Edit> {
+    let [other_manifest, other_lock] = other_reaches_ext_t();
+    vec![
+        other_manifest,
+        other_lock,
+        edit(COREL, "fast = []", features),
+    ]
+}
+
+#[test]
+fn rule2_a_feature_that_enables_a_forwarding_feature_selects_the_members_that_reach_what_it_forwards_to(
+) {
+    selects_with_base(
+        &corelib_with_features("fast = []\nx = [\"ext_b/x\"]"),
+        &[edit(COREL, "fast = []", "fast = [\"x\"]")],
+        &["app", "corelib", "other"],
+    );
+}
+
+#[test]
+fn rule2_a_chain_of_member_features_selects_the_members_that_reach_what_it_forwards_to() {
+    selects_with_base(
+        &corelib_with_features("fast = []\nx = [\"ext_b/x\"]\ny = [\"x\"]"),
+        &[edit(COREL, "fast = []", "fast = [\"y\"]")],
+        &["app", "corelib", "other"],
+    );
+}
+
+#[test]
+fn rule2_control_a_feature_that_enables_a_feature_without_a_dependency_does_not_select_the_members_that_reach_what_it_forwards_to(
+) {
+    selects_with_base(
+        &corelib_with_features("fast = []\nx = []"),
+        &[edit(COREL, "fast = []", "fast = [\"x\"]")],
+        &["app", "corelib"],
+    );
+}
+
 #[test]
 fn rule2_control_a_requirement_of_a_dependency_does_not_select_the_members_that_reach_what_it_forwards_to(
 ) {
