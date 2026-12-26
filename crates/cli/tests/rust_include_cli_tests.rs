@@ -113,6 +113,54 @@ fn a_file_read_with_include_str_selects_the_including_file() {
 }
 
 #[test]
+fn a_file_read_with_a_renamed_include_str_selects_the_including_file() {
+    assert_selects(
+        &[
+            MANIFEST,
+            (
+                "src/lib.rs",
+                "use std::include_str as embed;\npub const T: &str = embed!(\"data.txt\");\n",
+            ),
+            ("src/data.txt", "one\n"),
+        ],
+        "src/data.txt",
+        "src/lib.rs",
+    );
+}
+
+#[test]
+fn a_file_read_with_a_renamed_include_bytes_in_a_use_group_selects_the_including_file() {
+    assert_selects(
+        &[
+            MANIFEST,
+            (
+                "src/lib.rs",
+                "use core::{include_bytes as raw, include_str};\npub const T: &[u8] = raw!(\"data.txt\");\n",
+            ),
+            ("src/data.txt", "one\n"),
+        ],
+        "src/data.txt",
+        "src/lib.rs",
+    );
+}
+
+#[test]
+fn a_local_macro_with_the_name_of_a_renamed_include_does_not_select_the_file() {
+    assert_does_not_select(
+        &[
+            MANIFEST,
+            (
+                "src/lib.rs",
+                "macro_rules! embed {\n    ($x:literal) => {\n        $x\n    };\n}\npub const T: &str = embed!(\"data.txt\");\n",
+            ),
+            ("src/data.txt", "one\n"),
+        ],
+        "src/data.txt",
+        "src/lib.rs",
+    );
+}
+
+#[test]
 fn a_file_read_with_include_bytes_selects_the_including_file() {
     assert_selects(
         &[

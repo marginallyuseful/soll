@@ -60,7 +60,9 @@ impl FactCollector for RustIncludeCollector {
             return CollectorOutput::default();
         };
         let mut includes: HashMap<String, String> = HashMap::new();
-        collect_includes(tree.root_node(), ctx.source.as_bytes(), &mut includes);
+        let source = ctx.source.as_bytes();
+        let aliases = include_aliases(tree.root_node(), source);
+        collect_includes(tree.root_node(), source, &aliases, &mut includes);
         let mut output = CollectorOutput::default();
         if !includes.is_empty() {
             output.annotations.set_map(&RUST_INCLUDES, &includes);
@@ -69,7 +71,78 @@ impl FactCollector for RustIncludeCollector {
     }
 }
 
-fn collect_includes(root: Node<'_>, source: &[u8], includes: &mut HashMap<String, String>) {
+fn include_aliases(root: Node<'_>, source: &[u8]) -> HashMap<String, &'static str> {
+    let mut aliases = HashMap::new();
+    let mut stack = vec![root];
+    let mut uses: Vec<(Node<'_>, String)> = Vec::new();
+    while let Some(node) = stack.pop() {
+        if node.kind() == "use_declaration" {
+            uses.extend(
+                node.child_by_field_name("argument")
+                    .map(|argument| (argument, String::new())),
+            );
+            continue;
+        }
+        let mut cursor = node.walk();
+        stack.extend(node.children(&mut cursor));
+    }
+    while let Some((node, prefix)) = uses.pop() {
+        match node.kind() {
+            "use_as_clause" => {
+                if let (Some(path), Some(alias)) = (
+                    node.child_by_field_name("path")
+                        .and_then(|n| text(n, source)),
+                    node.child_by_field_name("alias")
+                        .and_then(|n| text(n, source)),
+                ) {
+                    if let Some(name) = std_include_macro(&format!("{prefix}{path}")) {
+                        aliases.insert(alias.to_owned(), name);
+                    }
+                }
+            }
+            "scoped_use_list" => {
+                let path = node
+                    .child_by_field_name("path")
+                    .and_then(|n| text(n, source))
+                    .unwrap_or_default();
+                if let Some(list) = node.child_by_field_name("list") {
+                    let nested = format!("{prefix}{path}::");
+                    let mut cursor = list.walk();
+                    uses.extend(
+                        list.named_children(&mut cursor)
+                            .map(|child| (child, nested.clone())),
+                    );
+                }
+            }
+            "use_list" => {
+                let mut cursor = node.walk();
+                uses.extend(
+                    node.named_children(&mut cursor)
+                        .map(|child| (child, prefix.clone())),
+                );
+            }
+            _ => {}
+        }
+    }
+    aliases
+}
+
+fn std_include_macro(path: &str) -> Option<&'static str> {
+    let path = path.trim_start_matches("::");
+    let name = path
+        .strip_prefix("std::")
+        .or_else(|| path.strip_prefix("core::"))?;
+    INCLUDE_MACROS
+        .into_iter()
+        .find(|candidate| *candidate == name)
+}
+
+fn collect_includes(
+    root: Node<'_>,
+    source: &[u8],
+    aliases: &HashMap<String, &'static str>,
+    includes: &mut HashMap<String, String>,
+) {
     let mut stack: Vec<(Node<'_>, Option<&str>)> = vec![(root, None)];
     while let Some((node, macro_body)) = stack.pop() {
         let mut cursor = node.walk();
@@ -88,7 +161,7 @@ fn collect_includes(root: Node<'_>, source: &[u8], includes: &mut HashMap<String
                         .and_then(|n| text(n, source)),
                     children.iter().find(|c| c.kind() == "token_tree"),
                 ) {
-                    record_call(name, *arguments, source, macro_body, includes);
+                    record_call(name, *arguments, source, macro_body, aliases, includes);
                 }
             }
             "token_tree" => {
@@ -98,7 +171,7 @@ fn collect_includes(root: Node<'_>, source: &[u8], includes: &mut HashMap<String
                         && window[2].kind() == "token_tree"
                     {
                         if let Some(name) = text(window[0], source) {
-                            record_call(name, window[2], source, macro_body, includes);
+                            record_call(name, window[2], source, macro_body, aliases, includes);
                         }
                     }
                 }
@@ -118,9 +191,14 @@ fn record_call(
     arguments: Node<'_>,
     source: &[u8],
     macro_body: Option<&str>,
+    aliases: &HashMap<String, &'static str>,
     includes: &mut HashMap<String, String>,
 ) {
-    let macro_name = name.rsplit("::").next().unwrap_or(name).trim();
+    let last = name.rsplit("::").next().unwrap_or(name).trim();
+    let macro_name = match aliases.get(name.trim()) {
+        Some(original) => *original,
+        None => last,
+    };
     if !INCLUDE_MACROS.contains(&macro_name) {
         if macro_body.is_none() {
             includes.insert(format!("Call:{macro_name}"), macro_name.to_owned());

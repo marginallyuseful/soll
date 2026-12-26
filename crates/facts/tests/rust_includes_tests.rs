@@ -216,3 +216,38 @@ fn an_include_in_a_call_argument_of_another_macro_is_recorded() {
         entries(&[("Relative:a.txt", "include_str")])
     );
 }
+
+#[test]
+fn a_call_of_a_renamed_include_macro_is_recorded_with_the_original_name() {
+    assert_eq!(
+        includes("use std::include_str as embed;\nconst T: &str = embed!(\"a.txt\");\n"),
+        entries(&[("Relative:a.txt", "include_str")])
+    );
+}
+
+#[test]
+fn a_renamed_include_macro_in_a_use_group_is_recorded() {
+    assert_eq!(
+        includes(
+            "use core::{include as inc, include_bytes as raw};\ninc!(\"a.rs\");\nconst B: &[u8] = raw!(\"b.bin\");\n"
+        ),
+        entries(&[
+            ("Relative:a.rs", "include"),
+            ("Relative:b.bin", "include_bytes")
+        ])
+    );
+}
+
+#[test]
+fn a_macro_with_the_name_of_an_alias_without_the_use_is_a_call() {
+    let source = "macro_rules! embed {\n    ($x:literal) => {\n        $x\n    };\n}\nconst T: &str = embed!(\"a.txt\");\n";
+    assert!(includes(source).is_empty());
+    assert_eq!(calls(source), entries(&[("Call:embed", "embed")]));
+}
+
+#[test]
+fn a_rename_of_another_macro_is_not_an_include() {
+    let source =
+        "use std::println as include_str_like;\nfn f() { include_str_like!(\"a.txt\"); }\n";
+    assert!(includes(source).is_empty());
+}
