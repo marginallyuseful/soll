@@ -153,8 +153,10 @@ use serde::{Deserialize, Serialize};
 ///   of a macro, in a `macro_rules!` body and in a derive list. Facts and graphs of v59 are
 ///   discarded.
 /// - v61: A `node` command in a GitHub Actions step has an edge to the file that Node loads for the
-///   named path: the path with `.js`, `.json` or `.node`, or the folder index. Facts and graphs of
-///   v60 are discarded.
+///   named path: the path with `.js`, `.json` or `.node`, the `main` file of the folder, or the
+///   folder index. The new annotation `gha.run_node` names these paths. The new annotation
+///   `gha.run_unknown_directory` names a step with a working directory that has an expression.
+///   Facts and graphs of v60 are discarded.
 pub const CACHE_SCHEMA_VERSION: u32 = 61;
 
 /// A single key-value annotation entry in the cached format.
