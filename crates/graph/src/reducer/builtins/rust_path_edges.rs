@@ -140,6 +140,10 @@ fn add_edges(
                 }
             })
         };
+        let mut resolved = resolved;
+        if kind == "ExternCrate" {
+            resolved.extend(aliased_crate_entry(ctx, crate_info, path, &from_abs));
+        }
         for path in resolved {
             let Some(rel) = RootRelativePath::from_absolute(&normalize_path(&path), ctx.root)
             else {
@@ -163,6 +167,37 @@ fn add_edges(
             symbol_flow: None,
             raw_specifier: None,
         });
+    }
+}
+
+fn aliased_crate_entry(
+    ctx: &mut ReducerContext<'_>,
+    crate_info: &CrateInfo,
+    path: &str,
+    from_abs: &Path,
+) -> Option<PathBuf> {
+    let name = path.split("::").next()?;
+    let alias_dir = crate_info
+        .prod_deps
+        .get(name)
+        .or_else(|| crate_info.dev_deps.get(name))?;
+    let alias_only = HashMap::from([(name.to_owned(), alias_dir.clone())]);
+    let alias_resolver = RustResolver::new(
+        crate_info.crate_root.clone(),
+        crate_info.crate_src_dir.clone(),
+        alias_only,
+        DepScope::Prod,
+    );
+    match alias_resolver.resolve_with_kind(
+        path,
+        from_abs,
+        RustImportKind::ExternCrate,
+        None,
+        ctx.interner,
+        ctx.vfs,
+    ) {
+        Ok(ResolvedModule::Source { path, .. }) => Some(path),
+        _ => None,
     }
 }
 
