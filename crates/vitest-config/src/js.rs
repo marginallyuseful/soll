@@ -153,6 +153,21 @@ fn collect_returns<'a, 'b>(
             Statement::LabeledStatement(labeled) => {
                 collect_returns(std::slice::from_ref(&labeled.body), out);
             }
+            Statement::ForStatement(looping) => {
+                collect_returns(std::slice::from_ref(&looping.body), out);
+            }
+            Statement::ForInStatement(looping) => {
+                collect_returns(std::slice::from_ref(&looping.body), out);
+            }
+            Statement::ForOfStatement(looping) => {
+                collect_returns(std::slice::from_ref(&looping.body), out);
+            }
+            Statement::WhileStatement(looping) => {
+                collect_returns(std::slice::from_ref(&looping.body), out);
+            }
+            Statement::DoWhileStatement(looping) => {
+                collect_returns(std::slice::from_ref(&looping.body), out);
+            }
             _ => {}
         }
     }
