@@ -487,11 +487,9 @@ struct CompiledConfig {
     config_id: FileId,
     /// Parent directory of the config file (root-relative, no trailing slash).
     config_dir: String,
-    /// Pre-compiled glob set built from `include` patterns, without the open pattern.
+    /// Pre-compiled glob set built from `include` patterns.
     include: GlobSet,
-    /// The open pattern, when the include used it. It matches below the config folder only.
     open_include: GlobSet,
-    /// The config has only the open pattern as its own include.
     open_only: bool,
     /// Pre-compiled glob set built from `exclude` patterns.
     exclude: GlobSet,
@@ -769,10 +767,6 @@ fn resolve_relative_path(config_dir: &str, specifier: &str) -> String {
     segments.join("/")
 }
 
-/// The configs that can select a file.
-///
-/// A config that has only the open pattern takes no part in the closest-config choice. It
-/// adds its edge next to the others for each file below its folder.
 struct Candidates<'a> {
     single_config: bool,
     all_config_indices: &'a [usize],
