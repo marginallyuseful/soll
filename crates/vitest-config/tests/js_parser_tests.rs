@@ -1229,3 +1229,79 @@ fn vitest_js_parser_projects_unreadable_entries_keep_the_root_include() {
         );
     }
 }
+
+// ── excludes of alternative returns ─────────────────────────────────────────
+
+fn strings(items: &[&str]) -> Vec<String> {
+    items.iter().map(|item| item.to_string()).collect()
+}
+
+#[test]
+fn exclude_of_one_if_return_does_not_reach_the_include_of_another() {
+    let cfg = parse_config(
+        r#"export default defineConfig(({ mode }) => {
+  if (mode) { return { test: { typecheck: { include: ["tc/**"] }, benchmark: { include: ["bn/**"] } } }; }
+  if (!mode) { return { test: { typecheck: { exclude: ["tc/**"] }, benchmark: { exclude: ["bn/**"] } } }; }
+  return {};
+});"#,
+    );
+    assert_eq!(cfg.typecheck_include, strings(&["tc/**"]));
+    assert!(cfg.typecheck_exclude.is_empty(), "{:?}", cfg.typecheck_exclude);
+    assert_eq!(cfg.benchmark_include, strings(&["bn/**"]));
+    assert!(cfg.benchmark_exclude.is_empty(), "{:?}", cfg.benchmark_exclude);
+}
+
+#[test]
+fn exclude_of_a_loop_return_does_not_reach_the_include_of_an_if_return() {
+    let cfg = parse_config(
+        r#"export default defineConfig(({ mode }) => {
+  if (mode) { return { test: { typecheck: { include: ["tc/**"] } } }; }
+  for (const item of [1]) { return { test: { typecheck: { exclude: ["tc/**"] } } }; }
+  return {};
+});"#,
+    );
+    assert!(cfg.typecheck_exclude.is_empty(), "{:?}", cfg.typecheck_exclude);
+}
+
+#[test]
+fn exclude_in_every_return_stays_after_the_join() {
+    let cfg = parse_config(
+        r#"export default defineConfig(({ mode }) => {
+  if (mode) { return { test: { typecheck: { exclude: ["a/**", "tc/**"] }, benchmark: { exclude: ["bn/**"] } } }; }
+  return { test: { typecheck: { exclude: ["tc/**", "b/**"] }, benchmark: { exclude: ["bn/**"] } } };
+});"#,
+    );
+    assert_eq!(cfg.typecheck_exclude, strings(&["tc/**"]));
+    assert_eq!(cfg.benchmark_exclude, strings(&["bn/**"]));
+}
+
+#[test]
+fn exclude_of_a_function_that_may_return_nothing_is_dropped() {
+    let cfg = parse_config(
+        r#"export default defineConfig(() => {
+  for (const item of [1]) { return { test: { typecheck: { exclude: ["tc/**"] } } }; }
+});"#,
+    );
+    assert!(cfg.typecheck_exclude.is_empty(), "{:?}", cfg.typecheck_exclude);
+}
+
+#[test]
+fn exclude_of_a_function_that_returns_on_every_path_stays() {
+    let cfg = parse_config(
+        r#"export default defineConfig(({ mode }) => {
+  if (mode) { return { test: { typecheck: { exclude: ["tc/**"] } } }; } else { throw new Error("x"); }
+});"#,
+    );
+    assert_eq!(cfg.typecheck_exclude, strings(&["tc/**"]));
+}
+
+#[test]
+fn exclude_of_a_merge_layer_still_applies_with_the_include_of_another_layer() {
+    let cfg = parse_config(
+        r#"export default mergeConfig(
+  { test: { typecheck: { include: ["tc/**"] } } },
+  { test: { typecheck: { exclude: ["tc/**"] } } },
+);"#,
+    );
+    assert_eq!(cfg.typecheck_exclude, strings(&["tc/**"]));
+}
