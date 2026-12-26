@@ -6,19 +6,23 @@ use std::sync::OnceLock;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use soll_core::annotations::{AnnotationKey, TypeTag};
-use soll_core::FileId;
+use soll_core::Vfs;
+use soll_core::{Diagnostic, ErrorCode, FileId, LineColumn};
 use soll_facts::custom::read_inputs::{
-    MODULE_ANCHORED_LITERALS, MODULE_UNANCHORED_LITERALS, TEST_INPUT_LITERALS,
-    TEST_PATH_ARGUMENT_LITERALS, TEST_SCANS_PACKAGE,
+    IMAGE_SNAPSHOT, IMAGE_SNAPSHOT_ANY_NAME, MODULE_ANCHORED_LITERALS, MODULE_UNANCHORED_LITERALS,
+    PLAYWRIGHT_IMPORT, SCREENSHOT_MATCHER, SNAPSHOT_CONFIG, SNAPSHOT_MATCHER, TEST_INPUT_LITERALS,
+    TEST_PATH_ARGUMENT_LITERALS, TEST_RUNTIME_KINDS, TEST_SCANS_PACKAGE, TYPE_CHECKER,
+    TYPE_CHECKER_CWD_PREFIX, TYPE_CHECKER_OPEN, TYPE_CHECKER_PROJECT_PREFIX, UNNAMED_SNAPSHOT,
 };
 
 use soll_resolver::compiled_output::{is_compiled_script, CompiledOutputMap};
 
+use crate::reducer::builtins::build_output::BuildOutputSources;
 use crate::reducer::builtins::compiled_output::output_map;
 use crate::reducer::builtins::directory_limit::DIRECTORY_EDGE_LIMIT;
 use crate::reducer::traits::GraphReducer;
 use crate::reducer::types::ReducerContext;
-use crate::types::{EdgeKind, FileEdge, FileNode};
+use crate::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
 
 /// The sorted directories that a test or a module reads as a whole.
 /// A directory with more files than [`DIRECTORY_EDGE_LIMIT`] gets this annotation instead of one edge for each file.
@@ -26,6 +30,13 @@ use crate::types::{EdgeKind, FileEdge, FileNode};
 /// so that the reader of a deleted file below the directory is found.
 pub const READ_INPUT_DIRECTORY_DEPENDENCIES: AnnotationKey<Vec<String>> = AnnotationKey::new(
     "read_inputs.directory_dependencies",
+    TypeTag::ReadInputDirectoryDependencies,
+);
+
+/// The sorted directories that a test reads only because it starts a type checker.
+/// The directories have the same limit and the same edges as [`READ_INPUT_DIRECTORY_DEPENDENCIES`].
+pub const READ_INPUT_CHECKER_DIRECTORIES: AnnotationKey<Vec<String>> = AnnotationKey::new(
+    "read_inputs.checker_directories",
     TypeTag::ReadInputDirectoryDependencies,
 );
 
@@ -70,12 +81,16 @@ impl ReadInputsReducer {
 struct Targets {
     files: Vec<FileId>,
     directories: Vec<String>,
+    checker_directories: Vec<String>,
+    checker_inputs: Vec<FileId>,
 }
 
 impl Targets {
     fn clear(&mut self) {
         self.files.clear();
         self.directories.clear();
+        self.checker_directories.clear();
+        self.checker_inputs.clear();
     }
 }
 
@@ -83,6 +98,8 @@ struct Reads {
     reader: FileId,
     edges: Vec<FileEdge>,
     directories: Vec<String>,
+    checker_directories: Vec<String>,
+    checker_inputs: Vec<FileId>,
 }
 
 struct TestInputs<'a> {
@@ -91,6 +108,25 @@ struct TestInputs<'a> {
     literals: Vec<&'a str>,
     path_arguments: Vec<&'a str>,
     scans_package: bool,
+    kinds: Vec<&'a str>,
+}
+
+impl TestInputs<'_> {
+    fn has_kind(&self, kind: &str) -> bool {
+        self.kinds.contains(&kind)
+    }
+
+    fn checker_working_folders(&self) -> impl Iterator<Item = &str> {
+        self.kinds
+            .iter()
+            .filter_map(|kind| kind.strip_prefix(TYPE_CHECKER_CWD_PREFIX))
+    }
+
+    fn checker_projects(&self) -> impl Iterator<Item = &str> {
+        self.kinds
+            .iter()
+            .filter_map(|kind| kind.strip_prefix(TYPE_CHECKER_PROJECT_PREFIX))
+    }
 }
 
 struct ModuleInputs<'a> {
@@ -342,10 +378,49 @@ impl<'a> PackageNames<'a> {
     }
 }
 
+#[derive(Default)]
+struct SnapshotConfig {
+    directory: String,
+    templates: Vec<String>,
+    snapshot_directories: Vec<String>,
+    test_directories: Vec<String>,
+    dynamic: bool,
+}
+
+impl SnapshotConfig {
+    fn parse(directory: &str, entries: &[&str]) -> Self {
+        let mut config = Self {
+            directory: directory.to_string(),
+            ..Self::default()
+        };
+        for entry in entries {
+            match entry.split_once('=') {
+                Some(("template", value)) => config.templates.push(value.to_string()),
+                Some(("snapshot_dir", value)) => {
+                    config.snapshot_directories.push(value.to_string())
+                }
+                Some(("test_dir", value)) => config.test_directories.push(value.to_string()),
+                Some(_) => {}
+                None => config.dynamic = true,
+            }
+        }
+        config
+    }
+}
+
+struct SnapshotFolders {
+    folders: Vec<(String, bool)>,
+    dynamic: bool,
+    in_test_folder: bool,
+}
+
 struct Resolver<'a> {
+    snapshot_configs: Vec<SnapshotConfig>,
     index: PathIndex<'a>,
     packages: PackageNames<'a>,
     compiled: CompiledOutputMap,
+    root: &'a std::path::Path,
+    vfs: &'a dyn Vfs,
 }
 
 #[derive(Default)]
@@ -367,6 +442,8 @@ impl Scratch {
         }
         self.raw.directories.sort_unstable();
         self.raw.directories.dedup();
+        self.raw.checker_directories.sort_unstable();
+        self.raw.checker_directories.dedup();
     }
 
     fn reads(&self, reader: FileId) -> Reads {
@@ -374,11 +451,510 @@ impl Scratch {
             reader,
             edges: resolved_edges(reader, &self.unique),
             directories: self.raw.directories.clone(),
+            checker_directories: self.raw.checker_directories.clone(),
+            checker_inputs: self.raw.checker_inputs.clone(),
         }
     }
 }
 
+const SCREENSHOT_EXTENSIONS: [&str; 3] = [".png", ".jpeg", ".jpg"];
+
+fn screenshot_directories(test: &str) -> [String; 2] {
+    let (directory, name) = test.rsplit_once('/').unwrap_or(("", test));
+    let below = |path: String| {
+        if directory.is_empty() {
+            path
+        } else {
+            format!("{directory}/{path}")
+        }
+    };
+    [
+        below(format!("{name}-snapshots")),
+        below(format!("__screenshots__/{name}")),
+    ]
+}
+
+fn without_screenshot_extension(name: &str) -> Option<&str> {
+    SCREENSHOT_EXTENSIONS
+        .iter()
+        .find_map(|extension| name.strip_suffix(extension))
+}
+
+fn names_screenshot(literal: &str, relative: &str) -> bool {
+    let Some(screenshot) = without_screenshot_extension(relative) else {
+        return false;
+    };
+    let stem = without_screenshot_extension(literal).unwrap_or(literal);
+    !stem.is_empty()
+        && (screenshot == stem
+            || screenshot
+                .strip_prefix(stem)
+                .is_some_and(|rest| rest.starts_with('-')))
+}
+
+const IMAGE_SNAPSHOT_DIRECTORY: &str = "__image_snapshots__";
+const IMAGE_SNAPSHOT_SUFFIX: &str = "-snap.png";
+
+fn squashed(name: &str) -> String {
+    name.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|character| character.to_ascii_lowercase())
+        .collect()
+}
+
+const MAX_CONFIG_DEPTH: usize = 10;
+
+fn join_config(directory: &str, name: &str) -> String {
+    if directory.is_empty() {
+        name.to_string()
+    } else {
+        format!("{directory}/{name}")
+    }
+}
+
+fn config_root(
+    buffer: &mut String,
+    directory: &str,
+    entry: &str,
+    is_include: bool,
+) -> Option<String> {
+    let mut literal: Vec<&str> = Vec::new();
+    for part in entry.split('/') {
+        if is_include && part.contains(['*', '?', '{', '[']) {
+            break;
+        }
+        literal.push(part);
+    }
+    normalize_into(buffer, directory, &literal.join("/")).then(|| buffer.clone())
+}
+
+const CHECKER_EXTENSIONS: [&str; 10] = [
+    ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".json", ".vue",
+];
+
+fn is_checker_input(path: &str) -> bool {
+    CHECKER_EXTENSIONS
+        .iter()
+        .any(|extension| path.ends_with(extension))
+}
+
+fn type_only_targets(graph: &ImportGraph, reader: FileId, inputs: &[FileId]) -> Vec<FileId> {
+    let mut visited: FxHashSet<FileId> = inputs.iter().copied().collect();
+    let mut stack: Vec<FileId> = inputs.to_vec();
+    let mut targets: FxHashSet<FileId> = FxHashSet::default();
+    while let Some(file) = stack.pop() {
+        for edge in graph.imports(file) {
+            if edge.is_type_only && edge.to != reader {
+                targets.insert(edge.to);
+            }
+            if visited.insert(edge.to) {
+                stack.push(edge.to);
+            }
+        }
+    }
+    let mut targets: Vec<FileId> = targets.into_iter().collect();
+    targets.sort_unstable_by_key(|id| id.0 .0);
+    targets
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit_once('/').map_or(path, |(_, name)| name)
+}
+
 impl Resolver<'_> {
+    fn screenshots(&self, test: &TestInputs<'_>, raw: &mut Targets) {
+        let unnamed = test.has_kind(UNNAMED_SNAPSHOT);
+        for directory in screenshot_directories(test.path) {
+            for (path, id) in self.index.files_under(&directory) {
+                let relative = &path[directory.len() + 1..];
+                if unnamed
+                    || test
+                        .literals
+                        .iter()
+                        .any(|literal| names_screenshot(literal, relative))
+                {
+                    raw.files.push(*id);
+                }
+            }
+        }
+    }
+
+    fn snapshot_folders(
+        &self,
+        config: &SnapshotConfig,
+        test: &str,
+        buffer: &mut String,
+    ) -> SnapshotFolders {
+        let mut folders = SnapshotFolders {
+            folders: Vec::new(),
+            dynamic: config.dynamic,
+            in_test_folder: false,
+        };
+        let join = |buffer: &mut String, base: &str, path: &str| -> Option<String> {
+            normalize_into(buffer, base, path).then(|| buffer.clone())
+        };
+        let mut test_directory = config.directory.clone();
+        for candidate in &config.test_directories {
+            if let Some(directory) = join(buffer, &config.directory, candidate) {
+                if contains(&directory, test) {
+                    folders.in_test_folder |= directory != config.directory;
+                    test_directory = directory;
+                }
+            }
+        }
+        let relative = test
+            .strip_prefix(test_directory.as_str())
+            .map_or(test, |rest| rest.trim_start_matches('/'));
+        let test_file_dir = parent(relative);
+        let test_file_name = file_name(test);
+        let mut snapshot_directories: Vec<String> = config
+            .snapshot_directories
+            .iter()
+            .filter_map(|directory| join(buffer, &config.directory, directory))
+            .collect();
+        if snapshot_directories.is_empty() {
+            snapshot_directories.push(test_directory.clone());
+        }
+        if config.templates.is_empty() {
+            for snapshot in &snapshot_directories {
+                let nested = if test_file_dir.is_empty() {
+                    format!("{snapshot}/{test_file_name}-snapshots")
+                } else {
+                    format!("{snapshot}/{test_file_dir}/{test_file_name}-snapshots")
+                };
+                folders.folders.push((nested, true));
+            }
+        }
+        for template in &config.templates {
+            let (directory_part, file_part) = template.rsplit_once('/').unwrap_or(("", template));
+            let names_argument = file_part.contains("{arg}");
+            for snapshot in &snapshot_directories {
+                let substituted = directory_part
+                    .replace("{testDir}", &test_directory)
+                    .replace("{snapshotDir}", snapshot)
+                    .replace("{testFilePath}", relative)
+                    .replace("{testFileDir}", test_file_dir)
+                    .replace("{testFileName}", test_file_name);
+                if substituted.contains('{') {
+                    folders.dynamic = true;
+                    continue;
+                }
+                let from_token = directory_part.starts_with("{testDir}")
+                    || directory_part.starts_with("{snapshotDir}");
+                let base = if from_token { "" } else { &config.directory };
+                if let Some(folder) = join(buffer, base, &substituted) {
+                    folders.folders.push((folder, names_argument));
+                }
+            }
+        }
+        folders
+    }
+
+    fn configured_screenshots(
+        &self,
+        test: &TestInputs<'_>,
+        buffer: &mut String,
+        raw: &mut Targets,
+    ) {
+        if !test.has_kind(SNAPSHOT_MATCHER) {
+            return;
+        }
+        let unnamed = test.has_kind(UNNAMED_SNAPSHOT);
+        for config in &self.snapshot_configs {
+            if !contains(&config.directory, test.path) {
+                continue;
+            }
+            let folders = self.snapshot_folders(config, test.path, buffer);
+            for (folder, by_name) in &folders.folders {
+                for (path, id) in self.index.files_under(folder) {
+                    let relative = &path[folder.len() + 1..];
+                    if !by_name
+                        || unnamed
+                        || test
+                            .literals
+                            .iter()
+                            .any(|literal| names_screenshot(literal, relative))
+                    {
+                        raw.files.push(*id);
+                    }
+                }
+            }
+            if folders.dynamic
+                && (test.has_kind(SCREENSHOT_MATCHER)
+                    || test.has_kind(PLAYWRIGHT_IMPORT)
+                    || folders.in_test_folder)
+            {
+                for (path, id) in self.index.files_under(&config.directory) {
+                    if without_screenshot_extension(path).is_some() {
+                        raw.files.push(*id);
+                    }
+                }
+            }
+        }
+    }
+
+    fn image_snapshots(
+        &self,
+        test: &TestInputs<'_>,
+        package: &str,
+        buffer: &mut String,
+        raw: &mut Targets,
+    ) {
+        if !test.has_kind(IMAGE_SNAPSHOT) {
+            return;
+        }
+        let directory = parent(test.path);
+        let mut folders = vec![(
+            if directory.is_empty() {
+                IMAGE_SNAPSHOT_DIRECTORY.to_string()
+            } else {
+                format!("{directory}/{IMAGE_SNAPSHOT_DIRECTORY}")
+            },
+            false,
+        )];
+        for literal in &test.literals {
+            if literal.is_empty() || literal.starts_with('/') || literal.contains("://") {
+                continue;
+            }
+            for base in [directory, package, ""] {
+                if normalize_into(buffer, base, literal)
+                    && self.index.directories.contains(buffer.as_str())
+                {
+                    folders.push((buffer.clone(), true));
+                }
+            }
+        }
+        let prefix = squashed(file_name(test.path));
+        let any_name = test.has_kind(IMAGE_SNAPSHOT_ANY_NAME);
+        for (folder, named_by_literal) in folders {
+            for (path, id) in self.index.files_under(&folder) {
+                let relative = &path[folder.len() + 1..];
+                if any_name
+                    || (named_by_literal && relative.ends_with(IMAGE_SNAPSHOT_SUFFIX))
+                    || squashed(relative).starts_with(&prefix)
+                    || test
+                        .literals
+                        .iter()
+                        .any(|literal| names_screenshot(literal, relative))
+                {
+                    raw.files.push(*id);
+                }
+            }
+        }
+    }
+
+    fn type_checker(
+        &self,
+        test: &TestInputs<'_>,
+        package: &str,
+        buffer: &mut String,
+        raw: &mut Targets,
+    ) {
+        if !test.has_kind(TYPE_CHECKER) {
+            return;
+        }
+        let mut folders: Vec<String> = Vec::new();
+        let mut files: Vec<String> = Vec::new();
+        let complete = !test.has_kind(TYPE_CHECKER_OPEN)
+            && self.project_inputs(test, package, buffer, &mut folders, &mut files);
+        if !complete {
+            folders = vec![package.to_string()];
+            files.clear();
+        }
+        let mut readable: Vec<FileId> = Vec::new();
+        for file in &files {
+            if let Some(id) = self.index.exact.get(file.as_str()) {
+                readable.push(*id);
+            }
+        }
+        raw.files.extend(readable.iter().copied());
+        raw.checker_inputs.extend(readable);
+        for folder in folders {
+            let readable: Vec<FileId> = self
+                .index
+                .files_under(&folder)
+                .iter()
+                .filter(|(path, _)| is_checker_input(path))
+                .map(|(_, id)| *id)
+                .collect();
+            if readable.is_empty() {
+                continue;
+            }
+            if readable.len() <= DIRECTORY_EDGE_LIMIT {
+                raw.files.extend(readable.iter().copied());
+            } else {
+                raw.checker_directories.push(folder);
+            }
+            raw.checker_inputs.extend(readable);
+        }
+    }
+
+    fn project_inputs(
+        &self,
+        test: &TestInputs<'_>,
+        package: &str,
+        buffer: &mut String,
+        folders: &mut Vec<String>,
+        files: &mut Vec<String>,
+    ) -> bool {
+        let directory = parent(test.path);
+        let mut working: Vec<String> = Vec::new();
+        for cwd in test.checker_working_folders() {
+            if cwd.is_empty() || cwd.starts_with('/') || cwd.contains("://") {
+                continue;
+            }
+            for base in [directory, package] {
+                if normalize_into(buffer, base, cwd)
+                    && (buffer.is_empty() || self.index.directories.contains(buffer.as_str()))
+                {
+                    working.push(buffer.clone());
+                }
+            }
+        }
+        let bases: Vec<&str> = if working.is_empty() {
+            vec![directory, package]
+        } else {
+            working.iter().map(String::as_str).collect()
+        };
+        let mut seen = 0;
+        for project in test.checker_projects() {
+            seen += 1;
+            if project.is_empty() || project.starts_with('/') || project.contains("://") {
+                return false;
+            }
+            let mut found = false;
+            for base in &bases {
+                if !normalize_into(buffer, base, project) {
+                    continue;
+                }
+                let candidate =
+                    if buffer.is_empty() || self.index.directories.contains(buffer.as_str()) {
+                        join_config(buffer, "tsconfig.json")
+                    } else {
+                        buffer.clone()
+                    };
+                if self.index.exact.contains_key(candidate.as_str()) {
+                    found = true;
+                    let mut visited: FxHashSet<String> = FxHashSet::default();
+                    if !self.config_inputs(&candidate, 0, &mut visited, folders, files) {
+                        return false;
+                    }
+                }
+            }
+            if !found {
+                return false;
+            }
+        }
+        seen > 0
+    }
+
+    fn config_inputs(
+        &self,
+        config: &str,
+        depth: usize,
+        visited: &mut FxHashSet<String>,
+        folders: &mut Vec<String>,
+        files: &mut Vec<String>,
+    ) -> bool {
+        if depth > MAX_CONFIG_DEPTH {
+            return false;
+        }
+        if !visited.insert(config.to_string()) {
+            return true;
+        }
+        files.push(config.to_string());
+        let Some(settings) = self.read_config(config) else {
+            return false;
+        };
+        let mut chain = vec![(config.to_string(), settings)];
+        while let Some(extends) = chain.last().and_then(|(_, value)| value.get("extends")) {
+            let directory = parent(&chain[chain.len() - 1].0).to_string();
+            let Some(next) = self.extended_config(&directory, extends) else {
+                return false;
+            };
+            if chain.len() > MAX_CONFIG_DEPTH || chain.iter().any(|(path, _)| *path == next) {
+                return false;
+            }
+            files.push(next.clone());
+            let Some(value) = self.read_config(&next) else {
+                return false;
+            };
+            chain.push((next, value));
+        }
+        let mut buffer = String::new();
+        let mut has_roots = false;
+        for (key, is_include) in [("include", true), ("files", false)] {
+            let Some((path, value)) = chain
+                .iter()
+                .find_map(|(path, value)| value.get(key).map(|value| (path, value)))
+            else {
+                continue;
+            };
+            let Some(entries) = value.as_array() else {
+                return false;
+            };
+            has_roots = true;
+            for entry in entries {
+                let Some(entry) = entry.as_str() else {
+                    return false;
+                };
+                let Some(root) = config_root(&mut buffer, parent(path), entry, is_include) else {
+                    return false;
+                };
+                if root.is_empty() || self.index.directories.contains(root.as_str()) {
+                    folders.push(root);
+                } else {
+                    files.push(root);
+                }
+            }
+        }
+        if !has_roots {
+            folders.push(parent(config).to_string());
+        }
+        let Some(references) = chain[0].1.get("references") else {
+            return true;
+        };
+        let Some(references) = references.as_array() else {
+            return false;
+        };
+        for reference in references {
+            let Some(path) = reference.get("path").and_then(serde_json::Value::as_str) else {
+                return false;
+            };
+            if !normalize_into(&mut buffer, parent(config), path) {
+                return false;
+            }
+            let target = if buffer.is_empty() || self.index.directories.contains(buffer.as_str()) {
+                join_config(&buffer, "tsconfig.json")
+            } else {
+                buffer.clone()
+            };
+            if !self.index.exact.contains_key(target.as_str())
+                || !self.config_inputs(&target, depth + 1, visited, folders, files)
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn extended_config(&self, directory: &str, extends: &serde_json::Value) -> Option<String> {
+        let path = extends.as_str()?;
+        let mut buffer = String::new();
+        if !path.starts_with('.') || !normalize_into(&mut buffer, directory, path) {
+            return None;
+        }
+        let with_extension = format!("{buffer}.json");
+        [buffer, with_extension]
+            .into_iter()
+            .find(|candidate| self.index.exact.contains_key(candidate.as_str()))
+    }
+
+    fn read_config(&self, path: &str) -> Option<serde_json::Value> {
+        let text = self.vfs.read_to_string(&self.root.join(path)).ok()?;
+        serde_json::from_str(&soll_core::jsonc::strip_jsonc(&text)).ok()
+    }
+
     fn compiled_sources(&self, candidate: &str, raw: &mut Targets) {
         if !is_compiled_script(candidate) || self.index.exact.contains_key(candidate) {
             return;
@@ -483,6 +1059,10 @@ impl Resolver<'_> {
                 &mut scratch.raw,
             );
         }
+        self.screenshots(test, &mut scratch.raw);
+        self.configured_screenshots(test, &mut scratch.buffer, &mut scratch.raw);
+        self.image_snapshots(test, package, &mut scratch.buffer, &mut scratch.raw);
+        self.type_checker(test, package, &mut scratch.buffer, &mut scratch.raw);
         if test.scans_package {
             let scope = if package.is_empty() {
                 directory
@@ -502,9 +1082,23 @@ impl GraphReducer for ReadInputsReducer {
 
     fn reduce(&self, ctx: &mut ReducerContext<'_>) {
         let reads = build_reads(ctx);
+        let build_output_edges = build_output_reads(ctx);
         drop_literals(ctx);
+        for edge in build_output_edges.edges {
+            ctx.graph.add_edge(edge);
+        }
+        for diagnostic in build_output_edges.diagnostics {
+            ctx.diagnostics.push(diagnostic);
+        }
         let mut directories: FxHashMap<FileId, BTreeSet<String>> = FxHashMap::default();
+        let mut checker_directories: FxHashMap<FileId, BTreeSet<String>> = FxHashMap::default();
         for read in reads {
+            if !read.checker_inputs.is_empty() {
+                let targets = type_only_targets(ctx.graph, read.reader, &read.checker_inputs);
+                for edge in resolved_edges(read.reader, &targets) {
+                    ctx.graph.add_edge(edge);
+                }
+            }
             for edge in read.edges {
                 ctx.graph.add_edge(edge);
             }
@@ -513,6 +1107,19 @@ impl GraphReducer for ReadInputsReducer {
                     .entry(read.reader)
                     .or_default()
                     .extend(read.directories);
+            }
+            if !read.checker_directories.is_empty() {
+                checker_directories
+                    .entry(read.reader)
+                    .or_default()
+                    .extend(read.checker_directories);
+            }
+        }
+        for (reader, directories) in checker_directories {
+            if let Some(node) = ctx.graph.node_mut(reader) {
+                let directories: Vec<String> = directories.into_iter().collect();
+                node.annotations
+                    .set(&READ_INPUT_CHECKER_DIRECTORIES, &directories);
             }
         }
         for (reader, directories) in directories {
@@ -558,8 +1165,67 @@ fn has_package_json(ctx: &ReducerContext<'_>, directory: &str) -> bool {
         .is_file(&ctx.root.join(directory).join("package.json"))
 }
 
+const INHERITED_KINDS: [&str; 6] = [
+    SNAPSHOT_MATCHER,
+    SCREENSHOT_MATCHER,
+    UNNAMED_SNAPSHOT,
+    IMAGE_SNAPSHOT,
+    IMAGE_SNAPSHOT_ANY_NAME,
+    PLAYWRIGHT_IMPORT,
+];
+
+fn is_test_entry(path: &str) -> bool {
+    let name = file_name(path);
+    name.contains(".test.") || name.contains(".spec.")
+}
+
+fn helper_kinds(ctx: &ReducerContext<'_>) -> FxHashMap<FileId, Vec<&'static str>> {
+    let mut inherited: FxHashMap<FileId, Vec<&'static str>> = FxHashMap::default();
+    for helper in ctx.graph.nodes_by_path() {
+        let kinds = helper
+            .annotations
+            .get_strs(&TEST_RUNTIME_KINDS)
+            .unwrap_or_default();
+        if !kinds.contains(&SNAPSHOT_MATCHER)
+            && !kinds.contains(&IMAGE_SNAPSHOT)
+            && !kinds.contains(&PLAYWRIGHT_IMPORT)
+        {
+            continue;
+        }
+        let mut visited: FxHashSet<FileId> = FxHashSet::default();
+        visited.insert(helper.file_id);
+        let mut stack = vec![helper.file_id];
+        while let Some(file) = stack.pop() {
+            for edge in ctx.graph.imported_by(file) {
+                if edge.is_type_only || !visited.insert(edge.from) {
+                    continue;
+                }
+                stack.push(edge.from);
+                let Some(importer) = ctx.graph.node(edge.from) else {
+                    continue;
+                };
+                if is_test_entry(importer.path.as_str()) {
+                    let slot = inherited.entry(edge.from).or_default();
+                    for kind in INHERITED_KINDS {
+                        let wanted = match kind {
+                            UNNAMED_SNAPSHOT => kinds.contains(&SNAPSHOT_MATCHER),
+                            IMAGE_SNAPSHOT_ANY_NAME => kinds.contains(&IMAGE_SNAPSHOT),
+                            other => kinds.contains(&other),
+                        };
+                        if wanted && !slot.contains(&kind) {
+                            slot.push(kind);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    inherited
+}
+
 fn build_reads(ctx: &ReducerContext<'_>) -> Vec<Reads> {
     let nodes: Vec<&FileNode> = ctx.graph.nodes_by_path().collect();
+    let inherited = helper_kinds(ctx);
     let tests: Vec<TestInputs<'_>> = nodes
         .par_iter()
         .filter_map(|node| {
@@ -575,12 +1241,20 @@ fn build_reads(ctx: &ReducerContext<'_>) -> Vec<Reads> {
                 .annotations
                 .get(&TEST_SCANS_PACKAGE)
                 .unwrap_or_default();
-            (!literals.is_empty() || scans_package).then(|| TestInputs {
+            let mut kinds = node
+                .annotations
+                .get_strs(&TEST_RUNTIME_KINDS)
+                .unwrap_or_default();
+            if let Some(extra) = inherited.get(&node.file_id) {
+                kinds.extend(extra.iter().copied());
+            }
+            (!literals.is_empty() || scans_package || !kinds.is_empty()).then(|| TestInputs {
                 test: node.file_id,
                 path: node.path.as_str(),
                 literals,
                 path_arguments,
                 scans_package,
+                kinds,
             })
         })
         .collect();
@@ -618,10 +1292,20 @@ fn build_reads(ctx: &ReducerContext<'_>) -> Vec<Reads> {
             ))
         })
         .collect();
+    let snapshot_configs: Vec<SnapshotConfig> = nodes
+        .iter()
+        .filter_map(|node| {
+            let entries = node.annotations.get_strs(&SNAPSHOT_CONFIG)?;
+            Some(SnapshotConfig::parse(parent(node.path.as_str()), &entries))
+        })
+        .collect();
     let resolver = Resolver {
+        snapshot_configs,
         index: PathIndex::new(nodes.iter().map(|node| (node.path.as_str(), node.file_id))),
         packages: PackageNames::new(&packages),
         compiled: output_map(ctx, nodes.iter().map(|node| node.path.as_str())),
+        root: ctx.root,
+        vfs: ctx.vfs,
     };
     let roots = package_roots(
         ctx,
@@ -647,6 +1331,131 @@ fn build_reads(ctx: &ReducerContext<'_>) -> Vec<Reads> {
         })
         .collect();
     reads.extend(module_reads);
+    reads
+}
+
+struct BuildOutputReads {
+    edges: Vec<FileEdge>,
+    diagnostics: Vec<Diagnostic>,
+}
+
+fn line_of_name(source: &str, path: &str) -> Option<u32> {
+    let name = file_name(path);
+    let offset = source.find(name)?;
+    let line = source[..offset]
+        .bytes()
+        .filter(|byte| *byte == b'\n')
+        .count()
+        + 1;
+    u32::try_from(line).ok()
+}
+
+pub const UNLINKED_OUTPUT_MARKER: &str = "' to the source of the build output '";
+
+fn unresolved_output(ctx: &ReducerContext<'_>, reader: &str, path: &str) -> Diagnostic {
+    let line = ctx
+        .vfs
+        .read_to_string(&ctx.root.join(reader))
+        .ok()
+        .and_then(|source| line_of_name(&source, path));
+    let diagnostic = Diagnostic::new(
+        ErrorCode::UnresolvedImport,
+        format!(
+            "cannot link '{reader}{UNLINKED_OUTPUT_MARKER}{path}': the package manifest does not declare it; declare it in main, module, browser, unpkg, jsdelivr or exports"
+        ),
+    )
+    .with_file(reader)
+    .with_help("declare the output in the package manifest: main, module, browser, unpkg, jsdelivr or exports");
+    match line {
+        Some(line) => diagnostic.with_location(LineColumn { line, column: 1 }),
+        None => diagnostic,
+    }
+}
+
+fn build_output_reads(ctx: &mut ReducerContext<'_>) -> BuildOutputReads {
+    let mut reads = BuildOutputReads {
+        edges: Vec::new(),
+        diagnostics: Vec::new(),
+    };
+    let Some(files) = ctx.file_set else {
+        return reads;
+    };
+    struct Reader {
+        id: FileId,
+        path: String,
+        literals: Vec<String>,
+        reads: Vec<String>,
+    }
+    let readers: Vec<Reader> = ctx
+        .graph
+        .nodes_by_path()
+        .filter_map(|node| {
+            let literals = node
+                .annotations
+                .get_strs(&TEST_INPUT_LITERALS)
+                .unwrap_or_default();
+            let reads = node
+                .annotations
+                .get_strs(&TEST_PATH_ARGUMENT_LITERALS)
+                .unwrap_or_default();
+            (!literals.is_empty()).then(|| Reader {
+                id: node.file_id,
+                path: node.path.to_string(),
+                literals: literals.iter().map(ToString::to_string).collect(),
+                reads: reads.iter().map(ToString::to_string).collect(),
+            })
+        })
+        .collect();
+    let roots = package_roots(ctx, readers.iter().map(|reader| reader.path.as_str()));
+    let roots: FxHashMap<String, String> = roots
+        .into_iter()
+        .map(|(directory, root)| (directory.to_string(), root))
+        .collect();
+    let sources = BuildOutputSources::default();
+    let mut buffer = String::new();
+    for reader in &readers {
+        let directory = parent(&reader.path);
+        let package = roots.get(directory).map_or("", String::as_str);
+        for literal in &reader.literals {
+            if !literal.contains('/')
+                || literal.starts_with('/')
+                || literal.contains("://")
+                || !is_compiled_script(literal)
+            {
+                continue;
+            }
+            let mut paths: Vec<String> = Vec::new();
+            for base in [directory, package, ""] {
+                if normalize_into(&mut buffer, base, literal) && !paths.contains(&buffer) {
+                    paths.push(buffer.clone());
+                }
+            }
+            if paths.iter().any(|path| files.contains(path.as_str())) {
+                continue;
+            }
+            let mut linked = false;
+            for path in &paths {
+                let source = sources
+                    .source_of_path(path, ctx)
+                    .or_else(|| sources.source_of_declared_output(path, ctx));
+                if let Some(source) = source {
+                    linked = true;
+                    if source != reader.id {
+                        reads.edges.extend(resolved_edges(reader.id, &[source]));
+                    }
+                }
+            }
+            if !linked && reader.reads.contains(literal) {
+                if let Some(path) = paths.first() {
+                    if sources.is_ignored_output(path, ctx) {
+                        reads
+                            .diagnostics
+                            .push(unresolved_output(ctx, &reader.path, path));
+                    }
+                }
+            }
+        }
+    }
     reads
 }
 
@@ -906,6 +1715,7 @@ mod tests {
             .map(|(name, path)| (name.to_string(), path.to_string()))
             .collect();
         let resolver = Resolver {
+            snapshot_configs: Vec::new(),
             index: PathIndex::new(
                 PATHS
                     .iter()
@@ -914,6 +1724,8 @@ mod tests {
             ),
             packages: PackageNames::new(&packages),
             compiled: CompiledOutputMap::default(),
+            root: std::path::Path::new(""),
+            vfs: &soll_core::vfs::OsFs,
         };
         let literals = literals();
         let mut scratch = Scratch::default();
@@ -922,6 +1734,7 @@ mod tests {
             for literal in &literals {
                 for path_argument in [false, true] {
                     let test = TestInputs {
+                        kinds: Vec::new(),
                         test: file_id(PATHS.len()),
                         path,
                         literals: vec![literal.as_str()],
@@ -942,6 +1755,7 @@ mod tests {
                 }
             }
             let scan = TestInputs {
+                kinds: Vec::new(),
                 test: file_id(PATHS.len()),
                 path,
                 literals: Vec::new(),
@@ -968,6 +1782,7 @@ mod tests {
             .map(|(name, path)| (name.to_string(), path.to_string()))
             .collect();
         let resolver = Resolver {
+            snapshot_configs: Vec::new(),
             index: PathIndex::new(
                 PATHS
                     .iter()
@@ -976,12 +1791,15 @@ mod tests {
             ),
             packages: PackageNames::new(&packages),
             compiled: CompiledOutputMap::default(),
+            root: std::path::Path::new(""),
+            vfs: &soll_core::vfs::OsFs,
         };
         let literals = literals();
         let mut scratch = Scratch::default();
         for (path, package) in CONTEXTS {
             for chunk in literals.chunks(37) {
                 let test = TestInputs {
+                    kinds: Vec::new(),
                     test: file_id(PATHS.len()),
                     path,
                     literals: chunk.iter().map(String::as_str).collect(),
@@ -1135,6 +1953,7 @@ mod tests {
     fn resolved_package_files(literals: &[&str], path_arguments: &[&str]) -> Vec<&'static str> {
         let packages: Vec<(String, String)> = Vec::new();
         let resolver = Resolver {
+            snapshot_configs: Vec::new(),
             index: PathIndex::new(
                 PACKAGE_FILES
                     .iter()
@@ -1143,8 +1962,11 @@ mod tests {
             ),
             packages: PackageNames::new(&packages),
             compiled: CompiledOutputMap::default(),
+            root: std::path::Path::new(""),
+            vfs: &soll_core::vfs::OsFs,
         };
         let test = TestInputs {
+            kinds: Vec::new(),
             test: file_id(2),
             path: PACKAGE_FILES[2],
             literals: literals.to_vec(),
@@ -1238,6 +2060,7 @@ mod tests {
 
     fn module_targets(path: &str, anchored: &[&str], unanchored: &[&str]) -> Vec<&'static str> {
         let resolver = Resolver {
+            snapshot_configs: Vec::new(),
             index: PathIndex::new(
                 MODULE_PATHS
                     .iter()
@@ -1246,6 +2069,8 @@ mod tests {
             ),
             packages: PackageNames::new(&[]),
             compiled: CompiledOutputMap::default(),
+            root: std::path::Path::new(""),
+            vfs: &soll_core::vfs::OsFs,
         };
         let module = ModuleInputs {
             module: file_id(

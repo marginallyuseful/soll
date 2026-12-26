@@ -143,12 +143,18 @@ use serde::{Deserialize, Serialize};
 ///   string gives a module edge. Facts and graphs of v54 are discarded.
 /// - v56: A GitHub Actions step that runs a `./` path or names a file in its `run` command has an
 ///   edge to that file. Facts and graphs of v55 are discarded.
-/// - v57: The Jest extension order also applies to a repository with a dependency on a package that
+/// - v57: A `.scss` or `.less` file with an `@use`, `@forward`, `@import` or `@include meta.load-css`
+///   has a fact with its load specifiers, and a stylesheet has an edge to each file that the lookup
+///   rules of Sass and Less find. The reducer reads the Vite or Vitest config file itself for the
+///   load paths, so a config has no fact for them. Facts and graphs of v56 are discarded.
+/// - v59: A test has an edge to the snapshot baselines, the image snapshots, the input of a type
+///   checker and the declared bundle that it reads. Facts and graphs of v58 are discarded.
+/// - v60: The Jest extension order also applies to a repository with a dependency on a package that
 ///   runs Jest (`react-scripts`, `@craco/craco`, `@nx/jest`, `@swc/jest`, `@angular-builders/jest`,
 ///   `@react-native/jest-preset`) and to a `package.json` that starts with a byte order mark. A
-///   dependency on a lint plugin or lint config named for Jest does not apply it. Graphs of v56 are
+///   dependency on a lint plugin or lint config named for Jest does not apply it. Graphs of v59 are
 ///   discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 57;
+pub const CACHE_SCHEMA_VERSION: u32 = 60;
 
 /// A single key-value annotation entry in the cached format.
 ///
