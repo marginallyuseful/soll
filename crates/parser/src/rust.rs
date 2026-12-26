@@ -15,7 +15,8 @@
 //!
 //! 2. **`mod foo;` declarations** — file-based module inclusions emitted as
 //!    [`ImportRecord`] with `is_side_effect = true` and kind `"ModDeclaration"`.
-//!    Inline `mod foo { ... }` blocks are skipped. `pub mod` additionally
+//!    A `mod bar;` inside an inline `mod foo { ... }` block has the specifier
+//!    `"mod foo::bar"`, a key that no `use` path can produce. `pub mod` additionally
 //!    produces an [`ExportRecord`] with [`ExportKind::Named`].
 //!
 //! 3. **`extern crate` declarations** — emitted as [`ImportRecord`] with kind
@@ -302,9 +303,37 @@ impl LanguageParser for RustParser {
                     }
                 }
                 "mod_item" => {
-                    // Skip inline mod blocks — they have a `body` field.
-                    // Only file-based `mod foo;` declarations are imports.
-                    if child.child_by_field_name("body").is_some() {
+                    if let Some(body) = child.child_by_field_name("body") {
+                        let attrs = collect_preceding_attributes(&top_level, idx);
+                        let name = child
+                            .child_by_field_name("name")
+                            .and_then(|node| node.utf8_text(source_bytes).ok());
+                        if let (Some(name), None) = (name, find_path_override(&attrs, source_bytes))
+                        {
+                            for nested in inline_mod_declarations(body, name, source_bytes) {
+                                rust_kinds.insert(
+                                    nested.specifier.clone(),
+                                    RustKind::ModDeclaration.as_str().to_owned(),
+                                );
+                                rust_path_overrides
+                                    .entry(nested.specifier.clone())
+                                    .or_default()
+                                    .push(nested.path_override.unwrap_or_default());
+                                imports.push(ImportRecord {
+                                    all_specifiers_type: false,
+                                    specifier: ModuleSpecifier::new(
+                                        interner.intern(&nested.specifier),
+                                    ),
+                                    names: vec![],
+                                    default: None,
+                                    namespace: None,
+                                    is_type_only: false,
+                                    is_side_effect: true,
+                                    is_dynamic: false,
+                                    span: nested.span,
+                                });
+                            }
+                        }
                         continue;
                     }
                     if let Some(name_node) = child.child_by_field_name("name") {
@@ -472,6 +501,55 @@ fn extract_visibility_text(node: &tree_sitter::Node<'_>, source: &[u8]) -> Optio
         }
     }
     None
+}
+
+struct NestedModDeclaration {
+    specifier: String,
+    path_override: Option<String>,
+    span: Span,
+}
+
+fn inline_mod_declarations(
+    body: tree_sitter::Node<'_>,
+    prefix: &str,
+    source: &[u8],
+) -> Vec<NestedModDeclaration> {
+    let mut found = Vec::new();
+    let mut pending = vec![(body, prefix.to_owned())];
+    while let Some((block, block_prefix)) = pending.pop() {
+        let items: Vec<tree_sitter::Node<'_>> = {
+            let mut cur = block.walk();
+            block.children(&mut cur).collect()
+        };
+        for (idx, item) in items.iter().enumerate() {
+            if item.kind() != "mod_item" {
+                continue;
+            }
+            let Some(name) = item
+                .child_by_field_name("name")
+                .and_then(|node| node.utf8_text(source).ok())
+            else {
+                continue;
+            };
+            let attrs = collect_preceding_attributes(&items, idx);
+            let path_override = find_path_override(&attrs, source);
+            match item.child_by_field_name("body") {
+                Some(inner) if path_override.is_none() => {
+                    pending.push((inner, format!("{block_prefix}::{name}")));
+                }
+                Some(_) => {}
+                None => found.push(NestedModDeclaration {
+                    specifier: nested_mod_specifier(&block_prefix, name),
+                    path_override,
+                    span: Span {
+                        start: item.start_byte() as u32,
+                        end: item.end_byte() as u32,
+                    },
+                }),
+            }
+        }
+    }
+    found
 }
 
 /// Collects the consecutive `attribute_item` nodes that immediately precede the
@@ -970,6 +1048,19 @@ fn build_prefix(prefix: &str, segment: &str) -> String {
 }
 
 pub const GLOB_SPECIFIER_SUFFIX: &str = "::*";
+
+pub const NESTED_MOD_SPECIFIER_PREFIX: &str = "mod ";
+
+fn nested_mod_specifier(inline_modules: &str, name: &str) -> String {
+    format!("{NESTED_MOD_SPECIFIER_PREFIX}{inline_modules}::{name}")
+}
+
+pub fn split_mod_declaration_specifier(specifier: &str) -> (&str, &str) {
+    match specifier.strip_prefix(NESTED_MOD_SPECIFIER_PREFIX) {
+        Some(path) => path.rsplit_once("::").unwrap_or(("", path)),
+        None => ("", specifier),
+    }
+}
 
 fn glob_specifier(module_path: &str) -> String {
     if module_path.is_empty() {
