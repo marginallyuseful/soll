@@ -152,7 +152,10 @@ use serde::{Deserialize, Serialize};
 /// - v60: The `rust.path_refs` fact also has a path that starts with a crate name in the argument
 ///   of a macro, in a `macro_rules!` body and in a derive list. Facts and graphs of v59 are
 ///   discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 60;
+/// - v61: The `rust.path_refs` fact also has a rooted use path, a use of a crate root item and a
+///   concat name that nests another concat or holds a comment. Facts and graphs of v60 are
+///   discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 61;
 
 /// A single key-value annotation entry in the cached format.
 ///
