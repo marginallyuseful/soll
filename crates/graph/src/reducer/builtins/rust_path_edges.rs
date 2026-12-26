@@ -87,7 +87,7 @@ impl GraphReducer for RustPathEdgeReducer {
             let mut resolvers: HashMap<PathBuf, (RustResolver, HashMap<String, PathBuf>)> =
                 HashMap::new();
             let mut trees: HashMap<PathBuf, ModuleTree> = HashMap::new();
-            let mut target_roots: TargetRoots = HashMap::new();
+            let mut cache = TargetCache::default();
             for item in &pending {
                 add_edges(
                     ctx,
@@ -97,7 +97,7 @@ impl GraphReducer for RustPathEdgeReducer {
                     },
                     &mut resolvers,
                     &mut trees,
-                    &mut target_roots,
+                    &mut cache,
                     item,
                 );
             }
@@ -162,7 +162,7 @@ fn add_edges(
     owners: &Crates<'_>,
     resolvers: &mut HashMap<PathBuf, (RustResolver, HashMap<String, PathBuf>)>,
     trees: &mut HashMap<PathBuf, ModuleTree>,
-    target_roots: &mut TargetRoots,
+    cache: &mut TargetCache,
     item: &Pending,
 ) {
     let from_abs = ctx.root.join(&item.from_rel);
@@ -173,20 +173,14 @@ fn add_edges(
         .entry(crate_info.crate_root.clone())
         .or_insert_with(|| resolver_of(ctx, owners.member_topology, crate_info));
     let mut targets: Vec<FileId> = Vec::new();
-    let target_dirs = target_dirs_of(ctx, crate_info, trees, target_roots, item, &from_abs);
+    let target_dirs = target_dirs_of(ctx, crate_info, trees, &mut cache.roots, item, &from_abs);
     for (path, kind) in &item.refs {
         let resolved: Vec<PathBuf> = if kind == BIN_EXE_KIND {
             bin_target_root(ctx, &from_abs, path).into_iter().collect()
         } else if kind == USE_KIND {
-            used_module_files(
-                ctx,
-                crate_info,
-                path,
-                &from_abs,
-                resolver,
-                trees,
-                &target_dirs,
-            )
+            let mut files = used_module_files(ctx, crate_info, path, &from_abs, resolver, trees);
+            files.extend(target_use_files(ctx, cache, &target_dirs, path));
+            files
         } else {
             classify(path, kind, crates).map_or_else(Vec::new, |(kind, specifier)| {
                 match resolver.resolve_with_kind(
@@ -209,6 +203,7 @@ fn add_edges(
                     ctx,
                     resolver,
                     trees,
+                    &mut cache.probes,
                     &target_dirs,
                     specifier,
                     &from_abs,
@@ -218,7 +213,15 @@ fn add_edges(
         push_targets(ctx, item, resolved, &mut targets);
     }
     for specifier in &item.crate_uses {
-        let files = target_module_files(ctx, resolver, trees, &target_dirs, specifier, &from_abs);
+        let files = target_module_files(
+            ctx,
+            resolver,
+            trees,
+            &mut cache.probes,
+            &target_dirs,
+            specifier,
+            &from_abs,
+        );
         push_targets(ctx, item, files, &mut targets);
     }
     for to in targets {
@@ -259,6 +262,15 @@ struct TargetDir {
 }
 
 type TargetRoots = HashMap<PathBuf, HashMap<FileId, Vec<PathBuf>>>;
+
+type ProbeKey = (PathBuf, String);
+
+#[derive(Default)]
+struct TargetCache {
+    roots: TargetRoots,
+    probes: HashMap<ProbeKey, Option<(PathBuf, FileId)>>,
+    module_files: HashMap<ProbeKey, Option<PathBuf>>,
+}
 
 fn target_dirs_of(
     ctx: &ReducerContext<'_>,
@@ -307,26 +319,62 @@ fn target_module_files(
     ctx: &mut ReducerContext<'_>,
     resolver: &RustResolver,
     trees: &HashMap<PathBuf, ModuleTree>,
+    probes: &mut HashMap<ProbeKey, Option<(PathBuf, FileId)>>,
     target_dirs: &[TargetDir],
     specifier: &str,
     from_abs: &Path,
 ) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = Vec::new();
     for target in target_dirs {
-        let Ok(ResolvedModule::Source { path, .. }) = resolver.resolve_crate_relative_from(
-            &target.dir,
-            specifier,
-            from_abs,
-            ctx.interner,
-            ctx.vfs,
-        ) else {
+        let key = (target.dir.clone(), specifier.to_owned());
+        if !probes.contains_key(&key) {
+            let found = match resolver.resolve_crate_relative_from(
+                &target.dir,
+                specifier,
+                from_abs,
+                ctx.interner,
+                ctx.vfs,
+            ) {
+                Ok(ResolvedModule::Source { path, .. }) => {
+                    RootRelativePath::from_absolute(&normalize_path(&path), ctx.root)
+                        .and_then(|rel| ctx.interner.lookup(rel.as_str()))
+                        .map(|id| (path, FileId::new(id)))
+                }
+                _ => None,
+            };
+            probes.insert(key.clone(), found);
+        }
+        let Some((path, id)) = &probes[&key] else {
             continue;
         };
-        let declared = RootRelativePath::from_absolute(&normalize_path(&path), ctx.root)
-            .and_then(|rel| ctx.interner.lookup(rel.as_str()))
-            .is_some_and(|id| trees[&target.root].files.contains(&FileId::new(id)));
-        if declared && !files.contains(&path) {
-            files.push(path);
+        if trees[&target.root].files.contains(id) && !files.contains(path) {
+            files.push(path.clone());
+        }
+    }
+    files
+}
+
+fn target_use_files(
+    ctx: &ReducerContext<'_>,
+    cache: &mut TargetCache,
+    target_dirs: &[TargetDir],
+    path: &str,
+) -> Vec<PathBuf> {
+    let Some(specifier) = path.strip_prefix("crate::") else {
+        return Vec::new();
+    };
+    let segments: Vec<&str> = specifier.split("::").collect();
+    let mut files: Vec<PathBuf> = Vec::new();
+    for target in target_dirs {
+        let key = (target.root.clone(), specifier.to_owned());
+        let file = cache
+            .module_files
+            .entry(key)
+            .or_insert_with(|| module_file_of_path(ctx, &target.root, &segments));
+        if let Some(file) = file {
+            if !files.contains(file) {
+                files.push(file.clone());
+            }
         }
     }
     files
@@ -339,27 +387,16 @@ fn used_module_files(
     from_abs: &Path,
     resolver: &RustResolver,
     trees: &mut HashMap<PathBuf, ModuleTree>,
-    target_dirs: &[TargetDir],
 ) -> Vec<PathBuf> {
     let Some(specifier) = path.strip_prefix("crate::") else {
         return Vec::new();
     };
     let segments: Vec<&str> = specifier.split("::").collect();
     let kind = RustImportKind::CrateRelative;
-    let mut files: Vec<PathBuf> =
-        item_owners(ctx, crate_info, specifier, from_abs, kind, resolver, trees)
-            .iter()
-            .filter_map(|root| module_file_of_path(ctx, root, &segments))
-            .collect();
-    for file in target_dirs
+    item_owners(ctx, crate_info, specifier, from_abs, kind, resolver, trees)
         .iter()
-        .filter_map(|target| module_file_of_path(ctx, &target.root, &segments))
-    {
-        if !files.contains(&file) {
-            files.push(file);
-        }
-    }
-    files
+        .filter_map(|root| module_file_of_path(ctx, root, &segments))
+        .collect()
 }
 
 fn module_file_of_path(
