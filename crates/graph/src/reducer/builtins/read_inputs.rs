@@ -12,6 +12,9 @@ use soll_facts::custom::read_inputs::{
     TEST_PATH_ARGUMENT_LITERALS, TEST_SCANS_PACKAGE,
 };
 
+use soll_resolver::compiled_output::{is_compiled_script, CompiledOutputMap};
+
+use crate::reducer::builtins::compiled_output::output_map;
 use crate::reducer::builtins::directory_limit::DIRECTORY_EDGE_LIMIT;
 use crate::reducer::traits::GraphReducer;
 use crate::reducer::types::ReducerContext;
@@ -342,6 +345,7 @@ impl<'a> PackageNames<'a> {
 struct Resolver<'a> {
     index: PathIndex<'a>,
     packages: PackageNames<'a>,
+    compiled: CompiledOutputMap,
 }
 
 #[derive(Default)]
@@ -375,6 +379,17 @@ impl Scratch {
 }
 
 impl Resolver<'_> {
+    fn compiled_sources(&self, candidate: &str, raw: &mut Targets) {
+        if !is_compiled_script(candidate) || self.index.exact.contains_key(candidate) {
+            return;
+        }
+        for source in self.compiled.sources_of(candidate) {
+            if let Some(id) = self.index.exact.get(source.as_str()) {
+                raw.files.push(*id);
+            }
+        }
+    }
+
     fn resolve_literal(
         &self,
         literal: &str,
@@ -388,11 +403,12 @@ impl Resolver<'_> {
             return;
         }
         let exact_only = !literal.contains('/');
-        if self.index.may_name(literal) {
+        if is_compiled_script(literal) || self.index.may_name(literal) {
             for base in [directory, package, ""] {
                 if normalize_into(buffer, base, literal) {
                     self.index
                         .targets(buffer, package, exact_only, path_argument, raw);
+                    self.compiled_sources(buffer, raw);
                 }
             }
         }
@@ -416,11 +432,12 @@ impl Resolver<'_> {
         scratch: &mut Scratch,
     ) {
         if !literal.is_empty()
-            && self.index.may_name(literal)
+            && (is_compiled_script(literal) || self.index.may_name(literal))
             && normalize_into(&mut scratch.buffer, base, literal)
         {
             self.index
                 .module_targets(&scratch.buffer, module, exact_only, &mut scratch.raw);
+            self.compiled_sources(&scratch.buffer, &mut scratch.raw);
         }
     }
 
@@ -604,6 +621,7 @@ fn build_reads(ctx: &ReducerContext<'_>) -> Vec<Reads> {
     let resolver = Resolver {
         index: PathIndex::new(nodes.iter().map(|node| (node.path.as_str(), node.file_id))),
         packages: PackageNames::new(&packages),
+        compiled: output_map(ctx, nodes.iter().map(|node| node.path.as_str())),
     };
     let roots = package_roots(
         ctx,
@@ -895,6 +913,7 @@ mod tests {
                     .map(|(index, path)| (*path, file_id(index))),
             ),
             packages: PackageNames::new(&packages),
+            compiled: CompiledOutputMap::default(),
         };
         let literals = literals();
         let mut scratch = Scratch::default();
@@ -956,6 +975,7 @@ mod tests {
                     .map(|(index, path)| (*path, file_id(index))),
             ),
             packages: PackageNames::new(&packages),
+            compiled: CompiledOutputMap::default(),
         };
         let literals = literals();
         let mut scratch = Scratch::default();
@@ -1122,6 +1142,7 @@ mod tests {
                     .map(|(index, path)| (*path, file_id(index))),
             ),
             packages: PackageNames::new(&packages),
+            compiled: CompiledOutputMap::default(),
         };
         let test = TestInputs {
             test: file_id(2),
@@ -1224,6 +1245,7 @@ mod tests {
                     .map(|(index, path)| (*path, file_id(index))),
             ),
             packages: PackageNames::new(&[]),
+            compiled: CompiledOutputMap::default(),
         };
         let module = ModuleInputs {
             module: file_id(

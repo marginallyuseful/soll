@@ -467,6 +467,23 @@ impl TsReplay {
         inputs
     }
 
+    /// Every file that `tsconfig` extends, directly or through a chain.
+    ///
+    /// The `extends` value can be a relative path, a package name with or
+    /// without a subpath and `.json` extension, or an array. A package name
+    /// resolves through `node_modules` and the workspace links, honouring the
+    /// `exports` field of the package.
+    pub fn extended_configs(&self, tsconfig: &Path) -> Vec<PathBuf> {
+        let Ok(config) = self.resolver.resolve_tsconfig(tsconfig) else {
+            return Vec::new();
+        };
+        config
+            .extended_paths()
+            .iter()
+            .map(|path| self.on_disk(path))
+            .collect()
+    }
+
     fn on_disk(&self, path: &Path) -> PathBuf {
         self.links
             .iter()
