@@ -7,8 +7,12 @@
 use oxc_ast::ast::{
     Argument, Declaration, Expression, Statement, TSImportEqualsDeclaration, TSModuleReference,
 };
+use oxc_ast::ast::CallExpression;
+use oxc_ast_visit::{walk, Visit};
+use oxc_span::GetSpan;
 use soll_core::{category::Language, DiagnosticBag, Interner, ModuleSpecifier, Span};
 
+use crate::custom::non_literal::{literal_specifier, NonLiteralSpecifier, NON_LITERAL_REQUIRES};
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector, ImportAction,
 };
@@ -58,9 +62,10 @@ impl FactCollector for DynamicRequireCollector {
 
     /// Walks the entire AST looking for `require(specifier)` calls.
     ///
-    /// Only `require` calls whose first argument is a string literal are
-    /// captured; dynamic expressions such as `require(someVar)` are ignored
-    /// because they cannot be statically resolved.
+    /// A `require` call whose first argument is a string literal gives an
+    /// edge. Any other first argument, such as `require(someVar)`, is
+    /// recorded under [`NON_LITERAL_REQUIRES`], which gives an
+    /// unresolved-import diagnostic.
     ///
     /// Returns `CollectorOutput::default()` for non-TypeScript AST contexts.
     fn collect(
@@ -81,10 +86,21 @@ impl FactCollector for DynamicRequireCollector {
             .into_iter()
             .map(|(specifier, span)| (specifier, ImportAction::Add { span }))
             .collect();
-        CollectorOutput {
+        let mut output = CollectorOutput {
             import_actions,
             ..Default::default()
+        };
+        let mut non_literal = NonLiteralRequires {
+            source: ctx.source,
+            sites: Vec::new(),
+        };
+        non_literal.visit_program(program);
+        if !non_literal.sites.is_empty() {
+            output
+                .annotations
+                .set(&NON_LITERAL_REQUIRES, &non_literal.sites);
         }
+        output
     }
 }
 
@@ -367,5 +383,32 @@ fn collect_require_arg(
                 collect_require_expr(expr, interner, out);
             }
         }
+    }
+}
+
+struct NonLiteralRequires<'s> {
+    source: &'s str,
+    sites: Vec<NonLiteralSpecifier>,
+}
+
+impl<'a> Visit<'a> for NonLiteralRequires<'_> {
+    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        let is_require =
+            matches!(&call.callee, Expression::Identifier(id) if id.name.as_str() == "require");
+        let argument = call.arguments.first().and_then(Argument::as_expression);
+        if let (true, Some(argument)) = (is_require, argument) {
+            if literal_specifier(argument).is_none() {
+                self.sites.push(NonLiteralSpecifier::at(
+                    self.source,
+                    Span {
+                        start: call.span.start,
+                        end: call.span.end,
+                    },
+                    "require",
+                    argument.span(),
+                ));
+            }
+        }
+        walk::walk_call_expression(self, call);
     }
 }
