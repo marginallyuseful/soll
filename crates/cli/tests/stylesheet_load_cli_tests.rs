@@ -1,0 +1,216 @@
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::process::Command;
+
+use serde_json::Value;
+use tempfile::TempDir;
+
+const PACKAGE: (&str, &str) = (
+    "package.json",
+    r#"{ "name": "stylesheet-fixture", "private": true }"#,
+);
+
+fn git(root: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "commit.gpgsign")
+        .env("GIT_CONFIG_VALUE_0", "false")
+        .env("GIT_AUTHOR_NAME", "Fixture")
+        .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Fixture")
+        .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
+        .output()
+        .expect("git runs");
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn repository(files: &[(&str, &str)]) -> TempDir {
+    let root = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    for (path, content) in std::iter::once(&PACKAGE).chain(files) {
+        let file = root.path().join(path);
+        std::fs::create_dir_all(file.parent().expect("a parent directory")).expect("directories");
+        std::fs::write(file, content).expect("a fixture file");
+    }
+    git(root.path(), &["init", "--quiet"]);
+    git(root.path(), &["add", "--all"]);
+    git(root.path(), &["commit", "--quiet", "-m", "fixture"]);
+    root
+}
+
+fn soll(root: &Path, command: &str, args: &[&str]) -> Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .arg(command)
+        .args(args)
+        .current_dir(root)
+        .output()
+        .expect("soll runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("soll printed no JSON envelope: {error}: {stdout}"))
+}
+
+fn paths(value: &Value, field: &str) -> BTreeSet<String> {
+    value["data"][field]
+        .as_array()
+        .unwrap_or_else(|| panic!("the data has no {field}: {value}"))
+        .iter()
+        .filter_map(|entry| entry["path"].as_str())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn selected(root: &Path, changed: &str) -> BTreeSet<String> {
+    paths(&soll(root, "affected", &["--changed", changed]), "files")
+}
+
+fn set(entries: &[&str]) -> BTreeSet<String> {
+    entries.iter().map(|entry| (*entry).to_owned()).collect()
+}
+
+#[test]
+fn a_sass_use_selects_the_test_through_a_partial() {
+    let root = repository(&[
+        ("src/button.test.ts", "import './button.scss';\n"),
+        ("src/button.scss", "@use \"theme\";\n.a { color: theme.$c; }\n"),
+        ("src/_theme.scss", "$c: red;\n"),
+        ("src/_unused.scss", "$u: 1;\n"),
+    ]);
+    assert_eq!(
+        selected(root.path(), "src/_theme.scss"),
+        set(&["src/_theme.scss", "src/button.scss", "src/button.test.ts"])
+    );
+    assert_eq!(
+        selected(root.path(), "src/_unused.scss"),
+        set(&["src/_unused.scss"])
+    );
+}
+
+#[test]
+fn a_sass_forward_selects_the_test_through_a_folder_index() {
+    let root = repository(&[
+        ("src/page.test.ts", "import './page.scss';\n"),
+        ("src/page.scss", "@forward \"tokens\";\n"),
+        ("src/tokens/_index.scss", "@forward \"./colors\";\n"),
+        ("src/tokens/_colors.scss", "$c: red;\n"),
+    ]);
+    for changed in ["src/tokens/_index.scss", "src/tokens/_colors.scss"] {
+        assert!(
+            selected(root.path(), changed).contains("src/page.test.ts"),
+            "{changed}"
+        );
+    }
+}
+
+#[test]
+fn a_sass_import_selects_the_test_through_an_omitted_extension() {
+    let root = repository(&[
+        ("src/site.test.ts", "import './site.scss';\n"),
+        (
+            "src/site.scss",
+            "@import \"one\", './two';\n@import 'plain.css';\n",
+        ),
+        ("src/_one.scss", "$a: 1;\n"),
+        ("src/two.scss", "$b: 2;\n"),
+    ]);
+    for changed in ["src/_one.scss", "src/two.scss"] {
+        assert!(
+            selected(root.path(), changed).contains("src/site.test.ts"),
+            "{changed}"
+        );
+    }
+}
+
+#[test]
+fn a_less_import_selects_the_test_through_an_omitted_extension() {
+    let root = repository(&[
+        ("src/card.test.ts", "import './card.less';\n"),
+        (
+            "src/card.less",
+            "@import \"vars\";\n@import (reference) \"./mixins.less\";\n",
+        ),
+        ("src/vars.less", "@a: 1;\n"),
+        ("src/mixins.less", ".m() {}\n"),
+    ]);
+    for changed in ["src/vars.less", "src/mixins.less"] {
+        assert!(
+            selected(root.path(), changed).contains("src/card.test.ts"),
+            "{changed}"
+        );
+    }
+}
+
+#[test]
+fn a_static_load_path_of_the_vite_config_selects_the_test() {
+    let root = repository(&[
+        (
+            "vite.config.ts",
+            "export default { css: { preprocessorOptions: { scss: { loadPaths: ['styles'] } } } };\n",
+        ),
+        ("src/menu.test.ts", "import './menu.scss';\n"),
+        ("src/menu.scss", "@use \"colors\";\n"),
+        ("styles/_colors.scss", "$c: red;\n"),
+    ]);
+    assert!(selected(root.path(), "styles/_colors.scss").contains("src/menu.test.ts"));
+}
+
+#[test]
+fn a_computed_load_path_gives_a_diagnostic() {
+    let root = repository(&[
+        (
+            "vite.config.ts",
+            "const dir = process.env.STYLES;\nexport default { css: { preprocessorOptions: { scss: { loadPaths: [dir] } } } };\n",
+        ),
+        ("src/menu.test.ts", "import './menu.scss';\n"),
+        ("src/menu.scss", "@use \"colors\";\n"),
+        ("styles/_colors.scss", "$c: red;\n"),
+    ]);
+    let envelope = soll(root.path(), "affected", &["--changed", "styles/_colors.scss"]);
+    assert!(
+        envelope["errors"].to_string().contains("loadPaths"),
+        "{envelope}"
+    );
+}
+
+#[test]
+fn a_deleted_partial_selects_the_test_from_the_base_tree() {
+    let root = repository(&[
+        ("src/button.test.ts", "import './button.scss';\n"),
+        ("src/button.scss", "@use \"theme\";\n"),
+        ("src/_theme.scss", "$c: red;\n"),
+    ]);
+    git(root.path(), &["rm", "--quiet", "src/_theme.scss"]);
+    git(root.path(), &["commit", "--quiet", "-m", "delete"]);
+    let envelope = soll(root.path(), "affected", &["--base", "HEAD~1"]);
+    assert!(
+        paths(&envelope, "files").contains("src/button.test.ts"),
+        "{envelope}"
+    );
+}
+
+#[test]
+fn a_ts_edge_of_main_to_a_partial_stays() {
+    let root = repository(&[
+        ("src/direct.test.ts", "import './_theme.scss';\n"),
+        ("src/button.test.ts", "import './button.scss';\n"),
+        ("src/button.scss", "@use \"theme\";\n"),
+        ("src/_theme.scss", "$c: red;\n"),
+    ]);
+    let inspected = soll(root.path(), "inspect", &["src/direct.test.ts"]);
+    let edges = inspected["data"]["edges"].to_string();
+    assert!(edges.contains("\"rawSpecifier\":\"./_theme.scss\""), "{edges}");
+    assert_eq!(
+        selected(root.path(), "src/_theme.scss"),
+        set(&[
+            "src/_theme.scss",
+            "src/button.scss",
+            "src/button.test.ts",
+            "src/direct.test.ts"
+        ])
+    );
+}
