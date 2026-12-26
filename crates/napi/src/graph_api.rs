@@ -37,6 +37,7 @@ use soll_plugin::builtins::generated::comment_syntax::CommentSyntax;
 use soll_plugin::builtins::generated::config::GeneratedConfig;
 use soll_plugin::builtins::generated::header::{parse_header, replace_or_prepend_header};
 use soll_plugin::builtins::generated::input_hash::compute_input_hash;
+use soll_plugin::registry::PluginRegistry;
 use soll_resolver::extension_probing::{build_extension_index, ExtensionIndex};
 use soll_store::git_cache::GitCache;
 use soll_store::plugin_store::{merge_snapshots, PluginSnapshot};
@@ -112,6 +113,7 @@ pub struct SollInner {
     /// Opened once during build, reused across rebuilds to provide
     /// content-addressed parse avoidance via the [`BlobCache`] trait.
     git_cache: Option<Arc<GitCache>>,
+    plugin_registry: PluginRegistry,
 }
 
 /// Parsed header data returned by [`SollInner::get_generated_header`].
@@ -161,11 +163,17 @@ impl SollInner {
 
         let git_cache = GitCache::open(&root).map(Arc::new);
 
+        let plugin_registry = PluginRegistry::new()
+            .with_defaults()
+            .with_config(&config.plugins)?;
+
         let mut builder =
             soll_graph::cached_builder::CachedGraphBuilder::new(&root, config.clone())
                 .with_manifest_write(true)
                 .with_oid_snapshot(true)
-                .with_source_hash(env!("SOLL_SOURCE_HASH").to_owned());
+                .with_source_hash(env!("SOLL_SOURCE_HASH").to_owned())
+                .with_registry(plugin_registry.build_fact_registry())
+                .with_plugin_reducers(plugin_registry.build_reducers());
 
         if let Some(ref gc) = git_cache {
             builder = builder.with_git_cache(Arc::clone(gc));
@@ -213,6 +221,7 @@ impl SollInner {
             reducer_cache,
             files: input.files.iter().map(PathBuf::from).collect(),
             git_cache,
+            plugin_registry,
         };
         Ok((inner, js_result))
     }
