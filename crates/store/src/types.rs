@@ -100,11 +100,11 @@ use serde::{Deserialize, Serialize};
 ///   discarded.
 /// - v41: An import through a relative alias replacement of a Vite or Vitest config has an edge to
 ///   the file of the replacement. Graphs of v40 are discarded.
-/// - v42: A Rust path to an item of the crate root, of the root of a `main.rs` tree or of the parent
+/// - v45: A Rust path to an item of the crate root, of the root of a `main.rs` tree or of the parent
 ///   module has an edge to the file that declares the item, after the probe of the module file
 ///   finds no file. A top-level `use super::item` has the same edge. The edge to a crate root goes
 ///   only to a root whose module tree has the file. Graphs of v41 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 42;
+pub const CACHE_SCHEMA_VERSION: u32 = 45;
 
 /// A single key-value annotation entry in the cached format.
 ///
