@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use soll_core::{category::Language, AnnotationKey, DiagnosticBag, Interner, TypeTag};
 use tree_sitter::Node;
@@ -449,7 +449,6 @@ impl Walker<'_> {
 
     fn scan_token_tree(&self, root: Node<'_>, depth: usize, refs: &mut HashMap<String, String>) {
         let mut trees = vec![root];
-        let mut joined_inner: HashSet<usize> = HashSet::new();
         while let Some(node) = trees.pop() {
             let mut cursor = node.walk();
             let mut last_ident: Option<&str> = None;
@@ -461,8 +460,8 @@ impl Walker<'_> {
             for child in &tokens {
                 match child.kind() {
                     "token_tree" => {
-                        if concat_bang && !joined_inner.contains(&child.id()) {
-                            self.record_concat(*child, refs, &mut joined_inner);
+                        if concat_bang {
+                            self.record_concat(*child, refs);
                         }
                         trees.push(*child);
                     }
@@ -510,20 +509,13 @@ impl Walker<'_> {
         }
     }
 
-    fn record_concat(
-        &self,
-        tree: Node<'_>,
-        refs: &mut HashMap<String, String>,
-        joined_inner: &mut HashSet<usize>,
-    ) {
-        let mut nested = Vec::new();
-        if let Some(joined) = self.concat_value(tree, &mut nested) {
-            joined_inner.extend(nested);
+    fn record_concat(&self, tree: Node<'_>, refs: &mut HashMap<String, String>) {
+        if let Some(joined) = self.concat_value(tree) {
             self.record_bin_exe_name(&joined, refs);
         }
     }
 
-    fn concat_value(&self, tree: Node<'_>, nested: &mut Vec<usize>) -> Option<String> {
+    fn concat_value(&self, tree: Node<'_>) -> Option<String> {
         let mut joined = String::new();
         let mut cursor = tree.walk();
         let children: Vec<Node<'_>> = tree.children(&mut cursor).collect();
@@ -539,8 +531,7 @@ impl Walker<'_> {
                     let inner = children
                         .get(index + 1)
                         .filter(|node| node.kind() == "token_tree")?;
-                    nested.push(inner.id());
-                    joined.push_str(&self.concat_value(*inner, nested)?);
+                    joined.push_str(&self.concat_value(*inner)?);
                     index += 2;
                 }
                 _ => return None,

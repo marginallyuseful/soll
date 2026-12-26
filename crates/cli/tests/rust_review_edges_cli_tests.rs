@@ -244,13 +244,49 @@ fn nested_concat_selects_the_test_for_a_change_of_the_named_binary() {
     );
 }
 
+const RUNS_SIBLING_BINARY: &str = "#[test]\nfn runs() {\n    \
+     let admin = env!(concat!(concat!(\"CARGO_BIN_EXE_\", \"alpha\"), \"-admin\"));\n    \
+     let alpha = std::path::Path::new(admin).with_file_name(\"alpha\");\n    \
+     let _ = std::process::Command::new(alpha).output();\n}\n";
+
+fn sibling_binaries(test: &str) -> Vec<(&str, &str)> {
+    vec![
+        (
+            "Cargo.toml",
+            "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        ("src/lib.rs", ""),
+        ("src/bin/alpha.rs", "fn main() {}\n"),
+        ("src/bin/alpha-admin.rs", "fn main() {}\n"),
+        ("tests/control.rs", "#[test]\nfn c() {}\n"),
+        ("tests/t.rs", test),
+    ]
+}
+
 #[test]
-fn nested_concat_does_not_select_the_test_for_a_change_of_a_binary_named_by_the_inner_part() {
-    let files = spawning("env!(concat!(concat!(\"CARGO_BIN_EXE_\", \"alpha\"), \"-admin\"))");
+fn nested_concat_keeps_the_edge_of_main_to_the_binary_named_by_the_inner_part() {
+    assert_selects(
+        &sibling_binaries(RUNS_SIBLING_BINARY),
+        "src/bin/alpha.rs",
+        "tests/t.rs",
+    );
+}
+
+#[test]
+fn nested_concat_selects_the_test_for_a_change_of_the_binary_named_by_the_outer_part() {
+    assert_selects(
+        &sibling_binaries(RUNS_SIBLING_BINARY),
+        "src/bin/alpha-admin.rs",
+        "tests/t.rs",
+    );
+}
+
+#[test]
+fn nested_concat_does_not_select_the_control_test() {
     assert_skips(
-        &spawning_refs(&files),
-        "alpha/src/main.rs",
-        "alpha/tests/spawns.rs",
+        &sibling_binaries(RUNS_SIBLING_BINARY),
+        "src/bin/alpha.rs",
+        "tests/control.rs",
     );
 }
 
