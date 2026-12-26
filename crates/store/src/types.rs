@@ -98,8 +98,10 @@ use serde::{Deserialize, Serialize};
 ///   `rootDirs` of its governing tsconfig or jsconfig. The edge to the repository-root file stays
 ///   until a file next to the importer takes the specifier. Resolutions and graphs of v39 are
 ///   discarded.
+/// - v41: An import through a relative alias replacement of a Vite or Vitest config has an edge to
+///   the file of the replacement. Graphs of v40 are discarded.
 /// - v43: A GitHub Actions step that runs a `./` path or names a file in its `run` command has an edge to that
-///   file. Facts and graphs of v40 are discarded.
+///   file. Facts and graphs of v42 are discarded.
 pub const CACHE_SCHEMA_VERSION: u32 = 43;
 
 /// A single key-value annotation entry in the cached format.
