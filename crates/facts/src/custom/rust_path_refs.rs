@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use soll_core::{category::Language, AnnotationKey, DiagnosticBag, Interner, TypeTag};
 use tree_sitter::Node;
@@ -449,6 +449,7 @@ impl Walker<'_> {
 
     fn scan_token_tree(&self, root: Node<'_>, depth: usize, refs: &mut HashMap<String, String>) {
         let mut trees = vec![root];
+        let mut joined_trees: HashSet<usize> = HashSet::new();
         while let Some(node) = trees.pop() {
             let mut cursor = node.walk();
             let mut last_ident: Option<&str> = None;
@@ -461,7 +462,7 @@ impl Walker<'_> {
                 match child.kind() {
                     "token_tree" => {
                         if concat_bang {
-                            self.record_concat(*child, refs);
+                            self.record_concat(*child, &mut joined_trees, refs);
                         }
                         trees.push(*child);
                     }
@@ -509,14 +510,27 @@ impl Walker<'_> {
         }
     }
 
-    fn record_concat(&self, tree: Node<'_>, refs: &mut HashMap<String, String>) {
-        if let Some(joined) = self.concat_value(tree) {
-            self.record_bin_exe_name(&joined, refs);
+    fn record_concat(
+        &self,
+        tree: Node<'_>,
+        joined_trees: &mut HashSet<usize>,
+        refs: &mut HashMap<String, String>,
+    ) {
+        if !joined_trees.contains(&tree.id()) {
+            self.concat_value(tree, joined_trees, refs);
         }
     }
 
-    fn concat_value(&self, tree: Node<'_>) -> Option<String> {
+    fn concat_value(
+        &self,
+        tree: Node<'_>,
+        joined_trees: &mut HashSet<usize>,
+        refs: &mut HashMap<String, String>,
+    ) -> Option<String> {
+        joined_trees.insert(tree.id());
         let mut joined = String::new();
+        let mut nested = 0;
+        let mut nested_len = 0;
         let mut cursor = tree.walk();
         let children: Vec<Node<'_>> = tree.children(&mut cursor).collect();
         let mut index = 0;
@@ -531,11 +545,22 @@ impl Walker<'_> {
                     let inner = children
                         .get(index + 1)
                         .filter(|node| node.kind() == "token_tree")?;
-                    joined.push_str(&self.concat_value(*inner)?);
+                    let value = self.concat_value(*inner, joined_trees, refs)?;
+                    nested += 1;
+                    nested_len = value.len();
+                    if joined.is_empty() {
+                        joined = value;
+                    } else {
+                        joined.push_str(&value);
+                    }
                     index += 2;
                 }
                 _ => return None,
             }
+        }
+        let repeats_nested = nested == 1 && joined.len() == nested_len;
+        if !repeats_nested {
+            self.record_bin_exe_name(&joined, refs);
         }
         Some(joined)
     }
@@ -559,7 +584,7 @@ impl Walker<'_> {
         let is_binary = literal
             .strip_prefix(BIN_EXE_PREFIX)
             .is_some_and(|name| !name.is_empty() && !name.contains(char::is_whitespace));
-        if is_binary {
+        if is_binary && !refs.contains_key(literal) {
             refs.insert(literal.to_owned(), BIN_EXE_KIND.to_owned());
         }
     }
