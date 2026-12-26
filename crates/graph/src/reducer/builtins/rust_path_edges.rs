@@ -180,21 +180,25 @@ fn owners_declaring(
     let Some(from) = from else {
         return owners;
     };
-    let declaring: Vec<PathBuf> = owners
+    let has_file: Vec<bool> = owners
         .iter()
-        .filter(|owner| {
-            let tree = trees
-                .entry((*owner).clone())
-                .or_insert_with(|| module_tree(ctx, owner));
-            tree.files.contains(&from) || !tree.readable
+        .map(|owner| {
+            trees
+                .entry(owner.clone())
+                .or_insert_with(|| module_tree(ctx, owner))
+                .files
+                .contains(&from)
         })
-        .cloned()
         .collect();
-    if declaring.is_empty() {
-        owners
-    } else {
-        declaring
+    if !has_file.contains(&true) {
+        return owners;
     }
+    owners
+        .into_iter()
+        .zip(has_file)
+        .filter(|(owner, has_file)| *has_file || !trees[owner].readable)
+        .map(|(owner, _)| owner)
+        .collect()
 }
 
 fn module_tree(ctx: &ReducerContext<'_>, root_file: &Path) -> ModuleTree {
@@ -236,6 +240,7 @@ fn module_tree(ctx: &ReducerContext<'_>, root_file: &Path) -> ModuleTree {
             fact.annotations.get(&RUST_INCLUDES).unwrap_or_default();
         let hides_modules = items.keys().any(|key| {
             key.starts_with("Item:")
+                || key.starts_with("Attr:")
                 || key.starts_with("Nested:")
                 || key
                     .strip_prefix("Mod:")

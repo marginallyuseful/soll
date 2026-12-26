@@ -1110,7 +1110,10 @@ fn rust_crate_path_keeps_the_lib_edge_when_the_lib_declares_the_module_in_a_bloc
     let lib = "const _: () = {\n    mod x;\n};\npub const R: u8 = 0;\n";
     let sources = [
         ("appa/src/lib.rs", lib),
-        ("appa/src/main.rs", "mod x;\nconst R: u8 = 0;\nfn main() {}\n"),
+        (
+            "appa/src/main.rs",
+            "mod x;\nconst R: u8 = 0;\nfn main() {}\n",
+        ),
         ("appa/src/x.rs", CRATE_ITEM_TEST),
     ];
     assert_both_tasks_select(&sources, "appa/src/lib.rs", "appa/src/x.rs");
@@ -1121,7 +1124,10 @@ fn rust_crate_path_keeps_the_lib_edge_when_the_lib_declares_the_module_in_a_func
     let lib = "fn f() {\n    mod x;\n}\npub const R: u8 = 0;\n";
     let sources = [
         ("appa/src/lib.rs", lib),
-        ("appa/src/main.rs", "mod x;\nconst R: u8 = 0;\nfn main() {}\n"),
+        (
+            "appa/src/main.rs",
+            "mod x;\nconst R: u8 = 0;\nfn main() {}\n",
+        ),
         ("appa/src/x.rs", CRATE_ITEM_TEST),
     ];
     assert_both_tasks_select(&sources, "appa/src/lib.rs", "appa/src/x.rs");
@@ -1131,11 +1137,18 @@ fn rust_crate_path_keeps_the_lib_edge_when_the_lib_declares_the_module_in_a_func
 fn rust_crate_path_keeps_the_lib_edge_when_a_cfg_attr_path_is_a_raw_string() {
     for path in ["r\"x.rs\"", "r#\"x.rs\"#", "r##\"x.rs\"##"] {
         for attr in ["cfg_attr(unix, path = ", "path = "] {
-            let close = if attr.starts_with("cfg_attr") { ")" } else { "" };
+            let close = if attr.starts_with("cfg_attr") {
+                ")"
+            } else {
+                ""
+            };
             let lib = format!("#[{attr}{path}{close}]\nmod imp;\npub const R: u8 = 0;\n");
             let sources = [
                 ("appa/src/lib.rs", lib.as_str()),
-                ("appa/src/main.rs", "mod x;\nconst R: u8 = 0;\nfn main() {}\n"),
+                (
+                    "appa/src/main.rs",
+                    "mod x;\nconst R: u8 = 0;\nfn main() {}\n",
+                ),
                 ("appa/src/x.rs", CRATE_ITEM_TEST),
                 ("appa/src/imp.rs", "pub fn f() {}\n"),
             ];
@@ -1157,7 +1170,10 @@ fn rust_crate_path_keeps_the_lib_edge_when_an_attribute_macro_may_declare_the_mo
         let lib = format!("{attribute}\nstruct S;\npub const R: u8 = 0;\n");
         let sources = [
             ("appa/src/lib.rs", lib.as_str()),
-            ("appa/src/main.rs", "mod x;\nconst R: u8 = 0;\nfn main() {}\n"),
+            (
+                "appa/src/main.rs",
+                "mod x;\nconst R: u8 = 0;\nfn main() {}\n",
+            ),
             ("appa/src/x.rs", CRATE_ITEM_TEST),
         ];
         assert_both_tasks_select(&sources, "appa/src/lib.rs", "appa/src/x.rs");
@@ -1169,7 +1185,10 @@ fn rust_crate_path_drops_the_other_root_edge_when_the_tree_has_only_builtin_attr
     let lib = "#[derive(Debug, Clone)]\n#[allow(dead_code)]\nstruct S;\n\n#[cfg(test)]\n#[cfg_attr(unix, allow(unused))]\nmod t {\n    #[test]\n    #[ignore]\n    fn f() {}\n}\n\n#[inline]\n#[must_use]\n#[cfg_attr(unix, doc = \"a, b\")]\nfn g() {}\n\npub const R: u8 = 0;\n";
     let sources = [
         ("appa/src/lib.rs", lib),
-        ("appa/src/main.rs", "mod x;\nconst R: u8 = 0;\nfn main() {}\n"),
+        (
+            "appa/src/main.rs",
+            "mod x;\nconst R: u8 = 0;\nfn main() {}\n",
+        ),
         ("appa/src/x.rs", CRATE_ITEM_TEST),
     ];
     let repo = workspace(&sources);

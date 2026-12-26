@@ -664,6 +664,9 @@ fn find_path_override(attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Option<
 
         // Find the string_literal child — it holds the path value.
         for sibling in &attr_children {
+            if sibling.kind() == "raw_string_literal" {
+                return raw_string_value(*sibling, source);
+            }
             if sibling.kind() == "string_literal" {
                 // string_literal has a string_content named child (without quotes).
                 let sl_children: Vec<tree_sitter::Node<'_>> = {
@@ -685,6 +688,14 @@ fn find_path_override(attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Option<
         }
     }
     None
+}
+
+fn raw_string_value(node: tree_sitter::Node<'_>, source: &[u8]) -> Option<String> {
+    let text = node.utf8_text(source).ok()?.strip_prefix('r')?;
+    let hashes = text.len() - text.trim_start_matches('#').len();
+    let inner = text[hashes..].strip_prefix('"')?;
+    let inner = inner.strip_suffix(&"#".repeat(hashes))?.strip_suffix('"')?;
+    Some(inner.to_owned())
 }
 
 fn path_override_entries(attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Vec<String> {
@@ -736,15 +747,20 @@ fn cfg_attr_paths(attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Vec<String>
             };
             let is_path_key = name.utf8_text(source).ok() == Some("path")
                 && equals.utf8_text(source).ok() == Some("=")
-                && value.kind() == "string_literal";
+                && matches!(value.kind(), "string_literal" | "raw_string_literal");
             if !is_path_key {
                 continue;
             }
-            if let Ok(raw) = value.utf8_text(source) {
-                let path = raw.trim_matches('"');
-                if !path.is_empty() {
-                    paths.push(path.to_owned());
-                }
+            let path = if value.kind() == "raw_string_literal" {
+                raw_string_value(*value, source)
+            } else {
+                value
+                    .utf8_text(source)
+                    .ok()
+                    .map(|raw| raw.trim_matches('"').to_owned())
+            };
+            if let Some(path) = path.filter(|path| !path.is_empty()) {
+                paths.push(path);
             }
         }
     }
