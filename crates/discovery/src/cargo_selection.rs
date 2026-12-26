@@ -864,6 +864,9 @@ impl Workspace<'_> {
             let text = self
                 .manifest_text(side, &dir)
                 .ok_or_else(|| format!("the manifest of {} cannot be read", dir.display()))?;
+            if side == Side::Base && text.trim().is_empty() {
+                continue;
+            }
             let manifest: Table = text
                 .parse()
                 .map_err(|error| format!("a manifest does not parse: {error}"))?;

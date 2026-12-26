@@ -53,7 +53,10 @@ pub fn resolve_changed_packages(
         changed_packages.extend(resolution.changed_packages);
         deopts.extend(widen_to_cargo_dependents(resolution.deopts, root));
         if !cargo_paths.is_empty() {
-            let findings = cargo_findings(root, &OsFs, &cargo_paths, &read_base);
+            let read_cargo_base = |p: &Path| {
+                read_base(p).or_else(|| added_file_base(base, root, &p.to_string_lossy()))
+            };
+            let findings = cargo_findings(root, &OsFs, &cargo_paths, &read_cargo_base);
             deopts.extend(deopts_of_findings(findings, root));
         }
     }
@@ -209,6 +212,28 @@ pub fn base_text(base: Option<&str>, root: &Path, rel_path: &str) -> Option<Stri
         }
     }
     candidate
+}
+
+fn added_file_base(base: Option<&str>, root: &Path, rel_path: &str) -> Option<String> {
+    let committed = base.is_none()
+        && git_show_base("HEAD", rel_path).is_some_and(|head| {
+            std::fs::read_to_string(root.join(rel_path)).ok().as_ref() == Some(&head)
+        });
+    let reference = match (base, committed) {
+        (Some(base), _) => base.to_string(),
+        (None, true) => "HEAD~1".to_string(),
+        (None, false) => "HEAD".to_string(),
+    };
+    let readable = git_succeeds(&["rev-parse", "--verify", "--quiet", &format!("{reference}^{{commit}}")]);
+    let present = git_succeeds(&["cat-file", "-e", &format!("{reference}:{rel_path}")]);
+    (readable && !present).then(String::new)
+}
+
+fn git_succeeds(args: &[&str]) -> bool {
+    process::Command::new("git")
+        .args(args)
+        .output()
+        .is_ok_and(|output| output.status.success())
 }
 
 /// Reads the old (base-ref) version of a file from git.
