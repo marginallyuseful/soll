@@ -287,6 +287,19 @@ impl Graph {
             .collect()
     }
 
+    fn below(&self, starts: &[usize]) -> BTreeSet<usize> {
+        let mut seen: BTreeSet<usize> = starts.iter().copied().collect();
+        let mut frontier: Vec<usize> = starts.to_vec();
+        while let Some(index) = frontier.pop() {
+            for &child in &self.nodes[index].deps {
+                if seen.insert(child) {
+                    frontier.push(child);
+                }
+            }
+        }
+        seen
+    }
+
     fn reach(&self, starts: &[usize]) -> BTreeSet<usize> {
         let mut seen: BTreeSet<usize> = starts.iter().copied().collect();
         let mut frontier: Vec<usize> = starts.to_vec();
@@ -442,6 +455,7 @@ fn entry_dependency_names(entries: &[&Value]) -> BTreeSet<String> {
 #[derive(Default)]
 struct Starts {
     dependencies: BTreeSet<String>,
+    forwarding: BTreeSet<String>,
     declaring: BTreeSet<String>,
     members: BTreeSet<String>,
     patched: BTreeSet<String>,
@@ -476,6 +490,18 @@ struct Declarations<'a> {
     head_workspace_dependencies: &'a Table,
 }
 
+fn feature_view(value: &Value) -> [Option<&Value>; 3] {
+    let table = value.as_table();
+    ["features", "default-features", "default_features"].map(|key| table?.get(key))
+}
+
+fn feature_declaration_changed(old: Option<&Value>, new: Option<&Value>) -> bool {
+    match (old, new) {
+        (Some(old), Some(new)) => feature_view(old) != feature_view(new),
+        _ => true,
+    }
+}
+
 fn diff_dependency_declarations(
     base: &Table,
     head: &Table,
@@ -490,8 +516,13 @@ fn diff_dependency_declarations(
         if old.map(|(value, _)| value) == new.map(|(value, _)| value) {
             continue;
         }
+        let forwarding =
+            feature_declaration_changed(old.map(|(value, _)| value), new.map(|(value, _)| value));
         for (_, name) in old.into_iter().chain(new) {
             starts.dependencies.insert(name.clone());
+            if forwarding {
+                starts.forwarding.insert(name.clone());
+            }
         }
     }
 }
@@ -506,12 +537,18 @@ fn diff_workspace_dependencies(
         if !inherited.contains(key.as_str()) {
             continue;
         }
+        let forwarding = feature_declaration_changed(base.get(key), head.get(key));
         for table in [base, head] {
             if let Some(value) = table.get(key) {
-                starts
-                    .dependencies
-                    .insert(dependency_name(key, value, &Table::new()));
+                let name = dependency_name(key, value, &Table::new());
+                if forwarding {
+                    starts.forwarding.insert(name.clone());
+                }
+                starts.dependencies.insert(name);
             }
+        }
+        if forwarding {
+            starts.forwarding.insert(key.clone());
         }
         starts.dependencies.insert(key.clone());
     }
@@ -543,7 +580,9 @@ fn diff_features(base: &Table, head: &Table, member: &str, starts: &mut Starts) 
             .into_iter()
             .flatten()
             .collect();
-        starts.dependencies.extend(entry_dependency_names(&entries));
+        let names = entry_dependency_names(&entries);
+        starts.forwarding.extend(names.iter().cloned());
+        starts.dependencies.extend(names);
     }
 }
 
@@ -837,10 +876,26 @@ impl Workspace<'_> {
         &self,
         graphs: &WorkspaceGraphs,
         names: &BTreeSet<String>,
+        forwarding: &BTreeSet<String>,
     ) -> Result<BTreeSet<PathBuf>, String> {
         let mut dirs = BTreeSet::new();
         for graph in [&graphs.base, &graphs.head] {
-            let starts: Vec<usize> = names.iter().flat_map(|name| graph.named(name)).collect();
+            let mut starts: Vec<usize> = names.iter().flat_map(|name| graph.named(name)).collect();
+            let forwarded: Vec<usize> = forwarding
+                .iter()
+                .flat_map(|name| graph.named(name))
+                .collect();
+            if !graph.from_lock
+                && forwarded
+                    .iter()
+                    .any(|&index| graph.nodes[index].dir.is_none())
+            {
+                return Err(
+                    "a feature change can reach more dependencies and the workspace has no Cargo.lock"
+                        .to_string(),
+                );
+            }
+            starts.extend(graph.below(&forwarded));
             let reached = graph.reach(&starts);
             if !graph.from_lock {
                 let Some(overrides) = &self.overrides else {
@@ -1136,11 +1191,15 @@ fn manifest_findings(
             return;
         }
     }
-    let mut push = |rule: u8, reason: String, names: BTreeSet<String>, extra: BTreeSet<PathBuf>| {
+    let mut push = |rule: u8,
+                    reason: String,
+                    names: BTreeSet<String>,
+                    forwarding: &BTreeSet<String>,
+                    extra: BTreeSet<PathBuf>| {
         if names.is_empty() && extra.is_empty() {
             return;
         }
-        let mut dirs = match workspace.dirs_reaching(graphs, &names) {
+        let mut dirs = match workspace.dirs_reaching(graphs, &names, forwarding) {
             Ok(dirs) => dirs,
             Err(reason) => {
                 findings.push(select_all(path, rule, reason));
@@ -1169,6 +1228,7 @@ fn manifest_findings(
             summary(starts.dependencies.iter().cloned())
         ),
         dependency_starts,
+        &starts.forwarding,
         BTreeSet::new(),
     );
     push(
@@ -1179,6 +1239,7 @@ fn manifest_findings(
             summary(starts.members.iter().cloned())
         ),
         starts.members.clone(),
+        &BTreeSet::new(),
         starts.own_dirs.clone(),
     );
     push(
@@ -1189,6 +1250,7 @@ fn manifest_findings(
             summary(starts.patched.iter().cloned())
         ),
         starts.patched.clone(),
+        &BTreeSet::new(),
         BTreeSet::new(),
     );
 }
