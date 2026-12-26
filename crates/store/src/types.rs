@@ -59,7 +59,9 @@ use serde::{Deserialize, Serialize};
 ///   for each `mod` declaration of a name. Facts and graphs of v22 are discarded.
 /// - v24: A Rust `mod b;` inside an inline `mod a { }` is an import with the specifier `mod a::b`.
 ///   Facts and graphs of v23 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 24;
+/// - v25: A Rust path that names a crate, an item path and a `super` chain are imports with
+///   their own edges. Facts and graphs of v24 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 25;
 
 /// A single key-value annotation entry in the cached format.
 ///
