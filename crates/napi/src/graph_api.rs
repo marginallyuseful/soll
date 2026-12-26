@@ -25,6 +25,7 @@ use soll_core::{Diagnostic, ErrorCode};
 use soll_discovery::GitSourceDiscovery;
 use soll_discovery::SourceSnapshot;
 use soll_graph::cached_builder::{revision_of_deleted_paths, unknown_deleted_paths, RestoredPath};
+use soll_graph::compose::compose_pipeline;
 use soll_graph::directory_dependents::DirectoryDependents;
 use soll_graph::facts_pipeline::{FactsPipelineBuilder, GraphBuildResult, PipelineInput};
 use soll_graph::reducer::cache::ReducerCache;
@@ -549,7 +550,13 @@ impl SollInner {
         // Re-run pipeline with cached config/topology, updated file_set/extension_index,
         // reusing the persistent cache and reducer_cache.
         // cache_validator = None (content-addressing handles invalidation).
-        let builder = FactsPipelineBuilder::new().with_config(self.config.clone());
+        let builder = FactsPipelineBuilder::new()
+            .with_config(self.config.clone())
+            .with_registry(self.plugin_registry.build_fact_registry())
+            .with_pipeline(compose_pipeline(
+                &self.config,
+                self.plugin_registry.build_reducers(),
+            ));
 
         let input = PipelineInput {
             files: &files,
