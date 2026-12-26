@@ -294,15 +294,22 @@ pub struct ManifestResolution {
     pub deopts: Vec<Deopt>,
 }
 
-/// Parses a lockfile at `path` from `content` and returns its composite
-/// package hashes, or `None` if parsing fails.
-fn hash_lockfile(
-    path: &Path,
-    content: &str,
-) -> Option<std::collections::HashMap<String, crate::types::PackageCompositeHash>> {
+/// The composite package hashes of a lockfile and the hash of its environment
+/// part, if the format has one.
+struct LockfileHashes {
+    packages: std::collections::HashMap<String, crate::types::PackageCompositeHash>,
+    environment: Option<crate::types::PackageCompositeHash>,
+}
+
+/// Parses a lockfile at `path` from `content` and returns its hashes, or
+/// `None` if parsing fails.
+fn hash_lockfile(path: &Path, content: &str) -> Option<LockfileHashes> {
     let parser = crate::parser::parser_for_path(path)?;
-    let lockfile = parser.parse(content).ok()?;
-    Some(crate::composite::compute_composite_hashes(&lockfile))
+    let (lockfile, environment) = parser.parse_with_environment(content).ok()?;
+    Some(LockfileHashes {
+        packages: crate::composite::compute_composite_hashes(&lockfile),
+        environment,
+    })
 }
 
 /// Resolves manifest handling for every changed path: for each path that
@@ -372,7 +379,7 @@ pub fn resolve_manifest_changes(
             continue;
         };
 
-        let (Some(old_hashes), Some(new_hashes)) = (
+        let (Some(old), Some(new)) = (
             hash_lockfile(path, &base_content),
             hash_lockfile(path, &current_content),
         ) else {
@@ -386,13 +393,24 @@ pub fn resolve_manifest_changes(
             continue;
         };
 
-        let diff = diff_lockfiles(&old_hashes, &new_hashes);
+        let environment_changed = old.environment != new.environment;
+        if environment_changed {
+            resolution.deopts.push(Deopt {
+                reason: "pnpm package manager or config dependencies changed".to_string(),
+                path: path.display().to_string(),
+                scope: deopt_scope_for(path),
+                kind,
+                precise: false,
+            });
+        }
+
+        let diff = diff_lockfiles(&old.packages, &new.packages);
 
         // Bug 2 fix: when lockfile content differs but produces no precise diff
         // (e.g., formatting-only change), emit a conservative deopt rather than
         // silently dropping the change. Only skip the deopt when content is
         // byte-identical (genuinely unchanged).
-        if diff.is_empty() && base_content != current_content {
+        if diff.is_empty() && base_content != current_content && !environment_changed {
             resolution.deopts.push(Deopt {
                 reason: "lockfile changed but no package-level diff detected".to_string(),
                 path: path.display().to_string(),
