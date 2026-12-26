@@ -813,10 +813,13 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         .into_iter()
         .map(cli_error_of_diagnostic)
         .collect();
-    let mut errors: Vec<CliError> = error_diagnostics
-        .into_iter()
-        .map(cli_error_of_diagnostic)
-        .collect();
+    let mut errors: Vec<CliError> = soll_cli::unlinked_outputs::group_unlinked_outputs(
+        error_diagnostics
+            .into_iter()
+            .map(cli_error_of_diagnostic)
+            .collect(),
+        args.explain,
+    );
 
     // Resolve changed file paths to FileIds via the interner.
     // FileIds are interned with root-relative paths, so we must convert

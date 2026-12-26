@@ -994,6 +994,8 @@ fn line_of_name(source: &str, path: &str) -> Option<u32> {
     u32::try_from(line).ok()
 }
 
+pub const UNLINKED_OUTPUT_MARKER: &str = "' to the source of the build output '";
+
 fn unresolved_output(ctx: &ReducerContext<'_>, reader: &str, path: &str) -> Diagnostic {
     let line = ctx
         .vfs
@@ -1003,7 +1005,7 @@ fn unresolved_output(ctx: &ReducerContext<'_>, reader: &str, path: &str) -> Diag
     let diagnostic = Diagnostic::new(
         ErrorCode::UnresolvedImport,
         format!(
-            "cannot link '{reader}' to the source of the build output '{path}': the package manifest does not declare it"
+            "cannot link '{reader}{UNLINKED_OUTPUT_MARKER}{path}': the package manifest does not declare it"
         ),
     )
     .with_file(reader)
