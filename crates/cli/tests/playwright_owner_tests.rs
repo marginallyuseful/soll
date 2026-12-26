@@ -151,49 +151,137 @@ fn config_with_a_test_dir_owns_a_spec_when_another_config_cannot_match_it() {
 }
 
 #[test]
-fn config_with_a_test_match_that_cannot_match_a_spec_does_not_select_it() {
-    let repository = owner_repository();
-    assert_rejects(
-        repository.path(),
-        "zz-long-suite/playwright.config.ts",
-        "tests/x.spec.ts",
-    );
+fn config_keeps_the_link_to_the_spec_whatever_its_test_match_says() {
+    let bodies = [
+        (
+            "comment-line",
+            "// testMatch: \"**/*.e2e.ts\",\n retries: 1,",
+        ),
+        (
+            "comment-block",
+            "/* testMatch: \"**/*.e2e.ts\", */ retries: 1,",
+        ),
+        (
+            "conditional-spread",
+            "...(process.env.SMOKE ? { testMatch: \"**/*.smoke.ts\" } : {}),",
+        ),
+        (
+            "spread-after",
+            "testMatch: \"**/*.e2e.ts\",\n ...base, ...{ testMatch: \"**/*.spec.ts\" },",
+        ),
+        (
+            "other-object",
+            "retries: 1, metadata: { testMatch: \"**/*.e2e.ts\", retries: 1 },",
+        ),
+        (
+            "string-value",
+            "metadata: { note: \"testMatch: '**/*.e2e.ts', here\" },",
+        ),
+        (
+            "break-then-call",
+            "testMatch: \"**/*.e2e.ts\"\n .replace(\"e2e\", \"spec\"),",
+        ),
+        (
+            "array-concat",
+            "testMatch: [\"**/*.e2e.ts\"].concat(\"**/*.spec.ts\"),",
+        ),
+        ("plain-literal", "testMatch: \"**/*.e2e.ts\","),
+    ];
+    let mut failures = Vec::new();
+    for (name, options) in bodies {
+        let repository = repository(&[
+            ("package.json", "{\"name\":\"r\"}\n"),
+            ("e2e/playwright.config.ts", &config(options)),
+            ("e2e/x.spec.ts", SPEC),
+        ]);
+        for task in TASKS {
+            let selected = affected(repository.path(), "e2e/playwright.config.ts", task);
+            if !selected.iter().any(|file| file == "e2e/x.spec.ts") {
+                failures.push(format!("{name} task {task:?}: {selected:?}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 #[test]
-fn config_with_a_test_match_still_selects_the_files_that_it_matches() {
-    let repository = owner_repository();
-    assert_selects(
-        repository.path(),
-        "zz-long-suite/playwright.config.ts",
-        &["zz-long-suite/a.e2e.ts"],
-    );
-}
-
-#[test]
-fn config_with_a_test_match_array_with_a_pattern_that_matches_the_spec_selects_it() {
+fn global_setup_keeps_the_link_to_the_spec_when_test_match_is_a_comment() {
     let repository = repository(&[
         ("package.json", "{\"name\":\"r\"}\n"),
         (
-            "conf/playwright.config.ts",
-            &config("testDir: \"../tests\", testMatch: [\"**/*.e2e.ts\", \"**/*.spec.ts\"]"),
+            "e2e/playwright.config.ts",
+            &config("// testMatch: \"**/*.e2e.ts\",\n globalSetup: \"./global-setup.ts\","),
         ),
-        ("tests/x.spec.ts", SPEC),
+        ("e2e/global-setup.ts", "export default async () => {};\n"),
+        ("e2e/x.spec.ts", SPEC),
+    ]);
+    assert_selects(repository.path(), "e2e/global-setup.ts", &["e2e/x.spec.ts"]);
+}
+
+#[test]
+fn nested_config_keeps_the_link_to_the_spec_below_a_root_config() {
+    let repository = repository(&[
+        ("package.json", "{\"name\":\"r\"}\n"),
+        ("playwright.config.ts", &config("retries: 1")),
+        (
+            "e2e/playwright.config.ts",
+            &config("// testMatch: \"**/*.e2e.ts\"\n"),
+        ),
+        ("e2e/x.spec.ts", SPEC),
     ]);
     assert_selects(
         repository.path(),
-        "conf/playwright.config.ts",
-        &["tests/x.spec.ts"],
+        "e2e/playwright.config.ts",
+        &["e2e/x.spec.ts"],
     );
 }
 
 #[test]
-fn config_with_a_non_literal_test_match_keeps_the_spec_link() {
+fn test_dir_edge_skips_a_spec_that_a_literal_test_ignore_names() {
+    let mut files: Vec<(String, String)> = vec![
+        ("package.json".into(), "{\"name\":\"r\"}\n".into()),
+        (
+            "playwright.config.ts".into(),
+            config("testDir: \"./\", testIgnore: \"**/packages/**\""),
+        ),
+        ("tests/root.spec.ts".into(), SPEC.into()),
+    ];
+    for index in 0..5 {
+        files.push((
+            format!("packages/p{index}/playwright.config.ts"),
+            config("retries: 1"),
+        ));
+        files.push((format!("packages/p{index}/e2e/x.spec.ts"), SPEC.into()));
+    }
+    let refs: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let repository = repository(&refs);
+    assert_selects(
+        repository.path(),
+        "playwright.config.ts",
+        &["tests/root.spec.ts"],
+    );
+    assert_rejects(
+        repository.path(),
+        "playwright.config.ts",
+        "packages/p3/e2e/x.spec.ts",
+    );
+    assert_selects(
+        repository.path(),
+        "packages/p3/playwright.config.ts",
+        &["packages/p3/e2e/x.spec.ts"],
+    );
+}
+
+#[test]
+fn test_dir_edge_stays_when_test_ignore_is_not_a_plain_glob() {
     let repository = repository(&[
         ("package.json", "{\"name\":\"r\"}\n"),
         (
             "conf/playwright.config.ts",
-            &config("testDir: \"../tests\", testMatch: process.env.PATTERN"),
+            &config("testDir: \"../tests\", testIgnore: process.env.SKIP"),
         ),
         ("tests/x.spec.ts", SPEC),
     ]);

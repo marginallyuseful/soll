@@ -206,22 +206,15 @@ struct ConfigEntry {
     id: FileId,
     dir: String,
     test_dir: Option<String>,
-    test_match: Option<Vec<String>>,
+    test_ignore: Vec<globset::GlobMatcher>,
 }
 
 impl ConfigEntry {
-    fn can_match(&self, spec_path: &str) -> bool {
-        self.test_match.as_ref().is_none_or(|patterns| {
-            patterns
-                .iter()
-                .any(|pattern| pattern_may_match(pattern, spec_path))
-        })
-    }
-
     fn names_test_dir_of(&self, spec_path: &str) -> bool {
         self.test_dir
             .as_ref()
             .is_some_and(|test_dir| is_under(spec_path, test_dir))
+            && !self.test_ignore.iter().any(|glob| glob.is_match(spec_path))
     }
 }
 
@@ -244,14 +237,16 @@ fn spec_edges(
                     [value] => resolve_dir(&dir, value),
                     _ => None,
                 });
-            let test_match = text
+            let test_ignore = text
                 .as_deref()
-                .and_then(|text| literal_option(text, "testMatch"));
+                .and_then(|text| literal_option(text, "testIgnore"))
+                .map(|values| values.iter().filter_map(|v| ignore_glob(v)).collect())
+                .unwrap_or_default();
             Some(ConfigEntry {
                 id,
                 dir,
                 test_dir,
-                test_match,
+                test_ignore,
             })
         })
         .collect();
@@ -272,10 +267,7 @@ fn spec_edges(
         let Some(spec_path) = path_of(spec) else {
             continue;
         };
-        let candidates: Vec<&ConfigEntry> = configs
-            .iter()
-            .filter(|config| config.can_match(&spec_path))
-            .collect();
+        let candidates: Vec<&ConfigEntry> = configs.iter().collect();
         let mut owners: Vec<&ConfigEntry> = candidates
             .iter()
             .copied()
@@ -368,18 +360,12 @@ fn resolve_dir(base: &str, relative: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-fn pattern_may_match(pattern: &str, spec_path: &str) -> bool {
-    let Some(name_glob) = pattern.strip_prefix("**/") else {
-        return true;
-    };
-    if name_glob.contains(['/', '{', '}', '[', ']', '(', ')', '!', '+', '@']) {
-        return true;
-    }
-    let name = spec_path.rsplit('/').next().unwrap_or(spec_path);
-    globset::GlobBuilder::new(name_glob)
-        .case_insensitive(true)
+fn ignore_glob(pattern: &str) -> Option<globset::GlobMatcher> {
+    pattern.starts_with("**/").then_some(())?;
+    globset::GlobBuilder::new(pattern)
         .build()
-        .map_or(true, |glob| glob.compile_matcher().is_match(name))
+        .ok()
+        .map(|glob| glob.compile_matcher())
 }
 
 fn has_spec_below(spec_paths: &[String], dir: &str) -> bool {
