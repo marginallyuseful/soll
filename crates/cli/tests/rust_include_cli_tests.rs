@@ -196,6 +196,33 @@ fn an_include_with_the_manifest_dir_selects_the_including_file() {
     );
 }
 
+const NON_RUST_BODY_FIXTURE: [(&str, &str); 6] = [
+    MANIFEST,
+    ("src/lib.rs", "include!(\"body.inc\");\npub mod other;\n"),
+    OTHER,
+    (
+        "src/body.inc",
+        "pub const T: &str = include_str!(\"data.txt\");\n",
+    ),
+    ("src/data.txt", "one\n"),
+    ("src/other.txt", "two\n"),
+];
+
+#[test]
+fn an_include_str_in_an_included_non_rust_body_selects_the_including_file() {
+    assert_selects(&NON_RUST_BODY_FIXTURE, "src/data.txt", "src/lib.rs");
+}
+
+#[test]
+fn an_include_str_in_an_included_non_rust_body_selects_the_body() {
+    assert_selects(&NON_RUST_BODY_FIXTURE, "src/data.txt", "src/body.inc");
+}
+
+#[test]
+fn a_file_that_an_included_non_rust_body_does_not_name_does_not_select_the_including_file() {
+    assert_does_not_select(&NON_RUST_BODY_FIXTURE, "src/other.txt", "src/lib.rs");
+}
+
 #[test]
 fn an_include_with_concat_of_two_literals_selects_the_including_file() {
     assert_selects(

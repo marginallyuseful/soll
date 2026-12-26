@@ -137,6 +137,22 @@ fn std_include_macro(path: &str) -> Option<&'static str> {
         .find(|candidate| *candidate == name)
 }
 
+pub fn rust_includes_of_source(source: &str) -> HashMap<String, String> {
+    let mut parser = tree_sitter::Parser::new();
+    let mut includes: HashMap<String, String> = HashMap::new();
+    if parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .is_err()
+    {
+        return includes;
+    }
+    if let Some(tree) = parser.parse(source.as_bytes(), None) {
+        let aliases = include_aliases(tree.root_node(), source.as_bytes());
+        collect_includes(tree.root_node(), source.as_bytes(), &aliases, &mut includes);
+    }
+    includes
+}
+
 fn collect_includes(
     root: Node<'_>,
     source: &[u8],

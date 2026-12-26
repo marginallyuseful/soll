@@ -1,11 +1,11 @@
 //! `RustIncludeEdgeReducer` adds import edges for the files that a Rust file pulls in with an include macro.
 
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 
 use soll_core::path::{normalize_path, RootRelativePath};
 use soll_core::{FileCategory, FileId, Language};
-use soll_facts::custom::rust_includes::RUST_INCLUDES;
+use soll_facts::custom::rust_includes::{rust_includes_of_source, RUST_INCLUDES};
 use soll_resolver::cargo_targets::{cargo_targets, package_dir_of, TargetKind};
 
 use crate::reducer::traits::GraphReducer;
@@ -34,10 +34,13 @@ impl RustIncludeEdgeReducer {
     }
 }
 
+const MAX_BODY_DEPTH: usize = 8;
+
 struct Pending {
     from: FileId,
     from_rel: RootRelativePath,
     includes: Vec<String>,
+    bodies: Vec<String>,
 }
 
 impl GraphReducer for RustIncludeEdgeReducer {
@@ -46,22 +49,18 @@ impl GraphReducer for RustIncludeEdgeReducer {
     }
 
     fn reduce(&self, ctx: &mut ReducerContext<'_>) {
-        let keys: Vec<(FileId, RootRelativePath, Vec<String>)> = ctx
+        let keys: Vec<(FileId, RootRelativePath, HashMap<String, String>)> = ctx
             .facts
             .iter()
             .filter(|(_, fact)| fact.category == FileCategory::Source(Language::Rust))
             .filter_map(|(_, fact)| {
                 let includes: HashMap<String, String> = fact.annotations.get(&RUST_INCLUDES)?;
-                Some((
-                    fact.file_id,
-                    fact.path.clone(),
-                    includes.into_keys().collect(),
-                ))
+                Some((fact.file_id, fact.path.clone(), includes))
             })
             .collect();
         let mut macro_includes: HashMap<String, Vec<String>> = HashMap::new();
         for (_, _, includes) in &keys {
-            for include in includes {
+            for include in includes.keys() {
                 if let Some((name, spec)) = include
                     .strip_prefix("Macro:")
                     .and_then(|rest| rest.split_once(':'))
@@ -76,29 +75,111 @@ impl GraphReducer for RustIncludeEdgeReducer {
         let mut pending: Vec<Pending> = keys
             .into_iter()
             .filter_map(|(from, from_rel, includes)| {
-                let mut own: Vec<String> = Vec::new();
-                for include in includes {
-                    if let Some(name) = include.strip_prefix("Call:") {
-                        own.extend(macro_includes.get(name).into_iter().flatten().cloned());
-                    } else if !include.starts_with("Macro:") {
-                        own.push(include);
-                    }
-                }
-                own.sort();
-                own.dedup();
-                (!own.is_empty()).then_some(Pending {
-                    from,
-                    from_rel,
-                    includes: own,
-                })
+                own_pending(from, from_rel, &includes, &macro_includes)
             })
             .collect();
         pending.sort_by(|left, right| left.from_rel.as_str().cmp(right.from_rel.as_str()));
         for item in &pending {
             add_edges(ctx, item);
         }
+        for item in &pending {
+            add_body_edges(ctx, item, &macro_includes);
+        }
         drop_annotations(ctx);
     }
+}
+
+fn own_pending(
+    from: FileId,
+    from_rel: RootRelativePath,
+    includes: &HashMap<String, String>,
+    macro_includes: &HashMap<String, Vec<String>>,
+) -> Option<Pending> {
+    let mut own: Vec<String> = Vec::new();
+    let mut bodies: Vec<String> = Vec::new();
+    for (include, macro_name) in includes {
+        if let Some(name) = include.strip_prefix("Call:") {
+            own.extend(macro_includes.get(name).into_iter().flatten().cloned());
+        } else if !include.starts_with("Macro:") {
+            own.push(include.clone());
+            if macro_name == "include" {
+                bodies.push(include.clone());
+            }
+        }
+    }
+    own.sort();
+    own.dedup();
+    bodies.sort();
+    (!own.is_empty()).then_some(Pending {
+        from,
+        from_rel,
+        includes: own,
+        bodies,
+    })
+}
+
+fn add_body_edges(
+    ctx: &mut ReducerContext<'_>,
+    item: &Pending,
+    macro_includes: &HashMap<String, Vec<String>>,
+) {
+    let mut visited: BTreeSet<String> = BTreeSet::new();
+    let mut queue: Vec<(RootRelativePath, Vec<String>, usize)> =
+        vec![(item.from_rel.clone(), item.bodies.clone(), 0)];
+    while let Some((holder_rel, bodies, depth)) = queue.pop() {
+        if depth >= MAX_BODY_DEPTH {
+            continue;
+        }
+        for body in bodies {
+            let Some(path) = body_path(ctx, &holder_rel, &body) else {
+                continue;
+            };
+            let Some(body_rel) = RootRelativePath::from_absolute(&path, ctx.root) else {
+                continue;
+            };
+            if !visited.insert(body_rel.as_str().to_owned()) {
+                continue;
+            }
+            let Ok(source) = ctx.vfs.read_to_string(&path) else {
+                continue;
+            };
+            let includes = rust_includes_of_source(&source);
+            let body_id = FileId::from_root_relative(&body_rel, ctx.interner);
+            let Some(nested) = own_pending(item.from, body_rel.clone(), &includes, macro_includes)
+            else {
+                continue;
+            };
+            add_edges(ctx, &nested);
+            if body_id != item.from && ctx.graph.node(body_id).is_some() {
+                add_edges(
+                    ctx,
+                    &Pending {
+                        from: body_id,
+                        from_rel: body_rel.clone(),
+                        includes: nested.includes.clone(),
+                        bodies: Vec::new(),
+                    },
+                );
+            }
+            queue.push((body_rel, nested.bodies, depth + 1));
+        }
+    }
+}
+
+fn body_path(
+    ctx: &ReducerContext<'_>,
+    holder_rel: &RootRelativePath,
+    body: &str,
+) -> Option<PathBuf> {
+    let holder_abs = ctx.root.join(holder_rel.as_str());
+    let path = match body.split_once(':')? {
+        ("Relative", path) => holder_abs.parent().unwrap_or(ctx.root).join(path),
+        ("Manifest", path) => package_dir_of(&holder_abs, ctx.root, ctx.vfs)?.join(path),
+        _ => return None,
+    };
+    let path = normalize_path(&path);
+    let is_rust = path.extension().is_some_and(|extension| extension == "rs");
+    (!is_rust && ctx.vfs.is_file(&path)).then_some(path)
 }
 
 fn add_edges(ctx: &mut ReducerContext<'_>, item: &Pending) {
