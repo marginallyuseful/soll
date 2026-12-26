@@ -210,18 +210,15 @@ impl SpecifierReducer for GeneratedSourcesSpecifierReducer {
 
     fn resolve_specifier(
         &self,
-        specifier: &str,
-        from_file: &Path,
-        ctx: &mut ReducerContext<'_>,
+        _specifier: &str,
+        _from_file: &Path,
+        _ctx: &mut ReducerContext<'_>,
     ) -> SpecifierResolution {
-        let specifier = strip_vite_query(specifier);
-        match self.unwritten_output(specifier, from_file, ctx) {
-            Some(output) if is_relative_specifier(specifier) => SpecifierResolution::Resolved {
-                file_id: FileId::new(ctx.interner.intern(&output)),
-            },
-            Some(_) => SpecifierResolution::Unresolved,
-            None => SpecifierResolution::Skip,
-        }
+        SpecifierResolution::Skip
+    }
+
+    fn adds_edges_beside_any_resolution(&self) -> bool {
+        true
     }
 
     fn extra_resolutions(
@@ -231,9 +228,6 @@ impl SpecifierReducer for GeneratedSourcesSpecifierReducer {
         ctx: &mut ReducerContext<'_>,
     ) -> Vec<FileId> {
         let specifier = strip_vite_query(specifier);
-        if is_relative_specifier(specifier) {
-            return Vec::new();
-        }
         self.unwritten_output(specifier, from_file, ctx)
             .map(|output| FileId::new(ctx.interner.intern(&output)))
             .into_iter()
