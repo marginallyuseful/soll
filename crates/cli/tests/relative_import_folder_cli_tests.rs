@@ -1039,3 +1039,20 @@ fn relative_import_folder_cli_untracked_own_file_wins_over_a_file_in_another_roo
         "src/a.test.ts imports the untracked src/x.ts, not gen/x.ts: {after_other:?}"
     );
 }
+
+#[test]
+fn relative_import_folder_cli_root_dirs_only_in_a_jsconfig_beside_an_empty_tsconfig_keep_the_root_file(
+) {
+    assert_config_with_root_dirs_keeps_the_root_file(&[
+        ("tsconfig.json", "{}\n"),
+        (
+            "jsconfig.json",
+            "{ \"compilerOptions\": { \"rootDirs\": [\".\", \"src\"] } }\n",
+        ),
+    ]);
+}
+
+#[test]
+fn relative_import_folder_cli_blank_governing_config_keeps_the_root_file() {
+    assert_config_with_root_dirs_keeps_the_root_file(&[("tsconfig.json", "")]);
+}
