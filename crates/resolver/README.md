@@ -29,6 +29,7 @@ soll-graph (resolved edges)
 |---|---|
 | **File-relative** | `./foo` / `../bar` — resolve relative to the importing file |
 | **Extension probing** | Try `.ts`, `.tsx`, `.js`, `.jsx`, `.mts`, `.cts` and `/index.*` |
+| **Compiled output** | A relative `.js`, `.mjs` or `.cjs` path with no file maps to the TypeScript source next to it or in the source folder that `outDir`, `rootDir` and `include` of a tsconfig name (`CompiledOutputMap`) |
 | **tsconfig paths** | Replay TypeScript resolution with `oxc_resolver` (`TsReplay`): `extends`, `paths`, `baseUrl`, `customConditions` and `exports` |
 | **Workspaces** | Cross-package resolution in monorepos (pnpm, npm, yarn, Cargo) |
 | **Package manager** | Walk `node_modules` for bare specifiers |
