@@ -100,8 +100,8 @@ use serde::{Deserialize, Serialize};
 ///   discarded.
 /// - v41: An import through a relative alias replacement of a Vite or Vitest config has an edge to
 ///   the file of the replacement. Graphs of v40 are discarded.
-/// - v42: The version-reader rules of the Cargo selection changed. Facts and graphs of v41 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 42;
+/// - v47: The version-reader rules of the Cargo selection changed. Facts and graphs of v41 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 47;
 
 /// A single key-value annotation entry in the cached format.
 ///
