@@ -611,3 +611,22 @@ fn the_type_edge_of_main_stays_next_to_the_value_edge_through_the_link() {
         "the value edge is missing: {to_real:?}"
     );
 }
+
+#[test]
+fn a_re_export_and_a_js_target_through_the_link_give_the_same_selection_warm_and_cold() {
+    let repository = form_repository(
+        &[A_TS, ("b.js", "export const b = 1;\n")],
+        true,
+        &format!("import '../src/barrel';\nimport {{ b }} from '../src/linkdir/b.js';\n{USER}"),
+    );
+    let root = repository.path();
+    write(root, "src/barrel.ts", "export * from './linkdir/a';\n");
+    commit(root);
+    for (changed, task) in [("src/real/a.ts", "test"), ("src/real/b.js", "test")] {
+        affected(root, changed, task, false);
+        edit(root, changed);
+        let warm = warm_equals_cold(root, changed, task);
+        assert!(warm.contains(TEST_FILE), "{changed}: {warm:?}");
+        commit(root);
+    }
+}
