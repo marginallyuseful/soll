@@ -444,3 +444,45 @@ fn compiled_output_unrelated_change_selects_none_of_the_readers() {
         assert!(!files.contains(reader), "selects {reader}: {files:?}");
     }
 }
+
+fn module_form_repository(reader: &str) -> TempDir {
+    commit(&[
+        ("package.json", r#"{ "name": "fixture", "private": true }"#),
+        ("tsconfig.json", TSCONFIG),
+        ("src/engine.ts", SOURCE),
+        ("src/other.ts", SOURCE),
+        ("test/engine.test.ts", reader),
+    ])
+}
+
+#[test]
+fn compiled_output_require_through_the_output_folder_selects_the_test() {
+    let repository = module_form_repository(
+        r#"const { value } = require("../dist/engine.js");
+module.exports = { value };
+"#,
+    );
+    assert_selects(repository.path(), "src/engine.ts", "test/engine.test.ts");
+    assert_does_not_select(repository.path(), "src/other.ts", "test/engine.test.ts");
+}
+
+#[test]
+fn compiled_output_export_from_through_the_output_folder_selects_the_test() {
+    let repository = module_form_repository(
+        r#"export { value } from "../dist/engine.js";
+"#,
+    );
+    assert_selects(repository.path(), "src/engine.ts", "test/engine.test.ts");
+    assert_does_not_select(repository.path(), "src/other.ts", "test/engine.test.ts");
+}
+
+#[test]
+fn compiled_output_import_type_through_the_output_folder_selects_the_test() {
+    let repository = module_form_repository(
+        r#"import type { Value } from "../dist/engine.js";
+export const value: Value | undefined = undefined;
+"#,
+    );
+    assert_selects(repository.path(), "src/engine.ts", "test/engine.test.ts");
+    assert_does_not_select(repository.path(), "src/other.ts", "test/engine.test.ts");
+}
