@@ -101,15 +101,19 @@ fn replay_diagnostic(
 }
 
 pub(super) fn build_snapshot(root: &Path, ctx: &ReducerContext<'_>) -> Arc<RepoSnapshot> {
+    Arc::new(repo_snapshot(root, ctx))
+}
+
+pub(super) fn repo_snapshot(root: &Path, ctx: &ReducerContext<'_>) -> RepoSnapshot {
     let read = |path: &Path| ctx.vfs.read_to_string(path);
-    Arc::new(match ctx.file_set {
+    match ctx.file_set {
         Some(set) => RepoSnapshot::new(root, set.iter().map(String::as_str), read),
         None => {
             let mut files = Vec::new();
             walk_vfs(ctx.vfs, root, root, &mut files);
             RepoSnapshot::new(root, files.iter().map(String::as_str), read)
         }
-    })
+    }
 }
 
 impl SpecifierReducer for TsReplayReducer {

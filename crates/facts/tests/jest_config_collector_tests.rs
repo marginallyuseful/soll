@@ -408,12 +408,12 @@ fn with_defaults_includes_jest_config_collector() {
 }
 
 #[test]
-fn registry_with_defaults_has_nineteen_collectors() {
+fn registry_with_defaults_has_twenty_collectors() {
     let registry = FactCollectorRegistry::new().with_defaults();
     assert_eq!(
         registry.collectors().len(),
-        19,
-        "with_defaults() should register 19 collectors"
+        20,
+        "with_defaults() should register 20 collectors"
     );
 }
 
