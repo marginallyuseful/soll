@@ -854,10 +854,55 @@ impl WorkspaceView<'_> {
     }
 }
 
+const DESCRIPTIVE_PACKAGE_KEYS: [&str; 13] = [
+    "metadata",
+    "description",
+    "documentation",
+    "homepage",
+    "repository",
+    "license",
+    "license-file",
+    "readme",
+    "keywords",
+    "categories",
+    "authors",
+    "exclude",
+    "include",
+];
+
+const DOCUMENTATION_TARGET_KEYS: [&str; 2] = ["doc", "doc-scrape-examples"];
+
 fn package_without_metadata(package: &Table) -> Table {
     let mut package = package.clone();
-    package.remove("metadata");
+    for key in DESCRIPTIVE_PACKAGE_KEYS {
+        package.remove(key);
+    }
     package
+}
+
+fn target_without_documentation_keys(value: Option<&Value>) -> Option<Value> {
+    let strip = |table: &Table| -> Table {
+        table
+            .iter()
+            .filter(|(key, _)| !DOCUMENTATION_TARGET_KEYS.contains(&key.as_str()))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect()
+    };
+    match value? {
+        Value::Table(table) => Some(strip(table))
+            .filter(|table| !table.is_empty())
+            .map(Value::Table),
+        Value::Array(items) => Some(Value::Array(
+            items
+                .iter()
+                .map(|item| match item {
+                    Value::Table(table) => Value::Table(strip(table)),
+                    other => other.clone(),
+                })
+                .collect(),
+        )),
+        other => Some(other.clone()),
+    }
 }
 
 fn effective_package(manifest: &Table) -> Table {
@@ -920,8 +965,14 @@ fn diff_manifest(
                 }
             }
             "lib" | "bin" | "test" | "bench" | "example" => {
-                starts.members.extend(member.clone());
-                starts.members.extend(package_name(base));
+                let (before, after) = (
+                    target_without_documentation_keys(base.get(key.as_str())),
+                    target_without_documentation_keys(head.get(key.as_str())),
+                );
+                if before != after {
+                    starts.members.extend(member.clone());
+                    starts.members.extend(package_name(base));
+                }
             }
             "lints" => {
                 let (before, after) = (sub_table(base, "lints"), sub_table(head, "lints"));
@@ -981,7 +1032,10 @@ fn diff_workspace(
             ),
             "package" => {
                 let (before, after) = (sub_table(base, "package"), sub_table(head, "package"));
-                for field in changed_keys(&before, &after) {
+                for field in changed_keys(&before, &after)
+                    .into_iter()
+                    .filter(|field| !DESCRIPTIVE_PACKAGE_KEYS.contains(&field.as_str()))
+                {
                     starts.members.extend(view.inheriting_members(field));
                 }
             }
