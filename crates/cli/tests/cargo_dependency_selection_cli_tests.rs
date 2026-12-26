@@ -908,3 +908,73 @@ fn rule2_control_a_normal_dependency_of_a_member_selects_the_declaring_member_an
         &["app", "corelib", "other"],
     );
 }
+
+fn corelib_depends_on_ext_r() -> [Edit; 2] {
+    [
+        edit(
+            COREL,
+            "[features]\nfast = []",
+            "[dependencies.ext_r]\nversion = \"1\"\n\n[features]\nfast = []",
+        ),
+        edit(
+            LOCK,
+            "\"ext_b\",\n \"ext_build\",\n]",
+            "\"ext_b\",\n \"ext_build\",\n \"ext_r\",\n]",
+        ),
+    ]
+}
+
+#[test]
+fn rule2_a_dependency_that_adds_no_feature_to_a_locked_entry_leaves_out_the_other_members_of_the_entry(
+) {
+    selects(&corelib_depends_on_ext_r(), &["app", "corelib"]);
+}
+
+#[test]
+fn rule2_control_a_dependency_with_a_new_feature_selects_the_other_members_of_the_entry() {
+    selects(
+        &[
+            edit(
+                COREL,
+                "[features]\nfast = []",
+                "[dependencies.ext_r]\nversion = \"1\"\nfeatures = [\"x\"]\n\n[features]\nfast = []",
+            ),
+            edit(
+                LOCK,
+                "\"ext_b\",\n \"ext_build\",\n]",
+                "\"ext_b\",\n \"ext_build\",\n \"ext_r\",\n]",
+            ),
+        ],
+        &["app", "corelib", "rootpkg"],
+    );
+}
+
+#[test]
+fn rule2_a_requirement_of_a_locked_dependency_leaves_out_the_other_members_of_the_entry() {
+    selects_with_base(
+        &corelib_depends_on_ext_r(),
+        &[edit(
+            COREL,
+            "[dependencies.ext_r]\nversion = \"1\"",
+            "[dependencies.ext_r]\nversion = \"1.0\"",
+        )],
+        &["app", "corelib"],
+    );
+}
+
+#[test]
+fn rule2_control_a_requirement_of_a_locked_dependency_with_a_new_resolution_selects_the_other_members_of_the_entry(
+) {
+    selects_with_base(
+        &corelib_depends_on_ext_r(),
+        &[
+            edit(
+                COREL,
+                "[dependencies.ext_r]\nversion = \"1\"",
+                "[dependencies.ext_r]\nversion = \"1.0\"",
+            ),
+            edit(LOCK, "checksum = \"ffff\"", "checksum = \"f2f2\""),
+        ],
+        &["app", "corelib", "rootpkg"],
+    );
+}
