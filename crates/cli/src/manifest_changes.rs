@@ -224,7 +224,12 @@ fn added_file_base(base: Option<&str>, root: &Path, rel_path: &str) -> Option<St
         (None, true) => "HEAD~1".to_string(),
         (None, false) => "HEAD".to_string(),
     };
-    let readable = git_succeeds(&["rev-parse", "--verify", "--quiet", &format!("{reference}^{{commit}}")]);
+    let readable = git_succeeds(&[
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        &format!("{reference}^{{commit}}"),
+    ]);
     let present = git_succeeds(&["cat-file", "-e", &format!("{reference}:{rel_path}")]);
     (readable && !present).then(String::new)
 }

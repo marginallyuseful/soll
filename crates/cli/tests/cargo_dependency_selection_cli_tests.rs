@@ -817,7 +817,8 @@ fn registry_copy_of_the_member_corelib() -> Vec<Edit> {
 }
 
 #[test]
-fn rule1_a_member_dependency_without_a_source_next_to_a_registry_copy_of_the_same_version_resolves() {
+fn rule1_a_member_dependency_without_a_source_next_to_a_registry_copy_of_the_same_version_resolves()
+{
     selects_with_base(
         &registry_copy_of_the_member_corelib(),
         &[edit(
@@ -879,7 +880,8 @@ fn rule1_a_lock_entry_that_a_member_reaches_by_a_dev_dependency_leaves_out_the_d
 }
 
 #[test]
-fn rule1_control_a_lock_entry_that_a_member_reaches_by_a_normal_dependency_selects_its_dependents() {
+fn rule1_control_a_lock_entry_that_a_member_reaches_by_a_normal_dependency_selects_its_dependents()
+{
     selects_with_base(
         &corelib_depends_on_ext_c(),
         &[edit(LOCK, "checksum = \"dddd\"", "checksum = \"d2d2\"")],
@@ -891,7 +893,11 @@ fn rule1_control_a_lock_entry_that_a_member_reaches_by_a_normal_dependency_selec
 fn rule2_a_dev_dependency_of_a_member_selects_the_declaring_member_and_not_its_dependents() {
     selects_with_base(
         &corelib_dev_depends_on_ext_c(),
-        &[edit(COREL, "ext_c = \"1\"", "ext_c = { version = \"1\", features = [\"x\"] }")],
+        &[edit(
+            COREL,
+            "ext_c = \"1\"",
+            "ext_c = { version = \"1\", features = [\"x\"] }",
+        )],
         &["corelib", "other"],
     );
 }
