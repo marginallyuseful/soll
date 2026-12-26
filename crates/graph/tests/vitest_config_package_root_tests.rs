@@ -126,21 +126,46 @@ fn has_edge(graph: &ImportGraph, interner: &mut Interner, from: &str, to: &str) 
 fn config_in_a_subdirectory_links_setup_files_of_the_package_root() {
     let (graph, mut interner) = build();
     let config = "packages/a/config/vitest.config.ts";
-    assert!(has_edge(&graph, &mut interner, config, "packages/a/test/setup.ts"));
-    assert!(has_edge(&graph, &mut interner, config, "packages/a/test/global.ts"));
+    assert!(has_edge(
+        &graph,
+        &mut interner,
+        config,
+        "packages/a/test/setup.ts"
+    ));
+    assert!(has_edge(
+        &graph,
+        &mut interner,
+        config,
+        "packages/a/test/global.ts"
+    ));
 }
 
 #[test]
 fn config_in_a_subdirectory_keeps_the_edge_relative_to_the_config() {
     let (graph, mut interner) = build();
     let config = "packages/a/config/vitest.config.ts";
-    assert!(has_edge(&graph, &mut interner, config, "packages/a/config/test/setup.ts"));
+    assert!(has_edge(
+        &graph,
+        &mut interner,
+        config,
+        "packages/a/config/test/setup.ts"
+    ));
 }
 
 #[test]
 fn config_in_a_subdirectory_is_linked_from_the_tests_of_its_package() {
     let (graph, mut interner) = build();
     let config = "packages/a/config/vitest.config.ts";
-    assert!(has_edge(&graph, &mut interner, "packages/a/src/x.test.ts", config));
-    assert!(!has_edge(&graph, &mut interner, "packages/b/src/y.test.ts", config));
+    assert!(has_edge(
+        &graph,
+        &mut interner,
+        "packages/a/src/x.test.ts",
+        config
+    ));
+    assert!(!has_edge(
+        &graph,
+        &mut interner,
+        "packages/b/src/y.test.ts",
+        config
+    ));
 }

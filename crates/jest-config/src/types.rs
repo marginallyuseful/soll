@@ -78,7 +78,11 @@ impl JestConfig {
             } else {
                 continue;
             };
-            if !self.file_refs.iter().any(|r| r.option == file_ref.option && r.specifier == resolved) {
+            if !self
+                .file_refs
+                .iter()
+                .any(|r| r.option == file_ref.option && r.specifier == resolved)
+            {
                 added.push(ConfigFileRef {
                     option: file_ref.option.clone(),
                     specifier: resolved,

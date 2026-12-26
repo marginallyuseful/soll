@@ -51,7 +51,9 @@ fn setup_files_after_env_gives_the_file() {
 
 #[test]
 fn json_config_resolves_the_root_dir_token() {
-    let cfg = parse_json(&json!({ "rootDir": "..", "setupFilesAfterEnv": ["<rootDir>/test/after-env.js"] }));
+    let cfg = parse_json(
+        &json!({ "rootDir": "..", "setupFilesAfterEnv": ["<rootDir>/test/after-env.js"] }),
+    );
     assert!(specifiers(&cfg, ConfigOption::SetupFilesAfterFramework)
         .contains(&"./../test/after-env.js".to_owned()));
 }

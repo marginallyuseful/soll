@@ -202,7 +202,11 @@ impl GraphReducer for PlaywrightConfigReducer {
 
 const PLAYWRIGHT_TEST_PACKAGE: &str = "@playwright/test";
 
-fn spec_edges(ctx: &ReducerContext<'_>, config_ids: &[FileId], setup_ids: &[FileId]) -> Vec<FileEdge> {
+fn spec_edges(
+    ctx: &ReducerContext<'_>,
+    config_ids: &[FileId],
+    setup_ids: &[FileId],
+) -> Vec<FileEdge> {
     let path_of = |id: FileId| ctx.graph.node(id).map(|n| n.path.as_str().to_owned());
     let configs: Vec<(FileId, String)> = config_ids
         .iter()
@@ -244,11 +248,16 @@ fn spec_edges(ctx: &ReducerContext<'_>, config_ids: &[FileId], setup_ids: &[File
 }
 
 fn directory_of(path: &str) -> String {
-    path.rfind('/').map(|i| path[..i].to_owned()).unwrap_or_default()
+    path.rfind('/')
+        .map(|i| path[..i].to_owned())
+        .unwrap_or_default()
 }
 
 fn is_under(path: &str, dir: &str) -> bool {
-    dir.is_empty() || path.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/'))
+    dir.is_empty()
+        || path
+            .strip_prefix(dir)
+            .is_some_and(|rest| rest.starts_with('/'))
 }
 
 fn spec_edge(from: FileId, to: FileId) -> FileEdge {

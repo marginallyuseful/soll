@@ -15,7 +15,12 @@ use soll_graph::reducer::traits::GraphReducer;
 use soll_graph::reducer::types::ReducerContext;
 use soll_graph::types::{FileNode, ImportGraph};
 
-fn add(graph: &mut ImportGraph, interner: &mut Interner, path: &str, mark: Option<(bool, &str)>) -> FileId {
+fn add(
+    graph: &mut ImportGraph,
+    interner: &mut Interner,
+    path: &str,
+    mark: Option<(bool, &str)>,
+) -> FileId {
     let rpath = RootRelativePath::new(path.to_owned());
     let fid = FileId::from_root_relative(&rpath, interner);
     let mut annotations = Annotations::new();
@@ -56,7 +61,10 @@ fn run(graph: &mut ImportGraph, interner: &mut Interner) {
 
 #[test]
 fn default_pipeline_runs_the_playwright_config_reducer() {
-    let debug = format!("{:?}", compose_pipeline(&SollConfig::default(), PluginReducers::empty()));
+    let debug = format!(
+        "{:?}",
+        compose_pipeline(&SollConfig::default(), PluginReducers::empty())
+    );
     assert!(debug.contains("PlaywrightConfig"), "{debug}");
 }
 
@@ -64,8 +72,18 @@ fn default_pipeline_runs_the_playwright_config_reducer() {
 fn spec_that_imports_playwright_test_is_linked_to_its_config_and_setup() {
     let mut interner = Interner::new();
     let mut graph = ImportGraph::new();
-    let config = add(&mut graph, &mut interner, "e2e/playwright.config.ts", Some((true, PLAYWRIGHT_CONFIG_VALUE)));
-    let setup = add(&mut graph, &mut interner, "e2e/global-setup.ts", Some((false, PLAYWRIGHT_SETUP_VALUE)));
+    let config = add(
+        &mut graph,
+        &mut interner,
+        "e2e/playwright.config.ts",
+        Some((true, PLAYWRIGHT_CONFIG_VALUE)),
+    );
+    let setup = add(
+        &mut graph,
+        &mut interner,
+        "e2e/global-setup.ts",
+        Some((false, PLAYWRIGHT_SETUP_VALUE)),
+    );
     let spec = add(&mut graph, &mut interner, "e2e/tests/login.spec.ts", None);
     graph.add_file_to_external_edge(spec, "@playwright/test");
     run(&mut graph, &mut interner);
@@ -78,9 +96,24 @@ fn spec_that_imports_playwright_test_is_linked_to_its_config_and_setup() {
 fn spec_outside_the_config_directory_is_not_linked_to_that_config() {
     let mut interner = Interner::new();
     let mut graph = ImportGraph::new();
-    let config = add(&mut graph, &mut interner, "e2e/playwright.config.ts", Some((true, PLAYWRIGHT_CONFIG_VALUE)));
-    let other_config = add(&mut graph, &mut interner, "apps/web/playwright.config.ts", Some((true, PLAYWRIGHT_CONFIG_VALUE)));
-    let spec = add(&mut graph, &mut interner, "apps/web/tests/home.spec.ts", None);
+    let config = add(
+        &mut graph,
+        &mut interner,
+        "e2e/playwright.config.ts",
+        Some((true, PLAYWRIGHT_CONFIG_VALUE)),
+    );
+    let other_config = add(
+        &mut graph,
+        &mut interner,
+        "apps/web/playwright.config.ts",
+        Some((true, PLAYWRIGHT_CONFIG_VALUE)),
+    );
+    let spec = add(
+        &mut graph,
+        &mut interner,
+        "apps/web/tests/home.spec.ts",
+        None,
+    );
     graph.add_file_to_external_edge(spec, "@playwright/test");
     run(&mut graph, &mut interner);
     let targets: Vec<FileId> = graph.imports(spec).map(|e| e.to).collect();
@@ -92,9 +125,24 @@ fn spec_outside_the_config_directory_is_not_linked_to_that_config() {
 fn config_in_a_subdirectory_is_linked_from_specs_next_to_that_directory() {
     let mut interner = Interner::new();
     let mut graph = ImportGraph::new();
-    let config = add(&mut graph, &mut interner, "config/playwright.config.ts", Some((true, PLAYWRIGHT_CONFIG_VALUE)));
-    let setup = add(&mut graph, &mut interner, "config/global-setup.ts", Some((false, PLAYWRIGHT_SETUP_VALUE)));
-    let other_config = add(&mut graph, &mut interner, "apps/web/playwright.config.ts", Some((true, PLAYWRIGHT_CONFIG_VALUE)));
+    let config = add(
+        &mut graph,
+        &mut interner,
+        "config/playwright.config.ts",
+        Some((true, PLAYWRIGHT_CONFIG_VALUE)),
+    );
+    let setup = add(
+        &mut graph,
+        &mut interner,
+        "config/global-setup.ts",
+        Some((false, PLAYWRIGHT_SETUP_VALUE)),
+    );
+    let other_config = add(
+        &mut graph,
+        &mut interner,
+        "apps/web/playwright.config.ts",
+        Some((true, PLAYWRIGHT_CONFIG_VALUE)),
+    );
     let spec = add(&mut graph, &mut interner, "e2e/login.spec.ts", None);
     graph.add_file_to_external_edge(spec, "@playwright/test");
     run(&mut graph, &mut interner);
