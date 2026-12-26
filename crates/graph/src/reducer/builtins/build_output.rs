@@ -180,7 +180,11 @@ fn declared_outputs(manifest: &serde_json::Value) -> Vec<&str> {
         match value {
             serde_json::Value::String(output) => outputs.push(output),
             serde_json::Value::Array(items) => items.iter().for_each(|item| collect(item, outputs)),
-            serde_json::Value::Object(map) => map.values().for_each(|item| collect(item, outputs)),
+            serde_json::Value::Object(map) => {
+                for (_, item) in soll_core::json::sorted_entries(map) {
+                    collect(item, outputs);
+                }
+            }
             _ => {}
         }
     }

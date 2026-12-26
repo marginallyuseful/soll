@@ -1324,6 +1324,7 @@ mod tests {
             .map(|(name, path)| (name.to_string(), path.to_string()))
             .collect();
         let resolver = Resolver {
+            snapshot_configs: Vec::new(),
             index: PathIndex::new(
                 PATHS
                     .iter()
@@ -1340,6 +1341,7 @@ mod tests {
             for literal in &literals {
                 for path_argument in [false, true] {
                     let test = TestInputs {
+                        kinds: Vec::new(),
                         test: file_id(PATHS.len()),
                         path,
                         literals: vec![literal.as_str()],
@@ -1360,6 +1362,7 @@ mod tests {
                 }
             }
             let scan = TestInputs {
+                kinds: Vec::new(),
                 test: file_id(PATHS.len()),
                 path,
                 literals: Vec::new(),
@@ -1386,6 +1389,7 @@ mod tests {
             .map(|(name, path)| (name.to_string(), path.to_string()))
             .collect();
         let resolver = Resolver {
+            snapshot_configs: Vec::new(),
             index: PathIndex::new(
                 PATHS
                     .iter()
@@ -1400,6 +1404,7 @@ mod tests {
         for (path, package) in CONTEXTS {
             for chunk in literals.chunks(37) {
                 let test = TestInputs {
+                    kinds: Vec::new(),
                     test: file_id(PATHS.len()),
                     path,
                     literals: chunk.iter().map(String::as_str).collect(),
@@ -1553,6 +1558,7 @@ mod tests {
     fn resolved_package_files(literals: &[&str], path_arguments: &[&str]) -> Vec<&'static str> {
         let packages: Vec<(String, String)> = Vec::new();
         let resolver = Resolver {
+            snapshot_configs: Vec::new(),
             index: PathIndex::new(
                 PACKAGE_FILES
                     .iter()
@@ -1563,6 +1569,7 @@ mod tests {
             compiled: CompiledOutputMap::default(),
         };
         let test = TestInputs {
+            kinds: Vec::new(),
             test: file_id(2),
             path: PACKAGE_FILES[2],
             literals: literals.to_vec(),
@@ -1656,6 +1663,7 @@ mod tests {
 
     fn module_targets(path: &str, anchored: &[&str], unanchored: &[&str]) -> Vec<&'static str> {
         let resolver = Resolver {
+            snapshot_configs: Vec::new(),
             index: PathIndex::new(
                 MODULE_PATHS
                     .iter()
