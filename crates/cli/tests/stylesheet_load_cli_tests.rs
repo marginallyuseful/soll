@@ -484,3 +484,57 @@ fn the_lookup_order_matches_the_sass_and_less_compilers() {
         assert_eq!(loaded, set(lookup.loaded), "{}", lookup.name);
     }
 }
+
+const OPT_OUT: (&str, &str) = (
+    "soll.toml",
+    "[plugins]\nvitest = false\n\n[resolve]\nfile-relative = false\n",
+);
+
+fn opt_out_repository(importer: &str, rule: &str) -> TempDir {
+    repository(&[
+        OPT_OUT,
+        (
+            "tsconfig.json",
+            r#"{"compilerOptions":{"baseUrl":".","paths":{"theme":["tokens/theme.ts"]}}}"#,
+        ),
+        ("tokens/theme.ts", "export const theme = 1;\n"),
+        ("src/_theme.scss", "$a: 1;\n"),
+        ("src/theme.less", "@a: 1;\n"),
+        ("src/m.test.ts", "import 'theme';\n"),
+        (importer, rule),
+    ])
+}
+
+fn opt_out_case(importer: &str, rule: &str, partial: &str) {
+    let root = opt_out_repository(importer, rule);
+    let token = selected(root.path(), "tokens/theme.ts");
+    assert!(
+        token.contains("src/m.test.ts") && !token.contains(importer),
+        "{importer}: a token edit selects only the script: {token:?}"
+    );
+    let loaded = selected(root.path(), partial);
+    assert!(
+        loaded.contains(importer) && !loaded.contains("src/m.test.ts"),
+        "{importer}: a partial edit selects only the stylesheet: {loaded:?}"
+    );
+}
+
+#[test]
+fn a_scss_file_before_a_script_shares_no_result_with_both_opt_outs() {
+    opt_out_case("src/a.scss", "@use \"theme\";\n", "src/_theme.scss");
+}
+
+#[test]
+fn a_scss_file_after_a_script_shares_no_result_with_both_opt_outs() {
+    opt_out_case("src/z.scss", "@use \"theme\";\n", "src/_theme.scss");
+}
+
+#[test]
+fn a_less_file_before_a_script_shares_no_result_with_both_opt_outs() {
+    opt_out_case("src/a.less", "@import \"theme\";\n", "src/theme.less");
+}
+
+#[test]
+fn a_less_file_after_a_script_shares_no_result_with_both_opt_outs() {
+    opt_out_case("src/z.less", "@import \"theme\";\n", "src/theme.less");
+}
