@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use soll_core::path::{normalize_path, RootRelativePath};
-use soll_core::{FileCategory, FileId, Language};
+use soll_core::{FileCategory, FileId, Language, WorkspaceTopology};
 use soll_discovery::cargo::build_cargo_crate_map;
 use soll_facts::custom::rust_path_refs::{BIN_EXE_KIND, BIN_EXE_PREFIX, RUST_PATH_REFS};
 use soll_resolver::cargo_targets::{cargo_targets, package_dir_of, TargetKind};
@@ -56,39 +57,59 @@ impl GraphReducer for RustPathEdgeReducer {
         if !pending.is_empty() {
             let cargo_map = build_cargo_crate_map(ctx.root, ctx.vfs);
             let crate_map = CrateMap::build(ctx.root, ctx.topology, &cargo_map, ctx.vfs, false);
-            let member_map = CrateMap::build(
-                ctx.root,
-                &topology_with_member_packages(ctx.root, ctx.topology, ctx.vfs),
-                &cargo_map,
-                ctx.vfs,
-                false,
-            );
+            let member_topology = topology_with_member_packages(ctx.root, ctx.topology, ctx.vfs);
+            let member_map =
+                CrateMap::build(ctx.root, &member_topology, &cargo_map, ctx.vfs, false);
             let mut resolvers: HashMap<PathBuf, (RustResolver, HashMap<String, PathBuf>)> =
                 HashMap::new();
             for item in &pending {
-                add_edges(ctx, [&crate_map, &member_map], &mut resolvers, item);
+                add_edges(
+                    ctx,
+                    &Crates {
+                        maps: [&crate_map, &member_map],
+                        member_topology: &member_topology,
+                    },
+                    &mut resolvers,
+                    item,
+                );
             }
         }
         drop_annotations(ctx);
     }
 }
 
+struct Crates<'a> {
+    maps: [&'a CrateMap; 2],
+    member_topology: &'a WorkspaceTopology,
+}
+
+fn owning_crate<'a>(
+    ctx: &ReducerContext<'_>,
+    crates: &'a Crates<'_>,
+    from_abs: &Path,
+    from_rel: &str,
+) -> Option<&'a Arc<CrateInfo>> {
+    if let Some(info) = crates.maps[0].find_owning_crate(from_rel) {
+        return Some(info);
+    }
+    let info = crates.maps[1].find_owning_crate(from_rel)?;
+    let nearest = package_dir_of(from_abs, ctx.root, ctx.vfs)?;
+    (normalize_path(&nearest) == normalize_path(&info.crate_dir)).then_some(info)
+}
+
 fn add_edges(
     ctx: &mut ReducerContext<'_>,
-    crate_maps: [&CrateMap; 2],
+    owners: &Crates<'_>,
     resolvers: &mut HashMap<PathBuf, (RustResolver, HashMap<String, PathBuf>)>,
     item: &Pending,
 ) {
-    let Some(crate_info) = crate_maps
-        .iter()
-        .find_map(|map| map.find_owning_crate(&item.from_rel))
-    else {
+    let from_abs = ctx.root.join(&item.from_rel);
+    let Some(crate_info) = owning_crate(ctx, owners, &from_abs, &item.from_rel) else {
         return;
     };
     let (resolver, crates) = resolvers
         .entry(crate_info.crate_root.clone())
-        .or_insert_with(|| resolver_of(ctx, crate_info));
-    let from_abs = ctx.root.join(&item.from_rel);
+        .or_insert_with(|| resolver_of(ctx, owners.member_topology, crate_info));
     let mut targets: Vec<FileId> = Vec::new();
     for (path, kind) in &item.refs {
         let resolved = if kind == BIN_EXE_KIND {
@@ -145,9 +166,13 @@ fn bin_target_root(ctx: &ReducerContext<'_>, from_abs: &Path, reference: &str) -
 
 fn resolver_of(
     ctx: &ReducerContext<'_>,
+    member_topology: &WorkspaceTopology,
     crate_info: &CrateInfo,
 ) -> (RustResolver, HashMap<String, PathBuf>) {
-    let crates = workspace_crates_of(ctx.topology, ctx.root, crate_info);
+    let mut crates = workspace_crates_of(ctx.topology, ctx.root, crate_info);
+    for (name, dir) in workspace_crates_of(member_topology, ctx.root, crate_info) {
+        crates.entry(name).or_insert(dir);
+    }
     let resolver = RustResolver::new(
         crate_info.crate_root.clone(),
         crate_info.crate_src_dir.clone(),
