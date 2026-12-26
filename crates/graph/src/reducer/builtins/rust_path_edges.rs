@@ -146,26 +146,25 @@ fn add_edges_of(
         .or_insert_with(|| resolver_of(ctx, owners.member_topology, crate_info));
     let mut targets: Vec<FileId> = Vec::new();
     for (path, kind) in &item.refs {
-        let resolved: Vec<PathBuf> = if kind == BIN_EXE_KIND {
-            bin_target_root(ctx, &from_abs, path).into_iter().collect()
+        let mut resolved: Vec<PathBuf> = if kind == BIN_EXE_KIND {
+            bin_target_root(ctx, from_abs, path).into_iter().collect()
         } else {
             classify(path, kind, crates).map_or_else(Vec::new, |(kind, specifier)| {
                 match resolver.resolve_with_kind(
                     specifier,
-                    &from_abs,
+                    from_abs,
                     kind,
                     None,
                     ctx.interner,
                     ctx.vfs,
                 ) {
                     Ok(ResolvedModule::Source { path, .. }) => vec![path],
-                    _ => item_owners(ctx, crate_info, specifier, &from_abs, kind, resolver, trees),
+                    _ => item_owners(ctx, crate_info, specifier, from_abs, kind, resolver, trees),
                 }
             })
         };
-        let mut resolved = resolved;
         if kind == "ExternCrate" {
-            resolved.extend(aliased_crate_entry(ctx, crate_info, path, &from_abs));
+            resolved.extend(aliased_crate_entry(ctx, crate_info, path, from_abs));
         }
         for path in resolved {
             let Some(rel) = RootRelativePath::from_absolute(&normalize_path(&path), ctx.root)
