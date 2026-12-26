@@ -172,8 +172,9 @@ use serde::{Deserialize, Serialize};
 ///   config that exports an imported value or re-exports the default of a module gives the
 ///   same edge. A merged config that imports a layer, and a config that exports an imported
 ///   value, read the include and the setup files of the imported module. An include with a
-///   relative prefix matches the path below the config folder. The `vitest_config` fact
-///   changes, so FACTS_EXTRACTION_VERSION is 31. Facts and graphs of v67 are discarded.
+///   relative prefix matches the path below the config folder. An include that cannot be read
+///   adds an open pattern note to `skipped`. The `vitest_config` fact changes, so
+///   FACTS_EXTRACTION_VERSION is 31. Facts and graphs of v67 are discarded.
 pub const CACHE_SCHEMA_VERSION: u32 = 68;
 
 /// A single key-value annotation entry in the cached format.
