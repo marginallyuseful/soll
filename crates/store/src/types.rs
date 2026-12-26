@@ -147,7 +147,9 @@ use serde::{Deserialize, Serialize};
 ///   has a fact with its load specifiers, and a stylesheet has an edge to each file that the lookup
 ///   rules of Sass and Less find. The reducer reads the Vite or Vitest config file itself for the
 ///   load paths, so a config has no fact for them. Facts and graphs of v56 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 57;
+/// - v59: A test has an edge to the snapshot baselines, the image snapshots, the input of a type
+///   checker and the declared bundle that it reads. Facts and graphs of v58 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 59;
 
 /// A single key-value annotation entry in the cached format.
 ///
