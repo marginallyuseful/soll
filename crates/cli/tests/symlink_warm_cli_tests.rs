@@ -250,3 +250,25 @@ fn the_edges_of_main_stay_when_another_reducer_resolves_the_import() {
     }
     assert!(warm_equals_cold(root, "src/dep.ts", Some("test")).contains(TEST_FILE));
 }
+
+#[test]
+fn a_replaced_import_in_the_target_of_a_symlink_is_followed_in_a_warm_run() {
+    for task in TASKS {
+        let repository = repository(
+            &[
+                ("lib/real.ts", "export { a } from './old';\n"),
+                ("src/old.ts", "export const a = 1;\n"),
+                ("src/new.ts", "export const a = 2;\n"),
+                (TEST_FILE, LINK_TEST),
+            ],
+            &[("src/link.ts", "../lib/real.ts")],
+            None,
+        );
+        let root = repository.path();
+        affected(root, "src/new.ts", task, false);
+        write(root, "lib/real.ts", "export { a } from './new';\n");
+        edit(root, "src/new.ts", EDITED);
+        let warm = warm_equals_cold(root, "src/new.ts", task);
+        assert!(warm.contains(TEST_FILE), "task {task:?}: {warm:?}");
+    }
+}

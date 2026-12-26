@@ -164,7 +164,9 @@ use serde::{Deserialize, Serialize};
 ///   name that turned the order on before still turns it on. Graphs of v62 are discarded.
 /// - v64: A graph has an edge from an imported symlink to its target inside the repository.
 ///   Graphs of v63 are discarded. Facts do not change, so FACTS_EXTRACTION_VERSION stays 30.
-pub const CACHE_SCHEMA_VERSION: u32 = 64;
+/// - v65: The facts of a tracked symlink come from the file that it points to, not from the link text.
+///   Graphs of v64 are discarded. A stored fact keeps its shape, so FACTS_EXTRACTION_VERSION stays 30.
+pub const CACHE_SCHEMA_VERSION: u32 = 65;
 
 /// A single key-value annotation entry in the cached format.
 ///

@@ -99,6 +99,7 @@ pub struct IndexEntry {
 #[derive(Debug, Clone)]
 pub struct GitIndex {
     entries: Vec<IndexEntry>,
+    symlinks: Vec<BString>,
     cache_tree_root: Option<[u8; 20]>,
     file_mtime: Option<(u32, u32)>,
     file_len: u64,
@@ -140,13 +141,18 @@ impl GitIndex {
         // ── Entry loop ────────────────────────────────────────────────────────
         let mut entries = Vec::with_capacity(entry_count);
         let mut prev_path: Vec<u8> = Vec::new();
+        let mut symlinks = Vec::new();
 
         for _ in 0..entry_count {
+            let mut is_symlink = false;
             let entry = if version == 4 {
-                parse_entry_v4(&mut cur, &mut prev_path)?
+                parse_entry_v4(&mut cur, &mut prev_path, &mut is_symlink)?
             } else {
-                parse_entry_v2v3(&mut cur, version)?
+                parse_entry_v2v3(&mut cur, version, &mut is_symlink)?
             };
+            if is_symlink {
+                symlinks.push(entry.path.clone());
+            }
             entries.push(entry);
         }
 
@@ -154,6 +160,7 @@ impl GitIndex {
 
         Some(GitIndex {
             entries,
+            symlinks,
             cache_tree_root,
             file_mtime: None,
             file_len: data.len() as u64,
@@ -186,6 +193,10 @@ impl GitIndex {
         &self.entries
     }
 
+    pub fn symlink_paths(&self) -> &[BString] {
+        &self.symlinks
+    }
+
     /// Iterator yielding `(&str, &oid)` pairs.
     ///
     /// Convenience accessor for callers that only need paths and OIDs, e.g.
@@ -206,6 +217,7 @@ impl GitIndex {
     pub fn from_entries(entries: Vec<IndexEntry>) -> Self {
         GitIndex {
             entries,
+            symlinks: Vec::new(),
             cache_tree_root: None,
             file_mtime: None,
             file_len: 0,
@@ -354,7 +366,11 @@ fn parse_cache_tree_root(cur: &mut Cursor<'_>) -> Option<[u8; 20]> {
 ///
 /// The cursor must point to the beginning of an entry (i.e. past the previous
 /// entry's padding).
-fn parse_entry_v2v3<'a>(cur: &mut Cursor<'a>, version: u32) -> Option<IndexEntry> {
+fn parse_entry_v2v3<'a>(
+    cur: &mut Cursor<'a>,
+    version: u32,
+    is_symlink: &mut bool,
+) -> Option<IndexEntry> {
     let entry_start = cur.position();
 
     // ── Stat fields (40 bytes total) ─────────────────────────────────────────
@@ -372,7 +388,10 @@ fn parse_entry_v2v3<'a>(cur: &mut Cursor<'a>, version: u32) -> Option<IndexEntry
     cur.take(8)?; // ctime_sec + ctime_nsec (unused)
     let mtime_sec = cur.u32_be()?;
     let mtime_nsec = cur.u32_be()?;
-    cur.take(20)?; // dev, ino, mode, uid, gid (unused)
+    cur.take(8)?;
+    let mode = cur.u32_be()?;
+    *is_symlink = mode & 0o170000 == 0o120000;
+    cur.take(8)?;
     let size = cur.u32_be()?;
 
     // ── OID (20 bytes) ────────────────────────────────────────────────────────
@@ -427,12 +446,19 @@ fn parse_entry_v2v3<'a>(cur: &mut Cursor<'a>, version: u32) -> Option<IndexEntry
 ///
 /// `prev_path` is updated in-place to reflect the path of the entry just
 /// parsed, ready for the next iteration.
-fn parse_entry_v4(cur: &mut Cursor<'_>, prev_path: &mut Vec<u8>) -> Option<IndexEntry> {
+fn parse_entry_v4(
+    cur: &mut Cursor<'_>,
+    prev_path: &mut Vec<u8>,
+    is_symlink: &mut bool,
+) -> Option<IndexEntry> {
     // ── Stat fields (same layout as v2/v3) ───────────────────────────────────
     cur.take(8)?; // ctime_sec + ctime_nsec (unused)
     let mtime_sec = cur.u32_be()?;
     let mtime_nsec = cur.u32_be()?;
-    cur.take(20)?; // dev, ino, mode, uid, gid (unused)
+    cur.take(8)?;
+    let mode = cur.u32_be()?;
+    *is_symlink = mode & 0o170000 == 0o120000;
+    cur.take(8)?;
     let size = cur.u32_be()?;
 
     // ── OID ───────────────────────────────────────────────────────────────────
