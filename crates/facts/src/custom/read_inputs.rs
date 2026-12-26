@@ -53,6 +53,9 @@ pub const PLAYWRIGHT_IMPORT: &str = "playwright_import";
 /// Prefix of the entries that give the literal project argument of a type checker run.
 pub const TYPE_CHECKER_PROJECT_PREFIX: &str = "type_checker_project=";
 
+/// Prefix of the entries that give the literal `cwd` option of a type checker run.
+pub const TYPE_CHECKER_CWD_PREFIX: &str = "type_checker_cwd=";
+
 /// A `toHaveScreenshot`, `toMatchScreenshot` or `toMatchSnapshot` call without a literal name.
 pub const UNNAMED_SNAPSHOT: &str = "unnamed_snapshot";
 
@@ -347,9 +350,11 @@ fn collect_helper_kinds(source: &str, program: &Program<'_>, output: &mut Collec
     }
     let mut visitor = InputVisitor::default();
     visitor.visit_program(program);
-    visitor
-        .kinds
-        .retain(|kind| kind != TYPE_CHECKER && !kind.starts_with(TYPE_CHECKER_PROJECT_PREFIX));
+    visitor.kinds.retain(|kind| {
+        kind != TYPE_CHECKER
+            && !kind.starts_with(TYPE_CHECKER_PROJECT_PREFIX)
+            && !kind.starts_with(TYPE_CHECKER_CWD_PREFIX)
+    });
     visitor.kinds.remove(PLAYWRIGHT_IMPORT);
     if !visitor.kinds.is_empty() {
         let kinds: Vec<String> = visitor.kinds.into_iter().collect();
@@ -466,6 +471,22 @@ impl InputVisitor {
                             .iter()
                             .filter_map(|element| element.as_expression().and_then(string_value)),
                     );
+                }
+                for option in call
+                    .arguments
+                    .iter()
+                    .skip(1)
+                    .filter_map(Argument::as_expression)
+                {
+                    let cwd = object_property(option, "cwd").and_then(|value| {
+                        string_value(value).or_else(|| match value.get_inner_expression() {
+                            Expression::CallExpression(joined) => joined_literal(joined),
+                            _ => None,
+                        })
+                    });
+                    if let Some(cwd) = cwd {
+                        self.kinds.insert(format!("{TYPE_CHECKER_CWD_PREFIX}{cwd}"));
+                    }
                 }
                 for project in project_arguments(&words) {
                     self.kinds

@@ -11,7 +11,7 @@ use soll_facts::custom::read_inputs::{
     IMAGE_SNAPSHOT, IMAGE_SNAPSHOT_ANY_NAME, MODULE_ANCHORED_LITERALS, MODULE_UNANCHORED_LITERALS,
     PLAYWRIGHT_IMPORT, SCREENSHOT_MATCHER, SNAPSHOT_CONFIG, SNAPSHOT_MATCHER, TEST_INPUT_LITERALS,
     TEST_PATH_ARGUMENT_LITERALS, TEST_RUNTIME_KINDS, TEST_SCANS_PACKAGE, TYPE_CHECKER,
-    TYPE_CHECKER_PROJECT_PREFIX, UNNAMED_SNAPSHOT,
+    TYPE_CHECKER_CWD_PREFIX, TYPE_CHECKER_PROJECT_PREFIX, UNNAMED_SNAPSHOT,
 };
 
 use soll_resolver::compiled_output::{is_compiled_script, CompiledOutputMap};
@@ -103,6 +103,12 @@ struct TestInputs<'a> {
 impl TestInputs<'_> {
     fn has_kind(&self, kind: &str) -> bool {
         self.kinds.contains(&kind)
+    }
+
+    fn checker_working_folders(&self) -> impl Iterator<Item = &str> {
+        self.kinds
+            .iter()
+            .filter_map(|kind| kind.strip_prefix(TYPE_CHECKER_CWD_PREFIX))
     }
 
     fn checker_projects(&self) -> impl Iterator<Item = &str> {
@@ -701,12 +707,30 @@ impl Resolver<'_> {
             return;
         }
         let directory = parent(test.path);
+        let mut working: Vec<String> = Vec::new();
+        for cwd in test.checker_working_folders() {
+            if cwd.is_empty() || cwd.starts_with('/') || cwd.contains("://") {
+                continue;
+            }
+            for base in [directory, package] {
+                if normalize_into(buffer, base, cwd)
+                    && self.index.directories.contains(buffer.as_str())
+                {
+                    working.push(buffer.clone());
+                }
+            }
+        }
         let mut folders: Vec<String> = Vec::new();
         for project in test.checker_projects() {
             if project.is_empty() || project.starts_with('/') || project.contains("://") {
                 continue;
             }
-            for base in [directory, package] {
+            let bases: Vec<&str> = working
+                .iter()
+                .map(String::as_str)
+                .chain([directory, package])
+                .collect();
+            for base in bases {
                 if !normalize_into(buffer, base, project) {
                     continue;
                 }
@@ -719,6 +743,9 @@ impl Resolver<'_> {
                     }
                 }
             }
+        }
+        if folders.is_empty() {
+            folders = working;
         }
         if folders.is_empty() {
             folders.push(
