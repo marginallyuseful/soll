@@ -255,3 +255,49 @@ fn alias_import_of_a_test_keeps_its_edge_next_to_the_config_edge() {
         }
     }
 }
+
+const FLAG: &str = "const FLAG = process.env.RUN_SCENES === \"1\";\n";
+
+#[test]
+fn include_ternary_keeps_the_tests_of_the_first_branch() {
+    assert_nothing_lost(&form(
+        FLAG,
+        &format!("include: FLAG ? [\"scene/**/*.check.ts\"] : [\"other/**/*.alt.ts\"], {SETUP}"),
+        vec![],
+    ));
+}
+
+#[test]
+fn include_ternary_keeps_the_tests_of_the_second_branch() {
+    assert_nothing_lost(&form(
+        FLAG,
+        &format!("include: FLAG ? [\"other/**/*.alt.ts\"] : [\"scene/**/*.check.ts\"], {SETUP}"),
+        vec![],
+    ));
+}
+
+#[test]
+fn include_ternary_of_constants_keeps_the_tests_of_both_branches() {
+    let prelude = format!(
+        "{FLAG}const ALT = [\"other/**/*.alt.ts\"];\nconst SCENES = [\"scene/**/*.check.ts\"];\n"
+    );
+    assert_nothing_lost(&form(
+        &prelude,
+        &format!("include: FLAG ? ALT : SCENES, {SETUP}"),
+        vec![],
+    ));
+}
+
+#[test]
+fn include_ternary_with_an_imported_branch_keeps_its_tests() {
+    let mut planted = form(
+        &format!("{FLAG}import {{ SCENES }} from \"./consts\";\n"),
+        &format!("include: FLAG ? [\"other/**/*.alt.ts\"] : SCENES, {SETUP}"),
+        vec![(
+            "consts.ts",
+            "export const SCENES = [\"scene/**/*.check.ts\"];\n".to_string(),
+        )],
+    );
+    planted.constant_module = Some("consts.ts");
+    assert_nothing_lost(&planted);
+}
