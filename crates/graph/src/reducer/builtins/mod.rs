@@ -29,6 +29,7 @@ pub mod external_fallback;
 pub mod file_relative;
 /// GitHub Actions action file resolution for root-relative `.github/` specifiers.
 pub mod gha;
+pub mod import_patterns;
 /// Runs one plugin reducer for the imports of script files or for the imports of other files.
 pub mod importer_split;
 /// Jest configuration graph reduction — wires config files, presets, and test

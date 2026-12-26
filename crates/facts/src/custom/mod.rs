@@ -44,6 +44,8 @@ pub mod react_lazy;
 
 pub mod non_literal;
 
+pub mod import_pattern;
+
 /// `KotlinSpringRouteCollector` — extracts Spring route annotations from Kotlin files.
 pub mod kotlin_spring_route;
 
