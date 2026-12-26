@@ -221,7 +221,7 @@ fn explicit_json_format_prints_the_json_envelope() {
     assert_eq!(value["data"]["files"][0]["path"], "lib/unused.ts");
 }
 
-const GHOST_FILE_ERROR: &str = "soll: changed file not in graph: ghost.ts\n";
+const GHOST_FILE_ERROR: &str = "soll: changed file not in graph: ghost.ts: baseline has no content for it and no file imports it; pass --base with a revision that has the file\n";
 
 #[test]
 fn bazel_labels_print_an_unknown_changed_path_on_stderr_and_exit_one_without_strict() {
