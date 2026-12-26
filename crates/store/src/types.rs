@@ -79,9 +79,11 @@ use serde::{Deserialize, Serialize};
 ///   an edge to that source and keeps its package dependency. Facts and graphs of v31 are discarded.
 /// - v33: A dynamic import with a fixed directory or file name has an edge to each file that matches.
 ///   Facts and graphs of v32 are discarded.
-/// - v34: The generated file of a SvelteKit route, a Nuxt ESLint config or a Prisma client has an edge to the
-///   files that generate it. Facts and graphs of v33 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 34;
+/// - v34: An import of git-ignored build output of a workspace package has an edge to its source.
+///   Facts and graphs of v33 are discarded.
+/// - v35: The generated file of a SvelteKit route, a Nuxt ESLint config or a Prisma client has an edge to the
+///   files that generate it. Facts and graphs of v34 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 35;
 
 /// A single key-value annotation entry in the cached format.
 ///

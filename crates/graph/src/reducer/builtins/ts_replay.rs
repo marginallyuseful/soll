@@ -7,6 +7,7 @@ use soll_core::FileId;
 use soll_core::Vfs;
 use soll_resolver::ts_replay::{ReplayErrorKind, ReplayOutcome, RepoSnapshot, TsReplay};
 
+use crate::reducer::builtins::build_output::BuildOutputSources;
 use crate::reducer::builtins::resolve_utils::{
     bare_package_name, is_relative_specifier, is_script_file,
 };
@@ -17,6 +18,7 @@ use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 #[derive(Debug, Default)]
 pub struct TsReplayReducer {
     replay: OnceLock<Option<TsReplay>>,
+    build_output: BuildOutputSources,
 }
 
 impl TsReplayReducer {
@@ -175,10 +177,12 @@ impl SpecifierReducer for TsReplayReducer {
         {
             return Vec::new();
         }
-        replay
+        let configured = replay
             .resolve_with_root_config(from_file, specifier)
             .and_then(|path| RootRelativePath::from_absolute(&path, replay.root()))
-            .map(|rel| FileId::from_root_relative(&rel, ctx.interner))
+            .map(|rel| FileId::from_root_relative(&rel, ctx.interner));
+        configured
+            .or_else(|| self.build_output.source_of_workspace_import(specifier, ctx))
             .into_iter()
             .collect()
     }

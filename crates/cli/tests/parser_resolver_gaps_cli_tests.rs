@@ -363,10 +363,10 @@ fn write_declaration_output(repository: &Path) {
 }
 
 fn assert_resolves_as_on_a_clean_checkout(clean: &SollRun, built: &SollRun) {
-    assert_eq!(clean.edge("@acme/typed"), ("@acme/typed", "Unresolved"));
+    assert_eq!(clean.edge("@acme/typed"), (TYPED_INDEX_TS, "Resolved"));
     assert_eq!(
         clean.edge("@acme/typed/sub"),
-        ("@acme/typed/sub", "Unresolved")
+        ("packages/typed/src/sub.ts", "Resolved")
     );
     assert_eq!(built.edge("@acme/typed"), clean.edge("@acme/typed"));
     assert_eq!(built.edge("@acme/typed/sub"), clean.edge("@acme/typed/sub"));
