@@ -167,14 +167,16 @@ use serde::{Deserialize, Serialize};
 /// - v65: A Rust `use crate::..` declaration that no file path resolves, for example a path through
 ///   a `#[path]` module, has an edge to the file of the deepest module that the path reaches. The
 ///   edge comes from the graph. No stored fact changes. Graphs of v64 are discarded.
-/// - v66: A Rust file module in an inline module that has a `#[path]` attribute has an edge to its
+/// - v66: The changed set of a local run has the paths of one `git status` call. The file list of a
+///   working tree stays as in v65. Graphs of v65 are discarded.
+/// - v73: A Rust file module in an inline module that has a `#[path]` attribute has an edge to its
 ///   file, and a crate path through a `#[path]` module also has an edge to the file of that
 ///   module when a file at the default place exists. The `rust.kind` and `rust.path_override`
 ///   keys of such a module carry the path in the segment of the inline module, so
 ///   FACTS_EXTRACTION_VERSION is 31. Such a path also has an edge to each cfg variant of a `#[path]`
-///   module and to each file below the first `#[path]` module. Facts and graphs of v65 are
+///   module and to each file below the first `#[path]` module. Facts and graphs of v72 are
 ///   discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 66;
+pub const CACHE_SCHEMA_VERSION: u32 = 73;
 
 /// A single key-value annotation entry in the cached format.
 ///
