@@ -253,3 +253,93 @@ fn wrapped_imported_value_reads_the_imported_include() {
         assert_skips(&files, "vitest.config.ts", "src/");
     }
 }
+
+const LISTED_DEFAULTS: [&str; 4] = [
+    "const c = { test: {} };\nexport { c as default };\n",
+    "const c = defineConfig({ test: {} });\nexport { c as default };\n",
+    "import shared from \"@scope/vitest-config\";\nconst c = shared;\nexport { c as default };\n",
+    "import shared from \"@scope/vitest-config\";\nconst c = defineConfig(shared);\nexport { c as default };\n",
+];
+const IMPORTED_LISTED: &str =
+    "import shared from \"@scope/vitest-config\";\nexport { shared as default };\n";
+
+const IMPORTING_TEST: &str =
+    "import { x } from \"@app/u\";\nimport { it } from \"vitest\";\nit(\"a\", () => { x; });\n";
+
+#[test]
+fn listed_default_beside_a_literal_config_keeps_the_test_outside_both() {
+    for open_config in LISTED_DEFAULTS.into_iter().chain([IMPORTED_LISTED]) {
+        let files = two_packages(open_config);
+        assert_selects(&files, "packages/a/setup.ts", "tools/t.test.ts");
+    }
+}
+
+#[test]
+fn listed_default_below_a_literal_config_keeps_the_test_of_the_parent() {
+    for open_config in LISTED_DEFAULTS.into_iter().chain([IMPORTED_LISTED]) {
+        let files = nested_configs(open_config);
+        assert_selects(&files, "apps/setup.ts", "apps/web/x.test.ts");
+    }
+}
+
+#[test]
+fn listed_default_with_an_alias_keeps_the_alias_edge_of_the_parent_vite_config() {
+    let files = [
+        ("package.json", "{\"name\":\"r\"}\n"),
+        (
+            "vite.config.ts",
+            "export default { resolve: { alias: { \"@app\": \"src\" } } };\n",
+        ),
+        ("src/u.ts", SOURCE),
+        (
+            "p/vite.config.ts",
+            "const c = { resolve: { alias: { \"@other\": \"lib\" } } };\nexport { c as default };\n",
+        ),
+        ("p/x.test.ts", IMPORTING_TEST),
+    ];
+    assert_selects(&files, "src/u.ts", "p/x.test.ts");
+}
+
+#[test]
+fn listed_default_with_an_alias_keeps_the_alias_config_of_another_package() {
+    let files = [
+        ("package.json", "{\"name\":\"r\"}\n"),
+        (
+            "packages/a/vitest.config.ts",
+            "export default { test: { alias: { \"@app\": \"packages/a/src\" } } };\n",
+        ),
+        ("packages/a/src/u.ts", SOURCE),
+        (
+            "packages/b/vitest.config.ts",
+            "const c = { test: { alias: { \"@b\": \"x\" } } };\nexport { c as default };\n",
+        ),
+        ("tools/t.test.ts", IMPORTING_TEST),
+    ];
+    assert_selects(&files, "packages/a/src/u.ts", "tools/t.test.ts");
+}
+
+#[test]
+fn listed_default_with_an_alias_keeps_the_tsconfig_path_edge() {
+    let files = [
+        ("package.json", "{\"name\":\"r\"}\n"),
+        (
+            "tsconfig.json",
+            "{\"compilerOptions\":{\"baseUrl\":\".\",\"paths\":{\"@app/*\":[\"src/*\"]}}}\n",
+        ),
+        ("src/u.ts", SOURCE),
+        ("mocks/u.ts", SOURCE),
+        (
+            "vitest.config.ts",
+            "const c = { test: { alias: { \"@app\": \"mocks\" } } };\nexport { c as default };\n",
+        ),
+        ("test/a.test.ts", IMPORTING_TEST),
+    ];
+    assert_selects(&files, "src/u.ts", "test/a.test.ts");
+}
+
+#[test]
+fn listed_default_with_a_closed_include_keeps_the_test_outside_both() {
+    let files =
+        two_packages("export { c as default };\nconst c = { test: { include: [\"none/**\"] } };\n");
+    assert_selects(&files, "packages/a/vitest.config.ts", "tools/t.test.ts");
+}
