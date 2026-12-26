@@ -737,6 +737,7 @@ impl CachedGraphBuilder {
                 cached_graph = None;
             }
         }
+        let listing_differs = !has_restored && working_tree_matches_index && cached_graph.is_none();
         let cached_result = cached_graph
             .and_then(|graph| cached_graph_result(resolved_manifest.as_mut(), graph, &mut discard));
         let (overlay_dirty, overlay_fallback) = match overlay_decision {
@@ -751,8 +752,11 @@ impl CachedGraphBuilder {
 
         // Build the extension index for single-lookup resolution.
         let ext_index_start = Instant::now();
-        let extension_index: FxHashMap<String, String> =
-            resolve_extension_index(&file_set, resolved_manifest.as_ref(), !state_from_manifest);
+        let extension_index: FxHashMap<String, String> = resolve_extension_index(
+            &file_set,
+            resolved_manifest.as_ref(),
+            !state_from_manifest || listing_differs,
+        );
         let extension_index_ms = ext_index_start.elapsed().as_millis() as u64;
         phases.extension_index_us = since_us(ext_index_start);
 
@@ -851,7 +855,7 @@ impl CachedGraphBuilder {
             .any(|path| !file_set.contains(path));
         let manifest_interner = resolved_manifest
             .as_ref()
-            .filter(|_| !tracked_path_deleted && !has_restored)
+            .filter(|_| !tracked_path_deleted && !has_restored && !listing_differs)
             .and_then(|m| m.interner_strings.as_ref())
             .map(|strings| {
                 let mut map = rustc_hash::FxHashMap::default();
