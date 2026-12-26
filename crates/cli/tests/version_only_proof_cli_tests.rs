@@ -305,6 +305,26 @@ fn a_lock_read_through_a_renamed_function_keeps_the_member() {
 }
 
 #[test]
+fn a_lock_read_through_a_function_pointer_keeps_the_member() {
+    let files = lock_reader_in_c(
+        "#[test]\nfn r() {\n    let load = std::fs::read_to_string;\n    for p in [\"../Cargo.lock\"] {\n        assert!(load(p).unwrap().contains(\"0.1.0\"));\n    }\n}",
+    );
+    assert_selects(&version_bump_selection(files), &["c/src/lib.rs"]);
+}
+
+#[test]
+fn an_import_and_a_read_of_a_literal_path_do_not_keep_an_unrelated_member() {
+    let files = lock_reader_in_c(
+        "use std::fs::read_to_string;\n\n#[test]\nfn r() {\n    assert!(read_to_string(\"data.txt\").is_err());\n}",
+    );
+    let selected = version_bump_selection(files);
+    assert!(
+        !selected.contains("c/src/lib.rs"),
+        "c/src/lib.rs is selected in {selected:?}"
+    );
+}
+
+#[test]
 fn a_loop_without_a_file_call_does_not_keep_an_unrelated_member() {
     let files = lock_reader_in_c(
         "#[test]\nfn r() {\n    for p in [\"alpha\"] {\n        assert_eq!(p.len(), 5);\n    }\n}",

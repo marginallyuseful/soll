@@ -909,28 +909,60 @@ const FILE_READ_FUNCTIONS: &[&str] = &[
     "create",
 ];
 
-fn is_file_read_call(tokens: &[Token], index: usize) -> bool {
+fn read_aliases(tokens: &[Token]) -> BTreeSet<String> {
+    tokens
+        .windows(3)
+        .filter_map(|window| match window {
+            [Token::Ident(original), Token::Ident(keyword), Token::Ident(alias)]
+                if keyword == "as" && FILE_READ_FUNCTIONS.contains(&original.as_str()) =>
+            {
+                Some(alias.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn is_read_name(name: &str, aliases: &BTreeSet<String>) -> bool {
+    FILE_READ_FUNCTIONS.contains(&name) || aliases.contains(name)
+}
+
+fn is_file_read_call(tokens: &[Token], index: usize, aliases: &BTreeSet<String>) -> bool {
     let Some(name) = ident(tokens.get(index)) else {
         return false;
     };
-    if !FILE_READ_FUNCTIONS.contains(&name) || !is_punct(tokens.get(index + 1), "(") {
+    if !is_read_name(name, aliases)
+        || !is_punct(tokens.get(index + 1), "(")
+        || is_punct(tokens.get(index + 2), ")")
+    {
         return false;
     }
+    let before = index.checked_sub(1).and_then(|before| tokens.get(before));
+    if matches!(before, Some(Token::Ident(word)) if word == "fn") {
+        return false;
+    }
+    !is_punct(before, ".") || name == "open"
+}
+
+fn is_inside_use(tokens: &[Token], index: usize) -> bool {
+    tokens[..index]
+        .iter()
+        .rev()
+        .take_while(|token| !is_punct(Some(token), ";"))
+        .any(|token| matches!(token, Token::Ident(word) if word == "use"))
+}
+
+fn is_file_read_reference(tokens: &[Token], index: usize, aliases: &BTreeSet<String>) -> bool {
+    let Some(name) = ident(tokens.get(index)) else {
+        return false;
+    };
     let owner = (index >= 2 && is_punct(tokens.get(index - 1), "::"))
         .then(|| ident(tokens.get(index - 2)))
         .flatten();
-    match owner {
-        Some("fs") => true,
-        Some("File" | "OpenOptions") => matches!(name, "open" | "create"),
-        Some(_) => false,
-        None => {
-            name == "read_to_string"
-                && !is_punct(
-                    index.checked_sub(1).and_then(|before| tokens.get(before)),
-                    ".",
-                )
-        }
-    }
+    is_read_name(name, aliases)
+        && !is_punct(tokens.get(index + 1), "(")
+        && matches!(owner, Some("fs" | "io" | "File" | "OpenOptions"))
+        && !is_inside_use(tokens, index)
 }
 
 fn single_literal(tokens: &[Token], open: usize) -> Option<&str> {
@@ -971,6 +1003,7 @@ fn unproven_reference(
     let parent = file.parent().unwrap_or(Path::new(""));
     let resolve = |literal: &str| normalize_path(&parent.join(literal));
     let mut last_path_attribute = None;
+    let aliases = read_aliases(tokens);
     for (index, token) in tokens.iter().enumerate() {
         let Token::Ident(name) = token else {
             continue;
@@ -1025,7 +1058,10 @@ fn unproven_reference(
                 ));
             }
         }
-        if is_file_read_call(tokens, index) && single_literal(tokens, index + 1).is_none() {
+        if (is_file_read_call(tokens, index, &aliases)
+            && single_literal(tokens, index + 1).is_none())
+            || is_file_read_reference(tokens, index, &aliases)
+        {
             return Some(format!(
                 "{shown} reads a file with a path that the scan cannot resolve"
             ));
