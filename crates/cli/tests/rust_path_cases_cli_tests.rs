@@ -89,7 +89,7 @@ fn a_path_in_a_cfg_attr_selects_the_declaring_file() {
         ("src/b.rs", F),
     ];
     assert_selects(&files, "src/x.rs", "src/lib.rs");
-    assert_does_not_select(&files, "src/b.rs", "src/lib.rs");
+    assert_selects(&files, "src/b.rs", "src/lib.rs");
 }
 
 #[test]
@@ -104,7 +104,7 @@ fn a_path_in_a_cfg_attr_in_a_nested_module_selects_the_declaring_file() {
     ];
     assert_selects(&files, "src/x.rs", "src/n.rs");
     assert_does_not_select(&files, "src/n/x.rs", "src/n.rs");
-    assert_does_not_select(&files, "src/n/b.rs", "src/n.rs");
+    assert_selects(&files, "src/n/b.rs", "src/n.rs");
 }
 
 #[test]
@@ -117,7 +117,7 @@ fn a_mod_in_a_file_loaded_by_path_resolves_from_the_folder_of_that_file() {
         ("src/p/q/c.rs", F),
     ];
     assert_selects(&files, "src/p/c.rs", "src/p/q.rs");
-    assert_does_not_select(&files, "src/p/q/c.rs", "src/p/q.rs");
+    assert_selects(&files, "src/p/q/c.rs", "src/p/q.rs");
 }
 
 #[test]
@@ -131,7 +131,7 @@ fn a_mod_in_a_nested_file_loaded_by_path_resolves_from_the_folder_of_that_file()
         ("src/deep/p/q/c.rs", F),
     ];
     assert_selects(&files, "src/deep/p/c.rs", "src/deep/p/q.rs");
-    assert_does_not_select(&files, "src/deep/p/q/c.rs", "src/deep/p/q.rs");
+    assert_selects(&files, "src/deep/p/q/c.rs", "src/deep/p/q.rs");
 }
 
 #[test]
@@ -144,7 +144,7 @@ fn an_inline_mod_in_a_file_loaded_by_path_resolves_from_the_folder_of_that_file(
         ("src/p/q/inner/c.rs", F),
     ];
     assert_selects(&files, "src/p/inner/c.rs", "src/p/q.rs");
-    assert_does_not_select(&files, "src/p/q/inner/c.rs", "src/p/q.rs");
+    assert_selects(&files, "src/p/q/inner/c.rs", "src/p/q.rs");
 }
 
 #[test]
@@ -162,7 +162,7 @@ fn an_inline_mod_with_a_path_in_a_file_loaded_by_path_resolves_from_the_inline_f
     ];
     assert_selects(&files, "src/p/inner/z.rs", "src/p/q.rs");
     assert_does_not_select(&files, "src/p/z.rs", "src/p/q.rs");
-    assert_does_not_select(&files, "src/p/q/inner/z.rs", "src/p/q.rs");
+    assert_selects(&files, "src/p/q/inner/z.rs", "src/p/q.rs");
 }
 
 #[test]
@@ -179,5 +179,186 @@ fn an_inline_mod_with_a_path_after_a_comment_in_a_file_loaded_by_path_resolves_f
         ("src/p/q/inner/z.rs", F),
     ];
     assert_selects(&files, "src/p/inner/z.rs", "src/p/q.rs");
-    assert_does_not_select(&files, "src/p/q/inner/z.rs", "src/p/q.rs");
+    assert_selects(&files, "src/p/q/inner/z.rs", "src/p/q.rs");
+}
+
+#[test]
+fn a_cfg_attr_path_keeps_the_default_file_of_the_mod() {
+    let files = [
+        MANIFEST,
+        (
+            "src/lib.rs",
+            "#[cfg_attr(windows, path = \"windows.rs\")]\nmod sys;\n",
+        ),
+        ("src/sys.rs", F),
+        ("src/windows.rs", F),
+    ];
+    assert_selects(&files, "src/sys.rs", "src/lib.rs");
+    assert_selects(&files, "src/windows.rs", "src/lib.rs");
+}
+
+#[test]
+fn a_cfg_attr_path_keeps_the_default_mod_file_of_the_mod() {
+    let files = [
+        MANIFEST,
+        (
+            "src/lib.rs",
+            "#[cfg_attr(windows, path = \"windows.rs\")]\nmod sys;\n",
+        ),
+        ("src/sys/mod.rs", F),
+        ("src/windows.rs", F),
+    ];
+    assert_selects(&files, "src/sys/mod.rs", "src/lib.rs");
+    assert_selects(&files, "src/windows.rs", "src/lib.rs");
+}
+
+#[test]
+fn two_cfg_attr_paths_keep_the_default_file_and_select_both_targets() {
+    let files = [
+        MANIFEST,
+        (
+            "src/lib.rs",
+            "#[cfg_attr(windows, path = \"windows.rs\")]\n#[cfg_attr(unix, path = \"unix.rs\")]\nmod sys;\n",
+        ),
+        ("src/sys.rs", F),
+        ("src/windows.rs", F),
+        ("src/unix.rs", F),
+    ];
+    assert_selects(&files, "src/sys.rs", "src/lib.rs");
+    assert_selects(&files, "src/windows.rs", "src/lib.rs");
+    assert_selects(&files, "src/unix.rs", "src/lib.rs");
+}
+
+#[test]
+fn a_cfg_attr_path_on_an_inline_mod_keeps_the_files_of_its_mods() {
+    let files = [
+        MANIFEST,
+        (
+            "src/lib.rs",
+            "#[cfg_attr(windows, path = \"w\")]\nmod sys {\n    mod c;\n}\n",
+        ),
+        ("src/sys/c.rs", F),
+    ];
+    assert_selects(&files, "src/sys/c.rs", "src/lib.rs");
+}
+
+#[test]
+fn a_cfg_attr_path_in_a_test_keeps_the_default_file_of_the_mod() {
+    let files = [
+        MANIFEST,
+        ("src/lib.rs", ""),
+        (
+            "tests/it.rs",
+            "#[cfg_attr(unix, path = \"u.rs\")]\nmod sys;\n",
+        ),
+        ("tests/sys.rs", F),
+        ("tests/u.rs", F),
+    ];
+    assert_selects(&files, "tests/sys.rs", "tests/it.rs");
+    assert_selects(&files, "tests/u.rs", "tests/it.rs");
+}
+
+#[test]
+fn a_file_loaded_by_path_keeps_the_module_folder_of_the_file_for_every_declarer() {
+    let files = [
+        MANIFEST,
+        ("src/lib.rs", "mod cli;\n"),
+        ("src/cli.rs", "mod args;\n"),
+        ("src/cli/args.rs", F),
+        ("src/args.rs", F),
+        ("build.rs", "#[path = \"src/cli.rs\"]\nmod cli;\n"),
+    ];
+    assert_selects(&files, "src/cli/args.rs", "build.rs");
+    assert_selects(&files, "src/cli/args.rs", "src/cli.rs");
+    assert_selects(&files, "src/cli/args.rs", "src/lib.rs");
+    assert_selects(&files, "src/args.rs", "src/cli.rs");
+    assert_selects(&files, "src/args.rs", "build.rs");
+}
+
+#[test]
+fn a_file_loaded_by_path_from_a_test_keeps_the_module_folder_of_the_file() {
+    let files = [
+        MANIFEST,
+        ("src/lib.rs", "mod cli;\n"),
+        ("src/cli.rs", "mod args;\n"),
+        ("src/cli/args.rs", F),
+        ("tests/it.rs", "#[path = \"../src/cli.rs\"]\nmod cli;\n"),
+    ];
+    assert_selects(&files, "src/cli/args.rs", "tests/it.rs");
+    assert_selects(&files, "src/cli/args.rs", "src/lib.rs");
+}
+
+#[test]
+fn a_file_loaded_by_path_from_a_bench_keeps_the_module_folder_of_the_file() {
+    let files = [
+        MANIFEST,
+        ("src/lib.rs", "mod cli;\n"),
+        ("src/cli.rs", "mod args;\n"),
+        ("src/cli/args.rs", F),
+        ("benches/b.rs", "#[path = \"../src/cli.rs\"]\nmod cli;\n"),
+    ];
+    assert_selects(&files, "src/cli/args.rs", "benches/b.rs");
+    assert_selects(&files, "src/cli/args.rs", "src/lib.rs");
+}
+
+#[test]
+fn a_file_loaded_by_path_from_a_binary_keeps_the_module_folder_of_the_file() {
+    let files = [
+        MANIFEST,
+        ("src/lib.rs", "mod cli;\n"),
+        ("src/cli.rs", "mod args;\n"),
+        ("src/cli/args.rs", F),
+        ("src/bin/tool.rs", "#[path = \"../cli.rs\"]\nmod cli;\n"),
+    ];
+    assert_selects(&files, "src/cli/args.rs", "src/bin/tool.rs");
+    assert_selects(&files, "src/cli/args.rs", "src/lib.rs");
+}
+
+#[test]
+fn a_cfg_attr_path_in_a_file_loaded_by_path_keeps_both_module_folders_for_its_default_file() {
+    let files = [
+        MANIFEST,
+        ("src/lib.rs", "mod cli;\n"),
+        (
+            "src/cli.rs",
+            "#[cfg_attr(unix, path = \"u.rs\")]\nmod sys;\n",
+        ),
+        ("src/cli/sys.rs", F),
+        ("src/cli/u.rs", F),
+        ("src/sys.rs", F),
+        ("src/u.rs", F),
+        ("build.rs", "#[path = \"src/cli.rs\"]\nmod cli;\n"),
+    ];
+    assert_selects(&files, "src/cli/sys.rs", "src/cli.rs");
+    assert_does_not_select(&files, "src/cli/u.rs", "src/cli.rs");
+    assert_selects(&files, "src/sys.rs", "src/cli.rs");
+    assert_selects(&files, "src/u.rs", "src/cli.rs");
+}
+
+#[test]
+fn a_file_loaded_by_path_with_the_only_target_in_its_default_folder_still_resolves() {
+    let files = [
+        MANIFEST,
+        ("src/lib.rs", "#[path = \"p/q.rs\"]\nmod a;\n"),
+        ("src/p/q.rs", "mod c;\n"),
+        ("src/p/q/c.rs", F),
+    ];
+    assert_selects(&files, "src/p/q/c.rs", "src/p/q.rs");
+}
+
+#[test]
+fn a_mod_in_a_file_loaded_by_a_cfg_attr_path_resolves_from_both_module_folders() {
+    let files = [
+        MANIFEST,
+        (
+            "src/lib.rs",
+            "#[cfg_attr(windows, path = \"windows.rs\")]\nmod sys;\n",
+        ),
+        ("src/sys.rs", F),
+        ("src/windows.rs", "mod c;\n"),
+        ("src/c.rs", F),
+        ("src/windows/c.rs", F),
+    ];
+    assert_selects(&files, "src/c.rs", "src/windows.rs");
+    assert_selects(&files, "src/windows/c.rs", "src/windows.rs");
 }
