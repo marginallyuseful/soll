@@ -184,8 +184,16 @@ fn a_macro_parameter_in_a_macro_rules_body_is_unresolved_for_the_macro() {
 }
 
 #[test]
-fn a_call_of_another_macro_in_a_macro_rules_body_is_not_recorded() {
-    assert!(annotation("macro_rules! m {\n    () => {\n        other!()\n    };\n}\n").is_empty());
+fn a_call_of_another_macro_in_a_macro_rules_body_is_recorded_for_the_macro() {
+    assert_eq!(
+        annotation("macro_rules! m {\n    () => {\n        other!()\n    };\n}\n"),
+        entries(&[("Macro:m:Call:other", "other")])
+    );
+}
+
+#[test]
+fn a_recursive_call_in_a_macro_rules_body_is_not_recorded() {
+    assert!(annotation("macro_rules! m {\n    () => {\n        m!()\n    };\n}\n").is_empty());
 }
 
 #[test]
@@ -214,5 +222,82 @@ fn an_include_in_a_call_argument_of_another_macro_is_recorded() {
     assert_eq!(
         includes("fn f() { assert_eq!(include_str!(\"a.txt\"), \"x\"); }"),
         entries(&[("Relative:a.txt", "include_str")])
+    );
+}
+
+#[test]
+fn a_call_of_a_renamed_include_macro_is_recorded_with_the_original_name() {
+    assert_eq!(
+        includes("use std::include_str as embed;\nconst T: &str = embed!(\"a.txt\");\n"),
+        entries(&[("Relative:a.txt", "include_str")])
+    );
+}
+
+#[test]
+fn a_renamed_include_macro_in_a_use_group_is_recorded() {
+    assert_eq!(
+        includes(
+            "use core::{include as inc, include_bytes as raw};\ninc!(\"a.rs\");\nconst B: &[u8] = raw!(\"b.bin\");\n"
+        ),
+        entries(&[
+            ("Relative:a.rs", "include"),
+            ("Relative:b.bin", "include_bytes")
+        ])
+    );
+}
+
+#[test]
+fn a_macro_with_the_name_of_an_alias_without_the_use_is_a_call() {
+    let source = "macro_rules! embed {\n    ($x:literal) => {\n        $x\n    };\n}\nconst T: &str = embed!(\"a.txt\");\n";
+    assert!(includes(source).is_empty());
+    assert_eq!(calls(source), entries(&[("Call:embed", "embed")]));
+}
+
+#[test]
+fn a_rename_of_another_macro_is_not_an_include() {
+    let source =
+        "use std::println as include_str_like;\nfn f() { include_str_like!(\"a.txt\"); }\n";
+    assert!(includes(source).is_empty());
+}
+
+#[test]
+fn an_include_in_a_macro_defined_in_a_macro_call_is_also_an_include_of_the_file() {
+    let found = includes(
+        "wrap! {\n    macro_rules! m {\n        () => { include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/data.txt\")) };\n    }\n}\n",
+    );
+    assert_eq!(
+        found.get("Macro:m:Manifest:data.txt").map(String::as_str),
+        Some("include_str")
+    );
+    assert_eq!(
+        found.get("Manifest:data.txt").map(String::as_str),
+        Some("include_str")
+    );
+}
+
+#[test]
+fn a_call_of_an_include_alias_is_also_a_call_of_the_macro_with_that_name() {
+    let source = "mod m {\n    use std::include_str as load;\n    const A: &str = load!(\"x.txt\");\n}\nmod n {\n    use crate::load;\n    const B: (&str, &str) = load!(\"k\");\n}\n";
+    assert_eq!(
+        includes(source),
+        entries(&[
+            ("Relative:k", "include_str"),
+            ("Relative:x.txt", "include_str")
+        ])
+    );
+    assert_eq!(calls(source), entries(&[("Call:load", "load")]));
+}
+
+#[test]
+fn a_call_of_an_include_alias_in_a_macro_body_is_also_a_call_of_that_name() {
+    let source = "use std::include_str as load;\nmacro_rules! outer {\n    () => {\n        load!(\"x.txt\")\n    };\n}\n";
+    let found = includes(source);
+    assert_eq!(
+        found.get("Macro:outer:Relative:x.txt").map(String::as_str),
+        Some("include_str")
+    );
+    assert_eq!(
+        found.get("Macro:outer:Call:load").map(String::as_str),
+        Some("load")
     );
 }
