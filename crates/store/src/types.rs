@@ -100,9 +100,9 @@ use serde::{Deserialize, Serialize};
 ///   discarded.
 /// - v41: An import through a relative alias replacement of a Vite or Vitest config has an edge to
 ///   the file of the replacement. Graphs of v40 are discarded.
-/// - v47: A GitHub Actions step that runs a `./` path or names a file in its `run` command has an edge to that
+/// - v49: A GitHub Actions step that runs a `./` path or names a file in its `run` command has an edge to that
 ///   file. Facts and graphs of v42 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 47;
+pub const CACHE_SCHEMA_VERSION: u32 = 49;
 
 /// A single key-value annotation entry in the cached format.
 ///
