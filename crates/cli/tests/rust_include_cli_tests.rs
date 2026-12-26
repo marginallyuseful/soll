@@ -609,29 +609,31 @@ fn a_manifest_that_names_another_build_script_selects_the_file_that_includes_the
 }
 
 #[test]
-fn a_change_of_a_build_rs_that_the_manifest_does_not_name_does_not_select_the_out_dir_includer() {
+fn a_change_of_a_build_rs_that_the_manifest_does_not_name_selects_the_out_dir_includer_with_its_package(
+) {
     let repo = build_script_fixture(
         &manifest_with("build = \"tools/gen.rs\"\n"),
         &["tools/gen.rs", "build.rs"],
     );
     write(repo.path(), "build.rs", "fn main() {\n    println!();\n}\n");
     commit_all(repo.path());
-    assert_change_selects_includer(&repo, false);
+    assert_change_selects_includer(&repo, true);
 }
 
 #[test]
-fn a_deleted_build_rs_that_the_manifest_does_not_name_does_not_select_the_out_dir_includer() {
+fn a_deleted_build_rs_that_the_manifest_does_not_name_selects_the_out_dir_includer_with_its_package(
+) {
     let repo = build_script_fixture(
         &manifest_with("build = \"tools/gen.rs\"\n"),
         &["tools/gen.rs", "build.rs"],
     );
     git(repo.path(), &["rm", "-q", "build.rs"]);
     commit_all(repo.path());
-    assert_change_selects_includer(&repo, false);
+    assert_change_selects_includer(&repo, true);
 }
 
 #[test]
-fn a_manifest_change_does_not_select_a_file_that_includes_no_out_dir_path() {
+fn a_manifest_change_selects_a_file_that_includes_no_out_dir_path_with_its_package() {
     let repo = repository(&[
         MANIFEST,
         LIB,
@@ -642,7 +644,7 @@ fn a_manifest_change_does_not_select_a_file_that_includes_no_out_dir_path() {
     ]);
     write(repo.path(), "Cargo.toml", &manifest_with("build = false\n"));
     commit_all(repo.path());
-    assert_change_selects_includer(&repo, false);
+    assert_change_selects_includer(&repo, true);
 }
 
 #[test]
