@@ -62,24 +62,6 @@ fn affected(root: &Path, changed: &str, task: Option<&str>) -> Vec<String> {
     files
 }
 
-fn edges(root: &Path, entry: &str) -> Vec<String> {
-    let mut edges: Vec<String> = soll(root, &["inspect", entry])["data"]["edges"]
-        .as_array()
-        .expect("the data has edges")
-        .iter()
-        .map(|edge| {
-            format!(
-                "{} {} {}",
-                edge["to"].as_str().unwrap_or(""),
-                edge["kind"].as_str().unwrap_or(""),
-                edge["rawSpecifier"].as_str().unwrap_or("")
-            )
-        })
-        .collect();
-    edges.sort();
-    edges
-}
-
 const TASKS: [Option<&str>; 2] = [None, Some("test")];
 
 fn assert_selects(root: &Path, changed: &str, expected: &[&str]) {
@@ -93,16 +75,6 @@ fn assert_selects(root: &Path, changed: &str, expected: &[&str]) {
         }
     }
     assert!(missing.is_empty(), "{missing:#?}");
-}
-
-fn assert_edges_keep(root: &Path, entry: &str, kept: &[&str]) {
-    let found = edges(root, entry);
-    for edge in kept {
-        assert!(
-            found.iter().any(|candidate| candidate == edge),
-            "{entry}: edge {edge:?} missing from {found:?}"
-        );
-    }
 }
 
 const TEST_FILE: &str = "import { it } from \"vitest\";\nit(\"a\", () => {});\n";
