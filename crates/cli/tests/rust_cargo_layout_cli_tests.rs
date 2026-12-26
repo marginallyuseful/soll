@@ -470,8 +470,8 @@ const ROWS_NESTED_WS_UNDER_ROOTPKG: &[Row] = &[
     ("sub/a/src/dep.rs", "sub/a/src/lib.rs sub/a/tests/it.rs", ""),
     ("sub/a/src/lib.rs", "sub/a/tests/it.rs", ""),
     ("sub/a/tests/it.rs", "", ""),
-    ("sub/b/src/dep.rs", "sub/b/src/lib.rs sub/b/tests/it.rs", ""),
-    ("sub/b/src/lib.rs", "sub/b/tests/it.rs", ""),
+    ("sub/b/src/dep.rs", "sub/a/src/lib.rs sub/a/tests/it.rs sub/b/src/lib.rs sub/b/tests/it.rs", ""),
+    ("sub/b/src/lib.rs", "sub/a/src/lib.rs sub/a/tests/it.rs sub/b/tests/it.rs", ""),
     ("sub/b/tests/it.rs", "", ""),
     ("tests/it.rs", "", "package(root) & binary(it)"),
 ];
@@ -494,8 +494,8 @@ const ROWS_NESTED_WS_UNDER_VIRTUAL: &[Row] = &[
     ("sub/a/src/dep.rs", "sub/a/src/lib.rs sub/a/tests/it.rs", ""),
     ("sub/a/src/lib.rs", "sub/a/tests/it.rs", ""),
     ("sub/a/tests/it.rs", "", ""),
-    ("sub/b/src/dep.rs", "sub/b/src/lib.rs sub/b/tests/it.rs", ""),
-    ("sub/b/src/lib.rs", "sub/b/tests/it.rs", ""),
+    ("sub/b/src/dep.rs", "sub/a/src/lib.rs sub/a/tests/it.rs sub/b/src/lib.rs sub/b/tests/it.rs", ""),
+    ("sub/b/src/lib.rs", "sub/a/src/lib.rs sub/a/tests/it.rs sub/b/tests/it.rs", ""),
     ("sub/b/tests/it.rs", "", ""),
 ];
 
@@ -516,8 +516,8 @@ const ROWS_NESTED_WS_UNDER_ROOTWS: &[Row] = &[
     ("sub/a/src/dep.rs", "sub/a/src/lib.rs sub/a/tests/it.rs", ""),
     ("sub/a/src/lib.rs", "sub/a/tests/it.rs", ""),
     ("sub/a/tests/it.rs", "", ""),
-    ("sub/b/src/dep.rs", "sub/b/src/lib.rs sub/b/tests/it.rs", ""),
-    ("sub/b/src/lib.rs", "sub/b/tests/it.rs", ""),
+    ("sub/b/src/dep.rs", "sub/a/src/lib.rs sub/a/tests/it.rs sub/b/src/lib.rs sub/b/tests/it.rs", ""),
+    ("sub/b/src/lib.rs", "sub/a/src/lib.rs sub/a/tests/it.rs sub/b/tests/it.rs", ""),
     ("sub/b/tests/it.rs", "", ""),
     ("tests/it.rs", "", "package(root) & binary(it)"),
 ];
