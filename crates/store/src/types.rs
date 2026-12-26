@@ -68,7 +68,9 @@ use serde::{Deserialize, Serialize};
 /// - v27: The collector fingerprint stored with a fact covers the root-relative path of the file,
 ///   because the facts of a file depend on its name and folder. Facts and graphs of v26 are
 ///   discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 27;
+/// - v28: A literal path to compiled JavaScript output gives an edge to its TypeScript source.
+///   Facts and graphs of v27 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 28;
 
 /// A single key-value annotation entry in the cached format.
 ///

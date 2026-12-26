@@ -95,7 +95,13 @@ const PATH_JOINS: [&str; 2] = ["join", "resolve"];
 
 const PATH_MODULES: [&str; 2] = ["node:path", "path"];
 
-const MODULE_TEXT_MARKERS: [&str; 3] = ["join", "resolve", "URL"];
+const MODULE_TEXT_MARKERS: [&str; 5] = ["join", "resolve", "URL", "Worker", "child_process"];
+
+const PROCESS_CALLS: [&str; 5] = ["fork", "spawn", "spawnSync", "execFile", "execFileSync"];
+
+const WORKER_CONSTRUCTORS: [&str; 2] = ["Worker", "SharedWorker"];
+
+const COMPILED_EXTENSIONS: [&str; 3] = [".js", ".mjs", ".cjs"];
 
 /// Records path literals and non-literal input calls of test files.
 ///
@@ -127,7 +133,11 @@ const MODULE_TEXT_MARKERS: [&str; 3] = ["join", "resolve", "URL"];
 /// `import.meta.dirname`, `__dirname` or `import.meta.url` gives an entry of
 /// [`MODULE_ANCHORED_LITERALS`]. A literal of a `join` or `resolve` call with
 /// another base gives an entry of [`MODULE_UNANCHORED_LITERALS`]. Plain string
-/// literals of a source module give no entry.
+/// literals of a source module give no entry, except the literal of a compiled
+/// script (`.js`, `.mjs` or `.cjs`) as the first argument of `new Worker` or
+/// `new SharedWorker`, and, in a module that mentions `child_process`, as an
+/// argument or an array element of `fork`, `spawn`, `spawnSync`, `execFile` or
+/// `execFileSync`. These give an entry of [`MODULE_UNANCHORED_LITERALS`].
 #[derive(Debug)]
 pub struct ReadInputsCollector {
     filter: FileFilter,
@@ -226,6 +236,7 @@ fn collect_module(source: &str, program: &Program<'_>, output: &mut CollectorOut
     bindings.visit_program(program);
     let mut visitor = ModuleVisitor {
         bindings,
+        spawns_processes: source.contains("child_process"),
         ..ModuleVisitor::default()
     };
     visitor.visit_program(program);
@@ -598,8 +609,51 @@ fn module_url_literal(new: &NewExpression<'_>) -> Option<String> {
 #[derive(Default)]
 struct ModuleVisitor {
     bindings: PathBindings,
+    spawns_processes: bool,
     anchored: Vec<String>,
     unanchored: Vec<String>,
+}
+
+fn compiled_value(expression: &Expression<'_>) -> Option<String> {
+    string_value(expression)
+        .filter(|value| COMPILED_EXTENSIONS.iter().any(|ext| value.ends_with(ext)))
+}
+
+fn compiled_literal(argument: &Argument<'_>) -> Option<String> {
+    compiled_value(argument.as_expression()?)
+}
+
+fn process_scripts(call: &CallExpression<'_>) -> Vec<String> {
+    let mut scripts = Vec::new();
+    for argument in &call.arguments {
+        match argument
+            .as_expression()
+            .map(Expression::get_inner_expression)
+        {
+            Some(Expression::ArrayExpression(array)) => {
+                scripts.extend(
+                    array
+                        .elements
+                        .iter()
+                        .filter_map(|element| compiled_value(element.as_expression()?)),
+                );
+            }
+            _ => scripts.extend(compiled_literal(argument)),
+        }
+    }
+    scripts
+}
+
+fn worker_script(new: &NewExpression<'_>) -> Option<String> {
+    let name = match new.callee.get_inner_expression() {
+        Expression::Identifier(identifier) => identifier.name.as_str(),
+        Expression::StaticMemberExpression(member) => member.property.name.as_str(),
+        _ => return None,
+    };
+    if !WORKER_CONSTRUCTORS.contains(&name) {
+        return None;
+    }
+    compiled_literal(new.arguments.first()?)
 }
 
 impl<'a> Visit<'a> for ModuleVisitor {
@@ -618,12 +672,20 @@ impl<'a> Visit<'a> for ModuleVisitor {
                 }
             }
         }
+        if self.spawns_processes
+            && callee_name(call).is_some_and(|name| PROCESS_CALLS.contains(&name))
+        {
+            self.unanchored.extend(process_scripts(call));
+        }
         walk::walk_call_expression(self, call);
     }
 
     fn visit_new_expression(&mut self, new: &NewExpression<'a>) {
         if let Some(literal) = module_url_literal(new) {
             self.anchored.push(literal);
+        }
+        if let Some(script) = worker_script(new) {
+            self.unanchored.push(script);
         }
         walk::walk_new_expression(self, new);
     }
@@ -1214,6 +1276,35 @@ mod tests {
         let (anchored, unanchored) = collect_module_literals(
             "pkg/src/a.ts",
             "import { join } from \"node:path\";\nconst kind = \"presets/recipes\";\nconst tpl = `data/x.json`;\njoin(base);\njoin(base, name);\n",
+        );
+        assert!(anchored.is_empty(), "{anchored:?}");
+        assert!(unanchored.is_empty(), "{unanchored:?}");
+    }
+
+    #[test]
+    fn read_inputs_collector_records_the_compiled_script_of_a_worker() {
+        let (anchored, unanchored) = collect_module_literals(
+            "pkg/src/a.ts",
+            "new Worker(\"./w.js\");\nnew threads.SharedWorker(\"../x.mjs\");\nnew Worker(\"./w.json\");\nnew Worker(name);\nnew Other(\"./o.js\");\n",
+        );
+        assert!(anchored.is_empty(), "{anchored:?}");
+        assert_eq!(unanchored, ["../x.mjs", "./w.js"]);
+    }
+
+    #[test]
+    fn read_inputs_collector_records_the_compiled_script_of_a_child_process() {
+        let (_, unanchored) = collect_module_literals(
+            "pkg/src/a.ts",
+            "import cp from \"node:child_process\";\ncp.fork(\"./a.js\");\ncp.spawn(\"node\", [\"--flag\", \"./b.cjs\"]);\ncp.execFile(process.execPath, [`./c.mjs`]);\ncp.exec(\"./d.js\");\ncp.fork(\"./e.json\");\n",
+        );
+        assert_eq!(unanchored, ["./a.js", "./b.cjs", "./c.mjs"]);
+    }
+
+    #[test]
+    fn read_inputs_collector_skips_a_process_call_of_a_module_without_child_process() {
+        let (anchored, unanchored) = collect_module_literals(
+            "pkg/src/a.ts",
+            "function fork(path: string) { return path; }\nfork(\"./a.js\");\nspawn(\"node\", [\"./b.js\"]);\n",
         );
         assert!(anchored.is_empty(), "{anchored:?}");
         assert!(unanchored.is_empty(), "{unanchored:?}");
