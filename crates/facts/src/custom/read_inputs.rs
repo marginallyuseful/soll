@@ -5,8 +5,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use oxc_ast::ast::{
     Argument, BindingPattern, CallExpression, ExportAllDeclaration, ExportNamedDeclaration,
     Expression, ImportDeclaration, ImportDeclarationSpecifier, ImportExpression, NewExpression,
-    ObjectPropertyKind, Program, TSExternalModuleReference, TSImportType, TemplateLiteral,
-    VariableDeclarator,
+    ObjectProperty, ObjectPropertyKind, Program, TSExternalModuleReference, TSImportType,
+    TemplateLiteral, VariableDeclarator,
 };
 use oxc_ast_visit::{walk, Visit};
 use oxc_span::{GetSpan, Span};
@@ -34,6 +34,15 @@ pub const TEST_PATH_ARGUMENT_LITERALS: AnnotationKey<Vec<String>> =
 /// [`IMAGE_SNAPSHOT_ANY_NAME`] and [`TYPE_CHECKER`].
 pub const TEST_RUNTIME_KINDS: AnnotationKey<Vec<String>> =
     AnnotationKey::new("test_runtime_kinds", TypeTag::VecString);
+
+/// Snapshot settings of a Playwright or vitest config file. Each entry is
+/// `template=<value>`, `snapshot_dir=<value>` or `test_dir=<value>` for a literal value,
+/// or `template_dynamic`, `snapshot_dir_dynamic` or `resolver` for a value that is not a literal.
+pub const SNAPSHOT_CONFIG: AnnotationKey<Vec<String>> =
+    AnnotationKey::new("snapshot_config", TypeTag::VecString);
+
+/// A `toHaveScreenshot`, `toMatchScreenshot` or `toMatchSnapshot` call with any argument.
+pub const SNAPSHOT_MATCHER: &str = "snapshot_matcher";
 
 /// A `toHaveScreenshot`, `toMatchScreenshot` or `toMatchSnapshot` call without a literal name.
 pub const UNNAMED_SNAPSHOT: &str = "unnamed_snapshot";
@@ -222,6 +231,15 @@ impl FactCollector for ReadInputsCollector {
         let AstContext::TypeScript { program, .. } = &ctx.ast else {
             return output;
         };
+        if is_snapshot_config(ctx.path.as_str()) {
+            let mut visitor = SnapshotConfigVisitor::default();
+            visitor.visit_program(program);
+            visitor.entries.sort_unstable();
+            visitor.entries.dedup();
+            if !visitor.entries.is_empty() {
+                output.annotations.set(&SNAPSHOT_CONFIG, &visitor.entries);
+            }
+        }
         if !self.filter.matches(ctx.path) {
             collect_module(ctx.source, program, &mut output);
             return output;
@@ -259,6 +277,50 @@ impl FactCollector for ReadInputsCollector {
             output.annotations.set(&TEST_SCANS_PACKAGE, &true);
         }
         output
+    }
+}
+
+const SNAPSHOT_CONFIG_PREFIXES: [&str; 4] = [
+    "playwright.config.",
+    "vitest.config.",
+    "vite.config.",
+    "vitest.workspace.",
+];
+
+fn is_snapshot_config(path: &str) -> bool {
+    let name = path.rsplit_once('/').map_or(path, |(_, name)| name);
+    SNAPSHOT_CONFIG_PREFIXES
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+}
+
+#[derive(Default)]
+struct SnapshotConfigVisitor {
+    entries: Vec<String>,
+}
+
+impl<'a> Visit<'a> for SnapshotConfigVisitor {
+    fn visit_object_property(&mut self, property: &ObjectProperty<'a>) {
+        if let Some(key) = property.key.static_name() {
+            let literal = string_value(&property.value);
+            let (name, dynamic) = match key.as_ref() {
+                "snapshotPathTemplate" => ("template", "template_dynamic"),
+                "snapshotDir" => ("snapshot_dir", "snapshot_dir_dynamic"),
+                "testDir" => ("test_dir", "test_dir_dynamic"),
+                "resolveScreenshotPath" => {
+                    self.entries.push("resolver".to_string());
+                    ("", "")
+                }
+                _ => ("", ""),
+            };
+            if !name.is_empty() {
+                self.entries.push(match literal {
+                    Some(value) => format!("{name}={value}"),
+                    None => dynamic.to_string(),
+                });
+            }
+        }
+        walk::walk_object_property(self, property);
     }
 }
 
@@ -328,6 +390,7 @@ impl InputVisitor {
         };
         let first = call.arguments.first().and_then(Argument::as_expression);
         if SNAPSHOT_MATCHERS.contains(&name) {
+            self.kinds.insert(SNAPSHOT_MATCHER);
             let named = first.is_some_and(|argument| {
                 string_value(argument).is_some()
                     || matches!(

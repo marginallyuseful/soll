@@ -9,8 +9,8 @@ use soll_core::annotations::{AnnotationKey, TypeTag};
 use soll_core::{Diagnostic, ErrorCode, FileId, LineColumn};
 use soll_facts::custom::read_inputs::{
     IMAGE_SNAPSHOT, IMAGE_SNAPSHOT_ANY_NAME, MODULE_ANCHORED_LITERALS, MODULE_UNANCHORED_LITERALS,
-    TEST_INPUT_LITERALS, TEST_PATH_ARGUMENT_LITERALS, TEST_RUNTIME_KINDS, TEST_SCANS_PACKAGE,
-    TYPE_CHECKER, UNNAMED_SNAPSHOT,
+    SNAPSHOT_CONFIG, SNAPSHOT_MATCHER, TEST_INPUT_LITERALS, TEST_PATH_ARGUMENT_LITERALS,
+    TEST_RUNTIME_KINDS, TEST_SCANS_PACKAGE, TYPE_CHECKER, UNNAMED_SNAPSHOT,
 };
 
 use soll_resolver::compiled_output::{is_compiled_script, CompiledOutputMap};
@@ -351,7 +351,43 @@ impl<'a> PackageNames<'a> {
     }
 }
 
+#[derive(Default)]
+struct SnapshotConfig {
+    directory: String,
+    templates: Vec<String>,
+    snapshot_directories: Vec<String>,
+    test_directories: Vec<String>,
+    dynamic: bool,
+}
+
+impl SnapshotConfig {
+    fn parse(directory: &str, entries: &[&str]) -> Self {
+        let mut config = Self {
+            directory: directory.to_string(),
+            ..Self::default()
+        };
+        for entry in entries {
+            match entry.split_once('=') {
+                Some(("template", value)) => config.templates.push(value.to_string()),
+                Some(("snapshot_dir", value)) => {
+                    config.snapshot_directories.push(value.to_string())
+                }
+                Some(("test_dir", value)) => config.test_directories.push(value.to_string()),
+                Some(_) => {}
+                None => config.dynamic = true,
+            }
+        }
+        config
+    }
+}
+
+struct SnapshotFolders {
+    folders: Vec<(String, bool)>,
+    dynamic: bool,
+}
+
 struct Resolver<'a> {
+    snapshot_configs: Vec<SnapshotConfig>,
     index: PathIndex<'a>,
     packages: PackageNames<'a>,
     compiled: CompiledOutputMap,
@@ -449,6 +485,114 @@ impl Resolver<'_> {
                         .any(|literal| names_screenshot(literal, relative))
                 {
                     raw.files.push(*id);
+                }
+            }
+        }
+    }
+
+    fn snapshot_folders(
+        &self,
+        config: &SnapshotConfig,
+        test: &str,
+        buffer: &mut String,
+    ) -> SnapshotFolders {
+        let mut folders = SnapshotFolders {
+            folders: Vec::new(),
+            dynamic: config.dynamic,
+        };
+        let join = |buffer: &mut String, base: &str, path: &str| -> Option<String> {
+            normalize_into(buffer, base, path).then(|| buffer.clone())
+        };
+        let mut test_directory = config.directory.clone();
+        for candidate in &config.test_directories {
+            if let Some(directory) = join(buffer, &config.directory, candidate) {
+                if contains(&directory, test) {
+                    test_directory = directory;
+                }
+            }
+        }
+        let relative = test
+            .strip_prefix(test_directory.as_str())
+            .map_or(test, |rest| rest.trim_start_matches('/'));
+        let test_file_dir = parent(relative);
+        let test_file_name = file_name(test);
+        let mut snapshot_directories: Vec<String> = config
+            .snapshot_directories
+            .iter()
+            .filter_map(|directory| join(buffer, &config.directory, directory))
+            .collect();
+        if snapshot_directories.is_empty() {
+            snapshot_directories.push(test_directory.clone());
+        }
+        if config.templates.is_empty() {
+            for snapshot in &snapshot_directories {
+                let nested = if test_file_dir.is_empty() {
+                    format!("{snapshot}/{test_file_name}-snapshots")
+                } else {
+                    format!("{snapshot}/{test_file_dir}/{test_file_name}-snapshots")
+                };
+                folders.folders.push((nested, true));
+            }
+        }
+        for template in &config.templates {
+            let (directory_part, file_part) = template.rsplit_once('/').unwrap_or(("", template));
+            let names_argument = file_part.contains("{arg}");
+            for snapshot in &snapshot_directories {
+                let substituted = directory_part
+                    .replace("{testDir}", &test_directory)
+                    .replace("{snapshotDir}", snapshot)
+                    .replace("{testFilePath}", relative)
+                    .replace("{testFileDir}", test_file_dir)
+                    .replace("{testFileName}", test_file_name);
+                if substituted.contains('{') {
+                    folders.dynamic = true;
+                    continue;
+                }
+                let from_token = directory_part.starts_with("{testDir}")
+                    || directory_part.starts_with("{snapshotDir}");
+                let base = if from_token { "" } else { &config.directory };
+                if let Some(folder) = join(buffer, base, &substituted) {
+                    folders.folders.push((folder, names_argument));
+                }
+            }
+        }
+        folders
+    }
+
+    fn configured_screenshots(
+        &self,
+        test: &TestInputs<'_>,
+        buffer: &mut String,
+        raw: &mut Targets,
+    ) {
+        if !test.has_kind(SNAPSHOT_MATCHER) {
+            return;
+        }
+        let unnamed = test.has_kind(UNNAMED_SNAPSHOT);
+        for config in &self.snapshot_configs {
+            if !contains(&config.directory, test.path) {
+                continue;
+            }
+            let folders = self.snapshot_folders(config, test.path, buffer);
+            for (folder, by_name) in &folders.folders {
+                for (path, id) in self.index.files_under(folder) {
+                    let relative = &path[folder.len() + 1..];
+                    if !by_name
+                        || unnamed
+                        || test
+                            .literals
+                            .iter()
+                            .any(|literal| names_screenshot(literal, relative))
+                    {
+                        raw.files.push(*id);
+                    }
+                }
+            }
+            if folders.dynamic {
+                for (path, id) in self.index.files_under(&config.directory) {
+                    if without_screenshot_extension(path).is_some() {
+                        raw.files.push(*id);
+                    }
                 }
             }
         }
@@ -644,6 +788,7 @@ impl Resolver<'_> {
             );
         }
         self.screenshots(test, &mut scratch.raw);
+        self.configured_screenshots(test, &mut scratch.buffer, &mut scratch.raw);
         self.image_snapshots(test, package, &mut scratch.buffer, &mut scratch.raw);
         self.type_checker(test, package, &mut scratch.buffer, &mut scratch.raw);
         if test.scans_package {
@@ -793,7 +938,15 @@ fn build_reads(ctx: &ReducerContext<'_>) -> Vec<Reads> {
             ))
         })
         .collect();
+    let snapshot_configs: Vec<SnapshotConfig> = nodes
+        .iter()
+        .filter_map(|node| {
+            let entries = node.annotations.get_strs(&SNAPSHOT_CONFIG)?;
+            Some(SnapshotConfig::parse(parent(node.path.as_str()), &entries))
+        })
+        .collect();
     let resolver = Resolver {
+        snapshot_configs,
         index: PathIndex::new(nodes.iter().map(|node| (node.path.as_str(), node.file_id))),
         packages: PackageNames::new(&packages),
         compiled: output_map(ctx, nodes.iter().map(|node| node.path.as_str())),

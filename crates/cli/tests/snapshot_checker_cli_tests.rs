@@ -397,3 +397,78 @@ fn resolve_screenshot_path_selects_the_test_for_each_image_of_the_package() {
     let files = selected(repository.path(), RESOLVER_BASELINE);
     assert!(files.contains(RESOLVER_TEST), "selected: {files:?}");
 }
+
+const KEEP_TEST: &str = "keep/test/entry.test.ts";
+const KEEP_SOURCE: &str = "keep/src/index.ts";
+const KEEP_OTHER: &str = "keep/src/other.ts";
+
+fn keep_files() -> Vec<(&'static str, &'static str)> {
+    vec![
+        (
+            "keep/package.json",
+            r#"{"name":"keep","private":true,"main":"dist/index.js","unpkg":"dist/index.global.js"}"#,
+        ),
+        ("keep/.gitignore", "dist\n"),
+        (KEEP_SOURCE, "export const value = 1;\n"),
+        (KEEP_OTHER, "export const other = 2;\n"),
+        (
+            KEEP_TEST,
+            "import { readFileSync } from \"node:fs\";\nimport { join } from \"node:path\";\nimport { expect, it } from \"vitest\";\nimport { value } from \"../dist/index.js\";\nit(\"reads the entry\", () => {\n  expect(value).toBe(1);\n  expect(readFileSync(join(__dirname, \"../dist/index.js\"), \"utf8\")).toContain(\"value\");\n});\n",
+        ),
+        ("named/package.json", r#"{"name":"named","private":true,"unpkg":"dist/named.global.js"}"#),
+        ("named/.gitignore", "dist\n"),
+        ("named/src/index.ts", "export const entry = 1;\n"),
+        ("named/src/named.global.ts", "export const named = 1;\n"),
+        (
+            "named/test/bundle.test.ts",
+            "import { readFileSync } from \"node:fs\";\nimport { join } from \"node:path\";\nimport { expect, it } from \"vitest\";\nit(\"reads\", () => {\n  expect(readFileSync(join(__dirname, \"../dist/named.global.js\"), \"utf8\")).toContain(\"x\");\n});\n",
+        ),
+        ("kept/package.json", r#"{"name":"kept","private":true,"unpkg":"dist/kept.global.js"}"#),
+        ("kept/.gitignore", "dist/*\n!dist/kept.global.js\n"),
+        ("kept/dist/kept.global.js", "var kept = 1;\n"),
+        ("kept/src/index.ts", "export const entry = 1;\n"),
+        (
+            "kept/test/bundle.test.ts",
+            "import { readFileSync } from \"node:fs\";\nimport { join } from \"node:path\";\nimport { expect, it } from \"vitest\";\nit(\"reads\", () => {\n  expect(readFileSync(join(__dirname, \"../dist/kept.global.js\"), \"utf8\")).toContain(\"x\");\n});\n",
+        ),
+    ]
+}
+
+#[test]
+fn import_that_the_build_output_reducer_resolves_keeps_its_edge() {
+    let repository = repository(&keep_files());
+    let files = selected(repository.path(), KEEP_SOURCE);
+    assert!(files.contains(KEEP_TEST), "selected: {files:?}");
+    let other = selected(repository.path(), KEEP_OTHER);
+    assert!(!other.contains(KEEP_TEST), "selected: {other:?}");
+}
+
+#[test]
+fn bundle_with_a_source_of_its_own_name_keeps_that_edge_and_adds_no_entry_edge() {
+    let repository = repository(&keep_files());
+    let named = selected(repository.path(), "named/src/named.global.ts");
+    assert!(
+        named.contains("named/test/bundle.test.ts"),
+        "selected: {named:?}"
+    );
+    let entry = selected(repository.path(), "named/src/index.ts");
+    assert!(
+        !entry.contains("named/test/bundle.test.ts"),
+        "selected: {entry:?}"
+    );
+}
+
+#[test]
+fn bundle_that_exists_on_disk_keeps_its_literal_edge_and_adds_no_entry_edge() {
+    let repository = repository(&keep_files());
+    let literal = selected(repository.path(), "kept/dist/kept.global.js");
+    assert!(
+        literal.contains("kept/test/bundle.test.ts"),
+        "selected: {literal:?}"
+    );
+    let entry = selected(repository.path(), "kept/src/index.ts");
+    assert!(
+        !entry.contains("kept/test/bundle.test.ts"),
+        "selected: {entry:?}"
+    );
+}
