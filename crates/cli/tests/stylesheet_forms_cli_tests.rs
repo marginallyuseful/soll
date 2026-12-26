@@ -777,3 +777,44 @@ fn a_literal_assignment_to_the_preprocessor_options_in_a_vite_named_config_gives
         }
     }
 }
+
+#[test]
+fn a_binding_a_class_property_an_export_or_a_wrapped_key_gives_a_warning() {
+    let configs = [
+        "export const preprocessorOptions = { scss: { loadPaths: ['styles'] } };\n",
+        "class K { preprocessorOptions = v; }\nexport default {};\n",
+        "export { preprocessorOptions } from './shared';\n",
+        "const c: any = { css: {} };\nc.css[('preprocessorOptions')] = v;\nexport default c;\n",
+        "const c: any = { css: {} };\nc.css['preprocessorOptions' as const] = v;\nexport default c;\n",
+    ];
+    let mut misses = Vec::new();
+    for name in ["vite.unit.config.ts", "vitest.unit.config.ts"] {
+        for source in configs {
+            let mut files = vec![(name, source), ("shared.ts", "export default {};\n")];
+            files.extend(STYLE_FILES);
+            for (task, warnings) in warnings_of(&files, "styles/_colors.scss") {
+                if warnings.matches("cannot read the load paths").count() != 1 {
+                    misses.push(format!("{name} {task:?} {source}: {warnings}"));
+                }
+            }
+        }
+    }
+    assert!(misses.is_empty(), "no warning in:\n{}", misses.join("\n"));
+}
+
+#[test]
+fn a_literal_class_property_or_wrapped_key_in_a_vite_named_config_gives_no_warning() {
+    let configs = [
+        "class K { preprocessorOptions = true; }\nexport default {};\n",
+        "const c: any = { css: {} };\nc.css[('preprocessorOptions')] = null;\nexport default c;\n",
+    ];
+    for source in configs {
+        for (task, warnings) in config_case(("vite.unit.config.ts", source)) {
+            assert_eq!(
+                warnings.matches("preprocessorOptions").count(),
+                0,
+                "{source} {task:?}: {warnings}"
+            );
+        }
+    }
+}

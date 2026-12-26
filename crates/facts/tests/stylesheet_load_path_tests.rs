@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use soll_facts::custom::stylesheet_load_paths::{
     names_preprocessor_options, stylesheet_load_paths,
 };
@@ -140,4 +142,64 @@ fn a_literal_assignment_through_a_wrapper_does_not_name_preprocessor_options() {
     ] {
         assert!(!named(source), "{source}");
     }
+}
+
+#[test]
+fn a_binding_a_class_property_an_export_or_a_wrapped_key_names_preprocessor_options() {
+    let named = |source: &str| names_preprocessor_options("vite.unit.config.ts", source);
+    let missed = [
+        "export const preprocessorOptions = { scss: { loadPaths: ['styles'] } };\n",
+        "class K { preprocessorOptions = v; }\n",
+        "export { preprocessorOptions } from './shared';\n",
+        "export { shared as preprocessorOptions } from './shared';\n",
+        "c.css[('preprocessorOptions')] = v;\n",
+        "c.css['preprocessorOptions' as const] = v;\n",
+        "c.css[('preprocessorOptions' as const)!] = v;\n",
+        "const po = c.css[('preprocessorOptions')];\n",
+    ]
+    .into_iter()
+    .filter(|source| !named(source))
+    .collect::<Vec<_>>();
+    assert!(missed.is_empty(), "not named: {missed:?}");
+}
+
+#[test]
+fn a_literal_value_of_a_class_property_or_a_wrapped_key_does_not_name_preprocessor_options() {
+    let named = |source: &str| names_preprocessor_options("vite.unit.config.ts", source);
+    for source in [
+        "class K { preprocessorOptions = true; }\n",
+        "class K { other = preprocessorOptionsText; }\n",
+        "c.css[('preprocessorOptions')] = 1;\n",
+        "c.css['preprocessorOptions' as const] = null;\n",
+        "c.css[('other')] = v;\n",
+        "export { other } from './shared';\n",
+        "const other = 1;\n",
+    ] {
+        assert!(!named(source), "{source}");
+    }
+}
+
+fn best_time_of(count: usize) -> Duration {
+    let source = format!(
+        "const c: any = {{}};\n{}export default c;\n",
+        "c.preprocessorOptions = 1;\n".repeat(count)
+    );
+    (0..3)
+        .map(|_| {
+            let start = Instant::now();
+            assert!(!names_preprocessor_options("vite.unit.config.ts", &source));
+            start.elapsed()
+        })
+        .min()
+        .expect("three runs")
+}
+
+#[test]
+fn the_time_of_the_literal_assignments_grows_linearly() {
+    let small = best_time_of(5_000);
+    let large = best_time_of(20_000);
+    assert!(
+        large < small * 10 + Duration::from_millis(20),
+        "5000 assignments {small:?}, 20000 assignments {large:?}"
+    );
 }
