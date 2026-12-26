@@ -511,6 +511,71 @@ fn relative_import_folder_cli_root_relative_path_without_extension_is_unresolved
     );
 }
 
+fn assert_root_file_selects_the_importer(files: &[(&str, &str)], changed: &[&str]) {
+    let mut all = files.to_vec();
+    all.extend([
+        ("src/b.test.ts", "import { y } from './y';\ny;\n"),
+        ("src/y.ts", "export const y = 'y';\n"),
+    ]);
+    let repository = repository(&all);
+
+    for path in changed {
+        let after = selected(repository.path(), path);
+        assert!(after.contains("src/a.test.ts"), "{path}: {after:?}");
+        assert!(
+            !after.contains("src/b.test.ts"),
+            "{path}, control: {after:?}"
+        );
+    }
+}
+
+#[test]
+fn relative_import_folder_cli_root_ts_file_without_a_file_next_to_the_importer_keeps_its_edge() {
+    assert_root_file_selects_the_importer(
+        &[
+            ("x.ts", "export const v = 'root';\n"),
+            ("src/a.test.ts", "import { v } from './x.ts';\nv;\n"),
+        ],
+        &["x.ts"],
+    );
+}
+
+#[test]
+fn relative_import_folder_cli_root_ts_file_with_a_blank_tsconfig_keeps_its_edge() {
+    assert_root_file_selects_the_importer(
+        &[
+            ("tsconfig.json", "{\"compilerOptions\":{}}\n"),
+            ("x.ts", "export const v = 'root';\n"),
+            ("src/a.test.ts", "import { v } from './x.ts';\nv;\n"),
+        ],
+        &["x.ts"],
+    );
+}
+
+#[test]
+fn relative_import_folder_cli_root_js_file_without_a_ts_file_next_to_the_importer_keeps_its_edge() {
+    assert_root_file_selects_the_importer(
+        &[
+            ("x.js", "export const v = 'root';\n"),
+            ("src/a.test.ts", "import { v } from './x.js';\nv;\n"),
+        ],
+        &["x.js"],
+    );
+}
+
+#[test]
+fn relative_import_folder_cli_root_dirs_target_keeps_the_edge_to_the_root_file() {
+    assert_root_file_selects_the_importer(
+        &[
+            ("tsconfig.json", SRC_GEN_TSCONFIG),
+            ("gen/x.ts", "export const v = 'gen';\n"),
+            ("x.ts", "export const v = 'root';\n"),
+            ("src/a.test.ts", "import { v } from './x.ts';\nv;\n"),
+        ],
+        &["gen/x.ts", "x.ts"],
+    );
+}
+
 fn assert_mock_call_selects_the_file_next_to_the_importer(source: &str) {
     let repository = repository(&[
         ("x.ts", "export const x = 'root';\n"),
