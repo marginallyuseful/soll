@@ -603,3 +603,39 @@ fn rust_super_use_in_a_function_of_a_submodule_file_selects_it_for_a_change_of_t
         "appa/src/a/sub.rs",
     );
 }
+
+#[test]
+fn rust_path_to_an_item_of_the_bin_crate_root_selects_the_file_for_a_change_of_main_rs() {
+    assert_change_selects(
+        &[
+            (
+                "appa/src/main.rs",
+                "mod unit_m;\n\nconst ROOT: i32 = 3;\n\nfn main() {\n    println!(\"{ROOT}\");\n}\n",
+            ),
+            (
+                "appa/src/unit_m.rs",
+                "#[test]\nfn t() {\n    let x = crate::ROOT;\n    assert_eq!(x, 3);\n}\n",
+            ),
+        ],
+        "appa/src/main.rs",
+        "appa/src/unit_m.rs",
+    );
+}
+
+#[test]
+fn rust_top_level_super_use_in_a_submodule_file_selects_it_for_a_change_of_the_parent_module() {
+    assert_change_selects(
+        &[
+            (
+                "appa/src/a.rs",
+                "pub mod sub;\n\npub fn f() -> i32 {\n    3\n}\n",
+            ),
+            (
+                "appa/src/a/sub.rs",
+                "use super::f;\n\n#[test]\nfn t() {\n    let x = f();\n    assert_eq!(x, 3);\n}\n",
+            ),
+        ],
+        "appa/src/a.rs",
+        "appa/src/a/sub.rs",
+    );
+}
