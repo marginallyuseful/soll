@@ -1155,3 +1155,28 @@ fn rule3_control_a_doctest_key_of_a_library_target_selects_the_member_and_its_de
         &["app", "corelib"],
     );
 }
+
+#[test]
+fn rule3_a_descriptive_workspace_package_key_selects_nothing() {
+    let outcome = run_from(
+        &[],
+        &[
+            edit(
+                ROOT,
+                "[workspace.package]\n",
+                "[workspace.package]\ndescription = \"a\"\n",
+            ),
+            edit(
+                COREL,
+                "name = \"corelib\"\n",
+                "name = \"corelib\"\ndescription.workspace = true\n",
+            ),
+        ],
+        &[edit(ROOT, "description = \"a\"", "description = \"b\"")],
+    );
+    assert!(
+        outcome.packages.is_empty(),
+        "reasons: {:?}",
+        outcome.reasons
+    );
+}
