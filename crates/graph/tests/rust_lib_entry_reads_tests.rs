@@ -6,15 +6,18 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use soll_core::annotations::Annotations;
 use soll_core::{category::Language, FileCategory};
 use soll_core::{
-    DiagnosticBag, FileId, Interner, MemoryFs, RootRelativePath, Vfs, WorkspaceTopology,
+    DiagnosticBag, FileId, Interner, MemoryFs, RootRelativePath, Vfs, WorkspacePackage,
+    WorkspaceTopology,
 };
 use soll_facts::custom::rust_path_refs::RUST_PATH_REFS;
 use soll_facts::types::{ContentHash, FactsMap, FileFact};
+use soll_graph::reducer::builtins::rust::RustReducer;
 use soll_graph::reducer::builtins::rust_path_edges::RustPathEdgeReducer;
 use soll_graph::reducer::cache::ReducerCache;
-use soll_graph::reducer::traits::GraphReducer;
-use soll_graph::reducer::types::ReducerContext;
+use soll_graph::reducer::traits::{GraphReducer, SpecifierReducer};
+use soll_graph::reducer::types::{ReducerContext, SpecifierResolution};
 use soll_graph::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
+use soll_parser::rust::RUST_KIND;
 use soll_parser::types::ParsedFile;
 
 const FEW: usize = 20;
@@ -87,7 +90,8 @@ fn disk(lib_path: &str) -> MemoryFs {
         "/p/app/Cargo.toml",
         &manifest(
             "app",
-            "\n[dependencies]\nengine = { workspace = true }\nshared = { path = \"../shared\" }\n",
+            "\n[dependencies]\nengine = { workspace = true }\nshared = { path = \"../shared\" }\n\
+             ren = { path = \"../shared\", package = \"shared\" }\n",
         ),
     );
     vfs.add_file("/p/app/src/lib.rs", "");
@@ -244,4 +248,105 @@ fn a_changed_lib_path_takes_effect_on_the_next_run() {
     let targets = second.targets_of("app/tests/t0.rs");
     assert!(targets.contains(&"shared/other/entry.rs".to_string()));
     assert!(!targets.contains(&"shared/lib/entry.rs".to_string()));
+}
+
+fn reads_of_use_lines(prefix: &str, references: usize) -> (usize, usize) {
+    let mut inner = disk("lib/entry.rs");
+    let mut interner = Interner::new();
+    let mut facts = FactsMap::new();
+    let mut calls: Vec<(String, String)> = Vec::new();
+    for file in 0..references / PER_FILE {
+        let path = format!("app/tests/t{file}.rs");
+        inner.add_file(&format!("/p/{path}"), "");
+        let kinds: HashMap<String, String> = (0..PER_FILE)
+            .map(|line| (format!("{prefix}::f{file}_{line}"), "ExternCrate".to_string()))
+            .collect();
+        let rel = RootRelativePath::new(path.clone());
+        let file_id = FileId::from_root_relative(&rel, &mut interner);
+        let mut annotations = Annotations::new();
+        annotations.set_map(&RUST_KIND, &kinds);
+        facts.insert(FileFact {
+            file_id,
+            path: rel,
+            category: FileCategory::Source(Language::Rust),
+            content_hash: ContentHash::from_bytes(b"stub"),
+            parsed: ParsedFile {
+                file_id,
+                imports: vec![],
+                exports: vec![],
+                annotations: annotations.clone(),
+            },
+            annotations,
+        });
+        calls.extend(kinds.into_keys().map(|specifier| (specifier, format!("/p/{path}"))));
+    }
+    let vfs = CountingFs {
+        inner,
+        manifest_reads: AtomicUsize::new(0),
+    };
+    let mut graph = ImportGraph::default();
+    let topology = WorkspaceTopology::new(
+        PathBuf::from("/p"),
+        ["app", "shared"]
+            .iter()
+            .map(|name| WorkspacePackage {
+                name: name.to_string(),
+                path: PathBuf::from(name),
+                main_entry: None,
+                source_entry: None,
+            })
+            .collect(),
+    );
+    let mut diagnostics = DiagnosticBag::new();
+    let mut cache = ReducerCache::new();
+    let reducer = RustReducer::new();
+    let mut resolved = 0;
+    {
+        let mut ctx = ReducerContext {
+            graph: &mut graph,
+            facts: &facts,
+            interner: &mut interner,
+            vfs: &vfs,
+            root: Path::new("/p"),
+            diagnostics: &mut diagnostics,
+            topology: &topology,
+            file_set: None,
+            extension_index: None,
+            config: None,
+            reducer_cache: &mut cache,
+        };
+        for (specifier, from) in &calls {
+            let from = Path::new(from);
+            if let SpecifierResolution::Resolved { .. } =
+                reducer.resolve_specifier(specifier, from, &mut ctx)
+            {
+                resolved += 1;
+            }
+            reducer.extra_resolutions(specifier, from, &mut ctx);
+        }
+    }
+    (vfs.manifest_reads.load(Ordering::SeqCst), resolved)
+}
+
+fn assert_reads_stay_constant(prefix: &str) {
+    let (few, resolved) = reads_of_use_lines(prefix, FEW);
+    let (many, _) = reads_of_use_lines(prefix, MANY);
+    assert!(few >= 1, "the manifest was never read");
+    assert!(resolved >= 1, "no use line of {prefix} resolved");
+    assert_eq!(many, few, "manifest reads grew from {few} to {many}");
+}
+
+#[test]
+fn use_lines_of_a_crate_with_a_lib_path_read_the_manifest_as_often_for_more_lines() {
+    assert_reads_stay_constant("shared");
+}
+
+#[test]
+fn use_lines_with_a_module_read_the_manifest_as_often_for_more_lines() {
+    assert_reads_stay_constant("shared::m");
+}
+
+#[test]
+fn use_lines_of_a_renamed_dependency_read_the_manifest_as_often_for_more_lines() {
+    assert_reads_stay_constant("ren");
 }
