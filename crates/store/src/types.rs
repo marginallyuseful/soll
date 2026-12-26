@@ -162,10 +162,12 @@ use serde::{Deserialize, Serialize};
 ///   runs Jest (`react-scripts`, `@craco/craco`, `@nx/jest`, `@swc/jest`, `@angular-builders/jest`,
 ///   `@react-native/jest-preset`) and to a `package.json` that starts with a byte order mark. Each
 ///   name that turned the order on before still turns it on. Graphs of v62 are discarded.
-/// - v64: A Rust `use crate::..` declaration that no file path resolves, for example a path through
+/// - v64: A graph has an edge from an imported symlink to its target inside the repository.
+///   Graphs of v63 are discarded. Facts do not change, so FACTS_EXTRACTION_VERSION stays 30.
+/// - v65: A Rust `use crate::..` declaration that no file path resolves, for example a path through
 ///   a `#[path]` module, has an edge to the file of the deepest module that the path reaches. The
-///   edge comes from the graph. No stored fact changes. Graphs of v63 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 64;
+///   edge comes from the graph. No stored fact changes. Graphs of v64 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 65;
 
 /// A single key-value annotation entry in the cached format.
 ///
