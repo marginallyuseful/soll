@@ -761,3 +761,30 @@ fn relative_import_folder_cli_config_without_root_dirs_does_not_reach_the_file_a
     let expected: BTreeSet<String> = ["x.ts".to_string()].into();
     assert_eq!(after, expected);
 }
+
+#[test]
+fn relative_import_folder_cli_root_dirs_entry_outside_the_repository_keeps_the_root_file() {
+    assert_import_from_a_root_dir_reaches_the_file_at_the_root(
+        &[(
+            "tsconfig.json",
+            "{ \"compilerOptions\": { \"rootDirs\": [\"src\", \"../shared\"], \"allowImportingTsExtensions\": true, \"noEmit\": true } }\n"
+                .to_string(),
+        )],
+        "x.ts",
+        "export default 'x';\n",
+    );
+}
+
+#[test]
+fn relative_import_folder_cli_root_dirs_entry_with_parent_segments_inside_the_repository_reaches_the_root_file(
+) {
+    assert_import_from_a_root_dir_reaches_the_file_at_the_root(
+        &[(
+            "tsconfig.json",
+            "{ \"compilerOptions\": { \"rootDirs\": [\"src\", \"src/..\"], \"allowImportingTsExtensions\": true, \"noEmit\": true } }\n"
+                .to_string(),
+        )],
+        "x.ts",
+        "export default 'x';\n",
+    );
+}
