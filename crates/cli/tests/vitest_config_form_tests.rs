@@ -77,6 +77,19 @@ fn assert_selects(root: &Path, changed: &str, expected: &[&str]) {
     assert!(missing.is_empty(), "{missing:#?}");
 }
 
+fn assert_omits(root: &Path, changed: &str, omitted: &[&str]) {
+    let mut present = Vec::new();
+    for task in TASKS {
+        let selected = affected(root, changed, task);
+        for path in omitted {
+            if selected.iter().any(|file| file == path) {
+                present.push(format!("task {task:?}: {path} in {selected:?}"));
+            }
+        }
+    }
+    assert!(present.is_empty(), "{present:#?}");
+}
+
 const TEST_FILE: &str = "import { it } from \"vitest\";\nit(\"a\", () => {});\n";
 
 fn form_repository(config: &str) -> TempDir {
@@ -183,5 +196,121 @@ fn merge_config_global_setup_selects_the_tests() {
     let repository = form_repository(
         "export default mergeConfig(viteConfig, defineConfig({ test: { globalSetup: \"./setup.ts\" } }));\n",
     );
+    assert_selects(repository.path(), "setup.ts", &["src/x.test.ts"]);
+}
+
+const TYPE_FILE: &str = "export const value: number = 1;\n";
+
+fn typed_repository(config: &str) -> TempDir {
+    repository(&[
+        ("package.json", "{\"name\":\"r\"}\n"),
+        ("src/x.test.ts", TEST_FILE),
+        ("tc/t.tc.ts", TYPE_FILE),
+        ("bench/b.bn.ts", TYPE_FILE),
+        ("setup.ts", "export const setup = 1;\n"),
+        ("vitest.config.ts", config),
+    ])
+}
+
+fn mode_config(body: &str) -> String {
+    format!("export default defineConfig(({{ mode }}) => {{\n{body}\n}});\n")
+}
+
+#[test]
+fn typecheck_exclude_of_a_loop_return_keeps_the_include_of_an_if_return() {
+    let repository = typed_repository(&mode_config(
+        "if (mode) {\n  return { test: { typecheck: { include: [\"tc/**/*.tc.ts\"] } } };\n}\nfor (const item of [1]) {\n  return { test: { typecheck: { exclude: [\"tc/**\"] } } };\n}\nreturn {};",
+    ));
+    assert_selects(repository.path(), "vitest.config.ts", &["tc/t.tc.ts"]);
+}
+
+#[test]
+fn benchmark_exclude_of_a_loop_return_keeps_the_include_of_an_if_return() {
+    let repository = typed_repository(&mode_config(
+        "if (mode) {\n  return { test: { benchmark: { include: [\"bench/**/*.bn.ts\"] } } };\n}\nfor (const item of [1]) {\n  return { test: { benchmark: { exclude: [\"bench/**\"] } } };\n}\nreturn {};",
+    ));
+    assert_selects(repository.path(), "vitest.config.ts", &["bench/b.bn.ts"]);
+}
+
+#[test]
+fn typecheck_exclude_of_one_if_return_keeps_the_include_of_another() {
+    let repository = typed_repository(&mode_config(
+        "if (mode) {\n  return { test: { typecheck: { include: [\"tc/**/*.tc.ts\"] } } };\n}\nif (!mode) {\n  return { test: { typecheck: { exclude: [\"tc/**\"] } } };\n}\nreturn {};",
+    ));
+    assert_selects(repository.path(), "vitest.config.ts", &["tc/t.tc.ts"]);
+}
+
+#[test]
+fn benchmark_exclude_of_one_if_return_keeps_the_include_of_another() {
+    let repository = typed_repository(&mode_config(
+        "if (mode) {\n  return { test: { benchmark: { include: [\"bench/**/*.bn.ts\"] } } };\n}\nif (!mode) {\n  return { test: { benchmark: { exclude: [\"bench/**\"] } } };\n}\nreturn {};",
+    ));
+    assert_selects(repository.path(), "vitest.config.ts", &["bench/b.bn.ts"]);
+}
+
+#[test]
+fn typecheck_exclude_of_a_loop_function_keeps_the_include_of_a_merge_layer() {
+    let repository = typed_repository(
+        "export default mergeConfig({ test: { typecheck: { include: [\"tc/**/*.tc.ts\"] } } }, defineConfig(() => {\n  for (const item of [1]) {\n    return { test: { typecheck: { exclude: [\"tc/**\"] } } };\n  }\n}));\n",
+    );
+    assert_selects(repository.path(), "vitest.config.ts", &["tc/t.tc.ts"]);
+}
+
+#[test]
+fn benchmark_exclude_of_a_loop_function_keeps_the_include_of_a_merge_layer() {
+    let repository = typed_repository(
+        "export default mergeConfig({ test: { benchmark: { include: [\"bench/**/*.bn.ts\"] } } }, defineConfig(() => {\n  for (const item of [1]) {\n    return { test: { benchmark: { exclude: [\"bench/**\"] } } };\n  }\n}));\n",
+    );
+    assert_selects(repository.path(), "vitest.config.ts", &["bench/b.bn.ts"]);
+}
+
+#[test]
+fn typecheck_exclude_in_every_return_still_removes_the_file() {
+    let repository = typed_repository(&mode_config(
+        "if (mode) {\n  return { test: { typecheck: { include: [\"tc/**/*.tc.ts\"], exclude: [\"tc/**\"] } } };\n}\nfor (const item of [1]) {\n  return { test: { typecheck: { exclude: [\"tc/**\"] } } };\n}\nreturn {};",
+    ));
+    assert_omits(repository.path(), "vitest.config.ts", &["tc/t.tc.ts"]);
+}
+
+#[test]
+fn typecheck_exclude_of_a_merge_layer_still_removes_the_file() {
+    let repository = typed_repository(
+        "export default mergeConfig({ test: { typecheck: { include: [\"tc/**/*.tc.ts\"] } } }, { test: { typecheck: { exclude: [\"tc/**\"] } } });\n",
+    );
+    assert_omits(repository.path(), "vitest.config.ts", &["tc/t.tc.ts"]);
+}
+
+#[test]
+fn setup_file_in_a_loop_that_never_runs_selects_the_tests() {
+    let repository = typed_repository(&mode_config(
+        "for (const item of []) {\n  return { test: { setupFiles: [\"./setup.ts\"] } };\n}\nreturn {};",
+    ));
+    assert_selects(repository.path(), "setup.ts", &["src/x.test.ts"]);
+}
+
+#[test]
+fn setup_file_of_a_loop_variable_selects_nothing() {
+    let repository = typed_repository(&mode_config(
+        "for (const file of [\"./setup.ts\"]) {\n  return { test: { setupFiles: [file] } };\n}\nreturn {};",
+    ));
+    assert_omits(repository.path(), "setup.ts", &["src/x.test.ts"]);
+}
+
+#[test]
+fn setup_file_in_a_loop_keeps_the_test_that_imports_it() {
+    let repository = repository(&[
+        ("package.json", "{\"name\":\"r\"}\n"),
+        (
+            "src/x.test.ts",
+            "import { setup } from \"../setup\";\nimport { it } from \"vitest\";\nit(\"a\", () => setup);\n",
+        ),
+        ("setup.ts", "export const setup = 1;\n"),
+        (
+            "vitest.config.ts",
+            &mode_config(
+                "for (const item of [1]) {\n  return { test: { setupFiles: [\"./setup.ts\"] } };\n}\nreturn {};",
+            ),
+        ),
+    ]);
     assert_selects(repository.path(), "setup.ts", &["src/x.test.ts"]);
 }
