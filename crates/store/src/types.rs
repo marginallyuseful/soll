@@ -72,7 +72,9 @@ use serde::{Deserialize, Serialize};
 ///   Facts and graphs of v27 are discarded.
 /// - v29: A TypeScript `import x = require(...)` declaration is a module edge. Facts and graphs of
 ///   v28 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 29;
+/// - v30: A change of a JavaScript file that sits beside its declaration file selects the importers of the
+///   declaration. Facts and graphs of v29 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 30;
 
 /// A single key-value annotation entry in the cached format.
 ///
