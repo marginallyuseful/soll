@@ -125,11 +125,27 @@ use serde::{Deserialize, Serialize};
 ///   edge to that file. Graphs of v51 are discarded.
 /// - v53: The `rust.path_refs` fact has the `CARGO_BIN_EXE_<name>` name that a `concat!` of string
 ///   literals joins, next to the first literal. Facts and graphs of v52 are discarded.
-/// - v54: A `.scss` or `.less` file with an `@use`, `@forward`, `@import` or `@include meta.load-css`
+/// - v54: An import of `./x.js` has an edge to `x.js` on disk beside its TypeScript edge. An extensionless
+///   relative import has an edge to each script beside the resolved file with the same stem when the
+///   default Vite, Node or TypeScript order, or the Jest order in a repository with a Jest config or
+///   dependency, tries that extension before the extension of the
+///   resolved file. An import of a folder through `.`, `..` or a trailing slash has the same edges for
+///   `index`. An import of `x.d.ts` without a JavaScript extension has an edge to `x.jsx`. An import
+///   through tsconfig paths, an alias, also a relative one, or a workspace package has the same
+///   sibling edges. Graphs of v53 are discarded.
+/// - v55: A Rust path to an item of the crate root, of the root of a `main.rs` tree or of the parent
+///   module has an edge to the file that declares the item, after the probe of the module file
+///   finds no file. A top-level `use super::item` has the same edge. The edge to a crate root is
+///   left out only when the module tree of that root is readable and one tree has the file. A
+///   tree is unreadable when it has an item macro call, an `include!`, a `mod x;` in a block or an
+///   inline module, or an attribute that is not built in. A `rust.tree_items` fact has these
+///   items of a Rust file. A `#[path]` or `#[cfg_attr(.., path = ..)]` attribute with a raw
+///   string gives a module edge. Facts and graphs of v54 are discarded.
+/// - v58: A `.scss` or `.less` file with an `@use`, `@forward`, `@import` or `@include meta.load-css`
 ///   has a fact with its load specifiers, and a stylesheet has an edge to each file that the lookup
 ///   rules of Sass and Less find. The reducer reads the Vite or Vitest config file itself for the
-///   load paths, so a config has no fact for them. Facts and graphs of earlier versions are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 54;
+///   load paths, so a config has no fact for them. Facts and graphs of v57 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 58;
 
 /// A single key-value annotation entry in the cached format.
 ///

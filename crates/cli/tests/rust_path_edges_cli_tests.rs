@@ -1035,3 +1035,649 @@ fn rust_use_without_a_leading_path_separator_keeps_the_edge_of_main_to_the_crate
         "appa/tests/plain_use.rs",
     );
 }
+
+#[test]
+fn rust_path_to_an_item_of_the_crate_root_selects_the_file_for_a_change_of_the_crate_root() {
+    assert_change_selects(
+        &[
+            (
+                "appa/src/lib.rs",
+                "pub mod a;\npub mod helper;\nmod unit_r;\n\npub const ROOT: i32 = 3;\n",
+            ),
+            (
+                "appa/src/unit_r.rs",
+                "#[test]\nfn t() {\n    let x = crate::ROOT;\n    assert_eq!(x, 3);\n}\n",
+            ),
+        ],
+        "appa/src/lib.rs",
+        "appa/src/unit_r.rs",
+    );
+}
+
+#[test]
+fn rust_super_use_in_a_function_of_a_submodule_file_selects_it_for_a_change_of_the_parent_module() {
+    assert_change_selects(
+        &[
+            ("appa/src/a.rs", "pub mod sub;\n\npub fn f() -> i32 {\n    3\n}\n"),
+            (
+                "appa/src/a/sub.rs",
+                "#[test]\nfn t() {\n    use super::f;\n    let x = f();\n    assert_eq!(x, 3);\n}\n",
+            ),
+        ],
+        "appa/src/a.rs",
+        "appa/src/a/sub.rs",
+    );
+}
+
+#[test]
+fn rust_path_to_an_item_of_the_bin_crate_root_selects_the_file_for_a_change_of_main_rs() {
+    assert_change_selects(
+        &[
+            (
+                "appa/src/main.rs",
+                "mod unit_m;\n\nconst ROOT: i32 = 3;\n\nfn main() {\n    println!(\"{ROOT}\");\n}\n",
+            ),
+            (
+                "appa/src/unit_m.rs",
+                "#[test]\nfn t() {\n    let x = crate::ROOT;\n    assert_eq!(x, 3);\n}\n",
+            ),
+        ],
+        "appa/src/main.rs",
+        "appa/src/unit_m.rs",
+    );
+}
+
+#[test]
+fn rust_top_level_super_use_in_a_submodule_file_selects_it_for_a_change_of_the_parent_module() {
+    assert_change_selects(
+        &[
+            (
+                "appa/src/a.rs",
+                "pub mod sub;\n\npub fn f() -> i32 {\n    3\n}\n",
+            ),
+            (
+                "appa/src/a/sub.rs",
+                "use super::f;\n\n#[test]\nfn t() {\n    let x = f();\n    assert_eq!(x, 3);\n}\n",
+            ),
+        ],
+        "appa/src/a.rs",
+        "appa/src/a/sub.rs",
+    );
+}
+
+#[test]
+fn rust_top_level_super_use_that_names_a_module_file_keeps_its_edge_and_adds_no_parent_edge() {
+    let repo = workspace(&[
+        (
+            "appa/src/a.rs",
+            "pub mod sub;\npub mod sib;\n\npub fn f() -> i32 {\n    3\n}\n",
+        ),
+        ("appa/src/a/sib.rs", "pub fn f() -> i32 {\n    1\n}\n"),
+        (
+            "appa/src/a/sub.rs",
+            "use super::sib::f;\n\n#[test]\nfn t() {\n    assert_eq!(f(), 1);\n}\n",
+        ),
+    ]);
+
+    let by_module = selection(repo.path(), "appa/src/a/sib.rs");
+    let by_parent = selection(repo.path(), "appa/src/a.rs");
+
+    assert!(by_module.contains("appa/src/a/sub.rs"), "{by_module:?}");
+    assert!(!by_parent.contains("appa/src/a/sub.rs"), "{by_parent:?}");
+}
+
+#[test]
+fn rust_crate_path_that_names_a_module_file_keeps_its_edge_and_adds_no_crate_root_edge() {
+    let repo = workspace(&[
+        (
+            "appa/src/lib.rs",
+            "pub mod a;\npub mod helper;\nmod unit_r;\n",
+        ),
+        (
+            "appa/src/unit_r.rs",
+            "#[test]\nfn t() {\n    let x = crate::helper::h();\n    assert_eq!(x, 2);\n}\n",
+        ),
+    ]);
+
+    let by_module = selection(repo.path(), "appa/src/helper.rs");
+    let by_root = selection(repo.path(), "appa/src/lib.rs");
+
+    assert!(by_module.contains("appa/src/unit_r.rs"), "{by_module:?}");
+    assert!(!by_root.contains("appa/src/unit_r.rs"), "{by_root:?}");
+}
+
+const PACKAGE_MANIFEST: &str =
+    "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+
+type Layout = (
+    &'static str,
+    &'static str,
+    Vec<(&'static str, &'static str)>,
+);
+
+fn package_layouts() -> Vec<Layout> {
+    vec![
+        (
+            "single root package",
+            "",
+            vec![("Cargo.toml", PACKAGE_MANIFEST)],
+        ),
+        (
+            "nested package outside the workspace",
+            "pkg/",
+            vec![
+                (
+                    "Cargo.toml",
+                    "[workspace]\nmembers = [\"other\"]\nresolver = \"2\"\n",
+                ),
+                (
+                    "other/Cargo.toml",
+                    "[package]\nname = \"other\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+                ),
+                ("other/src/lib.rs", ""),
+                ("pkg/Cargo.toml", PACKAGE_MANIFEST),
+            ],
+        ),
+        (
+            "root package that is also the workspace root",
+            "",
+            vec![
+                (
+                    "Cargo.toml",
+                    "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+                     [workspace]\nmembers = [\"member\"]\n",
+                ),
+                (
+                    "member/Cargo.toml",
+                    "[package]\nname = \"member\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+                ),
+                ("member/src/lib.rs", ""),
+            ],
+        ),
+        (
+            "listed workspace member",
+            "pkg/",
+            vec![
+                (
+                    "Cargo.toml",
+                    "[workspace]\nmembers = [\"pkg\"]\nresolver = \"2\"\n",
+                ),
+                ("pkg/Cargo.toml", PACKAGE_MANIFEST),
+            ],
+        ),
+    ]
+}
+
+fn assert_change_selects_in_each_layout(
+    sources: &[(&str, &str)],
+    changed: &str,
+    selected_file: &str,
+) {
+    let mut failures: Vec<String> = Vec::new();
+    for (layout, prefix, manifests) in package_layouts() {
+        let paths: Vec<(String, &str)> = sources
+            .iter()
+            .map(|(path, content)| (format!("{prefix}src/{path}"), *content))
+            .collect();
+        let mut files: Vec<(&str, &str)> = manifests;
+        files.extend(
+            paths
+                .iter()
+                .map(|(path, content)| (path.as_str(), *content)),
+        );
+        let repo = repo_of(&files);
+        let selected = selection(repo.path(), &format!("{prefix}src/{changed}"));
+        if !selected.contains(&format!("{prefix}src/{selected_file}")) {
+            failures.push(format!("{layout}: selected {selected:?}"));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "change of {changed} must select {selected_file}: {failures:#?}"
+    );
+}
+
+#[test]
+fn rust_top_level_super_use_of_a_crate_root_item_selects_it_for_a_change_of_the_root_in_each_layout(
+) {
+    assert_change_selects_in_each_layout(
+        &[
+            ("lib.rs", "pub mod user;\n\npub fn f() -> i32 {\n    3\n}\n"),
+            (
+                "user.rs",
+                "use super::f;\n\n#[test]\nfn t() {\n    assert_eq!(f(), 3);\n}\n",
+            ),
+        ],
+        "lib.rs",
+        "user.rs",
+    );
+}
+
+#[test]
+fn rust_top_level_super_use_in_a_child_of_a_file_module_selects_it_for_a_change_of_the_parent_in_each_layout(
+) {
+    assert_change_selects_in_each_layout(
+        &[
+            ("lib.rs", "pub mod a;\n"),
+            ("a.rs", "pub mod sub;\n\npub fn f() -> i32 {\n    3\n}\n"),
+            (
+                "a/sub.rs",
+                "use super::f;\n\n#[test]\nfn t() {\n    assert_eq!(f(), 3);\n}\n",
+            ),
+        ],
+        "a.rs",
+        "a/sub.rs",
+    );
+}
+
+#[test]
+fn rust_top_level_super_glob_in_a_child_of_a_file_module_keeps_its_edge_in_each_layout() {
+    assert_change_selects_in_each_layout(
+        &[
+            ("lib.rs", "pub mod a;\n"),
+            ("a.rs", "pub mod sub;\n\npub fn f() -> i32 {\n    3\n}\n"),
+            (
+                "a/sub.rs",
+                "use super::*;\n\n#[test]\nfn t() {\n    assert_eq!(f(), 3);\n}\n",
+            ),
+        ],
+        "a.rs",
+        "a/sub.rs",
+    );
+}
+
+#[test]
+fn rust_top_level_super_use_that_names_a_module_file_keeps_its_edge_in_each_layout() {
+    for (layout, prefix, manifests) in package_layouts() {
+        let sources = [
+            ("lib.rs", "pub mod a;\n"),
+            (
+                "a.rs",
+                "pub mod sub;\npub mod sib;\n\npub fn f() -> i32 {\n    3\n}\n",
+            ),
+            ("a/sib.rs", "pub fn f() -> i32 {\n    1\n}\n"),
+            (
+                "a/sub.rs",
+                "use super::sib::f;\n\n#[test]\nfn t() {\n    assert_eq!(f(), 1);\n}\n",
+            ),
+        ];
+        let paths: Vec<(String, &str)> = sources
+            .iter()
+            .map(|(path, content)| (format!("{prefix}src/{path}"), *content))
+            .collect();
+        let mut files: Vec<(&str, &str)> = manifests;
+        files.extend(
+            paths
+                .iter()
+                .map(|(path, content)| (path.as_str(), *content)),
+        );
+        let repo = repo_of(&files);
+
+        let by_module = selection(repo.path(), &format!("{prefix}src/a/sib.rs"));
+        let by_parent = selection(repo.path(), &format!("{prefix}src/a.rs"));
+
+        assert!(
+            by_module.contains(&format!("{prefix}src/a/sub.rs")),
+            "{layout}: {by_module:?}"
+        );
+        assert!(
+            !by_parent.contains(&format!("{prefix}src/a/sub.rs")),
+            "{layout}: {by_parent:?}"
+        );
+    }
+}
+
+const CRATE_ITEM_TEST: &str =
+    "#[test]\nfn t() {\n    let x = crate::ROOT;\n    assert_eq!(x, 3);\n}\n";
+
+fn crate_root_item_selection(sources: &[(&str, &str)], changed: &str) -> BTreeSet<String> {
+    let repo = workspace(sources);
+    selection(repo.path(), changed)
+}
+
+#[test]
+fn rust_crate_path_in_a_lib_module_adds_no_edge_to_main_rs_when_only_the_lib_declares_it() {
+    let sources = [
+        (
+            "appa/src/lib.rs",
+            "pub mod a;\npub mod helper;\nmod unit_l;\n\npub const ROOT: i32 = 3;\n",
+        ),
+        ("appa/src/main.rs", "fn main() {}\n"),
+        ("appa/src/unit_l.rs", CRATE_ITEM_TEST),
+    ];
+
+    let by_main = crate_root_item_selection(&sources, "appa/src/main.rs");
+    let by_lib = crate_root_item_selection(&sources, "appa/src/lib.rs");
+
+    assert!(!by_main.contains("appa/src/unit_l.rs"), "{by_main:?}");
+    assert!(by_lib.contains("appa/src/unit_l.rs"), "{by_lib:?}");
+}
+
+#[test]
+fn rust_crate_path_in_a_main_module_adds_no_edge_to_lib_rs_when_only_main_declares_it() {
+    let sources = [
+        (
+            "appa/src/lib.rs",
+            "pub mod a;\npub mod helper;\n\npub const ROOT: i32 = 3;\n",
+        ),
+        (
+            "appa/src/main.rs",
+            "mod unit_m;\n\nconst ROOT: i32 = 3;\n\nfn main() {}\n",
+        ),
+        ("appa/src/unit_m.rs", CRATE_ITEM_TEST),
+    ];
+
+    let by_main = crate_root_item_selection(&sources, "appa/src/main.rs");
+    let by_lib = crate_root_item_selection(&sources, "appa/src/lib.rs");
+
+    assert!(by_main.contains("appa/src/unit_m.rs"), "{by_main:?}");
+    assert!(!by_lib.contains("appa/src/unit_m.rs"), "{by_lib:?}");
+}
+
+#[test]
+fn rust_crate_path_in_a_module_of_both_roots_keeps_both_edges() {
+    let sources = [
+        (
+            "appa/src/lib.rs",
+            "pub mod a;\npub mod helper;\nmod unit_s;\n\npub const ROOT: i32 = 3;\n",
+        ),
+        (
+            "appa/src/main.rs",
+            "mod unit_s;\n\nconst ROOT: i32 = 3;\n\nfn main() {}\n",
+        ),
+        ("appa/src/unit_s.rs", CRATE_ITEM_TEST),
+    ];
+
+    let by_main = crate_root_item_selection(&sources, "appa/src/main.rs");
+    let by_lib = crate_root_item_selection(&sources, "appa/src/lib.rs");
+
+    assert!(by_main.contains("appa/src/unit_s.rs"), "{by_main:?}");
+    assert!(by_lib.contains("appa/src/unit_s.rs"), "{by_lib:?}");
+}
+
+#[test]
+fn rust_crate_path_in_a_module_that_no_root_declares_keeps_both_edges() {
+    let sources = [
+        (
+            "appa/src/lib.rs",
+            "pub mod a;\npub mod helper;\n\npub const ROOT: i32 = 3;\n",
+        ),
+        ("appa/src/main.rs", "const ROOT: i32 = 3;\n\nfn main() {}\n"),
+        ("appa/src/orphan.rs", CRATE_ITEM_TEST),
+    ];
+
+    let by_main = crate_root_item_selection(&sources, "appa/src/main.rs");
+    let by_lib = crate_root_item_selection(&sources, "appa/src/lib.rs");
+
+    assert!(by_main.contains("appa/src/orphan.rs"), "{by_main:?}");
+    assert!(by_lib.contains("appa/src/orphan.rs"), "{by_lib:?}");
+}
+
+#[test]
+fn rust_crate_path_in_a_nested_lib_module_adds_no_edge_to_main_rs() {
+    let sources = [
+        (
+            "appa/src/lib.rs",
+            "pub mod a;\npub mod helper;\nmod outer;\n\npub const ROOT: i32 = 3;\n",
+        ),
+        ("appa/src/main.rs", "fn main() {}\n"),
+        ("appa/src/outer.rs", "mod inner;\n"),
+        ("appa/src/outer/inner.rs", CRATE_ITEM_TEST),
+    ];
+
+    let by_main = crate_root_item_selection(&sources, "appa/src/main.rs");
+    let by_lib = crate_root_item_selection(&sources, "appa/src/lib.rs");
+
+    assert!(!by_main.contains("appa/src/outer/inner.rs"), "{by_main:?}");
+    assert!(by_lib.contains("appa/src/outer/inner.rs"), "{by_lib:?}");
+}
+
+const HIDDEN_X_FORMS: [(&str, &str); 6] = [
+    (
+        "macro_rules with mod inside",
+        "macro_rules! m {\n    () => {\n        mod x;\n    };\n}\nm!();\n",
+    ),
+    (
+        "item macro that passes items through",
+        "macro_rules! d {\n    ($($i:item)*) => {\n        $($i)*\n    };\n}\nd! {\n    mod x;\n}\n",
+    ),
+    (
+        "cfg_if",
+        "cfg_if! {\n    if #[cfg(unix)] {\n        mod x;\n    }\n}\n",
+    ),
+    ("include of a module list", "include!(\"mods.in.rs\");\n"),
+    (
+        "path module inside an inline module",
+        "#[cfg(unix)]\nmod w {\n    #[path = \"../x.rs\"]\n    mod x;\n}\n",
+    ),
+    ("module shadowed by a use", "mod x;\nuse crate::x as _y;\n"),
+];
+
+const READABLE_X_ROOT: &str = "mod x;\n";
+
+fn selection_for_task(root: &Path, changed: &str, task: Option<&str>) -> BTreeSet<String> {
+    let mut args = vec!["affected", "--changed", changed];
+    args.extend(task.map(|task| ["--task", task]).into_iter().flatten());
+    envelope(root, &args)["data"]["files"]
+        .as_array()
+        .expect("files must be an array")
+        .iter()
+        .map(|file| {
+            file["path"]
+                .as_str()
+                .expect("path must be a string")
+                .to_string()
+        })
+        .collect()
+}
+
+fn hidden_form_failures(hidden_in_lib: bool, forms: &[(&str, &str)]) -> Vec<String> {
+    let mut failures = Vec::new();
+    for (name, form) in forms {
+        let (lib_head, main_head) = if hidden_in_lib {
+            (*form, READABLE_X_ROOT)
+        } else {
+            (READABLE_X_ROOT, *form)
+        };
+        let lib = format!("{lib_head}\npub const ROOT: i32 = 3;\n");
+        let main = format!("{main_head}\nconst ROOT: i32 = 3;\n\nfn main() {{}}\n");
+        let sources = [
+            ("appa/src/lib.rs", lib.as_str()),
+            ("appa/src/main.rs", main.as_str()),
+            ("appa/src/x.rs", CRATE_ITEM_TEST),
+            ("appa/src/mods.in.rs", "mod x;\n"),
+        ];
+        let changed = if hidden_in_lib {
+            "appa/src/lib.rs"
+        } else {
+            "appa/src/main.rs"
+        };
+        let repo = workspace(&sources);
+        for task in [Some("test"), None] {
+            let selected = selection_for_task(repo.path(), changed, task);
+            if !selected.contains("appa/src/x.rs") {
+                failures.push(format!("{name}, task {task:?}: {selected:?}"));
+            }
+        }
+    }
+    failures
+}
+
+#[test]
+fn rust_crate_path_keeps_the_lib_edge_when_the_lib_declares_the_module_in_a_hidden_form() {
+    let failures = hidden_form_failures(true, &HIDDEN_X_FORMS);
+    assert!(
+        failures.is_empty(),
+        "a change of lib.rs must select x.rs:\n{}",
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn rust_crate_path_keeps_the_main_edge_when_main_declares_the_module_in_a_hidden_form() {
+    let failures = hidden_form_failures(false, &HIDDEN_X_FORMS);
+    assert!(
+        failures.is_empty(),
+        "a change of main.rs must select x.rs:\n{}",
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn rust_crate_path_drops_the_other_root_edge_when_the_tree_has_only_readable_items() {
+    let readable = "mod x;\nuse crate::x::g;\nuse crate::error;\n\nfn run() {\n    println!(\"{}\", vec![1].len());\n}\n";
+    for task in [Some("test"), None] {
+        let lib = format!("{readable}\npub const ROOT: i32 = 3;\n");
+        let sources = [
+            ("appa/src/lib.rs", lib.as_str()),
+            ("appa/src/main.rs", "fn main() {}\n"),
+            ("appa/src/x.rs", CRATE_ITEM_TEST),
+            ("appa/src/error.rs", "pub fn e() {}\n"),
+        ];
+        let repo = workspace(&sources);
+        let by_main = selection_for_task(repo.path(), "appa/src/main.rs", task);
+        let by_lib = selection_for_task(repo.path(), "appa/src/lib.rs", task);
+        assert!(!by_main.contains("appa/src/x.rs"), "{task:?}: {by_main:?}");
+        assert!(by_lib.contains("appa/src/x.rs"), "{task:?}: {by_lib:?}");
+    }
+}
+
+fn assert_both_tasks_select(sources: &[(&str, &str)], changed: &str, selected: &str) {
+    let repo = workspace(sources);
+    let failures: Vec<String> = [Some("test"), None]
+        .into_iter()
+        .filter_map(|task| {
+            let got = selection_for_task(repo.path(), changed, task);
+            (!got.contains(selected)).then(|| format!("{task:?}: {got:?}"))
+        })
+        .collect();
+    assert!(failures.is_empty(), "{changed}: {}", failures.join("; "));
+}
+
+#[test]
+fn rust_crate_path_keeps_both_root_edges_when_no_tree_has_the_file_and_one_tree_is_unreadable() {
+    let lib = "const _: () = {\n    #[path = \"x.rs\"]\n    mod x;\n};\npub const R: u8 = 0;\n";
+    let main = "thread_local! {\n    static A: u8 = 0;\n}\nconst R: u8 = 0;\nfn main() {}\n";
+    let sources = [
+        ("appa/src/lib.rs", lib),
+        ("appa/src/main.rs", main),
+        ("appa/src/x.rs", CRATE_ITEM_TEST),
+    ];
+    assert_both_tasks_select(&sources, "appa/src/lib.rs", "appa/src/x.rs");
+    assert_both_tasks_select(&sources, "appa/src/main.rs", "appa/src/x.rs");
+}
+
+#[test]
+fn rust_crate_path_keeps_the_lib_edge_when_the_lib_declares_the_module_in_a_block() {
+    let lib = "const _: () = {\n    mod x;\n};\npub const R: u8 = 0;\n";
+    let sources = [
+        ("appa/src/lib.rs", lib),
+        (
+            "appa/src/main.rs",
+            "mod x;\nconst R: u8 = 0;\nfn main() {}\n",
+        ),
+        ("appa/src/x.rs", CRATE_ITEM_TEST),
+    ];
+    assert_both_tasks_select(&sources, "appa/src/lib.rs", "appa/src/x.rs");
+}
+
+#[test]
+fn rust_crate_path_keeps_the_lib_edge_when_the_lib_declares_the_module_in_a_function_body() {
+    let lib = "fn f() {\n    mod x;\n}\npub const R: u8 = 0;\n";
+    let sources = [
+        ("appa/src/lib.rs", lib),
+        (
+            "appa/src/main.rs",
+            "mod x;\nconst R: u8 = 0;\nfn main() {}\n",
+        ),
+        ("appa/src/x.rs", CRATE_ITEM_TEST),
+    ];
+    assert_both_tasks_select(&sources, "appa/src/lib.rs", "appa/src/x.rs");
+}
+
+#[test]
+fn rust_inline_module_with_a_raw_path_string_keeps_the_edge_to_its_nested_module() {
+    let sources = [
+        (
+            "appa/src/lib.rs",
+            "#[path = r\"w\"]\nmod w {\n    pub mod z;\n}\n\n#[cfg(test)]\nmod t {\n    #[test]\n    fn t() {\n        assert_eq!(crate::w::z::Z, 1);\n    }\n}\n",
+        ),
+        ("appa/src/w/z.rs", "pub const Z: u8 = 1;\n"),
+    ];
+    assert_both_tasks_select(&sources, "appa/src/w/z.rs", "appa/src/w/z.rs");
+    assert_both_tasks_select(&sources, "appa/src/w/z.rs", "appa/src/lib.rs");
+}
+
+#[test]
+fn rust_module_with_a_raw_path_string_keeps_the_edge_from_its_declarer() {
+    let sources = [
+        ("appa/src/lib.rs", "#[path = r\"x.rs\"]\npub mod y;\n"),
+        ("appa/src/x.rs", "pub const Z: u8 = 1;\n"),
+    ];
+    assert_both_tasks_select(&sources, "appa/src/x.rs", "appa/src/lib.rs");
+}
+
+#[test]
+fn rust_crate_path_keeps_the_lib_edge_when_a_cfg_attr_path_is_a_raw_string() {
+    for path in ["r\"x.rs\"", "r#\"x.rs\"#", "r##\"x.rs\"##"] {
+        for attr in ["cfg_attr(unix, path = ", "path = "] {
+            let close = if attr.starts_with("cfg_attr") {
+                ")"
+            } else {
+                ""
+            };
+            let lib = format!("#[{attr}{path}{close}]\nmod imp;\npub const R: u8 = 0;\n");
+            let sources = [
+                ("appa/src/lib.rs", lib.as_str()),
+                (
+                    "appa/src/main.rs",
+                    "mod x;\nconst R: u8 = 0;\nfn main() {}\n",
+                ),
+                ("appa/src/x.rs", CRATE_ITEM_TEST),
+                ("appa/src/imp.rs", "pub fn f() {}\n"),
+            ];
+            assert_both_tasks_select(&sources, "appa/src/lib.rs", "appa/src/x.rs");
+        }
+    }
+}
+
+#[test]
+fn rust_crate_path_keeps_the_lib_edge_when_an_attribute_macro_may_declare_the_module() {
+    for attribute in [
+        "#[declare_x]",
+        "#[declare_x(\"x\")]",
+        "#[some::declare_x]",
+        "#[cfg_attr(unix, declare_x)]",
+        "#[cfg_attr(unix, cfg_attr(unix, declare_x))]",
+        "#[derive(Debug)]\n#[declare_x]",
+    ] {
+        let lib = format!("{attribute}\nstruct S;\npub const R: u8 = 0;\n");
+        let sources = [
+            ("appa/src/lib.rs", lib.as_str()),
+            (
+                "appa/src/main.rs",
+                "mod x;\nconst R: u8 = 0;\nfn main() {}\n",
+            ),
+            ("appa/src/x.rs", CRATE_ITEM_TEST),
+        ];
+        assert_both_tasks_select(&sources, "appa/src/lib.rs", "appa/src/x.rs");
+    }
+}
+
+#[test]
+fn rust_crate_path_drops_the_other_root_edge_when_the_tree_has_only_builtin_attributes() {
+    let lib = "#[derive(Debug, Clone)]\n#[allow(dead_code)]\nstruct S;\n\n#[cfg(test)]\n#[cfg_attr(unix, allow(unused))]\nmod t {\n    #[test]\n    #[ignore]\n    fn f() {}\n}\n\n#[inline]\n#[must_use]\n#[cfg_attr(unix, doc = \"a, b\")]\nfn g() {}\n\npub const R: u8 = 0;\n";
+    let sources = [
+        ("appa/src/lib.rs", lib),
+        (
+            "appa/src/main.rs",
+            "mod x;\nconst R: u8 = 0;\nfn main() {}\n",
+        ),
+        ("appa/src/x.rs", CRATE_ITEM_TEST),
+    ];
+    let repo = workspace(&sources);
+    for task in [Some("test"), None] {
+        let by_lib = selection_for_task(repo.path(), "appa/src/lib.rs", task);
+        assert!(!by_lib.contains("appa/src/x.rs"), "{task:?}: {by_lib:?}");
+    }
+}

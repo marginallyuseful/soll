@@ -4,10 +4,21 @@ use std::collections::{BTreeMap, HashMap};
 
 use common::collect_for_test;
 use soll_core::{DiagnosticBag, FileId, Interner, RootRelativePath};
-use soll_facts::custom::rust_path_refs::{RustPathRefCollector, RUST_PATH_REFS};
+use soll_facts::custom::rust_path_refs::{RustPathRefCollector, RUST_PATH_REFS, RUST_TREE_ITEMS};
 use soll_facts::custom::traits::{AstContext, CollectorContext};
 
 fn path_refs(source: &str) -> BTreeMap<String, String> {
+    collected(source, &RUST_PATH_REFS)
+}
+
+fn tree_items(source: &str) -> BTreeMap<String, String> {
+    collected(source, &RUST_TREE_ITEMS)
+}
+
+fn collected(
+    source: &str,
+    key: &soll_core::AnnotationKey<HashMap<String, String>>,
+) -> BTreeMap<String, String> {
     let mut parser = tree_sitter::Parser::new();
     parser
         .set_language(&tree_sitter_rust::LANGUAGE.into())
@@ -30,7 +41,7 @@ fn path_refs(source: &str) -> BTreeMap<String, String> {
         &mut interner,
         &mut diagnostics,
     );
-    let refs: HashMap<String, String> = output.annotations.get(&RUST_PATH_REFS).unwrap_or_default();
+    let refs: HashMap<String, String> = output.annotations.get(key).unwrap_or_default();
     refs.into_iter().collect()
 }
 
@@ -291,4 +302,62 @@ fn rust_path_refs_record_the_path_after_a_bracketed_type() {
     let found = path_refs("fn t() { <T>::a::b(); let _: Vec<basec::util::T> = <T>::x::y(); }");
 
     assert_eq!(found, refs(&[("basec::util::T", "ExternCrate")]));
+}
+
+#[test]
+fn rust_tree_items_record_file_modules_nested_modules_and_item_macro_calls() {
+    let found = tree_items(
+        "mod a;\nmod inline {\n    mod b;\n    m! {}\n}\nd!();\ncfg_if::cfg_if! {}\nfn f() {\n    println!();\n    mod c;\n}\n",
+    );
+
+    assert_eq!(
+        found,
+        refs(&[
+            ("Mod:a", "Mod"),
+            ("Nested:b", "Mod"),
+            ("Nested:c", "Mod"),
+            ("Item:m", "Macro"),
+            ("Item:d", "Macro"),
+            ("Item:cfg_if", "Macro"),
+        ])
+    );
+}
+
+#[test]
+fn rust_tree_items_are_empty_for_a_file_without_modules_or_item_macros() {
+    let found = tree_items("fn f() {\n    println!(\"{}\", vec![1].len());\n}\n");
+
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn rust_tree_items_record_a_module_in_a_block_and_in_a_function_body_as_nested() {
+    let found = tree_items(
+        "const _: () = {\n    mod a;\n};\nfn f() {\n    mod b;\n}\nmod c {\n    fn g() {\n        mod d;\n    }\n}\n",
+    );
+
+    let keys: Vec<&str> = found.keys().map(String::as_str).collect();
+    assert_eq!(keys, ["Nested:a", "Nested:b", "Nested:d"]);
+}
+
+#[test]
+fn rust_tree_items_record_an_attribute_that_is_not_built_in() {
+    let found = tree_items(
+        "#[declare_x]\nstruct A;\n#[a::b(\"c, d\")]\nfn f() {}\n#[cfg_attr(unix, cfg_attr(unix, e))]\nstruct B;\nmod m {\n    #[tokio::test]\n    async fn t() {}\n}\n",
+    );
+
+    let keys: Vec<&str> = found.keys().map(String::as_str).collect();
+    assert_eq!(
+        keys,
+        ["Attr:a::b", "Attr:declare_x", "Attr:e", "Attr:tokio::test"]
+    );
+}
+
+#[test]
+fn rust_tree_items_ignore_built_in_attributes_and_tool_attributes() {
+    let found = tree_items(
+        "#![allow(unused)]\n#[derive(Debug)]\n#[repr(C)]\n#[cfg(test)]\n#[cfg_attr(unix, doc = \"a, b\")]\n#[cfg_attr(unix, path = \"x.rs\")]\n#[rustfmt::skip]\n#[clippy::needless_range_loop]\n#[inline]\n#[must_use]\n#[test]\nfn f() {}\n",
+    );
+
+    assert!(found.is_empty(), "{found:?}");
 }
