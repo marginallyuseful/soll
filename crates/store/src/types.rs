@@ -152,10 +152,20 @@ use serde::{Deserialize, Serialize};
 /// - v60: The `rust.path_refs` fact also has a path that starts with a crate name in the argument
 ///   of a macro, in a `macro_rules!` body and in a derive list. Facts and graphs of v59 are
 ///   discarded.
-/// - v61: A Rust `use crate::..` declaration that no file path resolves, for example a path through
-///   a `#[path]` module, has an edge to the crate root that declares the module tree. The edge
-///   comes from the graph. No stored fact changes. Graphs of v60 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 61;
+/// - v61: A Vitest config that returns from a loop body has the include, setup and config
+///   references of that return. A config with several returns keeps a typecheck or benchmark
+///   exclude pattern only when every return has it. The `vitest_config` fact changes, so
+///   FACTS_EXTRACTION_VERSION is 30. Facts and graphs of v60 are discarded.
+/// - v62: A Playwright spec has an edge to the config that names its test directory. Graphs of
+///   v61 are discarded.
+/// - v63: The Jest extension order also applies to a repository with a dependency on a package that
+///   runs Jest (`react-scripts`, `@craco/craco`, `@nx/jest`, `@swc/jest`, `@angular-builders/jest`,
+///   `@react-native/jest-preset`) and to a `package.json` that starts with a byte order mark. Each
+///   name that turned the order on before still turns it on. Graphs of v62 are discarded.
+/// - v64: A Rust `use crate::..` declaration that no file path resolves, for example a path through
+///   a `#[path]` module, has an edge to the file of the deepest module that the path reaches. The
+///   edge comes from the graph. No stored fact changes. Graphs of v63 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 64;
 
 /// A single key-value annotation entry in the cached format.
 ///
