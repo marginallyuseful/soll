@@ -167,7 +167,9 @@ use serde::{Deserialize, Serialize};
 /// - v65: A Rust `use crate::..` declaration that no file path resolves, for example a path through
 ///   a `#[path]` module, has an edge to the file of the deepest module that the path reaches. The
 ///   edge comes from the graph. No stored fact changes. Graphs of v64 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 65;
+/// - v71: A Sass file with `meta.load-css($url: ...)` or `meta.load_css(...)` has the load
+///   specifier in `stylesheet.loads`. Facts and graphs of v70 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 71;
 
 /// A single key-value annotation entry in the cached format.
 ///

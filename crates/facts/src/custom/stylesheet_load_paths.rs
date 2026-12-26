@@ -4,12 +4,13 @@ use std::path::{Path, PathBuf};
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    Argument, ArrayExpressionElement, Expression, ObjectExpression, ObjectProperty,
-    ObjectPropertyKind,
+    Argument, ArrayExpressionElement, AssignmentExpression, BindingProperty,
+    ComputedMemberExpression, Expression, IdentifierReference, ObjectExpression, ObjectProperty,
+    ObjectPropertyKind, StaticMemberExpression,
 };
 use oxc_ast_visit::{walk, Visit};
 use oxc_parser::Parser;
-use oxc_span::SourceType;
+use oxc_span::{GetSpan, SourceType, Span};
 use soll_core::normalize_path;
 
 /// Returns the Sass and Less load paths that a Vite or Vitest config names in `css.preprocessorOptions`.
@@ -17,42 +18,127 @@ use soll_core::normalize_path;
 /// An entry is `<dialect>:<path>` with the path relative to the directory of the config,
 /// or `!<dialect>:<source text>` for a value that is not a static path.
 pub fn stylesheet_load_paths(path: &str, source: &str) -> Vec<String> {
+    visit_config(path, source).entries
+}
+
+/// Returns whether code in a config has a property named `preprocessorOptions`.
+/// A comment or a string with that name gives `false`.
+pub fn names_preprocessor_options(path: &str, source: &str) -> bool {
+    visit_config(path, source).named
+}
+
+fn visit_config<'s>(path: &str, source: &'s str) -> OptionsVisitor<'s> {
     let allocator = Allocator::default();
     let source_type = SourceType::from_path(path).unwrap_or_else(|_| SourceType::ts());
     let parsed = Parser::new(&allocator, source, source_type).parse();
     let mut visitor = OptionsVisitor {
         source,
         entries: Vec::new(),
+        named: false,
+        parents: Vec::new(),
+        literal_targets: Vec::new(),
     };
     visitor.visit_program(&parsed.program);
-    visitor.entries
+    visitor
 }
 
+const NOT_CSS_OPTION_PATHS: [&[&str]; 2] = [&["build", "lib", "entry"], &["esbuild", "loader"]];
+
 const TEXT_LIMIT: usize = 80;
+
+const OPTIONS_NAME: &str = "preprocessorOptions";
 
 struct OptionsVisitor<'s> {
     source: &'s str,
     entries: Vec<String>,
+    named: bool,
+    parents: Vec<String>,
+    literal_targets: Vec<Span>,
 }
 
 impl<'a> Visit<'a> for OptionsVisitor<'_> {
     fn visit_object_property(&mut self, property: &ObjectProperty<'a>) {
-        match property.key.static_name().as_deref() {
-            Some("preprocessorOptions") => self.read_options(&property.value),
+        let name = property.key.static_name();
+        match name.as_deref() {
+            Some("preprocessorOptions") => {
+                self.named |= !is_literal(&property.value);
+                self.read_options(&property.value);
+            }
             Some("css")
-                if matches!(
-                    property.value,
-                    Expression::Identifier(_)
-                        | Expression::StaticMemberExpression(_)
-                        | Expression::CallExpression(_)
-                ) =>
+                if !NOT_CSS_OPTION_PATHS
+                    .iter()
+                    .any(|path| self.parents == *path)
+                    && matches!(
+                        property.value,
+                        Expression::Identifier(_)
+                            | Expression::StaticMemberExpression(_)
+                            | Expression::CallExpression(_)
+                    ) =>
             {
                 self.computed("scss", &property.value);
             }
             _ => {}
         }
+        self.parents
+            .push(name.map_or_else(String::new, |name| name.into_owned()));
         walk::walk_object_property(self, property);
+        self.parents.pop();
     }
+
+    fn visit_assignment_expression(&mut self, assignment: &AssignmentExpression<'a>) {
+        let target = assignment.left.as_member_expression().or_else(|| {
+            assignment
+                .left
+                .get_expression()
+                .and_then(|inner| inner.get_inner_expression().as_member_expression())
+        });
+        if let Some(member) = target {
+            if member.static_property_name() == Some(OPTIONS_NAME) && is_literal(&assignment.right)
+            {
+                self.literal_targets.push(member.span());
+            }
+        }
+        walk::walk_assignment_expression(self, assignment);
+    }
+
+    fn visit_static_member_expression(&mut self, member: &StaticMemberExpression<'a>) {
+        if member.property.name == OPTIONS_NAME && !self.literal_targets.contains(&member.span) {
+            self.named = true;
+        }
+        walk::walk_static_member_expression(self, member);
+    }
+
+    fn visit_computed_member_expression(&mut self, member: &ComputedMemberExpression<'a>) {
+        if member
+            .static_property_name()
+            .is_some_and(|name| name == OPTIONS_NAME)
+            && !self.literal_targets.contains(&member.span)
+        {
+            self.named = true;
+        }
+        walk::walk_computed_member_expression(self, member);
+    }
+
+    fn visit_binding_property(&mut self, property: &BindingProperty<'a>) {
+        let name = property.key.static_name();
+        self.named |= name.as_deref() == Some(OPTIONS_NAME);
+        walk::walk_binding_property(self, property);
+    }
+
+    fn visit_identifier_reference(&mut self, identifier: &IdentifierReference<'a>) {
+        self.named |= identifier.name == OPTIONS_NAME;
+    }
+}
+
+fn is_literal(expression: &Expression<'_>) -> bool {
+    matches!(
+        expression,
+        Expression::BooleanLiteral(_)
+            | Expression::NullLiteral(_)
+            | Expression::NumericLiteral(_)
+            | Expression::BigIntLiteral(_)
+            | Expression::StringLiteral(_)
+    )
 }
 
 impl OptionsVisitor<'_> {

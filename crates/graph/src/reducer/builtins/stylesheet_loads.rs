@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 
 use soll_core::path::normalize_path;
 use soll_core::{Diagnostic, ErrorCode, FileId, ModuleSpecifier};
-use soll_facts::custom::stylesheet_load_paths::stylesheet_load_paths;
+use soll_facts::custom::stylesheet_load_paths::{
+    names_preprocessor_options, stylesheet_load_paths,
+};
 use soll_facts::stylesheet::{Dialect, IMPORT_MARK, STYLESHEET_LOADS};
 
 use crate::reducer::traits::GraphReducer;
@@ -57,10 +59,10 @@ impl GraphReducer for StylesheetLoadEdgeReducer {
             .iter()
             .map(|(_, path, _)| parent_of(path))
             .collect();
-        let configs = config_paths(ctx, &directories);
         if stylesheets.is_empty() {
             return;
         }
+        let configs = config_paths(ctx, &directories);
         for (from, path, loads) in &stylesheets {
             let Some(dialect) = Dialect::of_path(path) else {
                 continue;
@@ -93,12 +95,12 @@ fn config_paths(
     stylesheet_directories: &[String],
 ) -> Vec<ConfigPaths> {
     let mut found: Vec<(String, Vec<String>)> = Vec::new();
-    let mut unread: Vec<String> = Vec::new();
+    let mut unread: Vec<(String, bool)> = Vec::new();
     for (_, fact) in ctx.facts.iter() {
         let path = fact.path.as_str();
         let name = path.rsplit('/').next().unwrap_or(path);
         let read = name.starts_with("vite.config.") || name.starts_with("vitest.config.");
-        let other = !read && name.starts_with("vite") && name.contains(".config.");
+        let other = !read && (name.starts_with("vitest.workspace.") || name.contains(".config."));
         if !(read || other) {
             continue;
         }
@@ -106,8 +108,8 @@ fn config_paths(
             continue;
         };
         if other {
-            if source.contains("preprocessorOptions") {
-                unread.push(path.to_owned());
+            if source.contains("preprocessorOptions") && names_preprocessor_options(path, &source) {
+                unread.push((path.to_owned(), !name.starts_with("vite")));
             }
             continue;
         }
@@ -117,11 +119,12 @@ fn config_paths(
         }
     }
     unread.sort();
-    for file in unread {
+    for (file, root_unknown) in unread {
         let directory = parent_of(&file);
-        if !stylesheet_directories
-            .iter()
-            .any(|stylesheet| is_below(stylesheet, &directory))
+        if !root_unknown
+            && !stylesheet_directories
+                .iter()
+                .any(|stylesheet| is_below(stylesheet, &directory))
         {
             continue;
         }
