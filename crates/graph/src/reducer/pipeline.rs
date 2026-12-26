@@ -794,7 +794,7 @@ fn loaded_javascript_files(specifier: &str, importer: &Path, resolved: &str) -> 
         .find(['?', '#'])
         .map_or(specifier, |at| &specifier[..at]);
     let Some(base) = resolve_relative_base(path, importer) else {
-        return Vec::new();
+        return siblings_of_resolved_file(resolved);
     };
     if JAVASCRIPT_EXTENSIONS
         .iter()
@@ -812,11 +812,29 @@ fn loaded_javascript_files(specifier: &str, importer: &Path, resolved: &str) -> 
     }) else {
         return Vec::new();
     };
+    siblings_with_stem(&stem, &extension)
+}
+
+fn siblings_with_stem(stem: &str, extension: &str) -> Vec<String> {
     [".d.ts", ".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx"]
         .into_iter()
-        .filter(|sibling| loader_can_take_before(sibling, &extension))
+        .filter(|sibling| loader_can_take_before(sibling, extension))
         .map(|sibling| format!("{stem}{sibling}"))
         .collect()
+}
+
+fn siblings_of_resolved_file(resolved: &str) -> Vec<String> {
+    if resolved.contains("node_modules/") {
+        return Vec::new();
+    }
+    [".d.ts", ".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx"]
+        .into_iter()
+        .find_map(|extension| {
+            resolved
+                .strip_suffix(extension)
+                .map(|stem| siblings_with_stem(stem, extension))
+        })
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
