@@ -308,7 +308,8 @@ impl LanguageParser for RustParser {
                         let name = child
                             .child_by_field_name("name")
                             .and_then(|node| node.utf8_text(source_bytes).ok());
-                        if let (Some(name), None) = (name, find_path_override(&attrs, source_bytes))
+                        if let (Some(name), None) =
+                            (name, find_path_override(&attrs, source_bytes, false))
                         {
                             for nested in inline_mod_declarations(body, name, source_bytes) {
                                 rust_kinds.insert(
@@ -516,7 +517,7 @@ fn inline_mod_declarations(
             };
             let attrs = outer_attributes(&items, idx);
             match item.child_by_field_name("body") {
-                Some(inner) if find_path_override(&attrs, source).is_none() => {
+                Some(inner) if find_path_override(&attrs, source, false).is_none() => {
                     pending.push((inner, format!("{block_prefix}::{name}")));
                 }
                 Some(_) => {}
@@ -641,7 +642,11 @@ fn find_cfg_condition(attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Option<
 /// The path value is the content of the string literal — e.g. for
 /// `#[path = "custom_path.rs"]` the returned string is `"custom_path.rs"` (no
 /// surrounding quote characters).
-fn find_path_override(attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Option<String> {
+fn find_path_override(
+    attrs: &[tree_sitter::Node<'_>],
+    source: &[u8],
+    read_raw: bool,
+) -> Option<String> {
     for attr_item in attrs {
         // Collect children of the attribute_item to find the inner `attribute` node.
         let attr_item_children: Vec<tree_sitter::Node<'_>> = {
@@ -674,7 +679,7 @@ fn find_path_override(attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Option<
 
         // Find the string_literal child — it holds the path value.
         for sibling in &attr_children {
-            if sibling.kind() == "raw_string_literal" {
+            if read_raw && sibling.kind() == "raw_string_literal" {
                 return raw_string_value(*sibling, source);
             }
             if sibling.kind() == "string_literal" {
@@ -709,7 +714,7 @@ fn raw_string_value(node: tree_sitter::Node<'_>, source: &[u8]) -> Option<String
 }
 
 fn path_override_entries(attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Vec<String> {
-    if let Some(path) = find_path_override(attrs, source) {
+    if let Some(path) = find_path_override(attrs, source, true) {
         return vec![path];
     }
     let mut entries = vec![String::new()];

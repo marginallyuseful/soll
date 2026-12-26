@@ -1596,6 +1596,28 @@ fn rust_crate_path_keeps_the_lib_edge_when_the_lib_declares_the_module_in_a_func
 }
 
 #[test]
+fn rust_inline_module_with_a_raw_path_string_keeps_the_edge_to_its_nested_module() {
+    let sources = [
+        (
+            "appa/src/lib.rs",
+            "#[path = r\"w\"]\nmod w {\n    pub mod z;\n}\n\n#[cfg(test)]\nmod t {\n    #[test]\n    fn t() {\n        assert_eq!(crate::w::z::Z, 1);\n    }\n}\n",
+        ),
+        ("appa/src/w/z.rs", "pub const Z: u8 = 1;\n"),
+    ];
+    assert_both_tasks_select(&sources, "appa/src/w/z.rs", "appa/src/w/z.rs");
+    assert_both_tasks_select(&sources, "appa/src/w/z.rs", "appa/src/lib.rs");
+}
+
+#[test]
+fn rust_module_with_a_raw_path_string_keeps_the_edge_from_its_declarer() {
+    let sources = [
+        ("appa/src/lib.rs", "#[path = r\"x.rs\"]\npub mod y;\n"),
+        ("appa/src/x.rs", "pub const Z: u8 = 1;\n"),
+    ];
+    assert_both_tasks_select(&sources, "appa/src/x.rs", "appa/src/lib.rs");
+}
+
+#[test]
 fn rust_crate_path_keeps_the_lib_edge_when_a_cfg_attr_path_is_a_raw_string() {
     for path in ["r\"x.rs\"", "r#\"x.rs\"#", "r##\"x.rs\"##"] {
         for attr in ["cfg_attr(unix, path = ", "path = "] {
