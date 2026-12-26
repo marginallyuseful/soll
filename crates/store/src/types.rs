@@ -70,7 +70,9 @@ use serde::{Deserialize, Serialize};
 ///   discarded.
 /// - v28: A literal path to compiled JavaScript output gives an edge to its TypeScript source.
 ///   Facts and graphs of v27 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 28;
+/// - v29: A TypeScript `import x = require(...)` declaration is a module edge. Facts and graphs of
+///   v28 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 29;
 
 /// A single key-value annotation entry in the cached format.
 ///
