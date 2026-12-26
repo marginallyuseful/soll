@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use soll_core::{path::normalize_path, vfs::Vfs};
@@ -230,6 +230,7 @@ const SKIPPED_DIRECTORIES: &[&str] = &["target", "node_modules"];
 pub struct VersionReaders {
     pub own: Option<String>,
     pub workspace: Option<String>,
+    pub shared: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -976,6 +977,259 @@ fn single_literal(tokens: &[Token], open: usize) -> Option<&str> {
     }
 }
 
+struct UseLeaf {
+    path: Vec<String>,
+    alias: Option<String>,
+    glob: bool,
+}
+
+fn parse_use_tree(
+    tokens: &[Token],
+    index: &mut usize,
+    end: usize,
+    prefix: Vec<String>,
+    leaves: &mut Vec<UseLeaf>,
+) -> bool {
+    let mut path = prefix;
+    if is_punct(tokens.get(*index), "::") {
+        *index += 1;
+    }
+    loop {
+        if *index >= end {
+            return false;
+        }
+        match &tokens[*index] {
+            Token::Ident(name) if name != "as" => {
+                path.push(name.clone());
+                *index += 1;
+                if is_punct(tokens.get(*index), "::") {
+                    *index += 1;
+                    continue;
+                }
+                let mut alias = None;
+                if ident(tokens.get(*index)) == Some("as") {
+                    let Some(name) = ident(tokens.get(*index + 1)) else {
+                        return false;
+                    };
+                    alias = Some(name.to_string());
+                    *index += 2;
+                }
+                leaves.push(UseLeaf {
+                    path,
+                    alias,
+                    glob: false,
+                });
+                return true;
+            }
+            Token::Punct(text) if text == "*" => {
+                *index += 1;
+                leaves.push(UseLeaf {
+                    path,
+                    alias: None,
+                    glob: true,
+                });
+                return true;
+            }
+            Token::Punct(text) if text == "{" => {
+                let close = group_end(tokens, *index);
+                if close >= end {
+                    return false;
+                }
+                *index += 1;
+                while *index < close {
+                    if !parse_use_tree(tokens, index, close, path.clone(), leaves) {
+                        return false;
+                    }
+                    if is_punct(tokens.get(*index), ",") {
+                        *index += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if *index != close {
+                    return false;
+                }
+                *index = close + 1;
+                return true;
+            }
+            _ => return false,
+        }
+    }
+}
+
+const FILE_MODULES: &[&str] = &["fs", "io", "File", "OpenOptions"];
+
+fn is_file_path(path: &[String]) -> bool {
+    let Some(root) = path.first() else {
+        return false;
+    };
+    if matches!(root.as_str(), "crate" | "self" | "super") {
+        return false;
+    }
+    path.iter()
+        .any(|segment| FILE_MODULES.contains(&segment.as_str()))
+        || path
+            .last()
+            .is_some_and(|last| FILE_READ_FUNCTIONS.contains(&last.as_str()))
+}
+
+#[derive(Default)]
+struct UseNames {
+    bound: BTreeMap<String, String>,
+    unresolved: bool,
+    exported: bool,
+}
+
+fn is_public_use(tokens: &[Token], index: usize) -> bool {
+    match index.checked_sub(1).and_then(|before| tokens.get(before)) {
+        Some(Token::Ident(word)) => word == "pub",
+        Some(Token::Punct(close)) if close == ")" => tokens[..index - 1]
+            .iter()
+            .rposition(|token| is_punct(Some(token), "("))
+            .is_some_and(|open| {
+                ident(open.checked_sub(1).and_then(|b| tokens.get(b))) == Some("pub")
+            }),
+        _ => false,
+    }
+}
+
+fn is_use_start(tokens: &[Token], index: usize) -> bool {
+    if ident(tokens.get(index)) != Some("use") {
+        return false;
+    }
+    match index.checked_sub(1).and_then(|before| tokens.get(before)) {
+        None => true,
+        Some(Token::Ident(word)) => word == "pub",
+        Some(Token::Punct(text)) => matches!(text.as_str(), ";" | "{" | "}" | "]" | ")"),
+        Some(Token::Str(_)) => false,
+    }
+}
+
+fn use_names(tokens: &[Token]) -> UseNames {
+    let mut names = UseNames::default();
+    for index in 0..tokens.len() {
+        if !is_use_start(tokens, index) {
+            continue;
+        }
+        let end = tokens[index..]
+            .iter()
+            .position(|token| is_punct(Some(token), ";"))
+            .map_or(tokens.len(), |offset| index + offset);
+        let public = is_public_use(tokens, index);
+        let mut leaves = Vec::new();
+        let mut cursor = index + 1;
+        if !parse_use_tree(tokens, &mut cursor, end, Vec::new(), &mut leaves) || cursor != end {
+            names.unresolved = true;
+            continue;
+        }
+        for mut leaf in leaves {
+            if leaf.path.len() > 1 && leaf.path.last().is_some_and(|last| last == "self") {
+                leaf.path.pop();
+            }
+            if leaf.glob {
+                let module = leaf
+                    .path
+                    .last()
+                    .is_some_and(|last| matches!(last.as_str(), "fs" | "io"));
+                if module && is_file_path(&leaf.path) {
+                    names.unresolved = true;
+                }
+                continue;
+            }
+            if !is_file_path(&leaf.path) {
+                continue;
+            }
+            names.exported |= public;
+            let original = leaf.path.last().cloned().unwrap_or_default();
+            let bound = leaf.alias.unwrap_or_else(|| original.clone());
+            if bound != "_" {
+                names.bound.insert(bound, original);
+            }
+        }
+    }
+    names
+}
+
+fn skip_generics(tokens: &[Token], open: usize) -> usize {
+    let mut depth = 0;
+    for (offset, token) in tokens[open..].iter().enumerate() {
+        match token {
+            Token::Punct(text) if text == "<" => depth += 1,
+            Token::Punct(text) if text == ">" => {
+                depth -= 1;
+                if depth == 0 {
+                    return open + offset + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    tokens.len()
+}
+
+fn mentions_unresolved_file_name(tokens: &[Token], bound: &BTreeMap<String, String>) -> bool {
+    for (index, token) in tokens.iter().enumerate() {
+        let Token::Ident(name) = token else {
+            continue;
+        };
+        let Some(original) = bound.get(name) else {
+            continue;
+        };
+        let declared = match index.checked_sub(1).and_then(|before| tokens.get(before)) {
+            Some(Token::Punct(text)) => matches!(text.as_str(), "." | "::"),
+            Some(Token::Ident(word)) => matches!(
+                word.as_str(),
+                "fn" | "let"
+                    | "mut"
+                    | "struct"
+                    | "enum"
+                    | "mod"
+                    | "trait"
+                    | "type"
+                    | "const"
+                    | "static"
+                    | "as"
+            ),
+            _ => false,
+        };
+        if declared || is_inside_use(tokens, index) {
+            continue;
+        }
+        let (segments, mut after) = path_at(tokens, index);
+        if after > 0 && is_punct(tokens.get(after - 1), "::") {
+            if is_punct(tokens.get(after), "<") {
+                after = skip_generics(tokens, after);
+            } else {
+                continue;
+            }
+        }
+        let last = if segments.len() > 1 {
+            segments.last().unwrap_or(original)
+        } else {
+            original
+        };
+        if is_punct(tokens.get(after), "(") {
+            let reads = FILE_READ_FUNCTIONS.contains(&last.as_str());
+            if reads
+                && !is_punct(tokens.get(after + 1), ")")
+                && single_literal(tokens, after).is_none()
+            {
+                return true;
+            }
+            continue;
+        }
+        let module = segments.len() == 1 && matches!(original.as_str(), "fs" | "io");
+        let value = last
+            .chars()
+            .next()
+            .is_some_and(|first| !first.is_uppercase());
+        if value && !module {
+            return true;
+        }
+    }
+    false
+}
+
 fn module_candidates(file: &Path, name: &str) -> Vec<PathBuf> {
     let parent = file.parent().unwrap_or(Path::new(""));
     let mut dirs = vec![parent.to_path_buf()];
@@ -998,6 +1252,8 @@ fn unproven_reference(
     member_dir: &Path,
     member_dirs: &[PathBuf],
     scanned: &BTreeSet<PathBuf>,
+    names: &UseNames,
+    bound: &BTreeMap<String, String>,
 ) -> Option<String> {
     let shown = file.display();
     let parent = file.parent().unwrap_or(Path::new(""));
@@ -1066,6 +1322,16 @@ fn unproven_reference(
                 "{shown} reads a file with a path that the scan cannot resolve"
             ));
         }
+    }
+    if names.unresolved {
+        return Some(format!(
+            "{shown} imports a name that the scan cannot resolve from a file module"
+        ));
+    }
+    if mentions_unresolved_file_name(tokens, bound) {
+        return Some(format!(
+            "{shown} uses an imported file name other than in a call with a literal path"
+        ));
     }
     None
 }
@@ -1185,9 +1451,28 @@ pub fn version_readers(
         .iter()
         .flat_map(|(_, lexed)| file_access_macros(&lexed.tokens))
         .collect();
-    for (file, lexed) in &lexed {
+    let uses: Vec<UseNames> = lexed
+        .iter()
+        .map(|(_, lexed)| use_names(&lexed.tokens))
+        .collect();
+    let bound: BTreeMap<String, String> =
+        uses.iter().flat_map(|names| names.bound.clone()).collect();
+    for ((file, lexed), names) in lexed.iter().zip(&uses) {
+        if names.exported && readers.shared.is_none() {
+            let reason = format!("{} re-exports an imported file name", file.display());
+            readers.shared = Some(reason.clone());
+            unproven.get_or_insert(reason);
+        }
         if unproven.is_none() {
-            unproven = unproven_reference(&lexed.tokens, file, member_dir, member_dirs, &scanned);
+            unproven = unproven_reference(
+                &lexed.tokens,
+                file,
+                member_dir,
+                member_dirs,
+                &scanned,
+                names,
+                &bound,
+            );
         }
         let found = source_readers(
             lexed,

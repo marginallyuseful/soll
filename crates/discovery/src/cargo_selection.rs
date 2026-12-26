@@ -1311,11 +1311,14 @@ impl Workspace<'_> {
             }
         }
         for (name, dir) in &self.names {
-            if self
-                .readers_of(name)
-                .is_some_and(|readers| readers.workspace.is_some())
-            {
+            let Some(readers) = self.readers_of(name) else {
+                continue;
+            };
+            if readers.workspace.is_some() {
                 starts.own_dirs.insert(dir.clone());
+            }
+            if readers.shared.is_some() {
+                starts.members.insert(name.clone());
             }
         }
     }
