@@ -532,6 +532,14 @@ fn a_local_function_with_a_read_name_and_a_type_mention_do_not_keep_an_unrelated
     assert_dropped_in_both_tasks(files, "c/src/lib.rs");
 }
 
+#[test]
+fn a_macro_that_imports_from_its_own_crate_does_not_keep_an_unrelated_member() {
+    let files = lock_reader_in_c(
+        "macro_rules! bring {\n    () => {\n        use $crate::utils::error::*;\n    };\n}\n\n#[test]\nfn r() {\n    assert_eq!(1, 1);\n}",
+    );
+    assert_dropped_in_both_tasks(files, "c/src/lib.rs");
+}
+
 fn two_registry_dependencies(x: &str, y: &str) -> String {
     lock(
         &[
