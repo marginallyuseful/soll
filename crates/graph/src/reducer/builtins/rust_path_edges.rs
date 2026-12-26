@@ -211,7 +211,7 @@ fn add_edges(
                 resolved.extend(target_module_files(
                     ctx,
                     resolver,
-                    &mut cache.probes,
+                    cache,
                     &target_dirs,
                     specifier,
                     &from_abs,
@@ -221,14 +221,7 @@ fn add_edges(
         push_targets(ctx, item, resolved, &mut targets);
     }
     for specifier in &item.crate_uses {
-        let files = target_module_files(
-            ctx,
-            resolver,
-            &mut cache.probes,
-            &target_dirs,
-            specifier,
-            &from_abs,
-        );
+        let files = target_module_files(ctx, resolver, cache, &target_dirs, specifier, &from_abs);
         push_targets(ctx, item, files, &mut targets);
     }
     for to in targets {
@@ -290,6 +283,7 @@ struct TargetCache {
     indexes: HashMap<PathBuf, Arc<TargetIndex>>,
     group_ids: HashMap<(PathBuf, Vec<usize>), usize>,
     probes: HashMap<ProbeKey, Option<(PathBuf, FileId)>>,
+    declared: HashMap<(usize, String), Option<PathBuf>>,
     module_files: HashMap<(usize, String), Vec<PathBuf>>,
     decls: Declarations,
 }
@@ -359,42 +353,48 @@ fn target_dirs_of(
 fn target_module_files(
     ctx: &mut ReducerContext<'_>,
     resolver: &RustResolver,
-    probes: &mut HashMap<ProbeKey, Option<(PathBuf, FileId)>>,
+    cache: &mut TargetCache,
     targets: &TargetDirs,
     specifier: &str,
     from_abs: &Path,
 ) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = Vec::new();
     for group in &targets.groups {
-        let key = (group.dir.clone(), specifier.to_owned());
-        if !probes.contains_key(&key) {
-            let found = match resolver.resolve_crate_relative_from(
-                &group.dir,
-                specifier,
-                from_abs,
-                ctx.interner,
-                ctx.vfs,
-            ) {
-                Ok(ResolvedModule::Source { path, .. }) => {
-                    RootRelativePath::from_absolute(&normalize_path(&path), ctx.root)
-                        .and_then(|rel| ctx.interner.lookup(rel.as_str()))
-                        .map(|id| (path, FileId::new(id)))
-                }
-                _ => None,
-            };
-            probes.insert(key.clone(), found);
+        let declared_key = (group.id, specifier.to_owned());
+        if !cache.declared.contains_key(&declared_key) {
+            let key = (group.dir.clone(), specifier.to_owned());
+            if !cache.probes.contains_key(&key) {
+                let found = match resolver.resolve_crate_relative_from(
+                    &group.dir,
+                    specifier,
+                    from_abs,
+                    ctx.interner,
+                    ctx.vfs,
+                ) {
+                    Ok(ResolvedModule::Source { path, .. }) => {
+                        RootRelativePath::from_absolute(&normalize_path(&path), ctx.root)
+                            .and_then(|rel| ctx.interner.lookup(rel.as_str()))
+                            .map(|id| (path, FileId::new(id)))
+                    }
+                    _ => None,
+                };
+                cache.probes.insert(key.clone(), found);
+            }
+            let declared = cache.probes[&key].as_ref().filter(|(_, id)| {
+                targets.index.by_file.get(id).is_some_and(|owners| {
+                    group
+                        .roots
+                        .iter()
+                        .any(|root| owners.binary_search(root).is_ok())
+                })
+            });
+            let declared = declared.map(|(path, _)| path.clone());
+            cache.declared.insert(declared_key.clone(), declared);
         }
-        let Some((path, id)) = &probes[&key] else {
-            continue;
-        };
-        let declared = targets.index.by_file.get(id).is_some_and(|owners| {
-            group
-                .roots
-                .iter()
-                .any(|root| owners.binary_search(root).is_ok())
-        });
-        if declared && !files.contains(path) {
-            files.push(path.clone());
+        if let Some(path) = &cache.declared[&declared_key] {
+            if !files.contains(path) {
+                files.push(path.clone());
+            }
         }
     }
     files
