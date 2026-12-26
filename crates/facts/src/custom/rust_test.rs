@@ -24,6 +24,7 @@
 //! without re-parsing the source.
 
 use soll_core::{category::Language, AnnotationKey, DiagnosticBag, Interner, TypeTag};
+use soll_parser::rust::outer_attributes;
 
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector,
@@ -328,10 +329,9 @@ fn detect_test_module(root: &tree_sitter::Node<'_>, source: &[u8]) -> bool {
 
 /// Counts the total number of `#[test]` function items anywhere in the tree.
 ///
-/// Visits all nodes with an explicit stack. A `function_item` counts when an
-/// `attribute_item` among the contiguous `attribute_item` siblings before it is a test
-/// attribute. An attribute is a test attribute when the last segment of its path is
-/// `test`, `rstest`, `test_case` or `wasm_bindgen_test`, or when it is a `cfg_attr` of
+/// Visits all nodes with an explicit stack. A `function_item` counts when one of its outer
+/// attributes is a test attribute. An attribute is a test attribute when the last segment of
+/// its path is `test`, `rstest`, `test_case` or `wasm_bindgen_test`, or when it is a `cfg_attr` of
 /// such an attribute, as in `#[test]`, `#[tokio::test(flavor = "multi_thread")]`,
 /// `#[rstest]`, `#[test_case(1, 2)]`, `#[wasm_bindgen_test]` and
 /// `#[cfg_attr(test, tokio::test)]`.
@@ -341,21 +341,16 @@ fn count_test_fns(root: &tree_sitter::Node<'_>, source: &[u8]) -> u32 {
     while let Some(node) = pending.pop() {
         let mut cursor = node.walk();
         let children: Vec<tree_sitter::Node<'_>> = node.children(&mut cursor).collect();
-        let mut test_attribute_before = false;
-        for child in &children {
-            match child.kind() {
-                "attribute_item" => {
-                    test_attribute_before |= is_test_attribute_item(child, source);
-                }
-                "function_item" => {
-                    if test_attribute_before {
-                        count += 1;
-                    }
-                    test_attribute_before = false;
-                }
-                _ => test_attribute_before = false,
-            }
-        }
+        count += children
+            .iter()
+            .enumerate()
+            .filter(|(idx, child)| {
+                child.kind() == "function_item"
+                    && outer_attributes(&children, *idx)
+                        .iter()
+                        .any(|attr| is_test_attribute_item(attr, source))
+            })
+            .count() as u32;
         pending.extend(children);
     }
     count
@@ -451,25 +446,10 @@ fn cfg_attr_arguments(rest: &str) -> impl Iterator<Item = &str> {
     parts.into_iter()
 }
 
-/// Returns `true` when the `mod_item` at `idx` is immediately preceded by an
-/// `attribute_item` containing `#[cfg(test)]`.
-///
-/// Scans backward through contiguous `attribute_item` siblings.
 fn has_cfg_test_attribute(nodes: &[tree_sitter::Node<'_>], idx: usize, source: &[u8]) -> bool {
-    let mut i = idx;
-    while i > 0 {
-        i -= 1;
-        let node = &nodes[i];
-        if node.kind() != "attribute_item" {
-            break;
-        }
-        if node
-            .utf8_text(source)
+    outer_attributes(nodes, idx).iter().any(|attr| {
+        attr.utf8_text(source)
             .map(|t| t.trim() == "#[cfg(test)]")
             .unwrap_or(false)
-        {
-            return true;
-        }
-    }
-    false
+    })
 }
