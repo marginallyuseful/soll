@@ -42,13 +42,14 @@ struct ConfigAliases {
     /// Merged alias map: test.alias entries first, then resolve.alias entries.
     alias_map: AliasMap,
     test_globs: Arc<TestGlobs>,
+    has_projects: bool,
+    scope_uncertain: bool,
 }
 
 #[derive(Debug)]
 struct TestGlobs {
     include: GlobSet,
     exclude: GlobSet,
-    include_source: GlobSet,
 }
 
 /// Pre-compiled alias data extracted from vitest config facts.
@@ -60,7 +61,9 @@ struct VitestAliasCache {
     /// Per-config alias maps, sorted by config_dir length descending so that
     /// closest-config lookup can stop at the first match when walking up.
     configs: Vec<ConfigAliases>,
-    other_runner_dirs: Vec<String>,
+    vitest_dirs: Vec<String>,
+    workspace_dirs: Vec<String>,
+    cli_moves_the_run: bool,
 }
 
 impl VitestAliasCache {
@@ -101,26 +104,29 @@ impl VitestAliasCache {
         }
     }
 
-    fn alias_config_runs(&self, file_path: &str) -> bool {
+    fn runs_only_under_vitest(&self, file_path: &str, imports_vitest: bool) -> bool {
+        if !imports_vitest || self.cli_moves_the_run {
+            return false;
+        }
         let Some(cfg) = self.find_config_for(file_path) else {
             return false;
         };
-        if !is_inside(file_path, &cfg.config_dir) {
+        if cfg.has_projects || cfg.scope_uncertain || !is_inside(file_path, &cfg.config_dir) {
             return false;
         }
-        let closer_runner = self.other_runner_dirs.iter().any(|dir| {
-            dir.len() > cfg.config_dir.len()
-                && is_inside(dir, &cfg.config_dir)
-                && is_inside(file_path, dir)
-        });
-        if closer_runner {
+        let governed_by_another_config = self
+            .vitest_dirs
+            .iter()
+            .any(|dir| dir.len() > cfg.config_dir.len() && is_inside(file_path, dir))
+            || self
+                .workspace_dirs
+                .iter()
+                .any(|dir| is_inside(file_path, dir));
+        if governed_by_another_config {
             return false;
         }
         let globs = &cfg.test_globs;
-        if globs.exclude.is_match(file_path) {
-            return false;
-        }
-        globs.include.is_match(file_path) || globs.include_source.is_match(file_path)
+        !globs.exclude.is_match(file_path) && globs.include.is_match(file_path)
     }
 }
 
@@ -276,10 +282,23 @@ impl SpecifierReducer for VitestAliasReducer {
         } else {
             from_file.to_str().unwrap_or("").to_owned()
         };
+        let imports_vitest = imports_vitest(&from_rel, ctx);
         ctx.reducer_cache
             .get::<VitestAliasCache>()
-            .is_none_or(|cache| !cache.alias_config_runs(&from_rel))
+            .is_none_or(|cache| !cache.runs_only_under_vitest(&from_rel, imports_vitest))
     }
+}
+
+fn imports_vitest(file_path: &str, ctx: &ReducerContext<'_>) -> bool {
+    ctx.interner
+        .lookup(file_path)
+        .and_then(|id| ctx.facts.get(FileId(id)))
+        .is_some_and(|fact| {
+            fact.parsed.imports.iter().any(|import| {
+                let specifier = ctx.interner.resolve(import.specifier.0);
+                specifier == "vitest" || specifier.starts_with("vitest/")
+            })
+        })
 }
 
 /// Returns the parent directory of a root-relative path.
@@ -300,15 +319,23 @@ fn parent_dir(path: &str) -> &str {
 /// resolve aliases. Configs without any aliases are excluded.
 fn build_alias_cache(ctx: &ReducerContext<'_>) -> VitestAliasCache {
     let mut configs: Vec<ConfigAliases> = Vec::new();
-    let mut other_runner_dirs: Vec<String> = Vec::new();
+    let mut vitest_dirs: Vec<String> = Vec::new();
+    let mut workspace_dirs: Vec<String> = Vec::new();
 
     for (_fid, fact) in ctx.facts.iter() {
+        if fact
+            .annotations
+            .get(&soll_facts::custom::vitest_config::VITEST_WORKSPACE)
+            .is_some()
+        {
+            workspace_dirs.push(parent_dir(fact.path.as_str()).to_owned());
+        }
         if let Some(config) = fact
             .annotations
             .get(&soll_facts::custom::vitest_config::VITEST_CONFIG)
         {
+            vitest_dirs.push(parent_dir(fact.path.as_str()).to_owned());
             if config.test_aliases.is_empty() && config.resolve_aliases.is_empty() {
-                other_runner_dirs.push(parent_dir(fact.path.as_str()).to_owned());
                 continue;
             }
 
@@ -336,20 +363,67 @@ fn build_alias_cache(ctx: &ReducerContext<'_>) -> VitestAliasCache {
                 test_globs: Arc::new(TestGlobs {
                     include: build_glob_set(&config.include),
                     exclude: build_glob_set(&config.exclude),
-                    include_source: build_glob_set(&config.include_source),
                 }),
+                has_projects: !config.projects.is_empty(),
+                scope_uncertain: config.scope_uncertain,
             });
-        } else if fact
-            .annotations
-            .get(&soll_facts::custom::jest_config::JEST_CONFIG)
-            .is_some()
-        {
-            other_runner_dirs.push(parent_dir(fact.path.as_str()).to_owned());
         }
     }
 
+    let cli_moves_the_run = !configs.is_empty() && package_scripts_move_the_run(ctx);
+
     VitestAliasCache {
         configs,
-        other_runner_dirs,
+        vitest_dirs,
+        workspace_dirs,
+        cli_moves_the_run,
     }
+}
+
+const MOVING_OPTIONS: &[&str] = &["--root", "-r", "--dir", "--config", "-c"];
+
+fn package_scripts_move_the_run(ctx: &ReducerContext<'_>) -> bool {
+    let manifests: Vec<String> = match ctx.file_set {
+        Some(files) => files
+            .iter()
+            .filter(|path| {
+                (path.as_str() == "package.json" || path.ends_with("/package.json"))
+                    && !path.split('/').any(|part| part == "node_modules")
+            })
+            .cloned()
+            .collect(),
+        None => vec!["package.json".to_owned()],
+    };
+    manifests.iter().any(|manifest| {
+        ctx.vfs
+            .read_to_string(&ctx.root.join(manifest))
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .and_then(|value| value.get("scripts").cloned())
+            .and_then(|scripts| scripts.as_object().cloned())
+            .is_some_and(|scripts| {
+                soll_core::json::sorted_entries(&scripts)
+                    .into_iter()
+                    .filter_map(|(_, script)| script.as_str())
+                    .any(script_moves_vitest)
+            })
+    })
+}
+
+fn script_moves_vitest(script: &str) -> bool {
+    let words: Vec<&str> = script
+        .split_whitespace()
+        .map(|word| word.trim_matches(['"', '\'']))
+        .collect();
+    words
+        .iter()
+        .any(|word| *word == "vitest" || word.ends_with("/vitest"))
+        && words.iter().any(|word| {
+            MOVING_OPTIONS.iter().any(|option| {
+                *word == *option
+                    || word
+                        .strip_prefix(option)
+                        .is_some_and(|rest| rest.starts_with('='))
+            })
+        })
 }

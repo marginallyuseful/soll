@@ -91,6 +91,12 @@ pub struct VitestConfig {
     /// `globalSetup` value that is a computed expression. Recording these lets
     /// callers audit coverage gaps without silently dropping information.
     pub skipped: Vec<SkippedConfigKey>,
+
+    /// `true` when the include and exclude globs may not decide which files this config runs.
+    ///
+    /// The flag is set for a `root` or `dir` option, for a `test` value or an include or exclude
+    /// value that is not a static array, and for any skipped key.
+    pub scope_uncertain: bool,
 }
 
 impl soll_core::annotations::OrderedPayload for VitestConfig {}

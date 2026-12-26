@@ -419,6 +419,28 @@ fn test_base_dir_values(test_obj: &oxc_ast::ast::ObjectExpression<'_>) -> Vec<Op
         .collect()
 }
 
+fn scope_options_unreadable(test_obj: &oxc_ast::ast::ObjectExpression<'_>) -> bool {
+    test_obj.properties.iter().any(|prop| match prop {
+        ObjectPropertyKind::ObjectProperty(p)
+            if matches!(p.key.static_name().as_deref(), Some("include" | "exclude")) =>
+        {
+            !is_static_string_array(&p.value)
+        }
+        _ => false,
+    })
+}
+
+fn is_static_string_array(expr: &Expression<'_>) -> bool {
+    match expr {
+        Expression::ArrayExpression(arr) => arr.elements.iter().all(|element| {
+            element
+                .as_expression()
+                .is_some_and(|e| try_extract_static_string(e).is_some())
+        }),
+        _ => false,
+    }
+}
+
 fn extract_from_object(obj: &oxc_ast::ast::ObjectExpression<'_>) -> VitestConfig {
     extract_project(obj).config
 }
@@ -444,6 +466,7 @@ fn extract_project(obj: &oxc_ast::ast::ObjectExpression<'_>) -> ExtractedProject
     let mut test_aliases: Vec<AliasEntry> = Vec::new();
     let mut inherits_parent = false;
     let mut base_dir_values: Vec<Option<String>> = Vec::new();
+    let mut test_options_unreadable = false;
 
     for prop in &obj.properties {
         match prop {
@@ -466,7 +489,9 @@ fn extract_project(obj: &oxc_ast::ast::ObjectExpression<'_>) -> ExtractedProject
                     }
                     "root" => base_dir_values.push(try_extract_static_string(&p.value)),
                     "test" => {
-                        if let Some(test_obj) = unwrap_to_object(&p.value) {
+                        let test_obj = unwrap_to_object(&p.value);
+                        test_options_unreadable |= test_obj.is_none_or(scope_options_unreadable);
+                        if let Some(test_obj) = test_obj {
                             base_dir_values.extend(test_base_dir_values(test_obj));
                             extract_test_options(
                                 test_obj,
@@ -495,6 +520,9 @@ fn extract_project(obj: &oxc_ast::ast::ObjectExpression<'_>) -> ExtractedProject
         }
     }
 
+    let base_dir = base_dir_from(&base_dir_values);
+    let scope_uncertain =
+        !matches!(base_dir, BaseDir::Unset) || !skipped.is_empty() || test_options_unreadable;
     let own_include = include.is_some();
     let own_exclude = exclude.is_some();
     let include = include.unwrap_or_else(default_include);
@@ -518,11 +546,12 @@ fn extract_project(obj: &oxc_ast::ast::ObjectExpression<'_>) -> ExtractedProject
             test_aliases,
             projects,
             skipped,
+            scope_uncertain,
         },
         own_include,
         own_exclude,
         inherits_parent,
-        base_dir: base_dir_from(&base_dir_values),
+        base_dir,
     }
 }
 
@@ -1129,5 +1158,6 @@ fn empty_config() -> VitestConfig {
         test_aliases: vec![],
         projects: vec![],
         skipped: vec![],
+        scope_uncertain: false,
     }
 }

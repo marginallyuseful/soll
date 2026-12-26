@@ -117,6 +117,12 @@ fn extract_config_from_json_object(obj: &serde_json::Map<String, Value>) -> Vite
         extract_resolve_options_json(resolve_obj, &mut resolve_aliases);
     }
 
+    let scope_uncertain = !skipped.is_empty()
+        || obj.contains_key("root")
+        || obj
+            .get("test")
+            .and_then(Value::as_object)
+            .is_some_and(|test| test.contains_key("root") || test.contains_key("dir"));
     VitestConfig {
         file_refs,
         include: include.unwrap_or_else(default_include),
@@ -130,6 +136,7 @@ fn extract_config_from_json_object(obj: &serde_json::Map<String, Value>) -> Vite
         test_aliases,
         projects: vec![],
         skipped,
+        scope_uncertain,
     }
 }
 
