@@ -205,3 +205,65 @@ fn vitest_config_aliases_come_before_vite_config_aliases_of_the_same_directory()
         resolved("vitest-target.ts")
     );
 }
+
+#[test]
+fn vitest_relative_alias_replacement_resolves_next_to_the_importer_only() {
+    let repository = repository(&[
+        (
+            "vitest.config.ts",
+            "export default { resolve: { alias: { '@rel': './src' } } };\n",
+        ),
+        ("pkg/sub/src/utils.ts", "export const value = 1;\n"),
+        (
+            "pkg/sub/rel.test.ts",
+            "import { value } from \"@rel/utils\";\nexport const check = value;\n",
+        ),
+    ]);
+    let root = repository.path();
+    assert_eq!(
+        targets(root, "pkg/sub/rel.test.ts", "@rel/utils"),
+        resolved("pkg/sub/src/utils.ts")
+    );
+    assert!(affected(root, "pkg/sub/src/utils.ts").contains(&"pkg/sub/rel.test.ts".to_owned()));
+}
+
+#[test]
+fn vite_relative_alias_replacement_resolves_next_to_the_importer_only() {
+    let repository = repository(&[
+        (
+            "vite.config.ts",
+            "export default { resolve: { alias: { '@rel': './src' } } };\n",
+        ),
+        ("pkg/sub/src/utils.ts", "export const value = 1;\n"),
+        (
+            "pkg/sub/rel.test.ts",
+            "import { value } from \"@rel/utils\";\nexport const check = value;\n",
+        ),
+    ]);
+    let root = repository.path();
+    assert_eq!(
+        targets(root, "pkg/sub/rel.test.ts", "@rel/utils"),
+        resolved("pkg/sub/src/utils.ts")
+    );
+    assert!(affected(root, "pkg/sub/src/utils.ts").contains(&"pkg/sub/rel.test.ts".to_owned()));
+}
+
+#[test]
+fn vite_relative_alias_replacement_prefers_the_path_next_to_the_importer() {
+    let repository = repository(&[
+        (
+            "vite.config.ts",
+            "export default { resolve: { alias: { '@rel': './src' } } };\n",
+        ),
+        ("src/utils.ts", "export const value = 1;\n"),
+        ("pkg/sub/src/utils.ts", "export const value = 2;\n"),
+        (
+            "pkg/sub/rel.test.ts",
+            "import { value } from \"@rel/utils\";\nexport const check = value;\n",
+        ),
+    ]);
+    assert_eq!(
+        targets(repository.path(), "pkg/sub/rel.test.ts", "@rel/utils"),
+        resolved("pkg/sub/src/utils.ts")
+    );
+}
