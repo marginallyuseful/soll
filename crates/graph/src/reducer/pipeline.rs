@@ -581,13 +581,17 @@ impl Pipeline {
                         ctx.diagnostics.push(diag);
                     } else if is_run_script_specifier(&specifier, &from_path) {
                         let folders = repository_folders.get_or_insert_with(|| {
-                            ctx.graph
-                                .nodes_by_path()
-                                .filter_map(|node| node.path.as_str().split_once('/'))
-                                .map(|(folder, _)| folder.to_owned())
-                                .collect()
+                            let mut folders = rustc_hash::FxHashSet::default();
+                            for node in ctx.graph.nodes_by_path() {
+                                let path = node.path.as_str();
+                                for (index, _) in path.match_indices('/') {
+                                    folders.insert(path[..index].to_owned());
+                                }
+                            }
+                            folders
                         });
                         let names_repository_path = !is_bare_run_specifier(&specifier)
+                            && !folders.contains(specifier.trim_end_matches('/'))
                             && specifier
                                 .split_once('/')
                                 .is_some_and(|(folder, _)| folders.contains(folder));
