@@ -560,7 +560,7 @@ fn a_redirect_target_is_not_a_script() {
         "node --test scripts/a.js > scripts/out.js",
         &others,
         "scripts/out.js",
-        false,
+        true,
     );
     assert_selects(
         "node --test scripts/a.js > t.log",
@@ -696,4 +696,61 @@ fn the_here_string_and_the_read_write_redirect_keep_their_word_as_on_main() {
         &others,
         &["scripts/nope.sh"],
     );
+}
+
+const OUTPUT_FORMS: [&str; 6] = [">", ">>", ">|", "&>", "&>>", "2>"];
+
+#[test]
+fn an_output_redirect_to_a_tracked_file_keeps_the_edge_of_main() {
+    let others = [("scripts/a.js", JS), ("scripts/out.js", JS)];
+    for form in OUTPUT_FORMS {
+        let run = format!("node scripts/a.js {form} scripts/out.js");
+        assert_no_warning(&run, None, &others);
+        assert_selects(&run, &others, "scripts/out.js", true);
+        assert_selects(&run, &others, "scripts/a.js", true);
+        let run = format!("node scripts/a.js {form}scripts/out.js");
+        assert_selects(&run, &others, "scripts/out.js", true);
+    }
+}
+
+#[test]
+fn an_output_redirect_to_a_missing_file_selects_the_job_without_a_warning() {
+    let others = [("scripts/a.js", JS)];
+    for form in OUTPUT_FORMS {
+        let run = format!("node scripts/a.js {form} t.log");
+        assert_no_warning(&run, None, &others);
+        assert_selects(&run, &others, "scripts/a.js", true);
+        let run = format!("node {form} t.log scripts/a.js");
+        assert_no_warning(&run, None, &others);
+        assert_selects(&run, &others, "scripts/a.js", true);
+    }
+}
+
+#[test]
+fn an_output_redirect_before_the_script_keeps_the_edge_of_the_target() {
+    let others = [("scripts/a.js", JS), ("scripts/out.js", JS)];
+    for form in OUTPUT_FORMS {
+        let run = format!("node {form} scripts/out.js scripts/a.js");
+        assert_no_warning(&run, None, &others);
+        assert_selects(&run, &others, "scripts/out.js", true);
+    }
+}
+
+#[test]
+fn the_literal_output_target_is_linked_beside_a_file_with_an_extension() {
+    let others = [("scripts/a.js", JS), ("scripts/gen", "x\n"), ("scripts/gen.js", JS)];
+    assert_selects("node scripts/a.js > scripts/gen", &others, "scripts/gen", true);
+}
+
+#[test]
+fn a_target_that_main_resolves_through_another_reducer_stays_linked() {
+    let others = [
+        ("tsconfig.json", "{\"compilerOptions\":{\"baseUrl\":\".\"}}\n"),
+        ("scripts/a.js", JS),
+        ("scripts/out.js", JS),
+    ];
+    for form in OUTPUT_FORMS {
+        let run = format!("node scripts/a.js {form} scripts/out.js");
+        assert_selects(&run, &others, "scripts/out.js", true);
+    }
 }
