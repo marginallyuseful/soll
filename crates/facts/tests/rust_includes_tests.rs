@@ -259,3 +259,18 @@ fn a_rename_of_another_macro_is_not_an_include() {
         "use std::println as include_str_like;\nfn f() { include_str_like!(\"a.txt\"); }\n";
     assert!(includes(source).is_empty());
 }
+
+#[test]
+fn an_include_in_a_macro_defined_in_a_macro_call_is_also_an_include_of_the_file() {
+    let found = includes(
+        "wrap! {\n    macro_rules! m {\n        () => { include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/data.txt\")) };\n    }\n}\n",
+    );
+    assert_eq!(
+        found.get("Macro:m:Manifest:data.txt").map(String::as_str),
+        Some("include_str")
+    );
+    assert_eq!(
+        found.get("Manifest:data.txt").map(String::as_str),
+        Some("include_str")
+    );
+}

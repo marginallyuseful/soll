@@ -1218,3 +1218,70 @@ const PLAIN_MODULE_FIXTURE: [(&str, &str); 6] = [
 fn a_sibling_file_with_the_name_of_a_module_of_a_plain_module_does_not_select_it() {
     assert_does_not_select(&PLAIN_MODULE_FIXTURE, "src/child.rs", "src/m.rs");
 }
+
+const WRAP_DEFINITION: &str =
+    "macro_rules! wrap {\n    ($($t:tt)*) => {\n        $($t)*\n    };\n}\n";
+
+const WRAPPED_MANIFEST_INCLUDE: &str = "wrap! {\n    macro_rules! m {\n        () => {\n            include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/data.txt\"))\n        };\n    }\n}\n";
+
+fn wrapped_definition(tail: &str) -> String {
+    format!("{WRAP_DEFINITION}{WRAPPED_MANIFEST_INCLUDE}{tail}")
+}
+
+#[test]
+fn a_wrapped_macro_include_selects_the_defining_file_when_the_macro_is_renamed_by_a_use() {
+    let definition = wrapped_definition("pub(crate) use m as n;\n");
+    assert_selects(
+        &[
+            MANIFEST,
+            ("src/lib.rs", "pub mod d;\npub mod u;\npub mod other;\n"),
+            OTHER,
+            ("src/d.rs", &definition),
+            ("src/u.rs", "use crate::d::n;\npub const T: &str = n!();\n"),
+            ("data.txt", "one\n"),
+        ],
+        "data.txt",
+        "src/d.rs",
+    );
+}
+
+#[test]
+fn a_wrapped_macro_include_selects_the_test_that_calls_the_macro_under_another_name() {
+    let definition = wrapped_definition("");
+    let definition = definition.replace(
+        "wrap! {\n    macro_rules! m",
+        "wrap! {\n    #[macro_export]\n    macro_rules! m",
+    );
+    assert_selects(
+        &[
+            MANIFEST,
+            ("src/lib.rs", "pub mod d;\npub mod other;\n"),
+            OTHER,
+            ("src/d.rs", &definition),
+            (
+                "tests/t.rs",
+                "use app::m as mm;\n#[test]\nfn t() {\n    let _ = mm!();\n}\n",
+            ),
+            ("data.txt", "one\n"),
+        ],
+        "data.txt",
+        "tests/t.rs",
+    );
+}
+
+#[test]
+fn a_wrapped_macro_include_still_selects_the_invoker_that_calls_the_macro_by_name() {
+    let definition = wrapped_definition("pub(crate) use m;\n");
+    assert_selects(
+        &[
+            MANIFEST,
+            ("src/lib.rs", "pub mod d;\npub mod u;\npub mod other;\n"),
+            OTHER,
+            ("src/d.rs", &definition),
+            ("src/u.rs", "use crate::d::m;\npub const T: &str = m!();\n"),
+            ("data.txt", "one\n"),
+        ],
+        "data.txt",
+        "src/u.rs",
+    );
+}
