@@ -1,7 +1,8 @@
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::sync::OnceLock;
+use tempfile::TempDir;
 
 const FILES: &[(&str, &str)] = &[
     (
@@ -223,21 +224,23 @@ fn git(root: &Path, args: &[&str]) {
 }
 
 fn repository() -> &'static Path {
-    static REPOSITORY: OnceLock<PathBuf> = OnceLock::new();
-    REPOSITORY.get_or_init(|| {
-        let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("js_json_resolution_repository");
-        let _ = std::fs::remove_dir_all(&root);
-        for (path, content) in FILES {
-            let file = root.join(path);
-            std::fs::create_dir_all(file.parent().expect("a parent directory"))
-                .expect("directories");
-            std::fs::write(file, content).expect("a fixture file");
-        }
-        git(&root, &["init", "--quiet"]);
-        git(&root, &["add", "--all"]);
-        git(&root, &["commit", "--quiet", "-m", "fixture"]);
-        root
-    })
+    static REPOSITORY: OnceLock<TempDir> = OnceLock::new();
+    REPOSITORY
+        .get_or_init(|| {
+            let repository = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+            let root = repository.path();
+            for (path, content) in FILES {
+                let file = root.join(path);
+                std::fs::create_dir_all(file.parent().expect("a parent directory"))
+                    .expect("directories");
+                std::fs::write(file, content).expect("a fixture file");
+            }
+            git(root, &["init", "--quiet"]);
+            git(root, &["add", "--all"]);
+            git(root, &["commit", "--quiet", "-m", "fixture"]);
+            repository
+        })
+        .path()
 }
 
 fn selected(changed: &str) -> BTreeSet<String> {
