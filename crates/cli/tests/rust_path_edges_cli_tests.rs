@@ -47,14 +47,18 @@ fn git(root: &Path, args: &[&str]) {
 }
 
 fn workspace(overrides: &[(&str, &str)]) -> TempDir {
-    let dir = TempDir::new().expect("create temp dir");
-    let root = dir.path();
     let mut files: Vec<(&str, &str)> = BASE_FILES
         .iter()
         .copied()
         .filter(|(path, _)| !overrides.iter().any(|(over, _)| over == path))
         .collect();
     files.extend_from_slice(overrides);
+    repo_of(&files)
+}
+
+fn repo_of(files: &[(&str, &str)]) -> TempDir {
+    let dir = TempDir::new().expect("create temp dir");
+    let root = dir.path();
     for (path, content) in files {
         let full = root.join(path);
         std::fs::create_dir_all(full.parent().expect("fixture path has a parent")).unwrap();
@@ -568,4 +572,126 @@ fn rust_pub_super_glob_in_a_child_file_selects_it_for_a_change_of_the_module_and
     assert_super_glob_child_selected_by_module_and_parent(
         "pub use super::*;\n\n#[test]\nfn t() {\n    assert_eq!(f(), 1);\n}\n",
     );
+}
+
+const ROOT_PACKAGE: &str = "[package]\nname = \"rootp\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+const ROOT_DEPENDENCY: &str = "\n[dependencies]\nappa = { path = \"appa\" }\n";
+const MEMBERS_APPA: &str = "\n[workspace]\nmembers = [\"appa\"]\n";
+const MEMBERS_GLOB: &str = "\n[workspace]\nmembers = [\"app*\"]\n";
+const MEMBERS_ROOT_AND_APPA: &str = "\n[workspace]\nmembers = [\".\", \"appa\"]\n";
+
+const ROOT_PACKAGE_FILES: [(&str, &str); 9] = [
+    ("src/lib.rs", "pub mod helper;\npub mod user;\n"),
+    ("src/helper.rs", "pub fn h() {}\n"),
+    ("src/user.rs", "pub fn u() {\n    crate::helper::h();\n}\n"),
+    ("src/bin/tool.rs", "fn main() {}\n"),
+    (
+        "tests/bin.rs",
+        "#[test]\nfn t() {\n    let _ = env!(\"CARGO_BIN_EXE_tool\");\n}\n",
+    ),
+    (
+        "tests/dep.rs",
+        "#[test]\nfn t() {\n    appa::util::f();\n}\n",
+    ),
+    ("appa/src/lib.rs", "pub mod util;\n"),
+    ("appa/src/util.rs", "pub fn f() {}\n"),
+    (
+        "appa/Cargo.toml",
+        "[package]\nname = \"appa\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    ),
+];
+
+fn root_package_repo(workspace_table: &str) -> TempDir {
+    let manifest = format!("{ROOT_PACKAGE}{ROOT_DEPENDENCY}{workspace_table}");
+    let mut files = ROOT_PACKAGE_FILES.to_vec();
+    files.push(("Cargo.toml", manifest.as_str()));
+    repo_of(&files)
+}
+
+fn assert_root_package_change_selects(workspace_table: &str, changed: &str, selected_file: &str) {
+    let repo = root_package_repo(workspace_table);
+    let selected = selection(repo.path(), changed);
+    assert!(
+        selected.contains(selected_file),
+        "change of {changed} must select {selected_file}, selected: {selected:?}"
+    );
+}
+
+fn assert_root_crate_path(workspace_table: &str) {
+    assert_root_package_change_selects(workspace_table, "src/helper.rs", "src/user.rs");
+}
+
+fn assert_root_bin_exe(workspace_table: &str) {
+    assert_root_package_change_selects(workspace_table, "src/bin/tool.rs", "tests/bin.rs");
+}
+
+fn assert_root_dependency_path(workspace_table: &str) {
+    assert_root_package_change_selects(workspace_table, "appa/src/util.rs", "tests/dep.rs");
+}
+
+#[test]
+fn rust_crate_path_in_a_root_package_with_listed_members_selects_the_file_for_a_change_of_the_module(
+) {
+    assert_root_crate_path(MEMBERS_APPA);
+}
+
+#[test]
+fn rust_crate_path_in_a_root_package_with_a_member_glob_selects_the_file_for_a_change_of_the_module(
+) {
+    assert_root_crate_path(MEMBERS_GLOB);
+}
+
+#[test]
+fn rust_crate_path_in_a_plain_root_package_selects_the_file_for_a_change_of_the_module() {
+    assert_root_crate_path("");
+}
+
+#[test]
+fn rust_crate_path_in_a_root_package_listed_as_a_member_selects_the_file_for_a_change_of_the_module(
+) {
+    assert_root_crate_path(MEMBERS_ROOT_AND_APPA);
+}
+
+#[test]
+fn rust_bin_exe_in_a_root_package_with_listed_members_selects_the_test_for_a_change_of_the_binary()
+{
+    assert_root_bin_exe(MEMBERS_APPA);
+}
+
+#[test]
+fn rust_bin_exe_in_a_root_package_with_a_member_glob_selects_the_test_for_a_change_of_the_binary() {
+    assert_root_bin_exe(MEMBERS_GLOB);
+}
+
+#[test]
+fn rust_bin_exe_in_a_plain_root_package_selects_the_test_for_a_change_of_the_binary() {
+    assert_root_bin_exe("");
+}
+
+#[test]
+fn rust_bin_exe_in_a_root_package_listed_as_a_member_selects_the_test_for_a_change_of_the_binary() {
+    assert_root_bin_exe(MEMBERS_ROOT_AND_APPA);
+}
+
+#[test]
+fn rust_dependency_path_in_a_root_package_with_listed_members_selects_the_test_for_a_change_of_the_dependency(
+) {
+    assert_root_dependency_path(MEMBERS_APPA);
+}
+
+#[test]
+fn rust_dependency_path_in_a_root_package_with_a_member_glob_selects_the_test_for_a_change_of_the_dependency(
+) {
+    assert_root_dependency_path(MEMBERS_GLOB);
+}
+
+#[test]
+fn rust_dependency_path_in_a_plain_root_package_selects_the_test_for_a_change_of_the_dependency() {
+    assert_root_dependency_path("");
+}
+
+#[test]
+fn rust_dependency_path_in_a_root_package_listed_as_a_member_selects_the_test_for_a_change_of_the_dependency(
+) {
+    assert_root_dependency_path(MEMBERS_ROOT_AND_APPA);
 }
