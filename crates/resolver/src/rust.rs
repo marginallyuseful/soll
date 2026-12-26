@@ -377,16 +377,19 @@ impl RustResolver {
                 Ok(make_source(file_candidate, interner))
             }
             (false, true) => Ok(make_source(mod_candidate, interner)),
-            (false, false) => Err(unresolved(
-                name,
-                from_file,
-                format!(
-                    "neither '{}.rs' nor '{}/mod.rs' found in '{}'",
+            (false, false) => match included_module_candidate(name, from_file, &module_dir, vfs) {
+                Some(candidate) => Ok(make_source(candidate, interner)),
+                None => Err(unresolved(
                     name,
-                    name,
-                    module_dir.display()
-                ),
-            )),
+                    from_file,
+                    format!(
+                        "neither '{}.rs' nor '{}/mod.rs' found in '{}'",
+                        name,
+                        name,
+                        module_dir.display()
+                    ),
+                )),
+            },
         }
     }
 
@@ -591,6 +594,24 @@ impl Resolve for RustResolver {
 // ──────────────────────────────────────────────────────────────────────────────
 // Private helpers
 // ──────────────────────────────────────────────────────────────────────────────
+
+fn included_module_candidate(
+    name: &str,
+    from_file: &Path,
+    module_dir: &Path,
+    vfs: &dyn Vfs,
+) -> Option<PathBuf> {
+    let file_dir = from_file.parent()?;
+    if file_dir == module_dir {
+        return None;
+    }
+    [
+        file_dir.join(format!("{name}.rs")),
+        file_dir.join(name).join("mod.rs"),
+    ]
+    .into_iter()
+    .find(|candidate| vfs.is_file(candidate))
+}
 
 /// Interns `path` and wraps it in [`ResolvedModule::Source`].
 ///

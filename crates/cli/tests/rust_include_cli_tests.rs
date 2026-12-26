@@ -1086,3 +1086,22 @@ fn a_change_of_an_unnamed_file_in_a_linked_include_folder_does_not_select_the_in
     );
     assert!(!found.contains("src/lib.rs"), "selected: {found:?}");
 }
+
+const INCLUDED_MOD_FIXTURE: [(&str, &str); 6] = [
+    MANIFEST,
+    ("src/lib.rs", "include!(\"gen/a.rs\");\npub mod other;\n"),
+    OTHER,
+    ("src/gen/a.rs", "mod child;\n"),
+    ("src/gen/child.rs", "pub fn f() {}\n"),
+    ("src/child.rs", "pub fn f() {}\n"),
+];
+
+#[test]
+fn a_module_that_an_included_file_declares_selects_the_including_file() {
+    assert_selects(&INCLUDED_MOD_FIXTURE, "src/gen/child.rs", "src/lib.rs");
+}
+
+#[test]
+fn a_file_next_to_the_including_file_with_the_name_of_an_included_module_does_not_select_it() {
+    assert_does_not_select(&INCLUDED_MOD_FIXTURE, "src/child.rs", "src/lib.rs");
+}
