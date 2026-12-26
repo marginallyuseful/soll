@@ -159,3 +159,49 @@ fn vitest_root_relative_alias_replacement_keeps_its_target() {
         resolved("src/utils.ts")
     );
 }
+
+#[test]
+fn vite_relative_alias_replacement_resolves_from_the_config_directory() {
+    let repository = repository(&[
+        (
+            "packages/app/vite.config.ts",
+            "import { defineConfig } from 'vite';\nexport default defineConfig({ resolve: { alias: { '@app': './src' } } });\n",
+        ),
+        ("packages/app/src/utils.ts", "export const value = 1;\n"),
+        (
+            "packages/app/src/main.test.ts",
+            "import { value } from \"@app/utils\";\nexport const check = value;\n",
+        ),
+    ]);
+    let root = repository.path();
+    assert_eq!(
+        targets(root, "packages/app/src/main.test.ts", "@app/utils"),
+        resolved("packages/app/src/utils.ts")
+    );
+    assert!(affected(root, "packages/app/src/utils.ts")
+        .contains(&"packages/app/src/main.test.ts".to_owned()));
+}
+
+#[test]
+fn vitest_config_aliases_come_before_vite_config_aliases_of_the_same_directory() {
+    let repository = repository(&[
+        (
+            "vite.config.ts",
+            "export default { resolve: { alias: { '@x': './vite-target' } } };\n",
+        ),
+        (
+            "vitest.config.ts",
+            "export default { test: { alias: { '@x': './vitest-target' } } };\n",
+        ),
+        ("vite-target.ts", "export const value = 1;\n"),
+        ("vitest-target.ts", "export const value = 2;\n"),
+        (
+            "x.test.ts",
+            "import { value } from \"@x\";\nexport const check = value;\n",
+        ),
+    ]);
+    assert_eq!(
+        targets(repository.path(), "x.test.ts", "@x"),
+        resolved("vitest-target.ts")
+    );
+}

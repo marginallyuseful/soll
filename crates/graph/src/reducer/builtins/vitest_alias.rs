@@ -47,38 +47,33 @@ struct VitestAliasCache {
     /// Per-config alias maps, sorted by config_dir length descending so that
     /// closest-config lookup can stop at the first match when walking up.
     configs: Vec<ConfigAliases>,
+    vite_configs: Vec<ConfigAliases>,
 }
 
 impl VitestAliasCache {
     /// Returns `true` if no configs define any aliases.
     fn is_empty(&self) -> bool {
-        self.configs.is_empty()
+        self.configs.is_empty() && self.vite_configs.is_empty()
+    }
+}
+
+fn find_closest<'a>(configs: &'a [ConfigAliases], file_path: &str) -> Option<&'a ConfigAliases> {
+    if configs.len() == 1 {
+        return Some(&configs[0]);
     }
 
-    /// Finds the alias map for the closest vitest config to `file_path`.
-    ///
-    /// Walks up the directory hierarchy of `file_path` and returns the first
-    /// config whose `config_dir` is a prefix of (or equal to) the file's
-    /// parent directory. Falls back to root-level config if none match.
-    fn find_aliases_for(&self, file_path: &str) -> Option<&ConfigAliases> {
-        if self.configs.len() == 1 {
-            // Single config — skip directory walking.
-            return Some(&self.configs[0]);
+    let mut dir = parent_dir(file_path);
+    loop {
+        if let Some(cfg) = configs.iter().find(|c| c.config_dir == dir) {
+            return Some(cfg);
         }
-
-        let mut dir = parent_dir(file_path);
-        loop {
-            if let Some(cfg) = self.configs.iter().find(|c| c.config_dir == dir) {
-                return Some(cfg);
-            }
-            match dir.rfind('/') {
-                Some(pos) => dir = &dir[..pos],
-                None => {
-                    if dir.is_empty() {
-                        return None;
-                    }
-                    dir = "";
+        match dir.rfind('/') {
+            Some(pos) => dir = &dir[..pos],
+            None => {
+                if dir.is_empty() {
+                    return None;
                 }
+                dir = "";
             }
         }
     }
@@ -149,41 +144,40 @@ impl SpecifierReducer for VitestAliasReducer {
             from_file.to_str().unwrap_or("").to_owned()
         };
 
-        // Find the closest config's alias map for this file.
-        let (alias_map, config_dir) = match cache.find_aliases_for(&from_rel) {
-            Some(cfg) => (cfg.alias_map.clone(), cfg.config_dir.clone()),
-            None => {
-                ctx.reducer_cache.insert(cache);
-                return SpecifierResolution::Skip;
-            }
-        };
-
-        // Attempt alias resolution.
-        let rewritten = match alias_map.resolve(specifier) {
-            Some(rewritten) => rewritten,
-            None => {
-                ctx.reducer_cache.insert(cache);
-                return SpecifierResolution::Skip;
-            }
-        };
-
-        // Persist the cache before attempting resolution.
+        let matches: Vec<(AliasMap, String)> = [&cache.configs, &cache.vite_configs]
+            .into_iter()
+            .filter_map(|configs| find_closest(configs, &from_rel))
+            .map(|cfg| (cfg.alias_map.clone(), cfg.config_dir.clone()))
+            .collect();
         ctx.reducer_cache.insert(cache);
 
-        if let Some(file_id) = probe_alias_target(&rewritten, ctx) {
-            return SpecifierResolution::Resolved { file_id };
-        }
-        if is_relative(&rewritten) {
-            for candidate in [parent_dir(&from_rel), config_dir.as_str()]
-                .map(|dir| join_relative(dir, &rewritten))
-            {
-                if let Some(file_id) = probe_alias_target(&candidate, ctx) {
-                    return SpecifierResolution::Resolved { file_id };
-                }
+        for (alias_map, config_dir) in matches {
+            let Some(rewritten) = alias_map.resolve(specifier) else {
+                continue;
+            };
+            if let Some(file_id) = resolve_rewritten(&rewritten, &from_rel, &config_dir, ctx) {
+                return SpecifierResolution::Resolved { file_id };
             }
         }
         SpecifierResolution::Skip
     }
+}
+
+fn resolve_rewritten(
+    rewritten: &str,
+    from_rel: &str,
+    config_dir: &str,
+    ctx: &mut ReducerContext<'_>,
+) -> Option<FileId> {
+    if let Some(file_id) = probe_alias_target(rewritten, ctx) {
+        return Some(file_id);
+    }
+    if !is_relative(rewritten) {
+        return None;
+    }
+    [parent_dir(from_rel), config_dir]
+        .into_iter()
+        .find_map(|dir| probe_alias_target(&join_relative(dir, rewritten), ctx))
 }
 
 fn is_relative(path: &str) -> bool {
@@ -265,13 +259,20 @@ fn parent_dir(path: &str) -> &str {
 /// [`AliasMap`]s. Test aliases come first (higher priority) followed by
 /// resolve aliases. Configs without any aliases are excluded.
 fn build_alias_cache(ctx: &ReducerContext<'_>) -> VitestAliasCache {
+    VitestAliasCache {
+        configs: collect_configs(ctx, &soll_facts::custom::vitest_config::VITEST_CONFIG),
+        vite_configs: collect_configs(ctx, &soll_facts::custom::vitest_config::VITE_CONFIG_ALIASES),
+    }
+}
+
+fn collect_configs(
+    ctx: &ReducerContext<'_>,
+    key: &soll_core::AnnotationKey<soll_vitest_config::VitestConfig>,
+) -> Vec<ConfigAliases> {
     let mut configs: Vec<ConfigAliases> = Vec::new();
 
     for (_fid, fact) in ctx.facts.iter() {
-        if let Some(config) = fact
-            .annotations
-            .get(&soll_facts::custom::vitest_config::VITEST_CONFIG)
-        {
+        if let Some(config) = fact.annotations.get(key) {
             if config.test_aliases.is_empty() && config.resolve_aliases.is_empty() {
                 continue;
             }
@@ -301,5 +302,5 @@ fn build_alias_cache(ctx: &ReducerContext<'_>) -> VitestAliasCache {
         }
     }
 
-    VitestAliasCache { configs }
+    configs
 }
