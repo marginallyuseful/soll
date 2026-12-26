@@ -514,27 +514,42 @@ impl Pipeline {
                 }
                 other => other,
             };
-            if let SpecifierResolution::Resolved { file_id, .. } = &resolution {
-                extra_targets.retain(|target| target != file_id);
-                let resolved = file_id.resolve(ctx.interner).to_owned();
-                let declarations: Vec<FileId> = std::iter::once(*file_id)
+            let primary = match &resolution {
+                SpecifierResolution::Resolved { file_id, .. } => Some(*file_id),
+                _ => None,
+            };
+            if let Some(file_id) = primary {
+                extra_targets.retain(|target| *target != file_id);
+            }
+            if primary.is_some() || !extra_targets.is_empty() {
+                let loaded: Vec<String> = primary
+                    .into_iter()
                     .chain(extra_targets.iter().copied())
+                    .map(|file_id| file_id.resolve(ctx.interner).to_owned())
                     .collect();
                 let mut runtimes: Vec<String> = Vec::new();
-                for declaration in declarations {
-                    let path = declaration.resolve(ctx.interner);
+                for path in &loaded {
                     runtimes.extend(declaration_runtime_sibling(path));
-                    runtimes.extend(declaration_jsx_sibling(path));
+                    if !names_javascript_extension(&specifier) {
+                        runtimes.extend(declaration_jsx_sibling(path));
+                    }
                 }
-                runtimes.extend(loaded_javascript_files(&specifier, &from_path, &resolved));
+                if primary.is_some() {
+                    runtimes.extend(loaded_javascript_files(&specifier, &from_path, &loaded[0]));
+                }
+                if !is_relative_specifier(&specifier) {
+                    for path in loaded.iter().skip(usize::from(primary.is_some())) {
+                        runtimes.extend(siblings_of_resolved_file(path));
+                    }
+                }
                 for runtime in runtimes {
                     let exists = match ctx.file_set {
                         Some(set) => set.contains(&runtime),
                         None => ctx.vfs.is_file(&ctx.root.join(&runtime)),
                     };
-                    if exists && runtime != resolved {
+                    if exists {
                         let runtime_id = FileId::new(ctx.interner.intern(&runtime));
-                        if runtime_id != *file_id && !extra_targets.contains(&runtime_id) {
+                        if Some(runtime_id) != primary && !extra_targets.contains(&runtime_id) {
                             extra_targets.push(runtime_id);
                         }
                     }
@@ -786,10 +801,24 @@ fn declaration_jsx_sibling(path: &str) -> Option<String> {
 
 const JAVASCRIPT_EXTENSIONS: [&str; 4] = [".js", ".jsx", ".mjs", ".cjs"];
 
-const LOADER_SCRIPT_ORDERS: [&[&str]; 3] = [
+fn names_javascript_extension(specifier: &str) -> bool {
+    let path = specifier
+        .find(['?', '#'])
+        .map_or(specifier, |at| &specifier[..at]);
+    JAVASCRIPT_EXTENSIONS
+        .iter()
+        .any(|extension| path.ends_with(extension))
+}
+
+const SCRIPT_EXTENSIONS: [&str; 9] = [
+    ".d.ts", ".mjs", ".js", ".cjs", ".mts", ".cts", ".ts", ".jsx", ".tsx",
+];
+
+const LOADER_SCRIPT_ORDERS: [&[&str]; 4] = [
     &[".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx"],
     &[".js"],
     &[".ts", ".tsx", ".d.ts", ".js", ".jsx"],
+    &[".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx"],
 ];
 
 fn loader_can_take_before(sibling: &str, resolved: &str) -> bool {
@@ -816,8 +845,21 @@ fn loaded_javascript_files(specifier: &str, importer: &Path, resolved: &str) -> 
     {
         return vec![base];
     }
-    let index = format!("{base}/index");
-    let Some((stem, extension)) = [base, index].into_iter().find_map(|stem| {
+    let folder = match base.trim_end_matches('/') {
+        "." => "",
+        folder => folder,
+    };
+    let index = if folder.is_empty() {
+        "index".to_owned()
+    } else {
+        format!("{folder}/index")
+    };
+    let candidates = if base.ends_with('/') || folder.is_empty() {
+        vec![index]
+    } else {
+        vec![base, index]
+    };
+    let Some((stem, extension)) = candidates.into_iter().find_map(|stem| {
         let extension = resolved.strip_prefix(stem.as_str())?.to_owned();
         LOADER_SCRIPT_ORDERS
             .iter()
@@ -830,7 +872,7 @@ fn loaded_javascript_files(specifier: &str, importer: &Path, resolved: &str) -> 
 }
 
 fn siblings_with_stem(stem: &str, extension: &str) -> Vec<String> {
-    [".d.ts", ".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx"]
+    SCRIPT_EXTENSIONS
         .into_iter()
         .filter(|sibling| loader_can_take_before(sibling, extension))
         .map(|sibling| format!("{stem}{sibling}"))
@@ -841,7 +883,7 @@ fn siblings_of_resolved_file(resolved: &str) -> Vec<String> {
     if resolved.contains("node_modules/") {
         return Vec::new();
     }
-    [".d.ts", ".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx"]
+    SCRIPT_EXTENSIONS
         .into_iter()
         .find_map(|extension| {
             resolved
