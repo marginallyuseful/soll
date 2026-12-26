@@ -209,12 +209,8 @@ impl CrateMap {
     }
 }
 
-fn standalone_crate_info(
-    crate_dir: &Path,
-    vfs: &dyn soll_core::Vfs,
-    inherited: bool,
-) -> Option<CrateInfo> {
-    let meta = cargo_package_metadata(crate_dir, vfs, inherited)?;
+fn standalone_crate_info(crate_dir: &Path, vfs: &dyn soll_core::Vfs) -> Option<CrateInfo> {
+    let meta = cargo_package_metadata(crate_dir, vfs)?;
     let targets = cargo_targets(crate_dir, vfs);
     let crate_root = [TargetKind::Lib, TargetKind::Bin]
         .iter()
@@ -397,12 +393,11 @@ impl RustReducer {
     }
 
     fn standalone_crate(&self, dir: &Path, ctx: &ReducerContext<'_>) -> Option<Arc<CrateInfo>> {
-        let inherited = !ctx.vfs.is_file(&ctx.root.join("Cargo.toml"));
         self.standalone_crates
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .entry(dir.to_path_buf())
-            .or_insert_with(|| standalone_crate_info(dir, ctx.vfs, inherited).map(Arc::new))
+            .or_insert_with(|| standalone_crate_info(dir, ctx.vfs).map(Arc::new))
             .clone()
     }
 

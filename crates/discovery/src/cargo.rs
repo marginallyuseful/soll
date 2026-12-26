@@ -432,15 +432,11 @@ fn read_package_metadata(crate_dir: &Path, vfs: &dyn Vfs) -> Option<(String, Cra
 ///
 /// Used for a package that is not a workspace member, for example a standalone
 /// crate below the root. Returns `None` when `crate_dir` holds no package manifest.
-pub fn cargo_package_metadata(
-    crate_dir: &Path,
-    vfs: &dyn Vfs,
-    inherited: bool,
-) -> Option<CrateMetadata> {
+pub fn cargo_package_metadata(crate_dir: &Path, vfs: &dyn Vfs) -> Option<CrateMetadata> {
     let manifest = read_manifest(&crate_dir.join("Cargo.toml"), vfs)?;
     manifest.package.as_ref()?;
     let mut meta = extract_crate_metadata(crate_dir, &manifest)?;
-    add_further_path_dependencies(&mut meta, &manifest, crate_dir, vfs, inherited);
+    add_further_path_dependencies(&mut meta, &manifest, crate_dir, vfs);
     Some(meta)
 }
 
@@ -449,7 +445,6 @@ fn add_further_path_dependencies(
     manifest: &Manifest,
     crate_dir: &Path,
     vfs: &dyn Vfs,
-    inherited: bool,
 ) {
     let mut prod_sets: Vec<&DepsSet> = vec![&manifest.dependencies, &manifest.build_dependencies];
     let mut dev_sets: Vec<&DepsSet> = vec![&manifest.dev_dependencies];
@@ -457,7 +452,7 @@ fn add_further_path_dependencies(
         prod_sets.extend([&target.dependencies, &target.build_dependencies]);
         dev_sets.push(&target.dev_dependencies);
     }
-    let mut workspace = InheritedWorkspace::new(crate_dir, manifest, vfs, inherited);
+    let mut workspace = InheritedWorkspace::new(crate_dir, manifest, vfs);
     for set in prod_sets {
         add_path_dependencies(&mut meta.prod_deps, set, crate_dir, &mut workspace);
     }
@@ -488,25 +483,20 @@ struct InheritedWorkspace<'a> {
     crate_dir: &'a Path,
     manifest: &'a Manifest,
     vfs: &'a dyn Vfs,
-    enabled: bool,
     found: Option<Option<(PathBuf, Manifest)>>,
 }
 
 impl<'a> InheritedWorkspace<'a> {
-    fn new(crate_dir: &'a Path, manifest: &'a Manifest, vfs: &'a dyn Vfs, enabled: bool) -> Self {
+    fn new(crate_dir: &'a Path, manifest: &'a Manifest, vfs: &'a dyn Vfs) -> Self {
         Self {
             crate_dir,
             manifest,
             vfs,
-            enabled,
             found: None,
         }
     }
 
     fn path_of(&mut self, name: &str) -> Option<PathBuf> {
-        if !self.enabled {
-            return None;
-        }
         let (dir, manifest) = self
             .found
             .get_or_insert_with(|| {
