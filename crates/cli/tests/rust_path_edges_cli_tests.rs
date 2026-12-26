@@ -862,3 +862,108 @@ fn rust_top_level_super_use_that_names_a_module_file_keeps_its_edge_in_each_layo
         );
     }
 }
+
+const CRATE_ITEM_TEST: &str =
+    "#[test]\nfn t() {\n    let x = crate::ROOT;\n    assert_eq!(x, 3);\n}\n";
+
+fn crate_root_item_selection(sources: &[(&str, &str)], changed: &str) -> BTreeSet<String> {
+    let repo = workspace(sources);
+    selection(repo.path(), changed)
+}
+
+#[test]
+fn rust_crate_path_in_a_lib_module_adds_no_edge_to_main_rs_when_only_the_lib_declares_it() {
+    let sources = [
+        (
+            "appa/src/lib.rs",
+            "pub mod a;\npub mod helper;\nmod unit_l;\n\npub const ROOT: i32 = 3;\n",
+        ),
+        ("appa/src/main.rs", "fn main() {}\n"),
+        ("appa/src/unit_l.rs", CRATE_ITEM_TEST),
+    ];
+
+    let by_main = crate_root_item_selection(&sources, "appa/src/main.rs");
+    let by_lib = crate_root_item_selection(&sources, "appa/src/lib.rs");
+
+    assert!(!by_main.contains("appa/src/unit_l.rs"), "{by_main:?}");
+    assert!(by_lib.contains("appa/src/unit_l.rs"), "{by_lib:?}");
+}
+
+#[test]
+fn rust_crate_path_in_a_main_module_adds_no_edge_to_lib_rs_when_only_main_declares_it() {
+    let sources = [
+        (
+            "appa/src/lib.rs",
+            "pub mod a;\npub mod helper;\n\npub const ROOT: i32 = 3;\n",
+        ),
+        (
+            "appa/src/main.rs",
+            "mod unit_m;\n\nconst ROOT: i32 = 3;\n\nfn main() {}\n",
+        ),
+        ("appa/src/unit_m.rs", CRATE_ITEM_TEST),
+    ];
+
+    let by_main = crate_root_item_selection(&sources, "appa/src/main.rs");
+    let by_lib = crate_root_item_selection(&sources, "appa/src/lib.rs");
+
+    assert!(by_main.contains("appa/src/unit_m.rs"), "{by_main:?}");
+    assert!(!by_lib.contains("appa/src/unit_m.rs"), "{by_lib:?}");
+}
+
+#[test]
+fn rust_crate_path_in_a_module_of_both_roots_keeps_both_edges() {
+    let sources = [
+        (
+            "appa/src/lib.rs",
+            "pub mod a;\npub mod helper;\nmod unit_s;\n\npub const ROOT: i32 = 3;\n",
+        ),
+        (
+            "appa/src/main.rs",
+            "mod unit_s;\n\nconst ROOT: i32 = 3;\n\nfn main() {}\n",
+        ),
+        ("appa/src/unit_s.rs", CRATE_ITEM_TEST),
+    ];
+
+    let by_main = crate_root_item_selection(&sources, "appa/src/main.rs");
+    let by_lib = crate_root_item_selection(&sources, "appa/src/lib.rs");
+
+    assert!(by_main.contains("appa/src/unit_s.rs"), "{by_main:?}");
+    assert!(by_lib.contains("appa/src/unit_s.rs"), "{by_lib:?}");
+}
+
+#[test]
+fn rust_crate_path_in_a_module_that_no_root_declares_keeps_both_edges() {
+    let sources = [
+        (
+            "appa/src/lib.rs",
+            "pub mod a;\npub mod helper;\n\npub const ROOT: i32 = 3;\n",
+        ),
+        ("appa/src/main.rs", "const ROOT: i32 = 3;\n\nfn main() {}\n"),
+        ("appa/src/orphan.rs", CRATE_ITEM_TEST),
+    ];
+
+    let by_main = crate_root_item_selection(&sources, "appa/src/main.rs");
+    let by_lib = crate_root_item_selection(&sources, "appa/src/lib.rs");
+
+    assert!(by_main.contains("appa/src/orphan.rs"), "{by_main:?}");
+    assert!(by_lib.contains("appa/src/orphan.rs"), "{by_lib:?}");
+}
+
+#[test]
+fn rust_crate_path_in_a_nested_lib_module_adds_no_edge_to_main_rs() {
+    let sources = [
+        (
+            "appa/src/lib.rs",
+            "pub mod a;\npub mod helper;\nmod outer;\n\npub const ROOT: i32 = 3;\n",
+        ),
+        ("appa/src/main.rs", "fn main() {}\n"),
+        ("appa/src/outer.rs", "mod inner;\n"),
+        ("appa/src/outer/inner.rs", CRATE_ITEM_TEST),
+    ];
+
+    let by_main = crate_root_item_selection(&sources, "appa/src/main.rs");
+    let by_lib = crate_root_item_selection(&sources, "appa/src/lib.rs");
+
+    assert!(!by_main.contains("appa/src/outer/inner.rs"), "{by_main:?}");
+    assert!(by_lib.contains("appa/src/outer/inner.rs"), "{by_lib:?}");
+}
