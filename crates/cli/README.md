@@ -86,12 +86,49 @@ When a changed path classifies as a dependency manifest (`pnpm-lock.yaml`,
   pre-image (`--base`, defaulting to `HEAD`): the changed packages feed into
   `AffectedSet::compute_with_deps`, so files importing a bumped dependency
   are correctly included.
+- **Cargo files** are handled by the walk in the next section.
 - **Everything else** (a bare `package.json` dependency edit, an
   unparseable/unsupported lockfile, or no base pre-image available) is
   conservatively **deopted**: the manifest's package (or the whole
   workspace, for a root manifest) is unioned into the affected set and a
   deopt record is surfaced in the JSON envelope's `data.deopts`. A
   manifest-only change is never silently pruned to an empty affected set.
+
+### Cargo.toml and Cargo.lock
+
+`soll affected` and `cargo nextest-soll` do not select every test for a changed `Cargo.toml` or `Cargo.lock`.
+They select the tests of the packages whose resolved dependency closure has a changed entry, and the tests of their dependents in the workspace.
+The closure has normal, build and dev dependencies of all targets.
+The base is `--base`, or `HEAD`, or the parent of `HEAD` when `HEAD` has the change.
+
+1. `Cargo.lock`: soll compares the entries of the base and the head by name, version, source, checksum and dependency list.
+   It walks up from each changed, added or removed entry to the members, in the base graph and in the head graph.
+   The version line of a member entry is ignored, because the manifest change of the member selects it.
+   The version line of a path package that is not a member of a read workspace selects its dependents.
+2. `Cargo.toml`: a changed requirement, feature, `default-features`, `optional`, rename, `git`, `path` or `[workspace.dependencies]` entry starts at that dependency.
+   Features unify over the workspace, so the walk selects all members that reach the dependency, also when `Cargo.lock` does not change.
+   An entry of `[workspace.dependencies]` that no member inherits does not start a walk.
+3. A change of the `[package]`, `[lib]`, `[bin]`, `[test]`, `[bench]` or `[example]` table of a member, including a version-only change, selects the member and its dependents.
+   This holds for the root package too: its tests are the files that are not in another member and not in an excluded directory.
+   A `[workspace.package]` key selects the members that inherit it.
+   A change in `[package.metadata]` and in the `clippy` and `rustdoc` tables of `[lints]` selects nothing.
+4. A change that is not a dependency and can affect every build selects every test: `[profile]`, `resolver`, the edition of a root package with no explicit resolver, `members`, `exclude`, `default-members`, `[workspace.metadata]`, a `[workspace.lints]` table of a build tool, an unknown table, `rust-toolchain` and `.cargo/config`.
+   `[patch]` and `[replace]` start at the replaced dependency when the base graph and the head graph both have it, and select every test when one has not.
+
+A file that does not parse, a manifest with no base text, a lock that does not list a member, a lock dependency that does not resolve and a dependency that no graph has select every test.
+The deopt record in `data.deopts` has the reason, which starts with `rule 1` to `rule 4`.
+
+The graph comes from `Cargo.lock`.
+A workspace without a `Cargo.lock` uses the declared dependencies of the members and of the path packages that they name.
+This graph does not know the closure of a registry dependency.
+When it has a patch, a replace or a config path override, a change that reaches an override target selects every test.
+
+Known limits:
+
+- A test that starts a program of another package at run time, for example with `cargo run -p other`, has no edge in the package graph. Soll does not select it when only a dependency of that package changes. The `CARGO_BIN_EXE_` variable and an artifact dependency name an edge, and soll selects the test.
+- A source file of a path package outside the workspaces that soll reads is not a manifest change. The import graph does not select the tests that depend on it.
+- `soll-napi` and `soll-jni` read the base with their own code. They keep the select-all result for a changed `Cargo.toml` or `Cargo.lock`.
+- A lock checksum that changed with no version change selects the members that reach the entry. Cargo itself stops on a checksum that the registry does not confirm.
 
 The sole enable/disable mechanism is `soll.toml`:
 

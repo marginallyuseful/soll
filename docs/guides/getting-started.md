@@ -142,6 +142,8 @@ files importing a bumped dependency:
 soll affected --base main
 ```
 
+A changed `Cargo.toml` or `Cargo.lock` selects the tests of the packages that reach a changed dependency, and their dependents. Rules and limits: [crates/cli/README.md](../../crates/cli/README.md#cargotoml-and-cargolock).
+
 Disable this via `soll.toml` if needed: `[affected] manifest-deopt = false`.
 
 ### Bazel files
