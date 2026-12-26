@@ -15,6 +15,7 @@ use super::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 use super::types::{CacheScope, ReducerContext, SpecifierResolution};
 use crate::reducer::builtins::barrel_classifier::mixes_local_exports_and_reexports;
 use crate::reducer::builtins::resolve_utils::{bare_package_name, is_relative_specifier};
+use crate::reducer::builtins::root_dirs::root_target_of_dot_specifier;
 use crate::types::{EdgeKind, FileEdge};
 use soll_core::category::{FileCategory, Language};
 use soll_core::error::{Diagnostic, ErrorCode};
@@ -489,6 +490,13 @@ impl Pipeline {
                 }
                 None => Vec::new(),
             };
+            if let Some(root_target) =
+                root_target_of_dot_specifier(&specifier, &from_path, &resolution, ctx)
+            {
+                if !extra_targets.contains(&root_target) {
+                    extra_targets.push(root_target);
+                }
+            }
             let keeps_package_link = resolution == SpecifierResolution::Unresolved
                 && !extra_targets.is_empty()
                 && !is_relative_specifier(&specifier)

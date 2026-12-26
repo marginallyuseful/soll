@@ -431,6 +431,18 @@ import_form_case!(
     "import './x.ts';\n"
 );
 
+fn assert_import_keeps_the_root_edge(files: &[(&str, &str)], specifier: &str, target: &str) {
+    let repository = repository(files);
+
+    assert_eq!(
+        resolved_targets(repository.path(), "sub/a.ts", specifier),
+        vec![target.to_string()],
+        "{specifier} names no file below sub"
+    );
+    let after = selected(repository.path(), target);
+    assert!(after.contains("sub/a.test.ts"), "{target}: {after:?}");
+}
+
 #[test]
 fn relative_import_folder_cli_import_of_a_root_file_is_unresolved_without_extension() {
     assert_import_stays_unresolved(
@@ -448,8 +460,8 @@ fn relative_import_folder_cli_import_of_a_root_file_is_unresolved_without_extens
 }
 
 #[test]
-fn relative_import_folder_cli_import_of_a_root_file_is_unresolved_with_ts_extension() {
-    assert_import_stays_unresolved(
+fn relative_import_folder_cli_import_of_a_root_file_keeps_the_root_edge_with_ts_extension() {
+    assert_import_keeps_the_root_edge(
         &[
             ("x.ts", "export const x = 'root';\n"),
             (
@@ -464,8 +476,8 @@ fn relative_import_folder_cli_import_of_a_root_file_is_unresolved_with_ts_extens
 }
 
 #[test]
-fn relative_import_folder_cli_import_of_a_root_file_is_unresolved_with_js_extension() {
-    assert_import_stays_unresolved(
+fn relative_import_folder_cli_import_of_a_root_file_keeps_the_root_edge_with_js_extension() {
+    assert_import_keeps_the_root_edge(
         &[
             ("x.js", "export const x = 'root';\n"),
             (
@@ -480,8 +492,8 @@ fn relative_import_folder_cli_import_of_a_root_file_is_unresolved_with_js_extens
 }
 
 #[test]
-fn relative_import_folder_cli_root_relative_path_with_extension_is_unresolved() {
-    assert_import_stays_unresolved(
+fn relative_import_folder_cli_root_relative_path_with_extension_keeps_the_root_edge() {
+    assert_import_keeps_the_root_edge(
         &[
             ("sub/x.ts", "export const x = 'sub';\n"),
             (
@@ -811,7 +823,7 @@ fn relative_import_folder_cli_unresolvable_extends_keeps_the_root_file() {
 }
 
 #[test]
-fn relative_import_folder_cli_config_without_root_dirs_does_not_reach_the_file_at_the_root() {
+fn relative_import_folder_cli_config_without_root_dirs_keeps_the_root_file() {
     let repository = repository(&[
         (
             "tsconfig.json",
@@ -823,7 +835,7 @@ fn relative_import_folder_cli_config_without_root_dirs_does_not_reach_the_file_a
 
     let after = selected(repository.path(), "x.ts");
 
-    let expected: BTreeSet<String> = ["x.ts".to_string()].into();
+    let expected: BTreeSet<String> = ["x.ts".to_string(), "src/a.test.ts".to_string()].into();
     assert_eq!(after, expected);
 }
 
