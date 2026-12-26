@@ -117,3 +117,30 @@ fn rule4_control_a_clippy_lint_of_the_workspace_selects_nothing() {
         &[],
     );
 }
+
+#[test]
+fn rule4_a_manifest_that_does_not_parse_selects_all_and_prints_the_reason() {
+    let edits = [edit(
+        "crates/corelib/Cargo.toml",
+        "[dependencies]",
+        "[dependencies",
+    )];
+    let output = run(&edits);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains(" 0 skipped"), "stderr: {stderr}");
+    assert!(
+        stderr.contains("nextest-soll: deopt") && stderr.contains("a manifest does not parse"),
+        "stderr: {stderr}"
+    );
+}
+
+#[test]
+fn rule4_a_lock_that_does_not_resolve_selects_all_and_prints_the_reason() {
+    let edits = [edit("Cargo.lock", "\"ext_t\",\n]", "\"ext_missing\",\n]")];
+    let output = run(&edits);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("nextest-soll: deopt") && stderr.contains("ext_missing"),
+        "stderr: {stderr}"
+    );
+}
