@@ -149,10 +149,13 @@ use serde::{Deserialize, Serialize};
 ///   load paths, so a config has no fact for them. Facts and graphs of v56 are discarded.
 /// - v59: A test has an edge to the snapshot baselines, the image snapshots, the input of a type
 ///   checker and the declared bundle that it reads. Facts and graphs of v58 are discarded.
-/// - v60: A `node` command in a GitHub Actions step has an edge to the file that Node loads for the
+/// - v60: The `rust.path_refs` fact also has a path that starts with a crate name in the argument
+///   of a macro, in a `macro_rules!` body and in a derive list. Facts and graphs of v59 are
+///   discarded.
+/// - v61: A `node` command in a GitHub Actions step has an edge to the file that Node loads for the
 ///   named path: the path with `.js`, `.json` or `.node`, or the folder index. Facts and graphs of
-///   v59 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 60;
+///   v60 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 61;
 
 /// A single key-value annotation entry in the cached format.
 ///
