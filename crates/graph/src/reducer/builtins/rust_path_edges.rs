@@ -377,16 +377,26 @@ fn locate_item(
     specifier: &str,
 ) -> Vec<PathBuf> {
     let mut locator = Locator { resolver, index };
+    let crate_root = if kind == RustImportKind::CrateRelative {
+        locator.base_module(ctx, from, kind, 0)
+    } else {
+        None
+    };
     let mut found: Vec<PathBuf> = Vec::new();
     for target in locator.targets(ctx, from, kind, specifier) {
+        let at_root = target.name.is_some() && Some(&target.module) == crate_root.as_ref();
         let file = match target.name {
             None => Some(target.module),
             Some(name) => locator.find_name(ctx, &target.module, &name),
         };
-        if let Some(file) = file {
-            if !found.contains(&file) {
-                found.push(file);
-            }
+        let Some(file) = file else {
+            continue;
+        };
+        if at_root && Some(&file) == crate_root.as_ref() {
+            continue;
+        }
+        if !found.contains(&file) {
+            found.push(file);
         }
     }
     found
