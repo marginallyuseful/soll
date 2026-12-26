@@ -94,9 +94,8 @@ impl FactCollector for RustPathRefCollector {
 
 fn tree_items(root: Node<'_>, source: &[u8]) -> HashMap<String, String> {
     let mut items = HashMap::new();
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
-        let in_scope = is_item_scope(node);
+    let mut stack = vec![(root, root.kind() == "source_file")];
+    while let Some((node, in_scope)) = stack.pop() {
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
             match child.kind() {
@@ -144,18 +143,11 @@ fn tree_items(root: Node<'_>, source: &[u8]) -> HashMap<String, String> {
                 }
                 _ => {}
             }
-            stack.push(child);
+            let child_in_scope = child.kind() == "declaration_list" && node.kind() == "mod_item";
+            stack.push((child, child_in_scope));
         }
     }
     items
-}
-
-fn is_item_scope(node: Node<'_>) -> bool {
-    match node.kind() {
-        "source_file" => true,
-        "declaration_list" => node.parent().is_some_and(|p| p.kind() == "mod_item"),
-        _ => false,
-    }
 }
 
 const BUILTIN_ATTRIBUTES: &[&str] = &[
