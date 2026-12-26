@@ -1412,6 +1412,24 @@ fn a_build_script_that_globs_source_files_does_not_keep_the_member() {
 }
 
 #[test]
+fn a_raw_const_reference_to_a_registry_call_keeps_the_member() {
+    let files = registry_reader(
+        "use registry_dep::slurp;",
+        "for p in paths {\n        let _ = &raw const slurp(p).field;\n    }",
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_raw_identifier_named_use_before_a_registry_call_keeps_the_member() {
+    let files = registry_reader(
+        "use registry_dep::slurp;",
+        "let r#use = 1;\n    for p in paths {\n        let _ = (r#use, slurp(p));\n    }",
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
 fn an_imported_read_after_a_slice_range_operator_keeps_the_member() {
     assert_std_reader_kept(
         "use std::fs::read_to_string;",
