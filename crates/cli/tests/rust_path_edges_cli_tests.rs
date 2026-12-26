@@ -695,3 +695,36 @@ fn rust_dependency_path_in_a_root_package_listed_as_a_member_selects_the_test_fo
 ) {
     assert_root_dependency_path(MEMBERS_ROOT_AND_APPA);
 }
+
+const USER_WITH_USE_AND_PATH: &str =
+    "use crate::helper::h;\n\npub fn u() {\n    h();\n    crate::helper::h();\n}\n";
+
+fn assert_import_edge_of_the_use_stays(workspace_table: &str) {
+    let manifest = format!("{ROOT_PACKAGE}{ROOT_DEPENDENCY}{workspace_table}");
+    let mut files = ROOT_PACKAGE_FILES.to_vec();
+    files.retain(|(path, _)| *path != "src/user.rs");
+    files.push(("src/user.rs", USER_WITH_USE_AND_PATH));
+    files.push(("Cargo.toml", manifest.as_str()));
+    let repo = repo_of(&files);
+    let inspected = envelope(repo.path(), &["inspect", "src/user.rs"]);
+    let edges: Vec<&serde_json::Value> = inspected["data"]["edges"]
+        .as_array()
+        .expect("edges must be an array")
+        .iter()
+        .filter(|edge| edge["from"] == "src/user.rs" && edge["to"] == "src/helper.rs")
+        .collect();
+    assert_eq!(edges.len(), 1, "{edges:?}");
+    assert_eq!(edges[0]["rawSpecifier"], "helper::h", "{edges:?}");
+    assert_eq!(edges[0]["kind"], "Resolved", "{edges:?}");
+}
+
+#[test]
+fn rust_use_that_the_import_reducer_resolves_keeps_its_edge_in_a_root_package_with_listed_members()
+{
+    assert_import_edge_of_the_use_stays(MEMBERS_APPA);
+}
+
+#[test]
+fn rust_use_that_the_import_reducer_resolves_keeps_its_edge_in_a_root_package_with_a_member_glob() {
+    assert_import_edge_of_the_use_stays(MEMBERS_GLOB);
+}
