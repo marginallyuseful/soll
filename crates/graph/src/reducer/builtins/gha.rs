@@ -52,7 +52,7 @@ impl SpecifierReducer for GhaReducer {
         // Intern the specifier and check if a node with that FileId exists.
         // This covers real file paths (action.yml, workflow.yml, dist/index.js)
         // that were added to the graph by BaseGraphBuilder.
-        let file_id = FileId::new(ctx.interner.intern(specifier));
+        let file_id = FileId::new(ctx.interner.intern(&specifier.replace("/./", "/")));
         if ctx.graph.node(file_id).is_some() {
             return SpecifierResolution::Resolved { file_id };
         }
@@ -65,6 +65,10 @@ impl SpecifierReducer for GhaReducer {
         // discovered but not yet in the graph as a node).
         SpecifierResolution::Skip
     }
+}
+
+pub(crate) fn is_bare_run_specifier(specifier: &str) -> bool {
+    specifier.contains("/./")
 }
 
 pub(crate) fn is_run_script_specifier(specifier: &str, from_file: &Path) -> bool {

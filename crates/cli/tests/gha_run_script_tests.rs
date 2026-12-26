@@ -123,7 +123,10 @@ fn step_with_a_working_directory_runs_the_script_of_that_directory() {
 }
 
 #[test]
-fn run_path_without_a_file_gives_no_error() {
+fn run_path_without_a_file_in_an_existing_folder_gives_one_diagnostic() {
     let envelope = affected("scripts/t.sh");
-    assert_eq!(envelope["errors"], serde_json::json!([]), "{envelope}");
+    let errors = envelope["errors"].as_array().expect("errors");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let message = errors[0]["message"].as_str().expect("a message");
+    assert!(message.contains("scripts/absent.sh"), "{message}");
 }
