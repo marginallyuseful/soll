@@ -57,7 +57,9 @@ fn run_with(root: &Path, task: &[&str], args: &[&str], extra_env: &[(&str, &str)
         .args(task)
         .args(["--no-cache"])
         .args(args)
-        .current_dir(root);
+        .current_dir(root)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null");
     for variable in soll_discovery::ci::CI_VARIABLES {
         command.env_remove(variable);
     }
