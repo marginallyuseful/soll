@@ -64,6 +64,7 @@ pub mod rust_macro_use;
 
 /// `RustIncludeCollector` records the files that a Rust file pulls in with `include!`, `include_str!` and `include_bytes!`.
 pub mod rust_includes;
+pub mod rust_path_refs;
 
 /// `RustVisibilityCollector` — extracts visibility modifiers from items inside inline mod bodies.
 pub mod rust_visibility;
