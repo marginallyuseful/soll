@@ -1019,3 +1019,24 @@ fn rule4_control_a_profile_of_the_root_workspace_still_selects_all() {
         "debug-assertions = false",
     )]);
 }
+
+#[test]
+fn rule4_an_added_member_selects_the_new_member_and_its_dependents() {
+    let outcome = run(&[edit(
+        ROOT,
+        "members = [\"crates/app\", \"crates/corelib\", \"crates/other\"]",
+        "members = [\"crates/app\", \"crates/corelib\", \"crates/other\", \"vendor/helper\"]",
+    )]);
+    let expected: BTreeSet<&str> = ["other"].into_iter().collect();
+    assert_eq!(outcome.packages, expected, "reasons: {:?}", outcome.reasons);
+    assert!(outcome.helper_selected, "{:?}", outcome.reasons);
+}
+
+#[test]
+fn rule4_control_a_member_pattern_selects_all_with_a_reason() {
+    selects_all(&[edit(
+        ROOT,
+        "members = [\"crates/app\", \"crates/corelib\", \"crates/other\"]",
+        "members = [\"crates/*\"]",
+    )]);
+}
