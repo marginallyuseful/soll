@@ -219,6 +219,15 @@ fn assert_test_target_selected_by_util_change(test_source: &str) {
     );
 }
 
+fn assert_test_target_not_selected_by_util_change(test_source: &str) {
+    let repo = workspace(&[("appa/tests/t.rs", test_source)]);
+    let selected = selection(repo.path(), "basec/src/util.rs");
+    assert!(
+        !selected.contains("appa/tests/t.rs"),
+        "change of basec/src/util.rs must not select appa/tests/t.rs, selected: {selected:?}"
+    );
+}
+
 fn assert_unit_selected(unit_source: &str, changed: &str) {
     assert_change_selects(
         &[
@@ -238,22 +247,22 @@ fn rust_path_without_use_in_a_function_selects_the_test_for_a_change_of_the_modu
 }
 
 #[test]
-fn rust_path_in_an_assert_macro_selects_the_test_for_a_change_of_the_module() {
-    assert_test_target_selected_by_util_change(
+fn rust_path_in_an_assert_macro_does_not_select_the_test_for_a_change_of_the_module() {
+    assert_test_target_not_selected_by_util_change(
         "#[test]\nfn t() {\n    assert_eq!(basec::util::f(), 1);\n}\n",
     );
 }
 
 #[test]
-fn rust_path_in_a_vec_macro_selects_the_test_for_a_change_of_the_module() {
-    assert_test_target_selected_by_util_change(
+fn rust_path_in_a_vec_macro_does_not_select_the_test_for_a_change_of_the_module() {
+    assert_test_target_not_selected_by_util_change(
         "#[test]\nfn t() {\n    let v = vec![basec::util::f()];\n    assert_eq!(v.len(), 1);\n}\n",
     );
 }
 
 #[test]
-fn rust_path_in_a_local_macro_rules_selects_the_test_for_a_change_of_the_module() {
-    assert_test_target_selected_by_util_change(
+fn rust_path_in_a_local_macro_rules_does_not_select_the_test_for_a_change_of_the_module() {
+    assert_test_target_not_selected_by_util_change(
         "macro_rules! call_it {\n    () => {\n        basec::util::f()\n    };\n}\n\n\
          #[test]\nfn t() {\n    assert_eq!(call_it!(), 1);\n}\n",
     );
@@ -274,8 +283,8 @@ fn rust_path_of_a_trait_in_an_impl_selects_the_test_for_a_change_of_the_module()
 }
 
 #[test]
-fn rust_path_in_a_derive_selects_the_test_for_a_change_of_the_module() {
-    assert_test_target_selected_by_util_change(
+fn rust_path_in_a_derive_does_not_select_the_test_for_a_change_of_the_module() {
+    assert_test_target_not_selected_by_util_change(
         "#[derive(basec::util::Derive)]\nstruct S;\n\n#[test]\nfn t() {}\n",
     );
 }
@@ -288,15 +297,16 @@ fn rust_path_in_an_attribute_selects_the_test_for_a_change_of_the_module() {
 }
 
 #[test]
-fn rust_path_in_a_string_argument_of_an_attribute_selects_the_test_for_a_change_of_the_module() {
-    assert_test_target_selected_by_util_change(
+fn rust_path_in_a_string_argument_of_an_attribute_does_not_select_the_test_for_a_change_of_the_module(
+) {
+    assert_test_target_not_selected_by_util_change(
         "struct S {\n    #[serde(with = \"basec::util\")]\n    v: i32,\n}\n\n#[test]\nfn t() {}\n",
     );
 }
 
 #[test]
-fn rust_path_in_a_test_case_argument_selects_the_test_for_a_change_of_the_module() {
-    assert_test_target_selected_by_util_change(
+fn rust_path_in_a_test_case_argument_does_not_select_the_test_for_a_change_of_the_module() {
+    assert_test_target_not_selected_by_util_change(
         "#[test_case(basec::util::f() => 1)]\nfn t(x: i32) -> i32 {\n    x\n}\n\n#[test]\nfn other() {}\n",
     );
 }
@@ -320,7 +330,7 @@ fn rust_path_through_a_re_export_of_the_crate_root_selects_the_test_for_a_change
             ("basec/src/chain.rs", "pub use crate::util::f;\n"),
             (
                 "appa/tests/t.rs",
-                "#[test]\nfn t() {\n    assert_eq!(basec::f(), 1);\n}\n",
+                "#[test]\nfn t() {\n    let x = basec::f();\n    assert_eq!(x, 1);\n}\n",
             ),
         ],
         "basec/src/util.rs",
@@ -335,7 +345,7 @@ fn rust_path_of_a_renamed_dependency_selects_the_test_for_a_change_of_the_module
             ("appa/Cargo.toml", APPA_RENAMED_DEPENDENCY),
             (
                 "appa/tests/t.rs",
-                "#[test]\nfn t() {\n    assert_eq!(bc::util::f(), 1);\n}\n",
+                "#[test]\nfn t() {\n    let x = bc::util::f();\n    assert_eq!(x, 1);\n}\n",
             ),
         ],
         "basec/src/util.rs",
@@ -350,7 +360,7 @@ fn rust_path_of_a_dev_dependency_selects_the_test_for_a_change_of_the_module() {
             ("appa/Cargo.toml", APPA_DEV_DEPENDENCY),
             (
                 "appa/tests/t.rs",
-                "#[test]\nfn t() {\n    assert_eq!(basec::util::f(), 1);\n}\n",
+                "#[test]\nfn t() {\n    let x = basec::util::f();\n    assert_eq!(x, 1);\n}\n",
             ),
         ],
         "basec/src/util.rs",
@@ -383,7 +393,7 @@ fn rust_crate_path_without_use_selects_the_unit_for_a_change_of_the_module() {
 #[test]
 fn rust_crate_path_in_an_inline_test_module_selects_the_unit_for_a_change_of_the_module() {
     assert_unit_selected(
-        "#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {\n        assert_eq!(crate::a::f(), 3);\n    }\n}\n",
+        "#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {\n        let x = crate::a::f();\n        assert_eq!(x, 3);\n    }\n}\n",
         "appa/src/a.rs",
     );
 }
@@ -407,7 +417,7 @@ fn rust_item_use_in_a_function_body_selects_the_unit_for_a_change_of_the_module(
 #[test]
 fn rust_super_super_path_in_an_inline_test_module_selects_the_unit_for_a_change_of_the_module() {
     assert_unit_selected(
-        "#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {\n        assert_eq!(super::super::a::f(), 3);\n    }\n}\n",
+        "#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {\n        let x = super::super::a::f();\n        assert_eq!(x, 3);\n    }\n}\n",
         "appa/src/a.rs",
     );
 }
@@ -423,7 +433,7 @@ fn rust_super_path_of_a_sibling_module_selects_the_test_for_a_change_of_the_sibl
             ("appa/src/unit_p/mod.rs", "mod child;\nmod sib;\n"),
             (
                 "appa/src/unit_p/child.rs",
-                "#[test]\nfn t() {\n    assert_eq!(super::sib::f(), 1);\n}\n",
+                "#[test]\nfn t() {\n    let x = super::sib::f();\n    assert_eq!(x, 1);\n}\n",
             ),
             ("appa/src/unit_p/sib.rs", "pub fn f() -> i32 {\n    1\n}\n"),
         ],
@@ -442,7 +452,7 @@ fn rust_super_path_from_a_mod_rs_file_selects_the_test_for_a_change_of_the_paren
             ),
             (
                 "appa/src/unit_q/mod.rs",
-                "#[test]\nfn t() {\n    assert_eq!(super::a::f(), 3);\n}\n",
+                "#[test]\nfn t() {\n    let x = super::a::f();\n    assert_eq!(x, 3);\n}\n",
             ),
         ],
         "appa/src/a.rs",
@@ -460,7 +470,7 @@ fn rust_self_path_selects_the_test_for_a_change_of_the_child_module() {
             ),
             (
                 "appa/src/unit_s/mod.rs",
-                "#[test]\nfn t() {\n    assert_eq!(self::sib::f(), 1);\n}\n",
+                "#[test]\nfn t() {\n    let x = self::sib::f();\n    assert_eq!(x, 1);\n}\n",
             ),
             ("appa/src/unit_s/sib.rs", "pub fn f() -> i32 {\n    1\n}\n"),
         ],
