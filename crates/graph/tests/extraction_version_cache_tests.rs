@@ -11,7 +11,7 @@ use soll_graph::reducer::cache::ReducerCache;
 use soll_store::git_cache::GitCache;
 use soll_store::types::{ResolvedManifest, CACHE_SCHEMA_VERSION};
 
-const PREVIOUS_EXTRACTION_VERSION: u32 = 20;
+const PREVIOUS_EXTRACTION_VERSION: u32 = 21;
 const IMPORTER: &str = "apps/web/src/main.ts";
 
 const FILES: [(&str, &str); 5] = [
