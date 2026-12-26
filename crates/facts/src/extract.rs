@@ -512,6 +512,12 @@ fn extract_file_fact_in_pass(
         );
     }
 
+    if let Some(fact) =
+        crate::stylesheet::extract_stylesheet_file(path, rel_path.clone(), category, file_id, vfs)
+    {
+        return Some(fact);
+    }
+
     if category == FileCategory::Config && is_css_path(rel_path.as_str()) {
         return extract_css_file(path, rel_path, category, file_id, interner, vfs);
     }
