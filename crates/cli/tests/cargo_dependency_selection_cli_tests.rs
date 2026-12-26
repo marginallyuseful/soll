@@ -1527,3 +1527,36 @@ fn rule3_a_macro_that_the_member_defines_with_a_reader_is_a_reader() {
         "macro_rules! local {\n    () => {\n        env!(\"CARGO_PKG_VERSION\")\n    };\n}\n\npub fn made() -> &'static str {\n    local!()\n}\n",
     );
 }
+
+const PATCH_TABLE: &str =
+    "[patch.crates-io]\next_c = { path = \"vendor/ext_c_a\" }\n\n[profile.dev]";
+
+#[test]
+fn rule3_a_version_of_a_member_without_a_lock_and_with_a_patch_selects_the_member_and_its_dependents(
+) {
+    let outcome = run_from(
+        &[LOCK],
+        &[
+            without_reader(COREL_LIB),
+            edit(ROOT, "[profile.dev]", PATCH_TABLE),
+        ],
+        &[edit(COREL, "version = \"0.1.0\"", "version = \"0.1.1\"")],
+    );
+    let expected: BTreeSet<&str> = ["app", "corelib"].into_iter().collect();
+    assert_eq!(outcome.packages, expected, "reasons: {:?}", outcome.reasons);
+}
+
+#[test]
+fn rule3_control_a_version_of_a_member_without_a_lock_and_without_a_patch_selects_nothing() {
+    let outcome = run_from(
+        &[LOCK],
+        &[without_reader(COREL_LIB)],
+        &[edit(COREL, "version = \"0.1.0\"", "version = \"0.1.1\"")],
+    );
+    assert!(
+        outcome.packages.is_empty(),
+        "selected {:?}, reasons: {:?}",
+        outcome.packages,
+        outcome.reasons
+    );
+}

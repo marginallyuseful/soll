@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -6,6 +7,7 @@ use toml::{Table, Value};
 
 use crate::cargo::{cargo_member_dirs, read_manifest};
 use crate::cargo_dependents::{cargo_dependents, override_targets};
+use crate::cargo_version_readers::{version_readers, VersionReaders};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CargoSelection {
@@ -490,6 +492,8 @@ struct Starts {
     declaration_seen: bool,
     spreading_declaration: bool,
     members: BTreeSet<String>,
+    versioned: BTreeSet<String>,
+    requirement_versioned: bool,
     patched: BTreeSet<String>,
     own_dirs: BTreeSet<PathBuf>,
     all: Vec<String>,
@@ -625,6 +629,12 @@ fn diff_dependency_declarations(
         if old.map(|(value, _)| value) == new.map(|(value, _)| value) {
             continue;
         }
+        if let (Some((old_value, _)), Some((new_value, _))) = (old, new) {
+            if only_version_differs(old_value, new_value) {
+                starts.requirement_versioned = true;
+                continue;
+            }
+        }
         starts.declaration_seen = true;
         starts.spreading_declaration |= !is_dev_declaration(key);
         let forwarding =
@@ -653,6 +663,12 @@ fn diff_workspace_dependencies(
     for key in changed_keys(base, head) {
         if !inherited.contains(key.as_str()) {
             continue;
+        }
+        if let (Some(old), Some(new)) = (base.get(key), head.get(key)) {
+            if only_version_differs(old, new) {
+                starts.versioned.extend(view.inheriting_dependents(key));
+                continue;
+            }
         }
         let forwarding = feature_declaration_changed(base.get(key), head.get(key));
         let names = [base, head]
@@ -918,6 +934,41 @@ fn package_name(manifest: &Table) -> Option<String> {
         .map(str::to_string)
 }
 
+fn without_version(package: &Table) -> Table {
+    let mut package = package.clone();
+    package.remove("version");
+    package
+}
+
+fn record_package_change(
+    starts: &mut Starts,
+    before: &Table,
+    after: &Table,
+    names: [Option<String>; 2],
+) {
+    let (before, after) = (
+        package_without_metadata(before),
+        package_without_metadata(after),
+    );
+    if before == after {
+        return;
+    }
+    let target = if without_version(&before) == without_version(&after) {
+        &mut starts.versioned
+    } else {
+        &mut starts.members
+    };
+    target.extend(names.into_iter().flatten());
+}
+
+fn only_version_differs(old: &Value, new: &Value) -> bool {
+    let (Some(old), Some(new)) = (old.as_table(), new.as_table()) else {
+        return false;
+    };
+    let has_path = |table: &Table| table.get("path").is_some_and(Value::is_str);
+    has_path(old) && has_path(new) && without_version(old) == without_version(new)
+}
+
 fn diff_manifest(
     base: &Table,
     head: &Table,
@@ -945,17 +996,21 @@ fn diff_manifest(
                             .to_string(),
                     );
                 }
-                if package_without_metadata(&before) != package_without_metadata(&after) {
-                    starts.members.extend(member.clone());
-                    starts.members.extend(package_name(base));
-                }
+                record_package_change(
+                    starts,
+                    &before,
+                    &after,
+                    [member.clone(), package_name(base)],
+                );
             }
             "package" => {
                 let (before, after) = (sub_table(base, "package"), sub_table(head, "package"));
-                if package_without_metadata(&before) != package_without_metadata(&after) {
-                    starts.members.extend(member.clone());
-                    starts.members.extend(package_name(base));
-                }
+                record_package_change(
+                    starts,
+                    &before,
+                    &after,
+                    [member.clone(), package_name(base)],
+                );
             }
             "lib" | "bin" | "test" | "bench" | "example" => {
                 let (before, after) = (
@@ -981,7 +1036,8 @@ fn diff_manifest(
             "dependencies" | "dev-dependencies" | "build-dependencies" | "dev_dependencies"
             | "build_dependencies" | "target" => {
                 diff_dependency_declarations(base, head, view, declarations_context, starts);
-                starts.declarations_changed = true;
+                starts.declarations_changed |=
+                    starts.declaration_seen || !starts.requirement_versioned;
             }
             "patch" | "replace" => diff_patches(base, head, starts),
             "badges" => {}
@@ -995,6 +1051,9 @@ fn diff_manifest(
             "profile" => starts.all.push("a profile changed".to_string()),
             other => starts.all.push(format!("the table {other} changed")),
         }
+    }
+    if starts.requirement_versioned {
+        starts.versioned.extend(member.clone());
     }
     if starts.declarations_changed {
         let spreading = starts.spreading_declaration || !starts.declaration_seen;
@@ -1029,7 +1088,12 @@ fn diff_workspace(
                     .into_iter()
                     .filter(|field| !PACKAGE_KEYS_OUTSIDE_THE_BUILD.contains(&field.as_str()))
                 {
-                    starts.members.extend(view.inheriting_members(field));
+                    let target = if field == "version" {
+                        &mut starts.versioned
+                    } else {
+                        &mut starts.members
+                    };
+                    target.extend(view.inheriting_members(field));
                 }
             }
             "lints" => {
@@ -1102,6 +1166,7 @@ struct Workspace<'a> {
     member_dirs: Vec<PathBuf>,
     names: HashMap<String, PathBuf>,
     overrides: Option<HashSet<PathBuf>>,
+    readers: RefCell<BTreeMap<String, Option<VersionReaders>>>,
 }
 
 impl Workspace<'_> {
@@ -1116,6 +1181,65 @@ impl Workspace<'_> {
             dirs.extend(found.dependents);
         }
         Some(dirs)
+    }
+
+    fn readers_of(&self, name: &str) -> Option<VersionReaders> {
+        if let Some(found) = self.readers.borrow().get(name) {
+            return found.clone();
+        }
+        let found = self.names.get(name).and_then(|dir| {
+            let manifest = self.manifest_text(Side::Head, dir)?.parse::<Table>().ok()?;
+            Some(version_readers(
+                self.context.vfs,
+                dir,
+                &self.member_dirs,
+                &manifest,
+                &self.workspace_dependencies(Side::Head),
+            ))
+        });
+        self.readers
+            .borrow_mut()
+            .insert(name.to_string(), found.clone());
+        found
+    }
+
+    fn resolution_can_follow_versions(&self) -> bool {
+        let locked = self
+            .context
+            .head(&self.relative.join("Cargo.lock"))
+            .is_some();
+        !locked
+            && self
+                .overrides
+                .as_ref()
+                .is_none_or(|targets| !targets.is_empty())
+    }
+
+    fn resolve_versioned(&self, starts: &mut Starts) {
+        let versioned = std::mem::take(&mut starts.versioned);
+        if versioned.is_empty() {
+            return;
+        }
+        if self.resolution_can_follow_versions() {
+            starts.members.extend(versioned);
+            return;
+        }
+        for name in versioned {
+            let reads = self
+                .readers_of(&name)
+                .is_none_or(|readers| readers.own.is_some());
+            if reads {
+                starts.members.insert(name);
+            }
+        }
+        for (name, dir) in &self.names {
+            if self
+                .readers_of(name)
+                .is_some_and(|readers| readers.workspace.is_some())
+            {
+                starts.own_dirs.insert(dir.clone());
+            }
+        }
     }
 
     fn manifest_text(&self, side: Side, dir: &Path) -> Option<String> {
@@ -1434,6 +1558,7 @@ fn analyze_workspace(
         member_dirs,
         names,
         overrides,
+        readers: RefCell::default(),
     };
     let graphs = workspace.graphs();
     let first = findings.len();
@@ -1538,6 +1663,7 @@ fn manifest_findings(
         findings.push(select_all(path, 4, starts.all.join("; ")));
         return;
     }
+    workspace.resolve_versioned(&mut starts);
     let nothing = starts.dependencies.is_empty()
         && starts.declaring.is_empty()
         && starts.local.is_empty()
