@@ -260,7 +260,7 @@ impl MainLookup {
     }
 }
 
-fn topology_with_member_packages(
+pub(super) fn topology_with_member_packages(
     root: &Path,
     topology: &WorkspaceTopology,
     vfs: &dyn soll_core::Vfs,

@@ -9,7 +9,9 @@ use soll_resolver::cargo_targets::{cargo_targets, package_dir_of, TargetKind};
 use soll_resolver::rust::{DepScope, RustImportKind, RustResolver};
 use soll_resolver::types::ResolvedModule;
 
-use crate::reducer::builtins::rust::{workspace_crates_of, CrateInfo, CrateMap};
+use crate::reducer::builtins::rust::{
+    topology_with_member_packages, workspace_crates_of, CrateInfo, CrateMap,
+};
 use crate::reducer::traits::GraphReducer;
 use crate::reducer::types::ReducerContext;
 use crate::types::{EdgeKind, FileEdge};
@@ -52,17 +54,19 @@ impl GraphReducer for RustPathEdgeReducer {
             .collect();
         pending.sort_by(|left, right| left.from_rel.cmp(&right.from_rel));
         if !pending.is_empty() {
-            let crate_map = CrateMap::build(
+            let cargo_map = build_cargo_crate_map(ctx.root, ctx.vfs);
+            let crate_map = CrateMap::build(ctx.root, ctx.topology, &cargo_map, ctx.vfs, false);
+            let member_map = CrateMap::build(
                 ctx.root,
-                ctx.topology,
-                &build_cargo_crate_map(ctx.root, ctx.vfs),
+                &topology_with_member_packages(ctx.root, ctx.topology, ctx.vfs),
+                &cargo_map,
                 ctx.vfs,
                 false,
             );
             let mut resolvers: HashMap<PathBuf, (RustResolver, HashMap<String, PathBuf>)> =
                 HashMap::new();
             for item in &pending {
-                add_edges(ctx, &crate_map, &mut resolvers, item);
+                add_edges(ctx, [&crate_map, &member_map], &mut resolvers, item);
             }
         }
         drop_annotations(ctx);
@@ -71,11 +75,14 @@ impl GraphReducer for RustPathEdgeReducer {
 
 fn add_edges(
     ctx: &mut ReducerContext<'_>,
-    crate_map: &CrateMap,
+    crate_maps: [&CrateMap; 2],
     resolvers: &mut HashMap<PathBuf, (RustResolver, HashMap<String, PathBuf>)>,
     item: &Pending,
 ) {
-    let Some(crate_info) = crate_map.find_owning_crate(&item.from_rel) else {
+    let Some(crate_info) = crate_maps
+        .iter()
+        .find_map(|map| map.find_owning_crate(&item.from_rel))
+    else {
         return;
     };
     let (resolver, crates) = resolvers

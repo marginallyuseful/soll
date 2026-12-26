@@ -728,3 +728,24 @@ fn rust_use_that_the_import_reducer_resolves_keeps_its_edge_in_a_root_package_wi
 fn rust_use_that_the_import_reducer_resolves_keeps_its_edge_in_a_root_package_with_a_member_glob() {
     assert_import_edge_of_the_use_stays(MEMBERS_GLOB);
 }
+
+#[test]
+fn rust_crate_path_in_a_root_package_with_a_workspace_table_selects_the_file_for_a_change_of_the_module(
+) {
+    assert_change_selects(
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"rootp\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
+            ),
+            ("src/lib.rs", "pub mod a;\nmod unit_r;\n"),
+            ("src/a.rs", "pub fn f() -> i32 {\n    3\n}\n"),
+            (
+                "src/unit_r.rs",
+                "#[test]\nfn t() {\n    let x = crate::a::f();\n    assert_eq!(x, 3);\n}\n",
+            ),
+        ],
+        "src/a.rs",
+        "src/unit_r.rs",
+    );
+}
