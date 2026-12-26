@@ -88,7 +88,7 @@ impl GraphReducer for RustPathEdgeReducer {
             let mut resolvers: HashMap<PathBuf, (RustResolver, HashMap<String, PathBuf>)> =
                 HashMap::new();
             let mut trees: HashMap<PathBuf, ModuleTree> = HashMap::new();
-            let mut declared: DeclaredModules = HashMap::new();
+            let mut declared = DeclaredModules::default();
             for item in &pending {
                 add_edges(
                     ctx,
@@ -175,15 +175,17 @@ fn add_edges(
         .entry(crate_info.crate_root.clone())
         .or_insert_with(|| resolver_of(ctx, owners.member_topology, crate_info));
     let mut targets: Vec<FileId> = Vec::new();
+    let mut listed: HashSet<FileId> = HashSet::new();
     for (path, kind) in &item.refs {
-        let resolved: Vec<PathBuf> = if kind == BIN_EXE_KIND {
-            bin_target_root(ctx, &from_abs, path).into_iter().collect()
+        let resolved: Vec<FileId> = if kind == BIN_EXE_KIND {
+            let root = bin_target_root(ctx, &from_abs, path);
+            files_of(ctx, root)
         } else if kind == USE_KIND || kind == RESOLVED_USE_KIND {
             let narrow = kind == RESOLVED_USE_KIND;
             let used = UsedPath { path, narrow };
             used_module_files(ctx, crate_info, used, &from_abs, resolver, trees, declared)
         } else {
-            let mut found =
+            let found: Vec<PathBuf> =
                 classify(path, kind, crates).map_or_else(Vec::new, |(kind, specifier)| {
                     match resolver.resolve_with_kind(
                         specifier,
@@ -199,6 +201,7 @@ fn add_edges(
                         ),
                     }
                 });
+            let mut found = files_of(ctx, found);
             if owners.has_path_modules && kind == "CrateRelative" {
                 let used = UsedPath { path, narrow: true };
                 found.extend(used_module_files(
@@ -207,19 +210,15 @@ fn add_edges(
             }
             found
         };
-        for path in resolved {
-            let Some(rel) = RootRelativePath::from_absolute(&normalize_path(&path), ctx.root)
-            else {
-                continue;
-            };
-            let to = FileId::from_root_relative(&rel, ctx.interner);
-            if to != item.from && ctx.graph.node(to).is_some() && !targets.contains(&to) {
+        for to in resolved {
+            if to != item.from && ctx.graph.node(to).is_some() && listed.insert(to) {
                 targets.push(to);
             }
         }
     }
+    let mut existing: HashSet<FileId> = ctx.graph.imports(item.from).map(|edge| edge.to).collect();
     for to in targets {
-        if ctx.graph.imports(item.from).any(|edge| edge.to == to) {
+        if !existing.insert(to) {
             continue;
         }
         ctx.graph.add_edge(FileEdge {
@@ -231,6 +230,16 @@ fn add_edges(
             raw_specifier: None,
         });
     }
+}
+
+fn files_of(ctx: &mut ReducerContext<'_>, paths: impl IntoIterator<Item = PathBuf>) -> Vec<FileId> {
+    paths
+        .into_iter()
+        .filter_map(|path| {
+            let rel = RootRelativePath::from_absolute(&normalize_path(&path), ctx.root)?;
+            Some(FileId::from_root_relative(&rel, ctx.interner))
+        })
+        .collect()
 }
 
 struct UsedPath<'a> {
@@ -246,7 +255,7 @@ fn used_module_files(
     resolver: &RustResolver,
     trees: &mut HashMap<PathBuf, ModuleTree>,
     declared: &mut DeclaredModules,
-) -> Vec<PathBuf> {
+) -> Vec<FileId> {
     let Some(specifier) = used.path.strip_prefix("crate::") else {
         return Vec::new();
     };
@@ -269,7 +278,7 @@ fn module_files_of_path(
     root_file: &Path,
     segments: &[&str],
     declared: &mut DeclaredModules,
-) -> Vec<PathBuf> {
+) -> Vec<FileId> {
     let Some(root_rel) = RootRelativePath::from_absolute(&normalize_path(root_file), ctx.root)
     else {
         return Vec::new();
@@ -277,6 +286,10 @@ fn module_files_of_path(
     let Some(root) = ctx.interner.lookup(root_rel.as_str()).map(FileId::new) else {
         return Vec::new();
     };
+    let key = (root, segments.join("::"));
+    if let Some(done) = declared.walked.get(&key) {
+        return done.clone();
+    }
     let mut ends = OrderedSet::default();
     let mut passed = OrderedSet::default();
     let mut open = vec![(root, 0, false, false)];
@@ -312,11 +325,12 @@ fn module_files_of_path(
             ends.insert(current);
         }
     }
-    ends.items
-        .into_iter()
-        .chain(passed.items)
-        .filter_map(|file| ctx.interner.get(file.0).map(|path| ctx.root.join(path)))
-        .collect()
+    let mut files = ends;
+    for file in passed.items {
+        files.insert(file);
+    }
+    declared.walked.insert(key, files.items.clone());
+    files.items
 }
 
 #[derive(Default)]
@@ -351,15 +365,20 @@ impl FileModules {
     }
 }
 
-type DeclaredModules = HashMap<FileId, FileModules>;
+#[derive(Default)]
+struct DeclaredModules {
+    files: HashMap<FileId, FileModules>,
+    walked: HashMap<(FileId, String), Vec<FileId>>,
+}
 
 fn declared_modules<'a>(
     ctx: &ReducerContext<'_>,
     cache: &'a mut DeclaredModules,
     file: FileId,
 ) -> &'a FileModules {
-    cache.entry(file).or_insert_with(|| {
+    cache.files.entry(file).or_insert_with(|| {
         let mut found = FileModules::default();
+        let mut listed: HashSet<(bool, String, FileId)> = HashSet::new();
         let Some(fact) = ctx.facts.get(file) else {
             return found;
         };
@@ -380,6 +399,9 @@ fn declared_modules<'a>(
             }
             let inline = raw.contains(INLINE_PATH_MARKER);
             let name = module_name(raw);
+            if !listed.insert((inline, name.clone(), edge.to)) {
+                continue;
+            }
             found.by_name[usize::from(inline)]
                 .entry(name)
                 .or_default()
