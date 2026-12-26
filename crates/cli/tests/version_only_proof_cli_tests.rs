@@ -1045,3 +1045,192 @@ fn a_registry_function_in_a_member_that_names_no_manifest_or_lock_path_does_not_
     );
     assert_dropped_in_both_tasks(files, "c/src/lib.rs");
 }
+
+fn assert_registry_reader_kept(head: &str, body: &str) {
+    assert_kept_in_both_tasks(registry_reader(head, body), &["c/src/lib.rs"]);
+}
+
+fn assert_std_reader_kept(head: &str, body: &str) {
+    let source =
+        format!("{head}\n\n#[test]\nfn r() {{\n    let paths = {LOCK_PATH};\n    {body}\n}}{TEST}");
+    let files = with(workspace(), &[("c/src/lib.rs", &source)]);
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+fn renamed_registry_reader(
+    dependency: &str,
+    package_name: &str,
+    body: &str,
+) -> Vec<(String, String)> {
+    let source = format!("#[test]\nfn r() {{\n    let paths = {LOCK_PATH};\n    {body}\n}}{TEST}");
+    with(
+        registry_reader_workspace(&source, &[]),
+        &[
+            (
+                "c/Cargo.toml",
+                &package("c", "0.1.0", &format!("[dependencies]\n{dependency}\n")),
+            ),
+            (
+                "Cargo.lock",
+                &lock(
+                    &[
+                        ("a", "0.1.0", &[]),
+                        ("b", "0.1.0", &["a"]),
+                        ("c", "0.1.0", &[package_name]),
+                    ],
+                    &[(package_name, "1.0.0", "1")],
+                ),
+            ),
+        ],
+    )
+}
+
+#[test]
+fn a_call_through_a_leading_path_separator_keeps_the_member() {
+    assert_registry_reader_kept(
+        "",
+        "for p in paths {\n        let _ = ::registry_dep::slurp(p);\n    }",
+    );
+}
+
+#[test]
+fn a_function_value_through_a_leading_path_separator_keeps_the_member() {
+    assert_registry_reader_kept(
+        "",
+        "let _ = paths.into_iter().map(::registry_dep::slurp).count();",
+    );
+}
+
+#[test]
+fn a_qualified_call_after_a_mutable_borrow_keeps_the_member() {
+    assert_registry_reader_kept(
+        "",
+        "for p in paths {\n        let _x = &mut registry_dep::slurp(p);\n    }",
+    );
+}
+
+#[test]
+fn an_imported_call_after_a_mutable_borrow_keeps_the_member() {
+    assert_registry_reader_kept(
+        "use registry_dep::slurp;\nfn take(_: &mut String) {}",
+        "for p in paths {\n        take(&mut slurp(p));\n    }",
+    );
+}
+
+#[test]
+fn an_imported_call_after_a_range_operator_keeps_the_member() {
+    assert_registry_reader_kept(
+        "use registry_dep::slurp;",
+        "for p in paths {\n        for _ in 0..slurp(p) {}\n    }",
+    );
+}
+
+#[test]
+fn a_qualified_call_after_a_range_operator_keeps_the_member() {
+    assert_registry_reader_kept(
+        "",
+        "for p in paths {\n        for _ in 0..registry_dep::count(p) {}\n    }",
+    );
+}
+
+#[test]
+fn a_qualified_call_after_a_struct_update_operator_keeps_the_member() {
+    assert_registry_reader_kept(
+        "struct W {\n    a: u8,\n}",
+        "for p in paths {\n        let _ = W { ..registry_dep::load(p) };\n    }",
+    );
+}
+
+#[test]
+fn a_call_through_super_keeps_the_member() {
+    let source = format!(
+        "use registry_dep::slurp;\n#[cfg(test)]\nmod tests {{\n    #[test]\n    fn r() {{\n        let paths = {LOCK_PATH};\n        for p in paths {{\n            super::slurp(p);\n        }}\n    }}\n}}{TEST}"
+    );
+    assert_kept_in_both_tasks(registry_reader_workspace(&source, &[]), &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_call_through_crate_keeps_the_member() {
+    assert_registry_reader_kept(
+        "use registry_dep::slurp;",
+        "for p in paths {\n        crate::slurp(p);\n    }",
+    );
+}
+
+#[test]
+fn a_call_through_an_own_module_that_re_exports_the_function_keeps_the_member() {
+    assert_registry_reader_kept(
+        "mod io {\n    pub use registry_dep::slurp;\n}",
+        "for p in paths {\n        io::slurp(p);\n    }",
+    );
+}
+
+#[test]
+fn a_function_value_through_self_and_an_own_re_export_keeps_the_member() {
+    assert_registry_reader_kept(
+        "mod io {\n    pub use registry_dep::slurp;\n}",
+        "let _ = paths.into_iter().map(self::io::slurp).count();",
+    );
+}
+
+#[test]
+fn a_leading_path_call_with_a_module_of_the_crate_name_keeps_the_member() {
+    assert_registry_reader_kept(
+        "mod registry_dep {}",
+        "for p in paths {\n        ::registry_dep::slurp(p);\n    }",
+    );
+}
+
+#[test]
+fn a_qualified_call_of_a_renamed_dependency_keeps_the_member() {
+    let files = renamed_registry_reader(
+        "rd = { package = \"registry_dep\", version = \"1\" }",
+        "registry_dep",
+        "for p in paths {\n        rd::slurp(p);\n    }",
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_function_value_of_a_renamed_dependency_keeps_the_member() {
+    let files = renamed_registry_reader(
+        "rd = { package = \"registry_dep\", version = \"1\" }",
+        "registry_dep",
+        "let _ = paths.into_iter().map(rd::slurp).count();",
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_call_through_the_library_name_of_a_package_keeps_the_member() {
+    let files = renamed_registry_reader(
+        "rust-crypto = \"1\"",
+        "rust-crypto",
+        "for p in paths {\n        crypto::slurp(p);\n    }",
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn an_imported_read_after_a_slice_range_operator_keeps_the_member() {
+    assert_std_reader_kept(
+        "use std::fs::read_to_string;",
+        "for p in paths {\n        let _ = &\"x\"[..read_to_string(p).unwrap().len()];\n    }",
+    );
+}
+
+#[test]
+fn an_imported_read_after_a_range_operator_keeps_the_member() {
+    assert_std_reader_kept(
+        "use std::fs::read_to_string;",
+        "for p in paths {\n        for _ in 0..read_to_string(p).unwrap().len() {}\n    }",
+    );
+}
+
+#[test]
+fn an_aliased_read_after_a_range_operator_keeps_the_member() {
+    assert_std_reader_kept(
+        "use std::fs::read_to_string as slurp;",
+        "for p in paths {\n        for _ in 0..slurp(p).unwrap().len() {}\n    }",
+    );
+}
