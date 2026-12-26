@@ -10,7 +10,11 @@
 
 use std::path::Path;
 
+use rustc_hash::FxHashSet;
+use soll_core::vfs::Vfs;
 use soll_core::FileId;
+
+use soll_core::path::normalize_path;
 
 use super::resolve_utils::resolve_relative_base;
 use crate::reducer::traits::SpecifierReducer;
@@ -31,10 +35,10 @@ impl SpecifierReducer for ExactMatchReducer {
         "ExactMatch"
     }
 
-    /// Returns [`CacheScope::FileLocal`] because resolution depends only on
-    /// `(from_file, specifier, file_set)` — no tsconfig, lockfiles, or topology.
+    /// Returns [`CacheScope::Global`] because `compilerOptions.rootDirs` in
+    /// the governing `tsconfig.json` can change the result.
     fn cache_scope(&self) -> CacheScope {
-        CacheScope::FileLocal
+        CacheScope::Global
     }
 
     fn resolve_specifier(
@@ -58,9 +62,104 @@ impl SpecifierReducer for ExactMatchReducer {
 
         if set.contains(&resolved) {
             let file_id = FileId::new(ctx.interner.intern(&resolved));
-            SpecifierResolution::Resolved { file_id }
-        } else {
-            SpecifierResolution::Skip
+            return SpecifierResolution::Resolved { file_id };
+        }
+
+        match resolve_through_root_dirs(specifier, from_file, set, ctx.vfs, ctx.root) {
+            Some(found) => {
+                let file_id = FileId::new(ctx.interner.intern(&found));
+                SpecifierResolution::Resolved { file_id }
+            }
+            None => SpecifierResolution::Skip,
         }
     }
+}
+
+const PROBE_EXTENSIONS: [&str; 5] = ["ts", "tsx", "d.ts", "js", "jsx"];
+
+fn candidates(base: &str) -> Vec<String> {
+    let mut out = vec![base.to_owned()];
+    out.extend(PROBE_EXTENSIONS.iter().map(|ext| format!("{base}.{ext}")));
+    out
+}
+
+fn first_in_set(base: &str, set: &FxHashSet<String>) -> Option<String> {
+    candidates(base).into_iter().find(|path| set.contains(path))
+}
+
+fn join(dir: &str, rest: &str) -> String {
+    match (dir.is_empty(), rest.is_empty()) {
+        (true, _) => rest.to_owned(),
+        (false, true) => dir.to_owned(),
+        (false, false) => format!("{dir}/{rest}"),
+    }
+}
+
+fn normalized(path: &Path) -> String {
+    let text = normalize_path(path).to_string_lossy().into_owned();
+    if text == "." {
+        String::new()
+    } else {
+        text
+    }
+}
+
+fn governing_root_dirs(from_file: &Path, vfs: &dyn Vfs, root: &Path) -> Option<Vec<String>> {
+    let mut dir = from_file.parent();
+    while let Some(current) = dir {
+        let tsconfig = current.join("tsconfig.json");
+        let absolute = root.join(&tsconfig);
+        if vfs.is_file(&absolute) {
+            let content = vfs.read_to_string(&absolute).ok()?;
+            let raw: serde_json::Value =
+                serde_json::from_str(&soll_core::jsonc::strip_jsonc(&content)).ok()?;
+            let entries = raw.get("compilerOptions")?.get("rootDirs")?.as_array()?;
+            return Some(
+                entries
+                    .iter()
+                    .filter_map(|entry| entry.as_str())
+                    .map(|entry| normalized(&current.join(entry)))
+                    .collect(),
+            );
+        }
+        dir = current.parent();
+    }
+    None
+}
+
+fn resolve_through_root_dirs(
+    specifier: &str,
+    from_file: &Path,
+    set: &FxHashSet<String>,
+    vfs: &dyn Vfs,
+    root: &Path,
+) -> Option<String> {
+    let resolved = resolve_relative_base(specifier, from_file)?;
+    if first_in_set(&resolved, set).is_some() {
+        return None;
+    }
+    let root_dirs = governing_root_dirs(from_file, vfs, root)?;
+    let importer_dir = normalized(from_file.parent().unwrap_or(Path::new("")));
+    let target = normalized(Path::new(&resolved));
+    let (own_dir, suffix) = root_dirs
+        .iter()
+        .filter_map(|dir| {
+            let inside = dir.is_empty()
+                || importer_dir == *dir
+                || importer_dir.starts_with(&format!("{dir}/"));
+            if !inside {
+                return None;
+            }
+            let rest = if dir.is_empty() {
+                target.as_str()
+            } else {
+                target.strip_prefix(&format!("{dir}/"))?
+            };
+            Some((dir, rest.to_owned()))
+        })
+        .max_by_key(|(dir, _)| dir.len())?;
+    root_dirs
+        .iter()
+        .filter(|dir| *dir != own_dir)
+        .find_map(|dir| first_in_set(&join(dir, &suffix), set))
 }
