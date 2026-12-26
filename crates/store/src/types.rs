@@ -143,7 +143,10 @@ use serde::{Deserialize, Serialize};
 ///   string gives a module edge. Facts and graphs of v54 are discarded.
 /// - v56: A GitHub Actions step that runs a `./` path or names a file in its `run` command has an
 ///   edge to that file. Facts and graphs of v55 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 56;
+/// - v57: A Playwright spec has an edge to the config that names its test directory. A config
+///   whose literal test match cannot match the spec has no edge to it. Graphs of v56 are
+///   discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 57;
 
 /// A single key-value annotation entry in the cached format.
 ///
