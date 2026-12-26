@@ -57,6 +57,16 @@ impl ManifestKind {
         )
     }
 
+    pub fn is_cargo_input(self) -> bool {
+        matches!(
+            self,
+            ManifestKind::CargoLock
+                | ManifestKind::CargoToml
+                | ManifestKind::BuildScript
+                | ManifestKind::RustBuildConfig
+        )
+    }
+
     /// Returns `true` for `BazelBuild` and `BazelWorkspace`.
     pub fn is_bazel(self) -> bool {
         matches!(

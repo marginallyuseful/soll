@@ -229,12 +229,13 @@ fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
 
     // Compute the affected set.
     let mut affected = AffectedSet::compute_for_tests(&changed_ids, graph);
-    let (_, deopts) = resolve_changed_packages(
+    let (_, mut deopts) = resolve_changed_packages(
         &root_relative_changed,
         args.base.as_deref(),
         manifest_deopt_enabled,
         &graph_input.root,
     );
+    deopts.retain(|deopt| deopt.kind.is_cargo_input());
     for deopt in &deopts {
         eprintln!("nextest-soll: deopt: {}: {}", deopt.path, deopt.reason);
     }
