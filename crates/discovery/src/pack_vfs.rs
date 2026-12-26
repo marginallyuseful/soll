@@ -49,6 +49,7 @@ type TreeCache = HashMap<[u8; 20], Option<Arc<Vec<TreeEntry>>>>;
 struct TrackedEntry {
     oid: [u8; 20],
     is_tree: bool,
+    is_symlink: bool,
 }
 
 impl GitPackVfs {
@@ -97,6 +98,7 @@ impl GitPackVfs {
         let mut current = TrackedEntry {
             oid: self.root_tree,
             is_tree: true,
+            is_symlink: false,
         };
         for name in rel.split('/') {
             if !current.is_tree {
@@ -107,6 +109,7 @@ impl GitPackVfs {
             current = TrackedEntry {
                 oid: entry.oid,
                 is_tree: entry.is_tree(),
+                is_symlink: entry.is_symlink(),
             };
         }
         Some(current)
@@ -117,11 +120,17 @@ impl GitPackVfs {
         let entry = self.lookup(&rel)?;
         (!entry.is_tree).then_some(entry.oid)
     }
+
+    fn tracked_content_oid(&self, path: &Path) -> Option<[u8; 20]> {
+        let rel = self.to_relative(path)?;
+        let entry = self.lookup(&rel)?;
+        (!entry.is_tree && !entry.is_symlink).then_some(entry.oid)
+    }
 }
 
 impl Vfs for GitPackVfs {
     fn read_to_string(&self, path: &Path) -> io::Result<String> {
-        if let Some(oid) = self.tracked_file_oid(path) {
+        if let Some(oid) = self.tracked_content_oid(path) {
             if let Some(obj) = self.odb.read_object(&oid) {
                 if obj.kind == ObjectKind::Blob {
                     return String::from_utf8(obj.data)
@@ -133,7 +142,7 @@ impl Vfs for GitPackVfs {
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        if let Some(oid) = self.tracked_file_oid(path) {
+        if let Some(oid) = self.tracked_content_oid(path) {
             if let Some(obj) = self.odb.read_object(&oid) {
                 if obj.kind == ObjectKind::Blob {
                     return Ok(obj.data);
@@ -178,7 +187,7 @@ impl Vfs for GitPackVfs {
     /// header. For base objects this is O(1) — no zlib decompression at all.
     /// Falls back to OS metadata for untracked/dirty files.
     fn file_size(&self, path: &Path) -> io::Result<u64> {
-        if let Some(oid) = self.tracked_file_oid(path) {
+        if let Some(oid) = self.tracked_content_oid(path) {
             if let Some(size) = self.odb.read_object_size(&oid) {
                 return Ok(size);
             }
