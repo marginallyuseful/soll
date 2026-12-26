@@ -235,6 +235,9 @@ fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
         manifest_deopt_enabled,
         &graph_input.root,
     );
+    for deopt in &deopts {
+        eprintln!("nextest-soll: deopt: {}: {}", deopt.path, deopt.reason);
+    }
     affected.apply_deopts_with_packages(graph, &deopts, &|_| false, SelectionTask::Test);
 
     // Count total test targets in the graph (nodes with nextest_filter annotations).
