@@ -824,3 +824,106 @@ fn an_include_with_a_macro_parameter_does_not_select_a_file_that_invokes_another
         "src/inc.rs",
     );
 }
+
+const TOP_LEVEL_INCLUDE_LIB: (&str, &str) = (
+    "src/lib.rs",
+    "include!(\"gen.rs\");\npub mod other;\npub fn lib() -> u32 {\n    gen()\n}\n",
+);
+
+const TOP_LEVEL_INCLUDED: (&str, &str) = ("src/gen.rs", "pub fn gen() -> u32 {\n    1\n}\n");
+
+fn top_level_include_fixture() -> Vec<(&'static str, &'static str)> {
+    vec![MANIFEST, TOP_LEVEL_INCLUDE_LIB, TOP_LEVEL_INCLUDED, OTHER]
+}
+
+fn affected_envelope(root: &Path, extra: &[&str]) -> (i32, serde_json::Value) {
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(["affected", "--changed", TOP_LEVEL_INCLUDED.0])
+        .args(extra)
+        .current_dir(root)
+        .output()
+        .expect("spawn soll binary");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let envelope: serde_json::Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("soll output was not valid JSON: {error}\n{stdout}"));
+    (output.status.code().expect("exit code"), envelope)
+}
+
+fn selected_paths(envelope: &serde_json::Value) -> BTreeSet<String> {
+    envelope["data"]["files"]
+        .as_array()
+        .expect("files must be an array")
+        .iter()
+        .map(|file| file["path"].as_str().expect("path").to_string())
+        .collect()
+}
+
+fn reported_diagnostics(envelope: &serde_json::Value) -> (serde_json::Value, serde_json::Value) {
+    (
+        envelope.get("errors").cloned().unwrap_or_default(),
+        envelope.get("warnings").cloned().unwrap_or_default(),
+    )
+}
+
+#[test]
+fn a_top_level_include_passes_strict_and_selects_the_including_file() {
+    let repo = repository(&top_level_include_fixture());
+    let (code, envelope) = affected_envelope(repo.path(), &["--strict", "--no-cache"]);
+    assert_eq!(code, 0, "strict run must exit 0: {envelope}");
+    assert_eq!(
+        envelope["errors"],
+        serde_json::json!([]),
+        "a top-level include must not report an error"
+    );
+    assert!(
+        selected_paths(&envelope).contains(TOP_LEVEL_INCLUDE_LIB.0),
+        "change of {} must select {}: {envelope}",
+        TOP_LEVEL_INCLUDED.0,
+        TOP_LEVEL_INCLUDE_LIB.0
+    );
+}
+
+#[test]
+fn a_top_level_include_passes_strict_with_a_warm_cache() {
+    let repo = repository(&top_level_include_fixture());
+    let (cold_code, cold) = affected_envelope(repo.path(), &["--strict"]);
+    let (warm_code, warm) = affected_envelope(repo.path(), &["--strict"]);
+    assert_eq!(cold_code, 0, "cold strict run must exit 0: {cold}");
+    assert_eq!(warm_code, 0, "warm strict run must exit 0: {warm}");
+    assert!(selected_paths(&warm).contains(TOP_LEVEL_INCLUDE_LIB.0));
+}
+
+#[test]
+fn a_top_level_include_reports_the_same_diagnostics_cold_warm_and_without_cache() {
+    let repo = repository(&top_level_include_fixture());
+    let (_, cold) = affected_envelope(repo.path(), &[]);
+    std::fs::write(
+        repo.path().join(OTHER.0),
+        "pub fn other() -> u32 {\n    2\n}\n",
+    )
+    .unwrap();
+    let (_, warm) = affected_envelope(repo.path(), &[]);
+    let (_, uncached) = affected_envelope(repo.path(), &["--no-cache"]);
+    assert_eq!(
+        reported_diagnostics(&cold),
+        reported_diagnostics(&warm),
+        "cold and warm runs must report the same diagnostics"
+    );
+    assert_eq!(
+        reported_diagnostics(&warm),
+        reported_diagnostics(&uncached),
+        "warm and uncached runs must report the same diagnostics"
+    );
+}
+
+#[test]
+fn a_top_level_include_does_not_select_an_unrelated_module() {
+    let repo = repository(&top_level_include_fixture());
+    let (_, envelope) = affected_envelope(repo.path(), &["--no-cache"]);
+    assert!(
+        !selected_paths(&envelope).contains(OTHER.0),
+        "change of {} must not select {}: {envelope}",
+        TOP_LEVEL_INCLUDED.0,
+        OTHER.0
+    );
+}

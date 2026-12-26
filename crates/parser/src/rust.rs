@@ -33,16 +33,11 @@
 //!   the attribute.
 //! - **`rust.visibility`** — maps each specifier to its visibility modifier text
 //!   (`"pub"`, `"pub(crate)"`, `"pub(super)"`, etc.).
-//!
-//! `include!("...")` macro invocations at the top level are not imported but emit
-//! an informational [`ErrorCode::ProvisionAvailable`] diagnostic so consumers can
-//! detect file inclusion patterns and handle them appropriately.
 
 use std::collections::HashMap;
 
 use soll_core::annotations::{AnnotationKey, TypeTag};
 use soll_core::category::Language;
-use soll_core::error::{Diagnostic, ErrorCode};
 use soll_core::path::RootRelativePath;
 use soll_core::{Annotations, DiagnosticBag, FileId, Interner, ModuleSpecifier, Span, SymbolId};
 
@@ -162,8 +157,6 @@ impl RustKind {
 /// - A `"rust.visibility"` annotation (`HashMap<String, String>`) populated for
 ///   items with an explicit visibility modifier; maps each specifier to the
 ///   modifier text (`"pub"`, `"pub(crate)"`, `"pub(super)"`, etc.).
-/// - Informational [`ErrorCode::ProvisionAvailable`] diagnostics for each
-///   `include!(...)` macro invocation encountered at the top level.
 ///
 /// Rust has no dynamic `import()` expressions, so no `ImportRecord` with
 /// `is_dynamic = true` is produced.
@@ -211,7 +204,7 @@ impl LanguageParser for RustParser {
         _path: &RootRelativePath,
         file_id: FileId,
         interner: &mut Interner,
-        diagnostics: &mut DiagnosticBag,
+        _diagnostics: &mut DiagnosticBag,
     ) -> ParsedFile {
         let source_bytes = source.as_bytes();
 
@@ -424,33 +417,6 @@ impl LanguageParser for RustParser {
                             is_dynamic: false,
                             span,
                         });
-                    }
-                }
-                "expression_statement" => {
-                    // Detect `include!("...")` macro invocations at the top level.
-                    // An expression_statement wraps a macro_invocation followed by `;`.
-                    // Collect children into a Vec first to avoid borrow conflicts
-                    // with the tree-sitter cursor that `children()` requires.
-                    let expr_children: Vec<tree_sitter::Node<'_>> = {
-                        let mut expr_cur = child.walk();
-                        child.children(&mut expr_cur).collect()
-                    };
-                    for expr_child in &expr_children {
-                        if expr_child.kind() == "macro_invocation" {
-                            if let Some(path) = extract_include_path(expr_child, source_bytes) {
-                                diagnostics.push(
-                                    Diagnostic::new(
-                                        ErrorCode::ProvisionAvailable,
-                                        format!(
-                                            "include! macro encountered: \"{}\"; \
-                                             soll does not inline include! paths",
-                                            path
-                                        ),
-                                    )
-                                    .with_span(span),
-                                );
-                            }
-                        }
                     }
                 }
                 _ => {}
@@ -714,44 +680,6 @@ fn find_path_override(attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Option<
                     Err(_) => continue,
                 };
                 return Some(raw.trim_matches('"').to_owned());
-            }
-        }
-    }
-    None
-}
-
-/// If `macro_node` is a `macro_invocation` with macro name `"include"`, returns
-/// the path string passed to it, otherwise returns `None`.
-///
-/// The returned string is the content of the string literal argument (without
-/// surrounding quote characters). For example, `include!("generated.rs")` returns
-/// `Some("generated.rs")`.
-fn extract_include_path(macro_node: &tree_sitter::Node<'_>, source: &[u8]) -> Option<String> {
-    // macro_invocation structure: identifier("include"), "!", token_tree
-    // The macro field is the identifier.
-    let macro_name_node = macro_node.child_by_field_name("macro")?;
-    let macro_name = macro_name_node.utf8_text(source).ok()?;
-    if macro_name != "include" {
-        return None;
-    }
-    // The token_tree contains the argument: `("path/to/file.rs")`
-    let mut cur = macro_node.walk();
-    for child in macro_node.children(&mut cur) {
-        if child.kind() == "token_tree" {
-            // Inside token_tree: `(`, string_literal, `)`
-            let mut tt_cur = child.walk();
-            for tt_child in child.children(&mut tt_cur) {
-                if tt_child.kind() == "string_literal" {
-                    let mut sl_cur = tt_child.walk();
-                    for sl_child in tt_child.children(&mut sl_cur) {
-                        if sl_child.kind() == "string_content" {
-                            return sl_child.utf8_text(source).ok().map(str::to_owned);
-                        }
-                    }
-                    // Fallback: strip surrounding quotes.
-                    let raw = tt_child.utf8_text(source).ok()?;
-                    return Some(raw.trim_matches('"').to_owned());
-                }
             }
         }
     }
