@@ -52,6 +52,77 @@ pub const GHA_RUN_TOKENS: AnnotationKey<Vec<String>> =
 pub const GHA_RUN_NAMED: AnnotationKey<Vec<String>> =
     AnnotationKey::new("gha.run_named", TypeTag::VecString);
 
+pub const GHA_RUN_NODE: AnnotationKey<Vec<String>> =
+    AnnotationKey::new("gha.run_node", TypeTag::VecString);
+
+pub const GHA_RUN_UNKNOWN_DIRECTORY: AnnotationKey<Vec<String>> =
+    AnnotationKey::new("gha.run_unknown_directory", TypeTag::VecString);
+
+pub const NODE_EXTENSIONS: [&str; 3] = ["js", "json", "node"];
+
+pub fn node_extension_candidates(path: &str) -> Vec<String> {
+    if path.is_empty() {
+        return Vec::new();
+    }
+    NODE_EXTENSIONS
+        .iter()
+        .map(|extension| format!("{path}.{extension}"))
+        .collect()
+}
+
+pub fn node_index_candidates(path: &str) -> Vec<String> {
+    NODE_EXTENSIONS
+        .iter()
+        .map(|extension| {
+            if path.is_empty() {
+                format!("index.{extension}")
+            } else {
+                format!("{path}/index.{extension}")
+            }
+        })
+        .collect()
+}
+
+pub fn node_script_candidates(path: &str, folder_only: bool) -> Vec<String> {
+    let by_extension = if folder_only {
+        Vec::new()
+    } else {
+        node_extension_candidates(path)
+    };
+    by_extension
+        .into_iter()
+        .chain(node_index_candidates(path))
+        .collect()
+}
+
+pub fn node_main_candidates(folder: &str, main: &str) -> Vec<String> {
+    let mut segments: Vec<&str> = folder.split('/').filter(|part| !part.is_empty()).collect();
+    for part in main.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if segments.pop().is_none() {
+                    return Vec::new();
+                }
+            }
+            name => segments.push(name),
+        }
+    }
+    if segments.is_empty() {
+        return Vec::new();
+    }
+    let target = segments.join("/");
+    let mut candidates = vec![target.clone()];
+    candidates.extend(node_script_candidates(&target, false));
+    candidates
+}
+
+pub fn node_main_field(package_json: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(package_json).ok()?;
+    let main = value.get("main")?.as_str()?;
+    (!main.is_empty()).then(|| main.to_owned())
+}
+
 /// Typed annotation key for all jobs metadata on workflow files.
 ///
 /// Value type: `Vec<GhaJobInfo>`, containing full metadata for every job

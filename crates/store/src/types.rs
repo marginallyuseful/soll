@@ -167,7 +167,13 @@ use serde::{Deserialize, Serialize};
 /// - v65: A Rust `use crate::..` declaration that no file path resolves, for example a path through
 ///   a `#[path]` module, has an edge to the file of the deepest module that the path reaches. The
 ///   edge comes from the graph. No stored fact changes. Graphs of v64 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 65;
+/// - v70: A `node` command in a GitHub Actions step has an edge to the file that Node loads for the
+///   named path: the path with `.js`, `.json` or `.node`, the `main` file of the folder, or the
+///   folder index. The new annotation `gha.run_node` names these paths. The new annotation
+///   `gha.run_unknown_directory` names a step with a working directory that has an expression.
+///   The `gha.run_node` fact changes, so FACTS_EXTRACTION_VERSION is 31. Facts and graphs of v69 are
+///   discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 70;
 
 /// A single key-value annotation entry in the cached format.
 ///

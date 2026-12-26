@@ -2953,6 +2953,27 @@ fn compute_affected_jobs(
         .get(&soll_core::gha::GHA_JOB_USES)
         .unwrap_or_default();
 
+    let node_runs: HashSet<String> = node
+        .annotations
+        .get(&soll_core::gha::GHA_RUN_NODE)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|entry| entry.trim_end_matches('/').replace("/./", "/"))
+        .collect();
+    let main_files = |uses: &[String]| -> HashSet<String> {
+        let mut files = HashSet::new();
+        for folder in uses.iter().filter(|u| node_runs.contains(*u)) {
+            let folder = if folder == "." { "" } else { folder.as_str() };
+            let manifest = std::path::Path::new(folder).join("package.json");
+            let main = std::fs::read_to_string(root.join(manifest))
+                .ok()
+                .and_then(|text| soll_core::gha::node_main_field(&text));
+            if let Some(main) = main {
+                files.extend(soll_core::gha::node_main_candidates(folder, &main));
+            }
+        }
+        files
+    };
     let mut changed_jobs: HashSet<String> = HashSet::new();
 
     // 1. If workflow itself is directly changed, diff job hashes.
@@ -2982,7 +3003,16 @@ fn compute_affected_jobs(
             // Find which jobs use this import.
             let import_path = graph.node(edge.to).map(|n| n.path.as_str()).unwrap_or("");
             for (job_key, uses) in &job_uses {
-                if uses.iter().any(|u| u == import_path) {
+                if main_files(uses).contains(import_path) {
+                    changed_jobs.insert(job_key.clone());
+                }
+                let runs_folder = |u: &String| {
+                    node_runs.contains(u)
+                        && import_path
+                            .strip_prefix(u.as_str())
+                            .is_some_and(|rest| u.is_empty() || rest.starts_with('/'))
+                };
+                if uses.iter().any(|u| u == import_path || runs_folder(u)) {
                     changed_jobs.insert(job_key.clone());
                 }
             }
