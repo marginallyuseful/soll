@@ -1,4 +1,4 @@
-//! Tests for ExactMatchReducer.
+//! Tests for ExactMatchReducer::default().
 
 mod exact_match {
     use std::path::Path;
@@ -67,7 +67,7 @@ mod exact_match {
             &mut cache,
         );
 
-        let reducer = ExactMatchReducer;
+        let reducer = ExactMatchReducer::default();
         let result =
             reducer.resolve_specifier("./src/foo.ts", Path::new("irrelevant.ts"), &mut ctx);
 
@@ -105,7 +105,7 @@ mod exact_match {
             &mut cache,
         );
 
-        let reducer = ExactMatchReducer;
+        let reducer = ExactMatchReducer::default();
         let result = reducer.resolve_specifier("./x.ts", Path::new("sub/a.ts"), &mut ctx);
 
         let SpecifierResolution::Resolved { file_id } = result else {
@@ -140,7 +140,7 @@ mod exact_match {
             &mut cache,
         );
 
-        let reducer = ExactMatchReducer;
+        let reducer = ExactMatchReducer::default();
         let result = reducer.resolve_specifier("./x.ts", Path::new("sub/a.ts"), &mut ctx);
         assert_eq!(result, SpecifierResolution::Skip);
     }
@@ -171,7 +171,7 @@ mod exact_match {
             &mut cache,
         );
 
-        let reducer = ExactMatchReducer;
+        let reducer = ExactMatchReducer::default();
         let result = reducer.resolve_specifier("react", Path::new("src/app.ts"), &mut ctx);
         assert_eq!(result, SpecifierResolution::Skip);
     }
@@ -202,7 +202,7 @@ mod exact_match {
             &mut cache,
         );
 
-        let reducer = ExactMatchReducer;
+        let reducer = ExactMatchReducer::default();
         let result = reducer.resolve_specifier("./src/foo.ts", Path::new("index.ts"), &mut ctx);
         assert_eq!(result, SpecifierResolution::Skip);
     }
@@ -230,14 +230,14 @@ mod exact_match {
             &mut cache,
         );
 
-        let reducer = ExactMatchReducer;
+        let reducer = ExactMatchReducer::default();
         let result = reducer.resolve_specifier("./src/foo.ts", Path::new("index.ts"), &mut ctx);
         assert_eq!(result, SpecifierResolution::Skip);
     }
 
     #[test]
     fn name_returns_exact_match() {
-        let reducer = ExactMatchReducer;
+        let reducer = ExactMatchReducer::default();
         assert_eq!(reducer.name(), "ExactMatch");
     }
 
@@ -268,7 +268,7 @@ mod exact_match {
             &mut cache,
         );
 
-        let reducer = ExactMatchReducer;
+        let reducer = ExactMatchReducer::default();
         let result = reducer.resolve_specifier("../src/foo.ts", Path::new("lib/bar.ts"), &mut ctx);
         assert_eq!(result, SpecifierResolution::Skip);
     }

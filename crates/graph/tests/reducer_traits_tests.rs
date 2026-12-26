@@ -74,7 +74,10 @@ fn specifier_reducer_default_cache_scope_is_global() {
 #[test]
 fn exact_match_is_file_local() {
     use soll_graph::reducer::builtins::exact_match::ExactMatchReducer;
-    assert_eq!(ExactMatchReducer.cache_scope(), CacheScope::Global);
+    assert_eq!(
+        ExactMatchReducer::default().cache_scope(),
+        CacheScope::Global
+    );
 }
 
 #[test]

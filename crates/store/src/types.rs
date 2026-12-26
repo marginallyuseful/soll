@@ -79,8 +79,10 @@ use serde::{Deserialize, Serialize};
 ///   an edge to that source and keeps its package dependency. Facts and graphs of v31 are discarded.
 /// - v33: A dynamic import with a fixed directory or file name has an edge to each file that matches.
 ///   Facts and graphs of v32 are discarded.
-/// - v34: A `./` specifier resolves from the folder of the importing file only, never from the
-///   repository root. Facts and graphs of v33 are discarded.
+/// - v34: A `./` specifier resolves from the folder of the importing file, then through the
+///   `rootDirs` of its governing tsconfig or jsconfig. It resolves from the repository root only
+///   when that configuration cannot be read in full. Resolutions and graphs of v33 can hold an
+///   edge to a root file. They are discarded.
 pub const CACHE_SCHEMA_VERSION: u32 = 34;
 
 /// A single key-value annotation entry in the cached format.
