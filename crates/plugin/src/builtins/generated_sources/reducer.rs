@@ -27,6 +27,14 @@ pub const GENERATED_OUTPUT: AnnotationKey<bool> =
     AnnotationKey::new("generated-output", TypeTag::Bool);
 
 pub fn probe_candidates(base: &str) -> Vec<String> {
+    candidates_with(base, SCRIPT_EXTENSIONS, SCRIPT_INDEX_FILES)
+}
+
+fn typescript_candidates(base: &str) -> Vec<String> {
+    candidates_with(base, &[], &[])
+}
+
+fn candidates_with(base: &str, extensions: &[&str], index_files: &[&str]) -> Vec<String> {
     let mut candidates = vec![base.to_string()];
     if TS_EXTENSIONS
         .iter()
@@ -50,13 +58,13 @@ pub fn probe_candidates(base: &str) -> Vec<String> {
     candidates.extend(
         TYPESCRIPT_EXTENSIONS
             .iter()
-            .chain(SCRIPT_EXTENSIONS)
+            .chain(extensions)
             .map(|extension| format!("{base}{extension}")),
     );
     candidates.extend(
         INDEX_FILES
             .iter()
-            .chain(SCRIPT_INDEX_FILES)
+            .chain(index_files)
             .map(|index| format!("{base}/{index}")),
     );
     candidates
@@ -146,39 +154,74 @@ pub(crate) fn workspace_output_bases(
 
 #[derive(Debug)]
 pub struct GeneratedSourcesSpecifierReducer {
-    config: Arc<GeneratedSourcesConfig>,
+    user: Arc<GeneratedSourcesConfig>,
+    builtin: Arc<GeneratedSourcesConfig>,
+}
+
+fn output_bases(
+    config: &GeneratedSourcesConfig,
+    specifier: &str,
+    from_file: &Path,
+    ctx: &ReducerContext<'_>,
+) -> Vec<String> {
+    if is_relative_specifier(specifier) {
+        resolve_relative_base(specifier, from_file)
+            .filter(|base| config.can_match_below(base))
+            .into_iter()
+            .collect()
+    } else {
+        workspace_output_bases(specifier, ctx.topology, ctx.root, ctx.vfs, |directory| {
+            config.can_match_below(directory)
+        })
+    }
+}
+
+fn first_output(
+    config: &GeneratedSourcesConfig,
+    candidates: Vec<String>,
+    ctx: &ReducerContext<'_>,
+) -> Option<String> {
+    candidates.into_iter().find(|candidate| {
+        config
+            .sources_for(candidate)
+            .is_some_and(|sources| sources.iter().any(|source| is_discovered(ctx, source)))
+    })
 }
 
 impl GeneratedSourcesSpecifierReducer {
-    pub fn new(config: Arc<GeneratedSourcesConfig>) -> Self {
-        Self { config }
+    pub fn new(user: Arc<GeneratedSourcesConfig>, builtin: Arc<GeneratedSourcesConfig>) -> Self {
+        Self { user, builtin }
     }
 
-    fn workspace_bases(&self, specifier: &str, ctx: &ReducerContext<'_>) -> Vec<String> {
-        workspace_output_bases(specifier, ctx.topology, ctx.root, ctx.vfs, |directory| {
-            self.config.can_match_below(directory)
-        })
-    }
-
-    fn unwritten_output(
+    fn user_output(
         &self,
         specifier: &str,
         from_file: &Path,
         ctx: &ReducerContext<'_>,
     ) -> Option<String> {
-        let relative = is_relative_specifier(specifier);
-        let bases: Vec<String> = if relative {
-            resolve_relative_base(specifier, from_file)
-                .filter(|base| self.config.can_match_below(base))
-                .into_iter()
-                .collect()
-        } else {
-            self.workspace_bases(specifier, ctx)
-        };
-        if bases.is_empty() {
+        if self.user.is_empty() {
             return None;
         }
+        let candidates: Vec<String> = output_bases(&self.user, specifier, from_file, ctx)
+            .iter()
+            .flat_map(|base| typescript_candidates(base))
+            .collect();
+        if candidates
+            .iter()
+            .any(|candidate| is_discovered(ctx, candidate))
+        {
+            return None;
+        }
+        first_output(&self.user, candidates, ctx)
+    }
 
+    fn builtin_output(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        ctx: &ReducerContext<'_>,
+    ) -> Option<String> {
+        let bases = output_bases(&self.builtin, specifier, from_file, ctx);
         let candidates: Vec<String> = bases
             .iter()
             .flat_map(|base| probe_candidates(base))
@@ -190,12 +233,7 @@ impl GeneratedSourcesSpecifierReducer {
         {
             return None;
         }
-
-        candidates.into_iter().find(|candidate| {
-            self.config
-                .sources_for(candidate)
-                .is_some_and(|sources| sources.iter().any(|source| is_discovered(ctx, source)))
-        })
+        first_output(&self.builtin, candidates, ctx)
     }
 }
 
@@ -210,11 +248,16 @@ impl SpecifierReducer for GeneratedSourcesSpecifierReducer {
 
     fn resolve_specifier(
         &self,
-        _specifier: &str,
-        _from_file: &Path,
-        _ctx: &mut ReducerContext<'_>,
+        specifier: &str,
+        from_file: &Path,
+        ctx: &mut ReducerContext<'_>,
     ) -> SpecifierResolution {
-        SpecifierResolution::Skip
+        match self.user_output(strip_vite_query(specifier), from_file, ctx) {
+            Some(output) => SpecifierResolution::Resolved {
+                file_id: FileId::new(ctx.interner.intern(&output)),
+            },
+            None => SpecifierResolution::Skip,
+        }
     }
 
     fn adds_edges_beside_any_resolution(&self) -> bool {
@@ -228,7 +271,7 @@ impl SpecifierReducer for GeneratedSourcesSpecifierReducer {
         ctx: &mut ReducerContext<'_>,
     ) -> Vec<FileId> {
         let specifier = strip_vite_query(specifier);
-        self.unwritten_output(specifier, from_file, ctx)
+        self.builtin_output(specifier, from_file, ctx)
             .map(|output| FileId::new(ctx.interner.intern(&output)))
             .into_iter()
             .collect()

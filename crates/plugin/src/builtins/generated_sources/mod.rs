@@ -17,14 +17,17 @@ use self::reducer::{GeneratedSourcesGraphReducer, GeneratedSourcesSpecifierReduc
 #[derive(Debug)]
 pub struct GeneratedSourcesPlugin {
     config: Arc<GeneratedSourcesConfig>,
-    has_user_rules: bool,
+    user: Arc<GeneratedSourcesConfig>,
+    builtin: Arc<GeneratedSourcesConfig>,
 }
 
 impl Default for GeneratedSourcesPlugin {
     fn default() -> Self {
+        let builtin = Arc::new(GeneratedSourcesConfig::builtin());
         Self {
-            config: Arc::new(GeneratedSourcesConfig::builtin()),
-            has_user_rules: false,
+            config: Arc::clone(&builtin),
+            user: Arc::new(GeneratedSourcesConfig::default()),
+            builtin,
         }
     }
 }
@@ -35,8 +38,8 @@ impl GeneratedSourcesPlugin {
     }
 
     pub fn with_config(mut self, config: GeneratedSourcesConfig) -> Self {
-        self.has_user_rules = !config.is_empty();
-        self.config = Arc::new(GeneratedSourcesConfig::builtin().with_rules_of(config));
+        self.config = Arc::new(GeneratedSourcesConfig::builtin().with_rules_of(config.clone()));
+        self.user = Arc::new(config);
         self
     }
 }
@@ -51,7 +54,7 @@ impl Plugin for GeneratedSourcesPlugin {
     }
 
     fn reads_other_files(&self) -> bool {
-        self.has_user_rules
+        !self.user.is_empty()
     }
 
     fn specifier_reducers(
@@ -60,9 +63,10 @@ impl Plugin for GeneratedSourcesPlugin {
     ) -> Vec<(ReducerPhase, Box<dyn SpecifierReducer>)> {
         vec![(
             ReducerPhase::Early,
-            Box::new(GeneratedSourcesSpecifierReducer::new(Arc::clone(
-                &self.config,
-            ))),
+            Box::new(GeneratedSourcesSpecifierReducer::new(
+                Arc::clone(&self.user),
+                Arc::clone(&self.builtin),
+            )),
         )]
     }
 

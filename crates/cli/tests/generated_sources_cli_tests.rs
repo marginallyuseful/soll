@@ -9,7 +9,6 @@ const UPLOAD_TEST_TS: &str = "apps/web/src/upload.test.ts";
 const UNRELATED_TS: &str = "apps/web/src/unrelated.ts";
 const PROTO_INDEX_TS: &str = "packages/proto/src/index.ts";
 const FILE_PROTO: &str = "proto/acme/file/v1/file.proto";
-const PROTO_PACKAGE_JSON: &str = "packages/proto/package.json";
 const GENERATE_MJS: &str = "packages/proto/scripts/generate.mjs";
 const FILE_OUTPUT: &str = "packages/proto/src/generated/acme/file/v1/file_pb.ts";
 
@@ -234,13 +233,7 @@ fn generated_sources_cli_a_generator_change_selects_the_importer_and_its_test() 
     assert_eq!(run.errors(), Vec::<String>::new());
     assert_eq!(
         run.files(),
-        [
-            UPLOAD_TEST_TS,
-            UPLOAD_TS,
-            PROTO_PACKAGE_JSON,
-            GENERATE_MJS,
-            FILE_OUTPUT
-        ]
+        [UPLOAD_TEST_TS, UPLOAD_TS, GENERATE_MJS, FILE_OUTPUT]
     );
 }
 
@@ -299,7 +292,6 @@ fn generated_sources_cli_a_relative_import_of_the_output_reaches_the_schema() {
         [
             UPLOAD_TEST_TS,
             UPLOAD_TS,
-            PROTO_PACKAGE_JSON,
             FILE_OUTPUT,
             PROTO_INDEX_TS,
             FILE_PROTO
