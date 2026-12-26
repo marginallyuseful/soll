@@ -245,3 +245,167 @@ fn build_output_cli_control_test_without_the_import_is_not_selected() {
         run.files()
     );
 }
+
+fn repository_of(files: &[(&str, &str)], forced: &[&str]) -> TempDir {
+    let repository = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    for (path, content) in files {
+        let file = repository.path().join(path);
+        std::fs::create_dir_all(file.parent().expect("a parent directory")).expect("directories");
+        std::fs::write(file, content).expect("a fixture file");
+    }
+    git(repository.path(), &["init", "--quiet"]);
+    git(repository.path(), &["add", "--all"]);
+    for path in forced {
+        git(repository.path(), &["add", "--force", path]);
+    }
+    git(repository.path(), &["commit", "--quiet", "-m", "fixture"]);
+    repository
+}
+
+fn soll_with(repository: &Path, arguments: &[&str]) -> SollRun {
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(["affected", "--strict", "--task", "test", "--no-cache"])
+        .args(arguments)
+        .current_dir(repository)
+        .output()
+        .expect("soll runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    SollRun {
+        exit_code: output.status.code(),
+        envelope: serde_json::from_str(&stdout)
+            .unwrap_or_else(|error| panic!("soll printed no JSON envelope: {error}: {stdout}")),
+    }
+}
+
+const TRACKED_ASSET_FILES: [(&str, &str); 7] = [
+    ("package.json", r#"{ "name": "solo", "private": true }"#),
+    ("tsconfig.json", "{}\n"),
+    (".gitignore", "dist/\n"),
+    ("dist/x.svg", "<svg/>\n"),
+    ("src/index.ts", "export const index = 1;\n"),
+    (
+        "a.test.ts",
+        "import asset from \"./dist/x.svg?raw\";\nconsole.log(asset);\n",
+    ),
+    (
+        "b.test.ts",
+        "import { index } from \"./src/index\";\nconsole.log(index);\n",
+    ),
+];
+
+#[test]
+fn build_output_cli_tracked_file_below_an_ignored_directory_with_a_query_is_a_real_edge() {
+    let repository = repository_of(&TRACKED_ASSET_FILES, &["dist/x.svg"]);
+
+    let run = soll_with(repository.path(), &["--changed", "dist/x.svg"]);
+
+    assert!(run.files().contains(&"a.test.ts"), "{:?}", run.files());
+    assert!(!run.files().contains(&"b.test.ts"), "{:?}", run.files());
+    assert!(unresolved_specifiers(&run).is_empty(), "{:?}", run.errors());
+}
+
+#[test]
+fn build_output_cli_tracked_file_below_an_ignored_directory_is_selected_by_a_base_diff() {
+    let repository = repository_of(&TRACKED_ASSET_FILES, &["dist/x.svg"]);
+    std::fs::write(repository.path().join("dist/x.svg"), "<svg id=\"2\"/>\n").expect("a change");
+    git(repository.path(), &["add", "--all"]);
+    git(repository.path(), &["add", "--force", "dist/x.svg"]);
+    git(repository.path(), &["commit", "--quiet", "-m", "change"]);
+
+    let run = soll_with(repository.path(), &["--base", "HEAD~1"]);
+
+    assert!(run.files().contains(&"a.test.ts"), "{:?}", run.files());
+    assert!(!run.files().contains(&"b.test.ts"), "{:?}", run.files());
+}
+
+#[test]
+fn build_output_cli_tracked_file_below_an_ignored_directory_does_not_select_on_a_source_change() {
+    let repository = repository_of(&TRACKED_ASSET_FILES, &["dist/x.svg"]);
+
+    let run = soll_with(repository.path(), &["--changed", "src/index.ts"]);
+
+    assert!(!run.files().contains(&"a.test.ts"), "{:?}", run.files());
+}
+
+const MISSING_SOURCE_FILES: [(&str, &str); 6] = [
+    ("package.json", r#"{ "name": "solo", "private": true }"#),
+    ("tsconfig.json", "{}\n"),
+    (".gitignore", "dist/\n"),
+    ("src/index.ts", "export const index = 1;\n"),
+    (
+        "a.test.ts",
+        "import { x } from \"./dist/x.js\";\nconsole.log(x);\n",
+    ),
+    (
+        "b.test.ts",
+        "import { index } from \"./src/index\";\nconsole.log(index);\n",
+    ),
+];
+
+#[test]
+fn build_output_cli_dist_import_without_a_matching_source_does_not_map_to_the_index() {
+    let repository = repository_of(&MISSING_SOURCE_FILES, &[]);
+
+    let run = soll_with(repository.path(), &["--changed", "src/index.ts"]);
+
+    assert!(!run.files().contains(&"a.test.ts"), "{:?}", run.files());
+    assert!(run.files().contains(&"b.test.ts"), "{:?}", run.files());
+    let errors = unresolved_specifiers(&run);
+    assert!(
+        errors
+            .iter()
+            .any(|message| message.contains("'./dist/x.js'")),
+        "{errors:?}"
+    );
+    assert_eq!(run.exit_code, Some(1));
+}
+
+const COMPILED_OUTPUT_FILES: [(&str, &str); 8] = [
+    ("package.json", r#"{ "name": "solo", "private": true }"#),
+    (
+        "tsconfig.json",
+        r#"{ "compilerOptions": { "outDir": "dist", "rootDir": "source" } }"#,
+    ),
+    (".gitignore", "dist/\n"),
+    ("source/x.ts", "export const x = 1;\n"),
+    ("src/index.ts", "export const index = 1;\n"),
+    (
+        "a.test.ts",
+        "import { x } from \"./dist/x.js\";\nconsole.log(x);\n",
+    ),
+    (
+        "b.test.ts",
+        "import { index } from \"./src/index\";\nconsole.log(index);\n",
+    ),
+    ("source/unrelated.ts", "export const unrelated = 1;\n"),
+];
+
+#[test]
+fn build_output_cli_compiled_output_rule_comes_before_the_ignored_directory_fallback() {
+    let repository = repository_of(&COMPILED_OUTPUT_FILES, &[]);
+
+    let run = soll_with(repository.path(), &["--changed", "source/x.ts"]);
+
+    assert!(run.files().contains(&"a.test.ts"), "{:?}", run.files());
+    assert!(!run.files().contains(&"b.test.ts"), "{:?}", run.files());
+    assert!(unresolved_specifiers(&run).is_empty(), "{:?}", run.errors());
+}
+
+#[test]
+fn build_output_cli_compiled_output_rule_control_index_change_does_not_select_the_test() {
+    let repository = repository_of(&COMPILED_OUTPUT_FILES, &[]);
+
+    let run = soll_with(repository.path(), &["--changed", "src/index.ts"]);
+
+    assert!(!run.files().contains(&"a.test.ts"), "{:?}", run.files());
+    assert!(run.files().contains(&"b.test.ts"), "{:?}", run.files());
+}
+
+#[test]
+fn build_output_cli_compiled_output_rule_control_other_source_change_does_not_select_the_test() {
+    let repository = repository_of(&COMPILED_OUTPUT_FILES, &[]);
+
+    let run = soll_with(repository.path(), &["--changed", "source/unrelated.ts"]);
+
+    assert!(!run.files().contains(&"a.test.ts"), "{:?}", run.files());
+}
