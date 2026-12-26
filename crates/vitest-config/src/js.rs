@@ -50,15 +50,174 @@ use crate::types::{
 pub fn parse_js<'a>(program: &'a oxc_ast::ast::Program<'a>) -> Option<VitestConfig> {
     let config_expr = find_config_expression(program)?;
 
-    // Unwrap defineConfig() call if present, then peel TS type wrappers.
-    let unwrapped = unwrap_define_call(config_expr, "defineConfig").unwrap_or(config_expr);
+    Some(config_project(config_expr).map_or_else(empty_config, |project| project.config))
+}
 
-    let obj = match unwrap_to_object(unwrapped) {
-        Some(obj) => obj,
-        None => return Some(empty_config()),
+#[derive(Clone, Copy, PartialEq)]
+enum Combine {
+    Alternatives,
+    Merge,
+}
+
+fn config_project(expr: &Expression<'_>) -> Option<ExtractedProject> {
+    let expr = peel_parens(expr);
+    let expr = peel_parens(unwrap_define_call(expr, "defineConfig").unwrap_or(expr));
+    if let Some(obj) = unwrap_to_object(expr) {
+        return Some(extract_project(obj));
+    }
+    let (parts, mode) = match expr {
+        Expression::ArrowFunctionExpression(arrow) => {
+            let mut results = Vec::new();
+            if arrow.expression {
+                if let Some(Statement::ExpressionStatement(stmt)) = arrow.body.statements.first() {
+                    results.push(Some(&stmt.expression));
+                }
+            } else {
+                collect_returns(&arrow.body.statements, &mut results);
+            }
+            (results, Combine::Alternatives)
+        }
+        Expression::FunctionExpression(function) => {
+            let mut results = Vec::new();
+            if let Some(body) = &function.body {
+                collect_returns(&body.statements, &mut results);
+            }
+            (results, Combine::Alternatives)
+        }
+        Expression::CallExpression(call) if is_merge_config(&call.callee) => (
+            call.arguments
+                .iter()
+                .map(|arg| arg.as_expression())
+                .collect(),
+            Combine::Merge,
+        ),
+        _ => return None,
     };
+    let mut project = combine(
+        parts
+            .into_iter()
+            .map(|part| part.and_then(config_project).unwrap_or_else(unknown_part)),
+        mode,
+    )?;
+    append_missing(&mut project.config.include, &default_include());
+    project.config.exclude = default_exclude();
+    clear_aliases(&mut project.config);
+    if !project.config.projects.is_empty() {
+        let mut own = empty_config();
+        own.include = project.config.include.clone();
+        project.config.projects.insert(0, own);
+    }
+    Some(project)
+}
 
-    Some(extract_from_object(obj))
+fn clear_aliases(config: &mut VitestConfig) {
+    config.resolve_aliases.clear();
+    config.test_aliases.clear();
+    for project in &mut config.projects {
+        clear_aliases(project);
+    }
+}
+
+fn is_merge_config(callee: &Expression<'_>) -> bool {
+    matches!(callee, Expression::Identifier(id) if id.name.as_str() == "mergeConfig")
+}
+
+fn collect_returns<'a, 'b>(
+    statements: &'b [Statement<'a>],
+    out: &mut Vec<Option<&'b Expression<'a>>>,
+) {
+    for statement in statements {
+        match statement {
+            Statement::ReturnStatement(ret) => out.push(ret.argument.as_ref()),
+            Statement::BlockStatement(block) => collect_returns(&block.body, out),
+            Statement::IfStatement(branch) => {
+                collect_returns(std::slice::from_ref(&branch.consequent), out);
+                if let Some(alternate) = &branch.alternate {
+                    collect_returns(std::slice::from_ref(alternate), out);
+                }
+            }
+            Statement::SwitchStatement(switch) => {
+                for case in &switch.cases {
+                    collect_returns(&case.consequent, out);
+                }
+            }
+            Statement::TryStatement(attempt) => {
+                collect_returns(&attempt.block.body, out);
+                if let Some(handler) = &attempt.handler {
+                    collect_returns(&handler.body.body, out);
+                }
+                if let Some(finalizer) = &attempt.finalizer {
+                    collect_returns(&finalizer.body, out);
+                }
+            }
+            Statement::LabeledStatement(labeled) => {
+                collect_returns(std::slice::from_ref(&labeled.body), out);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn unknown_part() -> ExtractedProject {
+    ExtractedProject {
+        config: empty_config(),
+        own_include: true,
+        own_exclude: false,
+        inherits_parent: false,
+        base_dir: BaseDir::Unset,
+    }
+}
+
+fn combine(
+    parts: impl Iterator<Item = ExtractedProject>,
+    mode: Combine,
+) -> Option<ExtractedProject> {
+    parts.reduce(|a, b| join(a, b, mode))
+}
+
+fn join(a: ExtractedProject, b: ExtractedProject, mode: Combine) -> ExtractedProject {
+    let (mut config, other) = (a.config, b.config);
+    if mode == Combine::Alternatives || (a.own_include && b.own_include) {
+        append_missing(&mut config.include, &other.include);
+    } else if b.own_include {
+        config.include = other.include;
+    }
+    for (target, extra) in [
+        (&mut config.include_source, &other.include_source),
+        (&mut config.benchmark_include, &other.benchmark_include),
+        (&mut config.benchmark_exclude, &other.benchmark_exclude),
+        (&mut config.typecheck_include, &other.typecheck_include),
+        (&mut config.typecheck_exclude, &other.typecheck_exclude),
+    ] {
+        append_missing(target, extra);
+    }
+    append_unique(&mut config.file_refs, other.file_refs);
+    append_unique(&mut config.resolve_aliases, other.resolve_aliases);
+    append_unique(&mut config.test_aliases, other.test_aliases);
+    append_unique(&mut config.skipped, other.skipped);
+    config.projects.extend(other.projects);
+    ExtractedProject {
+        config,
+        own_include: a.own_include || b.own_include,
+        own_exclude: a.own_exclude || b.own_exclude,
+        inherits_parent: a.inherits_parent || b.inherits_parent,
+        base_dir: BaseDir::Unset,
+    }
+}
+
+fn append_unique<T: PartialEq>(target: &mut Vec<T>, extra: Vec<T>) {
+    for item in extra {
+        if !target.contains(&item) {
+            target.push(item);
+        }
+    }
+}
+
+fn peel_parens<'a, 'b>(expr: &'b Expression<'a>) -> &'b Expression<'a> {
+    match expr {
+        Expression::ParenthesizedExpression(paren) => peel_parens(&paren.expression),
+        _ => expr,
+    }
 }
 
 /// Extract Vitest workspace configuration metadata from a parsed JS/TS AST.
@@ -562,7 +721,7 @@ fn extract_test_options(
 
                 match key_name.as_ref() {
                     // ── single-string keys ───────────────────────────────
-                    "globalSetup" => extract_string_valued(
+                    "globalSetup" => extract_string_or_array_valued(
                         &p.value,
                         "globalSetup",
                         ConfigOption::GlobalSetup,
@@ -589,7 +748,7 @@ fn extract_test_options(
                     }
 
                     // ── array-of-strings keys ────────────────────────────
-                    "setupFiles" => extract_string_array_valued(
+                    "setupFiles" => extract_string_or_array_valued(
                         &p.value,
                         "setupFiles",
                         ConfigOption::SetupFiles,
@@ -613,7 +772,7 @@ fn extract_test_options(
 
                     // ── glob pattern fields ──────────────────────────────
                     "include" => {
-                        *include = Some(extract_plain_string_array(&p.value));
+                        *include = Some(extract_include_patterns(&p.value));
                     }
                     "exclude" => {
                         *exclude = Some(extract_plain_string_array(&p.value));
@@ -1009,6 +1168,20 @@ fn extract_string_valued(
     }
 }
 
+fn extract_string_or_array_valued(
+    expr: &Expression<'_>,
+    key: &str,
+    option: ConfigOption,
+    out: &mut Vec<ConfigFileRef>,
+    skipped: &mut Vec<SkippedConfigKey>,
+) {
+    if let Expression::ArrayExpression(_) = expr {
+        extract_string_array_valued(expr, key, option, out, skipped);
+    } else {
+        extract_string_valued(expr, key, option, out, skipped);
+    }
+}
+
 /// Extract an array-of-strings config key (e.g. `setupFiles`, `reporters`).
 ///
 /// For each element that is a static string or `require.resolve("...")`,
@@ -1059,6 +1232,16 @@ fn extract_string_array_valued(
 ///
 /// Returns an empty vec if the expression is not an array. Non-string elements
 /// within the array are silently skipped.
+fn extract_include_patterns(expr: &Expression<'_>) -> Vec<String> {
+    let mut patterns = extract_plain_string_array(expr);
+    let is_static = matches!(expr, Expression::ArrayExpression(arr)
+        if arr.elements.iter().all(|elem| elem.as_expression().is_some_and(|e| try_extract_static_string(e).is_some())));
+    if !is_static {
+        append_missing(&mut patterns, &default_include());
+    }
+    patterns
+}
+
 fn extract_plain_string_array(expr: &Expression<'_>) -> Vec<String> {
     if let Expression::ArrayExpression(arr) = expr {
         arr.elements
