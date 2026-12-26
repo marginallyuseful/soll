@@ -401,3 +401,65 @@ fn rust_tree_items_ignore_built_in_attributes_and_tool_attributes() {
 
     assert!(found.is_empty(), "{found:?}");
 }
+
+#[test]
+fn rust_path_refs_record_the_paths_in_each_form_of_a_repetition() {
+    let found = path_refs(
+        "macro_rules! m {\n    ($($x:expr),*) => {\n        $( a::one(); )*\n        $( b::two() ),+;\n        \
+         $( c::three(); )?\n        $( $( d::four(); )* )*\n        { $( e::five() ),* }\n        \
+         $( #[derive(g::Six)] struct S; )*\n    };\n}",
+    );
+
+    assert_eq!(
+        found,
+        refs(&[
+            ("a::one", "ExternCrate"),
+            ("b::two", "ExternCrate"),
+            ("c::three", "ExternCrate"),
+            ("d::four", "ExternCrate"),
+            ("e::five", "ExternCrate"),
+            ("g::Six", "ExternCrate"),
+        ])
+    );
+}
+
+#[test]
+fn rust_path_refs_record_a_path_with_a_leading_double_colon_in_a_macro() {
+    let found = path_refs(
+        "fn t() {\n    assert_eq!(::basec::util::f(), 1);\n}\nmacro_rules! c {\n    () => { ::basec::util::g() };\n}",
+    );
+
+    assert_eq!(
+        found,
+        refs(&[
+            ("basec::util::f", "ExternCrate"),
+            ("basec::util::g", "ExternCrate"),
+        ])
+    );
+}
+
+#[test]
+fn rust_path_refs_skip_a_crate_name_after_a_path_prefix_in_a_macro() {
+    let found = path_refs(
+        "fn t() {\n    assert_eq!(other::basec::util::f(), <S>::basec::util::f());\n}\n\
+         macro_rules! c {\n    ($name:ident) => { $crate::basec::util::f() + $name::basec::util::f() };\n}",
+    );
+
+    assert_eq!(found, refs(&[("other::basec::util::f", "ExternCrate")]));
+}
+
+#[test]
+fn rust_path_refs_record_a_path_with_a_comment_between_segments_in_a_macro() {
+    let found = path_refs(
+        "fn t() {\n    assert_eq!(basec /* c */ :: util :: f(), 1);\n    \
+         assert_eq!(basec::\n        // c\n        util::g(), 1);\n}",
+    );
+
+    assert_eq!(
+        found,
+        refs(&[
+            ("basec::util::f", "ExternCrate"),
+            ("basec::util::g", "ExternCrate"),
+        ])
+    );
+}

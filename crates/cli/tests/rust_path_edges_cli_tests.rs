@@ -1734,3 +1734,241 @@ fn rust_path_in_a_macro_keeps_the_edge_that_the_import_resolves_through_a_re_exp
     assert_change_selects(&files, "basec/src/chain.rs", "appa/tests/t.rs");
     assert_change_selects(&files, "basec/src/util.rs", "appa/tests/t.rs");
 }
+
+fn assert_selected_in_both_tasks(test_source: &str) {
+    let repo = workspace(&[("appa/tests/t.rs", test_source)]);
+    let default_task = selection(repo.path(), "basec/src/util.rs");
+    let test_task = task_selection(repo.path(), "basec/src/util.rs");
+    assert!(
+        default_task.contains("appa/tests/t.rs"),
+        "default task: change of basec/src/util.rs must select appa/tests/t.rs, selected: {default_task:?}"
+    );
+    assert!(
+        test_task.contains("appa/tests/t.rs"),
+        "test task: change of basec/src/util.rs must select appa/tests/t.rs, selected: {test_task:?}"
+    );
+}
+
+fn assert_not_selected_in_both_tasks(test_source: &str) {
+    let repo = workspace(&[("appa/tests/t.rs", test_source)]);
+    let default_task = selection(repo.path(), "basec/src/util.rs");
+    let test_task = task_selection(repo.path(), "basec/src/util.rs");
+    assert!(
+        !default_task.contains("appa/tests/t.rs"),
+        "default task: must not select appa/tests/t.rs, selected: {default_task:?}"
+    );
+    assert!(
+        !test_task.contains("appa/tests/t.rs"),
+        "test task: must not select appa/tests/t.rs, selected: {test_task:?}"
+    );
+}
+
+#[test]
+fn rust_path_in_a_repetition_of_a_macro_rules_body_selects_the_test_for_a_change_of_the_module() {
+    assert_selected_in_both_tasks(
+        "macro_rules! check {\n    ($($x:expr),*) => {\n        $( assert_eq!(basec::util::f(), $x); )*\n    };\n}\n\n\
+         #[test]\nfn t() {\n    check!(1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_in_a_plus_repetition_with_a_separator_selects_the_test_for_a_change_of_the_module() {
+    assert_selected_in_both_tasks(
+        "macro_rules! check {\n    ($($x:expr),+) => {\n        $( assert_eq!(basec::util::f(), $x) );+\n    };\n}\n\n\
+         #[test]\nfn t() {\n    check!(1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_in_an_optional_repetition_selects_the_test_for_a_change_of_the_module() {
+    assert_selected_in_both_tasks(
+        "macro_rules! check {\n    ($($x:expr)?) => {\n        $( assert_eq!(basec::util::f(), $x); )?\n    };\n}\n\n\
+         #[test]\nfn t() {\n    check!(1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_in_a_repetition_that_defines_test_functions_selects_the_test_for_a_change_of_the_module(
+) {
+    assert_selected_in_both_tasks(
+        "macro_rules! cases {\n    ($($n:ident),*) => {\n        $( #[test] fn $n() { assert_eq!(basec::util::f(), 1); } )*\n    };\n}\n\n\
+         cases!(one);\n",
+    );
+}
+
+#[test]
+fn rust_path_in_a_repetition_inside_a_repetition_selects_the_test_for_a_change_of_the_module() {
+    assert_selected_in_both_tasks(
+        "macro_rules! check {\n    ($($($x:expr),*);*) => {\n        $( $( assert_eq!(basec::util::f(), $x); )* )*\n    };\n}\n\n\
+         #[test]\nfn t() {\n    check!(1, 2; 3);\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_in_a_repetition_inside_a_token_tree_selects_the_test_for_a_change_of_the_module() {
+    assert_selected_in_both_tasks(
+        "macro_rules! check {\n    ($($x:expr),*) => {\n        { let _ = [ $( basec::util::f() + $x ),* ]; }\n    };\n}\n\n\
+         #[test]\nfn t() {\n    check!(1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_in_a_derive_list_inside_a_repetition_selects_the_test_for_a_change_of_the_module() {
+    assert_selected_in_both_tasks(
+        "macro_rules! make {\n    ($($n:ident),*) => {\n        $( #[derive(basec::util::Derive)] struct $n; )*\n    };\n}\n\n\
+         make!(S);\n\n#[test]\nfn t() {}\n",
+    );
+}
+
+#[test]
+fn rust_path_with_a_leading_double_colon_in_a_macro_argument_selects_the_test_for_a_change_of_the_module(
+) {
+    assert_selected_in_both_tasks("#[test]\nfn t() {\n    assert_eq!(::basec::util::f(), 1);\n}\n");
+}
+
+#[test]
+fn rust_path_with_a_leading_double_colon_in_a_macro_rules_body_selects_the_test_for_a_change_of_the_module(
+) {
+    assert_selected_in_both_tasks(
+        "macro_rules! c {\n    () => {\n        ::basec::util::f()\n    };\n}\n\n\
+         #[test]\nfn t() {\n    assert_eq!(c!(), 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_after_an_identifier_and_a_double_colon_does_not_select_the_test_for_a_change_of_the_module(
+) {
+    assert_not_selected_in_both_tasks(
+        "#[test]\nfn t() {\n    assert_eq!(other::basec::util::f(), 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_after_a_type_in_angle_brackets_does_not_select_the_test_for_a_change_of_the_module() {
+    assert_not_selected_in_both_tasks(
+        "struct S;\n\n#[test]\nfn t() {\n    assert_eq!(<S>::basec::util::f(), 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_after_a_dollar_crate_or_a_metavariable_does_not_select_the_test_for_a_change_of_the_module(
+) {
+    assert_not_selected_in_both_tasks(
+        "macro_rules! c {\n    ($name:ident) => {\n        $crate::basec::util::f() + $name::basec::util::f()\n    };\n}\n\n\
+         #[test]\nfn t() {\n    assert_eq!(c!(m), 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_with_a_block_comment_between_segments_selects_the_test_for_a_change_of_the_module() {
+    assert_selected_in_both_tasks(
+        "#[test]\nfn t() {\n    assert_eq!(basec /* c */ :: util :: f(), 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_with_a_line_comment_between_segments_selects_the_test_for_a_change_of_the_module() {
+    assert_selected_in_both_tasks(
+        "#[test]\nfn t() {\n    assert_eq!(basec::\n        // c\n        util::f(), 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_with_a_comment_between_segments_outside_a_macro_selects_the_test_for_a_change_of_the_module(
+) {
+    assert_selected_in_both_tasks(
+        "#[test]\nfn t() {\n    let x = basec /* c */ :: util // c\n        :: f();\n    assert_eq!(x, 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_split_by_a_line_break_in_a_macro_selects_the_test_for_a_change_of_the_module() {
+    assert_selected_in_both_tasks(
+        "#[test]\nfn t() {\n    assert_eq!(basec\n        ::util\n        ::f(), 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_with_a_turbofish_in_a_macro_selects_the_test_for_a_change_of_the_module() {
+    assert_selected_in_both_tasks(
+        "#[test]\nfn t() {\n    assert_eq!(basec::util::f::<u8>(), 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_use_of_a_crate_path_in_an_item_macro_selects_the_test_for_a_change_of_the_module() {
+    assert_selected_in_both_tasks(
+        "cfg_x! {\n    use basec::util::f;\n}\n\n#[test]\nfn t() {\n    assert_eq!(f(), 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_use_of_a_crate_relative_path_in_an_item_macro_does_not_select_the_unit_file() {
+    assert_change_selects_neither_task(
+        &[
+            ("appa/src/lib.rs", "pub mod a;\npub mod helper;\nmod unit;\n"),
+            (
+                "appa/src/unit.rs",
+                "cfg_x! {\n    use crate::a::f;\n}\n\n#[test]\nfn t() {\n    assert_eq!(f(), 3);\n}\n",
+            ),
+        ],
+        "appa/src/a.rs",
+        "appa/src/unit.rs",
+    );
+}
+
+#[test]
+fn rust_use_list_of_a_crate_in_an_item_macro_does_not_select_the_test_for_a_change_of_the_module() {
+    assert_not_selected_in_both_tasks(
+        "cfg_x! {\n    use basec::{util::f, other};\n}\n\n#[test]\nfn t() {}\n",
+    );
+}
+
+#[test]
+fn rust_local_module_named_like_a_crate_gives_an_edge_to_the_crate_in_a_macro() {
+    assert_selected_in_both_tasks(
+        "mod basec {\n    pub mod util {\n        pub fn f() -> i32 {\n            1\n        }\n    }\n}\n\n\
+         #[test]\nfn t() {\n    assert_eq!(vec![basec::util::f()].len(), 1);\n}\n",
+    );
+}
+
+fn assert_change_selects_neither_task(overrides: &[(&str, &str)], changed: &str, file: &str) {
+    let repo = workspace(overrides);
+    let default_task = selection(repo.path(), changed);
+    let test_task = task_selection(repo.path(), changed);
+    assert!(
+        !default_task.contains(file),
+        "default task: change of {changed} must not select {file}, selected: {default_task:?}"
+    );
+    assert!(
+        !test_task.contains(file),
+        "test task: change of {changed} must not select {file}, selected: {test_task:?}"
+    );
+}
+
+#[test]
+fn rust_path_in_a_macro_keeps_the_edge_of_main_when_another_reducer_resolves_the_import() {
+    let files = [
+        (
+            "basec/src/lib.rs",
+            "pub mod chain;\npub mod util;\npub use chain::f;\n",
+        ),
+        ("basec/src/chain.rs", "pub use crate::util::f;\n"),
+        (
+            "appa/tests/t.rs",
+            "use basec::f;\n\n#[test]\nfn t() {\n    macro_rules! c {\n        () => {\n            $( basec::util::f(); )*\n        };\n    }\n    assert_eq!(f(), 1);\n    assert_eq!(::basec::util::f(), 1);\n}\n",
+        ),
+    ];
+    for changed in ["basec/src/chain.rs", "basec/src/util.rs"] {
+        let repo = workspace(&files);
+        for selected in [
+            selection(repo.path(), changed),
+            task_selection(repo.path(), changed),
+        ] {
+            assert!(
+                selected.contains("appa/tests/t.rs"),
+                "change of {changed} must select appa/tests/t.rs, selected: {selected:?}"
+            );
+        }
+    }
+}
