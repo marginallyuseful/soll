@@ -107,8 +107,7 @@ impl SpecifierReducer for RootDirsReducer {
         let Some(replay) = self.replay.get(ctx) else {
             return SpecifierResolution::Skip;
         };
-        let configured = replay.root_dirs(from_file);
-        let found = through_root_dirs(&configured.dirs, &resolved, set);
+        let found = through_root_dirs(&replay.root_dirs(from_file), &resolved, set);
         match found {
             Some(found) => {
                 let file_id = FileId::new(ctx.interner.intern(&found));

@@ -31,18 +31,6 @@ pub enum ReplayOutcome {
     },
 }
 
-/// The `compilerOptions.rootDirs` of the configuration that governs a file.
-///
-/// `dirs` are repository-relative folders, empty for the repository root.
-/// `determined` is false when the governing configuration cannot be read in
-/// full: it fails to parse, an `extends` or `references` target does not load,
-/// or a root directory lies outside the repository.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RootDirs {
-    pub dirs: Vec<String>,
-    pub determined: bool,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplayErrorKind {
     Manifest,
@@ -512,43 +500,29 @@ impl TsReplay {
     /// file: the nearest `tsconfig.json`, else `jsconfig.json`, then its
     /// `references`. `extends` is followed, and a `rootDirs` entry is relative
     /// to the configuration that declares it.
-    pub fn root_dirs(&self, from_file: &Path) -> RootDirs {
+    pub fn root_dirs(&self, from_file: &Path) -> Vec<String> {
         let from = if from_file.is_absolute() {
             from_file.to_path_buf()
         } else {
             self.root.join(from_file)
         };
-        let undetermined = RootDirs {
-            dirs: Vec::new(),
-            determined: false,
+        let Ok(Some(config)) = self.resolver.find_tsconfig(&from) else {
+            return Vec::new();
         };
-        let config = match self.resolver.find_tsconfig(&from) {
-            Ok(Some(config)) if config.diagnostics().is_empty() => config,
-            Ok(Some(_)) | Err(_) => return undetermined,
-            Ok(None) => {
-                return RootDirs {
-                    dirs: Vec::new(),
-                    determined: true,
-                }
-            }
-        };
+        if !config.diagnostics().is_empty() {
+            return Vec::new();
+        }
         let Some(absolute) = &config.compiler_options.root_dirs else {
-            return RootDirs {
-                dirs: Vec::new(),
-                determined: true,
-            };
+            return Vec::new();
         };
-        let mut dirs = Vec::new();
-        for dir in absolute {
-            let Ok(relative) = dir.strip_prefix(&self.root) else {
-                return undetermined;
-            };
-            dirs.push(relative.to_string_lossy().replace('\\', "/"));
-        }
-        RootDirs {
-            dirs,
-            determined: true,
-        }
+        absolute
+            .iter()
+            .map(|dir| {
+                dir.strip_prefix(&self.root)
+                    .map(|relative| relative.to_string_lossy().replace('\\', "/"))
+            })
+            .collect::<Result<_, _>>()
+            .unwrap_or_default()
     }
 
     fn on_disk(&self, path: &Path) -> PathBuf {
