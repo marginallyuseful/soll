@@ -1,11 +1,12 @@
 //! `ReadInputsCollector` records the files that a test or a source module reads without an import.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use oxc_ast::ast::{
     Argument, BindingPattern, CallExpression, ExportAllDeclaration, ExportNamedDeclaration,
     Expression, ImportDeclaration, ImportDeclarationSpecifier, ImportExpression, NewExpression,
-    Program, TSExternalModuleReference, TSImportType, TemplateLiteral, VariableDeclarator,
+    ObjectPropertyKind, Program, TSExternalModuleReference, TSImportType, TemplateLiteral,
+    VariableDeclarator,
 };
 use oxc_ast_visit::{walk, Visit};
 use oxc_span::{GetSpan, Span};
@@ -27,6 +28,24 @@ pub const TEST_INPUT_LITERALS: AnnotationKey<Vec<String>> =
 /// call.
 pub const TEST_PATH_ARGUMENT_LITERALS: AnnotationKey<Vec<String>> =
     AnnotationKey::new("test_path_argument_literals", TypeTag::VecString);
+
+/// Runtime behaviours of a test file that read files without a path literal.
+/// The values are [`UNNAMED_SNAPSHOT`], [`IMAGE_SNAPSHOT`],
+/// [`IMAGE_SNAPSHOT_ANY_NAME`] and [`TYPE_CHECKER`].
+pub const TEST_RUNTIME_KINDS: AnnotationKey<Vec<String>> =
+    AnnotationKey::new("test_runtime_kinds", TypeTag::VecString);
+
+/// A `toHaveScreenshot`, `toMatchScreenshot` or `toMatchSnapshot` call without a literal name.
+pub const UNNAMED_SNAPSHOT: &str = "unnamed_snapshot";
+
+/// A `toMatchImageSnapshot` call.
+pub const IMAGE_SNAPSHOT: &str = "image_snapshot";
+
+/// A `toMatchImageSnapshot` call whose `customSnapshotIdentifier` is not a literal.
+pub const IMAGE_SNAPSHOT_ANY_NAME: &str = "image_snapshot_any_name";
+
+/// A process call that starts `tsc`, `tsgo` or `vue-tsc`.
+pub const TYPE_CHECKER: &str = "type_checker";
 
 /// Path literals of a source module that start at the module itself, as in
 /// `join(import.meta.dirname, "..", "db")` or `new URL("../db", import.meta.url)`.
@@ -98,6 +117,20 @@ const PATH_MODULES: [&str; 2] = ["node:path", "path"];
 const MODULE_TEXT_MARKERS: [&str; 5] = ["join", "resolve", "URL", "Worker", "child_process"];
 
 const PROCESS_CALLS: [&str; 5] = ["fork", "spawn", "spawnSync", "execFile", "execFileSync"];
+
+const SNAPSHOT_MATCHERS: [&str; 3] = ["toHaveScreenshot", "toMatchScreenshot", "toMatchSnapshot"];
+
+const COMMAND_CALLS: [&str; 7] = [
+    "exec",
+    "execSync",
+    "spawn",
+    "spawnSync",
+    "execFile",
+    "execFileSync",
+    "execa",
+];
+
+const TYPE_CHECKERS: [&str; 3] = ["tsc", "tsgo", "vue-tsc"];
 
 const WORKER_CONSTRUCTORS: [&str; 2] = ["Worker", "SharedWorker"];
 
@@ -218,6 +251,10 @@ impl FactCollector for ReadInputsCollector {
                 .annotations
                 .set(&TEST_PATH_ARGUMENT_LITERALS, &path_arguments);
         }
+        if !visitor.kinds.is_empty() {
+            let kinds: Vec<String> = visitor.kinds.iter().map(|kind| kind.to_string()).collect();
+            output.annotations.set(&TEST_RUNTIME_KINDS, &kinds);
+        }
         if visitor.scans_package && self.entries.matches(ctx.path) {
             output.annotations.set(&TEST_SCANS_PACKAGE, &true);
         }
@@ -270,6 +307,7 @@ struct InputVisitor {
     literals: Vec<String>,
     path_arguments: Vec<String>,
     scans_package: bool,
+    kinds: BTreeSet<&'static str>,
 }
 
 impl InputVisitor {
@@ -282,6 +320,40 @@ impl InputVisitor {
             directory
         };
         self.path_arguments.push(path);
+    }
+
+    fn record_runtime_kinds(&mut self, call: &CallExpression<'_>) {
+        let Some(name) = callee_name(call) else {
+            return;
+        };
+        let first = call.arguments.first().and_then(Argument::as_expression);
+        if SNAPSHOT_MATCHERS.contains(&name) {
+            let named = first.is_some_and(|argument| {
+                string_value(argument).is_some()
+                    || matches!(
+                        argument.get_inner_expression(),
+                        Expression::ArrayExpression(_)
+                    )
+            });
+            if !named {
+                self.kinds.insert(UNNAMED_SNAPSHOT);
+            }
+        }
+        if name == "toMatchImageSnapshot" {
+            self.kinds.insert(IMAGE_SNAPSHOT);
+            let identifier =
+                first.and_then(|options| object_property(options, "customSnapshotIdentifier"));
+            if identifier.is_some_and(|value| string_value(value).is_none()) {
+                self.kinds.insert(IMAGE_SNAPSHOT_ANY_NAME);
+            }
+        }
+        if COMMAND_CALLS.contains(&name)
+            && first
+                .and_then(leading_text)
+                .is_some_and(starts_type_checker)
+        {
+            self.kinds.insert(TYPE_CHECKER);
+        }
     }
 
     fn skip_specifier(&mut self, expression: &Expression<'_>) {
@@ -416,6 +488,44 @@ fn callee_name<'a>(call: &'a CallExpression<'_>) -> Option<&'a str> {
         Expression::StaticMemberExpression(member) => Some(member.property.name.as_str()),
         _ => None,
     }
+}
+
+fn object_property<'a, 'b>(
+    expression: &'b Expression<'a>,
+    name: &str,
+) -> Option<&'b Expression<'a>> {
+    let Expression::ObjectExpression(object) = expression.get_inner_expression() else {
+        return None;
+    };
+    object
+        .properties
+        .iter()
+        .find_map(|property| match property {
+            ObjectPropertyKind::ObjectProperty(property)
+                if property.key.static_name().is_some_and(|key| key == name) =>
+            {
+                Some(&property.value)
+            }
+            _ => None,
+        })
+}
+
+fn leading_text(expression: &Expression<'_>) -> Option<String> {
+    match expression.get_inner_expression() {
+        Expression::TemplateLiteral(template) => template
+            .quasis
+            .first()
+            .and_then(|quasi| quasi.value.cooked.as_ref())
+            .map(|cooked| cooked.to_string()),
+        other => string_value(other),
+    }
+}
+
+fn starts_type_checker(command: String) -> bool {
+    command.split_whitespace().any(|word| {
+        let word = word.rsplit('/').next().unwrap_or(word);
+        TYPE_CHECKERS.contains(&word)
+    })
 }
 
 fn plain_template(template: &TemplateLiteral<'_>) -> Option<String> {
@@ -748,6 +858,7 @@ impl<'a> Visit<'a> for InputVisitor {
         if let Some(joined) = joined_literal(call) {
             self.literals.push(joined);
         }
+        self.record_runtime_kinds(call);
         if self.bindings.is_input_call(call) {
             match call.arguments.first().and_then(literal_path) {
                 Some(path) => self.push_path_argument(path),

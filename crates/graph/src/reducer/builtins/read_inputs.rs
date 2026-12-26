@@ -8,8 +8,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use soll_core::annotations::{AnnotationKey, TypeTag};
 use soll_core::FileId;
 use soll_facts::custom::read_inputs::{
-    MODULE_ANCHORED_LITERALS, MODULE_UNANCHORED_LITERALS, TEST_INPUT_LITERALS,
-    TEST_PATH_ARGUMENT_LITERALS, TEST_SCANS_PACKAGE,
+    IMAGE_SNAPSHOT, IMAGE_SNAPSHOT_ANY_NAME, MODULE_ANCHORED_LITERALS, MODULE_UNANCHORED_LITERALS,
+    TEST_INPUT_LITERALS, TEST_PATH_ARGUMENT_LITERALS, TEST_RUNTIME_KINDS, TEST_SCANS_PACKAGE,
+    TYPE_CHECKER, UNNAMED_SNAPSHOT,
 };
 
 use soll_resolver::compiled_output::{is_compiled_script, CompiledOutputMap};
@@ -92,6 +93,13 @@ struct TestInputs<'a> {
     literals: Vec<&'a str>,
     path_arguments: Vec<&'a str>,
     scans_package: bool,
+    kinds: Vec<&'a str>,
+}
+
+impl TestInputs<'_> {
+    fn has_kind(&self, kind: &str) -> bool {
+        self.kinds.contains(&kind)
+    }
 }
 
 struct ModuleInputs<'a> {
@@ -414,19 +422,120 @@ fn names_screenshot(literal: &str, relative: &str) -> bool {
                 .is_some_and(|rest| rest.starts_with('-')))
 }
 
+const IMAGE_SNAPSHOT_DIRECTORY: &str = "__image_snapshots__";
+const IMAGE_SNAPSHOT_SUFFIX: &str = "-snap.png";
+
+fn squashed(name: &str) -> String {
+    name.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|character| character.to_ascii_lowercase())
+        .collect()
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit_once('/').map_or(path, |(_, name)| name)
+}
+
 impl Resolver<'_> {
     fn screenshots(&self, test: &TestInputs<'_>, raw: &mut Targets) {
+        let unnamed = test.has_kind(UNNAMED_SNAPSHOT);
         for directory in screenshot_directories(test.path) {
             for (path, id) in self.index.files_under(&directory) {
                 let relative = &path[directory.len() + 1..];
-                if test
-                    .literals
-                    .iter()
-                    .any(|literal| names_screenshot(literal, relative))
+                if unnamed
+                    || test
+                        .literals
+                        .iter()
+                        .any(|literal| names_screenshot(literal, relative))
                 {
                     raw.files.push(*id);
                 }
             }
+        }
+    }
+
+    fn image_snapshots(
+        &self,
+        test: &TestInputs<'_>,
+        package: &str,
+        buffer: &mut String,
+        raw: &mut Targets,
+    ) {
+        if !test.has_kind(IMAGE_SNAPSHOT) {
+            return;
+        }
+        let directory = parent(test.path);
+        let mut folders = vec![(
+            if directory.is_empty() {
+                IMAGE_SNAPSHOT_DIRECTORY.to_string()
+            } else {
+                format!("{directory}/{IMAGE_SNAPSHOT_DIRECTORY}")
+            },
+            false,
+        )];
+        for literal in &test.literals {
+            if literal.is_empty() || literal.starts_with('/') || literal.contains("://") {
+                continue;
+            }
+            for base in [directory, package, ""] {
+                if normalize_into(buffer, base, literal)
+                    && self.index.directories.contains(buffer.as_str())
+                {
+                    folders.push((buffer.clone(), true));
+                }
+            }
+        }
+        let prefix = squashed(file_name(test.path));
+        let any_name = test.has_kind(IMAGE_SNAPSHOT_ANY_NAME);
+        for (folder, named_by_literal) in folders {
+            for (path, id) in self.index.files_under(&folder) {
+                let relative = &path[folder.len() + 1..];
+                if any_name
+                    || (named_by_literal && relative.ends_with(IMAGE_SNAPSHOT_SUFFIX))
+                    || squashed(relative).starts_with(&prefix)
+                    || test
+                        .literals
+                        .iter()
+                        .any(|literal| names_screenshot(literal, relative))
+                {
+                    raw.files.push(*id);
+                }
+            }
+        }
+    }
+
+    fn type_checker(
+        &self,
+        test: &TestInputs<'_>,
+        package: &str,
+        buffer: &mut String,
+        raw: &mut Targets,
+    ) {
+        if !test.has_kind(TYPE_CHECKER) {
+            return;
+        }
+        let directory = parent(test.path);
+        let mut found = false;
+        for literal in &test.literals {
+            if literal.is_empty() || literal.starts_with('/') || literal.contains("://") {
+                continue;
+            }
+            for base in [directory, package] {
+                if normalize_into(buffer, base, literal)
+                    && self.index.directories.contains(buffer.as_str())
+                {
+                    self.index.under(buffer, raw);
+                    found = true;
+                }
+            }
+        }
+        if !found {
+            let scope = if package.is_empty() {
+                directory
+            } else {
+                package
+            };
+            self.index.under(scope, raw);
         }
     }
 
@@ -535,6 +644,8 @@ impl Resolver<'_> {
             );
         }
         self.screenshots(test, &mut scratch.raw);
+        self.image_snapshots(test, package, &mut scratch.buffer, &mut scratch.raw);
+        self.type_checker(test, package, &mut scratch.buffer, &mut scratch.raw);
         if test.scans_package {
             let scope = if package.is_empty() {
                 directory
@@ -631,12 +742,17 @@ fn build_reads(ctx: &ReducerContext<'_>) -> Vec<Reads> {
                 .annotations
                 .get(&TEST_SCANS_PACKAGE)
                 .unwrap_or_default();
-            (!literals.is_empty() || scans_package).then(|| TestInputs {
+            let kinds = node
+                .annotations
+                .get_strs(&TEST_RUNTIME_KINDS)
+                .unwrap_or_default();
+            (!literals.is_empty() || scans_package || !kinds.is_empty()).then(|| TestInputs {
                 test: node.file_id,
                 path: node.path.as_str(),
                 literals,
                 path_arguments,
                 scans_package,
+                kinds,
             })
         })
         .collect();
