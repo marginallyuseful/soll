@@ -240,3 +240,49 @@ fn rust_cfg_pair_with_a_path_attribute_in_a_non_mod_rs_file_resolves_from_the_fo
     );
     assert_eq!(control, paths(&["crates/fixture/src/a/win.rs"]));
 }
+
+const LIB_PATH_OTHER_X: &str = "pub struct Thing;\n#[path = \"other/x.rs\"]\nmod p;\n";
+const X_WITH_SUB: &str = "mod sub;\n\npub fn f() -> i32 {\n    3\n}\n";
+
+#[test]
+fn rust_super_use_in_a_child_of_a_path_attribute_file_selects_the_child_for_a_change_of_that_file()
+{
+    let repo = crate_with(&[
+        ("lib.rs", LIB_PATH_OTHER_X),
+        ("other/x.rs", X_WITH_SUB),
+        (
+            "other/sub.rs",
+            "use super::f;\n\n#[test]\nfn t() {\n    assert_eq!(f(), 3);\n}\n",
+        ),
+    ]);
+
+    let selected = selection(repo.path(), "crates/fixture/src/other/x.rs");
+
+    assert!(
+        selected.contains("crates/fixture/src/other/sub.rs"),
+        "selected: {selected:?}"
+    );
+}
+
+#[test]
+fn rust_super_use_in_a_child_of_a_path_attribute_file_does_not_select_a_redirected_child() {
+    let repo = crate_with(&[
+        ("lib.rs", LIB_PATH_OTHER_X),
+        (
+            "other/x.rs",
+            "#[path = \"elsewhere.rs\"]\nmod sub;\n\npub fn f() -> i32 {\n    3\n}\n",
+        ),
+        ("other/elsewhere.rs", "pub fn g() {}\n"),
+        (
+            "other/sub.rs",
+            "use super::f;\n\npub fn h() -> i32 {\n    f()\n}\n",
+        ),
+    ]);
+
+    let selected = selection(repo.path(), "crates/fixture/src/other/x.rs");
+
+    assert!(
+        !selected.contains("crates/fixture/src/other/sub.rs"),
+        "selected: {selected:?}"
+    );
+}
