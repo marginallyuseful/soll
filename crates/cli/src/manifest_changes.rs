@@ -37,10 +37,7 @@ pub fn resolve_changed_packages(
 
     if manifest_deopt_enabled && !changed.is_empty() {
         let read_base = |p: &Path| base_text(base, root, &p.to_string_lossy());
-        let read_current = |p: &Path| {
-            // The input `p` is root-relative; join with root to read from disk.
-            std::fs::read_to_string(root.join(p)).ok()
-        };
+        let read_current = |p: &Path| std::fs::read_to_string(root.join(p)).ok();
         let (cargo_paths, other_paths): (Vec<PathBuf>, Vec<PathBuf>) = changed
             .iter()
             .cloned()
