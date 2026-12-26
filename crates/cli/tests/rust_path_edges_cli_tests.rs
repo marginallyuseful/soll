@@ -2087,3 +2087,293 @@ fn rust_use_in_an_item_macro_of_a_missing_item_adds_no_edge() {
     let unit = WRAPPED_USE.replace("crate::hub::L", "crate::hub::Missing");
     assert_hub_selection(&unit, None, "appa/src/hub/left.rs", false);
 }
+
+fn unit_selection(files: &[(&str, &str)], changed: &str, file: &str, expected: bool) {
+    let repo = workspace(files);
+    let failures: Vec<String> = [
+        ("default", selection(repo.path(), changed)),
+        ("test", task_selection(repo.path(), changed)),
+    ]
+    .into_iter()
+    .filter(|(_, selected)| selected.contains(file) != expected)
+    .map(|(task, selected)| format!("task {task}: selected {selected:?}"))
+    .collect();
+    assert!(
+        failures.is_empty(),
+        "change of {changed}, expected {file} selected = {expected}: {failures:#?}"
+    );
+}
+
+const MACRO_UNIT: &str = "cfg_x! {\n    use crate::P;\n}\n\n#[test]\nfn t() {}\n";
+
+fn macro_unit(path: &str) -> String {
+    MACRO_UNIT.replace("crate::P", path)
+}
+
+#[test]
+fn rust_use_in_an_item_macro_of_a_path_attribute_module_selects_the_unit_for_a_change_of_its_file() {
+    let unit = macro_unit("crate::b::f");
+    let files = [
+        (
+            "appa/src/lib.rs",
+            "pub mod a;\npub mod helper;\n#[path = \"other/impl_b.rs\"]\npub mod b;\nmod unit;\n",
+        ),
+        ("appa/src/other/impl_b.rs", "pub fn f() -> i32 {\n    4\n}\n"),
+        ("appa/src/unit.rs", unit.as_str()),
+    ];
+    unit_selection(&files, "appa/src/other/impl_b.rs", "appa/src/unit.rs", true);
+}
+
+#[test]
+fn rust_use_in_an_item_macro_of_a_path_attribute_module_keeps_the_literal_file_first() {
+    let unit = macro_unit("crate::a::f");
+    let files = [
+        (
+            "appa/src/lib.rs",
+            "#[path = \"other/impl_a.rs\"]\npub mod a;\npub mod helper;\nmod unit;\n",
+        ),
+        ("appa/src/other/impl_a.rs", "pub fn f() -> i32 {\n    4\n}\n"),
+        ("appa/src/unit.rs", unit.as_str()),
+    ];
+    unit_selection(&files, "appa/src/a.rs", "appa/src/unit.rs", true);
+    unit_selection(&files, "appa/src/other/impl_a.rs", "appa/src/unit.rs", true);
+}
+
+#[test]
+fn rust_use_in_an_item_macro_of_an_item_that_the_parent_re_exports_selects_the_unit() {
+    let unit = macro_unit("super::Item");
+    let files = [
+        ("appa/src/lib.rs", "pub mod a;\npub mod helper;\npub mod p;\n"),
+        (
+            "appa/src/p/mod.rs",
+            "mod sib;\npub use sib::Item;\nmod unit;\n",
+        ),
+        ("appa/src/p/sib.rs", "pub struct Item;\n"),
+        ("appa/src/p/unit.rs", unit.as_str()),
+    ];
+    unit_selection(&files, "appa/src/p/sib.rs", "appa/src/p/unit.rs", true);
+}
+
+#[test]
+fn rust_use_in_an_item_macro_through_a_hub_with_a_glob_of_super_selects_the_unit() {
+    let unit = macro_unit("crate::p::hub::Item");
+    let files = [
+        (
+            "appa/src/lib.rs",
+            "pub mod a;\npub mod helper;\npub mod p;\nmod unit;\n",
+        ),
+        (
+            "appa/src/p/mod.rs",
+            "pub mod hub;\nmod sib;\npub use sib::Item;\n",
+        ),
+        ("appa/src/p/hub.rs", "pub use super::*;\n"),
+        ("appa/src/p/sib.rs", "pub struct Item;\n"),
+        ("appa/src/unit.rs", unit.as_str()),
+    ];
+    unit_selection(&files, "appa/src/p/sib.rs", "appa/src/unit.rs", true);
+}
+
+fn selection_within(root: &Path, changed: &str, seconds: u64) -> BTreeSet<String> {
+    let out_path = root.join("selection.out");
+    let out = std::fs::File::create(&out_path).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(["affected", "--task", "test", "--changed", changed])
+        .current_dir(root)
+        .stdout(out)
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn soll binary");
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert!(status.success(), "soll exited with {status}");
+            break;
+        }
+        if start.elapsed().as_secs() >= seconds {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("soll did not finish within {seconds} s for {changed}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let value: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&out_path).unwrap()).unwrap();
+    value["data"]["files"]
+        .as_array()
+        .expect("files must be an array")
+        .iter()
+        .map(|file| file["path"].as_str().expect("path").to_string())
+        .collect()
+}
+
+fn owned_files(files: Vec<(String, String)>) -> TempDir {
+    let borrowed: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, content)| (path.as_str(), content.as_str()))
+        .collect();
+    workspace(&borrowed)
+}
+
+fn module_lines(names: &[String]) -> String {
+    names.iter().map(|name| format!("pub mod {name};\n")).collect()
+}
+
+#[test]
+fn rust_globs_that_glob_each_other_in_an_item_macro_import_finish_and_select_the_defining_file() {
+    let names: Vec<String> = (0..9).map(|i| format!("m{i}")).collect();
+    let mut files = vec![
+        (
+            "appa/src/lib.rs".to_string(),
+            format!("pub mod a;\npub mod helper;\nmod unit;\n{}", module_lines(&names)),
+        ),
+        (
+            "appa/src/unit.rs".to_string(),
+            macro_unit("crate::m0::Found").replace(
+                "use crate::m0::Found;",
+                "use crate::m0::Found;\n    use crate::m0::Missing;",
+            ),
+        ),
+    ];
+    for name in &names {
+        let mut body: String = names
+            .iter()
+            .filter(|other| *other != name)
+            .map(|other| format!("pub use crate::{other}::*;\n"))
+            .collect();
+        if name == "m8" {
+            body.push_str("pub struct Found;\n");
+        }
+        files.push((format!("appa/src/{name}.rs"), body));
+    }
+    let repo = owned_files(files);
+    let selected = selection_within(repo.path(), "appa/src/m8.rs", 20);
+    assert!(selected.contains("appa/src/unit.rs"), "selected: {selected:?}");
+}
+
+#[test]
+fn rust_prelude_glob_that_every_module_uses_in_an_item_macro_import_finishes() {
+    let count = 30;
+    let names: Vec<String> = (0..count).map(|i| format!("m{i}")).collect();
+    let mut files = vec![
+        (
+            "appa/src/lib.rs".to_string(),
+            format!(
+                "pub mod a;\npub mod helper;\npub mod prelude;\nmod unit;\n{}",
+                module_lines(&names)
+            ),
+        ),
+        (
+            "appa/src/prelude.rs".to_string(),
+            names.iter().map(|name| format!("pub use crate::{name}::*;\n")).collect(),
+        ),
+        (
+            "appa/src/unit.rs".to_string(),
+            macro_unit(&format!("crate::prelude::S{}", count - 1)).replace(
+                "}\n\n#[test]",
+                "    use crate::prelude::Missing;\n}\n\n#[test]",
+            ),
+        ),
+    ];
+    for (index, name) in names.iter().enumerate() {
+        files.push((
+            format!("appa/src/{name}.rs"),
+            format!("use crate::prelude::*;\npub struct S{index};\n"),
+        ));
+    }
+    let repo = owned_files(files);
+    let changed = format!("appa/src/m{}.rs", count - 1);
+    let selected = selection_within(repo.path(), &changed, 20);
+    assert!(selected.contains("appa/src/unit.rs"), "selected: {selected:?}");
+}
+
+#[test]
+fn rust_layers_of_globs_in_an_item_macro_import_finish_and_select_the_defining_file() {
+    let (layers, width) = (8, 5);
+    let mut names = Vec::new();
+    for layer in 0..layers {
+        for index in 0..width {
+            names.push(format!("l{layer}_{index}"));
+        }
+    }
+    let mut files = vec![
+        (
+            "appa/src/lib.rs".to_string(),
+            format!(
+                "pub mod a;\npub mod helper;\npub mod r;\nmod unit;\n{}",
+                module_lines(&names)
+            ),
+        ),
+        (
+            "appa/src/r.rs".to_string(),
+            (0..width).map(|i| format!("pub use crate::l0_{i}::*;\n")).collect(),
+        ),
+        ("appa/src/unit.rs".to_string(), macro_unit("crate::r::Z")),
+    ];
+    for layer in 0..layers {
+        for index in 0..width {
+            let body = if layer + 1 < layers {
+                (0..width)
+                    .map(|j| format!("pub use crate::l{}_{j}::*;\n", layer + 1))
+                    .collect()
+            } else if index == width - 1 {
+                "pub struct Z;\n".to_string()
+            } else {
+                String::new()
+            };
+            files.push((format!("appa/src/l{layer}_{index}.rs"), body));
+        }
+    }
+    let repo = owned_files(files);
+    let changed = format!("appa/src/l{}_{}.rs", layers - 1, width - 1);
+    let selected = selection_within(repo.path(), &changed, 20);
+    assert!(selected.contains("appa/src/unit.rs"), "selected: {selected:?}");
+}
+
+#[test]
+fn rust_many_files_with_item_macro_imports_of_one_module_finish() {
+    let count = 800;
+    let names: Vec<String> = (0..count).map(|i| format!("f{i}")).collect();
+    let uses: String = (0..20).map(|j| format!("    use crate::a::x{j};\n")).collect();
+    let mut files = vec![
+        (
+            "appa/src/lib.rs".to_string(),
+            "pub mod a;\npub mod helper;\npub mod u;\n".to_string(),
+        ),
+        ("appa/src/u/mod.rs".to_string(), module_lines(&names)),
+        (
+            "appa/src/a.rs".to_string(),
+            format!(
+                "{}{}",
+                (0..20).map(|j| format!("pub fn x{j}() {{}}\n")).collect::<String>(),
+                "pub fn pad() {}\n".repeat(500)
+            ),
+        ),
+    ];
+    for name in &names {
+        files.push((
+            format!("appa/src/u/{name}.rs"),
+            format!("cfg_x! {{\n{uses}}}\n"),
+        ));
+    }
+    let repo = owned_files(files);
+    let selected = selection_within(repo.path(), "appa/src/a.rs", 20);
+    assert!(selected.contains("appa/src/u/f0.rs"), "selected: {} files", selected.len());
+}
+
+#[test]
+fn rust_use_list_that_nests_20000_levels_does_not_overflow_the_stack() {
+    let levels = 20_000;
+    let hub = format!("pub use a::{}C{};\n", "{b::".repeat(levels), "}".repeat(levels));
+    let unit = macro_unit("crate::hub::Missing");
+    let files = [
+        (
+            "appa/src/lib.rs",
+            "pub mod a;\npub mod helper;\npub mod hub;\nmod unit;\n",
+        ),
+        ("appa/src/hub.rs", hub.as_str()),
+        ("appa/src/unit.rs", unit.as_str()),
+    ];
+    let repo = workspace(&files);
+    let selected = selection_within(repo.path(), "appa/src/a.rs", 60);
+    assert!(!selected.contains("appa/src/unit.rs"), "selected: {selected:?}");
+}
