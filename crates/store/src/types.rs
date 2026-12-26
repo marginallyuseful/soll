@@ -156,7 +156,9 @@ use serde::{Deserialize, Serialize};
 ///   references of that return. A config with several returns keeps a typecheck or benchmark
 ///   exclude pattern only when every return has it. The `vitest_config` fact changes, so
 ///   FACTS_EXTRACTION_VERSION is 30. Facts and graphs of v60 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 61;
+/// - v62: A Playwright spec has an edge to the config that names its test directory. Graphs of
+///   v61 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 62;
 
 /// A single key-value annotation entry in the cached format.
 ///
