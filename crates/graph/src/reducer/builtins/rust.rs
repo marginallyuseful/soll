@@ -41,6 +41,9 @@ use crate::reducer::types::{ReducerContext, SpecifierResolution};
 const RUST_KIND: AnnotationKey<HashMap<String, String>> =
     AnnotationKey::new("rust.kind", TypeTag::HashMapStringString);
 
+const RUST_KIND_ALSO: AnnotationKey<HashMap<String, Vec<String>>> =
+    AnnotationKey::new("rust.kind_also", TypeTag::HashMapStringVecString);
+
 /// Typed annotation key for Rust `#[path = "..."]` overrides.
 ///
 /// Defined locally because the parser crate's `RUST_PATH_OVERRIDE` constant is
@@ -471,13 +474,52 @@ impl SpecifierReducer for RustReducer {
             Ok(request) => request,
             Err(resolution) => return resolution,
         };
-        let Some(candidate) = self.main_candidate(&request, ctx) else {
+        self.resolve_request(&request, ctx)
+    }
+
+    fn extra_resolutions(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        ctx: &mut ReducerContext<'_>,
+    ) -> Vec<FileId> {
+        let Ok(request) = self.request(specifier, from_file, ctx) else {
+            return Vec::new();
+        };
+        let mut found = self.extras_of_request(&request, ctx);
+        for kind in self.also_kinds(specifier, &request, ctx) {
+            let variant = Request {
+                kind,
+                ..request.clone()
+            };
+            let resolution = self.resolve_request(&variant, ctx);
+            let own = match resolution {
+                SpecifierResolution::Resolved { file_id } => Some(file_id),
+                _ => None,
+            };
+            for file_id in own.into_iter().chain(self.extras_of_request(&variant, ctx)) {
+                if !found.contains(&file_id) {
+                    found.push(file_id);
+                }
+            }
+        }
+        found
+    }
+}
+
+impl RustReducer {
+    fn resolve_request(
+        &self,
+        request: &Request,
+        ctx: &mut ReducerContext<'_>,
+    ) -> SpecifierResolution {
+        let Some(candidate) = self.main_candidate(request, ctx) else {
             return SpecifierResolution::Unresolved;
         };
-        for folder in self.module_folders(&request, ctx) {
+        for folder in self.module_folders(request, ctx) {
             for path_override in &request.path_overrides {
                 let resolution = self.resolve_candidate(
-                    &request,
+                    request,
                     path_override.as_deref(),
                     &candidate,
                     folder,
@@ -491,30 +533,48 @@ impl SpecifierReducer for RustReducer {
         SpecifierResolution::Unresolved
     }
 
-    fn extra_resolutions(
+    fn also_kinds(
         &self,
         specifier: &str,
-        from_file: &Path,
+        request: &Request,
         ctx: &mut ReducerContext<'_>,
-    ) -> Vec<FileId> {
-        let Ok(request) = self.request(specifier, from_file, ctx) else {
+    ) -> Vec<RustImportKind> {
+        let from_file_id = FileId::from_root_relative(&request.from_rel, ctx.interner);
+        let Some(fact) = ctx.facts.get(from_file_id) else {
             return Vec::new();
         };
+        let also: Option<HashMap<String, Vec<String>>> = fact.annotations.get(&RUST_KIND_ALSO);
+        also.as_ref()
+            .and_then(|map| map.get(specifier))
+            .into_iter()
+            .flatten()
+            .filter_map(|name| match name.as_str() {
+                "CrateRelative" => Some(RustImportKind::CrateRelative),
+                "SuperRelative" => Some(RustImportKind::SuperRelative),
+                "SelfRelative" => Some(RustImportKind::SelfRelative),
+                "ExternCrate" => Some(RustImportKind::ExternCrate),
+                _ => None,
+            })
+            .filter(|kind| *kind != request.kind)
+            .collect()
+    }
+
+    fn extras_of_request(&self, request: &Request, ctx: &mut ReducerContext<'_>) -> Vec<FileId> {
         let mut candidates = Vec::new();
-        let folders = self.module_folders(&request, ctx);
+        let folders = self.module_folders(request, ctx);
         if request.path_overrides.len() > 1 || folders.len() > 1 {
-            candidates.extend(self.main_candidate(&request, ctx));
+            candidates.extend(self.main_candidate(request, ctx));
         }
         if self.mode == LookupMode::Additive {
-            candidates.extend(self.new_candidates(&request, ctx));
-            candidates.extend(self.main_candidate_with_dependencies_first(&request, ctx));
+            candidates.extend(self.new_candidates(request, ctx));
+            candidates.extend(self.main_candidate_with_dependencies_first(request, ctx));
         }
         let mut found: Vec<FileId> = Vec::new();
         for candidate in &candidates {
             for &folder in &folders {
                 for path_override in &request.path_overrides {
                     if let SpecifierResolution::Resolved { file_id } = self.resolve_candidate(
-                        &request,
+                        request,
                         path_override.as_deref(),
                         candidate,
                         folder,
@@ -528,9 +588,9 @@ impl SpecifierReducer for RustReducer {
             }
         }
         if request.kind == RustImportKind::SuperRelative {
-            let main = self.main_candidate(&request, ctx);
+            let main = self.main_candidate(request, ctx);
             if let Some(candidate) = main.as_ref().or(candidates.first()) {
-                if let Some(file_id) = super_target_of_main(&request, candidate, ctx) {
+                if let Some(file_id) = super_target_of_main(request, candidate, ctx) {
                     if !found.contains(&file_id) {
                         found.push(file_id);
                     }
@@ -540,9 +600,9 @@ impl SpecifierReducer for RustReducer {
         if request.kind == RustImportKind::ModDeclaration
             && request.path_overrides.iter().any(Option::is_none)
         {
-            let main = self.main_candidate(&request, ctx);
+            let main = self.main_candidate(request, ctx);
             for candidate in main.iter().chain(&candidates) {
-                if let Some(file_id) = included_mod_alternative(&request, candidate, ctx) {
+                if let Some(file_id) = included_mod_alternative(request, candidate, ctx) {
                     if !found.contains(&file_id) {
                         found.push(file_id);
                     }
@@ -553,6 +613,7 @@ impl SpecifierReducer for RustReducer {
     }
 }
 
+#[derive(Clone)]
 struct Request {
     from_rel: RootRelativePath,
     from_abs: PathBuf,

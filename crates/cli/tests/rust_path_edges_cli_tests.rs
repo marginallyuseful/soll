@@ -569,3 +569,57 @@ fn rust_pub_super_glob_in_a_child_file_selects_it_for_a_change_of_the_module_and
         "pub use super::*;\n\n#[test]\nfn t() {\n    assert_eq!(f(), 1);\n}\n",
     );
 }
+
+const SAME_SPECIFIER_FILES: [(&str, &str); 5] = [
+    ("appa/src/lib.rs", "pub mod a;\npub mod helper;\npub mod sub;\n"),
+    ("appa/src/sub.rs", "pub mod helper;\nmod inner;\n"),
+    ("appa/src/sub/helper.rs", "pub fn h() -> i32 {\n    4\n}\n"),
+    (
+        "appa/src/sub/inner.rs",
+        "use crate::helper::h;\nuse super::helper::h as g;\n\n#[test]\nfn t() {\n    assert_eq!(h() + g(), 6);\n}\n",
+    ),
+    ("appa/tests/.keep", ""),
+];
+
+#[test]
+fn rust_crate_use_and_super_use_of_one_path_select_the_file_for_a_change_of_the_crate_module() {
+    assert_change_selects(
+        &SAME_SPECIFIER_FILES,
+        "appa/src/helper.rs",
+        "appa/src/sub/inner.rs",
+    );
+}
+
+#[test]
+fn rust_crate_use_and_super_use_of_one_path_keep_the_edge_of_main_to_the_super_module() {
+    assert_change_selects(
+        &SAME_SPECIFIER_FILES,
+        "appa/src/sub/helper.rs",
+        "appa/src/sub/inner.rs",
+    );
+}
+
+#[test]
+fn rust_use_with_a_leading_path_separator_at_the_top_level_selects_the_test_for_a_change_of_the_crate(
+) {
+    assert_change_selects(
+        &[(
+            "appa/tests/lead.rs",
+            "use ::basec::{T};\n\n#[test]\nfn t() {\n    let _ = T;\n}\n",
+        )],
+        "basec/src/lib.rs",
+        "appa/tests/lead.rs",
+    );
+}
+
+#[test]
+fn rust_use_without_a_leading_path_separator_keeps_the_edge_of_main_to_the_crate() {
+    assert_change_selects(
+        &[(
+            "appa/tests/plain_use.rs",
+            "use basec::{T};\n\n#[test]\nfn t() {\n    let _ = T;\n}\n",
+        )],
+        "basec/src/lib.rs",
+        "appa/tests/plain_use.rs",
+    );
+}
