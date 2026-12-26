@@ -81,11 +81,13 @@ use serde::{Deserialize, Serialize};
 ///   Facts and graphs of v32 are discarded.
 /// - v34: An import of git-ignored build output of a workspace package has an edge to its source.
 ///   Facts and graphs of v33 are discarded.
-/// - v35: A `./` specifier resolves from the folder of the importing file, then through the
-///   `rootDirs` of its governing tsconfig or jsconfig. It resolves from the repository root only
-///   when that configuration cannot be read in full. Resolutions and graphs of v34 can hold an
-///   edge to a root file. They are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 35;
+/// - v35: The `rust.path_override` fact has the path of a `#[cfg_attr(<cfg>, path = "...")]`
+///   attribute. Facts and graphs of v34 are discarded.
+/// - v38: A `./` specifier resolves from the folder of the importing file, then through the
+///   `rootDirs` of its governing tsconfig or jsconfig. The edge to the repository-root file stays
+///   until a file next to the importer takes the specifier. Resolutions and graphs of v35 are
+///   discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 38;
 
 /// A single key-value annotation entry in the cached format.
 ///
