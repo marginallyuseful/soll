@@ -504,6 +504,8 @@ fn squashed(name: &str) -> String {
 
 const MAX_CONFIG_DEPTH: usize = 10;
 
+const CONFIG_DIR: &str = "${configDir}";
+
 fn join_config(directory: &str, name: &str) -> String {
     if directory.is_empty() {
         name.to_string()
@@ -898,7 +900,14 @@ impl Resolver<'_> {
                 let Some(entry) = entry.as_str() else {
                     return false;
                 };
-                let Some(root) = config_root(&mut buffer, parent(path), entry, is_include) else {
+                let (base, entry) = match entry.strip_prefix(CONFIG_DIR) {
+                    Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+                        (parent(config), rest)
+                    }
+                    _ if entry.contains("${") => return false,
+                    _ => (parent(path), entry),
+                };
+                let Some(root) = config_root(&mut buffer, base, entry, is_include) else {
                     return false;
                 };
                 if root.is_empty() || self.index.directories.contains(root.as_str()) {

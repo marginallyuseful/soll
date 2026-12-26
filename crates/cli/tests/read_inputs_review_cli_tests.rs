@@ -859,3 +859,146 @@ fn vitest_text_snapshot_beside_a_literal_playwright_test_folder_keeps_no_image()
         "src/a.test.ts",
     );
 }
+
+fn run_in(root: &Path, changed: &str, task: Option<&str>) -> BTreeSet<String> {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_soll"));
+    command.args(["affected", "--no-cache"]);
+    if let Some(task) = task {
+        command.args(["--task", task]);
+    }
+    let output = command
+        .args(["--changed", changed])
+        .current_dir(root)
+        .output()
+        .expect("soll runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let envelope: serde_json::Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("soll printed no JSON envelope: {error}: {stdout}"));
+    envelope["data"]["files"]
+        .as_array()
+        .map(|files| {
+            files
+                .iter()
+                .filter_map(|file| file["path"].as_str())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+const RUNS: [Option<&str>; 2] = [Some("test"), None];
+
+fn assert_runs(files: &[(&str, &str)], changed: &str, test: &str, wanted: bool) {
+    let repository = repository(files);
+    let failed: Vec<String> = RUNS
+        .iter()
+        .filter_map(|task| {
+            let found = run_in(repository.path(), changed, *task);
+            (found.contains(test) != wanted).then(|| format!("task {task:?}, selected: {found:?}"))
+        })
+        .collect();
+    assert!(
+        failed.is_empty(),
+        "{test} wanted {wanted} for {changed}: {failed:?}"
+    );
+}
+
+fn config_dir_files<'a>(test: &'a str, leaf: &'a str, base: &'a str) -> Vec<(&'a str, &'a str)> {
+    vec![
+        ("pkg/package.json", r#"{"name":"pkg"}"#),
+        ("pkg/test/a.test.ts", test),
+        ("pkg/tsconfig.json", leaf),
+        ("shared/base.json", base),
+        ("pkg/src/only.ts", "export const only = 1;\n"),
+        ("pkg/other/o.ts", "export const o = 1;\n"),
+        ("src/up.ts", "export const up = 1;\n"),
+    ]
+}
+
+const BASE_ROOT: &str = r#"{"include":["${configDir}/src"]}"#;
+const EXTENDS_BASE: &str = r#"{"extends":"../shared/base.json"}"#;
+
+#[test]
+fn config_dir_in_the_include_of_an_extended_config_names_the_folder_of_the_leaf() {
+    let test = spec("execSync(\"tsc -p .\");");
+    let files = config_dir_files(&test, EXTENDS_BASE, BASE_ROOT);
+    assert_runs(&files, "pkg/src/only.ts", "pkg/test/a.test.ts", true);
+    assert_runs(&files, "pkg/other/o.ts", "pkg/test/a.test.ts", false);
+}
+
+#[test]
+fn config_dir_with_a_parent_segment_in_the_leaf_names_the_folder_above() {
+    let test = spec("execSync(\"tsc -p .\");");
+    let files = config_dir_files(&test, r#"{"include":["${configDir}/../src"]}"#, "{}");
+    assert_runs(&files, "src/up.ts", "pkg/test/a.test.ts", true);
+    assert_runs(&files, "pkg/other/o.ts", "pkg/test/a.test.ts", false);
+}
+
+#[test]
+fn config_dir_in_the_files_of_a_config_names_a_file_of_the_leaf_folder() {
+    let test = spec("execSync(\"tsc -p .\");");
+    let files = config_dir_files(&test, r#"{"files":["${configDir}/src/only.ts"]}"#, "{}");
+    assert_runs(&files, "pkg/src/only.ts", "pkg/test/a.test.ts", true);
+    assert_runs(&files, "pkg/other/o.ts", "pkg/test/a.test.ts", false);
+}
+
+#[test]
+fn config_dir_inside_an_entry_reads_the_package() {
+    let test = spec("execSync(\"tsc -p .\");");
+    let files = config_dir_files(&test, r#"{"include":["src/${configDir}"]}"#, "{}");
+    assert_runs(&files, "pkg/other/o.ts", "pkg/test/a.test.ts", true);
+}
+
+#[test]
+fn config_dir_entry_keeps_the_edge_of_an_import_that_main_resolves() {
+    let test = format!(
+        "import {{ extra }} from \"../extra/extra\";\n{}",
+        spec("execSync(\"tsc -p .\");")
+    );
+    let mut files = config_dir_files(&test, EXTENDS_BASE, BASE_ROOT);
+    files.push(("pkg/extra/extra.ts", "export const extra = 1;\n"));
+    assert_runs(&files, "pkg/extra/extra.ts", "pkg/test/a.test.ts", true);
+    let repository = repository(&files);
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(["inspect", "pkg/test/a.test.ts"])
+        .current_dir(repository.path())
+        .output()
+        .expect("soll runs");
+    let envelope: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("stdout is JSON");
+    let kept = envelope["data"]["edges"]
+        .as_array()
+        .expect("edges")
+        .iter()
+        .any(|edge| edge["rawSpecifier"] == "../extra/extra" && edge["to"] == "pkg/extra/extra.ts");
+    assert!(kept, "the import edge of main is missing: {envelope}");
+}
+
+#[test]
+fn spread_options_hide_the_cwd_and_read_the_package() {
+    let test = spec("const o = { cwd: \"a\" };\nexecSync(\"tsc -p tsconfig.json\", { ...o });");
+    let files = [
+        ("pkg/package.json", r#"{"name":"pkg"}"#),
+        ("pkg/test/a.test.ts", test.as_str()),
+        ("pkg/tsconfig.json", r#"{"include":["src"]}"#),
+        ("pkg/src/only.ts", "export const only = 1;\n"),
+        ("pkg/a/tsconfig.json", "{}"),
+        ("pkg/a/p.ts", "export const p = 1;\n"),
+    ];
+    assert_runs(&files, "pkg/a/p.ts", "pkg/test/a.test.ts", true);
+}
+
+#[test]
+fn literal_cwd_without_a_spread_keeps_the_narrow_input() {
+    let test = spec("execSync(\"tsc -p tsconfig.json\", { cwd: \"a\" });");
+    let files = [
+        ("pkg/package.json", r#"{"name":"pkg"}"#),
+        ("pkg/test/a.test.ts", test.as_str()),
+        ("pkg/tsconfig.json", r#"{"include":["src"]}"#),
+        ("pkg/src/only.ts", "export const only = 1;\n"),
+        ("pkg/a/tsconfig.json", "{}"),
+        ("pkg/a/p.ts", "export const p = 1;\n"),
+    ];
+    assert_runs(&files, "pkg/a/p.ts", "pkg/test/a.test.ts", true);
+    assert_runs(&files, "pkg/src/only.ts", "pkg/test/a.test.ts", false);
+}

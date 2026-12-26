@@ -514,6 +514,10 @@ impl InputVisitor {
                 self.kinds.insert(TYPE_CHECKER_OPEN.to_string());
                 continue;
             }
+            if has_spread(option) {
+                self.kinds.insert(TYPE_CHECKER_OPEN.to_string());
+                continue;
+            }
             let Some(value) = object_property(option, "cwd") else {
                 continue;
             };
@@ -896,6 +900,16 @@ fn is_import_meta_dirname(expression: &Expression<'_>) -> bool {
         Expression::StaticMemberExpression(member)
             if member.property.name == "dirname" && is_import_meta(&member.object)
     )
+}
+
+fn has_spread(expression: &Expression<'_>) -> bool {
+    let Expression::ObjectExpression(object) = expression.get_inner_expression() else {
+        return false;
+    };
+    object
+        .properties
+        .iter()
+        .any(|property| matches!(property, ObjectPropertyKind::SpreadProperty(_)))
 }
 
 fn object_property<'a, 'b>(
