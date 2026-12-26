@@ -81,9 +81,11 @@ use serde::{Deserialize, Serialize};
 ///   Facts and graphs of v32 are discarded.
 /// - v34: An import of git-ignored build output of a workspace package has an edge to its source.
 ///   Facts and graphs of v33 are discarded.
-/// - v35: The generated file of a SvelteKit route, a Nuxt ESLint config or a Prisma client has an edge to the
-///   files that generate it. Facts and graphs of v34 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 35;
+/// - v35: The `rust.path_override` fact has the path of a `#[cfg_attr(<cfg>, path = "...")]`
+///   attribute. Facts and graphs of v34 are discarded.
+/// - v37: The generated file of a SvelteKit route, a Nuxt ESLint config or a Prisma client has an edge to the
+///   files that generate it. Facts and graphs of v36 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 37;
 
 /// A single key-value annotation entry in the cached format.
 ///
