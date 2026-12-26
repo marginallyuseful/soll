@@ -36,6 +36,14 @@ fn fixture_files() -> Vec<(String, String)> {
         ("src/typed.d.ts".into(), DECLARATION.into()),
         ("src/typed.js".into(), SOURCE.into()),
         ("src/typed.jsx".into(), SOURCE.into()),
+        ("src/mixed.ts".into(), SOURCE.into()),
+        ("src/mixed.js".into(), SOURCE.into()),
+        ("src/typedfolder/index.ts".into(), SOURCE.into()),
+        ("src/typedfolder/index.js".into(), SOURCE.into()),
+        ("src/module.ts".into(), SOURCE.into()),
+        ("src/module.mjs".into(), SOURCE.into()),
+        ("src/named.ts".into(), SOURCE.into()),
+        ("src/named.js".into(), SOURCE.into()),
     ];
     for (test, specifier) in [
         ("test/literal.test.ts", "../src/literal.js"),
@@ -45,6 +53,10 @@ fn fixture_files() -> Vec<(String, String)> {
         ("test/explicit.test.js", "../src/explicit/index"),
         ("test/comp.test.ts", "../src/comp"),
         ("test/typed.test.ts", "../src/typed"),
+        ("test/mixed.test.ts", "../src/mixed"),
+        ("test/typedfolder.test.ts", "../src/typedfolder"),
+        ("test/module.test.ts", "../src/module"),
+        ("test/named.test.ts", "../src/named.ts"),
     ] {
         files.push((test.into(), importer(specifier)));
     }
@@ -161,4 +173,24 @@ fn declaration_import_keeps_the_javascript_edge_beside_the_jsx_edge() {
     assert_selects("src/typed.js", "test/typed.test.ts");
     assert_selects("src/typed.jsx", "test/typed.test.ts");
     assert_selects("src/typed.d.ts", "test/typed.test.ts");
+}
+
+#[test]
+fn extensionless_import_from_typescript_selects_on_change_of_the_javascript_file() {
+    assert_selects("src/mixed.js", "test/mixed.test.ts");
+    assert_selects("src/typedfolder/index.js", "test/typedfolder.test.ts");
+    assert_selects("src/module.mjs", "test/module.test.ts");
+}
+
+#[test]
+fn extensionless_import_from_typescript_keeps_the_typescript_edge() {
+    assert_selects("src/mixed.ts", "test/mixed.test.ts");
+    assert_selects("src/typedfolder/index.ts", "test/typedfolder.test.ts");
+    assert_selects("src/module.ts", "test/module.test.ts");
+}
+
+#[test]
+fn import_with_the_typescript_extension_does_not_select_on_change_of_the_javascript_file() {
+    assert_selects("src/named.ts", "test/named.test.ts");
+    assert_does_not_select("src/named.js", "test/named.test.ts");
 }
