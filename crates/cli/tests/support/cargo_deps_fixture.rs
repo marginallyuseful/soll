@@ -215,6 +215,14 @@ pub fn files() -> Vec<(String, String)> {
     ));
     files.push(library("helper", "1.0.0"));
     files.push((
+        "vendor/helper/src/lib.rs".to_string(),
+        "pub fn id() -> u32 {\n    1\n}\n".to_string(),
+    ));
+    files.push((
+        "vendor/helper/tests/helper_it.rs".to_string(),
+        "#[test]\nfn runs() {\n    assert_eq!(helper::id(), 1);\n}\n".to_string(),
+    ));
+    files.push((
         "vendor/helper2/Cargo.toml".to_string(),
         "[package]\nname = \"helper\"\nversion = \"1.0.0\"\nedition = \"2021\"\n".to_string(),
     ));
@@ -259,8 +267,30 @@ pub fn repository(parent: Option<&str>, edits: &[Edit]) -> TempDir {
 }
 
 pub fn repository_without(parent: Option<&str>, omit: &[&str], edits: &[Edit]) -> TempDir {
+    repository_from(parent, omit, &[], edits)
+}
+
+pub fn repository_from(
+    parent: Option<&str>,
+    omit: &[&str],
+    base_edits: &[Edit],
+    edits: &[Edit],
+) -> TempDir {
     let mut files = files();
     files.retain(|(file, _)| !omit.contains(&file.as_str()));
+    for edit in base_edits {
+        let entry = files
+            .iter_mut()
+            .find(|(file, _)| file == edit.path)
+            .expect("the path is in the fixture");
+        assert!(
+            entry.1.contains(edit.from),
+            "{} is not in {}",
+            edit.from,
+            edit.path
+        );
+        entry.1 = entry.1.replacen(edit.from, edit.to, 1);
+    }
     let repository = match parent {
         Some(parent) => TempDir::new_in(parent),
         None => TempDir::new(),

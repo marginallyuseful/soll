@@ -4,9 +4,10 @@ mod fixture;
 use std::collections::BTreeSet;
 use std::process::Command;
 
-use fixture::{changed_paths, edit, repository_without, test_file, Edit, PACKAGES};
+use fixture::{changed_paths, edit, repository_from, test_file, Edit, PACKAGES};
 
 struct Outcome {
+    helper_selected: bool,
     packages: BTreeSet<&'static str>,
     reasons: Vec<String>,
 }
@@ -16,7 +17,11 @@ fn run(edits: &[Edit]) -> Outcome {
 }
 
 fn run_without(omit: &[&str], edits: &[Edit]) -> Outcome {
-    let repository = repository_without(None, omit, edits);
+    run_from(omit, &[], edits)
+}
+
+fn run_from(omit: &[&str], base_edits: &[Edit], edits: &[Edit]) -> Outcome {
+    let repository = repository_from(None, omit, base_edits, edits);
     let mut command = Command::new(env!("CARGO_BIN_EXE_soll"));
     command.args(["affected", "--task", "test"]);
     for path in changed_paths(edits) {
@@ -53,7 +58,12 @@ fn run_without(omit: &[&str], edits: &[Edit]) -> Outcome {
                 .collect()
         })
         .unwrap_or_default();
-    Outcome { packages, reasons }
+    let helper_selected = files.contains("vendor/helper/tests/helper_it.rs");
+    Outcome {
+        helper_selected,
+        packages,
+        reasons,
+    }
 }
 
 fn selects(edits: &[Edit], expected: &[&str]) {
@@ -554,4 +564,68 @@ fn rule4_a_dependency_that_the_lock_does_not_list_selects_all_with_a_reason() {
         "ext_b = \"1\"",
         "ext_b = \"1\"\nbrand_new = \"1\"",
     )]);
+}
+
+#[test]
+fn rule4_an_edition_change_of_the_root_package_without_a_resolver_key_selects_all() {
+    let outcome = run_from(
+        &[],
+        &[edit(ROOT, "resolver = \"2\"\n", "")],
+        &[edit(ROOT, "edition = \"2021\"", "edition = \"2018\"")],
+    );
+    let all: BTreeSet<&str> = PACKAGES.into_iter().collect();
+    assert_eq!(outcome.packages, all, "reasons: {:?}", outcome.reasons);
+}
+
+#[test]
+fn rule4_control_an_edition_change_of_the_root_package_with_a_resolver_key_selects_the_package() {
+    selects(
+        &[edit(
+            ROOT,
+            "edition = \"2021\"\n\n[dependencies]",
+            "edition = \"2018\"\n\n[dependencies]",
+        )],
+        &["app", "rootpkg"],
+    );
+}
+
+#[test]
+fn rule2_control_a_workspace_dependency_that_no_member_uses_selects_nothing() {
+    selects(
+        &[edit(
+            ROOT,
+            "ext_a = \"1.0\"",
+            "ext_a = \"1.0\"\next_t = \"1\"\next_u = \"1\"",
+        )],
+        &[],
+    );
+}
+
+#[test]
+fn rule3_control_a_package_metadata_change_selects_nothing() {
+    selects(
+        &[edit(
+            COREL,
+            "[features]",
+            "[package.metadata]\nkey = \"value\"\n\n[features]",
+        )],
+        &[],
+    );
+}
+
+#[test]
+fn rule3_a_root_package_version_leaves_out_a_package_below_the_root_that_is_not_a_member() {
+    let outcome = run(&[
+        edit(
+            ROOT,
+            "name = \"rootpkg\"\nversion = \"0.1.0\"",
+            "name = \"rootpkg\"\nversion = \"0.1.1\"",
+        ),
+        edit(
+            LOCK,
+            "name = \"rootpkg\"\nversion = \"0.1.0\"",
+            "name = \"rootpkg\"\nversion = \"0.1.1\"",
+        ),
+    ]);
+    assert!(!outcome.helper_selected, "{:?}", outcome.reasons);
 }
