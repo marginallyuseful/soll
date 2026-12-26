@@ -357,3 +357,41 @@ fn a_checksum_change_in_the_metadata_table_of_a_version_1_lock_selects_every_tes
     let selected = affected(root, &["--base", "HEAD~1"]);
     assert_selects(&selected, &["a/src/lib.rs", "b/src/lib.rs", "c/src/lib.rs"]);
 }
+
+#[test]
+fn a_committed_deletion_of_the_lock_selects_every_test_file() {
+    let repository = repository(&workspace());
+    let root = repository.path();
+    git(root, &["rm", "-q", "Cargo.lock"]);
+    git(root, &["commit", "-q", "-m", "delete the lock"]);
+    let selected = affected(root, &["--base", "HEAD~1"]);
+    assert_selects(&selected, &["a/src/lib.rs", "b/src/lib.rs", "c/src/lib.rs"]);
+}
+
+#[test]
+fn a_deletion_of_the_lock_in_the_work_tree_selects_every_test_file() {
+    let repository = repository(&workspace());
+    let root = repository.path();
+    std::fs::remove_file(root.join("Cargo.lock")).unwrap();
+    let selected = affected(root, &["--changed", "Cargo.lock", "--base", "HEAD"]);
+    assert_selects(&selected, &["a/src/lib.rs", "b/src/lib.rs", "c/src/lib.rs"]);
+}
+
+#[test]
+fn a_deletion_of_the_lock_without_a_base_selects_every_test_file() {
+    let repository = repository(&workspace());
+    let root = repository.path();
+    std::fs::remove_file(root.join("Cargo.lock")).unwrap();
+    let selected = affected(root, &["--changed", "Cargo.lock"]);
+    assert_selects(&selected, &["a/src/lib.rs", "b/src/lib.rs", "c/src/lib.rs"]);
+}
+
+#[test]
+fn a_committed_deletion_of_the_lock_of_a_registry_workspace_selects_every_test_file() {
+    let repository = repository(&registry_workspace());
+    let root = repository.path();
+    git(root, &["rm", "-q", "Cargo.lock"]);
+    git(root, &["commit", "-q", "-m", "delete the lock"]);
+    let selected = affected(root, &["--base", "HEAD~1"]);
+    assert_selects(&selected, &["a/src/lib.rs", "b/src/lib.rs", "c/src/lib.rs"]);
+}
