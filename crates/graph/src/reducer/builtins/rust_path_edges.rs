@@ -432,8 +432,7 @@ impl Locator<'_> {
             }
             RustImportKind::SelfRelative => Some(from.to_path_buf()),
             RustImportKind::CrateRelative => {
-                self.resolver
-                    .module_file_of_item("", from, kind, ctx.vfs)
+                self.resolver.module_file_of_item("", from, kind, ctx.vfs)
             }
             _ => None,
         }
@@ -523,11 +522,7 @@ impl Locator<'_> {
         targets
     }
 
-    fn items(
-        &mut self,
-        ctx: &ReducerContext<'_>,
-        module_file: &Path,
-    ) -> Option<Rc<Vec<ItemDecl>>> {
+    fn items(&mut self, ctx: &ReducerContext<'_>, module_file: &Path) -> Option<Rc<Vec<ItemDecl>>> {
         self.index
             .declared
             .entry(module_file.to_path_buf())

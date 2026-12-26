@@ -2111,14 +2111,18 @@ fn macro_unit(path: &str) -> String {
 }
 
 #[test]
-fn rust_use_in_an_item_macro_of_a_path_attribute_module_selects_the_unit_for_a_change_of_its_file() {
+fn rust_use_in_an_item_macro_of_a_path_attribute_module_selects_the_unit_for_a_change_of_its_file()
+{
     let unit = macro_unit("crate::b::f");
     let files = [
         (
             "appa/src/lib.rs",
             "pub mod a;\npub mod helper;\n#[path = \"other/impl_b.rs\"]\npub mod b;\nmod unit;\n",
         ),
-        ("appa/src/other/impl_b.rs", "pub fn f() -> i32 {\n    4\n}\n"),
+        (
+            "appa/src/other/impl_b.rs",
+            "pub fn f() -> i32 {\n    4\n}\n",
+        ),
         ("appa/src/unit.rs", unit.as_str()),
     ];
     unit_selection(&files, "appa/src/other/impl_b.rs", "appa/src/unit.rs", true);
@@ -2132,7 +2136,10 @@ fn rust_use_in_an_item_macro_of_a_path_attribute_module_keeps_the_literal_file_f
             "appa/src/lib.rs",
             "#[path = \"other/impl_a.rs\"]\npub mod a;\npub mod helper;\nmod unit;\n",
         ),
-        ("appa/src/other/impl_a.rs", "pub fn f() -> i32 {\n    4\n}\n"),
+        (
+            "appa/src/other/impl_a.rs",
+            "pub fn f() -> i32 {\n    4\n}\n",
+        ),
         ("appa/src/unit.rs", unit.as_str()),
     ];
     unit_selection(&files, "appa/src/a.rs", "appa/src/unit.rs", true);
@@ -2143,7 +2150,10 @@ fn rust_use_in_an_item_macro_of_a_path_attribute_module_keeps_the_literal_file_f
 fn rust_use_in_an_item_macro_of_an_item_that_the_parent_re_exports_selects_the_unit() {
     let unit = macro_unit("super::Item");
     let files = [
-        ("appa/src/lib.rs", "pub mod a;\npub mod helper;\npub mod p;\n"),
+        (
+            "appa/src/lib.rs",
+            "pub mod a;\npub mod helper;\npub mod p;\n",
+        ),
         (
             "appa/src/p/mod.rs",
             "mod sib;\npub use sib::Item;\nmod unit;\n",
@@ -2215,7 +2225,10 @@ fn owned_files(files: Vec<(String, String)>) -> TempDir {
 }
 
 fn module_lines(names: &[String]) -> String {
-    names.iter().map(|name| format!("pub mod {name};\n")).collect()
+    names
+        .iter()
+        .map(|name| format!("pub mod {name};\n"))
+        .collect()
 }
 
 #[test]
@@ -2224,7 +2237,10 @@ fn rust_globs_that_glob_each_other_in_an_item_macro_import_finish_and_select_the
     let mut files = vec![
         (
             "appa/src/lib.rs".to_string(),
-            format!("pub mod a;\npub mod helper;\nmod unit;\n{}", module_lines(&names)),
+            format!(
+                "pub mod a;\npub mod helper;\nmod unit;\n{}",
+                module_lines(&names)
+            ),
         ),
         (
             "appa/src/unit.rs".to_string(),
@@ -2247,7 +2263,10 @@ fn rust_globs_that_glob_each_other_in_an_item_macro_import_finish_and_select_the
     }
     let repo = owned_files(files);
     let selected = selection_within(repo.path(), "appa/src/m8.rs", 20);
-    assert!(selected.contains("appa/src/unit.rs"), "selected: {selected:?}");
+    assert!(
+        selected.contains("appa/src/unit.rs"),
+        "selected: {selected:?}"
+    );
 }
 
 #[test]
@@ -2264,7 +2283,10 @@ fn rust_prelude_glob_that_every_module_uses_in_an_item_macro_import_finishes() {
         ),
         (
             "appa/src/prelude.rs".to_string(),
-            names.iter().map(|name| format!("pub use crate::{name}::*;\n")).collect(),
+            names
+                .iter()
+                .map(|name| format!("pub use crate::{name}::*;\n"))
+                .collect(),
         ),
         (
             "appa/src/unit.rs".to_string(),
@@ -2283,7 +2305,10 @@ fn rust_prelude_glob_that_every_module_uses_in_an_item_macro_import_finishes() {
     let repo = owned_files(files);
     let changed = format!("appa/src/m{}.rs", count - 1);
     let selected = selection_within(repo.path(), &changed, 20);
-    assert!(selected.contains("appa/src/unit.rs"), "selected: {selected:?}");
+    assert!(
+        selected.contains("appa/src/unit.rs"),
+        "selected: {selected:?}"
+    );
 }
 
 #[test]
@@ -2305,7 +2330,9 @@ fn rust_layers_of_globs_in_an_item_macro_import_finish_and_select_the_defining_f
         ),
         (
             "appa/src/r.rs".to_string(),
-            (0..width).map(|i| format!("pub use crate::l0_{i}::*;\n")).collect(),
+            (0..width)
+                .map(|i| format!("pub use crate::l0_{i}::*;\n"))
+                .collect(),
         ),
         ("appa/src/unit.rs".to_string(), macro_unit("crate::r::Z")),
     ];
@@ -2326,14 +2353,19 @@ fn rust_layers_of_globs_in_an_item_macro_import_finish_and_select_the_defining_f
     let repo = owned_files(files);
     let changed = format!("appa/src/l{}_{}.rs", layers - 1, width - 1);
     let selected = selection_within(repo.path(), &changed, 20);
-    assert!(selected.contains("appa/src/unit.rs"), "selected: {selected:?}");
+    assert!(
+        selected.contains("appa/src/unit.rs"),
+        "selected: {selected:?}"
+    );
 }
 
 #[test]
 fn rust_many_files_with_item_macro_imports_of_one_module_finish() {
     let count = 800;
     let names: Vec<String> = (0..count).map(|i| format!("f{i}")).collect();
-    let uses: String = (0..20).map(|j| format!("    use crate::a::x{j};\n")).collect();
+    let uses: String = (0..20)
+        .map(|j| format!("    use crate::a::x{j};\n"))
+        .collect();
     let mut files = vec![
         (
             "appa/src/lib.rs".to_string(),
@@ -2344,7 +2376,9 @@ fn rust_many_files_with_item_macro_imports_of_one_module_finish() {
             "appa/src/a.rs".to_string(),
             format!(
                 "{}{}",
-                (0..20).map(|j| format!("pub fn x{j}() {{}}\n")).collect::<String>(),
+                (0..20)
+                    .map(|j| format!("pub fn x{j}() {{}}\n"))
+                    .collect::<String>(),
                 "pub fn pad() {}\n".repeat(500)
             ),
         ),
@@ -2357,13 +2391,21 @@ fn rust_many_files_with_item_macro_imports_of_one_module_finish() {
     }
     let repo = owned_files(files);
     let selected = selection_within(repo.path(), "appa/src/a.rs", 20);
-    assert!(selected.contains("appa/src/u/f0.rs"), "selected: {} files", selected.len());
+    assert!(
+        selected.contains("appa/src/u/f0.rs"),
+        "selected: {} files",
+        selected.len()
+    );
 }
 
 #[test]
 fn rust_use_list_that_nests_20000_levels_does_not_overflow_the_stack() {
     let levels = 20_000;
-    let hub = format!("pub use a::{}C{};\n", "{b::".repeat(levels), "}".repeat(levels));
+    let hub = format!(
+        "pub use a::{}C{};\n",
+        "{b::".repeat(levels),
+        "}".repeat(levels)
+    );
     let unit = macro_unit("crate::hub::Missing");
     let files = [
         (
@@ -2375,5 +2417,72 @@ fn rust_use_list_that_nests_20000_levels_does_not_overflow_the_stack() {
     ];
     let repo = workspace(&files);
     let selected = selection_within(repo.path(), "appa/src/a.rs", 60);
-    assert!(!selected.contains("appa/src/unit.rs"), "selected: {selected:?}");
+    assert!(
+        !selected.contains("appa/src/unit.rs"),
+        "selected: {selected:?}"
+    );
+}
+
+#[test]
+fn rust_use_inside_quote_and_stringify_adds_no_edge() {
+    for body in [
+        "pub fn x() {\n    quote! { use crate::a::f; };\n}\n",
+        "pub fn x() {\n    quote! { fn z() { crate::a::f(); } };\n}\n",
+        "pub fn x() {\n    stringify! { use crate::a::f; };\n}\n",
+        "pub fn x() {\n    quote::quote! { use crate::a::f; };\n}\n",
+    ] {
+        let files = [
+            (
+                "appa/src/lib.rs",
+                "pub mod a;\npub mod helper;\nmod unit;\n",
+            ),
+            ("appa/src/unit.rs", body),
+        ];
+        unit_selection(&files, "appa/src/a.rs", "appa/src/unit.rs", false);
+    }
+}
+
+#[test]
+fn rust_use_in_an_item_macro_next_to_a_quote_still_adds_the_edge() {
+    let unit = "cfg_x! {\n    use crate::a::f;\n}\n\npub fn x() {\n    quote! { use crate::helper::h; };\n}\n";
+    let files = [
+        (
+            "appa/src/lib.rs",
+            "pub mod a;\npub mod helper;\nmod unit;\n",
+        ),
+        ("appa/src/unit.rs", unit),
+    ];
+    unit_selection(&files, "appa/src/a.rs", "appa/src/unit.rs", true);
+    unit_selection(&files, "appa/src/helper.rs", "appa/src/unit.rs", false);
+}
+
+#[test]
+fn rust_item_macro_argument_above_the_limit_gives_a_visible_warning() {
+    let big = format!("cfg_x! {{\n{}}}\n", "    use crate::a::f;\n".repeat(14_000));
+    let small = format!("cfg_x! {{\n{}}}\n", "    use crate::a::f;\n".repeat(100));
+    let files = [
+        (
+            "appa/src/lib.rs",
+            "pub mod a;\npub mod helper;\nmod unit;\n",
+        ),
+        ("appa/src/unit.rs", big.as_str()),
+    ];
+    let repo = workspace(&files);
+    let value = envelope(
+        repo.path(),
+        &["affected", "--task", "test", "--changed", "appa/src/a.rs"],
+    );
+    let text = value["errors"].to_string();
+    assert!(
+        text.contains("above 262144 bytes were not scanned"),
+        "errors: {text}"
+    );
+    let small_files = [files[0], ("appa/src/unit.rs", small.as_str())];
+    let repo = workspace(&small_files);
+    let value = envelope(
+        repo.path(),
+        &["affected", "--task", "test", "--changed", "appa/src/a.rs"],
+    );
+    let text = value["errors"].to_string();
+    assert!(!text.contains("were not scanned"), "errors: {text}");
 }
