@@ -472,3 +472,96 @@ fn bundle_that_exists_on_disk_keeps_its_literal_edge_and_adds_no_entry_edge() {
         "selected: {entry:?}"
     );
 }
+
+const UNLINKED_COUNT: usize = 27;
+
+fn unlinked_files() -> Vec<(String, String)> {
+    let mut files = vec![
+        (
+            "many/package.json".to_string(),
+            r#"{"name":"many","private":true}"#.to_string(),
+        ),
+        ("many/.gitignore".to_string(), "dist\n".to_string()),
+        (
+            "many/src/main.ts".to_string(),
+            "export const value = 1;\n".to_string(),
+        ),
+    ];
+    for index in 0..UNLINKED_COUNT {
+        files.push((
+            format!("many/test/t{index:02}.test.ts"),
+            format!("import {{ readFileSync }} from \"node:fs\";\nimport {{ join }} from \"node:path\";\nimport {{ expect, it }} from \"vitest\";\nit(\"bundles\", () => {{\n  expect(readFileSync(join(__dirname, \"../dist/out{index:02}.global.js\"), \"utf8\")).toContain(\"value\");\n}});\n"),
+        ));
+    }
+    files
+}
+
+fn unlinked_repository() -> TempDir {
+    let files = unlinked_files();
+    let borrowed: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, content)| (path.as_str(), content.as_str()))
+        .collect();
+    repository(&borrowed)
+}
+
+fn envelope_with(root: &Path, changed: &str, extra: &[&str]) -> serde_json::Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(["affected", "--no-cache", "--changed", changed])
+        .args(extra)
+        .current_dir(root)
+        .output()
+        .expect("soll runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("soll printed no JSON envelope: {error}: {stdout}"))
+}
+
+fn unlinked_errors(envelope: &serde_json::Value) -> Vec<&serde_json::Value> {
+    envelope["errors"]
+        .as_array()
+        .expect("the envelope has errors")
+        .iter()
+        .filter(|error| {
+            error["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("cannot link"))
+        })
+        .collect()
+}
+
+#[test]
+fn many_unlinked_outputs_give_one_line_with_the_count_and_the_first_three_places() {
+    let repository = unlinked_repository();
+    let envelope = envelope(repository.path(), "many/src/main.ts");
+    let lines = unlinked_errors(&envelope);
+    assert_eq!(lines.len(), 1, "errors: {}", envelope["errors"]);
+    let message = lines[0]["message"].as_str().expect("a message");
+    assert!(message.contains("27"), "message: {message}");
+    for index in 0..3 {
+        let place = format!("many/test/t{index:02}.test.ts:5");
+        assert!(message.contains(&place), "message: {message}");
+    }
+    assert!(
+        !message.contains("many/test/t03.test.ts"),
+        "message: {message}"
+    );
+}
+
+#[test]
+fn detailed_output_lists_each_unlinked_place() {
+    let repository = unlinked_repository();
+    let envelope = envelope_with(repository.path(), "many/src/main.ts", &["--explain"]);
+    let lines = unlinked_errors(&envelope);
+    assert_eq!(
+        lines.len(),
+        UNLINKED_COUNT + 1,
+        "errors: {}",
+        envelope["errors"]
+    );
+    let files: BTreeSet<&str> = lines
+        .iter()
+        .filter_map(|line| line["file"].as_str())
+        .collect();
+    assert_eq!(files.len(), UNLINKED_COUNT, "files: {files:?}");
+}
