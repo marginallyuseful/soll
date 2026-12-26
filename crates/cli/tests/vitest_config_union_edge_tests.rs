@@ -83,15 +83,16 @@ fn edges(root: &Path, entry: &str) -> Vec<String> {
 const TASKS: [Option<&str>; 2] = [None, Some("test")];
 
 fn assert_selects(root: &Path, changed: &str, expected: &[&str]) {
+    let mut missing = Vec::new();
     for task in TASKS {
         let selected = affected(root, changed, task);
         for path in expected {
-            assert!(
-                selected.iter().any(|file| file == path),
-                "task {task:?}: {path} missing from {selected:?}"
-            );
+            if !selected.iter().any(|file| file == path) {
+                missing.push(format!("task {task:?}: {path} missing from {selected:?}"));
+            }
         }
     }
+    assert!(missing.is_empty(), "{missing:#?}");
 }
 
 fn assert_edges_keep(root: &Path, entry: &str, kept: &[&str]) {

@@ -259,7 +259,10 @@ fn object_config_with_projects_gets_no_extra_project() {
     let config = parse_config(
         r#"export default defineConfig({ test: { projects: [{ test: { include: ["ci/**/*.ts"] } }] } });"#,
     );
-    assert_eq!(project_includes(&config), vec![vec!["ci/**/*.ts".to_owned()]]);
+    assert_eq!(
+        project_includes(&config),
+        vec![vec!["ci/**/*.ts".to_owned()]]
+    );
 }
 
 fn assert_no_alias(config: &VitestConfig) {
@@ -294,6 +297,7 @@ fn merge_config_gives_no_alias() {
 
 #[test]
 fn object_config_still_gives_its_alias() {
-    let config = parse_config(r#"export default { resolve: { alias: { "@api": "src/api.ts" } } };"#);
+    let config =
+        parse_config(r#"export default { resolve: { alias: { "@api": "src/api.ts" } } };"#);
     assert_eq!(config.resolve_aliases.len(), 1);
 }
