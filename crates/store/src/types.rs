@@ -62,7 +62,10 @@ use serde::{Deserialize, Serialize};
 /// - v25: A comment between a Rust attribute and its item keeps the attribute in the test,
 ///   `cfg(test)` and `macro_use` facts. The `rust.cfg` fact of a `mod` name that is declared
 ///   more than once has the condition of each declaration. Facts and graphs of v24 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 25;
+/// - v26: A `tsconfig*.json` file has an edge to each file that its `extends` chain reads, also a
+///   package name, an array entry or a file that is not named `tsconfig*.json`. Facts and graphs
+///   of v25 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 26;
 
 /// A single key-value annotation entry in the cached format.
 ///
