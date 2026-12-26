@@ -316,6 +316,8 @@ impl SollInner {
         let mut builder =
             soll_graph::cached_builder::CachedGraphBuilder::new(&self.root, self.config.clone())
                 .with_manifest_write(false)
+                .with_registry(self.plugin_registry.build_fact_registry())
+                .with_plugin_reducers(self.plugin_registry.build_reducers())
                 .with_restore_candidates(missing.to_vec(), Some(revision));
         if !self.files.is_empty() {
             builder = builder.with_files(self.files.clone());
