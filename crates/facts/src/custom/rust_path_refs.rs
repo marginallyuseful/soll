@@ -448,7 +448,10 @@ impl Walker<'_> {
             let mut cursor = node.walk();
             let mut last_ident: Option<&str> = None;
             let mut concat_bang = false;
-            let tokens: Vec<Node<'_>> = node.children(&mut cursor).collect();
+            let tokens: Vec<Node<'_>> = node
+                .children(&mut cursor)
+                .filter(|child| !is_comment(*child))
+                .collect();
             for child in &tokens {
                 match child.kind() {
                     "token_tree" => {
@@ -457,6 +460,7 @@ impl Walker<'_> {
                         }
                         trees.push(*child);
                     }
+                    "token_repetition" => trees.push(*child),
                     "string_literal" | "raw_string_literal" => self.record_bin_exe(*child, refs),
                     _ => {}
                 }
@@ -474,10 +478,8 @@ impl Walker<'_> {
     fn token_paths(&self, tokens: &[Node<'_>], depth: usize, refs: &mut HashMap<String, String>) {
         let mut index = 0;
         while index < tokens.len() {
-            let starts_path = tokens[index].kind() == "identifier"
-                && !index
-                    .checked_sub(1)
-                    .is_some_and(|before| is_path_prefix_blocker(tokens[before]));
+            let starts_path =
+                tokens[index].kind() == "identifier" && !is_blocked_path_start(tokens, index);
             if !starts_path {
                 index += 1;
                 continue;
@@ -543,8 +545,28 @@ impl Walker<'_> {
     }
 }
 
-fn is_path_prefix_blocker(node: Node<'_>) -> bool {
-    matches!(node.kind(), "::" | "." | "$" | "metavariable")
+fn is_comment(node: Node<'_>) -> bool {
+    matches!(node.kind(), "line_comment" | "block_comment")
+}
+
+fn is_blocked_path_start(tokens: &[Node<'_>], index: usize) -> bool {
+    let Some(before) = index.checked_sub(1).map(|i| tokens[i].kind()) else {
+        return false;
+    };
+    match before {
+        "." | "$" | "metavariable" => true,
+        "::" => index
+            .checked_sub(2)
+            .is_some_and(|i| is_path_segment_end(tokens[i].kind())),
+        _ => false,
+    }
+}
+
+fn is_path_segment_end(kind: &str) -> bool {
+    matches!(
+        kind,
+        "identifier" | "crate" | "self" | "super" | "metavariable" | ">"
+    )
 }
 
 fn is_scoped_path(node: Node<'_>) -> bool {
