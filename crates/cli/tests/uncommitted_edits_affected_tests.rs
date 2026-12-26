@@ -42,6 +42,17 @@ const FILES: &[(&str, &str)] = &[
         "test/a.test.ts",
         "import { y } from \"../src/a.js\";\nconsole.log(y);\n",
     ),
+    ("test/x.ts", "export const z = 3;\n"),
+    (
+        "test/x.test.ts",
+        "import { z } from \"./x\";\nconsole.log(z);\n",
+    ),
+    ("lib/util.ts", "export const u = 4;\n"),
+    ("lib/more.ts", "export const m = 5;\n"),
+    (
+        "test/lib.test.ts",
+        "import { u } from \"../lib/util.js\";\nimport { m } from \"../lib/more.js\";\nconsole.log(u, m);\n",
+    ),
     ("src/other.ts", "export const other = 2;\n"),
     (
         "test/other.test.ts",
@@ -227,4 +238,82 @@ fn a_modified_file_without_base_in_ci_selects_nothing() {
     let root = repository();
     write_file(root.path(), "src/b.ts", "export const x = 3;\n");
     assert_eq!(selected_tests_without_base(root.path(), true), set(&[]));
+}
+
+fn warm_cache(root: &Path) {
+    soll_affected(root, &["--base", "HEAD", "--task", "test"], false);
+}
+
+fn selected_after_warm_run(
+    root: &Path,
+    change: impl Fn(&Path),
+) -> (BTreeSet<String>, BTreeSet<String>) {
+    warm_cache(root);
+    change(root);
+    let warm = tests_of(&soll_affected(
+        root,
+        &["--base", "HEAD", "--task", "test"],
+        false,
+    ));
+    let cold = tests_of(&soll_affected(
+        root,
+        &["--base", "HEAD", "--task", "test", "--no-cache"],
+        false,
+    ));
+    (warm, cold)
+}
+
+fn assert_selected_warm_and_cold(change: impl Fn(&Path), expected: &[&str]) {
+    let root = repository();
+    let (warm, cold) = selected_after_warm_run(root.path(), change);
+    assert_eq!(warm, set(expected), "the run with a warm cache");
+    assert_eq!(cold, set(expected), "the run without a cache");
+}
+
+#[test]
+fn a_deleted_file_with_a_plain_relative_import_selects_its_test() {
+    assert_selected_warm_and_cold(
+        |root| std::fs::remove_file(root.join("test/x.ts")).expect("a deletion"),
+        &["test/x.test.ts"],
+    );
+}
+
+#[test]
+fn a_renamed_file_selects_the_tests_that_reach_the_old_name() {
+    assert_selected_warm_and_cold(
+        |root| std::fs::rename(root.join("src/b.ts"), root.join("src/c.ts")).expect("a rename"),
+        &["test/a.test.ts"],
+    );
+}
+
+#[test]
+fn a_staged_rename_selects_the_tests_that_reach_the_old_name() {
+    assert_selected_warm_and_cold(
+        |root| git(root, &["mv", "src/b.ts", "src/c.ts"]),
+        &["test/a.test.ts"],
+    );
+}
+
+#[test]
+fn a_renamed_file_with_a_plain_relative_import_selects_its_test() {
+    assert_selected_warm_and_cold(
+        |root| std::fs::rename(root.join("test/x.ts"), root.join("test/y.ts")).expect("a rename"),
+        &["test/x.test.ts"],
+    );
+}
+
+#[test]
+fn a_deleted_folder_selects_the_tests_that_reach_it() {
+    assert_selected_warm_and_cold(
+        |root| std::fs::remove_dir_all(root.join("lib")).expect("a deletion"),
+        &["test/lib.test.ts"],
+    );
+}
+
+#[test]
+fn a_staged_folder_deletion_selects_the_tests_that_reach_it() {
+    assert_selected_warm_and_cold(
+        |root| git(root, &["rm", "--quiet", "-r", "lib"]),
+        &["test/lib.test.ts"],
+    );
 }
