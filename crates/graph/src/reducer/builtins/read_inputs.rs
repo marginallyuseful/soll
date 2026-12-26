@@ -888,7 +888,7 @@ impl GraphReducer for ReadInputsReducer {
         let mut directories: FxHashMap<FileId, BTreeSet<String>> = FxHashMap::default();
         for read in reads {
             if !read.checker_inputs.is_empty() {
-                let targets = type_only_targets(&ctx.graph, read.reader, &read.checker_inputs);
+                let targets = type_only_targets(ctx.graph, read.reader, &read.checker_inputs);
                 for edge in resolved_edges(read.reader, &targets) {
                     ctx.graph.add_edge(edge);
                 }
