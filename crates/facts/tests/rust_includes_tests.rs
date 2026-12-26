@@ -184,8 +184,16 @@ fn a_macro_parameter_in_a_macro_rules_body_is_unresolved_for_the_macro() {
 }
 
 #[test]
-fn a_call_of_another_macro_in_a_macro_rules_body_is_not_recorded() {
-    assert!(annotation("macro_rules! m {\n    () => {\n        other!()\n    };\n}\n").is_empty());
+fn a_call_of_another_macro_in_a_macro_rules_body_is_recorded_for_the_macro() {
+    assert_eq!(
+        annotation("macro_rules! m {\n    () => {\n        other!()\n    };\n}\n"),
+        entries(&[("Macro:m:Call:other", "other")])
+    );
+}
+
+#[test]
+fn a_recursive_call_in_a_macro_rules_body_is_not_recorded() {
+    assert!(annotation("macro_rules! m {\n    () => {\n        m!()\n    };\n}\n").is_empty());
 }
 
 #[test]

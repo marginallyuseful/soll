@@ -15,8 +15,9 @@ use crate::custom::traits::{
 /// `Relative` (a path relative to the directory of the file), `Manifest` (a path
 /// below `CARGO_MANIFEST_DIR`), `OutDir` (an argument that names `OUT_DIR`) or `Unresolved`
 /// (any other argument, kept as its source text). An include in a `macro_rules!`
-/// body has the key `Macro:<macro>:<kind>:<path>`, and each other macro call of the
-/// file has the key `Call:<macro>`.
+/// body has the key `Macro:<macro>:<kind>:<path>`, a call of another macro in a
+/// `macro_rules!` body has the key `Macro:<macro>:Call:<called>`, and each other
+/// macro call of the file has the key `Call:<macro>`.
 pub const RUST_INCLUDES: AnnotationKey<HashMap<String, String>> =
     AnnotationKey::new("rust.includes", TypeTag::HashMapStringString);
 
@@ -216,9 +217,12 @@ fn record_call(
         None => last,
     };
     if !INCLUDE_MACROS.contains(&macro_name) {
-        if macro_body.is_none() {
-            includes.insert(format!("Call:{macro_name}"), macro_name.to_owned());
-        }
+        let key = match macro_body {
+            Some(body) if body != macro_name => format!("Macro:{body}:Call:{macro_name}"),
+            Some(_) => return,
+            None => format!("Call:{macro_name}"),
+        };
+        includes.insert(key, macro_name.to_owned());
         return;
     }
     let Some(raw) = text(arguments, source) else {

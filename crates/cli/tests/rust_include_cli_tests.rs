@@ -1105,3 +1105,26 @@ fn a_module_that_an_included_file_declares_selects_the_including_file() {
 fn a_file_next_to_the_including_file_with_the_name_of_an_included_module_does_not_select_it() {
     assert_does_not_select(&INCLUDED_MOD_FIXTURE, "src/child.rs", "src/lib.rs");
 }
+
+const NESTED_MACRO_FIXTURE: [(&str, &str); 7] = [
+    MANIFEST,
+    (
+        "src/lib.rs",
+        "macro_rules! inner {\n    () => {\n        include_str!(\"data.txt\")\n    };\n}\nmacro_rules! outer {\n    () => {\n        inner!()\n    };\n}\npub mod sub;\npub mod other;\n",
+    ),
+    OTHER,
+    ("src/sub/mod.rs", "pub const T: &str = outer!();\n"),
+    ("src/sub/data.txt", "one\n"),
+    ("src/sub/other.txt", "two\n"),
+    ("src/data.txt", "three\n"),
+];
+
+#[test]
+fn an_include_in_a_macro_that_another_macro_calls_selects_the_invoker() {
+    assert_selects(&NESTED_MACRO_FIXTURE, "src/sub/data.txt", "src/sub/mod.rs");
+}
+
+#[test]
+fn a_file_that_a_nested_macro_include_does_not_name_does_not_select_the_invoker() {
+    assert_does_not_select(&NESTED_MACRO_FIXTURE, "src/sub/other.txt", "src/sub/mod.rs");
+}

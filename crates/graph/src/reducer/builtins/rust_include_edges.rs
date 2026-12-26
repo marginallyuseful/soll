@@ -72,6 +72,7 @@ impl GraphReducer for RustIncludeEdgeReducer {
                 }
             }
         }
+        let macro_includes = expand_macro_calls(&macro_includes);
         let mut pending: Vec<Pending> = keys
             .into_iter()
             .filter_map(|(from, from_rel, includes)| {
@@ -87,6 +88,34 @@ impl GraphReducer for RustIncludeEdgeReducer {
         }
         drop_annotations(ctx);
     }
+}
+
+fn expand_macro_calls(
+    macro_includes: &HashMap<String, Vec<String>>,
+) -> HashMap<String, Vec<String>> {
+    macro_includes
+        .keys()
+        .map(|name| {
+            let mut seen: BTreeSet<&str> = BTreeSet::from([name.as_str()]);
+            let mut queue: Vec<&str> = vec![name.as_str()];
+            let mut specs: BTreeSet<String> = BTreeSet::new();
+            while let Some(current) = queue.pop() {
+                for spec in macro_includes.get(current).into_iter().flatten() {
+                    match spec.strip_prefix("Call:") {
+                        Some(called) => {
+                            if seen.insert(called) {
+                                queue.push(called);
+                            }
+                        }
+                        None => {
+                            specs.insert(spec.clone());
+                        }
+                    }
+                }
+            }
+            (name.clone(), specs.into_iter().collect())
+        })
+        .collect()
 }
 
 fn own_pending(
