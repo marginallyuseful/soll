@@ -552,7 +552,6 @@ fn a_redirect_target_is_not_a_script() {
         "node --test scripts/a.js 2>e.log",
         "node --test scripts/a.js > t.log 2>&1",
         "node --test scripts/a.js &> t.log",
-        "node --test scripts/a.js < in.txt",
         "node --test scripts/a.js > t.log 2> e.log",
     ] {
         assert_no_warning(run, None, &others);
@@ -616,7 +615,12 @@ fn a_missing_target_of_an_input_redirect_warns_once() {
         &others,
         &["scripts/nope.sh"],
     );
-    assert_warns("node < scripts/nope.js", None, &others, &["scripts/nope.js"]);
+    assert_warns(
+        "node < scripts/nope.js",
+        None,
+        &others,
+        &["scripts/nope.js"],
+    );
 }
 
 #[test]
@@ -650,5 +654,46 @@ fn an_input_redirect_keeps_the_edge_of_main_for_the_script() {
         &others,
         "scripts/in.js",
         true,
+    );
+}
+
+#[test]
+fn an_input_redirect_target_that_is_missing_warns_as_on_main() {
+    let others = [("scripts/a.js", JS)];
+    assert_warns(
+        "node --test scripts/a.js < in.txt",
+        None,
+        &others,
+        &["in.txt"],
+    );
+}
+
+#[test]
+fn the_here_string_and_the_read_write_redirect_keep_their_word_as_on_main() {
+    let others = [("scripts/x.sh", "echo\n"), ("scripts/in.js", JS)];
+    for run in [
+        "bash <> scripts/x.sh",
+        "bash <<< scripts/x.sh",
+        "cat << scripts/x.sh\nbody\nscripts/x.sh",
+    ] {
+        assert_selects(run, &others, "scripts/x.sh", true);
+    }
+    for run in [
+        "node scripts/a.js <> scripts/in.js",
+        "node scripts/a.js <<< scripts/in.js",
+    ] {
+        assert_selects(run, &others, "scripts/in.js", true);
+    }
+    assert_warns(
+        "bash <> scripts/nope.sh",
+        None,
+        &others,
+        &["scripts/nope.sh"],
+    );
+    assert_warns(
+        "bash <<< scripts/nope.sh",
+        None,
+        &others,
+        &["scripts/nope.sh"],
     );
 }
