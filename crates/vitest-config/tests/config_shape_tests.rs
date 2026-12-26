@@ -208,3 +208,92 @@ fn merge_config_reads_test_options_of_the_first_argument_only() {
         vec!["./test/setup.ts"]
     );
 }
+
+fn project_includes(config: &VitestConfig) -> Vec<Vec<String>> {
+    config
+        .projects
+        .iter()
+        .map(|project| project.include.clone())
+        .collect()
+}
+
+#[test]
+fn function_config_with_projects_keeps_the_default_include_in_a_project() {
+    let config = parse_config(
+        r#"export default defineConfig(() => {
+  if (process.env.CI) {
+    return { test: { projects: [{ test: { include: ["ci/**/*.ts"] } }] } };
+  }
+  return {};
+});"#,
+    );
+    let includes = project_includes(&config);
+    assert!(
+        includes
+            .iter()
+            .any(|include| default_include().iter().all(|p| include.contains(p))),
+        "{includes:?}"
+    );
+}
+
+#[test]
+fn merge_config_with_projects_keeps_the_include_of_the_first_object_in_a_project() {
+    let config = parse_config(
+        r#"export default mergeConfig(
+  { test: { include: ["extra/**/*.check.ts"], setupFiles: ["./setup.ts"] } },
+  { test: { projects: [{ test: { include: ["ci/**/*.ts"] } }] } },
+);"#,
+    );
+    let includes = project_includes(&config);
+    assert!(
+        includes.iter().any(|include| {
+            include.contains(&"extra/**/*.check.ts".to_owned())
+                && default_include().iter().all(|p| include.contains(p))
+        }),
+        "{includes:?}"
+    );
+}
+
+#[test]
+fn object_config_with_projects_gets_no_extra_project() {
+    let config = parse_config(
+        r#"export default defineConfig({ test: { projects: [{ test: { include: ["ci/**/*.ts"] } }] } });"#,
+    );
+    assert_eq!(project_includes(&config), vec![vec!["ci/**/*.ts".to_owned()]]);
+}
+
+fn assert_no_alias(config: &VitestConfig) {
+    assert!(config.resolve_aliases.is_empty(), "{config:?}");
+    assert!(config.test_aliases.is_empty(), "{config:?}");
+    for project in &config.projects {
+        assert_no_alias(project);
+    }
+}
+
+#[test]
+fn function_config_gives_no_alias() {
+    assert_no_alias(&parse_config(
+        r#"export default defineConfig(({ mode }) => {
+  if (mode === "mock") {
+    return { test: { alias: [{ find: "@api", replacement: "src/api.mock" }] } };
+  }
+  return { resolve: { alias: { "@lib": "src/lib.mock.ts" } } };
+});"#,
+    ));
+}
+
+#[test]
+fn merge_config_gives_no_alias() {
+    assert_no_alias(&parse_config(
+        r#"export default mergeConfig(base, {
+  resolve: { alias: { "@api": "src/api.mock.ts" } },
+  test: { projects: [{ resolve: { alias: { "@lib": "src/lib.mock.ts" } } }] },
+});"#,
+    ));
+}
+
+#[test]
+fn object_config_still_gives_its_alias() {
+    let config = parse_config(r#"export default { resolve: { alias: { "@api": "src/api.ts" } } };"#);
+    assert_eq!(config.resolve_aliases.len(), 1);
+}

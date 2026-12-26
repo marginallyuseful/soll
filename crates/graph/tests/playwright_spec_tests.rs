@@ -191,3 +191,49 @@ fn config_without_specs_below_it_still_takes_specs_next_to_its_directory() {
     run(&mut graph, &mut interner);
     assert!(graph.imports(spec).any(|e| e.to == config));
 }
+
+fn fixture_and_setup_files_next_to_a_config(extra: &str) {
+    let mut interner = Interner::new();
+    let mut graph = ImportGraph::new();
+    let config = add(
+        &mut graph,
+        &mut interner,
+        "config/playwright.config.ts",
+        Some((true, PLAYWRIGHT_CONFIG_VALUE)),
+    );
+    let helper = add(&mut graph, &mut interner, extra, None);
+    let spec = add(&mut graph, &mut interner, "e2e/a.spec.ts", None);
+    graph.add_file_to_external_edge(helper, "@playwright/test");
+    graph.add_file_to_external_edge(spec, "@playwright/test");
+    run(&mut graph, &mut interner);
+    assert!(graph.imports(spec).any(|e| e.to == config));
+}
+
+#[test]
+fn fixture_file_next_to_the_config_does_not_hide_the_fallback() {
+    fixture_and_setup_files_next_to_a_config("config/fixtures.ts");
+}
+
+#[test]
+fn auth_setup_file_next_to_the_config_does_not_hide_the_fallback() {
+    fixture_and_setup_files_next_to_a_config("config/auth.setup.ts");
+}
+
+#[test]
+fn spec_file_below_the_config_still_hides_the_fallback() {
+    let mut interner = Interner::new();
+    let mut graph = ImportGraph::new();
+    let config = add(
+        &mut graph,
+        &mut interner,
+        "config/playwright.config.ts",
+        Some((true, PLAYWRIGHT_CONFIG_VALUE)),
+    );
+    let own = add(&mut graph, &mut interner, "config/own.spec.ts", None);
+    let spec = add(&mut graph, &mut interner, "e2e/a.spec.ts", None);
+    graph.add_file_to_external_edge(own, "@playwright/test");
+    graph.add_file_to_external_edge(spec, "@playwright/test");
+    run(&mut graph, &mut interner);
+    assert!(graph.imports(own).any(|e| e.to == config));
+    assert!(!graph.imports(spec).any(|e| e.to == config));
+}
