@@ -105,6 +105,12 @@ fn assert_edges_keep(root: &Path, entry: &str, kept: &[&str]) {
     }
 }
 
+fn assert_edges_equal(root: &Path, entry: &str, expected: &[&str]) {
+    let mut expected: Vec<String> = expected.iter().map(|edge| (*edge).to_owned()).collect();
+    expected.sort();
+    assert_eq!(edges(root, entry), expected, "{entry}");
+}
+
 const TEST_FILE: &str = "import { it } from \"vitest\";\nit(\"a\", () => {});\n";
 
 #[test]
@@ -118,7 +124,8 @@ fn function_config_with_projects_in_one_return_keeps_the_default_include() {
         ),
     ]);
     let root = repository.path();
-    assert_edges_keep(root, "src/x.test.ts", &["vitest.config.ts Resolved "]);
+    assert_edges_equal(root, "src/x.test.ts", &["vitest.config.ts Resolved "]);
+    assert_edges_keep(root, "vitest.config.ts", &["vitest.config.ts Resolved "]);
     assert_selects(root, "vitest.config.ts", &["src/x.test.ts"]);
 }
 
@@ -134,6 +141,7 @@ fn function_config_with_projects_in_one_return_and_include_in_another_keeps_both
         ),
     ]);
     let root = repository.path();
+    assert_edges_equal(root, "src/x.test.ts", &["vitest.config.ts Resolved "]);
     assert_selects(
         root,
         "vitest.config.ts",
@@ -154,7 +162,12 @@ fn merge_config_with_projects_in_the_second_object_keeps_include_and_default() {
         ),
     ]);
     let root = repository.path();
-    assert_edges_keep(root, "vitest.config.ts", &["setup.ts Resolved "]);
+    assert_edges_equal(root, "src/x.test.ts", &["vitest.config.ts Resolved "]);
+    assert_edges_keep(
+        root,
+        "vitest.config.ts",
+        &["setup.ts Resolved ", "vitest.config.ts Resolved "],
+    );
     assert_selects(
         root,
         "vitest.config.ts",
@@ -188,7 +201,22 @@ fn function_config_alias_does_not_replace_the_tsconfig_path_edge() {
         "export default defineConfig(({ mode }) => {\n  if (mode === \"mock\") {\n    return { test: { alias: [{ find: \"@api\", replacement: \"src/api.mock\" }] } };\n  }\n  return {};\n});\n",
     );
     let root = repository.path();
-    assert_edges_keep(root, "src/x.test.ts", &["src/api.ts Resolved @api"]);
+    assert_edges_equal(
+        root,
+        "src/x.test.ts",
+        &[
+            "src/api.ts Resolved @api",
+            "tsconfig.json Resolved ",
+            "tsconfig.json Resolved ",
+            "tsconfig.json Resolved ",
+            "vitest.config.ts Resolved ",
+        ],
+    );
+    assert_edges_keep(
+        root,
+        "vitest.config.ts",
+        &["tsconfig.json Resolved ", "vitest.config.ts Resolved "],
+    );
     assert_selects(root, "src/api.ts", &["src/x.test.ts"]);
 }
 
@@ -198,7 +226,22 @@ fn merge_config_alias_does_not_replace_the_tsconfig_path_edge() {
         "export default mergeConfig(base, { resolve: { alias: { \"@api\": \"src/api.mock.ts\" } } });\n",
     );
     let root = repository.path();
-    assert_edges_keep(root, "src/x.test.ts", &["src/api.ts Resolved @api"]);
+    assert_edges_equal(
+        root,
+        "src/x.test.ts",
+        &[
+            "src/api.ts Resolved @api",
+            "tsconfig.json Resolved ",
+            "tsconfig.json Resolved ",
+            "tsconfig.json Resolved ",
+            "vitest.config.ts Resolved ",
+        ],
+    );
+    assert_edges_keep(
+        root,
+        "vitest.config.ts",
+        &["tsconfig.json Resolved ", "vitest.config.ts Resolved "],
+    );
     assert_selects(root, "src/api.ts", &["src/x.test.ts"]);
 }
 
