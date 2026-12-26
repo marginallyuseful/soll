@@ -51,14 +51,64 @@ pub fn parse_js<'a>(program: &'a oxc_ast::ast::Program<'a>) -> Option<VitestConf
     let config_expr = find_config_expression(program)?;
 
     // Unwrap defineConfig() call if present, then peel TS type wrappers.
-    let unwrapped = unwrap_define_call(config_expr, "defineConfig").unwrap_or(config_expr);
-
-    let obj = match unwrap_to_object(unwrapped) {
+    let obj = match config_object(config_expr) {
         Some(obj) => obj,
         None => return Some(empty_config()),
     };
 
     Some(extract_from_object(obj))
+}
+
+fn config_object<'a, 'b>(
+    expr: &'b Expression<'a>,
+) -> Option<&'b oxc_ast::ast::ObjectExpression<'a>> {
+    let expr = unwrap_define_call(expr, "defineConfig").unwrap_or(expr);
+    if let Some(obj) = unwrap_to_object(expr) {
+        return Some(obj);
+    }
+    if let Some(body) = arrow_function_result(expr) {
+        return config_object(body);
+    }
+    if let Expression::CallExpression(call) = expr {
+        if let Expression::Identifier(id) = &call.callee {
+            if id.name.as_str() == "mergeConfig" {
+                return call
+                    .arguments
+                    .iter()
+                    .rev()
+                    .filter_map(|arg| arg.as_expression())
+                    .find_map(config_object);
+            }
+        }
+    }
+    None
+}
+
+fn arrow_function_result<'a, 'b>(expr: &'b Expression<'a>) -> Option<&'b Expression<'a>> {
+    let Expression::ArrowFunctionExpression(arrow) = expr else {
+        return None;
+    };
+    let statement = if arrow.expression {
+        arrow.body.statements.first()?
+    } else {
+        arrow
+            .body
+            .statements
+            .iter()
+            .find(|stmt| matches!(stmt, Statement::ReturnStatement(_)))?
+    };
+    match statement {
+        Statement::ExpressionStatement(stmt) => Some(peel_parens(&stmt.expression)),
+        Statement::ReturnStatement(ret) => ret.argument.as_ref().map(peel_parens),
+        _ => None,
+    }
+}
+
+fn peel_parens<'a, 'b>(expr: &'b Expression<'a>) -> &'b Expression<'a> {
+    match expr {
+        Expression::ParenthesizedExpression(paren) => peel_parens(&paren.expression),
+        _ => expr,
+    }
 }
 
 /// Extract Vitest workspace configuration metadata from a parsed JS/TS AST.
@@ -562,7 +612,7 @@ fn extract_test_options(
 
                 match key_name.as_ref() {
                     // ── single-string keys ───────────────────────────────
-                    "globalSetup" => extract_string_valued(
+                    "globalSetup" => extract_string_or_array_valued(
                         &p.value,
                         "globalSetup",
                         ConfigOption::GlobalSetup,
@@ -589,7 +639,7 @@ fn extract_test_options(
                     }
 
                     // ── array-of-strings keys ────────────────────────────
-                    "setupFiles" => extract_string_array_valued(
+                    "setupFiles" => extract_string_or_array_valued(
                         &p.value,
                         "setupFiles",
                         ConfigOption::SetupFiles,
@@ -1006,6 +1056,20 @@ fn extract_string_valued(
             option: key.to_string(),
             reason: classify_skip_reason(expr),
         });
+    }
+}
+
+fn extract_string_or_array_valued(
+    expr: &Expression<'_>,
+    key: &str,
+    option: ConfigOption,
+    out: &mut Vec<ConfigFileRef>,
+    skipped: &mut Vec<SkippedConfigKey>,
+) {
+    if let Expression::ArrayExpression(_) = expr {
+        extract_string_array_valued(expr, key, option, out, skipped);
+    } else {
+        extract_string_valued(expr, key, option, out, skipped);
     }
 }
 
