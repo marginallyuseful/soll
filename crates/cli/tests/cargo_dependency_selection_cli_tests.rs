@@ -1067,3 +1067,43 @@ fn rule4_control_a_removed_member_does_not_select_a_member_that_did_not_reach_it
         outcome.reasons
     );
 }
+
+fn edition_moves_to_the_workspace_package() -> Edit {
+    edit(
+        ROOT,
+        "edition = \"2021\"\n\n[dependencies]",
+        "edition.workspace = true\n\n[dependencies]",
+    )
+}
+
+#[test]
+fn rule4_an_edition_that_moves_to_the_workspace_package_with_the_same_value_selects_nothing() {
+    let outcome = run_from(
+        &[],
+        &[edit(ROOT, "resolver = \"2\"\n", "")],
+        &[edition_moves_to_the_workspace_package()],
+    );
+    assert!(
+        outcome.packages.is_empty(),
+        "reasons: {:?}",
+        outcome.reasons
+    );
+}
+
+#[test]
+fn rule4_control_an_edition_that_moves_to_a_workspace_package_with_another_value_selects_all() {
+    let outcome = run_from(
+        &[],
+        &[edit(ROOT, "resolver = \"2\"\n", "")],
+        &[
+            edition_moves_to_the_workspace_package(),
+            edit(
+                ROOT,
+                "edition = \"2021\"\n\n[workspace.dependencies]",
+                "edition = \"2018\"\n\n[workspace.dependencies]",
+            ),
+        ],
+    );
+    let all: BTreeSet<&str> = PACKAGES.into_iter().collect();
+    assert_eq!(outcome.packages, all, "reasons: {:?}", outcome.reasons);
+}
