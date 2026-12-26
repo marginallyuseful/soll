@@ -73,6 +73,9 @@ pub const RUST_KIND: AnnotationKey<HashMap<String, String>> =
 pub const RUST_CFG: AnnotationKey<HashMap<String, String>> =
     AnnotationKey::new("rust.cfg", TypeTag::HashMapStringString);
 
+pub const RUST_KIND_ALSO: AnnotationKey<HashMap<String, Vec<String>>> =
+    AnnotationKey::new("rust.kind_also", TypeTag::HashMapStringVecString);
+
 /// Typed annotation key for Rust path overrides.
 ///
 /// The value is a `HashMap<String, Vec<String>>` mapping each mod-specifier string
@@ -228,6 +231,7 @@ impl LanguageParser for RustParser {
         let mut exports = Vec::new();
         let mut annotations = Annotations::new();
         let mut rust_kinds: HashMap<String, String> = HashMap::new();
+        let mut rust_kinds_also: HashMap<String, Vec<String>> = HashMap::new();
         let mut rust_cfg: HashMap<String, String> = HashMap::new();
         let mut rust_path_overrides: HashMap<String, Vec<String>> = HashMap::new();
         let mut rust_visibility: HashMap<String, String> = HashMap::new();
@@ -266,7 +270,10 @@ impl LanguageParser for RustParser {
                             span,
                             "",
                             interner,
-                            &mut rust_kinds,
+                            &mut UseKinds {
+                                kinds: &mut rust_kinds,
+                                also: &mut rust_kinds_also,
+                            },
                             &mut imports,
                         );
                         if is_pub {
@@ -437,6 +444,9 @@ impl LanguageParser for RustParser {
 
         if !rust_kinds.is_empty() {
             annotations.set_map(&RUST_KIND, &rust_kinds);
+        }
+        if !rust_kinds_also.is_empty() {
+            annotations.set_map(&RUST_KIND_ALSO, &rust_kinds_also);
         }
         if !rust_cfg.is_empty() {
             annotations.set_map(&RUST_CFG, &rust_cfg);
@@ -802,7 +812,7 @@ fn extract_use_tree<'tree>(
     span: Span,
     prefix: &str,
     interner: &mut Interner,
-    rust_kinds: &mut HashMap<String, String>,
+    rust_kinds: &mut UseKinds<'_>,
     out: &mut Vec<ImportRecord>,
 ) {
     let mut pending = vec![(*node, prefix.to_owned())];
@@ -818,7 +828,7 @@ fn extract_use_node<'tree>(
     span: Span,
     prefix: &str,
     interner: &mut Interner,
-    rust_kinds: &mut HashMap<String, String>,
+    rust_kinds: &mut UseKinds<'_>,
     out: &mut Vec<ImportRecord>,
 ) -> Vec<(tree_sitter::Node<'tree>, String)> {
     match node.kind() {
@@ -878,7 +888,10 @@ fn extract_use_node<'tree>(
             let glob_specifier = glob_specifier(module_path);
             let specifier_str = glob_specifier.as_str();
 
-            rust_kinds.insert(specifier_str.to_owned(), kind.as_str().to_owned());
+            let replaced = rust_kinds
+                .kinds
+                .insert(specifier_str.to_owned(), kind.as_str().to_owned());
+            note_replaced_kind(rust_kinds.also, specifier_str, replaced, kind);
             let specifier = ModuleSpecifier::new(interner.intern(specifier_str));
             let star = SymbolId::new(interner.intern("*"));
             out.push(ImportRecord {
@@ -1083,13 +1096,46 @@ fn mark_glob_use_of_declared_module(kinds: &mut HashMap<String, String>, module:
     }
 }
 
-fn record_use_kind(kinds: &mut HashMap<String, String>, specifier: &str, kind: RustKind) {
+struct UseKinds<'a> {
+    kinds: &'a mut HashMap<String, String>,
+    also: &'a mut HashMap<String, Vec<String>>,
+}
+
+fn record_use_kind(maps: &mut UseKinds<'_>, specifier: &str, kind: RustKind) {
+    let UseKinds { kinds, also } = maps;
     let names_the_declared_module = matches!(kind, RustKind::ExternCrate | RustKind::SelfRelative)
         && kinds
             .get(specifier)
             .is_some_and(|known| known == RustKind::ModDeclaration.as_str());
-    if !names_the_declared_module {
-        kinds.insert(specifier.to_owned(), kind.as_str().to_owned());
+    if names_the_declared_module {
+        return;
+    }
+    let replaced = kinds.insert(specifier.to_owned(), kind.as_str().to_owned());
+    note_replaced_kind(also, specifier, replaced, kind);
+}
+
+fn note_replaced_kind(
+    kinds_also: &mut HashMap<String, Vec<String>>,
+    specifier: &str,
+    replaced: Option<String>,
+    kind: RustKind,
+) {
+    let Some(replaced) = replaced else {
+        return;
+    };
+    let is_use_kind = [
+        RustKind::CrateRelative,
+        RustKind::SuperRelative,
+        RustKind::SelfRelative,
+        RustKind::ExternCrate,
+    ]
+    .iter()
+    .any(|known| known.as_str() == replaced);
+    if is_use_kind && replaced != kind.as_str() {
+        let entry = kinds_also.entry(specifier.to_owned()).or_default();
+        if !entry.contains(&replaced) {
+            entry.push(replaced);
+        }
     }
 }
 
@@ -1104,6 +1150,7 @@ fn record_use_kind(kinds: &mut HashMap<String, String>, specifier: &str, kind: R
 /// - `"crate"` → `(CrateRelative, "")` — bare `crate` keyword
 /// - `"super"` → `(SuperRelative, "")` — bare `super` keyword
 fn classify_and_strip(full_path: &str) -> (RustKind, &str) {
+    let full_path = full_path.strip_prefix("::").unwrap_or(full_path);
     if let Some(rest) = full_path.strip_prefix("crate::") {
         (RustKind::CrateRelative, rest)
     } else if full_path == "crate" {
