@@ -98,11 +98,13 @@ use serde::{Deserialize, Serialize};
 ///   `rootDirs` of its governing tsconfig or jsconfig. The edge to the repository-root file stays
 ///   until a file next to the importer takes the specifier. Resolutions and graphs of v39 are
 ///   discarded.
-/// - v41: A `.scss` or `.less` file with an `@use`, `@forward` or `@import` has a fact with its load
+/// - v41: An import through a relative alias replacement of a Vite or Vitest config has an edge to
+///   the file of the replacement. Graphs of v40 are discarded.
+/// - v42: A `.scss` or `.less` file with an `@use`, `@forward` or `@import` has a fact with its load
 ///   specifiers, a Vite or Vitest config has a fact with its Sass and Less load paths, and a stylesheet
-///   has an edge to each file that the lookup rules of Sass and Less find. Facts and graphs of v40 are
+///   has an edge to each file that the lookup rules of Sass and Less find. Facts and graphs of v41 are
 ///   discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 41;
+pub const CACHE_SCHEMA_VERSION: u32 = 42;
 
 /// A single key-value annotation entry in the cached format.
 ///
