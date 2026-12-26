@@ -143,7 +143,12 @@ use serde::{Deserialize, Serialize};
 ///   string gives a module edge. Facts and graphs of v54 are discarded.
 /// - v56: A GitHub Actions step that runs a `./` path or names a file in its `run` command has an
 ///   edge to that file. Facts and graphs of v55 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 56;
+/// - v57: The Jest extension order also applies to a repository with a dependency on a package that
+///   runs Jest (`react-scripts`, `@craco/craco`, `@nx/jest`, `@swc/jest`, `@angular-builders/jest`,
+///   `@react-native/jest-preset`) and to a `package.json` that starts with a byte order mark. A
+///   dependency on a lint plugin or lint config named for Jest does not apply it. Graphs of v56 are
+///   discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 57;
 
 /// A single key-value annotation entry in the cached format.
 ///

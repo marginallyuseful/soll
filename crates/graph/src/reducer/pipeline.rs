@@ -933,14 +933,28 @@ fn script_orders(jest: bool) -> impl Iterator<Item = &'static [&'static str]> {
         .chain(jest.then_some(JEST_SCRIPT_ORDER))
 }
 
+const JEST_RUNNER_PACKAGES: [&str; 6] = [
+    "react-scripts",
+    "@craco/craco",
+    "@nx/jest",
+    "@swc/jest",
+    "@angular-builders/jest",
+    "@react-native/jest-preset",
+];
+
 fn names_jest(name: &str) -> bool {
-    name == "jest"
+    let package = name.rsplit('/').next().unwrap_or(name);
+    let lint_package =
+        package.starts_with("eslint-plugin-") || package.starts_with("eslint-config-");
+    JEST_RUNNER_PACKAGES.contains(&name)
+        || name == "jest"
         || name.starts_with("jest-")
         || name.starts_with("@jest/")
-        || name.ends_with("-jest")
+        || (name.ends_with("-jest") && !lint_package)
 }
 
 fn manifest_uses_jest(text: &str) -> bool {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let Ok(serde_json::Value::Object(manifest)) = serde_json::from_str::<serde_json::Value>(text)
     else {
         return false;
