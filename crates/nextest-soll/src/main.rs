@@ -257,17 +257,18 @@ fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
     // Compute the affected set.
     let affected = AffectedSet::compute_for_tests(&changed_ids, graph);
 
-    // Count total test targets in the graph (nodes with nextest_filter annotations).
-    let total_test_targets = count_test_targets(graph);
-
-    // Extract nextest filter fragments from affected nodes.
+    let existing_packages = cargo_filter_member_names(&graph_input.root, &OsFs);
     let restored_ids: HashSet<FileId> = graph_input
         .restored
         .iter()
         .filter_map(|restored| interner.lookup(&restored.path))
         .map(FileId::new)
         .collect();
-    let existing_packages = cargo_filter_member_names(&graph_input.root, &OsFs);
+
+    // Count total test targets in the graph (nodes with nextest_filter annotations).
+    let total_test_targets = count_test_targets(graph, &restored_ids, existing_packages.as_ref());
+
+    // Extract nextest filter fragments from affected nodes.
     let fragments = extract_filter_fragments(
         affected.all_files(),
         graph,
@@ -302,11 +303,27 @@ fn members_outside_root(root: &Path) -> Vec<PathBuf> {
 /// This gives the total number of test targets in the project, used to
 /// report how many targets were skipped vs affected.
 #[allow(clippy::disallowed_methods)]
-fn count_test_targets(graph: &ImportGraph) -> usize {
+fn count_test_targets(
+    graph: &ImportGraph,
+    restored: &HashSet<FileId>,
+    existing_packages: Option<&HashSet<String>>,
+) -> usize {
     graph
         .nodes()
-        .filter(|node| node.annotations.has(&NEXTEST_FILTER))
+        .filter(|node| {
+            let Some(filter) = node.annotations.get(&NEXTEST_FILTER) else {
+                return false;
+            };
+            !(restored.contains(&node.file_id) && names_missing_target(&filter, existing_packages))
+        })
         .count()
+}
+
+fn names_missing_target(filter: &str, existing_packages: Option<&HashSet<String>>) -> bool {
+    filter.contains(" & binary(")
+        || extract_package_name(filter).is_some_and(|package| {
+            existing_packages.is_some_and(|packages| !packages.contains(&package))
+        })
 }
 
 /// Extracts nextest filter fragments from all affected graph nodes.
@@ -333,10 +350,7 @@ fn extract_filter_fragments(
             continue;
         };
         if let Some(pkg) = extract_package_name(&filter) {
-            if restored.contains(&file_id)
-                && (filter.contains(" & binary(")
-                    || existing_packages.is_some_and(|packages| !packages.contains(&pkg)))
-            {
+            if restored.contains(&file_id) && names_missing_target(&filter, existing_packages) {
                 continue;
             }
             fragments.push(FilterFragment {
