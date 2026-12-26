@@ -7,6 +7,7 @@ use soll_core::FileId;
 use soll_core::Vfs;
 use soll_resolver::ts_replay::{ReplayErrorKind, ReplayOutcome, RepoSnapshot, TsReplay};
 
+use crate::reducer::builtins::build_output::BuildOutputSources;
 use crate::reducer::builtins::resolve_utils::{
     bare_package_name, is_relative_specifier, is_script_file,
 };
@@ -17,6 +18,7 @@ use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 #[derive(Debug, Default)]
 pub struct TsReplayReducer {
     replay: OnceLock<Option<TsReplay>>,
+    build_output: BuildOutputSources,
 }
 
 impl TsReplayReducer {
@@ -113,9 +115,16 @@ impl SpecifierReducer for TsReplayReducer {
         };
         let relative = is_relative_specifier(specifier);
         match replay.resolve(from_file, specifier) {
-            ReplayOutcome::NodeModules | ReplayOutcome::NotFound if relative => {
-                SpecifierResolution::Skip
+            ReplayOutcome::NotFound if relative => {
+                match self
+                    .build_output
+                    .source_of_relative(specifier, from_file, ctx)
+                {
+                    Some(file_id) => SpecifierResolution::Resolved { file_id },
+                    None => SpecifierResolution::Skip,
+                }
             }
+            ReplayOutcome::NodeModules if relative => SpecifierResolution::Skip,
             ReplayOutcome::File(path) => {
                 match RootRelativePath::from_absolute(&path, replay.root()) {
                     Some(rel) => SpecifierResolution::Resolved {
@@ -151,6 +160,37 @@ impl SpecifierReducer for TsReplayReducer {
                 }
             }
         }
+    }
+
+    fn extra_resolutions(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        ctx: &mut ReducerContext<'_>,
+    ) -> Vec<FileId> {
+        let names_workspace_package = !is_relative_specifier(specifier)
+            && ctx
+                .topology
+                .find_by_name(bare_package_name(specifier))
+                .is_some();
+        let unresolved = names_workspace_package
+            && self
+                .replay
+                .get()
+                .and_then(Option::as_ref)
+                .is_some_and(|replay| {
+                    matches!(
+                        replay.resolve(from_file, specifier),
+                        ReplayOutcome::NotFound
+                    )
+                });
+        if !unresolved {
+            return Vec::new();
+        }
+        self.build_output
+            .source_of_workspace_import(specifier, ctx)
+            .into_iter()
+            .collect()
     }
 }
 
