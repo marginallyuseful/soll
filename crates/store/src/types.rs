@@ -100,7 +100,7 @@ use serde::{Deserialize, Serialize};
 ///   discarded.
 /// - v41: An import through a relative alias replacement of a Vite or Vitest config has an edge to
 ///   the file of the replacement. Graphs of v40 are discarded.
-/// - v42: A `require(...)` call with an argument that is not a string literal, or that spreads its
+/// - v48: A `require(...)` call with an argument that is not a string literal, or that spreads its
 ///   arguments, gives an unresolved-import diagnostic. So do `require.resolve(...)`,
 ///   `module.require(...)` and a call of `createRequire(...)(...)` with such an argument. A
 ///   `require` that a function parameter or a local declaration shadows gives no diagnostic. A
@@ -108,7 +108,7 @@ use serde::{Deserialize, Serialize};
 ///   of a package outside a root Cargo workspace resolves the path dependencies of its own
 ///   manifest, also in a target table, in `[build-dependencies]` and through
 ///   `workspace = true`. Facts and graphs of v41 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 42;
+pub const CACHE_SCHEMA_VERSION: u32 = 48;
 
 /// A single key-value annotation entry in the cached format.
 ///
