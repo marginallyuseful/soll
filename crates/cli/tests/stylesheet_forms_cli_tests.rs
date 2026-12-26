@@ -857,3 +857,49 @@ fn a_comment_and_a_literal_target_with_a_string_key_give_no_warning() {
         }
     }
 }
+
+#[test]
+fn a_form_that_is_not_proven_safe_gives_a_warning() {
+    let configs = [
+        "import { preprocessorOptions as po } from './shared';\nexport default { css: po };\n",
+        "import { preprocessorOptionsShared } from './shared';\nexport default { css: preprocessorOptionsShared };\n",
+        "declare const shared: any;\nexport default { css: shared.preprocessorOptionsForApp };\n",
+        "declare const shared: any;\n({ preprocessorOptions: po } = shared);\nexport default { css: po };\n",
+        "export * as preprocessorOptions from './shared';\n",
+        "class K { static get preprocessorOptions() { return makeOptions(); } }\nexport default {};\n",
+        "class K { preprocessorOptions() { return makeOptions(); } }\nexport default {};\n",
+        "class K { accessor preprocessorOptions = makeOptions(); }\nexport default {};\n",
+        "export default { name: /preprocessorOptions/ };\n",
+        "export default { preprocessorOptions: true, ;\n",
+    ];
+    let mut misses = Vec::new();
+    for name in ["vite.unit.config.ts", "vitest.unit.config.ts"] {
+        for source in configs {
+            let mut files = vec![(name, source), ("shared.ts", "export default {};\n")];
+            files.extend(STYLE_FILES);
+            for (task, warnings) in warnings_of(&files, "styles/_colors.scss") {
+                if warnings.matches("cannot read the load paths").count() != 1 {
+                    misses.push(format!("{name} {task:?} {source}: {warnings}"));
+                }
+            }
+        }
+    }
+    assert!(misses.is_empty(), "no warning in:\n{}", misses.join("\n"));
+}
+
+#[test]
+fn a_longer_name_and_a_comment_with_literal_keys_give_no_warning() {
+    let configs = [
+        "// preprocessorOptionsShared\nexport default { preprocessorOptionsShared: true };\n",
+        "export default { 'preprocessorOptionsForApp': null, preprocessorOptions: 1 };\n",
+    ];
+    for source in configs {
+        for (task, warnings) in config_case(("vite.unit.config.ts", source)) {
+            assert_eq!(
+                warnings.matches("preprocessorOptions").count(),
+                0,
+                "{source} {task:?}: {warnings}"
+            );
+        }
+    }
+}

@@ -207,7 +207,6 @@ fn a_literal_value_of_a_class_property_or_a_wrapped_key_does_not_name_preprocess
     let named = |source: &str| names_preprocessor_options("vite.unit.config.ts", source);
     for source in [
         "class K { preprocessorOptions = true; }\n",
-        "class K { other = preprocessorOptionsText; }\n",
         "c.css[('preprocessorOptions')] = 1;\n",
         "c.css['preprocessorOptions' as const] = null;\n",
         "c.css[('other')] = v;\n",
@@ -241,4 +240,58 @@ fn the_time_of_the_literal_assignments_grows_linearly() {
         large < small * 10 + Duration::from_millis(20),
         "5000 assignments {small:?}, 20000 assignments {large:?}"
     );
+}
+
+const UNPROVEN_FORMS: [&str; 12] = [
+    "import { preprocessorOptions as po } from './shared';\nexport default { css: po };\n",
+    "import { preprocessorOptionsShared } from './shared';\nexport default { css: preprocessorOptionsShared };\n",
+    "export default { css: shared.preprocessorOptionsForApp };\n",
+    "({ preprocessorOptions: po } = shared);\nexport default { css: po };\n",
+    "export * as preprocessorOptions from './shared';\n",
+    "class K { static get preprocessorOptions() { return makeOptions(); } }\nexport default {};\n",
+    "class K { preprocessorOptions() { return makeOptions(); } }\nexport default {};\n",
+    "class K { accessor preprocessorOptions = makeOptions(); }\nexport default {};\n",
+    "export default { name: /preprocessorOptions/ };\n",
+    "export default { preprocessorOptions: true, ;\n",
+    "export default { preprocessorOptions: true };\nconst other = preprocessorOptionsX;\n",
+    "export default { 'preprocessorOptions': true, ...{ preprocessorOptions: shared } };\n",
+];
+
+#[test]
+fn a_form_that_is_not_proven_safe_names_preprocessor_options() {
+    for path in ["vite.unit.config.ts", "app.config.ts"] {
+        let missed = UNPROVEN_FORMS
+            .iter()
+            .filter(|source| !names_preprocessor_options(path, source))
+            .collect::<Vec<_>>();
+        assert!(missed.is_empty(), "{path} not named: {missed:?}");
+    }
+}
+
+#[test]
+fn a_jsx_text_with_the_name_in_a_js_config_names_preprocessor_options() {
+    let source = "export default { view: <div>preprocessorOptions</div> };\n";
+    assert!(names_preprocessor_options("vite.unit.config.js", source));
+}
+
+#[test]
+fn a_file_over_the_parse_limit_names_preprocessor_options() {
+    let padding = "// ".to_owned() + &"x".repeat(2 * 1024 * 1024) + "\n";
+    let source = format!("{padding}export default {{ preprocessorOptions: true }};\n");
+    assert!(names_preprocessor_options("vite.unit.config.ts", &source));
+}
+
+#[test]
+fn only_a_comment_and_a_key_of_a_literal_value_are_proven_safe() {
+    let named = |source: &str| names_preprocessor_options("vite.unit.config.ts", source);
+    for source in [
+        "// preprocessorOptions\nexport default { preprocessorOptions: true };\n",
+        "/* preprocessorOptionsShared */ export default { preprocessorOptionsShared: 1 };\n",
+        "class K { static preprocessorOptions = null; }\nexport default {};\n",
+        "c.css.preprocessorOptionsShared = true;\n",
+    ] {
+        assert!(!named(source), "{source}");
+    }
+    assert!(named("export default { preprocessorOptions: 'preprocessorOptions' };\n"));
+    assert!(named("// c\nexport default { [`preprocessorOptions`]: true };\n"));
 }
