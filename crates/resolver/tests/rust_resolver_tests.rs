@@ -822,4 +822,39 @@ mod rust_resolver_item_paths {
 
         assert_eq!(resolved, Ok(PathBuf::from("/repo/src/p/sib.rs")));
     }
+
+    #[test]
+    fn bare_super_from_a_child_file_of_a_file_module_resolves_to_the_module_file() {
+        let mut vfs = MemoryFs::new();
+        vfs.add_file("/repo/src/lib.rs", "");
+        vfs.add_file("/repo/src/p/mod.rs", "");
+        vfs.add_file("/repo/src/p/q.rs", "mod tests;");
+        vfs.add_file("/repo/src/p/q/tests.rs", "use super::*;");
+
+        let resolved = resolve(
+            &vfs,
+            "/repo/src/p/q/tests.rs",
+            RustImportKind::SuperRelative,
+            "",
+        );
+
+        assert_eq!(resolved, Ok(PathBuf::from("/repo/src/p/q.rs")));
+    }
+
+    #[test]
+    fn bare_super_from_a_child_file_of_a_mod_rs_module_resolves_to_the_mod_rs() {
+        let mut vfs = MemoryFs::new();
+        vfs.add_file("/repo/src/lib.rs", "");
+        vfs.add_file("/repo/src/p/mod.rs", "mod tests;");
+        vfs.add_file("/repo/src/p/tests.rs", "use super::*;");
+
+        let resolved = resolve(
+            &vfs,
+            "/repo/src/p/tests.rs",
+            RustImportKind::SuperRelative,
+            "",
+        );
+
+        assert_eq!(resolved, Ok(PathBuf::from("/repo/src/p/mod.rs")));
+    }
 }

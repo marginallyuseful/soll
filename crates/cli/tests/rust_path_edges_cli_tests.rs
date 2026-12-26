@@ -526,3 +526,46 @@ fn rust_path_of_an_external_crate_adds_no_edge_in_inspect() {
         "{inspected}"
     );
 }
+
+fn assert_super_glob_child_selected_by_module_and_parent(child_source: &str) {
+    let overrides = [
+        ("appa/src/lib.rs", "pub mod a;\npub mod helper;\nmod grp;\n"),
+        ("appa/src/grp/mod.rs", "mod queue;\n"),
+        (
+            "appa/src/grp/queue.rs",
+            "pub fn f() -> i32 {\n    1\n}\n\n#[cfg(test)]\nmod tests;\n",
+        ),
+        ("appa/src/grp/queue/tests.rs", child_source),
+    ];
+    let repo = workspace(&overrides);
+    for changed in ["appa/src/grp/queue.rs", "appa/src/grp/mod.rs"] {
+        let selected = selection(repo.path(), changed);
+        assert!(
+            selected.contains("appa/src/grp/queue/tests.rs"),
+            "change of {changed} must select appa/src/grp/queue/tests.rs, selected: {selected:?}"
+        );
+    }
+}
+
+#[test]
+fn rust_super_glob_in_a_child_file_of_a_file_module_selects_it_for_a_change_of_the_module_and_the_parent(
+) {
+    assert_super_glob_child_selected_by_module_and_parent(
+        "use super::*;\n\n#[test]\nfn t() {\n    assert_eq!(f(), 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_super_glob_in_a_use_list_of_a_child_file_selects_it_for_a_change_of_the_module_and_the_parent(
+) {
+    assert_super_glob_child_selected_by_module_and_parent(
+        "use super::{f, *};\n\n#[test]\nfn t() {\n    assert_eq!(f(), 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_pub_super_glob_in_a_child_file_selects_it_for_a_change_of_the_module_and_the_parent() {
+    assert_super_glob_child_selected_by_module_and_parent(
+        "pub use super::*;\n\n#[test]\nfn t() {\n    assert_eq!(f(), 1);\n}\n",
+    );
+}
