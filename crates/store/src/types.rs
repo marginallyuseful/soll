@@ -59,10 +59,13 @@ use serde::{Deserialize, Serialize};
 ///   for each `mod` declaration of a name. Facts and graphs of v22 are discarded.
 /// - v24: A Rust `mod b;` inside an inline `mod a { }` is an import with the specifier `mod a::b`.
 ///   Facts and graphs of v23 are discarded.
-/// - v25: A `./` specifier resolves from the folder of the importing file only, never from the
-///   repository root. Resolutions and graphs of v24 can hold an edge to a root file. They are
+/// - v25: A comment between a Rust attribute and its item keeps the attribute in the test,
+///   `cfg(test)` and `macro_use` facts. The `rust.cfg` fact of a `mod` name that is declared
+///   more than once has the condition of each declaration. Facts and graphs of v24 are discarded.
+/// - v26: A `./` specifier resolves from the folder of the importing file only, never from the
+///   repository root. Resolutions and graphs of v25 can hold an edge to a root file. They are
 ///   discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 25;
+pub const CACHE_SCHEMA_VERSION: u32 = 26;
 
 /// A single key-value annotation entry in the cached format.
 ///
