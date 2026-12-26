@@ -220,7 +220,7 @@ fn deletion_of_the_parent_mod_rs_with_a_base_keeps_the_edge_of_main_in_each_layo
 #[test]
 fn rename_of_the_parent_mod_rs_with_a_base_keeps_the_edge_of_main_in_each_layout() {
     assert_base_change_selects(
-        &[&["mv", "src/grp/mod.rs", "src/grp.rs"]],
+        &[&["mv", "src/grp/mod.rs", "src/grp_moved.rs"]],
         &["src/grp/queue.rs", "src/grp/queue/tests.rs"],
         "rename of src/grp/mod.rs",
     );
