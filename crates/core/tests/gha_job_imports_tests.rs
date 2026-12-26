@@ -119,3 +119,50 @@ fn the_dot_folder_matches_by_its_main_file_and_the_empty_folder_by_prefix() {
     let found = jobs_with_affected_imports(&["src/x.js"], &job_uses, &node_runs, |_| None);
     assert_eq!(sorted(found), vec!["j0"]);
 }
+
+fn reference(paths: &[&str], uses: &[&str], node_runs: &HashSet<String>) -> bool {
+    paths.iter().any(|path| {
+        uses.iter().any(|entry| {
+            entry == path
+                || (node_runs.contains(*entry)
+                    && path
+                        .strip_prefix(entry)
+                        .is_some_and(|rest| entry.is_empty() || rest.starts_with('/')))
+        })
+    })
+}
+
+#[test]
+fn a_folder_matches_a_path_as_the_scan_of_main_does() {
+    let folders = ["", "app", "a", "a/b", "a/b/c", "x.js"];
+    let paths = [
+        "app",
+        "app/i.js",
+        "app2/i.js",
+        "a/b",
+        "a/b/c",
+        "a/b/c/d",
+        "a/bc",
+        "a//b",
+        "a/b/",
+        "x.js",
+        "x.js/y",
+        "",
+        "/a",
+        "other",
+    ];
+    for folder in folders {
+        for path in paths {
+            let uses = [folder];
+            let node_runs = runs(&[folder]);
+            let expected = reference(&[path], &uses, &node_runs);
+            let job_uses = jobs(1, &uses);
+            let found = jobs_with_affected_imports(&[path], &job_uses, &node_runs, |_| None);
+            assert_eq!(
+                !found.is_empty(),
+                expected,
+                "folder {folder:?} path {path:?}"
+            );
+        }
+    }
+}

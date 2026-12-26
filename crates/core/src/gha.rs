@@ -140,6 +140,7 @@ pub fn jobs_with_affected_imports(
             .map(String::as_str)
             .filter(|entry| node_runs.contains(*entry))
             .collect();
+        let folder_set: HashSet<&str> = folders.iter().copied().collect();
         let mut main_files = HashSet::new();
         for folder in &folders {
             let folder = if *folder == "." { "" } else { folder };
@@ -155,10 +156,10 @@ pub fn jobs_with_affected_imports(
         let affected = import_paths.iter().any(|path| {
             exact.contains(path)
                 || main_files.contains(*path)
-                || folders.iter().any(|folder| {
-                    path.strip_prefix(folder)
-                        .is_some_and(|rest| folder.is_empty() || rest.starts_with('/'))
-                })
+                || folder_set.contains("")
+                || path
+                    .match_indices('/')
+                    .any(|(slash, _)| folder_set.contains(&path[..slash]))
         });
         if affected {
             jobs.insert(job_key.clone());

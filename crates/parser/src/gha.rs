@@ -299,6 +299,8 @@ fn parse_workflow(
         let job_directory = default_working_directory(job_val).or(workflow_directory);
         let (run_paths, unknown_directories) = run_script_paths(job_key, job_val, job_directory);
         run_tokens.unknown_directories(unknown_directories);
+        let mut listed_uses: std::collections::HashSet<String> =
+            per_job_uses.iter().cloned().collect();
         for run_path in run_paths {
             run_tokens.add(&run_path);
             if seen_specifiers.insert(run_path.specifier.clone()) {
@@ -314,7 +316,7 @@ fn parse_workflow(
                 .chain(marker)
                 .chain(candidates)
             {
-                if !path.is_empty() && !per_job_uses.contains(&path) {
+                if !path.is_empty() && listed_uses.insert(path.clone()) {
                     per_job_uses.push(path);
                 }
             }
