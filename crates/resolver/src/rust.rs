@@ -52,7 +52,7 @@
 //! The resolver itself does not re-filter; it resolves whatever is present in the
 //! map and returns `External` for anything absent.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -173,6 +173,8 @@ pub struct RustResolver {
     /// itself does not filter `workspace_crates` by scope.
     #[allow(dead_code)]
     dep_scope: DepScope,
+
+    path_loaded_files: Arc<HashSet<PathBuf>>,
 }
 
 impl RustResolver {
@@ -195,6 +197,7 @@ impl RustResolver {
             target_roots: Vec::new(),
             workspace_crates: workspace_crates.into(),
             dep_scope,
+            path_loaded_files: Arc::default(),
         }
     }
 
@@ -202,6 +205,11 @@ impl RustResolver {
     /// `self::` resolution treats each as a module root, like `crate_root`.
     pub fn with_target_roots(mut self, target_roots: Vec<PathBuf>) -> Self {
         self.target_roots = target_roots;
+        self
+    }
+
+    pub fn with_path_loaded_files(mut self, files: Arc<HashSet<PathBuf>>) -> Self {
+        self.path_loaded_files = files;
         self
     }
 
@@ -522,7 +530,7 @@ impl RustResolver {
         }
 
         // mod.rs — module dir is its own parent directory.
-        if file_name == "mod.rs" {
+        if file_name == "mod.rs" || self.path_loaded_files.contains(file) {
             return file.parent().unwrap_or(Path::new(".")).to_path_buf();
         }
 
