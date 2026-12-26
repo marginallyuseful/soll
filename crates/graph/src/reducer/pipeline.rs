@@ -772,7 +772,7 @@ fn declaration_jsx_sibling(path: &str) -> Option<String> {
 
 const JAVASCRIPT_EXTENSIONS: [&str; 4] = [".js", ".jsx", ".mjs", ".cjs"];
 
-const TYPESCRIPT_SOURCE_EXTENSIONS: [&str; 5] = [".d.ts", ".ts", ".tsx", ".mts", ".cts"];
+const LOADER_SCRIPT_EXTENSIONS: [&str; 7] = [".d.ts", ".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx"];
 
 fn loaded_javascript_files(specifier: &str, importer: &Path, resolved: &str) -> Vec<String> {
     let path = specifier
@@ -787,21 +787,15 @@ fn loaded_javascript_files(specifier: &str, importer: &Path, resolved: &str) -> 
     {
         return vec![base];
     }
-    let importer_is_javascript = importer
-        .to_str()
-        .is_some_and(|name| JAVASCRIPT_EXTENSIONS.iter().any(|e| name.ends_with(e)));
-    if !importer_is_javascript {
-        return Vec::new();
-    }
     let index = format!("{base}/index");
     let Some(stem) = [base, index].into_iter().find(|stem| {
         resolved
             .strip_prefix(stem.as_str())
-            .is_some_and(|extension| TYPESCRIPT_SOURCE_EXTENSIONS.contains(&extension))
+            .is_some_and(|extension| LOADER_SCRIPT_EXTENSIONS.contains(&extension))
     }) else {
         return Vec::new();
     };
-    [".js", ".jsx"]
+    LOADER_SCRIPT_EXTENSIONS
         .iter()
         .map(|extension| format!("{stem}{extension}"))
         .collect()
