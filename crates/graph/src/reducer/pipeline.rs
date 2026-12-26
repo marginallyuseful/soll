@@ -14,7 +14,9 @@ use rustc_hash::FxHashMap;
 use super::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 use super::types::{CacheScope, ReducerContext, SpecifierResolution};
 use crate::reducer::builtins::barrel_classifier::mixes_local_exports_and_reexports;
-use crate::reducer::builtins::resolve_utils::{bare_package_name, is_relative_specifier};
+use crate::reducer::builtins::resolve_utils::{
+    bare_package_name, is_relative_specifier, resolve_relative_base,
+};
 use crate::types::{EdgeKind, FileEdge};
 use soll_core::category::{FileCategory, Language};
 use soll_core::error::{Diagnostic, ErrorCode};
@@ -506,12 +508,17 @@ impl Pipeline {
             };
             if let SpecifierResolution::Resolved { file_id, .. } = &resolution {
                 extra_targets.retain(|target| target != file_id);
-                if let Some(runtime) = declaration_runtime_sibling(file_id.resolve(ctx.interner)) {
+                let resolved = file_id.resolve(ctx.interner).to_owned();
+                let mut runtimes: Vec<String> =
+                    declaration_runtime_sibling(&resolved).into_iter().collect();
+                runtimes.extend(declaration_jsx_sibling(&resolved));
+                runtimes.extend(loaded_javascript_files(&specifier, &from_path, &resolved));
+                for runtime in runtimes {
                     let exists = match ctx.file_set {
                         Some(set) => set.contains(&runtime),
                         None => ctx.vfs.is_file(&ctx.root.join(&runtime)),
                     };
-                    if exists {
+                    if exists && runtime != resolved {
                         let runtime_id = FileId::new(ctx.interner.intern(&runtime));
                         if !extra_targets.contains(&runtime_id) {
                             extra_targets.push(runtime_id);
@@ -757,6 +764,47 @@ fn declaration_runtime_sibling(path: &str) -> Option<String> {
             path.strip_suffix(declaration)
                 .map(|stem| format!("{stem}{runtime}"))
         })
+}
+
+fn declaration_jsx_sibling(path: &str) -> Option<String> {
+    path.strip_suffix(".d.ts").map(|stem| format!("{stem}.jsx"))
+}
+
+const JAVASCRIPT_EXTENSIONS: [&str; 4] = [".js", ".jsx", ".mjs", ".cjs"];
+
+const TYPESCRIPT_SOURCE_EXTENSIONS: [&str; 5] = [".d.ts", ".ts", ".tsx", ".mts", ".cts"];
+
+fn loaded_javascript_files(specifier: &str, importer: &Path, resolved: &str) -> Vec<String> {
+    let path = specifier
+        .find(['?', '#'])
+        .map_or(specifier, |at| &specifier[..at]);
+    let Some(base) = resolve_relative_base(path, importer) else {
+        return Vec::new();
+    };
+    if JAVASCRIPT_EXTENSIONS
+        .iter()
+        .any(|extension| path.ends_with(extension))
+    {
+        return vec![base];
+    }
+    let importer_is_javascript = importer
+        .to_str()
+        .is_some_and(|name| JAVASCRIPT_EXTENSIONS.iter().any(|e| name.ends_with(e)));
+    if !importer_is_javascript {
+        return Vec::new();
+    }
+    let index = format!("{base}/index");
+    let Some(stem) = [base, index].into_iter().find(|stem| {
+        resolved
+            .strip_prefix(stem.as_str())
+            .is_some_and(|extension| TYPESCRIPT_SOURCE_EXTENSIONS.contains(&extension))
+    }) else {
+        return Vec::new();
+    };
+    [".js", ".jsx"]
+        .iter()
+        .map(|extension| format!("{stem}{extension}"))
+        .collect()
 }
 
 #[cfg(test)]
