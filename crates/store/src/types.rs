@@ -169,7 +169,7 @@ use serde::{Deserialize, Serialize};
 ///   edge comes from the graph. No stored fact changes. Graphs of v64 are discarded.
 /// - v66: The changed set of a local run has the paths of one `git status` call. The file list of a
 ///   working tree stays as in v65. Graphs of v65 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 66;
+pub const CACHE_SCHEMA_VERSION: u32 = 67;
 
 /// A single key-value annotation entry in the cached format.
 ///
