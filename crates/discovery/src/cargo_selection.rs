@@ -1425,10 +1425,6 @@ fn manifest_findings(
         ));
         return;
     }
-    if head_text.is_none() {
-        findings.push(select_all(path, 4, "a manifest was removed".to_string()));
-        return;
-    }
     let parse = |text: Option<String>| -> Result<Table, String> {
         match text {
             None => Ok(Table::new()),
