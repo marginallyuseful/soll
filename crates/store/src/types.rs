@@ -79,10 +79,12 @@ use serde::{Deserialize, Serialize};
 ///   an edge to that source and keeps its package dependency. Facts and graphs of v31 are discarded.
 /// - v33: A dynamic import with a fixed directory or file name has an edge to each file that matches.
 ///   Facts and graphs of v32 are discarded.
-/// - v34: A Rust item path resolves to the longest prefix that names a module file. The
+/// - v34: An import of git-ignored build output of a workspace package has an edge to its source.
+///   Facts and graphs of v33 are discarded.
+/// - v35: A Rust item path resolves to the longest prefix that names a module file. The
 ///   `rust.path_refs` fact has the paths and the `CARGO_BIN_EXE_<name>` names that a Rust file
-///   uses without a top-level `use`. Facts and graphs of v33 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 34;
+///   uses without a top-level `use`. Facts and graphs of v34 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 35;
 
 /// A single key-value annotation entry in the cached format.
 ///
