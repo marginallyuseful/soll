@@ -17,8 +17,12 @@
 //! [`WorkspaceReducer`]: super::workspace::WorkspaceReducer
 
 use std::path::Path;
+use std::sync::Arc;
+
+use globset::GlobSet;
 
 use super::resolve_utils::probe_script_target;
+use super::vitest_config::build_glob_set;
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 use soll_core::path::RootRelativePath;
@@ -37,6 +41,14 @@ struct ConfigAliases {
     config_dir: String,
     /// Merged alias map: test.alias entries first, then resolve.alias entries.
     alias_map: AliasMap,
+    test_globs: Arc<TestGlobs>,
+}
+
+#[derive(Debug)]
+struct TestGlobs {
+    include: GlobSet,
+    exclude: GlobSet,
+    include_source: GlobSet,
 }
 
 /// Pre-compiled alias data extracted from vitest config facts.
@@ -48,6 +60,7 @@ struct VitestAliasCache {
     /// Per-config alias maps, sorted by config_dir length descending so that
     /// closest-config lookup can stop at the first match when walking up.
     configs: Vec<ConfigAliases>,
+    other_runner_dirs: Vec<String>,
 }
 
 impl VitestAliasCache {
@@ -62,15 +75,19 @@ impl VitestAliasCache {
     /// config whose `config_dir` is a prefix of (or equal to) the file's
     /// parent directory. Falls back to root-level config if none match.
     fn find_aliases_for(&self, file_path: &str) -> Option<&AliasMap> {
+        self.find_config_for(file_path).map(|cfg| &cfg.alias_map)
+    }
+
+    fn find_config_for(&self, file_path: &str) -> Option<&ConfigAliases> {
         if self.configs.len() == 1 {
             // Single config — skip directory walking.
-            return Some(&self.configs[0].alias_map);
+            return Some(&self.configs[0]);
         }
 
         let mut dir = parent_dir(file_path);
         loop {
             if let Some(cfg) = self.configs.iter().find(|c| c.config_dir == dir) {
-                return Some(&cfg.alias_map);
+                return Some(cfg);
             }
             match dir.rfind('/') {
                 Some(pos) => dir = &dir[..pos],
@@ -83,6 +100,35 @@ impl VitestAliasCache {
             }
         }
     }
+
+    fn alias_config_runs(&self, file_path: &str) -> bool {
+        let Some(cfg) = self.find_config_for(file_path) else {
+            return false;
+        };
+        if !is_inside(file_path, &cfg.config_dir) {
+            return false;
+        }
+        let closer_runner = self.other_runner_dirs.iter().any(|dir| {
+            dir.len() > cfg.config_dir.len()
+                && is_inside(dir, &cfg.config_dir)
+                && is_inside(file_path, dir)
+        });
+        if closer_runner {
+            return false;
+        }
+        let globs = &cfg.test_globs;
+        if globs.exclude.is_match(file_path) {
+            return false;
+        }
+        globs.include.is_match(file_path) || globs.include_source.is_match(file_path)
+    }
+}
+
+fn is_inside(path: &str, dir: &str) -> bool {
+    dir.is_empty()
+        || path
+            .strip_prefix(dir)
+            .is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// Resolves import specifiers through Vitest alias configuration.
@@ -212,6 +258,28 @@ impl SpecifierReducer for VitestAliasReducer {
 
         SpecifierResolution::Skip
     }
+
+    fn keeps_later_resolution(
+        &self,
+        _specifier: &str,
+        from_file: &Path,
+        ctx: &mut ReducerContext<'_>,
+    ) -> bool {
+        if ctx.reducer_cache.get::<VitestAliasCache>().is_none() {
+            let built = build_alias_cache(ctx);
+            ctx.reducer_cache.insert(built);
+        }
+        let from_rel = if from_file.is_absolute() {
+            RootRelativePath::from_absolute(from_file, ctx.root)
+                .map(|r| r.as_str().to_owned())
+                .unwrap_or_default()
+        } else {
+            from_file.to_str().unwrap_or("").to_owned()
+        };
+        ctx.reducer_cache
+            .get::<VitestAliasCache>()
+            .is_none_or(|cache| !cache.alias_config_runs(&from_rel))
+    }
 }
 
 /// Returns the parent directory of a root-relative path.
@@ -232,6 +300,7 @@ fn parent_dir(path: &str) -> &str {
 /// resolve aliases. Configs without any aliases are excluded.
 fn build_alias_cache(ctx: &ReducerContext<'_>) -> VitestAliasCache {
     let mut configs: Vec<ConfigAliases> = Vec::new();
+    let mut other_runner_dirs: Vec<String> = Vec::new();
 
     for (_fid, fact) in ctx.facts.iter() {
         if let Some(config) = fact
@@ -239,6 +308,7 @@ fn build_alias_cache(ctx: &ReducerContext<'_>) -> VitestAliasCache {
             .get(&soll_facts::custom::vitest_config::VITEST_CONFIG)
         {
             if config.test_aliases.is_empty() && config.resolve_aliases.is_empty() {
+                other_runner_dirs.push(parent_dir(fact.path.as_str()).to_owned());
                 continue;
             }
 
@@ -263,9 +333,23 @@ fn build_alias_cache(ctx: &ReducerContext<'_>) -> VitestAliasCache {
             configs.push(ConfigAliases {
                 config_dir,
                 alias_map: AliasMap { entries },
+                test_globs: Arc::new(TestGlobs {
+                    include: build_glob_set(&config.include),
+                    exclude: build_glob_set(&config.exclude),
+                    include_source: build_glob_set(&config.include_source),
+                }),
             });
+        } else if fact
+            .annotations
+            .get(&soll_facts::custom::jest_config::JEST_CONFIG)
+            .is_some()
+        {
+            other_runner_dirs.push(parent_dir(fact.path.as_str()).to_owned());
         }
     }
 
-    VitestAliasCache { configs }
+    VitestAliasCache {
+        configs,
+        other_runner_dirs,
+    }
 }

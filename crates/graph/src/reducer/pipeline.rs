@@ -402,6 +402,7 @@ impl Pipeline {
         let mut winner_cache: FxHashMap<String, Option<String>> =
             FxHashMap::with_capacity_and_hasher(resolved_work.len(), Default::default());
         let mut extra_cache: FxHashMap<String, Vec<FileId>> = FxHashMap::default();
+        let mut later_cache: FxHashMap<String, Option<FileId>> = FxHashMap::default();
 
         let mut importer_source = ImporterSource::default();
         let mut inline_type_imports = soll_resolver::tsconfig::InlineTypeImportCache::default();
@@ -489,6 +490,28 @@ impl Pipeline {
                 }
                 None => Vec::new(),
             };
+            if let SpecifierResolution::Resolved { .. } = &resolution {
+                let winner_index = winner_name.as_deref().and_then(|winner| {
+                    self.specifier_reducers
+                        .iter()
+                        .position(|reducer| reducer.name() == winner)
+                });
+                if let Some(index) = winner_index {
+                    if self.specifier_reducers[index]
+                        .keeps_later_resolution(&specifier, &from_path, ctx)
+                    {
+                        if !later_cache.contains_key(key_buf.as_str()) {
+                            let later = self.later_resolution(index, &specifier, &from_path, ctx);
+                            later_cache.insert(key_buf.clone(), later);
+                        }
+                        if let Some(Some(target)) = later_cache.get(key_buf.as_str()) {
+                            if !extra_targets.contains(target) {
+                                extra_targets.push(*target);
+                            }
+                        }
+                    }
+                }
+            }
             let resolution = match resolution {
                 SpecifierResolution::Unresolved if !extra_targets.is_empty() => {
                     SpecifierResolution::Resolved {
@@ -666,6 +689,27 @@ impl Pipeline {
             }
         }
         (SpecifierResolution::Skip, None)
+    }
+
+    fn later_resolution(
+        &self,
+        winner_index: usize,
+        specifier: &str,
+        from_file: &std::path::Path,
+        ctx: &mut ReducerContext<'_>,
+    ) -> Option<FileId> {
+        let winner = self.specifier_reducers[winner_index].name();
+        for reducer in &self.specifier_reducers[winner_index + 1..] {
+            if reducer.name() == winner {
+                continue;
+            }
+            match reducer.resolve_specifier(specifier, from_file, ctx) {
+                SpecifierResolution::Skip => continue,
+                SpecifierResolution::Resolved { file_id } => return Some(file_id),
+                _ => return None,
+            }
+        }
+        None
     }
 }
 

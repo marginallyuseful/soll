@@ -713,7 +713,7 @@ fn split_top_level_alternatives(group: &str) -> Vec<&str> {
 /// single `GlobSet` for efficient multi-pattern matching. Patterns that fail
 /// to compile are silently skipped (invalid patterns should not crash the
 /// reducer — they simply never match).
-fn build_glob_set(patterns: &[String]) -> GlobSet {
+pub(crate) fn build_glob_set(patterns: &[String]) -> GlobSet {
     let mut builder = GlobSetBuilder::new();
     for pattern in patterns {
         for variant in expand_optional_groups(pattern) {

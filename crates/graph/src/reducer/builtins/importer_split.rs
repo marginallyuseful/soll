@@ -76,4 +76,13 @@ impl SpecifierReducer for ForImporters {
         }
         self.inner.resolve_specifier(specifier, from_file, ctx)
     }
+
+    fn keeps_later_resolution(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        ctx: &mut ReducerContext<'_>,
+    ) -> bool {
+        self.inner.keeps_later_resolution(specifier, from_file, ctx)
+    }
 }
