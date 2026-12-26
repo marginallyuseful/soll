@@ -237,6 +237,7 @@ impl LanguageParser for RustParser {
         let mut rust_path_overrides: HashMap<String, Vec<String>> = HashMap::new();
         let mut rust_visibility: HashMap<String, String> = HashMap::new();
         let mut declared_modules: Vec<String> = Vec::new();
+        let mut mod_cfgs: HashMap<String, Vec<Option<String>>> = HashMap::new();
 
         // Collect top-level children into a Vec so we can look back at
         // preceding siblings when processing each annotated item.
@@ -353,9 +354,10 @@ impl LanguageParser for RustParser {
                             rust_visibility.insert(name.to_owned(), vis.clone());
                         }
 
-                        if let Some(cfg_cond) = find_cfg_condition(&attrs, source_bytes) {
-                            rust_cfg.insert(name.to_owned(), cfg_cond);
-                        }
+                        mod_cfgs
+                            .entry(name.to_owned())
+                            .or_default()
+                            .push(find_cfg_condition(&attrs, source_bytes));
 
                         rust_path_overrides
                             .entry(name.to_owned())
@@ -455,6 +457,12 @@ impl LanguageParser for RustParser {
             }
         }
 
+        for (name, conditions) in mod_cfgs {
+            if let Some(condition) = any_condition(conditions) {
+                rust_cfg.insert(name, condition);
+            }
+        }
+
         for module in &declared_modules {
             mark_glob_use_of_declared_module(&mut rust_kinds, module);
         }
@@ -547,6 +555,21 @@ fn inline_mod_declarations(
         }
     }
     found
+}
+
+fn any_condition(conditions: Vec<Option<String>>) -> Option<String> {
+    let mut distinct: Vec<String> = Vec::new();
+    for condition in conditions {
+        let condition = condition?;
+        if !distinct.contains(&condition) {
+            distinct.push(condition);
+        }
+    }
+    match distinct.len() {
+        0 => None,
+        1 => distinct.pop(),
+        _ => Some(format!("any({})", distinct.join(", "))),
+    }
 }
 
 /// Returns the outer attributes of the item at `idx` in `siblings`, in source order.
