@@ -472,18 +472,7 @@ impl RustResolver {
         interner: &mut Interner,
         vfs: &dyn Vfs,
     ) -> Result<ResolvedModule, Diagnostic> {
-        let containing_dir = from_file.parent().unwrap_or(Path::new("."));
-        let mut super_dir = if from_file.file_name().is_some_and(|name| name == "mod.rs") {
-            containing_dir.parent().unwrap_or(containing_dir)
-        } else {
-            containing_dir
-        }
-        .to_path_buf();
-        let mut segments: Vec<&str> = specifier.split("::").collect();
-        while segments.len() > 1 && segments[0] == "super" {
-            super_dir = super_dir.parent().unwrap_or(&super_dir).to_path_buf();
-            segments.remove(0);
-        }
+        let (super_dir, segments) = super_dir_and_segments(specifier, from_file);
         let probed =
             self.probe_segments(&super_dir, &segments, specifier, from_file, interner, vfs);
         if probed.is_ok() || segments != [""] {
@@ -522,6 +511,47 @@ impl RustResolver {
         .into_iter()
         .find(|candidate| vfs.is_file(candidate))
         .map(|candidate| make_source(candidate, interner))
+    }
+
+    pub fn module_file_of_item(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        kind: RustImportKind,
+        vfs: &dyn Vfs,
+    ) -> Option<PathBuf> {
+        match kind {
+            RustImportKind::CrateRelative => self
+                .in_crate_root_tree(from_file)
+                .then(|| self.crate_root.clone()),
+            RustImportKind::SuperRelative => {
+                let (super_dir, _) = super_dir_and_segments(specifier, from_file);
+                self.module_file_of_dir(&super_dir, vfs)
+            }
+            _ => None,
+        }
+    }
+
+    fn in_crate_root_tree(&self, file: &Path) -> bool {
+        let Some(root_dir) = self.crate_root.parent() else {
+            return false;
+        };
+        file.starts_with(root_dir)
+            && !file.starts_with(root_dir.join("bin"))
+            && !self.target_roots.iter().any(|root| root == file)
+    }
+
+    fn module_file_of_dir(&self, dir: &Path, vfs: &dyn Vfs) -> Option<PathBuf> {
+        if self.crate_root.parent() == Some(dir) {
+            return Some(self.crate_root.clone());
+        }
+        let name = dir.file_name()?.to_str()?;
+        let file = dir.with_file_name(format!("{name}.rs"));
+        if vfs.is_file(&file) {
+            return Some(file);
+        }
+        let mod_file = dir.join("mod.rs");
+        vfs.is_file(&mod_file).then_some(mod_file)
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -690,6 +720,22 @@ fn included_module_candidate(
     ]
     .into_iter()
     .find(|candidate| vfs.is_file(candidate))
+}
+
+fn super_dir_and_segments<'s>(specifier: &'s str, from_file: &Path) -> (PathBuf, Vec<&'s str>) {
+    let containing_dir = from_file.parent().unwrap_or(Path::new("."));
+    let mut super_dir = if from_file.file_name().is_some_and(|name| name == "mod.rs") {
+        containing_dir.parent().unwrap_or(containing_dir)
+    } else {
+        containing_dir
+    }
+    .to_path_buf();
+    let mut segments: Vec<&str> = specifier.split("::").collect();
+    while segments.len() > 1 && segments[0] == "super" {
+        super_dir = super_dir.parent().unwrap_or(&super_dir).to_path_buf();
+        segments.remove(0);
+    }
+    (super_dir, segments)
 }
 
 /// Interns `path` and wraps it in [`ResolvedModule::Source`].

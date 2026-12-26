@@ -207,10 +207,34 @@ fn a_path_of_a_crate_outside_the_workspace_adds_no_edge() {
 }
 
 #[test]
-fn a_crate_path_without_a_module_file_adds_no_edge() {
+fn a_crate_path_without_a_module_file_adds_an_edge_to_the_crate_root() {
     let mut outcome = reduce(UNIT, &[("crate::missing::f", "CrateRelative")], &[]);
 
-    assert_eq!(outcome.targets_of(UNIT), Vec::<String>::new());
+    assert_eq!(
+        outcome.targets_of(UNIT),
+        vec!["crates/alpha/src/lib.rs".to_string()]
+    );
+}
+
+#[test]
+fn a_super_path_to_an_item_of_the_parent_module_adds_an_edge_to_the_parent_module_file() {
+    let child = "crates/alpha/src/nested/child.rs";
+    let mut outcome = reduce(child, &[("super::f", "SuperRelative")], &[]);
+
+    assert_eq!(
+        outcome.targets_of(child),
+        vec!["crates/alpha/src/nested/mod.rs".to_string()]
+    );
+}
+
+#[test]
+fn a_super_path_from_a_file_of_the_crate_root_module_adds_an_edge_to_the_crate_root() {
+    let mut outcome = reduce(UNIT, &[("super::ROOT", "SuperRelative")], &[]);
+
+    assert_eq!(
+        outcome.targets_of(UNIT),
+        vec!["crates/alpha/src/lib.rs".to_string()]
+    );
 }
 
 #[test]
