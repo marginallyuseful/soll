@@ -81,7 +81,8 @@ use serde::{Deserialize, Serialize};
 ///   Facts and graphs of v32 are discarded.
 /// - v34: An import of git-ignored build output of a workspace package has an edge to its source.
 ///   Facts and graphs of v33 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 34;
+/// - v35: The version-reader rules of the Cargo selection changed. Facts and graphs of v34 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 35;
 
 /// A single key-value annotation entry in the cached format.
 ///
