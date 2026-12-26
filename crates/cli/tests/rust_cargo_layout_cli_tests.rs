@@ -1300,3 +1300,68 @@ fn lost_filter_soll_root_is_a_member_folder_with_an_explicit_member_below() {
     files.push(file("app/b/tests/inc.rs", MEMBER_TEST));
     soll_root_is_a_member_folder(files);
 }
+
+const WS_DEP_B: &str = "[dependencies]\nb.workspace = true\n";
+
+#[rustfmt::skip]
+const ROWS_WORKSPACE_TRUE_NO_ROOT_TOML: &[Row] = &[
+    ("p/src/dep.rs", "p/src/lib.rs p/tests/it.rs", "package(p); package(p) & binary(it); package(p) & test(/^dep::/)"),
+    ("p/src/lib.rs", "p/tests/it.rs", "package(p); package(p) & binary(it)"),
+    ("p/tests/it.rs", "", "package(p) & binary(it)"),
+    ("r/src/dep.rs", "p/src/lib.rs p/tests/it.rs r/src/lib.rs r/tests/it.rs", "package(p); package(p) & binary(it); package(r); package(r) & binary(it); package(r) & test(/^dep::/)"),
+    ("r/src/lib.rs", "p/src/lib.rs p/tests/it.rs r/tests/it.rs", "package(p); package(p) & binary(it); package(r); package(r) & binary(it)"),
+    ("r/tests/it.rs", "", "package(r) & binary(it)"),
+    ("q/src/dep.rs", "q/src/lib.rs q/tests/it.rs", "package(q); package(q) & binary(it); package(q) & test(/^dep::/)"),
+    ("q/src/lib.rs", "q/tests/it.rs", "package(q); package(q) & binary(it)"),
+    ("q/tests/it.rs", "", "package(q) & binary(it)"),
+];
+
+fn package_with_path_dependency_and_inherited_dependency(prefix: &str) -> Files {
+    let mut files = krate(
+        &format!("{prefix}p"),
+        "p",
+        "[dependencies]\nr = { path = \"../r\" }\nq.workspace = true\n",
+        &["r", "q"],
+    );
+    files.extend(krate(&format!("{prefix}r"), "r", "", &[]));
+    files.extend(krate(&format!("{prefix}q"), "q", "", &[]));
+    files
+}
+
+#[test]
+fn a_package_without_workspace_and_without_root_manifest_resolves_its_path_dependency() {
+    let files = package_with_path_dependency_and_inherited_dependency("");
+    check(files, "", ROWS_WORKSPACE_TRUE_NO_ROOT_TOML);
+}
+
+#[test]
+fn a_manifest_above_the_repository_root_is_not_read() {
+    let mut files = package_with_path_dependency_and_inherited_dependency("repo/");
+    files.push(file(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"repo/p\", \"repo/r\", \"repo/q\"]\n\n[workspace.dependencies]\nq = { path = \"repo/q\" }\n",
+    ));
+    check(files, "repo", ROWS_WORKSPACE_TRUE_NO_ROOT_TOML);
+}
+
+#[test]
+fn a_root_workspace_dependency_keeps_the_edge_of_main() {
+    let mut files = krate("a", "a", WS_DEP_B, &["b"]);
+    files.extend(krate("b", "b", "", &[]));
+    let files = with_manifest(
+        "Cargo.toml",
+        workspace(
+            &["a", "b"],
+            "[workspace.dependencies]\nb = { path = \"b\" }\n",
+            None,
+        ),
+        vec![files],
+    );
+    let repo = committed_with_links(&files, &[], "");
+    let main = inspect_edges(repo.path(), "a/src/lib.rs", true);
+    let head = inspect_edges(repo.path(), "a/src/lib.rs", false);
+    let edge = "a/src/lib.rs -> b/src/lib.rs (b::dep)";
+    assert!(main.contains(edge), "main edges: {main:?}");
+    assert!(head.contains(edge), "head edges: {head:?}");
+    assert!(main.is_subset(&head));
+}
