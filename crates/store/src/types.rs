@@ -100,9 +100,9 @@ use serde::{Deserialize, Serialize};
 ///   discarded.
 /// - v41: An import through a relative alias replacement of a Vite or Vitest config has an edge to
 ///   the file of the replacement. Graphs of v40 are discarded.
-/// - v43: A test has an edge to the snapshot baselines, the image snapshots, the input of a type
+/// - v48: A test has an edge to the snapshot baselines, the image snapshots, the input of a type
 ///   checker and the declared bundle that it reads. Facts and graphs of v41 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 43;
+pub const CACHE_SCHEMA_VERSION: u32 = 48;
 
 /// A single key-value annotation entry in the cached format.
 ///
