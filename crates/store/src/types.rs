@@ -152,7 +152,9 @@ use serde::{Deserialize, Serialize};
 /// - v60: The `rust.path_refs` fact also has a path that starts with a crate name in the argument
 ///   of a macro, in a `macro_rules!` body and in a derive list. Facts and graphs of v59 are
 ///   discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 60;
+/// - v61: A Sass file with `meta.load-css($url: ...)` or `meta.load_css(...)` has the load
+///   specifier in `stylesheet.loads`. Facts and graphs of v60 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 61;
 
 /// A single key-value annotation entry in the cached format.
 ///

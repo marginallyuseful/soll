@@ -1,4 +1,6 @@
-use soll_facts::custom::stylesheet_load_paths::stylesheet_load_paths;
+use soll_facts::custom::stylesheet_load_paths::{
+    names_preprocessor_options, stylesheet_load_paths,
+};
 
 fn entries(source: &str) -> Vec<String> {
     stylesheet_load_paths("vite.config.ts", source)
@@ -41,4 +43,30 @@ fn a_computed_load_path_is_recorded_as_computed() {
 #[test]
 fn a_config_without_load_paths_has_no_annotation() {
     assert!(entries("export default { css: { modules: {} } };\n").is_empty());
+}
+
+#[test]
+fn a_css_key_under_build_or_esbuild_is_no_css_option() {
+    let source = "export default { build: { lib: { entry: { css: entry } } },\n\
+        esbuild: { loader: { css: loader } } };\n";
+    assert!(entries(source).is_empty());
+    assert_eq!(
+        entries("export default { css: shared };\n"),
+        ["!scss:shared"]
+    );
+}
+
+#[test]
+fn only_code_names_preprocessor_options() {
+    let named = |source: &str| names_preprocessor_options("vite.unit.config.ts", source);
+    assert!(!named("// preprocessorOptions\nexport default {};\n"));
+    assert!(!named(
+        "/* preprocessorOptions */ export default { a: 'preprocessorOptions' };\n"
+    ));
+    assert!(named(
+        "export default { css: { preprocessorOptions: {} } };\n"
+    ));
+    assert!(named(
+        "export default [{ css: { 'preprocessorOptions': shared } }];\n"
+    ));
 }

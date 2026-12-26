@@ -17,41 +17,68 @@ use soll_core::normalize_path;
 /// An entry is `<dialect>:<path>` with the path relative to the directory of the config,
 /// or `!<dialect>:<source text>` for a value that is not a static path.
 pub fn stylesheet_load_paths(path: &str, source: &str) -> Vec<String> {
+    visit_config(path, source).entries
+}
+
+/// Returns whether code in a config has a property named `preprocessorOptions`.
+/// A comment or a string with that name gives `false`.
+pub fn names_preprocessor_options(path: &str, source: &str) -> bool {
+    visit_config(path, source).named
+}
+
+fn visit_config<'s>(path: &str, source: &'s str) -> OptionsVisitor<'s> {
     let allocator = Allocator::default();
     let source_type = SourceType::from_path(path).unwrap_or_else(|_| SourceType::ts());
     let parsed = Parser::new(&allocator, source, source_type).parse();
     let mut visitor = OptionsVisitor {
         source,
         entries: Vec::new(),
+        named: false,
+        parents: Vec::new(),
     };
     visitor.visit_program(&parsed.program);
-    visitor.entries
+    visitor
 }
+
+const NOT_CSS_OPTION_PARENTS: [&str; 2] = ["build", "esbuild"];
 
 const TEXT_LIMIT: usize = 80;
 
 struct OptionsVisitor<'s> {
     source: &'s str,
     entries: Vec<String>,
+    named: bool,
+    parents: Vec<String>,
 }
 
 impl<'a> Visit<'a> for OptionsVisitor<'_> {
     fn visit_object_property(&mut self, property: &ObjectProperty<'a>) {
-        match property.key.static_name().as_deref() {
-            Some("preprocessorOptions") => self.read_options(&property.value),
+        let name = property.key.static_name();
+        match name.as_deref() {
+            Some("preprocessorOptions") => {
+                self.named = true;
+                self.read_options(&property.value);
+            }
             Some("css")
-                if matches!(
-                    property.value,
-                    Expression::Identifier(_)
-                        | Expression::StaticMemberExpression(_)
-                        | Expression::CallExpression(_)
-                ) =>
+                if !self
+                    .parents
+                    .iter()
+                    .any(|parent| NOT_CSS_OPTION_PARENTS.contains(&parent.as_str()))
+                    && matches!(
+                        property.value,
+                        Expression::Identifier(_)
+                            | Expression::StaticMemberExpression(_)
+                            | Expression::CallExpression(_)
+                    ) =>
             {
                 self.computed("scss", &property.value);
             }
             _ => {}
         }
+        self.parents
+            .push(name.map_or_else(String::new, |name| name.into_owned()));
         walk::walk_object_property(self, property);
+        self.parents.pop();
     }
 }
 
