@@ -577,3 +577,187 @@ fn relative_import_folder_cli_root_dirs_json_reaches_the_file_in_another_root_di
 fn relative_import_folder_cli_root_dirs_extensionless_reaches_the_file_in_another_root_dir() {
     assert_root_dirs_import_selects_only_the_importer("src/x.ts", "export default 'x';\n", "./x");
 }
+
+const ROOT_DIRS_OPTIONS: &str = r#""compilerOptions": {
+    "rootDirs": ["src", "."],
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "noEmit": true
+  }"#;
+
+fn assert_import_from_a_root_dir_reaches_the_file_at_the_root(
+    config_files: &[(&str, String)],
+    target: &str,
+    content: &str,
+) {
+    let specifier = format!("./{target}");
+    let a_test = format!("import x from '{specifier}';\nx;\n");
+    let mut files: Vec<(&str, &str)> = config_files
+        .iter()
+        .map(|(path, text)| (*path, text.as_str()))
+        .collect();
+    files.extend([
+        (target, content),
+        ("src/a.test.ts", a_test.as_str()),
+        ("src/b.test.ts", "import { y } from './y';\ny;\n"),
+        ("src/y.ts", "export const y = 'y';\n"),
+    ]);
+    let repository = repository(&files);
+
+    let after = selected(repository.path(), target);
+    let expected: BTreeSet<String> = [target.to_string(), "src/a.test.ts".to_string()].into();
+    assert_eq!(after, expected, "src/b.test.ts is the control");
+}
+
+fn extended_config() -> Vec<(&'static str, String)> {
+    vec![
+        (
+            "tsconfig.json",
+            "{ \"extends\": \"./tsconfig.base.json\" }\n".to_string(),
+        ),
+        (
+            "tsconfig.base.json",
+            format!("{{\n  {ROOT_DIRS_OPTIONS}\n}}\n"),
+        ),
+    ]
+}
+
+fn referenced_config() -> Vec<(&'static str, String)> {
+    vec![
+        (
+            "tsconfig.json",
+            "{ \"files\": [], \"references\": [{ \"path\": \"./tsconfig.app.json\" }] }\n"
+                .to_string(),
+        ),
+        (
+            "tsconfig.app.json",
+            format!("{{\n  {ROOT_DIRS_OPTIONS},\n  \"include\": [\"src\"]\n}}\n"),
+        ),
+    ]
+}
+
+fn nested_config() -> Vec<(&'static str, String)> {
+    vec![
+        ("tsconfig.json", format!("{{\n  {ROOT_DIRS_OPTIONS}\n}}\n")),
+        (
+            "src/tsconfig.json",
+            "{ \"extends\": \"../tsconfig.json\" }\n".to_string(),
+        ),
+    ]
+}
+
+fn jsconfig() -> Vec<(&'static str, String)> {
+    vec![("jsconfig.json", format!("{{\n  {ROOT_DIRS_OPTIONS}\n}}\n"))]
+}
+
+#[test]
+fn relative_import_folder_cli_root_dirs_from_extends_reach_the_ts_file_at_the_root() {
+    assert_import_from_a_root_dir_reaches_the_file_at_the_root(
+        &extended_config(),
+        "x.ts",
+        "export default 'x';\n",
+    );
+}
+
+#[test]
+fn relative_import_folder_cli_root_dirs_from_extends_reach_the_json_file_at_the_root() {
+    assert_import_from_a_root_dir_reaches_the_file_at_the_root(
+        &extended_config(),
+        "x.json",
+        "{ \"x\": 1 }\n",
+    );
+}
+
+#[test]
+fn relative_import_folder_cli_root_dirs_from_a_referenced_config_reach_the_ts_file_at_the_root() {
+    assert_import_from_a_root_dir_reaches_the_file_at_the_root(
+        &referenced_config(),
+        "x.ts",
+        "export default 'x';\n",
+    );
+}
+
+#[test]
+fn relative_import_folder_cli_root_dirs_from_a_referenced_config_reach_the_json_file_at_the_root() {
+    assert_import_from_a_root_dir_reaches_the_file_at_the_root(
+        &referenced_config(),
+        "x.json",
+        "{ \"x\": 1 }\n",
+    );
+}
+
+#[test]
+fn relative_import_folder_cli_root_dirs_from_a_nested_config_that_extends_the_parent_reach_the_ts_file_at_the_root(
+) {
+    assert_import_from_a_root_dir_reaches_the_file_at_the_root(
+        &nested_config(),
+        "x.ts",
+        "export default 'x';\n",
+    );
+}
+
+#[test]
+fn relative_import_folder_cli_root_dirs_from_a_nested_config_that_extends_the_parent_reach_the_json_file_at_the_root(
+) {
+    assert_import_from_a_root_dir_reaches_the_file_at_the_root(
+        &nested_config(),
+        "x.json",
+        "{ \"x\": 1 }\n",
+    );
+}
+
+#[test]
+fn relative_import_folder_cli_root_dirs_from_jsconfig_reach_the_ts_file_at_the_root() {
+    assert_import_from_a_root_dir_reaches_the_file_at_the_root(
+        &jsconfig(),
+        "x.ts",
+        "export default 'x';\n",
+    );
+}
+
+#[test]
+fn relative_import_folder_cli_root_dirs_from_jsconfig_reach_the_json_file_at_the_root() {
+    assert_import_from_a_root_dir_reaches_the_file_at_the_root(
+        &jsconfig(),
+        "x.json",
+        "{ \"x\": 1 }\n",
+    );
+}
+
+#[test]
+fn relative_import_folder_cli_unreadable_governing_config_keeps_the_root_file() {
+    assert_import_from_a_root_dir_reaches_the_file_at_the_root(
+        &[("tsconfig.json", "{ \"compilerOptions\": ".to_string())],
+        "x.ts",
+        "export default 'x';\n",
+    );
+}
+
+#[test]
+fn relative_import_folder_cli_unresolvable_extends_keeps_the_root_file() {
+    assert_import_from_a_root_dir_reaches_the_file_at_the_root(
+        &[(
+            "tsconfig.json",
+            "{ \"extends\": \"@acme/missing-config/tsconfig.json\" }\n".to_string(),
+        )],
+        "x.ts",
+        "export default 'x';\n",
+    );
+}
+
+#[test]
+fn relative_import_folder_cli_config_without_root_dirs_does_not_reach_the_file_at_the_root() {
+    let repository = repository(&[
+        (
+            "tsconfig.json",
+            "{ \"compilerOptions\": { \"noEmit\": true } }\n",
+        ),
+        ("x.ts", "export default 'x';\n"),
+        ("src/a.test.ts", "import x from './x.ts';\nx;\n"),
+    ]);
+
+    let after = selected(repository.path(), "x.ts");
+
+    let expected: BTreeSet<String> = ["x.ts".to_string()].into();
+    assert_eq!(after, expected);
+}
