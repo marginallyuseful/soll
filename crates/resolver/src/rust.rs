@@ -54,7 +54,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use soll_core::vfs::Vfs;
 use soll_core::{Diagnostic, ErrorCode, FileId, Interner};
@@ -176,6 +176,21 @@ pub struct RustResolver {
     dep_scope: DepScope,
 
     path_loaded_files: Arc<HashSet<PathBuf>>,
+
+    lib_entries: LibEntries,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct LibEntries(Arc<Mutex<HashMap<PathBuf, Option<PathBuf>>>>);
+
+impl LibEntries {
+    fn entry_of(&self, crate_dir: &Path, vfs: &dyn Vfs) -> Option<PathBuf> {
+        let mut entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        entries
+            .entry(crate_dir.to_path_buf())
+            .or_insert_with(|| custom_lib_entry(crate_dir, vfs))
+            .clone()
+    }
 }
 
 impl RustResolver {
@@ -199,7 +214,13 @@ impl RustResolver {
             workspace_crates: workspace_crates.into(),
             dep_scope,
             path_loaded_files: Arc::default(),
+            lib_entries: LibEntries::default(),
         }
+    }
+
+    pub fn with_lib_entries(mut self, lib_entries: LibEntries) -> Self {
+        self.lib_entries = lib_entries;
+        self
     }
 
     /// Declares the Cargo target roots of the package so that `mod` and
@@ -333,7 +354,7 @@ impl RustResolver {
             }
         }
 
-        if let Some(candidate) = custom_lib_entry(crate_dir, vfs) {
+        if let Some(candidate) = self.lib_entries.entry_of(crate_dir, vfs) {
             return Ok(make_source(candidate, interner));
         }
 
@@ -695,7 +716,7 @@ impl Resolve for RustResolver {
                     return Ok(make_source(candidate, interner));
                 }
             }
-            if let Some(candidate) = custom_lib_entry(crate_root_dir, vfs) {
+            if let Some(candidate) = self.lib_entries.entry_of(crate_root_dir, vfs) {
                 return Ok(make_source(candidate, interner));
             }
         }
