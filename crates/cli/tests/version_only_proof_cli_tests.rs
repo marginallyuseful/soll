@@ -173,25 +173,31 @@ fn version_bump_selection_for_task(
 }
 
 fn assert_kept_in_both_tasks(files: Vec<(String, String)>, expected: &[&str]) {
+    let mut failures = Vec::new();
     for task in [Some("test"), None] {
         let selected = version_bump_selection_for_task(files.clone(), task);
         for file in expected {
-            assert!(
-                selected.contains(*file),
-                "{file} is missing for task {task:?} in {selected:?}"
-            );
+            if !selected.contains(*file) {
+                failures.push(format!(
+                    "{file} is missing for task {task:?} in {selected:?}"
+                ));
+            }
         }
     }
+    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 fn assert_dropped_in_both_tasks(files: Vec<(String, String)>, dropped: &str) {
+    let mut failures = Vec::new();
     for task in [Some("test"), None] {
         let selected = version_bump_selection_for_task(files.clone(), task);
-        assert!(
-            !selected.contains(dropped),
-            "{dropped} is selected for task {task:?} in {selected:?}"
-        );
+        if selected.contains(dropped) {
+            failures.push(format!(
+                "{dropped} is selected for task {task:?} in {selected:?}"
+            ));
+        }
     }
+    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 fn assert_selects(selected: &BTreeSet<String>, expected: &[&str]) {
@@ -514,6 +520,66 @@ fn a_trait_call_that_reads_a_lock_keeps_the_member() {
 fn a_re_export_that_is_not_a_read_name_does_not_keep_an_unrelated_member() {
     let files = lock_reader_in_c("pub use std::collections::BTreeMap as Map;");
     assert_dropped_in_both_tasks(files, "c/src/lib.rs");
+}
+
+#[test]
+fn a_re_export_of_a_std_name_that_cannot_read_a_file_does_not_keep_an_unrelated_member() {
+    for line in [
+        "pub use std::io::SeekFrom;",
+        "pub use std::io::ErrorKind;",
+        "pub use std::io::Error;",
+        "pub use std::io::Result;",
+        "pub use std::io::SeekFrom as Whence;",
+        "pub use std::io::{Error, ErrorKind, Result, SeekFrom};",
+        "pub(crate) use std::io::SeekFrom;",
+    ] {
+        assert_dropped_in_both_tasks(lock_reader_in_c(line), "c/src/lib.rs");
+    }
+}
+
+#[test]
+fn a_re_export_of_a_std_name_that_can_read_a_file_keeps_the_member() {
+    for line in [
+        "pub use std::fs::File;",
+        "pub use std::fs::OpenOptions;",
+        "pub use std::io::Read;",
+        "pub use std::io::BufRead;",
+        "pub use std::io::BufReader;",
+        "pub use std::fs::File as F;",
+        "pub use std::io::Read as R;",
+        "pub use std::io::{SeekFrom, BufReader};",
+    ] {
+        assert_kept_in_both_tasks(lock_reader_in_c(line), &["c/src/lib.rs"]);
+    }
+}
+
+#[test]
+fn a_type_that_another_file_re_exports_under_an_alias_keeps_the_member_for_a_value_mention() {
+    let files = with(
+        workspace(),
+        &[
+            (
+                "c/src/lib.rs",
+                &format!(
+                    "mod r;\n\n#[test]\nfn t() {{\n    let _ = {LOCK_PATH}.into_iter().map(r::F::open).count();\n}}\n"
+                ),
+            ),
+            ("c/src/r.rs", "pub use std::fs::File as F;\n"),
+        ],
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_member_that_main_keeps_for_its_version_read_stays_kept_with_a_seek_re_export() {
+    let files = with(
+        workspace(),
+        &[(
+            "c/src/lib.rs",
+            &format!("pub use std::io::SeekFrom;\n{READS_VERSION}{TEST}"),
+        )],
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
 }
 
 #[test]
