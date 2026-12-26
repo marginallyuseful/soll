@@ -1426,6 +1426,39 @@ fn rule3_a_dependent_that_reads_the_lock_file_is_selected_for_the_version_of_a_m
 }
 
 #[test]
+fn rule3_a_dependent_with_a_lock_file_name_as_data_is_not_selected_for_the_version_of_a_member() {
+    selects_from(
+        &[
+            without_reader(COREL_LIB),
+            edit(
+                APP_LIB,
+                VERSION_READER,
+                "pub const TYPES: &[(&str, &[&str])] = &[(\"toml\", &[\"*.toml\", \"Cargo.lock\"])];\n\npub fn skips(name: &str) -> bool {\n    name.ends_with(\"Cargo.lock\")\n}\n",
+            ),
+        ],
+        &corelib_version_bump(),
+        &[],
+    );
+}
+
+#[test]
+fn rule3_control_a_dependent_with_a_macro_that_includes_the_lock_file_is_selected_for_the_version_of_a_member(
+) {
+    selects_from(
+        &[
+            without_reader(COREL_LIB),
+            edit(
+                APP_LIB,
+                VERSION_READER,
+                "macro_rules! lock {\n    ($p:literal) => {\n        include_str!($p)\n    };\n}\n\npub const LOCK: &str = lock!(\"../../Cargo.lock\");\n",
+            ),
+        ],
+        &corelib_version_bump(),
+        &["app"],
+    );
+}
+
+#[test]
 fn rule3_reader_env_of_the_package_version() {
     corelib_bump_selects_with_reader(VERSION_READER);
 }
