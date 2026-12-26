@@ -10,12 +10,14 @@ use soll_facts::custom::rust_path_refs::{
     BIN_EXE_KIND, BIN_EXE_PREFIX, RUST_PATH_REFS, RUST_TREE_ITEMS,
 };
 use soll_facts::types::FileFact;
+use soll_parser::rust::{inline_segment_parts, NESTED_MOD_SPECIFIER_PREFIX};
 use soll_resolver::cargo_targets::{cargo_targets, package_dir_of, TargetKind};
 use soll_resolver::rust::{DepScope, RustImportKind, RustResolver};
 use soll_resolver::types::ResolvedModule;
 
 use crate::reducer::builtins::rust::{
     topology_with_member_packages, workspace_crates_of, CrateInfo, CrateMap, RUST_KIND,
+    RUST_PATH_OVERRIDE,
 };
 use crate::reducer::traits::GraphReducer;
 use crate::reducer::types::ReducerContext;
@@ -49,6 +51,10 @@ impl GraphReducer for RustPathEdgeReducer {
     }
 
     fn reduce(&self, ctx: &mut ReducerContext<'_>) {
+        let has_path_modules = ctx.facts.iter().any(|(_, fact)| {
+            fact.category == FileCategory::Source(Language::Rust)
+                && fact.annotations.has(&RUST_PATH_OVERRIDE)
+        });
         let mut pending: Vec<Pending> = ctx
             .facts
             .iter()
@@ -57,7 +63,7 @@ impl GraphReducer for RustPathEdgeReducer {
                 let refs: HashMap<String, String> =
                     fact.annotations.get(&RUST_PATH_REFS).unwrap_or_default();
                 let mut refs: Vec<(String, String)> = refs.into_iter().collect();
-                refs.extend(unresolved_crate_uses(ctx, fact));
+                refs.extend(crate_uses(ctx, fact, has_path_modules));
                 refs.sort();
                 refs.dedup();
                 if refs.is_empty() {
@@ -86,6 +92,7 @@ impl GraphReducer for RustPathEdgeReducer {
                     &Crates {
                         maps: [&crate_map, &member_map],
                         member_topology: &member_topology,
+                        has_path_modules,
                     },
                     &mut resolvers,
                     &mut trees,
@@ -97,11 +104,15 @@ impl GraphReducer for RustPathEdgeReducer {
     }
 }
 
-fn unresolved_crate_uses(ctx: &ReducerContext<'_>, fact: &FileFact) -> Vec<(String, String)> {
+fn crate_uses(
+    ctx: &ReducerContext<'_>,
+    fact: &FileFact,
+    has_path_modules: bool,
+) -> Vec<(String, String)> {
     let kinds: HashMap<String, String> = fact.annotations.get(&RUST_KIND).unwrap_or_default();
     ctx.graph
         .imports(fact.file_id)
-        .filter(|edge| edge.kind == EdgeKind::Unresolved)
+        .filter(|edge| has_path_modules || edge.kind == EdgeKind::Unresolved)
         .filter_map(|edge| ctx.interner.get(edge.raw_specifier?.0))
         .filter_map(|specifier| {
             let module = specifier.strip_suffix("::*").unwrap_or(specifier);
@@ -117,6 +128,7 @@ fn unresolved_crate_uses(ctx: &ReducerContext<'_>, fact: &FileFact) -> Vec<(Stri
 struct Crates<'a> {
     maps: [&'a CrateMap; 2],
     member_topology: &'a WorkspaceTopology,
+    has_path_modules: bool,
 }
 
 fn owning_crate<'a>(
@@ -154,19 +166,28 @@ fn add_edges(
         } else if kind == USE_KIND {
             used_module_files(ctx, crate_info, path, &from_abs, resolver, trees)
         } else {
-            classify(path, kind, crates).map_or_else(Vec::new, |(kind, specifier)| {
-                match resolver.resolve_with_kind(
-                    specifier,
-                    &from_abs,
-                    kind,
-                    None,
-                    ctx.interner,
-                    ctx.vfs,
-                ) {
-                    Ok(ResolvedModule::Source { path, .. }) => vec![path],
-                    _ => item_owners(ctx, crate_info, specifier, &from_abs, kind, resolver, trees),
-                }
-            })
+            let mut found =
+                classify(path, kind, crates).map_or_else(Vec::new, |(kind, specifier)| {
+                    match resolver.resolve_with_kind(
+                        specifier,
+                        &from_abs,
+                        kind,
+                        None,
+                        ctx.interner,
+                        ctx.vfs,
+                    ) {
+                        Ok(ResolvedModule::Source { path, .. }) => vec![path],
+                        _ => item_owners(
+                            ctx, crate_info, specifier, &from_abs, kind, resolver, trees,
+                        ),
+                    }
+                });
+            if owners.has_path_modules && kind == "CrateRelative" {
+                found.extend(used_module_files(
+                    ctx, crate_info, path, &from_abs, resolver, trees,
+                ));
+            }
+            found
         };
         for path in resolved {
             let Some(rel) = RootRelativePath::from_absolute(&normalize_path(&path), ctx.root)
@@ -223,28 +244,13 @@ fn module_file_of_path(
     let mut start = 0;
     let mut hops = 0;
     while start < segments.len() {
-        let kinds: HashMap<String, String> = ctx
-            .facts
-            .get(current)?
-            .annotations
-            .get(&RUST_KIND)
-            .unwrap_or_default();
+        let declared = declared_modules(ctx, current)?;
         let next = (start + 1..=segments.len()).rev().find_map(|end| {
             let path = segments[start..end].join("::");
-            [path.clone(), format!("mod {path}")]
-                .into_iter()
-                .filter(|name| kinds.get(name).map(String::as_str) == Some("ModDeclaration"))
-                .find_map(|name| {
-                    ctx.graph
-                        .imports(current)
-                        .filter(|edge| edge.kind == EdgeKind::Resolved)
-                        .find(|edge| {
-                            edge.raw_specifier
-                                .and_then(|id| ctx.interner.get(id.0))
-                                .is_some_and(|raw| raw == name)
-                        })
-                        .map(|edge| (end, edge.to))
-                })
+            declared
+                .iter()
+                .find(|(name, _)| *name == path)
+                .map(|(_, to)| (end, *to))
         });
         let Some((end, to)) = next else {
             break;
@@ -258,6 +264,36 @@ fn module_file_of_path(
     }
     let path = ctx.interner.get(current.0)?;
     Some(ctx.root.join(path))
+}
+
+fn declared_modules(ctx: &ReducerContext<'_>, file: FileId) -> Option<Vec<(String, FileId)>> {
+    let kinds: HashMap<String, String> = ctx
+        .facts
+        .get(file)?
+        .annotations
+        .get(&RUST_KIND)
+        .unwrap_or_default();
+    Some(
+        ctx.graph
+            .imports(file)
+            .filter(|edge| edge.kind == EdgeKind::Resolved)
+            .filter_map(|edge| {
+                let raw = ctx.interner.get(edge.raw_specifier?.0)?;
+                (kinds.get(raw).map(String::as_str) == Some("ModDeclaration"))
+                    .then(|| (module_name(raw), edge.to))
+            })
+            .collect(),
+    )
+}
+
+fn module_name(specifier: &str) -> String {
+    let path = specifier
+        .strip_prefix(NESTED_MOD_SPECIFIER_PREFIX)
+        .unwrap_or(specifier);
+    path.split("::")
+        .map(|segment| inline_segment_parts(segment).0)
+        .collect::<Vec<_>>()
+        .join("::")
 }
 
 fn item_owners(
