@@ -788,3 +788,254 @@ fn relative_import_folder_cli_root_dirs_entry_with_parent_segments_inside_the_re
         "export default 'x';\n",
     );
 }
+
+const SRC_GEN_TSCONFIG: &str = r#"{ "compilerOptions": { "rootDirs": ["src", "gen"], "allowImportingTsExtensions": true, "noEmit": true } }
+"#;
+
+fn assert_own_folder_wins_over_the_other_root(
+    specifier: &str,
+    own: &str,
+    other: &str,
+    extra: &[(&str, &str)],
+) {
+    let importer = format!("import {{ x }} from '{specifier}';\nx;\n");
+    assert_own_folder_wins_for_importer(&importer, own, other, extra);
+}
+
+fn assert_own_folder_wins_for_importer(
+    importer: &str,
+    own: &str,
+    other: &str,
+    extra: &[(&str, &str)],
+) {
+    let mut files = vec![
+        ("tsconfig.json", SRC_GEN_TSCONFIG),
+        ("src/a.test.ts", importer),
+        (own, "export const x = 'own';\n"),
+        (other, "export const x = 'other';\n"),
+    ];
+    files.extend_from_slice(extra);
+    let repository = repository(&files);
+
+    let after_own = selected(repository.path(), own);
+    assert!(
+        after_own.contains("src/a.test.ts"),
+        "src/a.test.ts imports {own}: {after_own:?}"
+    );
+    let after_other = selected(repository.path(), other);
+    assert!(
+        !after_other.contains("src/a.test.ts"),
+        "src/a.test.ts imports {own}, not {other}: {after_other:?}"
+    );
+}
+
+#[test]
+fn relative_import_folder_cli_own_index_ts_wins_over_a_file_in_another_root_dir() {
+    assert_own_folder_wins_over_the_other_root("./x", "src/x/index.ts", "gen/x.ts", &[]);
+}
+
+#[test]
+fn relative_import_folder_cli_own_index_tsx_wins_over_a_file_in_another_root_dir() {
+    assert_own_folder_wins_over_the_other_root("./x", "src/x/index.tsx", "gen/x.ts", &[]);
+}
+
+#[test]
+fn relative_import_folder_cli_own_index_js_wins_over_a_file_in_another_root_dir() {
+    assert_own_folder_wins_over_the_other_root("./x", "src/x/index.js", "gen/x.ts", &[]);
+}
+
+#[test]
+fn relative_import_folder_cli_own_package_main_wins_over_a_file_in_another_root_dir() {
+    assert_own_folder_wins_over_the_other_root(
+        "./x",
+        "src/x/main.ts",
+        "gen/x.ts",
+        &[("src/x/package.json", r#"{ "main": "main.ts" }"#)],
+    );
+}
+
+#[test]
+fn relative_import_folder_cli_own_index_wins_for_a_type_import_over_a_file_in_another_root_dir() {
+    assert_own_folder_wins_for_importer(
+        "import type { x } from './x';\nexport type { x };\n",
+        "src/x/index.ts",
+        "gen/x.ts",
+        &[],
+    );
+}
+
+#[test]
+fn relative_import_folder_cli_own_ts_file_wins_for_a_js_specifier_over_a_file_in_another_root_dir()
+{
+    assert_own_folder_wins_over_the_other_root("./x.js", "src/x.ts", "gen/x.js", &[]);
+}
+
+#[test]
+fn relative_import_folder_cli_own_tsx_file_wins_for_a_js_specifier_over_a_file_in_another_root_dir()
+{
+    assert_own_folder_wins_over_the_other_root("./x.js", "src/x.tsx", "gen/x.js", &[]);
+}
+
+#[test]
+fn relative_import_folder_cli_own_tsx_file_wins_for_a_jsx_specifier_over_a_file_in_another_root_dir(
+) {
+    assert_own_folder_wins_over_the_other_root("./x.jsx", "src/x.tsx", "gen/x.jsx", &[]);
+}
+
+#[test]
+fn relative_import_folder_cli_own_mts_file_wins_for_an_mjs_specifier_over_a_file_in_another_root_dir(
+) {
+    assert_own_folder_wins_over_the_other_root("./x.mjs", "src/x.mts", "gen/x.mjs", &[]);
+}
+
+#[test]
+fn relative_import_folder_cli_own_source_of_a_compiled_path_wins_over_a_file_in_another_root_dir() {
+    let repository = repository(&[
+        (
+            "tsconfig.json",
+            r#"{ "compilerOptions": { "rootDirs": [".", "gen"], "noEmit": true } }"#,
+        ),
+        (
+            "tsconfig.build.json",
+            r#"{ "compilerOptions": { "outDir": "dist", "rootDir": "src" } }"#,
+        ),
+        (".gitignore", "/dist/\n"),
+        ("a.test.ts", "import { x } from './dist/x.js';\nx;\n"),
+        ("src/x.ts", "export const x = 'own';\n"),
+        ("gen/dist/x.js", "export const x = 'other';\n"),
+    ]);
+
+    let after_own = selected(repository.path(), "src/x.ts");
+    assert!(
+        after_own.contains("a.test.ts"),
+        "a.test.ts imports the build output of src/x.ts: {after_own:?}"
+    );
+    let after_other = selected(repository.path(), "gen/dist/x.js");
+    assert!(
+        !after_other.contains("a.test.ts"),
+        "a.test.ts imports the build output of src/x.ts, not gen/dist/x.js: {after_other:?}"
+    );
+}
+
+fn assert_config_with_root_dirs_keeps_the_root_file(config_files: &[(&str, &str)]) {
+    let files: Vec<(&str, String)> = config_files
+        .iter()
+        .map(|(path, text)| (*path, (*text).to_string()))
+        .collect();
+    assert_import_from_a_root_dir_reaches_the_file_at_the_root(
+        &files,
+        "x.ts",
+        "export default 'x';\n",
+    );
+}
+
+#[test]
+fn relative_import_folder_cli_root_dirs_only_in_an_unreferenced_build_config_keep_the_root_file() {
+    assert_config_with_root_dirs_keeps_the_root_file(&[
+        ("tsconfig.json", "{ \"compilerOptions\": {} }\n"),
+        (
+            "tsconfig.build.json",
+            "{ \"extends\": \"./tsconfig.json\", \"compilerOptions\": { \"rootDirs\": [\".\", \"src\"] } }\n",
+        ),
+    ]);
+}
+
+#[test]
+fn relative_import_folder_cli_root_dirs_only_in_a_test_config_keep_the_root_file() {
+    assert_config_with_root_dirs_keeps_the_root_file(&[(
+        "tsconfig.test.json",
+        "{ \"compilerOptions\": { \"rootDirs\": [\".\", \"src\"] } }\n",
+    )]);
+}
+
+#[test]
+fn relative_import_folder_cli_root_dirs_in_the_root_config_keep_the_root_file_for_a_nested_config_without_extends(
+) {
+    assert_config_with_root_dirs_keeps_the_root_file(&[
+        (
+            "tsconfig.json",
+            "{ \"compilerOptions\": { \"rootDirs\": [\".\", \"src\"] } }\n",
+        ),
+        ("src/tsconfig.json", "{ \"compilerOptions\": {} }\n"),
+    ]);
+}
+
+#[test]
+fn relative_import_folder_cli_root_dirs_of_a_reference_that_omits_the_importer_keep_the_root_file()
+{
+    assert_config_with_root_dirs_keeps_the_root_file(&[
+        (
+            "tsconfig.json",
+            "{ \"files\": [], \"references\": [{ \"path\": \"./tsconfig.app.json\" }] }\n",
+        ),
+        (
+            "tsconfig.app.json",
+            "{ \"compilerOptions\": { \"rootDirs\": [\".\", \"src\"] }, \"include\": [\"lib\"] }\n",
+        ),
+    ]);
+}
+
+#[test]
+fn relative_import_folder_cli_nested_root_dirs_use_the_longest_root_of_the_candidate() {
+    let repository = repository(&[
+        (
+            "tsconfig.json",
+            r#"{ "compilerOptions": { "rootDirs": ["src", "src/sub", "gen"], "noEmit": true } }"#,
+        ),
+        ("src/a.test.ts", "import { x } from './sub/x';\nx;\n"),
+        ("gen/x.ts", "export const x = 'x';\n"),
+        ("gen/sub/x.ts", "export const x = 'sub';\n"),
+    ]);
+
+    let after_short = selected(repository.path(), "gen/x.ts");
+    assert!(
+        after_short.contains("src/a.test.ts"),
+        "src/sub/x maps to gen/x.ts: {after_short:?}"
+    );
+    let after_long = selected(repository.path(), "gen/sub/x.ts");
+    assert!(
+        !after_long.contains("src/a.test.ts"),
+        "src/sub/x does not map to gen/sub/x.ts: {after_long:?}"
+    );
+}
+
+#[test]
+fn relative_import_folder_cli_ignored_own_file_wins_over_a_file_in_another_root_dir() {
+    let repository = repository(&[
+        ("tsconfig.json", SRC_GEN_TSCONFIG),
+        (".gitignore", "src/x.ts\n"),
+        ("src/a.test.ts", "import { x } from './x.ts';\nx;\n"),
+        ("gen/x.ts", "export const x = 'other';\n"),
+    ]);
+    std::fs::write(
+        repository.path().join("src/x.ts"),
+        "export const x = 'own';\n",
+    )
+    .expect("an ignored file");
+
+    let after_other = selected(repository.path(), "gen/x.ts");
+    assert!(
+        !after_other.contains("src/a.test.ts"),
+        "src/a.test.ts imports the ignored src/x.ts, not gen/x.ts: {after_other:?}"
+    );
+}
+
+#[test]
+fn relative_import_folder_cli_untracked_own_file_wins_over_a_file_in_another_root_dir() {
+    let repository = repository(&[
+        ("tsconfig.json", SRC_GEN_TSCONFIG),
+        ("src/a.test.ts", "import { x } from './x.ts';\nx;\n"),
+        ("gen/x.ts", "export const x = 'other';\n"),
+    ]);
+    std::fs::write(
+        repository.path().join("src/x.ts"),
+        "export const x = 'own';\n",
+    )
+    .expect("an untracked file");
+
+    let after_other = selected(repository.path(), "gen/x.ts");
+    assert!(
+        !after_other.contains("src/a.test.ts"),
+        "src/a.test.ts imports the untracked src/x.ts, not gen/x.ts: {after_other:?}"
+    );
+}
