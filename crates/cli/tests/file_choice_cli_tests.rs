@@ -101,6 +101,10 @@ fn fixture_files() -> Vec<(String, String)> {
         ("src/cjsjsx.cjs".into(), SOURCE.into()),
         ("src/ctstsx.tsx".into(), SOURCE.into()),
         ("src/ctstsx.cts".into(), SOURCE.into()),
+        ("src/styled.ts".into(), "import \"./styled.css\";\nexport const value = 1;\n".into()),
+        ("src/styled.js".into(), SOURCE.into()),
+        ("src/styled.css".into(), "@import \"./styled-base.css\";\n.styled {}\n".into()),
+        ("src/styled-base.css".into(), ".base {}\n".into()),
     ];
     for (test, specifier) in [
         ("test/literal.test.ts", "../src/literal.js"),
@@ -131,6 +135,7 @@ fn fixture_files() -> Vec<(String, String)> {
         ("test/cjstsx.test.ts", "../src/cjstsx"),
         ("test/cjsjsx.test.ts", "../src/cjsjsx"),
         ("test/ctstsx.test.ts", "../src/ctstsx"),
+        ("test/styled.test.ts", "../src/styled"),
     ] {
         files.push((test.into(), importer(specifier)));
     }
@@ -437,4 +442,12 @@ fn extensionless_import_keeps_the_edge_that_main_resolves_with_jest() {
         assert_selects_with(extra, "src/cjsjsx.jsx", "test/cjsjsx.test.ts");
         assert_selects_with(extra, "src/ctstsx.tsx", "test/ctstsx.test.ts");
     }
+}
+
+#[test]
+fn stylesheet_edges_stay_beside_the_sibling_script_edge() {
+    assert_selects("src/styled.css", "test/styled.test.ts");
+    assert_selects("src/styled-base.css", "test/styled.test.ts");
+    assert_selects("src/styled.ts", "test/styled.test.ts");
+    assert_selects("src/styled.js", "test/styled.test.ts");
 }
