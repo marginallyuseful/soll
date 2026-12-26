@@ -247,3 +247,38 @@ fn a_declared_path_dependency_keeps_its_target_when_another_table_names_the_crat
         vec![SHARED_LIB]
     );
 }
+
+#[test]
+fn a_target_table_dependency_that_a_root_workspace_resolves_keeps_its_edge() {
+    let repository = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let root = repository.path();
+    write(
+        root,
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"app/crates/app\", \"shared/crates/shared\"]\nresolver = \"2\"\n",
+    );
+    write(
+        root,
+        "app/crates/app/Cargo.toml",
+        &format!(
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [target.'cfg(unix)'.dependencies]\nshared = {{ path = \"{SHARED_PATH}\" }}\n"
+        ),
+    );
+    write(root, APP_LIB, USES_SHARED);
+    write(
+        root,
+        "shared/crates/shared/Cargo.toml",
+        "[package]\nname = \"shared\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    write(root, SHARED_LIB, "pub fn value() -> u32 {\n    1\n}\n");
+    git(root, &["init", "-q"]);
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "synthetic fixture"]);
+
+    assert_eq!(resolved_targets(root, APP_LIB), vec![SHARED_LIB]);
+    assert_eq!(
+        affected_files(root, SHARED_LIB),
+        vec![APP_LIB.to_string(), SHARED_LIB.to_string()]
+    );
+}
