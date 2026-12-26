@@ -70,17 +70,6 @@ fn with(mut files: Vec<(String, String)>, extra: &[(&str, &str)]) -> Vec<(String
     files
 }
 
-fn bumped_lock() -> String {
-    lock(
-        &[
-            ("a", "0.2.0", &[]),
-            ("b", "0.1.0", &["a"]),
-            ("c", "0.1.0", &[]),
-        ],
-        &[],
-    )
-}
-
 fn git(root: &Path, args: &[&str]) {
     let output = Command::new("git")
         .args(args)
