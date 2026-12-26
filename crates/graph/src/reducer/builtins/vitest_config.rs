@@ -1118,3 +1118,108 @@ fn find_config_in_dir(dir: &str, file_set: &FxHashSet<String>) -> Option<String>
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    fn open_dirs(count: usize) -> Vec<String> {
+        (0..count).map(|k| format!("packages/p{k}")).collect()
+    }
+
+    fn candidates_for(dirs: &[String], files: &[String]) -> Vec<Vec<usize>> {
+        let open_indices: Vec<(usize, &str)> = dirs
+            .iter()
+            .enumerate()
+            .map(|(index, dir)| (index, dir.as_str()))
+            .collect();
+        let config_dir_index = FxHashMap::default();
+        let package_dir_index = FxHashMap::default();
+        let candidates = Candidates {
+            single_config: false,
+            all_config_indices: &[],
+            config_dir_index: &config_dir_index,
+            package_dir_index: &package_dir_index,
+            open_indices: &open_indices,
+        };
+        files.iter().map(|file| candidates.for_file(file)).collect()
+    }
+
+    fn files_of(dirs: &[String]) -> Vec<String> {
+        dirs.iter()
+            .flat_map(|dir| (0..5).map(move |f| format!("{dir}/a{f}.test.mjs")))
+            .collect()
+    }
+
+    fn best_of_five(dirs: &[String]) -> Duration {
+        let files = files_of(dirs);
+        (0..5)
+            .map(|_| {
+                let start = Instant::now();
+                let found = candidates_for(dirs, &files);
+                let elapsed = start.elapsed();
+                assert_eq!(found.len(), files.len());
+                elapsed
+            })
+            .min()
+            .expect("five runs")
+    }
+
+    #[test]
+    fn open_config_lookup_grows_linearly_with_the_config_count() {
+        let small = best_of_five(&open_dirs(800));
+        let large = best_of_five(&open_dirs(3200));
+        let ratio = large.as_secs_f64() / small.as_secs_f64();
+        assert!(
+            ratio < 8.0,
+            "4 times the configs took {ratio:.1} times as long ({small:?} to {large:?})"
+        );
+    }
+
+    #[test]
+    fn open_config_in_a_parent_folder_is_a_candidate() {
+        let dirs = vec!["packages".to_owned()];
+        let found = candidates_for(&dirs, &["packages/p0/src/a.test.ts".to_owned()]);
+        assert_eq!(found, vec![vec![0]]);
+    }
+
+    #[test]
+    fn open_config_in_the_same_folder_is_a_candidate() {
+        let dirs = vec!["packages/p0".to_owned()];
+        let found = candidates_for(&dirs, &["packages/p0/a.test.ts".to_owned()]);
+        assert_eq!(found, vec![vec![0]]);
+    }
+
+    #[test]
+    fn open_config_in_a_sibling_folder_is_not_a_candidate() {
+        let dirs = vec!["packages/p0".to_owned(), "packages/p01".to_owned()];
+        let found = candidates_for(
+            &dirs,
+            &[
+                "packages/p1/a.test.ts".to_owned(),
+                "packages/p01/a.test.ts".to_owned(),
+            ],
+        );
+        assert_eq!(found, vec![vec![], vec![1]]);
+    }
+
+    #[test]
+    fn open_config_of_the_root_folder_is_a_candidate_for_every_file() {
+        let dirs = vec![String::new()];
+        let found = candidates_for(&dirs, &["a.test.ts".to_owned(), "x/y/b.test.ts".to_owned()]);
+        assert_eq!(found, vec![vec![0], vec![0]]);
+    }
+
+    #[test]
+    fn open_configs_keep_the_order_of_their_index() {
+        let dirs = vec![
+            "packages/p0".to_owned(),
+            String::new(),
+            "packages".to_owned(),
+        ];
+        let found = candidates_for(&dirs, &["packages/p0/a.test.ts".to_owned()]);
+        assert_eq!(found, vec![vec![0, 1, 2]]);
+    }
+}
