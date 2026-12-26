@@ -65,8 +65,9 @@ pub struct TsconfigDepReducer;
 fn deleted_json_contents(root: &Path, ctx: &ReducerContext<'_>) -> Vec<(PathBuf, String)> {
     ctx.graph
         .nodes_by_path()
-        .filter(|n| n.path.as_str().ends_with(".json"))
-        .map(|n| root.join(n.path.as_str()))
+        .map(|n| n.path.as_str())
+        .filter(|path| path.ends_with(".json") || Path::new(path).extension().is_none())
+        .map(|path| root.join(path))
         .filter(|path| std::fs::symlink_metadata(path).is_err())
         .filter_map(|path| {
             let content = ctx.vfs.read_to_string(&path).ok()?;
