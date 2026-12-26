@@ -795,11 +795,14 @@ fn a_tracked_path_of_the_watch_option_is_linked_without_a_warning() {
 }
 
 #[test]
-fn an_optional_env_file_has_no_warning() {
-    let others = [("scripts/gen.js", JS)];
+fn an_optional_env_file_has_no_warning_and_keeps_its_edge() {
+    let others = [("scripts/gen.js", JS), ("scripts/local.env", "A=1\n")];
     assert_no_warning(
         "node --env-file-if-exists scripts/nope scripts/gen",
         None,
-        &others,
+        &others[..1],
     );
+    let run = "node --env-file-if-exists scripts/local.env scripts/gen";
+    assert_no_warning(run, None, &others);
+    assert_selects(run, &others, "scripts/local.env", true);
 }
