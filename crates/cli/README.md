@@ -107,7 +107,7 @@ The base is `--base`, or `HEAD`, or the parent of `HEAD` when `HEAD` has the cha
    The version line of a path package that is not a member of a read workspace selects its dependents.
 2. `Cargo.toml`: a changed requirement, feature, `default-features`, `optional`, rename, `git`, `path` or `[workspace.dependencies]` entry starts at that dependency.
    Features unify over the workspace, so the walk selects all members that reach the dependency, also when `Cargo.lock` does not change.
-   A change of `features` or `default-features`, a dependency that is added or removed, and a `dep/feature` entry of a `[features]` table can enable features on the packages below the dependency.
+   A change of `features` or `default-features`, a dependency that is added or removed, and a `dep/feature` entry of a `[features]` table, also when the entry is reached through other features of the member, can enable features on the packages below the dependency.
    So the walk also starts at each package below the dependency, in the base graph and in the head graph.
    A workspace without a `Cargo.lock` does not know these packages for a registry dependency, and a change of that kind selects every test.
    An entry of `[workspace.dependencies]` that no member inherits does not start a walk.
