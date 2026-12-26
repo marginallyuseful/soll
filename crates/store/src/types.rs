@@ -118,7 +118,10 @@ use serde::{Deserialize, Serialize};
 ///   a part with projects. A Vitest config in a subdirectory resolves files against its package
 ///   root, a Jest config resolves <rootDir> and rootDir, and a Playwright spec has an edge to its config.
 ///   Facts and graphs of v49 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 50;
+/// - v51: A `workspace = true` dependency of a Cargo member names the crate at the `path` of its
+///   `[workspace.dependencies]` entry, also when that entry renames the package. Graphs of v50 are
+///   discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 51;
 
 /// A single key-value annotation entry in the cached format.
 ///
