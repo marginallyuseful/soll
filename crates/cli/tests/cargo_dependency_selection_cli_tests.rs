@@ -837,3 +837,74 @@ fn rule1_control_a_registry_copy_of_a_member_name_does_not_select_the_member() {
         &["app"],
     );
 }
+
+fn corelib_dev_depends_on_ext_c() -> [Edit; 2] {
+    [
+        edit(
+            COREL,
+            "[features]\nfast = []",
+            "[dev-dependencies]\next_c = \"1\"\n\n[features]\nfast = []",
+        ),
+        edit(
+            LOCK,
+            "\"ext_b\",\n \"ext_build\",\n]",
+            "\"ext_b\",\n \"ext_build\",\n \"ext_c\",\n]",
+        ),
+    ]
+}
+
+fn corelib_depends_on_ext_c() -> [Edit; 2] {
+    [
+        edit(
+            COREL,
+            "[features]\nfast = []",
+            "[dependencies.ext_c]\nversion = \"1\"\n\n[features]\nfast = []",
+        ),
+        edit(
+            LOCK,
+            "\"ext_b\",\n \"ext_build\",\n]",
+            "\"ext_b\",\n \"ext_build\",\n \"ext_c\",\n]",
+        ),
+    ]
+}
+
+#[test]
+fn rule1_a_lock_entry_that_a_member_reaches_by_a_dev_dependency_leaves_out_the_dependents_of_the_member(
+) {
+    selects_with_base(
+        &corelib_dev_depends_on_ext_c(),
+        &[edit(LOCK, "checksum = \"dddd\"", "checksum = \"d2d2\"")],
+        &["corelib", "other"],
+    );
+}
+
+#[test]
+fn rule1_control_a_lock_entry_that_a_member_reaches_by_a_normal_dependency_selects_its_dependents() {
+    selects_with_base(
+        &corelib_depends_on_ext_c(),
+        &[edit(LOCK, "checksum = \"dddd\"", "checksum = \"d2d2\"")],
+        &["app", "corelib", "other"],
+    );
+}
+
+#[test]
+fn rule2_a_dev_dependency_of_a_member_selects_the_declaring_member_and_not_its_dependents() {
+    selects_with_base(
+        &corelib_dev_depends_on_ext_c(),
+        &[edit(COREL, "ext_c = \"1\"", "ext_c = { version = \"1\", features = [\"x\"] }")],
+        &["corelib", "other"],
+    );
+}
+
+#[test]
+fn rule2_control_a_normal_dependency_of_a_member_selects_the_declaring_member_and_its_dependents() {
+    selects_with_base(
+        &corelib_depends_on_ext_c(),
+        &[edit(
+            COREL,
+            "[dependencies.ext_c]\nversion = \"1\"",
+            "[dependencies.ext_c]\nversion = \"1\"\nfeatures = [\"x\"]",
+        )],
+        &["app", "corelib", "other"],
+    );
+}
