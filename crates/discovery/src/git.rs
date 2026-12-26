@@ -529,7 +529,6 @@ impl GitSourceDiscovery {
             .collect())
     }
 
-    /// Returns each tracked path that differs from HEAD and each untracked file.
     pub fn uncommitted_changes(root: &Path) -> Vec<PathBuf> {
         let mut changed = tracked_paths_that_differ_from_head(root);
         let mut seen: HashSet<PathBuf> = changed.iter().cloned().collect();
