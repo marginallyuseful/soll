@@ -992,6 +992,7 @@ impl Resolver<'_> {
                 continue;
             };
             if chain.iter().any(|(path, _)| *path == next) {
+                complete &= lenient;
                 continue;
             }
             files.push(next.clone());

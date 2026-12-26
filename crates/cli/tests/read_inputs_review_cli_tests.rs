@@ -1493,3 +1493,74 @@ fn config_dir_base_keeps_the_import_edge_and_the_input_edges_of_main_beside_the_
         "the project folder edge is missing: {envelope}"
     );
 }
+
+fn cycle_files<'a>(
+    test: &'a str,
+    leaf: &'a str,
+    first: &'a str,
+    second: Option<&'a str>,
+) -> Vec<(&'a str, &'a str)> {
+    let mut files = vec![
+        ("pkg/package.json", r#"{"name":"pkg"}"#),
+        ("pkg/test/a.test.ts", test),
+        ("pkg/tsconfig.json", leaf),
+        ("cfg/a.json", first),
+        ("pkg/src/only.ts", "export const only = 1;\n"),
+        ("pkg/other/o.ts", "export const o = 1;\n"),
+    ];
+    if let Some(second) = second {
+        files.push(("cfg/b.json", second));
+    }
+    files
+}
+
+const CYCLE_LEAF: &str = r#"{"extends":"../cfg/a.json","include":["src"]}"#;
+const CYCLE_LEAF_DIR: &str = r#"{"extends":"../cfg/a.json","include":["${configDir}/src"]}"#;
+const CYCLE_LEAF_BARE: &str = r#"{"extends":"../cfg/a.json"}"#;
+const EXTENDS_B: &str = r#"{"extends":"./b.json"}"#;
+const EXTENDS_A: &str = r#"{"extends":"./a.json"}"#;
+
+#[test]
+fn extends_cycle_of_two_reads_the_package_in_project_mode() {
+    let test = spec("execSync(\"tsc -p .\");");
+    let files = cycle_files(&test, CYCLE_LEAF, EXTENDS_B, Some(EXTENDS_A));
+    assert_runs(&files, "pkg/other/o.ts", "pkg/test/a.test.ts", true);
+}
+
+#[test]
+fn extends_to_itself_reads_the_package_in_project_mode() {
+    let test = spec("execSync(\"tsc -p .\");");
+    let files = cycle_files(&test, CYCLE_LEAF, EXTENDS_A, None);
+    assert_runs(&files, "pkg/other/o.ts", "pkg/test/a.test.ts", true);
+}
+
+#[test]
+fn extends_cycle_with_a_configdir_include_reads_the_package_in_project_mode() {
+    let test = spec("execSync(\"tsc -p .\");");
+    let files = cycle_files(&test, CYCLE_LEAF_DIR, EXTENDS_B, Some(EXTENDS_A));
+    assert_runs(&files, "pkg/other/o.ts", "pkg/test/a.test.ts", true);
+}
+
+#[test]
+fn extends_cycle_with_the_include_in_the_base_reads_the_package_in_project_mode() {
+    let test = spec("execSync(\"tsc -p .\");");
+    let first = r#"{"extends":"./b.json","include":["../pkg/src"]}"#;
+    let files = cycle_files(&test, CYCLE_LEAF_BARE, first, Some(EXTENDS_A));
+    assert_runs(&files, "pkg/other/o.ts", "pkg/test/a.test.ts", true);
+}
+
+#[test]
+fn extends_cycle_with_a_configdir_include_in_the_base_reads_the_package_in_project_mode() {
+    let test = spec("execSync(\"tsc -p .\");");
+    let first = r#"{"extends":"./b.json","include":["${configDir}/src"]}"#;
+    let files = cycle_files(&test, CYCLE_LEAF_BARE, first, Some(EXTENDS_A));
+    assert_runs(&files, "pkg/other/o.ts", "pkg/test/a.test.ts", true);
+}
+
+#[test]
+fn extends_chain_without_a_cycle_keeps_the_narrow_input() {
+    let test = spec("execSync(\"tsc -p .\");");
+    let files = cycle_files(&test, CYCLE_LEAF, EXTENDS_B, Some("{}"));
+    assert_runs(&files, "pkg/other/o.ts", "pkg/test/a.test.ts", false);
+    assert_runs(&files, "pkg/src/only.ts", "pkg/test/a.test.ts", true);
+}
