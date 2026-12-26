@@ -984,3 +984,38 @@ fn rule2_control_a_requirement_of_a_locked_dependency_with_a_new_resolution_sele
         &["app", "corelib", "rootpkg"],
     );
 }
+
+const HELPER: &str = "vendor/helper/Cargo.toml";
+
+fn helper_is_a_nested_workspace() -> [Edit; 1] {
+    [edit(
+        HELPER,
+        "edition = \"2021\"\n",
+        "edition = \"2021\"\n\n[workspace]\n",
+    )]
+}
+
+#[test]
+fn rule4_a_profile_of_a_nested_workspace_selects_its_members_and_their_path_dependents() {
+    let outcome = run_from(
+        &[],
+        &helper_is_a_nested_workspace(),
+        &[edit(
+            HELPER,
+            "[workspace]\n",
+            "[workspace]\n\n[profile.dev]\nopt-level = 1\n",
+        )],
+    );
+    let expected: BTreeSet<&str> = ["other"].into_iter().collect();
+    assert_eq!(outcome.packages, expected, "reasons: {:?}", outcome.reasons);
+    assert!(outcome.helper_selected, "{:?}", outcome.reasons);
+}
+
+#[test]
+fn rule4_control_a_profile_of_the_root_workspace_still_selects_all() {
+    selects_all(&[edit(
+        ROOT,
+        "debug-assertions = true",
+        "debug-assertions = false",
+    )]);
+}
