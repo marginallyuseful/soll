@@ -5,7 +5,7 @@
 //! GHA parser to annotate workflow file nodes so downstream consumers (CLI
 //! output, scope action) can extract per-job metadata from workflow graph nodes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -121,6 +121,50 @@ pub fn node_main_field(package_json: &str) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(package_json).ok()?;
     let main = value.get("main")?.as_str()?;
     (!main.is_empty()).then(|| main.to_owned())
+}
+
+pub fn jobs_with_affected_imports(
+    import_paths: &[&str],
+    job_uses: &HashMap<String, Vec<String>>,
+    node_runs: &HashSet<String>,
+    mut read_manifest: impl FnMut(&str) -> Option<String>,
+) -> HashSet<String> {
+    let mut jobs = HashSet::new();
+    if import_paths.is_empty() {
+        return jobs;
+    }
+    for (job_key, uses) in job_uses {
+        let exact: HashSet<&str> = uses.iter().map(String::as_str).collect();
+        let folders: Vec<&str> = uses
+            .iter()
+            .map(String::as_str)
+            .filter(|entry| node_runs.contains(*entry))
+            .collect();
+        let mut main_files = HashSet::new();
+        for folder in &folders {
+            let folder = if *folder == "." { "" } else { folder };
+            let manifest = if folder.is_empty() {
+                "package.json".to_owned()
+            } else {
+                format!("{folder}/package.json")
+            };
+            if let Some(main) = read_manifest(&manifest).and_then(|text| node_main_field(&text)) {
+                main_files.extend(node_main_candidates(folder, &main));
+            }
+        }
+        let affected = import_paths.iter().any(|path| {
+            exact.contains(path)
+                || main_files.contains(*path)
+                || folders.iter().any(|folder| {
+                    path.strip_prefix(folder)
+                        .is_some_and(|rest| folder.is_empty() || rest.starts_with('/'))
+                })
+        });
+        if affected {
+            jobs.insert(job_key.clone());
+        }
+    }
+    jobs
 }
 
 /// Typed annotation key for all jobs metadata on workflow files.
