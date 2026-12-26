@@ -167,12 +167,17 @@ use serde::{Deserialize, Serialize};
 /// - v65: A Rust `use crate::..` declaration that no file path resolves, for example a path through
 ///   a `#[path]` module, has an edge to the file of the deepest module that the path reaches. The
 ///   edge comes from the graph. No stored fact changes. Graphs of v64 are discarded.
-/// - v67: A type checker project reads `${configDir}` in `include` and `files` as the folder of the
+/// - v66: The changed set of a local run has the paths of one `git status` call. The file list of a
+///   working tree stays as in v65. Graphs of v65 are discarded.
+/// - v69: The facts of a tracked symlink come from the file that it points to, not from the link text.
+///   Graphs of v68 are discarded. A stored fact keeps its shape, so FACTS_EXTRACTION_VERSION does
+///   not change.
+/// - v78: A type checker project reads `${configDir}` in `include` and `files` as the folder of the
 ///   project, a checker call with an options object that has a spread reads the named project and
 ///   the whole package, and a `tsc -b` run also reads the files of the projects that it names and
 ///   references.
-///   Facts and graphs of v66 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 67;
+///   FACTS_EXTRACTION_VERSION is 31. Facts and graphs of v77 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 78;
 
 /// A single key-value annotation entry in the cached format.
 ///
