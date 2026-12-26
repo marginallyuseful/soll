@@ -77,7 +77,9 @@ use serde::{Deserialize, Serialize};
 /// - v31: A Rust `mod r#name;` resolves to `name.rs`. Facts and graphs of v30 are discarded.
 /// - v32: A workspace import that the root tsconfig paths or a custom export condition map to the source has
 ///   an edge to that source and keeps its package dependency. Facts and graphs of v31 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 32;
+/// - v33: A dynamic import with a fixed directory or file name has an edge to each file that matches.
+///   Facts and graphs of v32 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 33;
 
 /// A single key-value annotation entry in the cached format.
 ///
