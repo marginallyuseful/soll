@@ -15,3 +15,4 @@ pub mod output;
 pub mod phase_clock;
 pub mod python_taint;
 pub mod trace_audit;
+pub mod unlinked_outputs;
