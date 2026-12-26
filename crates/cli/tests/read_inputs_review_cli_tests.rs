@@ -415,6 +415,7 @@ fn project_folder_of_the_type_checker_limits_its_input() {
     let files = [
         ("pkg/package.json", r#"{"name":"pkg"}"#),
         ("pkg/test/a.test.ts", test.as_str()),
+        ("pkg/fixtures/tsconfig.json", "{}"),
         ("pkg/fixtures/p.ts", "export const p = 1;\n"),
         ("pkg/src/other.ts", "export const o = 1;\n"),
     ];
@@ -465,4 +466,322 @@ fn literal_path_that_exists_keeps_its_edge_and_adds_no_entry_edge_in_each_task()
         "kept/test/bundle.test.ts",
     );
     assert_skips(&files, "kept/src/index.ts", "kept/test/bundle.test.ts");
+}
+
+const SHOT_CONFIG: &str = "export default { testDir: \"e2e\", snapshotPathTemplate: process.env.S };\n";
+
+fn fixture_spec(import: &str, call: &str) -> String {
+    format!("import {{ test, expect }} from \"{import}\";\ntest(\"home\", async ({{ page }}) => {{\n  expect(await page.screenshot()).{call};\n}});\n")
+}
+
+fn assert_fixture_chain(fixtures: &[(&str, &str)], import: &str) {
+    for call in ["toMatchSnapshot()", "toMatchSnapshot(\"home.png\")"] {
+        let source = fixture_spec(import, call);
+        let mut files = vec![
+            ("playwright.config.ts", SHOT_CONFIG),
+            ("e2e/a.spec.ts", source.as_str()),
+            ("shots/home.png", "x"),
+        ];
+        files.extend_from_slice(fixtures);
+        assert_selects(&files, "shots/home.png", "e2e/a.spec.ts");
+    }
+}
+
+#[test]
+fn spec_that_takes_expect_from_a_reexporting_fixtures_file_keeps_the_images() {
+    assert_fixture_chain(
+        &[("e2e/fixtures.ts", "export * from \"@playwright/test\";\n")],
+        "./fixtures",
+    );
+    assert_fixture_chain(
+        &[(
+            "e2e/fixtures.ts",
+            "export { test, expect } from \"@playwright/test\";\n",
+        )],
+        "./fixtures",
+    );
+}
+
+#[test]
+fn spec_that_takes_expect_through_two_fixtures_files_keeps_the_images() {
+    assert_fixture_chain(
+        &[
+            ("e2e/fixtures.ts", "export * from \"./base\";\n"),
+            (
+                "e2e/base.ts",
+                "import { test as base, expect } from \"@playwright/test\";\nexport const test = base.extend({});\nexport { expect };\n",
+            ),
+        ],
+        "./fixtures",
+    );
+}
+
+#[test]
+fn spec_that_takes_expect_through_a_hash_import_keeps_the_images() {
+    assert_fixture_chain(
+        &[
+            ("package.json", r##"{"name":"root","imports":{"#fixtures":"./e2e/fixtures.ts"}}"##),
+            ("e2e/fixtures.ts", "export * from \"@playwright/test\";\n"),
+        ],
+        "#fixtures",
+    );
+}
+
+#[test]
+fn spec_that_takes_expect_from_a_workspace_package_keeps_the_images() {
+    assert_fixture_chain(
+        &[
+            ("package.json", r#"{"name":"root","private":true,"workspaces":["packages/*"]}"#),
+            ("packages/fx/package.json", r#"{"name":"@acme/fx","main":"src/index.ts"}"#),
+            ("packages/fx/src/index.ts", "export * from \"@playwright/test\";\n"),
+        ],
+        "@acme/fx",
+    );
+}
+
+#[test]
+fn vitest_text_snapshot_through_a_helper_without_playwright_keeps_no_image() {
+    let source = "import { expect, test } from \"./helper\";\ntest(\"text\", () => expect(1).toMatchSnapshot());\n";
+    assert_skips(
+        &[
+            ("playwright.config.ts", SHOT_CONFIG),
+            ("shots/home.png", "x"),
+            ("e2e/helper.ts", "export { expect, test } from \"vitest\";\n"),
+            ("e2e/a.spec.ts", source),
+        ],
+        "shots/home.png",
+        "e2e/a.spec.ts",
+    );
+}
+
+fn checker_files<'a>(test: &'a str, extra: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+    let mut files = vec![
+        ("pkg/package.json", r#"{"name":"pkg"}"#),
+        ("pkg/test/a.test.ts", test),
+        ("pkg/fixtures/tsconfig.json", "{}"),
+        ("pkg/fixtures/p.ts", "export const p = 1;\n"),
+        ("pkg/src/only.ts", "export const only = 1;\n"),
+    ];
+    files.extend_from_slice(extra);
+    files
+}
+
+#[test]
+fn project_call_beside_a_call_without_project_reads_the_package() {
+    let test = spec("execSync(\"tsc -p ../fixtures\");\nexecSync(\"tsc --noEmit\");");
+    assert_selects(&checker_files(&test, &[]), "pkg/src/only.ts", "pkg/test/a.test.ts");
+}
+
+#[test]
+fn project_call_beside_a_call_with_a_variable_project_reads_the_package() {
+    let test = spec("execSync(\"tsc -p ../fixtures\");\nconst d = process.argv[2];\nspawnSync(\"tsc\", [\"-p\", d]);");
+    assert_selects(&checker_files(&test, &[]), "pkg/src/only.ts", "pkg/test/a.test.ts");
+}
+
+#[test]
+fn project_call_beside_a_call_with_the_root_project_reads_the_root_files() {
+    let test = spec("execSync(\"tsc -p ../fixtures\");\nexecSync(\"tsc -p ../../tsconfig.json\");");
+    assert_selects(
+        &checker_files(&test, &[("tsconfig.json", "{}")]),
+        "pkg/src/only.ts",
+        "pkg/test/a.test.ts",
+    );
+}
+
+#[test]
+fn project_option_of_another_command_is_no_project_of_the_checker() {
+    let test = spec("execSync(\"tsc --noEmit && vitest --project other\");");
+    assert_selects(
+        &checker_files(&test, &[("pkg/other/o.ts", "export const o = 1;\n")]),
+        "pkg/src/only.ts",
+        "pkg/test/a.test.ts",
+    );
+}
+
+#[test]
+fn project_include_outside_its_folder_is_followed() {
+    let test = spec("execSync(\"tsc -p ../fixtures/tsconfig.json\");");
+    let files = checker_files(
+        &test,
+        &[(
+            "pkg/fixtures/tsconfig.json",
+            r#"{"include":["*.ts","../src"]}"#,
+        )],
+    );
+    let files: Vec<(&str, &str)> = files
+        .into_iter()
+        .filter(|(path, content)| *path != "pkg/fixtures/tsconfig.json" || *content != "{}")
+        .collect();
+    assert_selects(&files, "pkg/src/only.ts", "pkg/test/a.test.ts");
+}
+
+#[test]
+fn project_that_extends_a_config_with_an_include_follows_it() {
+    let test = spec("execSync(\"tsc -p ../fixtures/tsconfig.json\");");
+    let files = [
+        ("pkg/package.json", r#"{"name":"pkg"}"#),
+        ("pkg/test/a.test.ts", test.as_str()),
+        ("pkg/fixtures/tsconfig.json", r#"{"extends":"../tsconfig.base.json"}"#),
+        ("pkg/tsconfig.base.json", r#"{"include":["src"]}"#),
+        ("pkg/src/only.ts", "export const only = 1;\n"),
+        ("pkg/other/o.ts", "export const o = 1;\n"),
+    ];
+    assert_selects(&files, "pkg/src/only.ts", "pkg/test/a.test.ts");
+    assert_skips(&files, "pkg/other/o.ts", "pkg/test/a.test.ts");
+}
+
+#[test]
+fn project_with_a_reference_follows_the_referenced_project() {
+    let test = spec("execSync(\"tsc -p ../fixtures/tsconfig.json\");");
+    let files = [
+        ("pkg/package.json", r#"{"name":"pkg"}"#),
+        ("pkg/test/a.test.ts", test.as_str()),
+        (
+            "pkg/fixtures/tsconfig.json",
+            r#"{"files":["p.ts"],"references":[{"path":"../src"}]}"#,
+        ),
+        ("pkg/fixtures/p.ts", "export const p = 1;\n"),
+        ("pkg/src/tsconfig.json", "{}"),
+        ("pkg/src/only.ts", "export const only = 1;\n"),
+        ("pkg/other/o.ts", "export const o = 1;\n"),
+    ];
+    assert_selects(&files, "pkg/src/only.ts", "pkg/test/a.test.ts");
+    assert_skips(&files, "pkg/other/o.ts", "pkg/test/a.test.ts");
+}
+
+#[test]
+fn project_with_a_package_extends_reads_the_package() {
+    let test = spec("execSync(\"tsc -p ../fixtures/tsconfig.json\");");
+    let files = checker_files(
+        &test,
+        &[(
+            "pkg/fixtures/tsconfig.json",
+            r#"{"extends":"@acme/config/tsconfig.json"}"#,
+        )],
+    );
+    let files: Vec<(&str, &str)> = files
+        .into_iter()
+        .filter(|(path, content)| *path != "pkg/fixtures/tsconfig.json" || *content != "{}")
+        .collect();
+    assert_selects(&files, "pkg/src/only.ts", "pkg/test/a.test.ts");
+}
+
+#[test]
+fn unreadable_project_file_reads_the_package() {
+    let test = spec("execSync(\"tsc -p ../fixtures/missing.json\");");
+    assert_selects(&checker_files(&test, &[]), "pkg/src/only.ts", "pkg/test/a.test.ts");
+}
+
+#[test]
+fn a_literal_cwd_is_the_base_of_a_dot_project() {
+    let test = spec("execSync(\"tsc -p .\", { cwd: path.join(__dirname, \"../fixtures\") });");
+    let files = checker_files(&test, &[]);
+    assert_selects(&files, "pkg/fixtures/p.ts", "pkg/test/a.test.ts");
+    assert_skips(&files, "pkg/src/only.ts", "pkg/test/a.test.ts");
+}
+
+#[test]
+fn directory_reader_with_a_checker_keeps_the_result_of_main_for_an_absent_path() {
+    let test = spec(
+        "fs.readdirSync(path.join(__dirname, \"../data\"));\nexecSync(\"tsc --noEmit\");",
+    );
+    let names: Vec<String> = (0..17).map(|n| format!("pkg/data/f{n}.txt")).collect();
+    let mut files: Vec<(&str, &str)> = vec![
+        ("pkg/package.json", r#"{"name":"pkg"}"#),
+        ("pkg/test/a.test.ts", test.as_str()),
+    ];
+    files.extend(names.iter().map(|name| (name.as_str(), "d")));
+    let repository = repository(&files);
+    for task in TASKS {
+        let result = run(repository.path(), "pkg/data/gone.ts", task);
+        assert_eq!(result.status, 0, "task {task}: {}", result.envelope);
+        let found = selected(repository.path(), "pkg/data/gone.ts", task);
+        assert!(found.contains("pkg/test/a.test.ts"), "task {task}: {found:?}");
+    }
+}
+
+#[test]
+fn root_package_with_a_checker_test_reads_the_files_of_the_package() {
+    for (command, config_path, config) in [
+        ("tsc --noEmit", "tsconfig.json", "{}"),
+        ("tsc -p .", "tsconfig.json", "{}"),
+        ("tsc -p tsconfig.json", "tsconfig.json", "{}"),
+        (
+            "tsc -p tsconfig.build.json",
+            "tsconfig.build.json",
+            r#"{"include":["src"]}"#,
+        ),
+    ] {
+        let test = spec(&format!("execSync(\"{command}\");"));
+        assert_selects(
+            &[
+                ("package.json", r#"{"name":"root"}"#),
+                ("test/a.test.ts", &test),
+                (config_path, config),
+                ("src/only.ts", "export const only = 1;\n"),
+            ],
+            "src/only.ts",
+            "test/a.test.ts",
+        );
+    }
+}
+
+fn assert_process_form(header: &str, call: &str) {
+    let source = format!("{header}\nimport {{ it }} from \"vitest\";\nit(\"case\", async () => {{\n{call}\n}});\n");
+    assert_selects(
+        &[
+            ("pkg/package.json", r#"{"name":"pkg"}"#),
+            ("pkg/test/a.test.ts", &source),
+            ("pkg/src/shape.ts", "export type S = number;\n"),
+        ],
+        "pkg/src/shape.ts",
+        "pkg/test/a.test.ts",
+    );
+}
+
+#[test]
+fn renamed_process_imports_start_the_type_checker() {
+    assert_process_form(
+        "import { exec as run } from \"node:child_process\";",
+        "run(\"tsc --noEmit\");",
+    );
+    assert_process_form(
+        "import { execSync as sh } from \"node:child_process\";",
+        "sh(\"tsc --noEmit\");",
+    );
+    assert_process_form(
+        "const { exec: run } = require(\"child_process\");",
+        "run(\"tsc --noEmit\");",
+    );
+}
+
+#[test]
+fn promisified_process_call_starts_the_type_checker() {
+    assert_process_form(
+        "import { exec } from \"node:child_process\";\nimport { promisify } from \"node:util\";",
+        "await promisify(exec)(\"tsc --noEmit\");",
+    );
+    assert_process_form(
+        "import { exec } from \"node:child_process\";\nimport { promisify } from \"node:util\";\nconst run = promisify(exec);",
+        "await run(\"tsc --noEmit\");",
+    );
+}
+
+#[test]
+fn regular_expression_in_a_variable_is_no_process_call() {
+    for declaration in [
+        "const re = /x/;",
+        "const re = new RegExp(\"x\");",
+    ] {
+        let test = spec(&format!("{declaration}\nconst m = re.exec(\"run tsc now\");\nexpect(m).toBeTruthy();"));
+        assert_skips(
+            &[
+                ("pkg/package.json", r#"{"name":"pkg"}"#),
+                ("pkg/test/a.test.ts", &test),
+                ("pkg/src/shape.ts", "export type S = number;\n"),
+            ],
+            "pkg/src/shape.ts",
+            "pkg/test/a.test.ts",
+        );
+    }
 }
