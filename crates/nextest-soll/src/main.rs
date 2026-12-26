@@ -31,7 +31,7 @@ use nextest_soll::{
     compose_nextest_filter, extract_package_name, filter_packages, user_chose_packages,
     FilterFragment, RunDecision,
 };
-use soll_cli::graph_builder::{build_graph_with_mode, GraphBuildOptions};
+use soll_cli::graph_builder::{build_graph_with_overlay, GraphBuildOptions, RestoreRequest};
 use soll_core::config::SollConfig;
 use soll_core::vfs::OsFs;
 use soll_core::FileId;
@@ -41,6 +41,7 @@ use soll_discovery::cargo::{
 use soll_facts::custom::rust_test::RUST_OVERSIZED;
 use soll_facts::extract::{MAX_RUST_SYNTAX_DEPTH, MAX_TYPESCRIPT_PARSE_SIZE};
 use soll_graph::affected::AffectedSet;
+use soll_graph::dirty_overlay::OverlayPolicy;
 use soll_graph::reducer::builtins::rust_test_filter::NEXTEST_FILTER;
 use soll_graph::ImportGraph;
 use soll_plugin::registry::PluginRegistry;
@@ -176,12 +177,18 @@ fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
         None
     };
 
+    let uncommitted =
+        (args.changed.is_empty() && args.base.is_none() && !soll_discovery::ci::is_ci())
+            .then(|| soll_discovery::GitSourceDiscovery::uncommitted_changes(&cwd))
+            .transpose()
+            .map_err(|e| e.to_string())?;
+
     // Build the plugin registry with defaults and config-driven overrides.
     let plugin_registry = PluginRegistry::new()
         .with_defaults()
         .with_config(&config.plugins)?;
 
-    let graph_input = build_graph_with_mode(
+    let graph_input = build_graph_with_overlay(
         &cwd,
         None,
         base_ref,
@@ -193,6 +200,20 @@ fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
             git_cache: None,
             config,
         },
+        OverlayPolicy::Disabled,
+        Some(RestoreRequest {
+            candidates: args
+                .changed
+                .iter()
+                .map(PathBuf::from)
+                .chain(uncommitted.iter().flatten().cloned())
+                .filter_map(|path| {
+                    soll_core::path::RootRelativePath::from_absolute(&cwd.join(path), &cwd)
+                })
+                .map(|relative| relative.as_str().to_owned())
+                .collect(),
+            revision: args.base.clone(),
+        }),
     )?;
 
     let snapshot = &graph_input.snapshot;
@@ -210,9 +231,8 @@ fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
     // Determine changed files from --changed flag or discovery snapshot.
     let changed_file_paths: Vec<PathBuf> = if !args.changed.is_empty() {
         args.changed.iter().map(PathBuf::from).collect()
-    } else if args.base.is_none() && !soll_discovery::ci::is_ci() {
-        soll_discovery::GitSourceDiscovery::uncommitted_changes(&graph_input.root)
-            .map_err(|e| e.to_string())?
+    } else if let Some(uncommitted) = uncommitted {
+        uncommitted
     } else {
         snapshot.changed_files.clone().unwrap_or_default()
     };
