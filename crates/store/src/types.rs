@@ -121,7 +121,9 @@ use serde::{Deserialize, Serialize};
 /// - v51: A `workspace = true` dependency of a Cargo member names the crate at the `path` of its
 ///   `[workspace.dependencies]` entry, also when that entry renames the package. Graphs of v50 are
 ///   discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 51;
+/// - v52: A `use super::…` in a child module of a file that a `#[path]` attribute loads has an
+///   edge to that file. Graphs of v51 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 52;
 
 /// A single key-value annotation entry in the cached format.
 ///
