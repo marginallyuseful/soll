@@ -6,8 +6,9 @@ use soll_core::path::{normalize_path, RootRelativePath};
 use soll_core::{FileCategory, FileId, Language, WorkspaceTopology};
 use soll_discovery::cargo::build_cargo_crate_map;
 use soll_facts::custom::rust_includes::RUST_INCLUDES;
+use soll_facts::custom::rust_items::{declared_items, ItemDecl};
 use soll_facts::custom::rust_path_refs::{
-    BIN_EXE_KIND, BIN_EXE_PREFIX, RUST_PATH_REFS, RUST_TREE_ITEMS,
+    BIN_EXE_KIND, BIN_EXE_PREFIX, MACRO_KIND_PREFIX, RUST_PATH_REFS, RUST_TREE_ITEMS,
 };
 use soll_facts::types::FileFact;
 use soll_resolver::cargo_targets::{cargo_targets, package_dir_of, TargetKind};
@@ -153,6 +154,13 @@ fn add_edges(
             bin_target_root(ctx, &from_abs, path).into_iter().collect()
         } else if kind == USE_KIND {
             used_module_files(ctx, crate_info, path, &from_abs, resolver, trees)
+        } else if let Some(plain) = kind.strip_prefix(MACRO_KIND_PREFIX) {
+            classify(path, plain, crates)
+                .and_then(|(kind, specifier)| {
+                    locate_item(ctx, resolver, &from_abs, kind, specifier, 0)
+                })
+                .into_iter()
+                .collect()
         } else {
             classify(path, kind, crates).map_or_else(Vec::new, |(kind, specifier)| {
                 match resolver.resolve_with_kind(
@@ -375,6 +383,134 @@ fn module_tree(ctx: &ReducerContext<'_>, root_file: &Path) -> ModuleTree {
         stack.extend(declared.into_iter().map(|(_, to)| to));
     }
     tree
+}
+
+const MAX_REEXPORT_DEPTH: usize = 8;
+
+fn resolve_source(
+    ctx: &mut ReducerContext<'_>,
+    resolver: &RustResolver,
+    from: &Path,
+    kind: RustImportKind,
+    specifier: &str,
+) -> Option<PathBuf> {
+    match resolver.resolve_with_kind(specifier, from, kind, None, ctx.interner, ctx.vfs) {
+        Ok(ResolvedModule::Source { path, .. }) => Some(path),
+        _ => None,
+    }
+}
+
+fn locate_item(
+    ctx: &mut ReducerContext<'_>,
+    resolver: &RustResolver,
+    from: &Path,
+    kind: RustImportKind,
+    specifier: &str,
+    depth: usize,
+) -> Option<PathBuf> {
+    if depth > MAX_REEXPORT_DEPTH {
+        return None;
+    }
+    let segments: Vec<&str> = specifier.split("::").collect();
+    let lead = if kind == RustImportKind::SuperRelative {
+        segments.iter().take_while(|s| **s == "super").count()
+    } else {
+        0
+    };
+    if segments.len() <= lead {
+        return None;
+    }
+    let mut files: Vec<Option<PathBuf>> = Vec::new();
+    for end in (lead + 1)..=segments.len() {
+        files.push(resolve_source(
+            ctx,
+            resolver,
+            from,
+            kind,
+            &segments[..end].join("::"),
+        ));
+    }
+    let module_file = files.last()?.clone()?;
+    let module_len = files
+        .iter()
+        .position(|file| file.as_ref() == Some(&module_file))?
+        + lead
+        + 1;
+    let Some(name) = segments.get(module_len) else {
+        return Some(module_file);
+    };
+    find_name(ctx, resolver, &module_file, name, depth + 1)
+}
+
+fn find_name(
+    ctx: &mut ReducerContext<'_>,
+    resolver: &RustResolver,
+    module_file: &Path,
+    name: &str,
+    depth: usize,
+) -> Option<PathBuf> {
+    if depth > MAX_REEXPORT_DEPTH {
+        return None;
+    }
+    let source = ctx.vfs.read_to_string(module_file).ok()?;
+    let declared = declared_items(&source);
+    if declared
+        .iter()
+        .any(|item| matches!(item, ItemDecl::Defined(defined) if defined == name))
+    {
+        return Some(module_file.to_path_buf());
+    }
+    for item in &declared {
+        if let ItemDecl::Reexport {
+            name: exported,
+            path,
+        } = item
+        {
+            if exported == name {
+                if let Some(found) = follow(ctx, resolver, module_file, path, depth) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    for item in &declared {
+        if let ItemDecl::Glob(path) = item {
+            let Some(next) = follow(ctx, resolver, module_file, path, depth) else {
+                continue;
+            };
+            if next == module_file {
+                continue;
+            }
+            if let Some(found) = find_name(ctx, resolver, &next, name, depth + 1) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+fn follow(
+    ctx: &mut ReducerContext<'_>,
+    resolver: &RustResolver,
+    from: &Path,
+    path: &[String],
+    depth: usize,
+) -> Option<PathBuf> {
+    let (kind, rest) = match path.first().map(String::as_str)? {
+        "crate" => (RustImportKind::CrateRelative, &path[1..]),
+        "self" => (RustImportKind::SelfRelative, &path[1..]),
+        "super" => (RustImportKind::SuperRelative, path),
+        _ => (RustImportKind::SelfRelative, path),
+    };
+    let specifier = if kind == RustImportKind::SuperRelative {
+        path[1..].join("::")
+    } else {
+        rest.join("::")
+    };
+    if specifier.is_empty() {
+        return None;
+    }
+    locate_item(ctx, resolver, from, kind, &specifier, depth + 1)
 }
 
 fn bin_target_root(ctx: &ReducerContext<'_>, from_abs: &Path, reference: &str) -> Option<PathBuf> {

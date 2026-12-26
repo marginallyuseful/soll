@@ -169,7 +169,11 @@ use serde::{Deserialize, Serialize};
 ///   edge comes from the graph. No stored fact changes. Graphs of v64 are discarded.
 /// - v66: The changed set of a local run has the paths of one `git status` call. The file list of a
 ///   working tree stays as in v65. Graphs of v65 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 66;
+/// - v67: The `rust.path_refs` fact has a `crate::`, `self::` or `super::` path of a `use`, `mod`,
+///   `fn` or `impl` item in the argument of a macro. A `use` in such an argument has an edge to
+///   the file that defines the imported item, next to the edge of main. FACTS_EXTRACTION_VERSION
+///   is 31. Facts and graphs of v66 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 67;
 
 /// A single key-value annotation entry in the cached format.
 ///

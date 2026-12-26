@@ -15,6 +15,12 @@ pub const RUST_TREE_ITEMS: AnnotationKey<HashMap<String, String>> =
 
 pub const BIN_EXE_PREFIX: &str = "CARGO_BIN_EXE_";
 
+const MAX_ITEM_ARGUMENT_LEVEL: usize = 8;
+
+const MAX_ITEM_ARGUMENT_BYTES: usize = 262_144;
+
+pub const MACRO_KIND_PREFIX: &str = "Macro";
+
 pub const BIN_EXE_KIND: &str = "BinExe";
 
 static RUST_LANGUAGES: &[Language] = &[Language::Rust];
@@ -78,8 +84,10 @@ impl FactCollector for RustPathRefCollector {
         let mut refs: HashMap<String, String> = HashMap::new();
         let walker = Walker {
             source: ctx.source.as_bytes(),
+            in_macro_items: false,
+            macro_level: 0,
         };
-        walker.walk(tree.root_node(), &mut refs);
+        walker.walk(tree.root_node(), 0, &mut refs);
         let mut output = CollectorOutput::default();
         if !refs.is_empty() {
             output.annotations.set_map(&RUST_PATH_REFS, &refs);
@@ -284,6 +292,8 @@ fn split_top_level(text: &str) -> Vec<&str> {
 
 struct Walker<'a> {
     source: &'a [u8],
+    in_macro_items: bool,
+    macro_level: usize,
 }
 
 struct Frame<'t> {
@@ -293,10 +303,10 @@ struct Frame<'t> {
 }
 
 impl Walker<'_> {
-    fn walk(&self, root: Node<'_>, refs: &mut HashMap<String, String>) {
+    fn walk(&self, root: Node<'_>, depth: usize, refs: &mut HashMap<String, String>) {
         let mut stack = vec![Frame {
             node: root,
-            depth: 0,
+            depth,
             top_level: false,
         }];
         while let Some(Frame {
@@ -314,7 +324,7 @@ impl Walker<'_> {
                 }
                 "scoped_identifier" | "scoped_type_identifier" => {
                     if let Some(segments) = self.segments(node) {
-                        record(segments, depth, refs);
+                        self.record(segments, depth, refs);
                     } else {
                         for rest in unresolved_path_rest(node) {
                             stack.push(Frame {
@@ -341,7 +351,7 @@ impl Walker<'_> {
             } else {
                 depth
             };
-            let child_top_level = node.kind() == "source_file";
+            let child_top_level = node.kind() == "source_file" && !self.in_macro_items;
             let mut cursor = node.walk();
             for child in node.children(&mut cursor) {
                 stack.push(Frame {
@@ -389,7 +399,7 @@ impl Walker<'_> {
             let mut leaves = Vec::new();
             self.use_leaves(argument, &mut leaves);
             for leaf in leaves {
-                record(leaf, depth, refs);
+                self.record(leaf, depth, refs);
             }
         }
     }
@@ -434,9 +444,64 @@ impl Walker<'_> {
         }
     }
 
+    fn record(&self, segments: Vec<String>, depth: usize, refs: &mut HashMap<String, String>) {
+        if !self.in_macro_items {
+            record(segments, depth, refs);
+            return;
+        }
+        let mut found = HashMap::new();
+        record(segments, depth, &mut found);
+        for (path, kind) in found {
+            if kind != "ExternCrate" {
+                refs.entry(path)
+                    .or_insert_with(|| format!("{MACRO_KIND_PREFIX}{kind}"));
+            }
+        }
+    }
+
+    fn scan_item_arguments(
+        &self,
+        token_tree: Node<'_>,
+        depth: usize,
+        refs: &mut HashMap<String, String>,
+    ) {
+        let Some(text) = self.text(token_tree) else {
+            return;
+        };
+        if text.len() > MAX_ITEM_ARGUMENT_BYTES || self.macro_level >= MAX_ITEM_ARGUMENT_LEVEL {
+            return;
+        }
+        let Some(inner) = text.get(1..text.len().saturating_sub(1)) else {
+            return;
+        };
+        let mut parser = tree_sitter::Parser::new();
+        if parser
+            .set_language(&tree_sitter_rust::LANGUAGE.into())
+            .is_err()
+        {
+            return;
+        }
+        let Some(tree) = parser.parse(inner, None) else {
+            return;
+        };
+        let root = tree.root_node();
+        if !is_item_list(root) {
+            return;
+        }
+        let nested = Walker {
+            source: inner.as_bytes(),
+            in_macro_items: true,
+            macro_level: self.macro_level + 1,
+        };
+        nested.walk(root, depth, refs);
+    }
+
     fn scan_token_tree(&self, root: Node<'_>, depth: usize, refs: &mut HashMap<String, String>) {
-        let mut trees = vec![root];
-        while let Some(node) = trees.pop() {
+        let mut trees = vec![(root, 0usize)];
+        while let Some((node, level)) = trees.pop() {
+            if node.kind() == "token_tree" && level < MAX_ITEM_ARGUMENT_LEVEL {
+                self.scan_item_arguments(node, depth, refs);
+            }
             let mut cursor = node.walk();
             let mut last_ident: Option<&str> = None;
             let mut concat_bang = false;
@@ -450,9 +515,9 @@ impl Walker<'_> {
                         if concat_bang {
                             self.record_concat(*child, refs);
                         }
-                        trees.push(*child);
+                        trees.push((*child, level + 1));
                     }
-                    "token_repetition" => trees.push(*child),
+                    "token_repetition" => trees.push((*child, level + 1)),
                     "string_literal" | "raw_string_literal" => self.record_bin_exe(*child, refs),
                     _ => {}
                 }
@@ -559,6 +624,26 @@ fn is_path_segment_end(kind: &str) -> bool {
         kind,
         "identifier" | "crate" | "self" | "super" | "metavariable" | ">"
     )
+}
+
+fn is_item_list(root: Node<'_>) -> bool {
+    if root.has_error() || root.named_child_count() == 0 {
+        return false;
+    }
+    let mut cursor = root.walk();
+    let mut kinds = root.named_children(&mut cursor).map(|child| child.kind());
+    kinds.all(|kind| {
+        matches!(
+            kind,
+            "use_declaration"
+                | "mod_item"
+                | "function_item"
+                | "impl_item"
+                | "attribute_item"
+                | "line_comment"
+                | "block_comment"
+        )
+    })
 }
 
 fn is_scoped_path(node: Node<'_>) -> bool {
