@@ -42,7 +42,7 @@ mod exact_match {
     }
 
     #[test]
-    fn resolves_root_relative_specifier_in_file_set() {
+    fn resolves_specifier_of_a_root_file_in_file_set() {
         let mut graph = ImportGraph::new();
         let facts = FactsMap::default();
         let mut interner = Interner::new();
@@ -76,6 +76,73 @@ mod exact_match {
             "should resolve root-relative specifier found in file_set, got: {:?}",
             result
         );
+    }
+
+    #[test]
+    fn resolves_specifier_against_the_folder_of_the_importer() {
+        let mut graph = ImportGraph::new();
+        let facts = FactsMap::default();
+        let mut interner = Interner::new();
+        let fs = MemoryFs::new();
+        let root = Path::new("/project");
+        let mut diags = DiagnosticBag::new();
+        let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
+
+        let mut file_set = FxHashSet::default();
+        file_set.insert("x.ts".to_string());
+        file_set.insert("sub/x.ts".to_string());
+
+        let mut cache = ReducerCache::new();
+        let mut ctx = make_ctx(
+            &mut graph,
+            &facts,
+            &mut interner,
+            &fs,
+            root,
+            &mut diags,
+            &topology,
+            Some(&file_set),
+            &mut cache,
+        );
+
+        let reducer = ExactMatchReducer;
+        let result = reducer.resolve_specifier("./x.ts", Path::new("sub/a.ts"), &mut ctx);
+
+        let SpecifierResolution::Resolved { file_id } = result else {
+            panic!("should resolve next to the importer, got: {result:?}");
+        };
+        assert_eq!(ctx.interner.resolve(file_id.0), "sub/x.ts");
+    }
+
+    #[test]
+    fn skips_specifier_of_a_file_that_only_the_root_has() {
+        let mut graph = ImportGraph::new();
+        let facts = FactsMap::default();
+        let mut interner = Interner::new();
+        let fs = MemoryFs::new();
+        let root = Path::new("/project");
+        let mut diags = DiagnosticBag::new();
+        let topology = WorkspaceTopology::new(root.to_path_buf(), vec![]);
+
+        let mut file_set = FxHashSet::default();
+        file_set.insert("x.ts".to_string());
+
+        let mut cache = ReducerCache::new();
+        let mut ctx = make_ctx(
+            &mut graph,
+            &facts,
+            &mut interner,
+            &fs,
+            root,
+            &mut diags,
+            &topology,
+            Some(&file_set),
+            &mut cache,
+        );
+
+        let reducer = ExactMatchReducer;
+        let result = reducer.resolve_specifier("./x.ts", Path::new("sub/a.ts"), &mut ctx);
+        assert_eq!(result, SpecifierResolution::Skip);
     }
 
     #[test]
