@@ -347,6 +347,56 @@ fn inherited_alias_equal_to_a_member_name_keeps_the_edge_of_main_to_the_member()
     );
 }
 
+const ANSWER_FILE: &str = "pub fn answer() -> i32 {\n    42\n}\n";
+const MIXED_USE_LINE: &str = "use {crate::inner::answer, engine::run};\n\n\
+     pub fn both() -> i32 {\n    answer() + run()\n}\n";
+const MIXED_USE_AND_MODULE_USE: &str = "use crate::inner::answer;\n\n\
+     pub fn both() -> i32 {\n    answer()\n}\n\n\
+     #[cfg(test)]\nmod tests {\n    use engine::run as again;\n\n    \
+     #[test]\n    fn again_runs() {\n        assert_eq!(again(), 1);\n    }\n}\n";
+const CALLER: &str = "app/src/caller.rs";
+
+fn mixed_use(caller: &'static str) -> Vec<(&'static str, &'static str)> {
+    let mut files = aliased(APP_INHERITING);
+    files.push((
+        "app/src/lib.rs",
+        "#[path = \"other.rs\"]\npub mod inner;\n\nmod caller;\n",
+    ));
+    files.push(("app/src/other.rs", ANSWER_FILE));
+    files.push((CALLER, caller));
+    files
+}
+
+#[test]
+fn use_line_with_an_alias_and_a_path_module_selects_the_caller_for_a_change_of_the_module_file() {
+    assert_selects(&mixed_use(MIXED_USE_LINE), "app/src/other.rs", CALLER);
+}
+
+#[test]
+fn use_line_with_an_alias_and_a_path_module_keeps_the_edges_of_main_to_both_crates() {
+    for changed in ["legacy/src/lib.rs", "engine/src/lib.rs"] {
+        assert_selects(&mixed_use(MIXED_USE_LINE), changed, CALLER);
+    }
+}
+
+#[test]
+fn use_line_and_a_module_use_in_one_file_select_the_caller_for_a_change_of_the_module_file() {
+    assert_selects(
+        &mixed_use(MIXED_USE_AND_MODULE_USE),
+        "app/src/other.rs",
+        CALLER,
+    );
+}
+
+#[test]
+fn use_line_and_a_module_use_in_one_file_select_the_caller_for_a_change_of_the_aliased_crate() {
+    assert_selects(
+        &mixed_use(MIXED_USE_AND_MODULE_USE),
+        "engine/src/lib.rs",
+        CALLER,
+    );
+}
+
 #[test]
 fn build_dependency_path_selects_the_build_script_for_a_change_of_the_crate() {
     assert_selects(
