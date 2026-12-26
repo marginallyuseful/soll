@@ -71,7 +71,6 @@ impl VitestAliasCache {
     }
 }
 
-/// Finds the closest config whose directory contains `file_path`.
 fn find_enclosing<'a>(configs: &'a [ConfigAliases], file_path: &str) -> Option<&'a ConfigAliases> {
     let mut dir = parent_dir(file_path);
     loop {
