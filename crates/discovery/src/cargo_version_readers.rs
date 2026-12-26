@@ -1242,6 +1242,123 @@ fn mentions_unresolved_file_name(tokens: &[Token], bound: &BTreeMap<String, Stri
     false
 }
 
+const FILE_TYPES: &[&str] = &["File", "OpenOptions"];
+
+fn file_mention(
+    tokens: &[Token],
+    index: usize,
+    bound: &BTreeMap<String, String>,
+) -> Option<(Vec<String>, usize)> {
+    let before = index.checked_sub(1).and_then(|before| tokens.get(before));
+    if is_punct(before, "::") || is_punct(before, ".") || is_inside_use(tokens, index) {
+        return None;
+    }
+    if matches!(before, Some(Token::Ident(word)) if matches!(
+        word.as_str(),
+        "fn" | "let" | "mut" | "struct" | "enum" | "mod" | "trait" | "type" | "const" | "static" | "as"
+    )) {
+        return None;
+    }
+    let (segments, after) = path_at(tokens, index);
+    let first = segments.first()?;
+    let imported = bound
+        .get(first)
+        .is_some_and(|original| matches!(original.as_str(), "fs" | "File" | "OpenOptions"));
+    let qualified = segments.len() > 1
+        && !matches!(first.as_str(), "crate" | "self" | "super" | "Self")
+        && segments
+            .iter()
+            .any(|segment| matches!(segment.as_str(), "fs" | "File" | "OpenOptions"));
+    (imported || qualified).then_some((segments, after))
+}
+
+fn is_plain_file_type(segments: &[String], bound: &BTreeMap<String, String>) -> bool {
+    let Some(last) = segments.last() else {
+        return false;
+    };
+    if segments.len() == 1 {
+        bound
+            .get(last)
+            .is_some_and(|original| FILE_TYPES.contains(&original.as_str()))
+    } else {
+        FILE_TYPES.contains(&last.as_str())
+    }
+}
+
+fn is_type_position(tokens: &[Token], start: usize, after: usize) -> bool {
+    let closes = match tokens.get(after) {
+        Some(Token::Punct(text)) => matches!(text.as_str(), "," | ")" | ">" | ";" | "{" | "}"),
+        Some(Token::Ident(word)) => word == "where",
+        _ => false,
+    };
+    if !closes {
+        return false;
+    }
+    let mut position = start;
+    loop {
+        let Some(before) = position.checked_sub(1).and_then(|before| tokens.get(before)) else {
+            return false;
+        };
+        match before {
+            Token::Punct(text) if matches!(text.as_str(), "&" | "&&" | "*") => position -= 1,
+            Token::Ident(word) if matches!(word.as_str(), "mut" | "const" | "dyn" | "impl") => {
+                position -= 1
+            }
+            Token::Punct(text) if text == "<" => {
+                if position < 2 || ident(tokens.get(position - 2)).is_none() {
+                    return false;
+                }
+                position -= 2;
+                while position >= 2
+                    && is_punct(tokens.get(position - 1), "::")
+                    && ident(tokens.get(position - 2)).is_some()
+                {
+                    position -= 2;
+                }
+            }
+            Token::Punct(text) => return matches!(text.as_str(), ":" | "->"),
+            _ => return false,
+        }
+    }
+}
+
+fn mentions_file_api(tokens: &[Token], bound: &BTreeMap<String, String>) -> bool {
+    tokens.iter().enumerate().any(|(index, token)| {
+        if !matches!(token, Token::Ident(_)) {
+            return false;
+        }
+        let Some((segments, after)) = file_mention(tokens, index, bound) else {
+            return false;
+        };
+        if is_punct(tokens.get(after), "(") {
+            return single_literal(tokens, after).is_none();
+        }
+        !(is_plain_file_type(&segments, bound) && is_type_position(tokens, index, after))
+    })
+}
+
+fn exports_file_type_alias(tokens: &[Token], bound: &BTreeMap<String, String>) -> bool {
+    tokens.iter().enumerate().any(|(index, token)| {
+        if !matches!(token, Token::Ident(word) if word == "type") {
+            return false;
+        }
+        let public = index >= 1 && is_public_use(tokens, index);
+        let end = tokens[index..]
+            .iter()
+            .position(|token| is_punct(Some(token), ";"))
+            .map_or(tokens.len(), |offset| index + offset);
+        let Some(equals) = tokens[index..end]
+            .iter()
+            .position(|token| is_punct(Some(token), "="))
+        else {
+            return false;
+        };
+        public
+            && (index + equals + 1..end)
+                .any(|at| file_mention(tokens, at, bound).is_some())
+    })
+}
+
 fn module_candidates(file: &Path, name: &str) -> Vec<PathBuf> {
     let parent = file.parent().unwrap_or(Path::new(""));
     let mut dirs = vec![parent.to_path_buf()];
@@ -1343,6 +1460,11 @@ fn unproven_reference(
     if mentions_unresolved_file_name(tokens, bound) {
         return Some(format!(
             "{shown} uses an imported file name other than in a call with a literal path"
+        ));
+    }
+    if mentions_file_api(tokens, bound) {
+        return Some(format!(
+            "{shown} mentions a file type or module other than in a call with a literal path or in the type of a parameter, a field or a return value"
         ));
     }
     None
@@ -1470,7 +1592,8 @@ pub fn version_readers(
     let bound: BTreeMap<String, String> =
         uses.iter().flat_map(|names| names.bound.clone()).collect();
     for ((file, lexed), names) in lexed.iter().zip(&uses) {
-        if names.exported && readers.shared.is_none() {
+        let aliased = exports_file_type_alias(&lexed.tokens, &bound);
+        if (names.exported || aliased) && readers.shared.is_none() {
             let reason = format!("{} re-exports an imported file name", file.display());
             readers.shared = Some(reason.clone());
             unproven.get_or_insert(reason);
