@@ -152,6 +152,36 @@ impl SpecifierReducer for TsReplayReducer {
             }
         }
     }
+
+    fn extra_resolutions(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        ctx: &mut ReducerContext<'_>,
+    ) -> Vec<FileId> {
+        let Some(replay) = self.replay.get().and_then(Option::as_ref) else {
+            return Vec::new();
+        };
+        let names_workspace_package = !is_relative_specifier(specifier)
+            && ctx
+                .topology
+                .find_by_name(bare_package_name(specifier))
+                .is_some();
+        if !names_workspace_package
+            || !matches!(
+                replay.resolve(from_file, specifier),
+                ReplayOutcome::NotFound
+            )
+        {
+            return Vec::new();
+        }
+        replay
+            .resolve_with_root_config(from_file, specifier)
+            .and_then(|path| RootRelativePath::from_absolute(&path, replay.root()))
+            .map(|rel| FileId::from_root_relative(&rel, ctx.interner))
+            .into_iter()
+            .collect()
+    }
 }
 
 #[cfg(test)]

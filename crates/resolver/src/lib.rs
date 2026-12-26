@@ -8,6 +8,7 @@
 pub mod alias;
 pub mod barrel;
 pub mod cargo_targets;
+pub mod compiled_output;
 pub mod composite_discovery;
 pub mod dependency_index;
 pub mod extension_probing;
