@@ -37,6 +37,7 @@ impl RustPathEdgeReducer {
 struct ModuleTree {
     files: HashSet<FileId>,
     readable: bool,
+    path_modules: bool,
 }
 
 struct Pending {
@@ -53,7 +54,7 @@ impl GraphReducer for RustPathEdgeReducer {
     fn reduce(&self, ctx: &mut ReducerContext<'_>) {
         let has_path_modules = ctx.facts.iter().any(|(_, fact)| {
             fact.category == FileCategory::Source(Language::Rust)
-                && fact.annotations.has(&RUST_PATH_OVERRIDE)
+                && (fact.annotations.has(&RUST_PATH_OVERRIDE) || declares_inline_path(fact))
         });
         let mut pending: Vec<Pending> = ctx
             .facts
@@ -104,6 +105,11 @@ impl GraphReducer for RustPathEdgeReducer {
         }
         drop_annotations(ctx);
     }
+}
+
+fn declares_inline_path(fact: &FileFact) -> bool {
+    let kinds: HashMap<String, String> = fact.annotations.get(&RUST_KIND).unwrap_or_default();
+    kinds.keys().any(|key| key.contains(INLINE_PATH_MARKER))
 }
 
 fn crate_uses(
@@ -232,7 +238,8 @@ fn used_module_files(
     };
     let segments: Vec<&str> = specifier.split("::").collect();
     let kind = RustImportKind::CrateRelative;
-    item_owners(ctx, crate_info, specifier, from_abs, kind, resolver, trees)
+    let owners = candidate_owners(ctx, crate_info, specifier, from_abs, kind, resolver);
+    owners_with_path_modules(ctx, owners, from_abs, trees)
         .iter()
         .flat_map(|root| module_files_of_path(ctx, root, &segments, declared))
         .collect()
@@ -254,6 +261,7 @@ fn module_files_of_path(
     let mut ends: Vec<FileId> = Vec::new();
     let mut passed: Vec<FileId> = Vec::new();
     let mut open = vec![(root, 0, false, false)];
+    let mut seen: HashSet<(FileId, usize, bool, bool)> = open.iter().copied().collect();
     let mut next_state = 0;
     while let Some(&(current, start, through_path, hopped)) = open.get(next_state) {
         next_state += 1;
@@ -275,7 +283,10 @@ fn module_files_of_path(
                     if through && !passed.contains(&module.to) {
                         passed.push(module.to);
                     }
-                    open.push((module.to, end, through, true));
+                    let state = (module.to, end, through, true);
+                    if seen.insert(state) {
+                        open.push(state);
+                    }
                 }
             }
         }
@@ -348,24 +359,64 @@ fn item_owners(
     resolver: &RustResolver,
     trees: &mut HashMap<PathBuf, ModuleTree>,
 ) -> Vec<PathBuf> {
-    match resolver.module_file_of_item(specifier, from_abs, kind, ctx.vfs) {
-        Some(root) if kind == RustImportKind::CrateRelative => {
-            let root_dir = root.parent().map(Path::to_path_buf);
-            let mut owners = vec![root];
-            owners.extend(
-                crate_info
-                    .target_roots
-                    .iter()
-                    .filter(|target| target.parent().map(Path::to_path_buf) == root_dir)
-                    .filter(|target| !owners.contains(target))
-                    .cloned()
-                    .collect::<Vec<_>>(),
-            );
-            owners_declaring(ctx, owners, from_abs, trees)
-        }
-        Some(owner) => vec![owner],
-        None => Vec::new(),
+    let owners = candidate_owners(ctx, crate_info, specifier, from_abs, kind, resolver);
+    if kind == RustImportKind::CrateRelative {
+        owners_declaring(ctx, owners, from_abs, trees)
+    } else {
+        owners
     }
+}
+
+fn candidate_owners(
+    ctx: &ReducerContext<'_>,
+    crate_info: &CrateInfo,
+    specifier: &str,
+    from_abs: &Path,
+    kind: RustImportKind,
+    resolver: &RustResolver,
+) -> Vec<PathBuf> {
+    let Some(root) = resolver.module_file_of_item(specifier, from_abs, kind, ctx.vfs) else {
+        return Vec::new();
+    };
+    let mut owners = vec![root];
+    if kind == RustImportKind::CrateRelative {
+        let root_dir = owners[0].parent().map(Path::to_path_buf);
+        let siblings: Vec<PathBuf> = crate_info
+            .target_roots
+            .iter()
+            .filter(|target| target.parent().map(Path::to_path_buf) == root_dir)
+            .filter(|target| !owners.contains(target))
+            .cloned()
+            .collect();
+        owners.extend(siblings);
+    }
+    owners
+}
+
+fn owners_with_path_modules(
+    ctx: &ReducerContext<'_>,
+    owners: Vec<PathBuf>,
+    from_abs: &Path,
+    trees: &mut HashMap<PathBuf, ModuleTree>,
+) -> Vec<PathBuf> {
+    let from = RootRelativePath::from_absolute(&normalize_path(from_abs), ctx.root)
+        .and_then(|rel| ctx.interner.lookup(rel.as_str()).map(FileId::new));
+    for owner in &owners {
+        trees
+            .entry(owner.clone())
+            .or_insert_with(|| module_tree(ctx, owner));
+    }
+    let has_file: Vec<bool> = owners
+        .iter()
+        .map(|owner| from.is_some_and(|from| trees[owner].files.contains(&from)))
+        .collect();
+    let any_has_file = has_file.contains(&true);
+    owners
+        .into_iter()
+        .zip(has_file)
+        .filter(|(owner, has_file)| (*has_file || !any_has_file) && trees[owner].path_modules)
+        .map(|(owner, _)| owner)
+        .collect()
 }
 
 fn owners_declaring(
@@ -407,6 +458,7 @@ fn module_tree(ctx: &ReducerContext<'_>, root_file: &Path) -> ModuleTree {
     let mut tree = ModuleTree {
         files: HashSet::new(),
         readable: true,
+        path_modules: false,
     };
     let Some(root_rel) = RootRelativePath::from_absolute(&normalize_path(root_file), ctx.root)
     else {
@@ -436,6 +488,13 @@ fn module_tree(ctx: &ReducerContext<'_>, root_file: &Path) -> ModuleTree {
                     .then(|| (specifier.to_owned(), edge.to))
             })
             .collect();
+        if fact.annotations.has(&RUST_PATH_OVERRIDE)
+            || declared
+                .iter()
+                .any(|(specifier, _)| specifier.contains(INLINE_PATH_MARKER))
+        {
+            tree.path_modules = true;
+        }
         let items: HashMap<String, String> =
             fact.annotations.get(&RUST_TREE_ITEMS).unwrap_or_default();
         let includes: HashMap<String, String> =

@@ -8,7 +8,6 @@ use tempfile::TempDir;
 const WORKSPACE_MANIFEST: &str = "[workspace]\nresolver = \"2\"\nmembers = [\"crates/*\"]\n";
 const PACKAGE_MANIFEST: &str =
     "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
-const VALUE: &str = "pub fn value() -> u32 {\n    1\n}\n";
 const TESTS: &str = "\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn it() {}\n}\n";
 
 const TEST_TASK: &[&str] = &["--task", "test"];
