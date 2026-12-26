@@ -724,7 +724,7 @@ fn an_assignment_to_the_preprocessor_options_gives_a_warning() {
 
 #[test]
 fn a_literal_value_of_a_preprocessor_options_property_gives_no_warning() {
-    for value in ["true", "'x'", "1", "null"] {
+    for value in ["true", "false", "1", "null"] {
         let source = format!("export const appConfig = {{ preprocessorOptions: {value} }};\n");
         for (task, warnings) in config_case(("src/app.config.ts", &source)) {
             assert_eq!(
@@ -888,10 +888,10 @@ fn a_form_that_is_not_proven_safe_gives_a_warning() {
 }
 
 #[test]
-fn a_longer_name_and_a_comment_with_literal_keys_give_no_warning() {
+fn a_comment_with_a_longer_name_and_an_exact_key_with_a_literal_give_no_warning() {
     let configs = [
-        "// preprocessorOptionsShared\nexport default { preprocessorOptionsShared: true };\n",
-        "export default { 'preprocessorOptionsForApp': null, preprocessorOptions: 1 };\n",
+        "// preprocessorOptionsShared\nexport default { preprocessorOptions: true };\n",
+        "export default { preprocessorOptions: null, 'preprocessorOptions': 1 };\n",
     ];
     for source in configs {
         for (task, warnings) in config_case(("vite.unit.config.ts", source)) {

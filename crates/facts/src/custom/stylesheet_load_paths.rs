@@ -36,7 +36,8 @@ const OPTIONS_NAME: &str = "preprocessorOptions";
 /// Returns whether a config has a text occurrence of `preprocessorOptions` that is not proven safe.
 ///
 /// Every text occurrence counts, as in a text search for a substring. An occurrence is proven
-/// safe only inside a comment, or as the key of a property with a literal value. A file that
+/// safe only inside a comment, or as the exact key of a property or an assignment target with
+/// a value that is `false`, `true`, `null`, a number or a bigint. A string value can be a path. A file that
 /// has a syntax error, or that is above the parse limit, gives `true` when it has the text.
 pub fn names_preprocessor_options(path: &str, source: &str) -> bool {
     let mut occurrences = source
@@ -79,14 +80,20 @@ struct SafeSpans {
 
 impl<'a> Visit<'a> for SafeSpans {
     fn visit_object_property(&mut self, property: &ObjectProperty<'a>) {
-        if !property.computed && is_literal(&property.value) {
+        if !property.computed
+            && is_no_path(&property.value)
+            && property.key.static_name().as_deref() == Some(OPTIONS_NAME)
+        {
             self.spans.push(property.key.span());
         }
         walk::walk_object_property(self, property);
     }
 
     fn visit_property_definition(&mut self, property: &PropertyDefinition<'a>) {
-        if !property.computed && property.value.as_ref().is_some_and(is_literal) {
+        if !property.computed
+            && property.value.as_ref().is_some_and(is_no_path)
+            && property.key.static_name().as_deref() == Some(OPTIONS_NAME)
+        {
             self.spans.push(property.key.span());
         }
         walk::walk_property_definition(self, property);
@@ -99,19 +106,24 @@ impl<'a> Visit<'a> for SafeSpans {
                 .get_expression()
                 .and_then(|inner| inner.get_inner_expression().as_member_expression())
         });
-        if is_literal(&assignment.right) {
+        if is_no_path(&assignment.right) {
             match target {
                 Some(MemberExpression::StaticMemberExpression(member)) => {
-                    self.spans.push(member.property.span);
+                    if member.property.name == OPTIONS_NAME {
+                        self.spans.push(member.property.span);
+                    }
                 }
                 Some(MemberExpression::ComputedMemberExpression(member)) => {
                     match member.expression.get_inner_expression() {
-                        Expression::StringLiteral(text) => self.spans.push(text.span),
+                        Expression::StringLiteral(text) if text.value == OPTIONS_NAME => {
+                            self.spans.push(text.span);
+                        }
                         Expression::TemplateLiteral(template)
-                            if template.expressions.is_empty() =>
+                            if template.expressions.is_empty()
+                                && template.quasis.len() == 1
+                                && template.quasis[0].value.raw == OPTIONS_NAME =>
                         {
-                            self.spans
-                                .extend(template.quasis.iter().map(|element| element.span));
+                            self.spans.push(template.quasis[0].span);
                         }
                         _ => {}
                     }
@@ -160,14 +172,13 @@ impl<'a> Visit<'a> for OptionsVisitor<'_> {
     }
 }
 
-fn is_literal(expression: &Expression<'_>) -> bool {
+fn is_no_path(expression: &Expression<'_>) -> bool {
     matches!(
         expression,
         Expression::BooleanLiteral(_)
             | Expression::NullLiteral(_)
             | Expression::NumericLiteral(_)
             | Expression::BigIntLiteral(_)
-            | Expression::StringLiteral(_)
     )
 }
 

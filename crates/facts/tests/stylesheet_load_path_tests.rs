@@ -84,11 +84,12 @@ fn an_assignment_names_preprocessor_options() {
 #[test]
 fn a_literal_value_does_not_name_preprocessor_options() {
     let named = |source: &str| names_preprocessor_options("app.config.ts", source);
-    for value in ["true", "'x'", "1", "null", "10n"] {
+    for value in ["true", "false", "1", "null", "10n"] {
         assert!(!named(&format!(
             "export const c = {{ preprocessorOptions: {value} }};\n"
         )));
     }
+    assert!(named("export const c = { preprocessorOptions: 'x' };\n"));
     assert!(named(
         "export const c = { preprocessorOptions: options };\n"
     ));
@@ -176,7 +177,7 @@ fn a_literal_assignment_through_a_wrapper_does_not_name_preprocessor_options() {
     for source in [
         "c.css.preprocessorOptions = true;\n",
         "(c.css.preprocessorOptions as any) = null;\n",
-        "c.css.preprocessorOptions! = 'x';\n",
+        "c.css.preprocessorOptions! = 2;\n",
         "c.css['preprocessorOptions'] = 1;\n",
     ] {
         assert!(!named(source), "{source}");
@@ -286,9 +287,9 @@ fn only_a_comment_and_a_key_of_a_literal_value_are_proven_safe() {
     let named = |source: &str| names_preprocessor_options("vite.unit.config.ts", source);
     for source in [
         "// preprocessorOptions\nexport default { preprocessorOptions: true };\n",
-        "/* preprocessorOptionsShared */ export default { preprocessorOptionsShared: 1 };\n",
+        "/* preprocessorOptionsShared */ export default { preprocessorOptions: 1 };\n",
         "class K { static preprocessorOptions = null; }\nexport default {};\n",
-        "c.css.preprocessorOptionsShared = true;\n",
+        "c.css.preprocessorOptions = false;\n",
     ] {
         assert!(!named(source), "{source}");
     }
