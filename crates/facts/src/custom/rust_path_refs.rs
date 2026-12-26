@@ -92,11 +92,6 @@ impl FactCollector for RustPathRefCollector {
     }
 }
 
-/// Items that decide whether the module tree of a file is readable from its `mod` edges.
-///
-/// `Mod:<name>` is a top-level `mod <name>;`. `Nested:<name>` is a `mod <name>;` anywhere else:
-/// in an inline module, a block or a function body. `Item:<macro>` is a macro call in item
-/// position. `Attr:<name>` is an attribute on an item that is not built in.
 fn tree_items(root: Node<'_>, source: &[u8]) -> HashMap<String, String> {
     let mut items = HashMap::new();
     let mut stack = vec![root];
