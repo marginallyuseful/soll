@@ -15,6 +15,8 @@ pub const DEFAULT_INCLUDE: &[&str] = &["**/*.{test,spec}.?(c|m)[jt]s?(x)"];
 
 pub const DEFAULT_EXCLUDE: &[&str] = &["**/node_modules/**", "**/.git/**"];
 
+pub const OPEN_INCLUDE: &str = "**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}";
+
 /// Structured extraction result from a Vitest configuration file.
 ///
 /// A `VitestConfig` captures the statically-knowable file references and pattern
@@ -195,6 +197,9 @@ pub enum ConfigOption {
     TypecheckChecker,
     /// `test.browser.provider` — the browser automation provider (e.g. `"playwright"`, `"webdriverio"`).
     BrowserProvider,
+    ImportedConfig {
+        export: String,
+    },
 }
 
 /// A config key that could not be statically extracted.
@@ -228,4 +233,5 @@ pub enum SkipReason {
     /// An array contained non-string elements that cannot be statically resolved.
     NonStaticArray,
     ProjectPath,
+    OpenPattern,
 }
