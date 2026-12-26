@@ -73,6 +73,9 @@ pub const RUST_KIND: AnnotationKey<HashMap<String, String>> =
 pub const RUST_CFG: AnnotationKey<HashMap<String, String>> =
     AnnotationKey::new("rust.cfg", TypeTag::HashMapStringString);
 
+pub const RUST_KIND_ALSO: AnnotationKey<HashMap<String, Vec<String>>> =
+    AnnotationKey::new("rust.kind_also", TypeTag::HashMapStringVecString);
+
 /// Typed annotation key for Rust path overrides.
 ///
 /// The value is a `HashMap<String, Vec<String>>` mapping each mod-specifier string
@@ -228,6 +231,7 @@ impl LanguageParser for RustParser {
         let mut exports = Vec::new();
         let mut annotations = Annotations::new();
         let mut rust_kinds: HashMap<String, String> = HashMap::new();
+        let mut rust_kinds_also: HashMap<String, Vec<String>> = HashMap::new();
         let mut rust_cfg: HashMap<String, String> = HashMap::new();
         let mut rust_path_overrides: HashMap<String, Vec<String>> = HashMap::new();
         let mut rust_visibility: HashMap<String, String> = HashMap::new();
@@ -266,7 +270,10 @@ impl LanguageParser for RustParser {
                             span,
                             "",
                             interner,
-                            &mut rust_kinds,
+                            &mut UseKinds {
+                                kinds: &mut rust_kinds,
+                                also: &mut rust_kinds_also,
+                            },
                             &mut imports,
                         );
                         if is_pub {
@@ -301,7 +308,8 @@ impl LanguageParser for RustParser {
                         let name = child
                             .child_by_field_name("name")
                             .and_then(|node| node.utf8_text(source_bytes).ok());
-                        if let (Some(name), None) = (name, find_path_override(&attrs, source_bytes))
+                        if let (Some(name), None) =
+                            (name, find_path_override(&attrs, source_bytes, false))
                         {
                             for nested in inline_mod_declarations(body, name, source_bytes) {
                                 rust_kinds.insert(
@@ -438,6 +446,9 @@ impl LanguageParser for RustParser {
         if !rust_kinds.is_empty() {
             annotations.set_map(&RUST_KIND, &rust_kinds);
         }
+        if !rust_kinds_also.is_empty() {
+            annotations.set_map(&RUST_KIND_ALSO, &rust_kinds_also);
+        }
         if !rust_cfg.is_empty() {
             annotations.set_map(&RUST_CFG, &rust_cfg);
         }
@@ -506,7 +517,7 @@ fn inline_mod_declarations(
             };
             let attrs = outer_attributes(&items, idx);
             match item.child_by_field_name("body") {
-                Some(inner) if find_path_override(&attrs, source).is_none() => {
+                Some(inner) if find_path_override(&attrs, source, false).is_none() => {
                     pending.push((inner, format!("{block_prefix}::{name}")));
                 }
                 Some(_) => {}
@@ -631,7 +642,11 @@ fn find_cfg_condition(attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Option<
 /// The path value is the content of the string literal — e.g. for
 /// `#[path = "custom_path.rs"]` the returned string is `"custom_path.rs"` (no
 /// surrounding quote characters).
-fn find_path_override(attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Option<String> {
+fn find_path_override(
+    attrs: &[tree_sitter::Node<'_>],
+    source: &[u8],
+    read_raw: bool,
+) -> Option<String> {
     for attr_item in attrs {
         // Collect children of the attribute_item to find the inner `attribute` node.
         let attr_item_children: Vec<tree_sitter::Node<'_>> = {
@@ -664,6 +679,9 @@ fn find_path_override(attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Option<
 
         // Find the string_literal child — it holds the path value.
         for sibling in &attr_children {
+            if read_raw && sibling.kind() == "raw_string_literal" {
+                return raw_string_value(*sibling, source);
+            }
             if sibling.kind() == "string_literal" {
                 // string_literal has a string_content named child (without quotes).
                 let sl_children: Vec<tree_sitter::Node<'_>> = {
@@ -687,8 +705,16 @@ fn find_path_override(attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Option<
     None
 }
 
+fn raw_string_value(node: tree_sitter::Node<'_>, source: &[u8]) -> Option<String> {
+    let text = node.utf8_text(source).ok()?.strip_prefix('r')?;
+    let hashes = text.len() - text.trim_start_matches('#').len();
+    let inner = text[hashes..].strip_prefix('"')?;
+    let inner = inner.strip_suffix(&"#".repeat(hashes))?.strip_suffix('"')?;
+    Some(inner.to_owned())
+}
+
 fn path_override_entries(attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Vec<String> {
-    if let Some(path) = find_path_override(attrs, source) {
+    if let Some(path) = find_path_override(attrs, source, true) {
         return vec![path];
     }
     let mut entries = vec![String::new()];
@@ -736,15 +762,20 @@ fn cfg_attr_paths(attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Vec<String>
             };
             let is_path_key = name.utf8_text(source).ok() == Some("path")
                 && equals.utf8_text(source).ok() == Some("=")
-                && value.kind() == "string_literal";
+                && matches!(value.kind(), "string_literal" | "raw_string_literal");
             if !is_path_key {
                 continue;
             }
-            if let Ok(raw) = value.utf8_text(source) {
-                let path = raw.trim_matches('"');
-                if !path.is_empty() {
-                    paths.push(path.to_owned());
-                }
+            let path = if value.kind() == "raw_string_literal" {
+                raw_string_value(*value, source)
+            } else {
+                value
+                    .utf8_text(source)
+                    .ok()
+                    .map(|raw| raw.trim_matches('"').to_owned())
+            };
+            if let Some(path) = path.filter(|path| !path.is_empty()) {
+                paths.push(path);
             }
         }
     }
@@ -802,7 +833,7 @@ fn extract_use_tree<'tree>(
     span: Span,
     prefix: &str,
     interner: &mut Interner,
-    rust_kinds: &mut HashMap<String, String>,
+    rust_kinds: &mut UseKinds<'_>,
     out: &mut Vec<ImportRecord>,
 ) {
     let mut pending = vec![(*node, prefix.to_owned())];
@@ -818,7 +849,7 @@ fn extract_use_node<'tree>(
     span: Span,
     prefix: &str,
     interner: &mut Interner,
-    rust_kinds: &mut HashMap<String, String>,
+    rust_kinds: &mut UseKinds<'_>,
     out: &mut Vec<ImportRecord>,
 ) -> Vec<(tree_sitter::Node<'tree>, String)> {
     match node.kind() {
@@ -878,7 +909,10 @@ fn extract_use_node<'tree>(
             let glob_specifier = glob_specifier(module_path);
             let specifier_str = glob_specifier.as_str();
 
-            rust_kinds.insert(specifier_str.to_owned(), kind.as_str().to_owned());
+            let replaced = rust_kinds
+                .kinds
+                .insert(specifier_str.to_owned(), kind.as_str().to_owned());
+            note_replaced_kind(rust_kinds.also, specifier_str, replaced, kind);
             let specifier = ModuleSpecifier::new(interner.intern(specifier_str));
             let star = SymbolId::new(interner.intern("*"));
             out.push(ImportRecord {
@@ -1083,13 +1117,46 @@ fn mark_glob_use_of_declared_module(kinds: &mut HashMap<String, String>, module:
     }
 }
 
-fn record_use_kind(kinds: &mut HashMap<String, String>, specifier: &str, kind: RustKind) {
+struct UseKinds<'a> {
+    kinds: &'a mut HashMap<String, String>,
+    also: &'a mut HashMap<String, Vec<String>>,
+}
+
+fn record_use_kind(maps: &mut UseKinds<'_>, specifier: &str, kind: RustKind) {
+    let UseKinds { kinds, also } = maps;
     let names_the_declared_module = matches!(kind, RustKind::ExternCrate | RustKind::SelfRelative)
         && kinds
             .get(specifier)
             .is_some_and(|known| known == RustKind::ModDeclaration.as_str());
-    if !names_the_declared_module {
-        kinds.insert(specifier.to_owned(), kind.as_str().to_owned());
+    if names_the_declared_module {
+        return;
+    }
+    let replaced = kinds.insert(specifier.to_owned(), kind.as_str().to_owned());
+    note_replaced_kind(also, specifier, replaced, kind);
+}
+
+fn note_replaced_kind(
+    kinds_also: &mut HashMap<String, Vec<String>>,
+    specifier: &str,
+    replaced: Option<String>,
+    kind: RustKind,
+) {
+    let Some(replaced) = replaced else {
+        return;
+    };
+    let is_use_kind = [
+        RustKind::CrateRelative,
+        RustKind::SuperRelative,
+        RustKind::SelfRelative,
+        RustKind::ExternCrate,
+    ]
+    .iter()
+    .any(|known| known.as_str() == replaced);
+    if is_use_kind && replaced != kind.as_str() {
+        let entry = kinds_also.entry(specifier.to_owned()).or_default();
+        if !entry.contains(&replaced) {
+            entry.push(replaced);
+        }
     }
 }
 
@@ -1104,6 +1171,7 @@ fn record_use_kind(kinds: &mut HashMap<String, String>, specifier: &str, kind: R
 /// - `"crate"` → `(CrateRelative, "")` — bare `crate` keyword
 /// - `"super"` → `(SuperRelative, "")` — bare `super` keyword
 fn classify_and_strip(full_path: &str) -> (RustKind, &str) {
+    let full_path = full_path.strip_prefix("::").unwrap_or(full_path);
     if let Some(rest) = full_path.strip_prefix("crate::") {
         (RustKind::CrateRelative, rest)
     } else if full_path == "crate" {

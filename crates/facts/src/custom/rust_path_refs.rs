@@ -10,6 +10,9 @@ use crate::custom::traits::{
 pub const RUST_PATH_REFS: AnnotationKey<HashMap<String, String>> =
     AnnotationKey::new("rust.path_refs", TypeTag::HashMapStringString);
 
+pub const RUST_TREE_ITEMS: AnnotationKey<HashMap<String, String>> =
+    AnnotationKey::new("rust.tree_items", TypeTag::HashMapStringString);
+
 pub const BIN_EXE_PREFIX: &str = "CARGO_BIN_EXE_";
 
 pub const BIN_EXE_KIND: &str = "BinExe";
@@ -81,8 +84,210 @@ impl FactCollector for RustPathRefCollector {
         if !refs.is_empty() {
             output.annotations.set_map(&RUST_PATH_REFS, &refs);
         }
+        let items = tree_items(tree.root_node(), ctx.source.as_bytes());
+        if !items.is_empty() {
+            output.annotations.set_map(&RUST_TREE_ITEMS, &items);
+        }
         output
     }
+}
+
+fn tree_items(root: Node<'_>, source: &[u8]) -> HashMap<String, String> {
+    let mut items = HashMap::new();
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        let in_scope = is_item_scope(node);
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            match child.kind() {
+                "mod_item" if child.child_by_field_name("body").is_none() => {
+                    let name = child
+                        .child_by_field_name("name")
+                        .and_then(|n| n.utf8_text(source).ok())
+                        .unwrap_or_default();
+                    let key = if node.kind() == "source_file" {
+                        "Mod"
+                    } else {
+                        "Nested"
+                    };
+                    items.insert(format!("{key}:{name}"), "Mod".to_owned());
+                    continue;
+                }
+                "macro_invocation" | "expression_statement" if in_scope => {
+                    let call = if child.kind() == "macro_invocation" {
+                        Some(child)
+                    } else {
+                        child
+                            .named_child(0)
+                            .filter(|n| n.kind() == "macro_invocation")
+                    };
+                    if let Some(call) = call {
+                        let name = call
+                            .child_by_field_name("macro")
+                            .and_then(|n| n.utf8_text(source).ok())
+                            .unwrap_or_default();
+                        let last = name.rsplit("::").next().unwrap_or(name).trim();
+                        items.insert(format!("Item:{last}"), "Macro".to_owned());
+                    }
+                }
+                "attribute_item" if in_scope => {
+                    if let Ok(text) = child.utf8_text(source) {
+                        let body = text.trim_start_matches('#').trim();
+                        let body = body.strip_prefix('[').unwrap_or(body);
+                        let body = body.strip_suffix(']').unwrap_or(body);
+                        let mut names = Vec::new();
+                        attribute_names(body, 0, &mut names);
+                        for name in names {
+                            items.insert(format!("Attr:{name}"), "Attr".to_owned());
+                        }
+                    }
+                }
+                _ => {}
+            }
+            stack.push(child);
+        }
+    }
+    items
+}
+
+fn is_item_scope(node: Node<'_>) -> bool {
+    match node.kind() {
+        "source_file" => true,
+        "declaration_list" => node.parent().is_some_and(|p| p.kind() == "mod_item"),
+        _ => false,
+    }
+}
+
+const BUILTIN_ATTRIBUTES: &[&str] = &[
+    "allow",
+    "automatically_derived",
+    "bench",
+    "cfg",
+    "cfg_attr",
+    "cfg_eval",
+    "coverage",
+    "cold",
+    "collapse_debuginfo",
+    "debugger_visualizer",
+    "deny",
+    "deprecated",
+    "derive",
+    "doc",
+    "expect",
+    "export_name",
+    "feature",
+    "forbid",
+    "global_allocator",
+    "ignore",
+    "inline",
+    "instruction_set",
+    "lang",
+    "link",
+    "link_name",
+    "link_section",
+    "macro_export",
+    "macro_use",
+    "may_dangle",
+    "must_use",
+    "naked",
+    "no_builtins",
+    "no_core",
+    "no_implicit_prelude",
+    "no_link",
+    "no_main",
+    "no_mangle",
+    "no_std",
+    "non_exhaustive",
+    "optimize",
+    "panic_handler",
+    "path",
+    "proc_macro",
+    "proc_macro_attribute",
+    "proc_macro_derive",
+    "recursion_limit",
+    "repr",
+    "should_panic",
+    "stable",
+    "target_feature",
+    "test",
+    "thread_local",
+    "track_caller",
+    "type_length_limit",
+    "unsafe",
+    "unstable",
+    "used",
+    "warn",
+    "windows_subsystem",
+    "crate_name",
+    "crate_type",
+    "ffi_const",
+];
+
+const TOOL_PREFIXES: [&str; 6] = [
+    "rustfmt::",
+    "clippy::",
+    "rustc_",
+    "rust_analyzer::",
+    "miri::",
+    "diagnostic::",
+];
+
+const CFG_ATTR_DEPTH: usize = 8;
+
+fn is_builtin_attribute(name: &str) -> bool {
+    BUILTIN_ATTRIBUTES.contains(&name)
+        || TOOL_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+}
+
+fn attribute_names(body: &str, depth: usize, out: &mut Vec<String>) {
+    let body = body.trim();
+    let end = body
+        .find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | ':' | '#')))
+        .unwrap_or(body.len());
+    let (name, rest) = (&body[..end], body[end..].trim_start());
+    if name == "cfg_attr" {
+        let arguments = rest
+            .strip_prefix('(')
+            .and_then(|inner| inner.rfind(')').map(|close| &inner[..close]))
+            .filter(|_| depth < CFG_ATTR_DEPTH);
+        if let Some(arguments) = arguments {
+            for part in split_top_level(arguments).into_iter().skip(1) {
+                attribute_names(part, depth + 1, out);
+            }
+            return;
+        }
+    } else if is_builtin_attribute(name) {
+        return;
+    }
+    out.push(name.to_owned());
+}
+
+fn split_top_level(text: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let (mut depth, mut start, mut quoted, mut escaped) = (0usize, 0, false, false);
+    for (index, c) in text.char_indices() {
+        if quoted {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '"' => quoted = false,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' => quoted = true,
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                parts.push(&text[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&text[start..]);
+    parts
 }
 
 struct Walker<'a> {
@@ -130,7 +335,7 @@ impl Walker<'_> {
                     continue;
                 }
                 "token_tree" => {
-                    self.scan_token_tree(node, refs);
+                    self.scan_token_tree(node, depth, refs);
                     continue;
                 }
                 "string_literal" | "raw_string_literal" => {
@@ -237,28 +442,100 @@ impl Walker<'_> {
         }
     }
 
-    fn scan_token_tree(&self, root: Node<'_>, refs: &mut HashMap<String, String>) {
+    fn scan_token_tree(&self, root: Node<'_>, depth: usize, refs: &mut HashMap<String, String>) {
         let mut trees = vec![root];
         while let Some(node) = trees.pop() {
             let mut cursor = node.walk();
-            for child in node.children(&mut cursor) {
+            let mut last_ident: Option<&str> = None;
+            let mut concat_bang = false;
+            let tokens: Vec<Node<'_>> = node
+                .children(&mut cursor)
+                .filter(|child| !is_comment(*child))
+                .collect();
+            for child in &tokens {
                 match child.kind() {
-                    "token_tree" => trees.push(child),
-                    "string_literal" | "raw_string_literal" => self.record_bin_exe(child, refs),
+                    "token_tree" => {
+                        if concat_bang {
+                            self.record_concat(*child, refs);
+                        }
+                        trees.push(*child);
+                    }
+                    "token_repetition" => trees.push(*child),
+                    "string_literal" | "raw_string_literal" => self.record_bin_exe(*child, refs),
                     _ => {}
                 }
+                concat_bang = child.kind() == "!" && last_ident == Some("concat");
+                last_ident = if child.kind() == "identifier" {
+                    self.text(*child)
+                } else {
+                    None
+                };
             }
+            self.token_paths(&tokens, depth, refs);
         }
     }
 
+    fn token_paths(&self, tokens: &[Node<'_>], depth: usize, refs: &mut HashMap<String, String>) {
+        let mut index = 0;
+        while index < tokens.len() {
+            let starts_path =
+                tokens[index].kind() == "identifier" && !is_blocked_path_start(tokens, index);
+            if !starts_path {
+                index += 1;
+                continue;
+            }
+            let mut segments: Vec<String> = Vec::new();
+            let mut end = index;
+            loop {
+                if let Some(text) = self.text(tokens[end]) {
+                    segments.push(text.to_owned());
+                }
+                let continues = tokens.get(end + 1).is_some_and(|n| n.kind() == "::")
+                    && tokens
+                        .get(end + 2)
+                        .is_some_and(|n| n.kind() == "identifier");
+                if !continues {
+                    break;
+                }
+                end += 2;
+            }
+            record(segments, depth, refs);
+            index = end + 1;
+        }
+    }
+
+    fn record_concat(&self, tree: Node<'_>, refs: &mut HashMap<String, String>) {
+        let mut joined = String::new();
+        let mut cursor = tree.walk();
+        for child in tree.children(&mut cursor) {
+            match child.kind() {
+                "string_literal" | "raw_string_literal" => match self.literal(child) {
+                    Some(text) => joined.push_str(text),
+                    None => return,
+                },
+                "(" | ")" | "[" | "]" | "{" | "}" | "," => {}
+                _ => return,
+            }
+        }
+        self.record_bin_exe_name(&joined, refs);
+    }
+
+    fn literal(&self, node: Node<'_>) -> Option<&str> {
+        let text = self.text(node)?;
+        Some(
+            text.trim_start_matches('r')
+                .trim_matches('#')
+                .trim_matches('"'),
+        )
+    }
+
     fn record_bin_exe(&self, node: Node<'_>, refs: &mut HashMap<String, String>) {
-        let Some(text) = self.text(node) else {
-            return;
-        };
-        let literal = text
-            .trim_start_matches('r')
-            .trim_matches('#')
-            .trim_matches('"');
+        if let Some(literal) = self.literal(node) {
+            self.record_bin_exe_name(literal, refs);
+        }
+    }
+
+    fn record_bin_exe_name(&self, literal: &str, refs: &mut HashMap<String, String>) {
         let is_binary = literal
             .strip_prefix(BIN_EXE_PREFIX)
             .is_some_and(|name| !name.is_empty() && !name.contains(char::is_whitespace));
@@ -266,6 +543,30 @@ impl Walker<'_> {
             refs.insert(literal.to_owned(), BIN_EXE_KIND.to_owned());
         }
     }
+}
+
+fn is_comment(node: Node<'_>) -> bool {
+    matches!(node.kind(), "line_comment" | "block_comment")
+}
+
+fn is_blocked_path_start(tokens: &[Node<'_>], index: usize) -> bool {
+    let Some(before) = index.checked_sub(1).map(|i| tokens[i].kind()) else {
+        return false;
+    };
+    match before {
+        "." | "$" | "metavariable" => true,
+        "::" => index
+            .checked_sub(2)
+            .is_some_and(|i| is_path_segment_end(tokens[i].kind())),
+        _ => false,
+    }
+}
+
+fn is_path_segment_end(kind: &str) -> bool {
+    matches!(
+        kind,
+        "identifier" | "crate" | "self" | "super" | "metavariable" | ">"
+    )
 }
 
 fn is_scoped_path(node: Node<'_>) -> bool {

@@ -24,6 +24,7 @@ use crate::reducer::builtins::package_manager::PackageManagerReducer;
 use crate::reducer::builtins::package_node::PackageNodeReducer;
 use crate::reducer::builtins::playwright_config::PlaywrightConfigReducer;
 use crate::reducer::builtins::root_dirs::RootDirsReducer;
+use crate::reducer::builtins::stylesheet_loads::StylesheetLoadEdgeReducer;
 use crate::reducer::builtins::ts_replay::{SharedReplay, TsReplayReducer};
 use crate::reducer::builtins::tsconfig_dep::TsconfigDepReducer;
 use crate::reducer::builtins::vite_config::ViteConfigReducer;
@@ -164,6 +165,7 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
     // changes propagate through the affected-set BFS.
     p = p.add_graph_reducer(TsconfigDepReducer::new());
     p = p.add_graph_reducer(PackageNodeReducer::new());
+    p = p.add_graph_reducer(StylesheetLoadEdgeReducer::new());
 
     // 9. Tail reducer that classifies any remaining bare specifier.
     // Always present so genuine third-party imports are still reported as
@@ -187,8 +189,8 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
     }
     if config.analysis.browser_test {
         p = p.add_graph_reducer(BrowserTestReducer::new());
-        p = p.add_graph_reducer(PlaywrightConfigReducer::new());
     }
+    p = p.add_graph_reducer(PlaywrightConfigReducer::new());
 
     // 11. Core: BarrelClassifierReducer (conditional).
     if config.analysis.barrels {

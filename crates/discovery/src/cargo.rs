@@ -133,10 +133,52 @@ impl CargoCrateMap {
 /// can safely probe without aborting.
 pub fn build_cargo_crate_map(root: &Path, vfs: &dyn Vfs) -> CargoCrateMap {
     let mut map = CargoCrateMap::new();
+    let workspace_dependencies = read_manifest(&root.join("Cargo.toml"), vfs)
+        .and_then(|manifest| manifest.workspace)
+        .map(|workspace| workspace.dependencies)
+        .unwrap_or_default();
     for crate_dir in cargo_member_dirs(root, vfs).unwrap_or_default() {
-        collect_member_metadata(&crate_dir, vfs, &mut map);
+        let Some((name, mut meta)) = read_package_metadata(&crate_dir, vfs) else {
+            continue;
+        };
+        if let Some(manifest) = read_manifest(&crate_dir.join("Cargo.toml"), vfs) {
+            add_inherited_path_deps(
+                &mut meta.prod_deps,
+                &manifest.dependencies,
+                &workspace_dependencies,
+                root,
+            );
+            add_inherited_path_deps(
+                &mut meta.dev_deps,
+                &manifest.dev_dependencies,
+                &workspace_dependencies,
+                root,
+            );
+        }
+        map.insert(name, meta);
     }
     map
+}
+
+fn add_inherited_path_deps(
+    map: &mut HashMap<String, PathBuf>,
+    deps: &DepsSet,
+    workspace_dependencies: &DepsSet,
+    root: &Path,
+) {
+    for (name, dependency) in deps {
+        if !matches!(dependency, Dependency::Inherited(_)) {
+            continue;
+        }
+        let Some(Dependency::Detailed(detail)) = workspace_dependencies.get(name) else {
+            continue;
+        };
+        let Some(path) = detail.path.as_deref() else {
+            continue;
+        };
+        map.entry(normalise_name(name))
+            .or_insert_with(|| normalize_path(&root.join(path)));
+    }
 }
 
 /// Returns the absolute directories of the packages that belong to the Cargo workspace at `root`.
@@ -411,13 +453,6 @@ pub(crate) fn normalise_name(name: &str) -> String {
     name.replace('-', "_")
 }
 
-/// Collects the metadata of the package in `crate_dir`.
-fn collect_member_metadata(crate_dir: &Path, vfs: &dyn Vfs, map: &mut CargoCrateMap) {
-    if let Some((name, meta)) = read_package_metadata(crate_dir, vfs) {
-        map.insert(name, meta);
-    }
-}
-
 /// Reads the manifest of `crate_dir` and returns the normalised crate name and its metadata.
 ///
 /// Returns `None` when the manifest is missing, unparsable or has no `[package]` table.
@@ -432,8 +467,106 @@ fn read_package_metadata(crate_dir: &Path, vfs: &dyn Vfs) -> Option<(String, Cra
 ///
 /// Used for a package that is not a workspace member, for example a standalone
 /// crate below the root. Returns `None` when `crate_dir` holds no package manifest.
-pub fn cargo_package_metadata(crate_dir: &Path, vfs: &dyn Vfs) -> Option<CrateMetadata> {
-    read_package_metadata(crate_dir, vfs).map(|(_, meta)| meta)
+pub fn cargo_package_metadata(
+    crate_dir: &Path,
+    root: &Path,
+    vfs: &dyn Vfs,
+) -> Option<CrateMetadata> {
+    let manifest = read_manifest(&crate_dir.join("Cargo.toml"), vfs)?;
+    manifest.package.as_ref()?;
+    let mut meta = extract_crate_metadata(crate_dir, &manifest)?;
+    add_further_path_dependencies(&mut meta, &manifest, crate_dir, root, vfs);
+    Some(meta)
+}
+
+fn add_further_path_dependencies(
+    meta: &mut CrateMetadata,
+    manifest: &Manifest,
+    crate_dir: &Path,
+    root: &Path,
+    vfs: &dyn Vfs,
+) {
+    let mut prod_sets: Vec<&DepsSet> = vec![&manifest.dependencies, &manifest.build_dependencies];
+    let mut dev_sets: Vec<&DepsSet> = vec![&manifest.dev_dependencies];
+    for target in manifest.target.values() {
+        prod_sets.extend([&target.dependencies, &target.build_dependencies]);
+        dev_sets.push(&target.dev_dependencies);
+    }
+    let mut workspace = InheritedWorkspace::new(crate_dir, root, manifest, vfs);
+    for set in prod_sets {
+        add_path_dependencies(&mut meta.prod_deps, set, crate_dir, &mut workspace);
+    }
+    for set in dev_sets {
+        add_path_dependencies(&mut meta.dev_deps, set, crate_dir, &mut workspace);
+    }
+}
+
+fn add_path_dependencies(
+    map: &mut HashMap<String, PathBuf>,
+    deps: &DepsSet,
+    crate_dir: &Path,
+    workspace: &mut InheritedWorkspace<'_>,
+) {
+    for (name, path) in collect_path_deps(deps, crate_dir) {
+        map.entry(name).or_insert(path);
+    }
+    for (name, dep) in deps {
+        if matches!(dep, Dependency::Inherited(_)) {
+            if let Some(path) = workspace.path_of(name) {
+                map.entry(normalise_name(name)).or_insert(path);
+            }
+        }
+    }
+}
+
+struct InheritedWorkspace<'a> {
+    crate_dir: &'a Path,
+    root: &'a Path,
+    manifest: &'a Manifest,
+    vfs: &'a dyn Vfs,
+    found: Option<Option<(PathBuf, Manifest)>>,
+}
+
+impl<'a> InheritedWorkspace<'a> {
+    fn new(crate_dir: &'a Path, root: &'a Path, manifest: &'a Manifest, vfs: &'a dyn Vfs) -> Self {
+        Self {
+            crate_dir,
+            root,
+            manifest,
+            vfs,
+            found: None,
+        }
+    }
+
+    fn path_of(&mut self, name: &str) -> Option<PathBuf> {
+        let (dir, manifest) = self
+            .found
+            .get_or_insert_with(|| {
+                if self.manifest.workspace.is_some() {
+                    return Some((self.crate_dir.to_path_buf(), self.manifest.clone()));
+                }
+                let root = self.root;
+                let above = self.crate_dir.ancestors().skip(1);
+                above
+                    .take_while(|dir| dir.starts_with(root))
+                    .find_map(|dir| {
+                        let manifest = read_manifest(&dir.join("Cargo.toml"), self.vfs)?;
+                        manifest
+                            .workspace
+                            .is_some()
+                            .then(|| (dir.to_path_buf(), manifest))
+                    })
+            })
+            .as_ref()?;
+        let workspace = manifest.workspace.as_ref()?;
+        match workspace.dependencies.get(name)? {
+            Dependency::Detailed(detail) => detail
+                .path
+                .as_deref()
+                .map(|path| normalize_path(&dir.join(path))),
+            _ => None,
+        }
+    }
 }
 
 fn read_manifest(path: &Path, vfs: &dyn Vfs) -> Option<Manifest> {

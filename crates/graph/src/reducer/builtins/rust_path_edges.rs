@@ -1,15 +1,21 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use soll_core::path::{normalize_path, RootRelativePath};
-use soll_core::{FileCategory, FileId, Language};
+use soll_core::{FileCategory, FileId, Language, WorkspaceTopology};
 use soll_discovery::cargo::build_cargo_crate_map;
-use soll_facts::custom::rust_path_refs::{BIN_EXE_KIND, BIN_EXE_PREFIX, RUST_PATH_REFS};
+use soll_facts::custom::rust_includes::RUST_INCLUDES;
+use soll_facts::custom::rust_path_refs::{
+    BIN_EXE_KIND, BIN_EXE_PREFIX, RUST_PATH_REFS, RUST_TREE_ITEMS,
+};
 use soll_resolver::cargo_targets::{cargo_targets, package_dir_of, TargetKind};
 use soll_resolver::rust::{DepScope, RustImportKind, RustResolver};
 use soll_resolver::types::ResolvedModule;
 
-use crate::reducer::builtins::rust::{workspace_crates_of, CrateInfo, CrateMap};
+use crate::reducer::builtins::rust::{
+    topology_with_member_packages, workspace_crates_of, CrateInfo, CrateMap, RUST_KIND,
+};
 use crate::reducer::traits::GraphReducer;
 use crate::reducer::types::ReducerContext;
 use crate::types::{EdgeKind, FileEdge};
@@ -21,6 +27,11 @@ impl RustPathEdgeReducer {
     pub fn new() -> Self {
         Self
     }
+}
+
+struct ModuleTree {
+    files: HashSet<FileId>,
+    readable: bool,
 }
 
 struct Pending {
@@ -52,42 +63,70 @@ impl GraphReducer for RustPathEdgeReducer {
             .collect();
         pending.sort_by(|left, right| left.from_rel.cmp(&right.from_rel));
         if !pending.is_empty() {
-            let crate_map = CrateMap::build(
-                ctx.root,
-                ctx.topology,
-                &build_cargo_crate_map(ctx.root, ctx.vfs),
-                ctx.vfs,
-                false,
-            );
+            let cargo_map = build_cargo_crate_map(ctx.root, ctx.vfs);
+            let crate_map = CrateMap::build(ctx.root, ctx.topology, &cargo_map, ctx.vfs, false);
+            let member_topology = topology_with_member_packages(ctx.root, ctx.topology, ctx.vfs);
+            let member_map =
+                CrateMap::build(ctx.root, &member_topology, &cargo_map, ctx.vfs, false);
             let mut resolvers: HashMap<PathBuf, (RustResolver, HashMap<String, PathBuf>)> =
                 HashMap::new();
+            let mut trees: HashMap<PathBuf, ModuleTree> = HashMap::new();
             for item in &pending {
-                add_edges(ctx, &crate_map, &mut resolvers, item);
+                add_edges(
+                    ctx,
+                    &Crates {
+                        maps: [&crate_map, &member_map],
+                        member_topology: &member_topology,
+                    },
+                    &mut resolvers,
+                    &mut trees,
+                    item,
+                );
             }
         }
         drop_annotations(ctx);
     }
 }
 
+struct Crates<'a> {
+    maps: [&'a CrateMap; 2],
+    member_topology: &'a WorkspaceTopology,
+}
+
+fn owning_crate<'a>(
+    ctx: &ReducerContext<'_>,
+    crates: &'a Crates<'_>,
+    from_abs: &Path,
+    from_rel: &str,
+) -> Option<&'a Arc<CrateInfo>> {
+    if let Some(info) = crates.maps[0].find_owning_crate(from_rel) {
+        return Some(info);
+    }
+    let info = crates.maps[1].find_owning_crate(from_rel)?;
+    let nearest = package_dir_of(from_abs, ctx.root, ctx.vfs)?;
+    (normalize_path(&nearest) == normalize_path(&info.crate_dir)).then_some(info)
+}
+
 fn add_edges(
     ctx: &mut ReducerContext<'_>,
-    crate_map: &CrateMap,
+    owners: &Crates<'_>,
     resolvers: &mut HashMap<PathBuf, (RustResolver, HashMap<String, PathBuf>)>,
+    trees: &mut HashMap<PathBuf, ModuleTree>,
     item: &Pending,
 ) {
-    let Some(crate_info) = crate_map.find_owning_crate(&item.from_rel) else {
+    let from_abs = ctx.root.join(&item.from_rel);
+    let Some(crate_info) = owning_crate(ctx, owners, &from_abs, &item.from_rel) else {
         return;
     };
     let (resolver, crates) = resolvers
         .entry(crate_info.crate_root.clone())
-        .or_insert_with(|| resolver_of(ctx, crate_info));
-    let from_abs = ctx.root.join(&item.from_rel);
+        .or_insert_with(|| resolver_of(ctx, owners.member_topology, crate_info));
     let mut targets: Vec<FileId> = Vec::new();
     for (path, kind) in &item.refs {
-        let resolved = if kind == BIN_EXE_KIND {
-            bin_target_root(ctx, &from_abs, path)
+        let resolved: Vec<PathBuf> = if kind == BIN_EXE_KIND {
+            bin_target_root(ctx, &from_abs, path).into_iter().collect()
         } else {
-            classify(path, kind, crates).and_then(|(kind, specifier)| {
+            classify(path, kind, crates).map_or_else(Vec::new, |(kind, specifier)| {
                 match resolver.resolve_with_kind(
                     specifier,
                     &from_abs,
@@ -96,20 +135,20 @@ fn add_edges(
                     ctx.interner,
                     ctx.vfs,
                 ) {
-                    Ok(ResolvedModule::Source { path, .. }) => Some(path),
-                    _ => None,
+                    Ok(ResolvedModule::Source { path, .. }) => vec![path],
+                    _ => item_owners(ctx, crate_info, specifier, &from_abs, kind, resolver, trees),
                 }
             })
         };
-        let Some(path) = resolved else {
-            continue;
-        };
-        let Some(rel) = RootRelativePath::from_absolute(&normalize_path(&path), ctx.root) else {
-            continue;
-        };
-        let to = FileId::from_root_relative(&rel, ctx.interner);
-        if to != item.from && ctx.graph.node(to).is_some() && !targets.contains(&to) {
-            targets.push(to);
+        for path in resolved {
+            let Some(rel) = RootRelativePath::from_absolute(&normalize_path(&path), ctx.root)
+            else {
+                continue;
+            };
+            let to = FileId::from_root_relative(&rel, ctx.interner);
+            if to != item.from && ctx.graph.node(to).is_some() && !targets.contains(&to) {
+                targets.push(to);
+            }
         }
     }
     for to in targets {
@@ -127,6 +166,123 @@ fn add_edges(
     }
 }
 
+fn item_owners(
+    ctx: &ReducerContext<'_>,
+    crate_info: &CrateInfo,
+    specifier: &str,
+    from_abs: &Path,
+    kind: RustImportKind,
+    resolver: &RustResolver,
+    trees: &mut HashMap<PathBuf, ModuleTree>,
+) -> Vec<PathBuf> {
+    match resolver.module_file_of_item(specifier, from_abs, kind, ctx.vfs) {
+        Some(root) if kind == RustImportKind::CrateRelative => {
+            let root_dir = root.parent().map(Path::to_path_buf);
+            let mut owners = vec![root];
+            owners.extend(
+                crate_info
+                    .target_roots
+                    .iter()
+                    .filter(|target| target.parent().map(Path::to_path_buf) == root_dir)
+                    .filter(|target| !owners.contains(target))
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            );
+            owners_declaring(ctx, owners, from_abs, trees)
+        }
+        Some(owner) => vec![owner],
+        None => Vec::new(),
+    }
+}
+
+fn owners_declaring(
+    ctx: &ReducerContext<'_>,
+    owners: Vec<PathBuf>,
+    from_abs: &Path,
+    trees: &mut HashMap<PathBuf, ModuleTree>,
+) -> Vec<PathBuf> {
+    let Some(from_rel) = RootRelativePath::from_absolute(&normalize_path(from_abs), ctx.root)
+    else {
+        return owners;
+    };
+    let from = ctx.interner.lookup(from_rel.as_str()).map(FileId::new);
+    let Some(from) = from else {
+        return owners;
+    };
+    let has_file: Vec<bool> = owners
+        .iter()
+        .map(|owner| {
+            trees
+                .entry(owner.clone())
+                .or_insert_with(|| module_tree(ctx, owner))
+                .files
+                .contains(&from)
+        })
+        .collect();
+    if !has_file.contains(&true) {
+        return owners;
+    }
+    owners
+        .into_iter()
+        .zip(has_file)
+        .filter(|(owner, has_file)| *has_file || !trees[owner].readable)
+        .map(|(owner, _)| owner)
+        .collect()
+}
+
+fn module_tree(ctx: &ReducerContext<'_>, root_file: &Path) -> ModuleTree {
+    let mut tree = ModuleTree {
+        files: HashSet::new(),
+        readable: true,
+    };
+    let Some(root_rel) = RootRelativePath::from_absolute(&normalize_path(root_file), ctx.root)
+    else {
+        tree.readable = false;
+        return tree;
+    };
+    let Some(root_id) = ctx.interner.lookup(root_rel.as_str()).map(FileId::new) else {
+        tree.readable = false;
+        return tree;
+    };
+    let mut stack = vec![root_id];
+    while let Some(file) = stack.pop() {
+        if !tree.files.insert(file) {
+            continue;
+        }
+        let Some(fact) = ctx.facts.get(file) else {
+            tree.readable = false;
+            continue;
+        };
+        let kinds: HashMap<String, String> = fact.annotations.get(&RUST_KIND).unwrap_or_default();
+        let declared: Vec<(String, FileId)> = ctx
+            .graph
+            .imports(file)
+            .filter_map(|edge| {
+                let specifier = edge.raw_specifier.and_then(|id| ctx.interner.get(id.0))?;
+                (kinds.get(specifier).map(String::as_str) == Some("ModDeclaration"))
+                    .then(|| (specifier.to_owned(), edge.to))
+            })
+            .collect();
+        let items: HashMap<String, String> =
+            fact.annotations.get(&RUST_TREE_ITEMS).unwrap_or_default();
+        let includes: HashMap<String, String> =
+            fact.annotations.get(&RUST_INCLUDES).unwrap_or_default();
+        let hides_modules = items.keys().any(|key| {
+            key.starts_with("Item:")
+                || key.starts_with("Attr:")
+                || key.starts_with("Nested:")
+                || key
+                    .strip_prefix("Mod:")
+                    .is_some_and(|name| !declared.iter().any(|(declared, _)| declared == name))
+        }) || includes.values().any(|name| name == "include");
+        if hides_modules {
+            tree.readable = false;
+        }
+        stack.extend(declared.into_iter().map(|(_, to)| to));
+    }
+    tree
+}
+
 fn bin_target_root(ctx: &ReducerContext<'_>, from_abs: &Path, reference: &str) -> Option<PathBuf> {
     let name = reference.strip_prefix(BIN_EXE_PREFIX)?;
     let package_dir = package_dir_of(from_abs, ctx.root, ctx.vfs)?;
@@ -138,9 +294,13 @@ fn bin_target_root(ctx: &ReducerContext<'_>, from_abs: &Path, reference: &str) -
 
 fn resolver_of(
     ctx: &ReducerContext<'_>,
+    member_topology: &WorkspaceTopology,
     crate_info: &CrateInfo,
 ) -> (RustResolver, HashMap<String, PathBuf>) {
-    let crates = workspace_crates_of(ctx.topology, ctx.root, crate_info);
+    let mut crates = workspace_crates_of(ctx.topology, ctx.root, crate_info);
+    for (name, dir) in workspace_crates_of(member_topology, ctx.root, crate_info) {
+        crates.entry(name).or_insert(dir);
+    }
     let resolver = RustResolver::new(
         crate_info.crate_root.clone(),
         crate_info.crate_src_dir.clone(),
@@ -174,12 +334,15 @@ fn drop_annotations(ctx: &mut ReducerContext<'_>) {
     let carriers: Vec<FileId> = ctx
         .graph
         .nodes_by_path()
-        .filter(|node| node.annotations.has(&RUST_PATH_REFS))
+        .filter(|node| {
+            node.annotations.has(&RUST_PATH_REFS) || node.annotations.has(&RUST_TREE_ITEMS)
+        })
         .map(|node| node.file_id)
         .collect();
     for id in carriers {
         if let Some(node) = ctx.graph.node_mut(id) {
             node.annotations.remove(&RUST_PATH_REFS);
+            node.annotations.remove(&RUST_TREE_ITEMS);
         }
     }
 }

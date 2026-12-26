@@ -38,8 +38,11 @@ use crate::reducer::types::{ReducerContext, SpecifierResolution};
 ///
 /// Defined locally because the parser crate's `RUST_KIND` constant is private.
 /// The key name and tag must match the parser's definition exactly.
-const RUST_KIND: AnnotationKey<HashMap<String, String>> =
+pub(crate) const RUST_KIND: AnnotationKey<HashMap<String, String>> =
     AnnotationKey::new("rust.kind", TypeTag::HashMapStringString);
+
+const RUST_KIND_ALSO: AnnotationKey<HashMap<String, Vec<String>>> =
+    AnnotationKey::new("rust.kind_also", TypeTag::HashMapStringVecString);
 
 /// Typed annotation key for Rust `#[path = "..."]` overrides.
 ///
@@ -58,7 +61,7 @@ const RUST_PATH_OVERRIDE: AnnotationKey<HashMap<String, Vec<String>>> =
 #[derive(Debug)]
 pub(super) struct CrateInfo {
     /// Absolute path to the crate's directory.
-    crate_dir: PathBuf,
+    pub(super) crate_dir: PathBuf,
 
     /// `true` for a package that is not a workspace member.
     ///
@@ -209,8 +212,12 @@ impl CrateMap {
     }
 }
 
-fn standalone_crate_info(crate_dir: &Path, vfs: &dyn soll_core::Vfs) -> Option<CrateInfo> {
-    let meta = cargo_package_metadata(crate_dir, vfs)?;
+fn standalone_crate_info(
+    crate_dir: &Path,
+    root: &Path,
+    vfs: &dyn soll_core::Vfs,
+) -> Option<CrateInfo> {
+    let meta = cargo_package_metadata(crate_dir, root, vfs)?;
     let targets = cargo_targets(crate_dir, vfs);
     let crate_root = [TargetKind::Lib, TargetKind::Bin]
         .iter()
@@ -260,7 +267,7 @@ impl MainLookup {
     }
 }
 
-fn topology_with_member_packages(
+pub(super) fn topology_with_member_packages(
     root: &Path,
     topology: &WorkspaceTopology,
     vfs: &dyn soll_core::Vfs,
@@ -379,9 +386,6 @@ impl RustReducer {
         from_abs: &Path,
         ctx: &ReducerContext<'_>,
     ) -> Option<Arc<CrateInfo>> {
-        if crate_map.entries.is_empty() {
-            return None;
-        }
         let member = crate_map.find_owning_crate(from_rel.as_str());
         let package_dir = self.nearest_package_dir(from_abs, ctx.root, ctx.vfs);
         match (member, package_dir) {
@@ -400,7 +404,7 @@ impl RustReducer {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .entry(dir.to_path_buf())
-            .or_insert_with(|| standalone_crate_info(dir, ctx.vfs).map(Arc::new))
+            .or_insert_with(|| standalone_crate_info(dir, ctx.root, ctx.vfs).map(Arc::new))
             .clone()
     }
 
@@ -471,13 +475,52 @@ impl SpecifierReducer for RustReducer {
             Ok(request) => request,
             Err(resolution) => return resolution,
         };
-        let Some(candidate) = self.main_candidate(&request, ctx) else {
+        self.resolve_request(&request, ctx)
+    }
+
+    fn extra_resolutions(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        ctx: &mut ReducerContext<'_>,
+    ) -> Vec<FileId> {
+        let Ok(request) = self.request(specifier, from_file, ctx) else {
+            return Vec::new();
+        };
+        let mut found = self.extras_of_request(&request, ctx);
+        for kind in self.also_kinds(specifier, &request, ctx) {
+            let variant = Request {
+                kind,
+                ..request.clone()
+            };
+            let resolution = self.resolve_request(&variant, ctx);
+            let own = match resolution {
+                SpecifierResolution::Resolved { file_id } => Some(file_id),
+                _ => None,
+            };
+            for file_id in own.into_iter().chain(self.extras_of_request(&variant, ctx)) {
+                if !found.contains(&file_id) {
+                    found.push(file_id);
+                }
+            }
+        }
+        found
+    }
+}
+
+impl RustReducer {
+    fn resolve_request(
+        &self,
+        request: &Request,
+        ctx: &mut ReducerContext<'_>,
+    ) -> SpecifierResolution {
+        let Some(candidate) = self.main_candidate(request, ctx) else {
             return SpecifierResolution::Unresolved;
         };
-        for folder in self.module_folders(&request, ctx) {
+        for folder in self.module_folders(request, ctx) {
             for path_override in &request.path_overrides {
                 let resolution = self.resolve_candidate(
-                    &request,
+                    request,
                     path_override.as_deref(),
                     &candidate,
                     folder,
@@ -491,30 +534,48 @@ impl SpecifierReducer for RustReducer {
         SpecifierResolution::Unresolved
     }
 
-    fn extra_resolutions(
+    fn also_kinds(
         &self,
         specifier: &str,
-        from_file: &Path,
+        request: &Request,
         ctx: &mut ReducerContext<'_>,
-    ) -> Vec<FileId> {
-        let Ok(request) = self.request(specifier, from_file, ctx) else {
+    ) -> Vec<RustImportKind> {
+        let from_file_id = FileId::from_root_relative(&request.from_rel, ctx.interner);
+        let Some(fact) = ctx.facts.get(from_file_id) else {
             return Vec::new();
         };
+        let also: Option<HashMap<String, Vec<String>>> = fact.annotations.get(&RUST_KIND_ALSO);
+        also.as_ref()
+            .and_then(|map| map.get(specifier))
+            .into_iter()
+            .flatten()
+            .filter_map(|name| match name.as_str() {
+                "CrateRelative" => Some(RustImportKind::CrateRelative),
+                "SuperRelative" => Some(RustImportKind::SuperRelative),
+                "SelfRelative" => Some(RustImportKind::SelfRelative),
+                "ExternCrate" => Some(RustImportKind::ExternCrate),
+                _ => None,
+            })
+            .filter(|kind| *kind != request.kind)
+            .collect()
+    }
+
+    fn extras_of_request(&self, request: &Request, ctx: &mut ReducerContext<'_>) -> Vec<FileId> {
         let mut candidates = Vec::new();
-        let folders = self.module_folders(&request, ctx);
+        let folders = self.module_folders(request, ctx);
         if request.path_overrides.len() > 1 || folders.len() > 1 {
-            candidates.extend(self.main_candidate(&request, ctx));
+            candidates.extend(self.main_candidate(request, ctx));
         }
         if self.mode == LookupMode::Additive {
-            candidates.extend(self.new_candidates(&request, ctx));
-            candidates.extend(self.main_candidate_with_dependencies_first(&request, ctx));
+            candidates.extend(self.new_candidates(request, ctx));
+            candidates.extend(self.main_candidate_with_dependencies_first(request, ctx));
         }
         let mut found: Vec<FileId> = Vec::new();
         for candidate in &candidates {
             for &folder in &folders {
                 for path_override in &request.path_overrides {
                     if let SpecifierResolution::Resolved { file_id } = self.resolve_candidate(
-                        &request,
+                        request,
                         path_override.as_deref(),
                         candidate,
                         folder,
@@ -528,31 +589,40 @@ impl SpecifierReducer for RustReducer {
             }
         }
         if request.kind == RustImportKind::SuperRelative {
-            let main = self.main_candidate(&request, ctx);
+            let main = self.main_candidate(request, ctx);
             if let Some(candidate) = main.as_ref().or(candidates.first()) {
-                if let Some(file_id) = super_target_of_main(&request, candidate, ctx) {
+                if let Some(file_id) = super_target_of_main(request, candidate, ctx) {
                     if !found.contains(&file_id) {
                         found.push(file_id);
                     }
+                }
+            }
+            if let Some(file_id) = self.path_loaded_parent_module(request, ctx) {
+                if !found.contains(&file_id) {
+                    found.push(file_id);
                 }
             }
         }
         if request.kind == RustImportKind::ModDeclaration
             && request.path_overrides.iter().any(Option::is_none)
         {
-            let main = self.main_candidate(&request, ctx);
+            let main = self.main_candidate(request, ctx);
             for candidate in main.iter().chain(&candidates) {
-                if let Some(file_id) = included_mod_alternative(&request, candidate, ctx) {
+                if let Some(file_id) = included_mod_alternative(request, candidate, ctx) {
                     if !found.contains(&file_id) {
                         found.push(file_id);
                     }
                 }
             }
         }
+        if found.is_empty() && request.kind == RustImportKind::SuperRelative {
+            found.extend(self.parent_module_file(request, ctx));
+        }
         found
     }
 }
 
+#[derive(Clone)]
 struct Request {
     from_rel: RootRelativePath,
     from_abs: PathBuf,
@@ -652,6 +722,46 @@ impl RustReducer {
         })
     }
 
+    fn parent_module_file(
+        &self,
+        request: &Request,
+        ctx: &mut ReducerContext<'_>,
+    ) -> Option<FileId> {
+        let candidate = self
+            .main_candidate(request, ctx)
+            .or_else(|| self.new_candidates(request, ctx).into_iter().next())?;
+        let mut resolves = false;
+        for folder in self.module_folders(request, ctx) {
+            for path_override in &request.path_overrides {
+                resolves |= self.resolve_candidate(
+                    request,
+                    path_override.as_deref(),
+                    &candidate,
+                    folder,
+                    ctx,
+                ) != SpecifierResolution::Unresolved;
+            }
+        }
+        if resolves {
+            return None;
+        }
+        let resolver = RustResolver::new(
+            candidate.info.crate_root.clone(),
+            candidate.info.crate_src_dir.clone(),
+            Arc::clone(&candidate.workspace_crates),
+            DepScope::Prod,
+        )
+        .with_target_roots(candidate.info.target_roots.clone());
+        let path = resolver.module_file_of_item(
+            &request.module_path,
+            &request.from_abs,
+            request.kind,
+            ctx.vfs,
+        )?;
+        let rel = RootRelativePath::from_absolute(&normalize_path(&path), ctx.root)?;
+        Some(FileId::from_root_relative(&rel, ctx.interner))
+    }
+
     fn lookup_of_main(&self, ctx: &ReducerContext<'_>) -> &MainLookup {
         self.main_lookup
             .get_or_init(|| MainLookup::build(ctx.root, ctx.topology, ctx.vfs))
@@ -745,6 +855,38 @@ impl RustReducer {
     fn path_loaded_files(&self, ctx: &ReducerContext<'_>) -> &Arc<HashSet<PathBuf>> {
         self.path_loaded_files
             .get_or_init(|| Arc::new(path_loaded_files(ctx.root, ctx.facts)))
+    }
+
+    fn path_loaded_parent_module(
+        &self,
+        request: &Request,
+        ctx: &mut ReducerContext<'_>,
+    ) -> Option<FileId> {
+        if request.module_path.split("::").next() == Some("super") {
+            return None;
+        }
+        let (folder, name) = parent_folder_and_module_name(&request.from_abs)?;
+        let path_loaded = Arc::clone(self.path_loaded_files(ctx));
+        let mut parents = path_loaded
+            .iter()
+            .filter(|file| file.parent() == Some(folder.as_path()) && **file != request.from_abs)
+            .filter_map(|file| {
+                let rel = RootRelativePath::from_absolute(file, ctx.root)?;
+                let file_id = FileId::from_root_relative(&rel, ctx.interner);
+                let fact = ctx.facts.get(file_id)?;
+                let kinds: HashMap<String, String> = fact.annotations.get(&RUST_KIND)?;
+                let overrides: HashMap<String, Vec<String>> = fact
+                    .annotations
+                    .get(&RUST_PATH_OVERRIDE)
+                    .unwrap_or_default();
+                let declared = kinds.get(&name).map(String::as_str) == Some("ModDeclaration");
+                let redirected = overrides
+                    .get(&name)
+                    .is_some_and(|entries| entries.iter().any(|entry| !entry.is_empty()));
+                (declared && !redirected).then_some(file_id)
+            });
+        let parent = parents.next()?;
+        parents.next().is_none().then_some(parent)
     }
 
     fn module_folders(&self, request: &Request, ctx: &ReducerContext<'_>) -> Vec<ModuleFolder> {
@@ -898,6 +1040,16 @@ fn add_dependencies(workspace_crates: &mut HashMap<String, PathBuf>, info: &Crat
             .entry(name.clone())
             .or_insert_with(|| path.clone());
     }
+}
+
+fn parent_folder_and_module_name(file: &Path) -> Option<(PathBuf, String)> {
+    let folder = file.parent()?;
+    if file.file_name().is_some_and(|name| name == "mod.rs") {
+        let name = folder.file_name()?.to_str()?.to_owned();
+        return Some((folder.parent()?.to_path_buf(), name));
+    }
+    let name = file.file_stem()?.to_str()?.to_owned();
+    Some((folder.to_path_buf(), name))
 }
 
 fn path_loaded_files(root: &Path, facts: &soll_facts::types::FactsMap) -> HashSet<PathBuf> {

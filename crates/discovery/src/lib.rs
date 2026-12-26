@@ -44,7 +44,7 @@ pub use cargo::CargoWorkspaceDiscovery;
 pub use composer::ComposerWorkspaceDiscovery;
 pub use error::DiscoveryError;
 pub use explicit::ExplicitSources;
-pub use git::GitSourceDiscovery;
+pub use git::{working_tree_warnings, GitSourceDiscovery, WorkingTreeWarning};
 pub use gradle::GradleWorkspaceDiscovery;
 pub use ignored::IgnoreRules;
 pub use maven::MavenWorkspaceDiscovery;

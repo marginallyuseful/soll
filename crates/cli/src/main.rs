@@ -644,6 +644,11 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         Some(args.files.clone())
     };
 
+    let working_tree_used = args.changed.is_empty() && files_override.is_none();
+    if working_tree_used {
+        soll_discovery::GitSourceDiscovery::prefetch_working_tree(&cwd);
+    }
+
     // Build a fact collector registry override from the --collectors flag.
     // When --collectors is explicitly passed, it overrides the plugin-derived
     // fact registry for backwards compatibility.
@@ -670,11 +675,6 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     } else {
         soll_discovery::types::DiscoveryMode::Auto
     };
-    let uncommitted = (args.changed.is_empty()
-        && args.base.is_none()
-        && files_override.is_none()
-        && !soll_discovery::ci::is_ci())
-    .then(|| soll_discovery::GitSourceDiscovery::uncommitted_changes(&cwd));
     let base_config = match SollConfig::load_or_default(&cwd, &OsFs) {
         Ok(loaded) => loaded,
         Err(e) if args.format == AffectedFormat::BazelLabels => return Err(e),
@@ -724,6 +724,13 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         Some(pv) => pv,
         None => &OsFs,
     };
+    let uncommitted = (args.changed.is_empty()
+        && args.base.is_none()
+        && files_override.is_none()
+        && !soll_discovery::ci::is_ci())
+    .then(|| soll_discovery::GitSourceDiscovery::uncommitted_changes(&cwd))
+    .transpose()
+    .map_err(|e| e.to_string())?;
     let overlay_policy = if files_override.is_some() {
         OverlayPolicy::Disabled
     } else if plugin_registry.reads_other_files() {
@@ -774,6 +781,13 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     let timing = graph_input.timing;
     let changed_files_start = Instant::now();
 
+    for notice in soll_discovery::GitSourceDiscovery::working_tree_notices(
+        &graph_input.root,
+        working_tree_used,
+    ) {
+        eprintln!("{notice}");
+    }
+
     // Determine the changed files (seed set for affected-set BFS).
     let changed_file_paths: Vec<PathBuf> = if !args.changed.is_empty() {
         args.changed.clone()
@@ -821,10 +835,25 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         .into_iter()
         .map(cli_error_of_diagnostic)
         .collect();
-    let mut errors: Vec<CliError> = error_diagnostics
-        .into_iter()
-        .map(cli_error_of_diagnostic)
-        .collect();
+    warnings.extend(
+        soll_discovery::working_tree_warnings()
+            .into_iter()
+            .map(|warning| CliError {
+                code: warning.code.to_string(),
+                message: warning.message,
+                file: None,
+                line: None,
+                column: None,
+                help: None,
+            }),
+    );
+    let mut errors: Vec<CliError> = soll_cli::unlinked_outputs::group_unlinked_outputs(
+        error_diagnostics
+            .into_iter()
+            .map(cli_error_of_diagnostic)
+            .collect(),
+        args.explain,
+    );
 
     // Resolve changed file paths to FileIds via the interner.
     // FileIds are interned with root-relative paths, so we must convert
@@ -852,8 +881,10 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
                         .find(|restored| restored.path == rel.as_str());
                     let unknown_and_unused = restored_path.is_some_and(|restored| {
                         !restored.in_revision
-                            && graph.imported_by(file_id).next().is_none()
-                            && !directory_dependents.covers(rel.as_str())
+                            && graph
+                                .imported_by(file_id)
+                                .all(|edge| directory_dependents.is_checker(edge.from))
+                            && !directory_dependents.covers_outside_checkers(rel.as_str())
                     });
                     if unknown_and_unused {
                         unresolved_deleted = true;

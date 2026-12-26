@@ -200,11 +200,19 @@ fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
     let graph = &build_result.graph;
     let interner = &build_result.interner;
 
+    for notice in soll_discovery::GitSourceDiscovery::working_tree_notices(
+        &graph_input.root,
+        args.changed.is_empty(),
+    ) {
+        eprintln!("{notice}");
+    }
+
     // Determine changed files from --changed flag or discovery snapshot.
     let changed_file_paths: Vec<PathBuf> = if !args.changed.is_empty() {
         args.changed.iter().map(PathBuf::from).collect()
     } else if args.base.is_none() && !soll_discovery::ci::is_ci() {
         soll_discovery::GitSourceDiscovery::uncommitted_changes(&graph_input.root)
+            .map_err(|e| e.to_string())?
     } else {
         snapshot.changed_files.clone().unwrap_or_default()
     };

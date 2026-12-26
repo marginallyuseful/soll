@@ -22,9 +22,10 @@
 //! - [`DiscoveryMode::Auto`] — delegates to `GitTracked` in CI,
 //!   `GitAll` locally (based on [`crate::ci::is_ci`])
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime};
 
@@ -188,7 +189,7 @@ impl GitSourceDiscovery {
         let listing_ms = listing_start.elapsed().as_millis() as u64;
 
         let diff_start = Instant::now();
-        let changed_files = self.maybe_compute_changed(root, options, &[])?;
+        let changed_files = self.maybe_compute_changed(root, options, false)?;
         let diff_ms = diff_start.elapsed().as_millis() as u64;
 
         Ok(SourceSnapshot {
@@ -286,8 +287,6 @@ impl GitSourceDiscovery {
             }
         };
         novel_untracked.sort_unstable_by(|left, right| left.1.cmp(&right.1));
-        let untracked_paths: Vec<PathBuf> =
-            novel_untracked.iter().map(|(abs, _)| abs.clone()).collect();
 
         let mut files = tracked;
         let mut relatives = tracked_relatives;
@@ -302,7 +301,7 @@ impl GitSourceDiscovery {
         let listing_ms = listing_start.elapsed().as_millis() as u64;
 
         let diff_start = Instant::now();
-        let changed_files = self.maybe_compute_changed(root, options, &untracked_paths)?;
+        let changed_files = self.maybe_compute_changed(root, options, true)?;
         let diff_ms = diff_start.elapsed().as_millis() as u64;
 
         Ok(SourceSnapshot {
@@ -320,14 +319,14 @@ impl GitSourceDiscovery {
         &mut self,
         root: &Path,
         options: &DiscoveryOptions,
-        untracked: &[PathBuf],
+        include_untracked: bool,
     ) -> Result<Option<Vec<PathBuf>>, DiscoveryError> {
         match &options.base_ref {
             Some(base_ref) => {
                 let base_ref = base_ref.clone();
                 let mut changed = self.compute_changed(root, &base_ref, options)?;
                 if !crate::ci::is_ci() {
-                    add_working_tree_changes(&mut changed, root, options, untracked);
+                    add_working_tree_changes(&mut changed, root, options, include_untracked)?;
                 }
                 Ok(Some(changed))
             }
@@ -529,15 +528,52 @@ impl GitSourceDiscovery {
             .collect())
     }
 
-    pub fn uncommitted_changes(root: &Path) -> Vec<PathBuf> {
-        let mut changed = tracked_paths_that_differ_from_head(root);
-        let mut seen: HashSet<PathBuf> = changed.iter().cloned().collect();
-        for path in collect_untracked_files(root).unwrap_or_default() {
-            if seen.insert(path.clone()) {
-                changed.push(path);
-            }
+    pub fn prefetch_working_tree(root: &Path) {
+        if crate::ci::is_ci() {
+            return;
         }
-        changed
+        let owned = root.to_path_buf();
+        let worker_root = owned.clone();
+        let handle = std::thread::spawn(move || run_working_tree_status(&worker_root));
+        if let Ok(mut slot) = PREFETCHED_STATUS.lock() {
+            *slot = Some((owned, handle));
+        }
+    }
+
+    pub fn uncommitted_changes(root: &Path) -> Result<Vec<PathBuf>, DiscoveryError> {
+        let mut status = working_tree_status(root, None)?;
+        if let Some(failure) = status.failures.first() {
+            return Err(DiscoveryError::Git(failure.clone().into()));
+        }
+        status.changed.append(&mut status.untracked);
+        Ok(status.changed)
+    }
+
+    pub fn working_tree_notices(root: &Path, working_tree_used: bool) -> Vec<String> {
+        let mut notices = Vec::new();
+        if crate::ci::is_ci() || !working_tree_used {
+            return notices;
+        }
+        let has_commit = GitOdb::open(root).is_some_and(|odb| odb.resolve_ref("HEAD").is_some())
+            || git_resolves_head(root);
+        if !has_commit {
+            notices.push(
+                "soll: repository has no commit; the changed set holds the staged and untracked files, and HEAD cannot serve as a base"
+                    .to_string(),
+            );
+        }
+        notices.extend(
+            working_tree_warnings()
+                .into_iter()
+                .map(|warning| format!("soll: warning: {}", warning.message)),
+        );
+        let left_out = LEFT_OUT_UNTRACKED.swap(0, Ordering::Relaxed);
+        if left_out > 0 {
+            notices.push(format!(
+                "soll: untracked files left out of the changed set: {left_out}; pass --include-untracked to add them"
+            ));
+        }
+        notices
     }
 
     /// Computes all changed files: committed since merge-base + uncommitted + untracked.
@@ -598,39 +634,286 @@ impl GitSourceDiscovery {
     }
 }
 
+type StatusResult = Result<WorkingTreeStatus, String>;
+
+type PrefetchedStatus = (PathBuf, std::thread::JoinHandle<StatusResult>);
+
+static PREFETCHED_STATUS: Mutex<Option<PrefetchedStatus>> = Mutex::new(None);
+
+static LEFT_OUT_UNTRACKED: AtomicUsize = AtomicUsize::new(0);
+
+static WORKING_TREE_WARNINGS: Mutex<Vec<WorkingTreeWarning>> = Mutex::new(Vec::new());
+
+/// A condition of the working tree that the run reports and goes on with.
+#[derive(Clone, Debug)]
+pub struct WorkingTreeWarning {
+    pub code: &'static str,
+    pub message: String,
+}
+
+pub fn working_tree_warnings() -> Vec<WorkingTreeWarning> {
+    WORKING_TREE_WARNINGS
+        .lock()
+        .map(|list| list.clone())
+        .unwrap_or_default()
+}
+
+fn record_warning(code: &'static str, message: String) {
+    if let Ok(mut list) = WORKING_TREE_WARNINGS.lock() {
+        if !list.iter().any(|known| known.message == message) {
+            list.push(WorkingTreeWarning { code, message });
+        }
+    }
+}
+
+struct DeletedPath {
+    dir: PathBuf,
+    relative: String,
+    absolute: PathBuf,
+}
+
+#[derive(Default)]
+struct WorkingTreeStatus {
+    changed: Vec<PathBuf>,
+    untracked: Vec<PathBuf>,
+    deleted: Vec<DeletedPath>,
+    failures: Vec<String>,
+}
+
 fn add_working_tree_changes(
     changed: &mut Vec<PathBuf>,
     root: &Path,
     options: &DiscoveryOptions,
-    untracked: &[PathBuf],
-) {
-    let mut extra = tracked_paths_that_differ_from_head(root);
-    extra.extend(untracked.iter().cloned());
+    include_untracked: bool,
+) -> Result<(), DiscoveryError> {
+    let mut status = match working_tree_status(root, options.base_ref.as_deref()) {
+        Ok(status) => status,
+        Err(error) => {
+            record_warning(
+                "WORKING_TREE_UNKNOWN",
+                format!("{error}; the changed set has the committed changes only"),
+            );
+            return Ok(());
+        }
+    };
+    for failure in std::mem::take(&mut status.failures) {
+        record_warning(
+            "WORKING_TREE_UNKNOWN",
+            format!("{failure}; the changed set misses the edits of that directory"),
+        );
+    }
+    let mut extra = status.changed;
+    if include_untracked {
+        extra.extend(status.untracked);
+    } else {
+        LEFT_OUT_UNTRACKED.store(status.untracked.len(), Ordering::Relaxed);
+    }
     let mut seen: HashSet<PathBuf> = changed.iter().cloned().collect();
     for path in apply_filters_paths_only(extra, root, options) {
         if seen.insert(path.clone()) {
             changed.push(path);
         }
     }
+    Ok(())
 }
 
-fn tracked_paths_that_differ_from_head(root: &Path) -> Vec<PathBuf> {
-    let Ok(output) = Command::new("git")
-        .args(["diff", "--name-only", "--no-renames", "-z", "HEAD"])
+fn working_tree_status(
+    root: &Path,
+    base_ref: Option<&str>,
+) -> Result<WorkingTreeStatus, DiscoveryError> {
+    let mut status = prefetched_or_fresh_status(root)?;
+    resolve_deleted_paths(&mut status, root, base_ref);
+    Ok(status)
+}
+
+fn prefetched_or_fresh_status(root: &Path) -> Result<WorkingTreeStatus, DiscoveryError> {
+    let prefetched = PREFETCHED_STATUS
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.take());
+    if let Some((prefetched_root, handle)) = prefetched {
+        if prefetched_root == root {
+            if let Ok(result) = handle.join() {
+                return result.map_err(|message| DiscoveryError::Git(message.into()));
+            }
+        }
+    }
+    run_working_tree_status(root).map_err(|message| DiscoveryError::Git(message.into()))
+}
+
+fn git_resolves_head(root: &Path) -> bool {
+    Command::new("git")
+        .args([
+            "--no-optional-locks",
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "HEAD",
+        ])
         .current_dir(root)
         .output()
-    else {
-        return Vec::new();
-    };
-    if !output.status.success() {
-        return Vec::new();
+        .is_ok_and(|output| output.status.success())
+}
+
+fn run_working_tree_status(root: &Path) -> StatusResult {
+    let mut status = WorkingTreeStatus::default();
+    collect_status(root, &mut status, false)?;
+    Ok(status)
+}
+
+fn collect_status(dir: &Path, status: &mut WorkingTreeStatus, nested: bool) -> Result<(), String> {
+    let mut command = Command::new("git");
+    command
+        .args([
+            "--no-optional-locks",
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--no-renames",
+            "--untracked-files=all",
+            "--ignore-submodules=none",
+        ])
+        .current_dir(dir);
+    if nested {
+        command
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE");
     }
-    output
-        .stdout
-        .split(|byte| *byte == 0)
-        .filter(|path| !path.is_empty())
-        .map(|path| root.join(String::from_utf8_lossy(path).as_ref()))
-        .collect()
+    let output = command
+        .output()
+        .map_err(|error| format!("cannot run git status in {}: {error}", dir.display()))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let reason = stderr.lines().next().unwrap_or("no message");
+        return Err(format!(
+            "git status failed in {} ({}): {reason}; the working tree is unknown, so soll does not select tests without it",
+            dir.display(),
+            output.status
+        ));
+    }
+    for entry in output.stdout.split(|byte| *byte == 0) {
+        let Some((code, path)) = entry.split_at_checked(3) else {
+            continue;
+        };
+        if path.is_empty() || path.ends_with(b"/") {
+            continue;
+        }
+        if path.split(|byte| *byte == b'/').any(|part| part == b".git") {
+            continue;
+        }
+        let Ok(path_text) = std::str::from_utf8(path) else {
+            record_warning(
+                "PATH_NOT_UTF8",
+                format!(
+                    "the path {} in {} has no UTF-8 name; the changed set leaves it out",
+                    String::from_utf8_lossy(path),
+                    dir.display()
+                ),
+            );
+            continue;
+        };
+        let absolute = dir.join(path_text);
+        let deleted = code[0] == b'D' || code[1] == b'D';
+        match code[0] {
+            b'?' => status.untracked.push(absolute),
+            b'!' => {}
+            _ if deleted && std::fs::symlink_metadata(&absolute).is_err() => {
+                status.deleted.push(DeletedPath {
+                    dir: dir.to_path_buf(),
+                    relative: path_text.to_string(),
+                    absolute,
+                });
+            }
+            _ if absolute.is_dir() && absolute.join(".git").exists() => {
+                if let Err(failure) = collect_status(&absolute, status, true) {
+                    status.failures.push(failure);
+                }
+            }
+            _ => status.changed.push(absolute),
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Presence {
+    File,
+    Submodule,
+}
+
+fn presence_in_revision(
+    dir: &Path,
+    nested: bool,
+    revision: &str,
+    relatives: &[&str],
+    found: &mut HashMap<String, Presence>,
+) -> Option<()> {
+    for chunk in relatives.chunks(200) {
+        let mut command = Command::new("git");
+        command
+            .args(["--no-optional-locks", "ls-tree", "-z", revision, "--"])
+            .env("GIT_LITERAL_PATHSPECS", "1")
+            .current_dir(dir);
+        for relative in chunk {
+            command.arg(relative);
+        }
+        if nested {
+            command.env_remove("GIT_DIR").env_remove("GIT_WORK_TREE");
+        }
+        let output = command.output().ok()?;
+        if !output.status.success() {
+            continue;
+        }
+        for entry in output.stdout.split(|byte| *byte == 0) {
+            let Some(tab) = entry.iter().position(|byte| *byte == b'\t') else {
+                continue;
+            };
+            let kind = if entry.starts_with(b"160000") {
+                Presence::Submodule
+            } else {
+                Presence::File
+            };
+            let name = String::from_utf8_lossy(&entry[tab + 1..]).into_owned();
+            let slot = found.entry(name).or_insert(kind);
+            if kind == Presence::File {
+                *slot = kind;
+            }
+        }
+    }
+    Some(())
+}
+
+fn resolve_deleted_paths(status: &mut WorkingTreeStatus, root: &Path, base_ref: Option<&str>) {
+    let deleted = std::mem::take(&mut status.deleted);
+    let mut dirs: Vec<&Path> = deleted.iter().map(|path| path.dir.as_path()).collect();
+    dirs.sort();
+    dirs.dedup();
+    for dir in dirs {
+        let group: Vec<&DeletedPath> = deleted.iter().filter(|path| path.dir == dir).collect();
+        let relatives: Vec<&str> = group.iter().map(|path| path.relative.as_str()).collect();
+        let mut revisions = vec!["HEAD"];
+        if let (Some(base), true) = (base_ref, dir == root) {
+            revisions.push(base);
+        }
+        let mut found = HashMap::new();
+        let known = revisions.iter().all(|revision| {
+            presence_in_revision(dir, dir != root, revision, &relatives, &mut found).is_some()
+        });
+        for path in group {
+            match (known, found.get(&path.relative)) {
+                (true, None) => {}
+                (true, Some(Presence::Submodule)) => record_warning(
+                    "SUBMODULE_REMOVED",
+                    format!(
+                        "submodule {} is removed; the changed set has no file of it",
+                        path.relative
+                    ),
+                ),
+                _ => status.changed.push(path.absolute.clone()),
+            }
+        }
+    }
 }
 
 /// Checks whether the git config has `core.fsmonitor` set to a Watchman hook.
