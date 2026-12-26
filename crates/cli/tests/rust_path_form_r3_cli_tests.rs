@@ -28,13 +28,17 @@ fn git(root: &Path, args: &[&str]) {
 }
 
 fn committed(files: &[(String, String)]) -> TempDir {
+    committed_with(files, PACKAGE_MANIFEST)
+}
+
+fn committed_with(files: &[(String, String)], manifest: &str) -> TempDir {
     let dir = TempDir::new().expect("create temp dir");
     let root = dir.path();
     let mut all = vec![
         ("Cargo.toml".to_string(), WORKSPACE_MANIFEST.to_string()),
         (
             "crates/fixture/Cargo.toml".to_string(),
-            PACKAGE_MANIFEST.to_string(),
+            manifest.to_string(),
         ),
     ];
     for (path, content) in files {
@@ -342,4 +346,146 @@ fn file_of_both_roots_gets_the_binary_edge_default_task() {
 #[test]
 fn file_of_both_roots_gets_the_binary_edge_test_task() {
     shared_file(TEST_TASK, "src/bin_config.rs");
+}
+
+const CFG_IF_MANIFEST: &str =
+    "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\ncfg-if = \"1\"\n";
+
+fn hidden_declaration(main_tail: &str, with_decls: bool) -> Vec<(String, String)> {
+    let mut files = owned(&[
+        (
+            "src/lib.rs",
+            "pub mod config {\n    pub struct C;\n}\nmod shared;\n",
+        ),
+        ("src/bin_config.rs", "pub struct C;\n"),
+        (
+            "src/shared.rs",
+            &format!("use crate::config::C;\npub fn f(_: C) {{}}\n{TESTS}"),
+        ),
+    ]);
+    files.push((
+        "src/main.rs".to_string(),
+        format!("#[path = \"bin_config.rs\"]\nmod config;\n{main_tail}\nfn main() {{}}\n"),
+    ));
+    if with_decls {
+        files.push(("src/decls.rs".to_string(), "mod shared;\n".to_string()));
+    }
+    files
+}
+
+fn hidden_declaration_kept(files: &[(String, String)], task: &[&str], expected: &[&str]) {
+    let repo = committed_with(files, CFG_IF_MANIFEST);
+    let selected = selection(repo.path(), task, "src/bin_config.rs");
+    let expected: BTreeSet<String> = expected.iter().map(|path| full(path)).collect();
+    assert_eq!(selected, expected);
+}
+
+const INCLUDE_SELECTION: &[&str] = &[
+    "src/bin_config.rs",
+    "src/decls.rs",
+    "src/lib.rs",
+    "src/main.rs",
+    "src/shared.rs",
+];
+const MACRO_SELECTION: &[&str] = &[
+    "src/bin_config.rs",
+    "src/lib.rs",
+    "src/main.rs",
+    "src/shared.rs",
+];
+
+fn include_form() -> Vec<(String, String)> {
+    hidden_declaration("include!(\"decls.rs\");", true)
+}
+
+fn cfg_if_form() -> Vec<(String, String)> {
+    hidden_declaration(
+        "cfg_if::cfg_if! {\n    if #[cfg(all())] {\n        mod shared;\n    }\n}",
+        false,
+    )
+}
+
+fn macro_rules_form() -> Vec<(String, String)> {
+    hidden_declaration(
+        "macro_rules! declare {\n    () => {\n        mod shared;\n    };\n}\ndeclare!();",
+        false,
+    )
+}
+
+#[test]
+fn include_declaration_keeps_the_owners_of_main_default_task() {
+    hidden_declaration_kept(&include_form(), DEFAULT_TASK, INCLUDE_SELECTION);
+}
+
+#[test]
+fn include_declaration_keeps_the_owners_of_main_test_task() {
+    hidden_declaration_kept(&include_form(), TEST_TASK, INCLUDE_SELECTION);
+}
+
+#[test]
+fn cfg_if_declaration_keeps_the_owners_of_main_default_task() {
+    hidden_declaration_kept(&cfg_if_form(), DEFAULT_TASK, MACRO_SELECTION);
+}
+
+#[test]
+fn cfg_if_declaration_keeps_the_owners_of_main_test_task() {
+    hidden_declaration_kept(&cfg_if_form(), TEST_TASK, MACRO_SELECTION);
+}
+
+#[test]
+fn macro_rules_declaration_keeps_the_owners_of_main_default_task() {
+    hidden_declaration_kept(&macro_rules_form(), DEFAULT_TASK, MACRO_SELECTION);
+}
+
+#[test]
+fn macro_rules_declaration_keeps_the_owners_of_main_test_task() {
+    hidden_declaration_kept(&macro_rules_form(), TEST_TASK, MACRO_SELECTION);
+}
+
+#[test]
+fn unresolved_use_keeps_the_edge_of_main() {
+    let repo = committed_with(&include_form(), CFG_IF_MANIFEST);
+    let edges = edges_of(repo.path(), "crates/fixture/src/shared.rs");
+    assert!(
+        edges
+            .iter()
+            .any(|edge| edge.0 == full("src/bin_config.rs") && edge.1 == "Resolved"),
+        "{edges:?}"
+    );
+}
+
+fn reexport_user() -> Vec<(String, String)> {
+    owned(&[
+        (
+            "src/lib.rs",
+            "pub mod cli {\n    pub fn f() {}\n}\nmod u;\n#[path = \"x.rs\"]\nmod x;\n",
+        ),
+        (
+            "src/main.rs",
+            "macro_rules! declare {\n    ($($item:item)*) => { $($item)* };\n}\n#[path = \"c.rs\"]\nmod cli;\ndeclare! { mod u; }\nfn main() {}\n",
+        ),
+        ("src/c.rs", "pub fn f() {}\n"),
+        ("src/x.rs", "pub fn g() {}\n"),
+        ("src/u.rs", &format!("use crate::cli::f;\npub fn h() {{ f() }}\n{TESTS}")),
+    ])
+}
+
+fn reexport_user_kept(task: &[&str]) {
+    let repo = committed(&reexport_user());
+    let selected = selection(repo.path(), task, "src/c.rs");
+    let expected: BTreeSet<String> = ["src/c.rs", "src/lib.rs", "src/main.rs", "src/u.rs"]
+        .iter()
+        .map(|path| full(path))
+        .collect();
+    assert_eq!(selected, expected);
+}
+
+#[test]
+fn unreadable_root_reexport_user_keeps_the_owners_of_main_default_task() {
+    reexport_user_kept(DEFAULT_TASK);
+}
+
+#[test]
+fn unreadable_root_reexport_user_keeps_the_owners_of_main_test_task() {
+    reexport_user_kept(TEST_TASK);
 }
