@@ -1560,3 +1560,77 @@ fn rule3_control_a_version_of_a_member_without_a_lock_and_without_a_patch_select
         outcome.reasons
     );
 }
+
+#[test]
+fn rule2_a_requirement_change_with_an_identical_lock_closure_selects_nothing() {
+    selects(&[edit(COREL, "ext_b = \"1\"", "ext_b = \"1.0\"")], &[]);
+}
+
+#[test]
+fn rule2_a_workspace_requirement_change_with_an_identical_lock_closure_selects_nothing() {
+    selects(&[edit(ROOT, "ext_a = \"1.0\"", "ext_a = \"1.0.0\"")], &[]);
+}
+
+#[test]
+fn rule2_a_requirement_change_in_a_table_with_an_identical_lock_closure_selects_nothing() {
+    selects(
+        &[edit(
+            COREL,
+            "ext_build = \"1\"",
+            "ext_build = { version = \"1.0\" }",
+        )],
+        &[],
+    );
+}
+
+#[test]
+fn rule2_control_a_requirement_change_without_a_lock_selects_the_declaring_member() {
+    let outcome = run_without(&[LOCK], &[edit(COREL, "ext_b = \"1\"", "ext_b = \"1.0\"")]);
+    let expected: BTreeSet<&str> = ["app", "corelib"].into_iter().collect();
+    assert_eq!(outcome.packages, expected, "reasons: {:?}", outcome.reasons);
+}
+
+#[test]
+fn rule2_control_a_requirement_change_with_a_new_locked_version_selects_the_members_that_reach_it()
+{
+    selects(
+        &[
+            edit(COREL, "ext_b = \"1\"", "ext_b = \"1.0.1\""),
+            edit(
+                LOCK,
+                "name = \"ext_b\"\nversion = \"1.0.0\"",
+                "name = \"ext_b\"\nversion = \"1.0.1\"",
+            ),
+        ],
+        &["app", "corelib"],
+    );
+}
+
+#[test]
+fn rule2_control_a_requirement_change_with_a_new_locked_version_below_the_dependency_selects_the_members_that_reach_it(
+) {
+    selects(
+        &[
+            edit(COREL, "ext_b = \"1\"", "ext_b = \"1.0\""),
+            edit(
+                LOCK,
+                "name = \"ext_t\"\nversion = \"1.0.0\"",
+                "name = \"ext_t\"\nversion = \"1.0.1\"",
+            ),
+        ],
+        &["app", "corelib"],
+    );
+}
+
+#[test]
+fn rule2_control_a_requirement_change_with_a_changed_feature_list_selects_the_members_that_reach_it(
+) {
+    selects(
+        &[edit(
+            COREL,
+            "ext_b = \"1\"",
+            "ext_b = { version = \"1.0\", features = [\"x\"] }",
+        )],
+        &["app", "corelib"],
+    );
+}
