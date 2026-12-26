@@ -1246,9 +1246,17 @@ fn exclude_of_one_if_return_does_not_reach_the_include_of_another() {
 });"#,
     );
     assert_eq!(cfg.typecheck_include, strings(&["tc/**"]));
-    assert!(cfg.typecheck_exclude.is_empty(), "{:?}", cfg.typecheck_exclude);
+    assert!(
+        cfg.typecheck_exclude.is_empty(),
+        "{:?}",
+        cfg.typecheck_exclude
+    );
     assert_eq!(cfg.benchmark_include, strings(&["bn/**"]));
-    assert!(cfg.benchmark_exclude.is_empty(), "{:?}", cfg.benchmark_exclude);
+    assert!(
+        cfg.benchmark_exclude.is_empty(),
+        "{:?}",
+        cfg.benchmark_exclude
+    );
 }
 
 #[test]
@@ -1260,7 +1268,11 @@ fn exclude_of_a_loop_return_does_not_reach_the_include_of_an_if_return() {
   return {};
 });"#,
     );
-    assert!(cfg.typecheck_exclude.is_empty(), "{:?}", cfg.typecheck_exclude);
+    assert!(
+        cfg.typecheck_exclude.is_empty(),
+        "{:?}",
+        cfg.typecheck_exclude
+    );
 }
 
 #[test]
@@ -1282,7 +1294,11 @@ fn exclude_of_a_function_that_may_return_nothing_is_dropped() {
   for (const item of [1]) { return { test: { typecheck: { exclude: ["tc/**"] } } }; }
 });"#,
     );
-    assert!(cfg.typecheck_exclude.is_empty(), "{:?}", cfg.typecheck_exclude);
+    assert!(
+        cfg.typecheck_exclude.is_empty(),
+        "{:?}",
+        cfg.typecheck_exclude
+    );
 }
 
 #[test]

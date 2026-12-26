@@ -267,7 +267,7 @@ fn benchmark_exclude_of_a_loop_function_keeps_the_include_of_a_merge_layer() {
 #[test]
 fn typecheck_exclude_in_every_return_still_removes_the_file() {
     let repository = typed_repository(&mode_config(
-        "if (mode) {\n  return { test: { typecheck: { include: [\"tc/**/*.tc.ts\"], exclude: [\"tc/**\"] } } };\n}\nfor (const item of [1]) {\n  return { test: { typecheck: { exclude: [\"tc/**\"] } } };\n}\nreturn {};",
+        "if (mode) {\n  return { test: { typecheck: { include: [\"tc/**/*.tc.ts\"], exclude: [\"tc/**\"] } } };\n}\nreturn { test: { typecheck: { exclude: [\"tc/**\"] } } };",
     ));
     assert_omits(repository.path(), "vitest.config.ts", &["tc/t.tc.ts"]);
 }

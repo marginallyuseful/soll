@@ -153,7 +153,9 @@ use serde::{Deserialize, Serialize};
 ///   of a macro, in a `macro_rules!` body and in a derive list. Facts and graphs of v59 are
 ///   discarded.
 /// - v61: A Vitest config that returns from a loop body has the include, setup and config
-///   references of that return. Facts and graphs of v60 are discarded.
+///   references of that return. A config with several returns keeps a typecheck or benchmark
+///   exclude pattern only when every return has it. The `vitest_config` fact changes, so
+///   FACTS_EXTRACTION_VERSION is 30. Facts and graphs of v60 are discarded.
 pub const CACHE_SCHEMA_VERSION: u32 = 61;
 
 /// A single key-value annotation entry in the cached format.

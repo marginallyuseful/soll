@@ -65,24 +65,28 @@ fn config_project(expr: &Expression<'_>) -> Option<ExtractedProject> {
     if let Some(obj) = unwrap_to_object(expr) {
         return Some(extract_project(obj));
     }
-    let (parts, mode) = match expr {
+    let (parts, mode, may_return_nothing) = match expr {
         Expression::ArrowFunctionExpression(arrow) => {
             let mut results = Vec::new();
+            let mut may_return_nothing = false;
             if arrow.expression {
                 if let Some(Statement::ExpressionStatement(stmt)) = arrow.body.statements.first() {
                     results.push(Some(&stmt.expression));
                 }
             } else {
                 collect_returns(&arrow.body.statements, &mut results);
+                may_return_nothing = !results.is_empty() && falls_through(&arrow.body.statements);
             }
-            (results, Combine::Alternatives)
+            (results, Combine::Alternatives, may_return_nothing)
         }
         Expression::FunctionExpression(function) => {
             let mut results = Vec::new();
+            let mut may_return_nothing = false;
             if let Some(body) = &function.body {
                 collect_returns(&body.statements, &mut results);
+                may_return_nothing = !results.is_empty() && falls_through(&body.statements);
             }
-            (results, Combine::Alternatives)
+            (results, Combine::Alternatives, may_return_nothing)
         }
         Expression::CallExpression(call) if is_merge_config(&call.callee) => (
             call.arguments
@@ -90,13 +94,15 @@ fn config_project(expr: &Expression<'_>) -> Option<ExtractedProject> {
                 .map(|arg| arg.as_expression())
                 .collect(),
             Combine::Merge,
+            false,
         ),
         _ => return None,
     };
     let mut project = combine(
         parts
             .into_iter()
-            .map(|part| part.and_then(config_project).unwrap_or_else(unknown_part)),
+            .map(|part| part.and_then(config_project).unwrap_or_else(unknown_part))
+            .chain(may_return_nothing.then(nothing_returned_part)),
         mode,
     )?;
     append_missing(&mut project.config.include, &default_include());
@@ -173,6 +179,54 @@ fn collect_returns<'a, 'b>(
     }
 }
 
+fn falls_through(statements: &[Statement<'_>]) -> bool {
+    !statements.iter().any(ends_the_function)
+}
+
+fn ends_the_function(statement: &Statement<'_>) -> bool {
+    match statement {
+        Statement::ReturnStatement(_) | Statement::ThrowStatement(_) => true,
+        Statement::BlockStatement(block) => block.body.iter().any(ends_the_function),
+        Statement::IfStatement(branch) => {
+            ends_the_function(&branch.consequent)
+                && branch.alternate.as_ref().is_some_and(ends_the_function)
+        }
+        Statement::TryStatement(attempt) => {
+            attempt
+                .finalizer
+                .as_ref()
+                .is_some_and(|finalizer| finalizer.body.iter().any(ends_the_function))
+                || (attempt.block.body.iter().any(ends_the_function)
+                    && attempt
+                        .handler
+                        .as_ref()
+                        .is_none_or(|handler| handler.body.body.iter().any(ends_the_function)))
+        }
+        Statement::LabeledStatement(labeled) => ends_the_function(&labeled.body),
+        Statement::SwitchStatement(switch) => {
+            switch.cases.iter().any(|case| case.test.is_none())
+                && switch
+                    .cases
+                    .last()
+                    .is_some_and(|case| !case.consequent.is_empty())
+                && switch.cases.iter().all(|case| {
+                    case.consequent.is_empty() || case.consequent.iter().any(ends_the_function)
+                })
+        }
+        _ => false,
+    }
+}
+
+fn nothing_returned_part() -> ExtractedProject {
+    ExtractedProject {
+        config: empty_config(),
+        own_include: false,
+        own_exclude: false,
+        inherits_parent: false,
+        base_dir: BaseDir::Unset,
+    }
+}
+
 fn unknown_part() -> ExtractedProject {
     ExtractedProject {
         config: empty_config(),
@@ -200,11 +254,19 @@ fn join(a: ExtractedProject, b: ExtractedProject, mode: Combine) -> ExtractedPro
     for (target, extra) in [
         (&mut config.include_source, &other.include_source),
         (&mut config.benchmark_include, &other.benchmark_include),
-        (&mut config.benchmark_exclude, &other.benchmark_exclude),
         (&mut config.typecheck_include, &other.typecheck_include),
-        (&mut config.typecheck_exclude, &other.typecheck_exclude),
     ] {
         append_missing(target, extra);
+    }
+    for (target, extra) in [
+        (&mut config.benchmark_exclude, &other.benchmark_exclude),
+        (&mut config.typecheck_exclude, &other.typecheck_exclude),
+    ] {
+        if mode == Combine::Alternatives {
+            target.retain(|pattern| extra.contains(pattern));
+        } else {
+            append_missing(target, extra);
+        }
     }
     append_unique(&mut config.file_refs, other.file_refs);
     append_unique(&mut config.resolve_aliases, other.resolve_aliases);
