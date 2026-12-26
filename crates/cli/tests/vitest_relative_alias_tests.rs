@@ -267,3 +267,286 @@ fn vite_relative_alias_replacement_prefers_the_path_next_to_the_importer() {
         resolved("pkg/sub/src/utils.ts")
     );
 }
+
+const TSCONFIG_PATHS: &str =
+    "{\"compilerOptions\":{\"baseUrl\":\".\",\"paths\":{\"@/*\":[\"src/*\"]}}}\n";
+const IMPORT_UTILS: &str = "import { x } from \"@/utils\";\nexport const check = x;\n";
+const EXPORT_X: &str = "export const x = 1;\n";
+
+fn alias_config(alias: &str) -> String {
+    format!("export default {{ resolve: {{ alias: {{ {alias} }} }} }};\n")
+}
+
+fn assert_selected(root: &Path, changed: &str, test: &str) {
+    assert!(
+        affected(root, changed).contains(&test.to_owned()),
+        "{test} is not selected when {changed} changes"
+    );
+}
+
+fn assert_not_linked(root: &Path, entry: &str, specifier: &str, target: &str) {
+    assert!(
+        !targets(root, entry, specifier)
+            .iter()
+            .any(|(to, _)| to == target),
+        "{entry} must not import {target} through {specifier}"
+    );
+}
+
+fn tsconfig_paths_beside_vite_alias(replacement: &str) {
+    let repository = repository(&[
+        ("package.json", "{\"name\":\"root\",\"private\":true}\n"),
+        ("tsconfig.json", TSCONFIG_PATHS),
+        (
+            "vite.config.ts",
+            &alias_config(&format!("'@': '{replacement}'")),
+        ),
+        ("src/utils.ts", EXPORT_X),
+        ("lib/utils.ts", "export const x = 2;\n"),
+        ("test/a.test.ts", IMPORT_UTILS),
+    ]);
+    let root = repository.path();
+    assert_selected(root, "src/utils.ts", "test/a.test.ts");
+    assert_selected(root, "lib/utils.ts", "test/a.test.ts");
+}
+
+#[test]
+fn vite_alias_to_a_bare_folder_keeps_the_tsconfig_paths_edge_of_main() {
+    tsconfig_paths_beside_vite_alias("lib");
+}
+
+#[test]
+fn vite_alias_to_a_relative_folder_keeps_the_tsconfig_paths_edge_of_main() {
+    tsconfig_paths_beside_vite_alias("./lib");
+}
+
+fn package_with_alias_beside_package_with_paths(alias_config_file: &str) {
+    let repository = repository(&[
+        ("package.json", "{\"name\":\"root\",\"private\":true}\n"),
+        ("packages/a/package.json", "{\"name\":\"a\"}\n"),
+        (alias_config_file, &alias_config("'@': './src'")),
+        ("packages/a/src/utils.ts", EXPORT_X),
+        ("packages/b/package.json", "{\"name\":\"b\"}\n"),
+        ("packages/b/tsconfig.json", TSCONFIG_PATHS),
+        ("packages/b/src/utils.ts", "export const x = 2;\n"),
+        ("packages/b/test/b.test.ts", IMPORT_UTILS),
+    ]);
+    let root = repository.path();
+    assert_selected(root, "packages/b/src/utils.ts", "packages/b/test/b.test.ts");
+    assert_not_linked(
+        root,
+        "packages/b/test/b.test.ts",
+        "@/utils",
+        "packages/a/src/utils.ts",
+    );
+}
+
+#[test]
+fn vite_config_of_one_package_does_not_capture_the_imports_of_another_package() {
+    package_with_alias_beside_package_with_paths("packages/a/vite.config.ts");
+}
+
+#[test]
+fn vitest_config_of_one_package_does_not_capture_the_imports_of_another_package() {
+    package_with_alias_beside_package_with_paths("packages/a/vitest.config.ts");
+}
+
+#[test]
+fn vite_alias_of_a_workspace_package_name_keeps_the_workspace_edge_in_another_package() {
+    let repository = repository(&[
+        (
+            "package.json",
+            "{\"name\":\"root\",\"private\":true,\"workspaces\":[\"packages/*\"]}\n",
+        ),
+        (
+            "packages/shared/package.json",
+            "{\"name\":\"@o/shared\",\"main\":\"src/index.ts\"}\n",
+        ),
+        ("packages/shared/src/index.ts", EXPORT_X),
+        (
+            "packages/app/package.json",
+            "{\"name\":\"app\",\"dependencies\":{\"@o/shared\":\"*\"}}\n",
+        ),
+        (
+            "packages/app/vite.config.ts",
+            &alias_config("'@o/shared': './stub'"),
+        ),
+        ("packages/app/stub/index.ts", "export const x = 2;\n"),
+        (
+            "packages/c/package.json",
+            "{\"name\":\"c\",\"dependencies\":{\"@o/shared\":\"*\"}}\n",
+        ),
+        (
+            "packages/c/test/c.test.ts",
+            "import { x } from \"@o/shared\";\nexport const check = x;\n",
+        ),
+    ]);
+    let root = repository.path();
+    assert_selected(
+        root,
+        "packages/shared/src/index.ts",
+        "packages/c/test/c.test.ts",
+    );
+    assert_not_linked(
+        root,
+        "packages/c/test/c.test.ts",
+        "@o/shared",
+        "packages/app/stub/index.ts",
+    );
+}
+
+#[test]
+fn vite_alias_of_a_package_imports_name_keeps_the_package_imports_edge() {
+    let repository = repository(&[
+        (
+            "package.json",
+            "{\"name\":\"root\",\"imports\":{\"#u\":\"./src/utils.ts\"}}\n",
+        ),
+        ("vite.config.ts", &alias_config("'#u': './lib/utils'")),
+        ("src/utils.ts", EXPORT_X),
+        ("lib/utils.ts", "export const x = 2;\n"),
+        (
+            "test/a.test.ts",
+            "import { x } from \"#u\";\nexport const check = x;\n",
+        ),
+    ]);
+    let root = repository.path();
+    assert_selected(root, "src/utils.ts", "test/a.test.ts");
+    assert_selected(root, "lib/utils.ts", "test/a.test.ts");
+}
+
+#[test]
+fn vite_alias_array_in_an_mts_config_keeps_the_tsconfig_paths_edge() {
+    let repository = repository(&[
+        ("package.json", "{\"name\":\"root\",\"private\":true}\n"),
+        ("tsconfig.json", TSCONFIG_PATHS),
+        (
+            "vite.config.mts",
+            "export default { resolve: { alias: [{ find: '@', replacement: './lib' }] } };\n",
+        ),
+        ("src/utils.ts", EXPORT_X),
+        ("lib/utils.ts", "export const x = 2;\n"),
+        ("test/a.test.ts", IMPORT_UTILS),
+    ]);
+    let root = repository.path();
+    assert_selected(root, "src/utils.ts", "test/a.test.ts");
+    assert_selected(root, "lib/utils.ts", "test/a.test.ts");
+}
+
+#[test]
+fn vite_config_in_an_examples_folder_does_not_capture_the_root_test() {
+    let repository = repository(&[
+        (
+            "tsconfig.json",
+            "{\"compilerOptions\":{\"baseUrl\":\".\",\"paths\":{\"@/*\":[\"app/*\"]}}}\n",
+        ),
+        (
+            "examples/demo/vite.config.ts",
+            &alias_config("'@': './src'"),
+        ),
+        ("examples/demo/src/utils.ts", EXPORT_X),
+        ("app/utils.ts", "export const x = 2;\n"),
+        ("test/a.test.ts", IMPORT_UTILS),
+    ]);
+    let root = repository.path();
+    assert_selected(root, "app/utils.ts", "test/a.test.ts");
+    assert_not_linked(
+        root,
+        "test/a.test.ts",
+        "@/utils",
+        "examples/demo/src/utils.ts",
+    );
+}
+
+#[test]
+fn vite_alias_of_the_same_folder_is_added_when_the_vitest_alias_misses() {
+    let repository = repository(&[
+        (
+            "tsconfig.json",
+            "{\"compilerOptions\":{\"baseUrl\":\".\",\"paths\":{\"@/*\":[\"app/*\"]}}}\n",
+        ),
+        ("vitest.config.ts", &alias_config("'@': 'nowhere'")),
+        ("vite.config.ts", &alias_config("'@': 'lib'")),
+        ("lib/utils.ts", EXPORT_X),
+        ("app/utils.ts", "export const x = 2;\n"),
+        ("test/a.test.ts", IMPORT_UTILS),
+    ]);
+    let root = repository.path();
+    assert_selected(root, "app/utils.ts", "test/a.test.ts");
+    assert_selected(root, "lib/utils.ts", "test/a.test.ts");
+}
+
+fn alias_above_the_root(config_file: &str) {
+    let repository = repository(&[
+        (config_file, &alias_config("'@app': '../../outside'")),
+        ("outside/utils.ts", EXPORT_X),
+        (
+            "test/a.test.ts",
+            "import { x } from \"@app/utils\";\nexport const check = x;\n",
+        ),
+    ]);
+    let root = repository.path();
+    assert_not_linked(root, "test/a.test.ts", "@app/utils", "outside/utils.ts");
+    assert!(!affected(root, "outside/utils.ts").contains(&"test/a.test.ts".to_owned()));
+}
+
+#[test]
+fn vite_alias_above_the_root_does_not_resolve_to_a_file_inside_the_repository() {
+    alias_above_the_root("vite.config.ts");
+}
+
+#[test]
+fn vitest_alias_above_the_root_does_not_resolve_to_a_file_inside_the_repository() {
+    alias_above_the_root("vitest.config.ts");
+}
+
+fn soll_warm_affected(root: &Path, changed: &str) -> Vec<String> {
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(["affected", "--changed", changed])
+        .current_dir(root)
+        .output()
+        .expect("soll runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let envelope: Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("soll printed no JSON envelope: {error}: {stdout}"));
+    envelope["data"]["files"]
+        .as_array()
+        .expect("the data has files")
+        .iter()
+        .filter_map(|entry| entry["path"].as_str().map(str::to_owned))
+        .collect()
+}
+
+fn warm_run_after_an_edit_of_a_config_alias(config_file: &str) {
+    let repository = repository(&[
+        (".gitignore", ".soll/\n"),
+        (config_file, &alias_config("'@app': './one'")),
+        ("one/u.ts", EXPORT_X),
+        ("two/u.ts", "export const x = 2;\n"),
+        (
+            "test/a.test.ts",
+            "import { x } from \"@app/u\";\nexport const check = x;\n",
+        ),
+    ]);
+    let root = repository.path();
+    assert!(soll_warm_affected(root, "one/u.ts").contains(&"test/a.test.ts".to_owned()));
+    std::fs::write(root.join(config_file), alias_config("'@app': './two'")).expect("the config");
+    git(root, &["commit", "--quiet", "--all", "-m", "alias"]);
+    let cold = affected(root, "two/u.ts");
+    let warm = soll_warm_affected(root, "two/u.ts");
+    assert!(
+        cold.contains(&"test/a.test.ts".to_owned()),
+        "cold: {cold:?}"
+    );
+    assert_eq!(warm, cold);
+}
+
+#[test]
+fn warm_run_after_an_edit_of_a_vite_config_alias_selects_the_new_target() {
+    warm_run_after_an_edit_of_a_config_alias("vite.config.ts");
+}
+
+#[test]
+fn warm_run_after_an_edit_of_a_vitest_config_alias_selects_the_new_target() {
+    warm_run_after_an_edit_of_a_config_alias("vitest.config.ts");
+}
