@@ -489,6 +489,13 @@ impl Pipeline {
                 }
                 None => Vec::new(),
             };
+            let keeps_package_link = resolution == SpecifierResolution::Unresolved
+                && !extra_targets.is_empty()
+                && !is_relative_specifier(&specifier)
+                && ctx
+                    .topology
+                    .find_by_name(bare_package_name(&specifier))
+                    .is_some();
             let resolution = match resolution {
                 SpecifierResolution::Unresolved if !extra_targets.is_empty() => {
                     SpecifierResolution::Resolved {
@@ -499,6 +506,18 @@ impl Pipeline {
             };
             if let SpecifierResolution::Resolved { file_id, .. } = &resolution {
                 extra_targets.retain(|target| target != file_id);
+                if let Some(runtime) = declaration_runtime_sibling(file_id.resolve(ctx.interner)) {
+                    let exists = match ctx.file_set {
+                        Some(set) => set.contains(&runtime),
+                        None => ctx.vfs.is_file(&ctx.root.join(&runtime)),
+                    };
+                    if exists {
+                        let runtime_id = FileId::new(ctx.interner.intern(&runtime));
+                        if !extra_targets.contains(&runtime_id) {
+                            extra_targets.push(runtime_id);
+                        }
+                    }
+                }
             }
             let kind = if is_dynamic {
                 EdgeKind::Dynamic
@@ -569,6 +588,17 @@ impl Pipeline {
                             .push(UnresolvedImport::at_site(&site, source, reason).to_diagnostic());
                     }
                 }
+            }
+
+            if keeps_package_link {
+                ctx.graph.add_edge(FileEdge {
+                    from: from_file_id,
+                    to: FileId::new(ctx.interner.intern(&specifier)),
+                    is_type_only: erased_by_compiler,
+                    kind: EdgeKind::Unresolved,
+                    symbol_flow: symbol_flow.clone(),
+                    raw_specifier: None,
+                });
             }
 
             for target in extra_targets {
@@ -714,5 +744,40 @@ impl ImporterSource {
             self.path = Some(importer.to_path_buf());
         }
         self.text.as_deref()
+    }
+}
+
+const DECLARATION_RUNTIME_PAIRS: [(&str, &str); 3] =
+    [(".d.ts", ".js"), (".d.mts", ".mjs"), (".d.cts", ".cjs")];
+
+fn declaration_runtime_sibling(path: &str) -> Option<String> {
+    DECLARATION_RUNTIME_PAIRS
+        .iter()
+        .find_map(|(declaration, runtime)| {
+            path.strip_suffix(declaration)
+                .map(|stem| format!("{stem}{runtime}"))
+        })
+}
+
+#[cfg(test)]
+mod declaration_runtime_tests {
+    use super::declaration_runtime_sibling;
+
+    #[test]
+    fn declaration_files_map_to_their_runtime_sibling() {
+        assert_eq!(
+            declaration_runtime_sibling("src/a.d.ts").as_deref(),
+            Some("src/a.js")
+        );
+        assert_eq!(
+            declaration_runtime_sibling("src/b.d.mts").as_deref(),
+            Some("src/b.mjs")
+        );
+        assert_eq!(
+            declaration_runtime_sibling("src/c.d.cts").as_deref(),
+            Some("src/c.cjs")
+        );
+        assert_eq!(declaration_runtime_sibling("src/a.ts"), None);
+        assert_eq!(declaration_runtime_sibling("src/a.js"), None);
     }
 }
