@@ -10,6 +10,9 @@ use crate::custom::traits::{
 pub const RUST_PATH_REFS: AnnotationKey<HashMap<String, String>> =
     AnnotationKey::new("rust.path_refs", TypeTag::HashMapStringString);
 
+pub const RUST_TREE_ITEMS: AnnotationKey<HashMap<String, String>> =
+    AnnotationKey::new("rust.tree_items", TypeTag::HashMapStringString);
+
 pub const BIN_EXE_PREFIX: &str = "CARGO_BIN_EXE_";
 
 pub const BIN_EXE_KIND: &str = "BinExe";
@@ -81,8 +84,210 @@ impl FactCollector for RustPathRefCollector {
         if !refs.is_empty() {
             output.annotations.set_map(&RUST_PATH_REFS, &refs);
         }
+        let items = tree_items(tree.root_node(), ctx.source.as_bytes());
+        if !items.is_empty() {
+            output.annotations.set_map(&RUST_TREE_ITEMS, &items);
+        }
         output
     }
+}
+
+fn tree_items(root: Node<'_>, source: &[u8]) -> HashMap<String, String> {
+    let mut items = HashMap::new();
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        let in_scope = is_item_scope(node);
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            match child.kind() {
+                "mod_item" if child.child_by_field_name("body").is_none() => {
+                    let name = child
+                        .child_by_field_name("name")
+                        .and_then(|n| n.utf8_text(source).ok())
+                        .unwrap_or_default();
+                    let key = if node.kind() == "source_file" {
+                        "Mod"
+                    } else {
+                        "Nested"
+                    };
+                    items.insert(format!("{key}:{name}"), "Mod".to_owned());
+                    continue;
+                }
+                "macro_invocation" | "expression_statement" if in_scope => {
+                    let call = if child.kind() == "macro_invocation" {
+                        Some(child)
+                    } else {
+                        child
+                            .named_child(0)
+                            .filter(|n| n.kind() == "macro_invocation")
+                    };
+                    if let Some(call) = call {
+                        let name = call
+                            .child_by_field_name("macro")
+                            .and_then(|n| n.utf8_text(source).ok())
+                            .unwrap_or_default();
+                        let last = name.rsplit("::").next().unwrap_or(name).trim();
+                        items.insert(format!("Item:{last}"), "Macro".to_owned());
+                    }
+                }
+                "attribute_item" if in_scope => {
+                    if let Ok(text) = child.utf8_text(source) {
+                        let body = text.trim_start_matches('#').trim();
+                        let body = body.strip_prefix('[').unwrap_or(body);
+                        let body = body.strip_suffix(']').unwrap_or(body);
+                        let mut names = Vec::new();
+                        attribute_names(body, 0, &mut names);
+                        for name in names {
+                            items.insert(format!("Attr:{name}"), "Attr".to_owned());
+                        }
+                    }
+                }
+                _ => {}
+            }
+            stack.push(child);
+        }
+    }
+    items
+}
+
+fn is_item_scope(node: Node<'_>) -> bool {
+    match node.kind() {
+        "source_file" => true,
+        "declaration_list" => node.parent().is_some_and(|p| p.kind() == "mod_item"),
+        _ => false,
+    }
+}
+
+const BUILTIN_ATTRIBUTES: &[&str] = &[
+    "allow",
+    "automatically_derived",
+    "bench",
+    "cfg",
+    "cfg_attr",
+    "cfg_eval",
+    "coverage",
+    "cold",
+    "collapse_debuginfo",
+    "debugger_visualizer",
+    "deny",
+    "deprecated",
+    "derive",
+    "doc",
+    "expect",
+    "export_name",
+    "feature",
+    "forbid",
+    "global_allocator",
+    "ignore",
+    "inline",
+    "instruction_set",
+    "lang",
+    "link",
+    "link_name",
+    "link_section",
+    "macro_export",
+    "macro_use",
+    "may_dangle",
+    "must_use",
+    "naked",
+    "no_builtins",
+    "no_core",
+    "no_implicit_prelude",
+    "no_link",
+    "no_main",
+    "no_mangle",
+    "no_std",
+    "non_exhaustive",
+    "optimize",
+    "panic_handler",
+    "path",
+    "proc_macro",
+    "proc_macro_attribute",
+    "proc_macro_derive",
+    "recursion_limit",
+    "repr",
+    "should_panic",
+    "stable",
+    "target_feature",
+    "test",
+    "thread_local",
+    "track_caller",
+    "type_length_limit",
+    "unsafe",
+    "unstable",
+    "used",
+    "warn",
+    "windows_subsystem",
+    "crate_name",
+    "crate_type",
+    "ffi_const",
+];
+
+const TOOL_PREFIXES: [&str; 6] = [
+    "rustfmt::",
+    "clippy::",
+    "rustc_",
+    "rust_analyzer::",
+    "miri::",
+    "diagnostic::",
+];
+
+const CFG_ATTR_DEPTH: usize = 8;
+
+fn is_builtin_attribute(name: &str) -> bool {
+    BUILTIN_ATTRIBUTES.contains(&name)
+        || TOOL_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+}
+
+fn attribute_names(body: &str, depth: usize, out: &mut Vec<String>) {
+    let body = body.trim();
+    let end = body
+        .find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | ':' | '#')))
+        .unwrap_or(body.len());
+    let (name, rest) = (&body[..end], body[end..].trim_start());
+    if name == "cfg_attr" {
+        let arguments = rest
+            .strip_prefix('(')
+            .and_then(|inner| inner.rfind(')').map(|close| &inner[..close]))
+            .filter(|_| depth < CFG_ATTR_DEPTH);
+        if let Some(arguments) = arguments {
+            for part in split_top_level(arguments).into_iter().skip(1) {
+                attribute_names(part, depth + 1, out);
+            }
+            return;
+        }
+    } else if is_builtin_attribute(name) {
+        return;
+    }
+    out.push(name.to_owned());
+}
+
+fn split_top_level(text: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let (mut depth, mut start, mut quoted, mut escaped) = (0usize, 0, false, false);
+    for (index, c) in text.char_indices() {
+        if quoted {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '"' => quoted = false,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' => quoted = true,
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                parts.push(&text[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&text[start..]);
+    parts
 }
 
 struct Walker<'a> {
