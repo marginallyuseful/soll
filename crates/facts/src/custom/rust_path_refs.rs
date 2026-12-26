@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use soll_core::{category::Language, AnnotationKey, DiagnosticBag, Interner, TypeTag};
 use tree_sitter::Node;
@@ -444,6 +444,7 @@ impl Walker<'_> {
 
     fn scan_token_tree(&self, root: Node<'_>, depth: usize, refs: &mut HashMap<String, String>) {
         let mut trees = vec![root];
+        let mut joined_inner: HashSet<usize> = HashSet::new();
         while let Some(node) = trees.pop() {
             let mut cursor = node.walk();
             let mut last_ident: Option<&str> = None;
@@ -455,8 +456,8 @@ impl Walker<'_> {
             for child in &tokens {
                 match child.kind() {
                     "token_tree" => {
-                        if concat_bang {
-                            self.record_concat(*child, refs);
+                        if concat_bang && !joined_inner.contains(&child.id()) {
+                            self.record_concat(*child, refs, &mut joined_inner);
                         }
                         trees.push(*child);
                     }
@@ -504,20 +505,43 @@ impl Walker<'_> {
         }
     }
 
-    fn record_concat(&self, tree: Node<'_>, refs: &mut HashMap<String, String>) {
+    fn record_concat(
+        &self,
+        tree: Node<'_>,
+        refs: &mut HashMap<String, String>,
+        joined_inner: &mut HashSet<usize>,
+    ) {
+        let mut nested = Vec::new();
+        if let Some(joined) = self.concat_value(tree, &mut nested) {
+            joined_inner.extend(nested);
+            self.record_bin_exe_name(&joined, refs);
+        }
+    }
+
+    fn concat_value(&self, tree: Node<'_>, nested: &mut Vec<usize>) -> Option<String> {
         let mut joined = String::new();
         let mut cursor = tree.walk();
-        for child in tree.children(&mut cursor) {
+        let children: Vec<Node<'_>> = tree.children(&mut cursor).collect();
+        let mut index = 0;
+        while index < children.len() {
+            let child = children[index];
+            index += 1;
             match child.kind() {
-                "string_literal" | "raw_string_literal" => match self.literal(child) {
-                    Some(text) => joined.push_str(text),
-                    None => return,
-                },
-                "(" | ")" | "[" | "]" | "{" | "}" | "," => {}
-                _ => return,
+                "string_literal" | "raw_string_literal" => joined.push_str(self.literal(child)?),
+                "(" | ")" | "[" | "]" | "{" | "}" | "," | "line_comment" | "block_comment" => {}
+                "identifier" if self.text(child) == Some("concat") => {
+                    children.get(index).filter(|node| node.kind() == "!")?;
+                    let inner = children
+                        .get(index + 1)
+                        .filter(|node| node.kind() == "token_tree")?;
+                    nested.push(inner.id());
+                    joined.push_str(&self.concat_value(*inner, nested)?);
+                    index += 2;
+                }
+                _ => return None,
             }
         }
-        self.record_bin_exe_name(&joined, refs);
+        Some(joined)
     }
 
     fn literal(&self, node: Node<'_>) -> Option<&str> {
