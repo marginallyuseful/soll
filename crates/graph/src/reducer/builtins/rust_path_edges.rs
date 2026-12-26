@@ -277,8 +277,8 @@ fn module_files_of_path(
     let Some(root) = ctx.interner.lookup(root_rel.as_str()).map(FileId::new) else {
         return Vec::new();
     };
-    let mut ends: Vec<FileId> = Vec::new();
-    let mut passed: Vec<FileId> = Vec::new();
+    let mut ends = OrderedSet::default();
+    let mut passed = OrderedSet::default();
     let mut open = vec![(root, 0, false, false)];
     let mut seen: HashSet<(FileId, usize, bool, bool)> = open.iter().copied().collect();
     let mut next_state = 0;
@@ -287,20 +287,19 @@ fn module_files_of_path(
         let mut advanced = false;
         if start < segments.len() {
             let modules = declared_modules(ctx, declared, current);
-            let longest = (start + 1..=segments.len()).rev().find_map(|end| {
-                let path = segments[start..end].join("::");
-                let hits: Vec<&DeclaredModule> = modules
-                    .iter()
-                    .filter(|module| module.name == path)
-                    .collect();
-                (!hits.is_empty()).then_some((end, hits))
-            });
-            if let Some((end, hits)) = longest {
+            for inline in [false, true] {
+                let longest = (start + 1..=segments.len()).rev().find_map(|end| {
+                    let hits = modules.named(inline, &segments[start..end].join("::"))?;
+                    Some((end, hits))
+                });
+                let Some((end, hits)) = longest else {
+                    continue;
+                };
                 advanced = true;
                 for module in hits {
                     let through = through_path || module.through_path;
-                    if through && !passed.contains(&module.to) {
-                        passed.push(module.to);
+                    if through {
+                        passed.insert(module.to);
                     }
                     let state = (module.to, end, through, true);
                     if seen.insert(state) {
@@ -309,53 +308,88 @@ fn module_files_of_path(
                 }
             }
         }
-        if !advanced && hopped && !ends.contains(&current) {
-            ends.push(current);
+        if !advanced && hopped {
+            ends.insert(current);
         }
     }
-    ends.into_iter()
-        .chain(passed)
+    ends.items
+        .into_iter()
+        .chain(passed.items)
         .filter_map(|file| ctx.interner.get(file.0).map(|path| ctx.root.join(path)))
         .collect()
 }
 
+#[derive(Default)]
+struct OrderedSet {
+    items: Vec<FileId>,
+    members: HashSet<FileId>,
+}
+
+impl OrderedSet {
+    fn insert(&mut self, file: FileId) {
+        if self.members.insert(file) {
+            self.items.push(file);
+        }
+    }
+}
+
 struct DeclaredModule {
-    name: String,
     to: FileId,
     through_path: bool,
 }
 
-type DeclaredModules = HashMap<FileId, Vec<DeclaredModule>>;
+#[derive(Default)]
+struct FileModules {
+    modules: Vec<DeclaredModule>,
+    by_name: [HashMap<String, Vec<usize>>; 2],
+}
+
+impl FileModules {
+    fn named(&self, inline: bool, name: &str) -> Option<impl Iterator<Item = &DeclaredModule>> {
+        let indexes = self.by_name[usize::from(inline)].get(name)?;
+        Some(indexes.iter().map(|index| &self.modules[*index]))
+    }
+}
+
+type DeclaredModules = HashMap<FileId, FileModules>;
 
 fn declared_modules<'a>(
     ctx: &ReducerContext<'_>,
     cache: &'a mut DeclaredModules,
     file: FileId,
-) -> &'a [DeclaredModule] {
+) -> &'a FileModules {
     cache.entry(file).or_insert_with(|| {
+        let mut found = FileModules::default();
         let Some(fact) = ctx.facts.get(file) else {
-            return Vec::new();
+            return found;
         };
         let kinds: HashMap<String, String> = fact.annotations.get(&RUST_KIND).unwrap_or_default();
         let overrides: HashMap<String, Vec<String>> = fact
             .annotations
             .get(&RUST_PATH_OVERRIDE)
             .unwrap_or_default();
-        ctx.graph
-            .imports(file)
-            .filter(|edge| edge.kind == EdgeKind::Resolved)
-            .filter_map(|edge| {
-                let raw = ctx.interner.get(edge.raw_specifier?.0)?;
-                (kinds.get(raw).map(String::as_str) == Some("ModDeclaration")).then(|| {
-                    DeclaredModule {
-                        name: module_name(raw),
-                        to: edge.to,
-                        through_path: overrides.contains_key(raw)
-                            || raw.contains(INLINE_PATH_MARKER),
-                    }
-                })
-            })
-            .collect()
+        for edge in ctx.graph.imports(file) {
+            if edge.kind != EdgeKind::Resolved {
+                continue;
+            }
+            let Some(raw) = edge.raw_specifier.and_then(|id| ctx.interner.get(id.0)) else {
+                continue;
+            };
+            if kinds.get(raw).map(String::as_str) != Some("ModDeclaration") {
+                continue;
+            }
+            let inline = raw.contains(INLINE_PATH_MARKER);
+            let name = module_name(raw);
+            found.by_name[usize::from(inline)]
+                .entry(name)
+                .or_default()
+                .push(found.modules.len());
+            found.modules.push(DeclaredModule {
+                to: edge.to,
+                through_path: overrides.contains_key(raw) || inline,
+            });
+        }
+        found
     })
 }
 
