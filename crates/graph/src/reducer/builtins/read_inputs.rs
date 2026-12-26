@@ -1719,6 +1719,8 @@ mod tests {
             ),
             packages: PackageNames::new(&packages),
             compiled: CompiledOutputMap::default(),
+            root: std::path::Path::new(""),
+            vfs: &soll_core::vfs::OsFs,
         };
         let literals = literals();
         let mut scratch = Scratch::default();
@@ -1784,6 +1786,8 @@ mod tests {
             ),
             packages: PackageNames::new(&packages),
             compiled: CompiledOutputMap::default(),
+            root: std::path::Path::new(""),
+            vfs: &soll_core::vfs::OsFs,
         };
         let literals = literals();
         let mut scratch = Scratch::default();
@@ -1953,6 +1957,8 @@ mod tests {
             ),
             packages: PackageNames::new(&packages),
             compiled: CompiledOutputMap::default(),
+            root: std::path::Path::new(""),
+            vfs: &soll_core::vfs::OsFs,
         };
         let test = TestInputs {
             kinds: Vec::new(),
@@ -2058,6 +2064,8 @@ mod tests {
             ),
             packages: PackageNames::new(&[]),
             compiled: CompiledOutputMap::default(),
+            root: std::path::Path::new(""),
+            vfs: &soll_core::vfs::OsFs,
         };
         let module = ModuleInputs {
             module: file_id(

@@ -85,20 +85,25 @@ fn errors(root: &Path, changed: &str, task: &str) -> Vec<serde_json::Value> {
         .unwrap_or_default()
 }
 
-fn assert_selects(files: &[(&str, &str)], changed: &str, test: &str) {
+fn failing_tasks(files: &[(&str, &str)], changed: &str, test: &str, wanted: bool) -> Vec<String> {
     let repository = repository(files);
-    for task in TASKS {
-        let found = selected(repository.path(), changed, task);
-        assert!(found.contains(test), "task {task}, selected: {found:?}");
-    }
+    TASKS
+        .iter()
+        .filter_map(|task| {
+            let found = selected(repository.path(), changed, task);
+            (found.contains(test) != wanted).then(|| format!("task {task}, selected: {found:?}"))
+        })
+        .collect()
+}
+
+fn assert_selects(files: &[(&str, &str)], changed: &str, test: &str) {
+    let failed = failing_tasks(files, changed, test, true);
+    assert!(failed.is_empty(), "{test} is not selected: {failed:?}");
 }
 
 fn assert_skips(files: &[(&str, &str)], changed: &str, test: &str) {
-    let repository = repository(files);
-    for task in TASKS {
-        let found = selected(repository.path(), changed, task);
-        assert!(!found.contains(test), "task {task}, selected: {found:?}");
-    }
+    let failed = failing_tasks(files, changed, test, false);
+    assert!(failed.is_empty(), "{test} is selected: {failed:?}");
 }
 
 const NODE: &str = "import { execSync, spawnSync } from \"node:child_process\";\nimport fs from \"node:fs\";\nimport path from \"node:path\";\nimport { expect, it } from \"vitest\";\n";
