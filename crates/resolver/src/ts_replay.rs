@@ -499,6 +499,37 @@ impl TsReplay {
             .collect()
     }
 
+    /// The `rootDirs` of the configuration that governs `from_file`.
+    ///
+    /// The configuration is found as TypeScript finds the project of an open
+    /// file: the nearest `tsconfig.json`, else `jsconfig.json`, then its
+    /// `references`. `extends` is followed, and a `rootDirs` entry is relative
+    /// to the configuration that declares it.
+    pub fn root_dirs(&self, from_file: &Path) -> Vec<String> {
+        let from = if from_file.is_absolute() {
+            from_file.to_path_buf()
+        } else {
+            self.root.join(from_file)
+        };
+        let Ok(Some(config)) = self.resolver.find_tsconfig(&from) else {
+            return Vec::new();
+        };
+        if !config.diagnostics().is_empty() {
+            return Vec::new();
+        }
+        let Some(absolute) = &config.compiler_options.root_dirs else {
+            return Vec::new();
+        };
+        absolute
+            .iter()
+            .map(|dir| {
+                dir.strip_prefix(&self.root)
+                    .map(|relative| relative.to_string_lossy().replace('\\', "/"))
+            })
+            .collect::<Result<_, _>>()
+            .unwrap_or_default()
+    }
+
     fn on_disk(&self, path: &Path) -> PathBuf {
         self.links
             .iter()

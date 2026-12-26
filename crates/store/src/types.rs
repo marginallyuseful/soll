@@ -94,11 +94,15 @@ use serde::{Deserialize, Serialize};
 /// - v39: A Rust item path resolves to the longest prefix that names a module file. The
 ///   `rust.path_refs` fact has the paths and the `CARGO_BIN_EXE_<name>` names that a Rust file
 ///   uses without a top-level `use`. Facts and graphs of v38 are discarded.
-/// - v40: A Vitest config gives setupFiles as a string, globalSetup as an array, and the test options of a
+/// - v40: A `./` specifier resolves from the folder of the importing file, then through the
+///   `rootDirs` of its governing tsconfig or jsconfig. The edge to the repository-root file stays
+///   until a file next to the importer takes the specifier. Resolutions and graphs of v39 are
+///   discarded.
+/// - v41: A Vitest config gives setupFiles as a string, globalSetup as an array, and the test options of a
 ///   function form or of mergeConfig. A Vitest config in a subdirectory resolves files against its package
 ///   root, a Jest config resolves <rootDir> and rootDir, and a Playwright spec has an edge to its config.
-///   Facts and graphs of v39 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 40;
+///   Facts and graphs of v40 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 41;
 
 /// A single key-value annotation entry in the cached format.
 ///
