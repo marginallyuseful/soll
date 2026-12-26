@@ -768,3 +768,38 @@ fn a_path_alias_for_the_target_does_not_change_the_edge_of_main() {
         assert_selects(&run, &others, "tools/out.js", false);
     }
 }
+
+#[test]
+fn a_missing_path_of_the_watch_option_warns() {
+    let others = [("scripts/gen.js", JS)];
+    assert_warns(
+        "node --watch-path scripts/nope scripts/gen.js",
+        None,
+        &others,
+        &["scripts/nope"],
+    );
+    assert_warns(
+        "node --watch-path scripts/nope.js scripts/gen",
+        None,
+        &others,
+        &["scripts/nope.js"],
+    );
+}
+
+#[test]
+fn a_tracked_path_of_the_watch_option_is_linked_without_a_warning() {
+    let others = [("scripts/watched.js", JS), ("scripts/gen.js", JS)];
+    let run = "node --watch-path scripts/watched.js scripts/gen.js";
+    assert_no_warning(run, None, &others);
+    assert_selects(run, &others, "scripts/watched.js", true);
+}
+
+#[test]
+fn an_optional_env_file_has_no_warning() {
+    let others = [("scripts/gen.js", JS)];
+    assert_no_warning(
+        "node --env-file-if-exists scripts/nope scripts/gen",
+        None,
+        &others,
+    );
+}
