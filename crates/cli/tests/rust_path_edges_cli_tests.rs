@@ -638,3 +638,44 @@ fn rust_top_level_super_use_in_a_submodule_file_selects_it_for_a_change_of_the_p
         "appa/src/a/sub.rs",
     );
 }
+
+#[test]
+fn rust_top_level_super_use_that_names_a_module_file_keeps_its_edge_and_adds_no_parent_edge() {
+    let repo = workspace(&[
+        (
+            "appa/src/a.rs",
+            "pub mod sub;\npub mod sib;\n\npub fn f() -> i32 {\n    3\n}\n",
+        ),
+        ("appa/src/a/sib.rs", "pub fn f() -> i32 {\n    1\n}\n"),
+        (
+            "appa/src/a/sub.rs",
+            "use super::sib::f;\n\n#[test]\nfn t() {\n    assert_eq!(f(), 1);\n}\n",
+        ),
+    ]);
+
+    let by_module = selection(repo.path(), "appa/src/a/sib.rs");
+    let by_parent = selection(repo.path(), "appa/src/a.rs");
+
+    assert!(by_module.contains("appa/src/a/sub.rs"), "{by_module:?}");
+    assert!(!by_parent.contains("appa/src/a/sub.rs"), "{by_parent:?}");
+}
+
+#[test]
+fn rust_crate_path_that_names_a_module_file_keeps_its_edge_and_adds_no_crate_root_edge() {
+    let repo = workspace(&[
+        (
+            "appa/src/lib.rs",
+            "pub mod a;\npub mod helper;\nmod unit_r;\n",
+        ),
+        (
+            "appa/src/unit_r.rs",
+            "#[test]\nfn t() {\n    let x = crate::helper::h();\n    assert_eq!(x, 2);\n}\n",
+        ),
+    ]);
+
+    let by_module = selection(repo.path(), "appa/src/helper.rs");
+    let by_root = selection(repo.path(), "appa/src/lib.rs");
+
+    assert!(by_module.contains("appa/src/unit_r.rs"), "{by_module:?}");
+    assert!(!by_root.contains("appa/src/unit_r.rs"), "{by_root:?}");
+}
