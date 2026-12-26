@@ -400,7 +400,14 @@ impl Walker<'_> {
         if let Some(argument) = node.child_by_field_name("argument") {
             let mut leaves = Vec::new();
             self.use_leaves(argument, &mut leaves);
+            let rooted = self
+                .text(argument)
+                .is_some_and(|text| text.trim_start().starts_with("::"));
             for leaf in leaves {
+                if rooted {
+                    record_rooted(leaf, refs);
+                    continue;
+                }
                 let is_root_item = leaf.len() == 2 && leaf[0] == "crate";
                 if !top_level || is_root_item {
                     record(leaf, depth, refs);
@@ -416,16 +423,15 @@ impl Walker<'_> {
             prefix.truncate(prefix_len);
             match node.kind() {
                 "scoped_use_list" => {
-                    let Some(path) = node
-                        .child_by_field_name("path")
-                        .and_then(|n| self.segments(n))
-                    else {
-                        continue;
-                    };
                     let Some(list) = node.child_by_field_name("list") else {
                         continue;
                     };
-                    prefix.extend(path);
+                    if let Some(path) = node.child_by_field_name("path") {
+                        let Some(path) = self.segments(path) else {
+                            continue;
+                        };
+                        prefix.extend(path);
+                    }
                     stack.push((list, prefix.len()));
                 }
                 "use_list" | "use_wildcard" => {
@@ -621,6 +627,18 @@ fn unresolved_path_rest(node: Node<'_>) -> Vec<Node<'_>> {
                 return current.children(&mut cursor).collect();
             }
         }
+    }
+}
+
+fn record_rooted(segments: Vec<String>, refs: &mut HashMap<String, String>) {
+    let Some(first) = segments.first() else {
+        return;
+    };
+    if first.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
+        && !NOT_A_CRATE.contains(&first.as_str())
+        && !matches!(first.as_str(), "crate" | "self" | "super")
+    {
+        refs.insert(segments.join("::"), "ExternCrate".to_owned());
     }
 }
 
