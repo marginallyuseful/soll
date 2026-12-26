@@ -111,12 +111,14 @@ use serde::{Deserialize, Serialize};
 ///   of a package outside a root Cargo workspace resolves the path dependencies of its own
 ///   manifest, also in a target table, in `[build-dependencies]` and through
 ///   `workspace = true`. Facts and graphs of v46 are discarded.
-/// - v49: A Vitest config gives setupFiles as a string, globalSetup as an array, and the test options of a
+/// - v49: A Rust file of a root package that a workspace table does not list as `.` in its
+///   members gets path edges. Graphs of v48 are discarded.
+/// - v50: A Vitest config gives setupFiles as a string, globalSetup as an array, and the test options of a
 ///   function form or of mergeConfig. These two forms read no alias and keep the default include next to
 ///   a part with projects. A Vitest config in a subdirectory resolves files against its package
 ///   root, a Jest config resolves <rootDir> and rootDir, and a Playwright spec has an edge to its config.
-///   Facts and graphs of v48 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 49;
+///   Facts and graphs of v49 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 50;
 
 /// A single key-value annotation entry in the cached format.
 ///
