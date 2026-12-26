@@ -1510,6 +1510,41 @@ fn has_config_node(
                 .iter()
                 .any(|annotation| cross_file_keys.contains(annotation.key.as_str()))
         })
+        || imported_by_vitest_config(graph_cache, &dirty)
+}
+
+const VITEST_IMPORT_DEPTH: usize = 4;
+
+fn imported_by_vitest_config(graph_cache: &GraphCacheFile, dirty: &FxHashSet<&str>) -> bool {
+    let mut reached: FxHashSet<&str> = graph_cache
+        .nodes
+        .iter()
+        .filter(|node| {
+            node.annotations.iter().any(|annotation| {
+                annotation.key == soll_facts::custom::vitest_config::VITEST_CONFIG.name
+            })
+        })
+        .map(|node| node.path.as_str())
+        .collect();
+    if reached.is_empty() {
+        return false;
+    }
+    for _ in 0..VITEST_IMPORT_DEPTH {
+        let next: Vec<&str> = graph_cache
+            .edges
+            .iter()
+            .filter_map(|edge| {
+                let from = graph_cache.strings.get(edge.from_idx as usize)?;
+                let to = graph_cache.strings.get(edge.to_idx as usize)?;
+                reached.contains(from.as_str()).then_some(to.as_str())
+            })
+            .collect();
+        if next.iter().any(|path| dirty.contains(path)) {
+            return true;
+        }
+        reached.extend(next);
+    }
+    false
 }
 
 fn cached_graph_result(

@@ -48,28 +48,126 @@ use crate::types::{
 /// AST. This prevents non-config files from producing spurious `VitestConfig`
 /// annotations when the collector runs on all TypeScript files.
 pub fn parse_js<'a>(program: &'a oxc_ast::ast::Program<'a>) -> Option<VitestConfig> {
-    let Some(config_expr) = find_config_expression(program) else {
-        return exports_default_unreadably(program).then(open_config);
-    };
     let consts = collect_consts(program);
+    let Some(config_expr) = find_config_expression(program) else {
+        return unreadable_default_refs(program, &consts).map(open_config);
+    };
 
     Some(config_project(config_expr, &consts).map_or_else(empty_config, |project| project.config))
 }
 
-fn exports_default_unreadably(program: &oxc_ast::ast::Program<'_>) -> bool {
-    find_raw_config_expression(program).is_some()
-        || program.body.iter().any(|stmt| match stmt {
-            Statement::ExportNamedDeclaration(export) => export
-                .specifiers
-                .iter()
-                .any(|specifier| specifier.exported.name() == "default"),
-            _ => false,
-        })
+pub fn parse_imported_module(source: &str, file_name: &str, export: &str) -> Option<VitestConfig> {
+    let allocator = oxc_allocator::Allocator::default();
+    let source_type = oxc_span::SourceType::from_path(file_name).ok()?;
+    let parsed = oxc_parser::Parser::new(&allocator, source, source_type).parse();
+    if parsed.panicked {
+        return None;
+    }
+    let program = parsed.program;
+    let consts = collect_consts(&program);
+    let expr = if export == "default" {
+        match find_config_expression(&program) {
+            Some(expr) => expr,
+            None => return unreadable_default_refs(&program, &consts).map(open_config),
+        }
+    } else {
+        find_named_export(&program, export)?
+    };
+    Some(config_project(expr, &consts).map_or_else(empty_config, |project| project.config))
 }
 
-fn open_config() -> VitestConfig {
+fn find_named_export<'a, 'b>(
+    program: &'b oxc_ast::ast::Program<'a>,
+    export: &str,
+) -> Option<&'b Expression<'a>> {
+    let local = program
+        .body
+        .iter()
+        .find_map(|stmt| match stmt {
+            Statement::ExportNamedDeclaration(declaration) if declaration.source.is_none() => {
+                declaration
+                    .specifiers
+                    .iter()
+                    .find(|specifier| specifier.exported.name() == export)
+                    .map(|specifier| specifier.local.name().to_string())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| export.to_owned());
+    program.body.iter().find_map(|stmt| {
+        let declaration = match stmt {
+            Statement::VariableDeclaration(declaration) => Some(&**declaration),
+            Statement::ExportNamedDeclaration(export) => match &export.declaration {
+                Some(oxc_ast::ast::Declaration::VariableDeclaration(declaration)) => {
+                    Some(&**declaration)
+                }
+                _ => None,
+            },
+            _ => None,
+        }?;
+        declaration.declarations.iter().find_map(|declarator| {
+            let binding = declarator.id.get_binding_identifier()?;
+            if binding.name.as_str() == local {
+                declarator.init.as_ref()
+            } else {
+                None
+            }
+        })
+    })
+}
+
+fn unreadable_default_refs(
+    program: &oxc_ast::ast::Program<'_>,
+    consts: &Consts,
+) -> Option<Vec<ConfigFileRef>> {
+    if let Some(raw) = find_raw_config_expression(program) {
+        return Some(imported_ref(raw, consts).into_iter().collect());
+    }
+    program.body.iter().find_map(|stmt| {
+        let Statement::ExportNamedDeclaration(export) = stmt else {
+            return None;
+        };
+        let specifier = export
+            .specifiers
+            .iter()
+            .find(|specifier| specifier.exported.name() == "default")?;
+        let local = specifier.local.name().to_string();
+        let file_ref = match &export.source {
+            Some(source) => Some(config_file_ref(source.value.to_string(), local)),
+            None => consts
+                .imports
+                .get(&local)
+                .map(|(module, export)| config_file_ref(module.clone(), export.clone())),
+        };
+        Some(file_ref.into_iter().collect())
+    })
+}
+
+fn config_file_ref(specifier: String, export: String) -> ConfigFileRef {
+    ConfigFileRef {
+        option: ConfigOption::ImportedConfig { export },
+        specifier,
+    }
+}
+
+fn imported_ref(expr: &Expression<'_>, consts: &Consts) -> Option<ConfigFileRef> {
+    let Expression::Identifier(id) = peel_type_wrappers(expr) else {
+        return None;
+    };
+    let (module, export) = consts.imports.get(id.name.as_str())?;
+    Some(config_file_ref(module.clone(), export.clone()))
+}
+
+fn imported_part(file_ref: ConfigFileRef) -> ExtractedProject {
+    let mut part = unknown_part();
+    part.config.file_refs.push(file_ref);
+    part
+}
+
+fn open_config(file_refs: Vec<ConfigFileRef>) -> VitestConfig {
     let mut config = empty_config();
     append_missing(&mut config.include, &[OPEN_INCLUDE.to_string()]);
+    config.file_refs = file_refs;
     config
 }
 
@@ -82,6 +180,9 @@ enum Combine {
 fn config_project(expr: &Expression<'_>, consts: &Consts) -> Option<ExtractedProject> {
     let expr = peel_parens(expr);
     let expr = peel_parens(unwrap_define_call(expr, "defineConfig").unwrap_or(expr));
+    if let Some(file_ref) = imported_ref(expr, consts) {
+        return Some(imported_part(file_ref));
+    }
     if let Some(obj) = unwrap_to_object(expr) {
         return Some(extract_project(obj, consts));
     }
@@ -1412,11 +1513,42 @@ struct PatternValue {
 }
 
 #[derive(Default)]
-struct Consts(std::collections::HashMap<String, PatternValue>);
+struct Consts {
+    values: std::collections::HashMap<String, PatternValue>,
+    imports: std::collections::HashMap<String, ConfigOptionRef>,
+}
+
+type ConfigOptionRef = (String, String);
 
 fn collect_consts(program: &oxc_ast::ast::Program<'_>) -> Consts {
     let mut consts = Consts::default();
     for stmt in &program.body {
+        if let Statement::ImportDeclaration(import) = stmt {
+            if import.import_kind.is_type() {
+                continue;
+            }
+            let module = import.source.value.to_string();
+            for specifier in import.specifiers.iter().flatten() {
+                use oxc_ast::ast::ImportDeclarationSpecifier as Specifier;
+                match specifier {
+                    Specifier::ImportDefaultSpecifier(default)
+                        if !default.local.name.is_empty() =>
+                    {
+                        consts.imports.insert(
+                            default.local.name.to_string(),
+                            (module.clone(), "default".to_owned()),
+                        );
+                    }
+                    Specifier::ImportSpecifier(named) if !named.import_kind.is_type() => {
+                        consts.imports.insert(
+                            named.local.name.to_string(),
+                            (module.clone(), named.imported.name().to_string()),
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
         let declaration = match stmt {
             Statement::VariableDeclaration(decl) => Some(&**decl),
             Statement::ExportNamedDeclaration(export) => match &export.declaration {
@@ -1438,7 +1570,7 @@ fn collect_consts(program: &oxc_ast::ast::Program<'_>) -> Consts {
                 continue;
             };
             let value = pattern_value(init, &consts, 0);
-            consts.0.insert(binding.name.to_string(), value);
+            consts.values.insert(binding.name.to_string(), value);
         }
     }
     consts
@@ -1470,7 +1602,7 @@ fn pattern_value(expr: &Expression<'_>, consts: &Consts, depth: usize) -> Patter
         };
     }
     match expr {
-        Expression::Identifier(id) => consts.0.get(id.name.as_str()).cloned().unwrap_or(open),
+        Expression::Identifier(id) => consts.values.get(id.name.as_str()).cloned().unwrap_or(open),
         Expression::ConditionalExpression(cond) => {
             let mut value = pattern_value(&cond.consequent, consts, depth + 1);
             let other = pattern_value(&cond.alternate, consts, depth + 1);

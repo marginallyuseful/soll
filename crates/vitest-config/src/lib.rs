@@ -28,6 +28,7 @@ pub mod js;
 pub mod json;
 pub mod types;
 
+pub use js::parse_imported_module;
 pub use js::parse_js;
 pub use js::parse_workspace_js;
 pub use json::parse_workspace_json;

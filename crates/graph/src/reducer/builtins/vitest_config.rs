@@ -175,11 +175,13 @@ impl GraphReducer for VitestConfigReducer {
             ctx.graph.add_edge(edge);
         }
 
-        let configs = expand_projects(configs);
+        let mut configs = expand_projects(configs);
 
         if configs.is_empty() {
             return;
         }
+
+        read_imported_layers(ctx, &mut configs, file_set);
 
         // Step 2: Process each config node — resolve file refs and environment edges.
         let mut edges_to_add: Vec<FileEdge> = Vec::new();
@@ -204,7 +206,9 @@ impl GraphReducer for VitestConfigReducer {
             }
             if let Some(package_dir) = package_root_above(&config_dir, file_set) {
                 for file_ref in &config.file_refs {
-                    if file_ref.option == ConfigOption::Environment {
+                    if file_ref.option == ConfigOption::Environment
+                        || matches!(file_ref.option, ConfigOption::ImportedConfig { .. })
+                    {
                         continue;
                     }
                     let candidate = resolve_relative_path(&package_dir, &file_ref.specifier);
@@ -337,16 +341,19 @@ impl GraphReducer for VitestConfigReducer {
 
             for &idx in &candidates {
                 let cfg = &compiled_configs[idx];
-                let matches_test = matches_include_exclude(file_path, &cfg.include, &cfg.exclude);
+                let matches_test =
+                    matches_in_config(file_path, &cfg.config_dir, &cfg.include, &cfg.exclude);
                 let matches_benchmark = cfg.has_benchmark
-                    && matches_include_exclude(
+                    && matches_in_config(
                         file_path,
+                        &cfg.config_dir,
                         &cfg.benchmark_include,
                         &cfg.benchmark_exclude,
                     );
                 let matches_typecheck = cfg.has_typecheck
-                    && matches_include_exclude(
+                    && matches_in_config(
                         file_path,
+                        &cfg.config_dir,
                         &cfg.typecheck_include,
                         &cfg.typecheck_exclude,
                     );
@@ -522,6 +529,10 @@ fn resolve_file_ref(
 ) {
     let specifier = &file_ref.specifier;
 
+    if matches!(file_ref.option, ConfigOption::ImportedConfig { .. }) {
+        return;
+    }
+
     // Handle environment specifiers with special mapping.
     if file_ref.option == ConfigOption::Environment {
         if let Some(pkg) = map_environment(specifier) {
@@ -556,6 +567,92 @@ fn resolve_file_ref(
         // Bare specifier -> external edge.
         external_edges.push((config_id, specifier.to_owned()));
     }
+}
+
+const IMPORTED_CONFIG_DEPTH: usize = 4;
+
+fn read_imported_layers(
+    ctx: &mut ReducerContext<'_>,
+    configs: &mut [(FileId, String, VitestConfig)],
+    file_set: &FxHashSet<String>,
+) {
+    let mut linked: FxHashSet<(FileId, String)> = FxHashSet::default();
+    for (config_id, config_path, config) in configs.iter_mut() {
+        let mut pending: Vec<(FileId, ConfigFileRef, usize)> = config
+            .file_refs
+            .iter()
+            .filter(|file_ref| matches!(file_ref.option, ConfigOption::ImportedConfig { .. }))
+            .map(|file_ref| (*config_id, file_ref.clone(), 0))
+            .collect();
+        while let Some((from, layer_ref, depth)) = pending.pop() {
+            let ConfigOption::ImportedConfig { export } = &layer_ref.option else {
+                continue;
+            };
+            let Some(target) = imported_module(ctx, from, &layer_ref.specifier) else {
+                continue;
+            };
+            let Some(path) = ctx.graph.node(target).map(|n| n.path.as_str().to_owned()) else {
+                continue;
+            };
+            let Ok(text) = ctx.vfs.read_to_string(&ctx.root.join(&path)) else {
+                continue;
+            };
+            let Some(layer) = soll_vitest_config::parse_imported_module(&text, &path, export)
+            else {
+                continue;
+            };
+            for pattern in layer.include {
+                if !config.include.contains(&pattern) {
+                    config.include.push(pattern);
+                }
+            }
+            let module_dir = parent_dir(&path);
+            let config_dir = parent_dir(config_path);
+            for file_ref in layer.file_refs {
+                if matches!(file_ref.option, ConfigOption::ImportedConfig { .. }) {
+                    if depth + 1 < IMPORTED_CONFIG_DEPTH {
+                        pending.push((target, file_ref, depth + 1));
+                    }
+                    continue;
+                }
+                if file_ref.option == ConfigOption::Environment {
+                    if let Some(pkg) = map_environment(&file_ref.specifier) {
+                        ctx.graph.add_file_to_external_edge(*config_id, &pkg);
+                    }
+                } else if is_relative(&file_ref.specifier) {
+                    for base in [&module_dir, &config_dir] {
+                        let candidate = resolve_relative_path(base, &file_ref.specifier);
+                        if file_set.contains(&candidate)
+                            && linked.insert((*config_id, candidate.clone()))
+                        {
+                            let to = FileId::new(ctx.interner.intern(&candidate));
+                            if ctx.graph.node(to).is_none() {
+                                ctx.graph.add_node(FileNode {
+                                    file_id: to,
+                                    path: soll_core::path::RootRelativePath::new(candidate),
+                                    annotations: soll_core::annotations::Annotations::new(),
+                                });
+                            }
+                            ctx.graph.add_edge(resolved_edge(*config_id, to));
+                        }
+                    }
+                } else {
+                    ctx.graph
+                        .add_file_to_external_edge(*config_id, &file_ref.specifier);
+                }
+            }
+        }
+    }
+}
+
+fn imported_module(ctx: &ReducerContext<'_>, from: FileId, specifier: &str) -> Option<FileId> {
+    ctx.graph
+        .imports(from)
+        .find(|edge| {
+            edge.raw_specifier
+                .is_some_and(|raw| raw.resolve(ctx.interner) == specifier)
+        })
+        .map(|edge| edge.to)
 }
 
 /// Maps a Vitest environment name to its external package name.
@@ -820,6 +917,21 @@ fn matches_include_exclude(file_path: &str, include: &GlobSet, exclude: &GlobSet
         return false;
     }
     include.is_match(file_path)
+}
+
+fn matches_in_config(
+    file_path: &str,
+    config_dir: &str,
+    include: &GlobSet,
+    exclude: &GlobSet,
+) -> bool {
+    if matches_include_exclude(file_path, include, exclude) {
+        return true;
+    }
+    file_path
+        .strip_prefix(config_dir)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .is_some_and(|relative| matches_include_exclude(relative, include, exclude))
 }
 
 /// Expand workspace project globs against the known file set.
