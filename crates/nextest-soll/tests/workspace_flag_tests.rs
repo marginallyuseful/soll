@@ -228,8 +228,11 @@ fn a_lockfile_change_with_a_source_change_covers_the_workspace() {
 }
 
 #[test]
-fn a_profile_change_alone_selects_no_test_and_runs_no_nextest() {
+fn a_manifest_change_that_is_not_a_build_input_selects_no_test_and_runs_no_nextest() {
     let repository = repository(&root_workspace());
+    let manifest_path = repository.path().join("Cargo.toml");
+    let manifest_text = std::fs::read_to_string(&manifest_path).expect("a manifest");
+    write(&manifest_path, &format!("# note\n{manifest_text}"));
 
     let output = run_with_fake_cargo(repository.path(), &["--changed", "Cargo.toml"]);
 

@@ -1,0 +1,261 @@
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::process;
+
+use soll_core::path::normalize_path;
+use soll_core::vfs::OsFs;
+use soll_discovery::cargo::cargo_member_dirs;
+use soll_discovery::cargo_dependents::cargo_dependents;
+use soll_discovery::cargo_selection::{
+    cargo_findings, is_cargo_dependency_file, CargoFinding, CargoSelection,
+};
+use soll_lockfile::manifest::{Deopt, DeoptScope, ManifestKind};
+
+/// Resolves the set of changed external packages by auto-detecting
+/// dependency-manifest changes among the root-relative `changed` paths.
+///
+/// Any changed path that classifies as a precisely-diffable lockfile
+/// ([`soll_lockfile::manifest`]) is diffed against its base pre-image
+/// (from `base`, defaulting to `HEAD`) with no explicit lockfile flag needed —
+/// this is what closes F-1 for the default `soll affected --changed
+/// <lockfile>` / `--base <ref>` invocations. Manifests that cannot be
+/// diffed precisely are returned as [`Deopt`](soll_lockfile::manifest::Deopt)
+/// records instead.
+///
+/// Config (`[affected] manifest-deopt` in `soll.toml`) is the sole
+/// enable/disable mechanism for this behavior — there is no CLI flag.
+/// When `manifest_deopt_enabled` is `false`, returns empty results
+/// unconditionally (opting fully out of F-1 handling).
+pub fn resolve_changed_packages(
+    changed: &[PathBuf],
+    base: Option<&str>,
+    manifest_deopt_enabled: bool,
+    root: &Path,
+) -> (HashSet<String>, Vec<soll_lockfile::manifest::Deopt>) {
+    let mut changed_packages = HashSet::new();
+    let mut deopts: Vec<soll_lockfile::manifest::Deopt> = Vec::new();
+
+    if manifest_deopt_enabled && !changed.is_empty() {
+        let read_base = |p: &Path| base_text(base, root, &p.to_string_lossy());
+        let read_current = |p: &Path| std::fs::read_to_string(root.join(p)).ok();
+        let (cargo_paths, other_paths): (Vec<PathBuf>, Vec<PathBuf>) =
+            changed.iter().cloned().partition(|path| {
+                base.is_some() && is_cargo_dependency_file(path) && !is_deleted_lock(path, root)
+            });
+        let resolution = soll_lockfile::manifest::resolve_manifest_changes(
+            &other_paths,
+            &read_base,
+            &read_current,
+        );
+        changed_packages.extend(resolution.changed_packages);
+        deopts.extend(widen_to_cargo_dependents(resolution.deopts, root));
+        if !cargo_paths.is_empty() {
+            let read_cargo_base = |p: &Path| {
+                read_base(p).or_else(|| added_file_base(base, root, &p.to_string_lossy()))
+            };
+            let findings = cargo_findings(root, &OsFs, &cargo_paths, &read_cargo_base);
+            deopts.extend(deopts_of_findings(findings, root));
+        }
+    }
+
+    (changed_packages, deopts)
+}
+
+fn is_deleted_lock(path: &Path, root: &Path) -> bool {
+    path.file_name().is_some_and(|name| name == "Cargo.lock") && !root.join(path).is_file()
+}
+
+fn deopts_of_findings(findings: Vec<CargoFinding>, root: &Path) -> Vec<Deopt> {
+    let root = normalize_path(root);
+    let other_members = || -> Vec<String> {
+        let mut prefixes: Vec<String> = cargo_member_dirs(&root, &OsFs)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|dir| dir.strip_prefix(&root).ok())
+            .filter(|relative| !relative.as_os_str().is_empty())
+            .map(|relative| relative.display().to_string())
+            .collect();
+        let excluded = std::fs::read_to_string(root.join("Cargo.toml"))
+            .ok()
+            .and_then(|text| text.parse::<toml::Table>().ok())
+            .and_then(|manifest| {
+                manifest
+                    .get("workspace")?
+                    .get("exclude")?
+                    .as_array()
+                    .cloned()
+            })
+            .unwrap_or_default();
+        prefixes.extend(
+            excluded
+                .iter()
+                .filter_map(|entry| entry.as_str())
+                .map(|entry| entry.trim_matches('/').to_string()),
+        );
+        prefixes
+    };
+    let mut deopts = Vec::new();
+    for finding in findings {
+        let kind = if finding
+            .path
+            .file_name()
+            .is_some_and(|name| name == "Cargo.lock")
+        {
+            ManifestKind::CargoLock
+        } else {
+            ManifestKind::CargoToml
+        };
+        let make = |scope: DeoptScope| Deopt {
+            reason: finding.reason.clone(),
+            path: finding.path.display().to_string(),
+            scope,
+            kind,
+            precise: false,
+        };
+        match &finding.selection {
+            CargoSelection::All => deopts.push(make(DeoptScope::Workspace)),
+            CargoSelection::Dirs(dirs) => {
+                for dir in dirs {
+                    match dir.strip_prefix(&root) {
+                        Ok(relative) if relative.as_os_str().is_empty() => {
+                            deopts.push(make(DeoptScope::RootPackage(other_members())));
+                        }
+                        Ok(relative) => {
+                            deopts.push(make(DeoptScope::Package(relative.display().to_string())));
+                        }
+                        Err(_) => deopts.push(make(DeoptScope::Workspace)),
+                    }
+                }
+            }
+        }
+    }
+    deopts
+}
+
+fn widen_to_cargo_dependents(deopts: Vec<Deopt>, root: &Path) -> Vec<Deopt> {
+    let root = normalize_path(root);
+    let mut widened = Vec::new();
+    for deopt in deopts {
+        let DeoptScope::Package(prefix) = &deopt.scope else {
+            widened.push(deopt);
+            continue;
+        };
+        if !matches!(
+            deopt.kind,
+            ManifestKind::CargoToml | ManifestKind::BuildScript
+        ) {
+            widened.push(deopt);
+            continue;
+        }
+        let Some(found) = cargo_dependents(&root, &OsFs, &root.join(prefix)) else {
+            widened.push(Deopt {
+                reason: "a Cargo dependency cannot be resolved to a package".to_string(),
+                scope: DeoptScope::Workspace,
+                ..deopt
+            });
+            continue;
+        };
+        if found.reaches_override {
+            widened.push(Deopt {
+                reason: "the change reaches a Cargo override target".to_string(),
+                scope: DeoptScope::Workspace,
+                ..deopt
+            });
+            continue;
+        }
+        let mut dependent_scopes = Vec::new();
+        let mut selects_root_package = false;
+        for dir in &found.dependents {
+            match dir.strip_prefix(&root) {
+                Ok(relative) if relative.as_os_str().is_empty() => selects_root_package = true,
+                Ok(relative) => dependent_scopes.push(relative.display().to_string()),
+                Err(_) => {}
+            }
+        }
+        if selects_root_package {
+            widened.push(Deopt {
+                reason: "the root package depends on the changed package".to_string(),
+                scope: DeoptScope::Workspace,
+                ..deopt
+            });
+            continue;
+        }
+        for dependent in dependent_scopes {
+            widened.push(Deopt {
+                reason: format!("depends on the changed package {prefix}"),
+                scope: DeoptScope::Package(dependent),
+                path: deopt.path.clone(),
+                kind: deopt.kind,
+                precise: false,
+            });
+        }
+        widened.push(deopt);
+    }
+    widened
+}
+
+/// Reads the text of a root-relative file before the change, like the manifest rule of F-1.
+/// Without `--base`, it reads HEAD. When HEAD has the text on disk, the change is committed,
+/// so it reads the parent of HEAD. It returns `None` when the parent or the file in the parent
+/// cannot be read, for example in a clone with no parent commit, or when the parent has the text on
+/// disk too.
+pub fn base_text(base: Option<&str>, root: &Path, rel_path: &str) -> Option<String> {
+    let base_ref = base.unwrap_or("HEAD");
+    let base_explicit = base.is_some();
+    let candidate = git_show_base(base_ref, rel_path);
+    if !base_explicit {
+        if let Some(ref current) = candidate {
+            let disk_path = root.join(rel_path);
+            if std::fs::read_to_string(&disk_path).ok().as_ref() == Some(current) {
+                return git_show_base(&format!("{base_ref}~1"), rel_path)
+                    .filter(|parent| parent != current);
+            }
+        }
+    }
+    candidate
+}
+
+fn added_file_base(base: Option<&str>, root: &Path, rel_path: &str) -> Option<String> {
+    let committed = base.is_none()
+        && git_show_base("HEAD", rel_path).is_some_and(|head| {
+            std::fs::read_to_string(root.join(rel_path)).ok().as_ref() == Some(&head)
+        });
+    let reference = match (base, committed) {
+        (Some(base), _) => base.to_string(),
+        (None, true) => "HEAD~1".to_string(),
+        (None, false) => "HEAD".to_string(),
+    };
+    let readable = git_succeeds(&[
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        &format!("{reference}^{{commit}}"),
+    ]);
+    let present = git_succeeds(&["cat-file", "-e", &format!("{reference}:{rel_path}")]);
+    (readable && !present).then(String::new)
+}
+
+fn git_succeeds(args: &[&str]) -> bool {
+    process::Command::new("git")
+        .args(args)
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
+/// Reads the old (base-ref) version of a file from git.
+///
+/// Uses `git show <base>:<path>` to retrieve the file content at the given
+/// base ref. Returns `None` if git fails (e.g., the file is new and has no
+/// base version).
+pub fn git_show_base(base: &str, rel_path: &str) -> Option<String> {
+    let output = process::Command::new("git")
+        .args(["show", &format!("{base}:{rel_path}")])
+        .output()
+        .ok()?;
+
+    if !output.status.success() {
+        return None;
+    }
+
+    String::from_utf8(output.stdout).ok()
+}

@@ -1,0 +1,1510 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use soll_core::{path::normalize_path, vfs::Vfs};
+use toml::{Table, Value};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Occurrence {
+    Macro,
+    Derive,
+    Attribute,
+}
+
+struct ProvenCrate {
+    packages: &'static [&'static str],
+    kind: Occurrence,
+    names: &'static [&'static str],
+}
+
+const PROVEN_NOT_TO_READ_THE_PACKAGE_VERSION: &[ProvenCrate] = &[
+    ProvenCrate {
+        packages: &["log"],
+        kind: Occurrence::Macro,
+        names: &[
+            "error",
+            "warn",
+            "info",
+            "debug",
+            "trace",
+            "log",
+            "log_enabled",
+        ],
+    },
+    ProvenCrate {
+        packages: &["tokio"],
+        kind: Occurrence::Macro,
+        names: &["select", "join", "try_join", "pin", "task_local"],
+    },
+    ProvenCrate {
+        packages: &["tokio", "tokio-macros"],
+        kind: Occurrence::Attribute,
+        names: &["main", "test"],
+    },
+    ProvenCrate {
+        packages: &["tokio-test"],
+        kind: Occurrence::Macro,
+        names: &[
+            "assert_ready",
+            "assert_ready_ok",
+            "assert_ready_err",
+            "assert_ready_eq",
+            "assert_pending",
+            "assert_ok",
+            "assert_err",
+            "assert_elapsed",
+        ],
+    },
+    ProvenCrate {
+        packages: &["pin-project-lite"],
+        kind: Occurrence::Macro,
+        names: &["pin_project"],
+    },
+    ProvenCrate {
+        packages: &["pin-project"],
+        kind: Occurrence::Attribute,
+        names: &["pin_project", "pinned_drop"],
+    },
+    ProvenCrate {
+        packages: &["futures-core", "futures-util"],
+        kind: Occurrence::Macro,
+        names: &["ready"],
+    },
+    ProvenCrate {
+        packages: &["futures-util", "pin-utils"],
+        kind: Occurrence::Macro,
+        names: &["pin_mut"],
+    },
+    ProvenCrate {
+        packages: &["automod"],
+        kind: Occurrence::Macro,
+        names: &["dir"],
+    },
+    ProvenCrate {
+        packages: &["clap", "clap_builder"],
+        kind: Occurrence::Macro,
+        names: &["arg"],
+    },
+    ProvenCrate {
+        packages: &["serde", "serde_derive"],
+        kind: Occurrence::Derive,
+        names: &["Serialize", "Deserialize"],
+    },
+    ProvenCrate {
+        packages: &["serde", "serde_derive"],
+        kind: Occurrence::Attribute,
+        names: &["serde"],
+    },
+];
+
+const STD_MACROS: &[&str] = &[
+    "println",
+    "print",
+    "eprintln",
+    "eprint",
+    "format",
+    "format_args",
+    "write",
+    "writeln",
+    "vec",
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "debug_assert",
+    "debug_assert_eq",
+    "debug_assert_ne",
+    "panic",
+    "unreachable",
+    "unimplemented",
+    "todo",
+    "matches",
+    "concat",
+    "stringify",
+    "line",
+    "column",
+    "file",
+    "module_path",
+    "cfg",
+    "compile_error",
+    "dbg",
+    "thread_local",
+    "is_x86_feature_detected",
+    "is_aarch64_feature_detected",
+    "try",
+    "macro_rules",
+    "include",
+    "include_str",
+    "include_bytes",
+    "env",
+    "option_env",
+    "addr_of",
+    "addr_of_mut",
+    "ready",
+    "pin",
+];
+
+const STD_DERIVES: &[&str] = &[
+    "Debug",
+    "Clone",
+    "Copy",
+    "PartialEq",
+    "Eq",
+    "PartialOrd",
+    "Ord",
+    "Hash",
+    "Default",
+];
+
+const BUILTIN_ATTRIBUTES: &[&str] = &[
+    "cfg",
+    "cfg_attr",
+    "test",
+    "ignore",
+    "should_panic",
+    "allow",
+    "warn",
+    "deny",
+    "forbid",
+    "expect",
+    "derive",
+    "inline",
+    "cold",
+    "doc",
+    "must_use",
+    "deprecated",
+    "path",
+    "macro_use",
+    "macro_export",
+    "repr",
+    "no_mangle",
+    "link",
+    "link_name",
+    "link_section",
+    "export_name",
+    "global_allocator",
+    "panic_handler",
+    "non_exhaustive",
+    "track_caller",
+    "target_feature",
+    "automatically_derived",
+    "used",
+    "no_std",
+    "no_main",
+    "crate_type",
+    "crate_name",
+    "feature",
+    "bench",
+    "test_case",
+    "proc_macro",
+    "proc_macro_derive",
+    "proc_macro_attribute",
+    "unsafe",
+    "rustfmt",
+    "clippy",
+    "rustdoc",
+    "diagnostic",
+    "no_implicit_prelude",
+    "recursion_limit",
+    "type_length_limit",
+    "windows_subsystem",
+    "optimize",
+    "instruction_set",
+    "no_builtins",
+    "default",
+    "coverage",
+    "non_exhaustive",
+];
+
+const WALKERS: &[&str] = &[
+    "read_dir",
+    "WalkDir",
+    "walkdir",
+    "glob",
+    "Walk",
+    "WalkBuilder",
+];
+
+const SKIPPED_DIRECTORIES: &[&str] = &["target", "node_modules"];
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VersionReaders {
+    pub own: Option<String>,
+    pub workspace: Option<String>,
+    pub shared: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Token {
+    Ident(String),
+    Str(String),
+    Punct(String),
+}
+
+struct Lexed {
+    tokens: Vec<Token>,
+    comment_mentions_version: bool,
+}
+
+fn lex(text: &str) -> Lexed {
+    let chars: Vec<char> = text.chars().collect();
+    let mut tokens = Vec::new();
+    let mut comment_mentions_version = false;
+    let mut index = 0;
+    let starts = |index: usize, pattern: &str| {
+        pattern
+            .chars()
+            .enumerate()
+            .all(|(offset, expected)| chars.get(index + offset) == Some(&expected))
+    };
+    while index < chars.len() {
+        let current = chars[index];
+        if current.is_whitespace() {
+            index += 1;
+        } else if starts(index, "//") {
+            let start = index;
+            while index < chars.len() && chars[index] != '\n' {
+                index += 1;
+            }
+            let body: String = chars[start..index].iter().collect();
+            comment_mentions_version |= body.contains("CARGO_PKG_VERSION");
+        } else if starts(index, "/*") {
+            let start = index;
+            let mut depth = 0;
+            while index < chars.len() {
+                if starts(index, "/*") {
+                    depth += 1;
+                    index += 2;
+                } else if starts(index, "*/") {
+                    depth -= 1;
+                    index += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    index += 1;
+                }
+            }
+            let body: String = chars[start..index.min(chars.len())].iter().collect();
+            comment_mentions_version |= body.contains("CARGO_PKG_VERSION");
+        } else if let Some((body, next)) = string_at(&chars, index) {
+            tokens.push(Token::Str(body));
+            index = next;
+        } else if current == '\'' {
+            index = skip_quote(&chars, index);
+        } else if current.is_alphabetic() || current == '_' {
+            let start = index;
+            while index < chars.len() && (chars[index].is_alphanumeric() || chars[index] == '_') {
+                index += 1;
+            }
+            let word: String = chars[start..index].iter().collect();
+            let word = if word == "r" && chars.get(index) == Some(&'#') {
+                let raw_start = index + 1;
+                let mut end = raw_start;
+                while end < chars.len() && (chars[end].is_alphanumeric() || chars[end] == '_') {
+                    end += 1;
+                }
+                index = end;
+                chars[raw_start..end].iter().collect()
+            } else {
+                word
+            };
+            tokens.push(Token::Ident(word));
+        } else if current.is_ascii_digit() {
+            while index < chars.len() && (chars[index].is_alphanumeric() || chars[index] == '_') {
+                index += 1;
+            }
+        } else if starts(index, "::") {
+            tokens.push(Token::Punct("::".to_string()));
+            index += 2;
+        } else if starts(index, "!=") {
+            tokens.push(Token::Punct("!=".to_string()));
+            index += 2;
+        } else {
+            tokens.push(Token::Punct(current.to_string()));
+            index += 1;
+        }
+    }
+    Lexed {
+        tokens,
+        comment_mentions_version,
+    }
+}
+
+fn string_at(chars: &[char], index: usize) -> Option<(String, usize)> {
+    let mut start = index;
+    if chars[start] == 'b' {
+        start += 1;
+    }
+    let raw = chars.get(start) == Some(&'r');
+    if raw {
+        start += 1;
+    }
+    let mut hashes = 0;
+    if raw {
+        while chars.get(start + hashes) == Some(&'#') {
+            hashes += 1;
+        }
+    }
+    if chars.get(start + hashes) != Some(&'"') {
+        return None;
+    }
+    let body_start = start + hashes + 1;
+    let mut end = body_start;
+    if raw {
+        let closing: Vec<char> = std::iter::once('"')
+            .chain(std::iter::repeat_n('#', hashes))
+            .collect();
+        while end < chars.len() && chars[end..].len() >= closing.len() {
+            if chars[end..end + closing.len()] == closing[..] {
+                let body = chars[body_start..end].iter().collect();
+                return Some((body, end + closing.len()));
+            }
+            end += 1;
+        }
+        return Some((chars[body_start..].iter().collect(), chars.len()));
+    }
+    while end < chars.len() && chars[end] != '"' {
+        end += if chars[end] == '\\' { 2 } else { 1 };
+    }
+    let body = chars[body_start..end.min(chars.len())].iter().collect();
+    Some((body, (end + 1).min(chars.len())))
+}
+
+fn skip_quote(chars: &[char], index: usize) -> usize {
+    let mut end = index + 1;
+    if chars.get(end) == Some(&'\\') {
+        end += 2;
+        while end < chars.len() && chars[end] != '\'' && end < index + 12 {
+            end += 1;
+        }
+        return (end + 1).min(chars.len());
+    }
+    if chars.get(end + 1) == Some(&'\'') {
+        return end + 2;
+    }
+    index + 1
+}
+
+fn is_punct(token: Option<&Token>, text: &str) -> bool {
+    matches!(token, Some(Token::Punct(found)) if found == text)
+}
+
+fn ident(token: Option<&Token>) -> Option<&str> {
+    match token {
+        Some(Token::Ident(name)) => Some(name),
+        _ => None,
+    }
+}
+
+fn group_end(tokens: &[Token], open: usize) -> usize {
+    let mut depth = 0;
+    for (offset, token) in tokens[open..].iter().enumerate() {
+        match token {
+            Token::Punct(text) if matches!(text.as_str(), "(" | "[" | "{") => depth += 1,
+            Token::Punct(text) if matches!(text.as_str(), ")" | "]" | "}") => {
+                depth -= 1;
+                if depth == 0 {
+                    return open + offset;
+                }
+            }
+            _ => {}
+        }
+    }
+    tokens.len()
+}
+
+fn path_at(tokens: &[Token], start: usize) -> (Vec<String>, usize) {
+    let mut segments = Vec::new();
+    let mut index = start;
+    while let Some(name) = ident(tokens.get(index)) {
+        segments.push(name.to_string());
+        index += 1;
+        if is_punct(tokens.get(index), "::") {
+            index += 1;
+        } else {
+            break;
+        }
+    }
+    (segments, index)
+}
+
+struct Use {
+    kind: Occurrence,
+    path: Vec<String>,
+}
+
+fn attribute_uses(tokens: &[Token], start: usize, end: usize, uses: &mut Vec<Use>) {
+    let (path, after) = path_at(tokens, start);
+    let Some(first) = path.first() else {
+        return;
+    };
+    if first == "derive" && is_punct(tokens.get(after), "(") {
+        let close = group_end(tokens, after);
+        let mut index = after + 1;
+        while index < close {
+            let (derive, next) = path_at(tokens, index);
+            if !derive.is_empty() {
+                uses.push(Use {
+                    kind: Occurrence::Derive,
+                    path: derive,
+                });
+            }
+            index = next.max(index + 1);
+        }
+        return;
+    }
+    if first == "cfg_attr" && is_punct(tokens.get(after), "(") {
+        let close = group_end(tokens, after).min(end);
+        let mut depth = 0;
+        let mut index = after + 1;
+        while index < close {
+            match &tokens[index] {
+                Token::Punct(text) if matches!(text.as_str(), "(" | "[" | "{") => depth += 1,
+                Token::Punct(text) if matches!(text.as_str(), ")" | "]" | "}") => depth -= 1,
+                Token::Punct(text) if text == "," && depth == 0 => {
+                    attribute_uses(tokens, index + 1, close, uses);
+                }
+                _ => {}
+            }
+            index += 1;
+        }
+        return;
+    }
+    let builtin = path.len() == 1
+        && (BUILTIN_ATTRIBUTES.contains(&first.as_str()) || first.starts_with("rustc_"));
+    let tool = path.len() > 1
+        && matches!(
+            first.as_str(),
+            "rustfmt" | "clippy" | "rustdoc" | "diagnostic"
+        );
+    if !builtin && !tool {
+        uses.push(Use {
+            kind: Occurrence::Attribute,
+            path,
+        });
+    }
+}
+
+fn collect_uses(tokens: &[Token], defined: &BTreeSet<String>) -> Vec<Use> {
+    let mut uses = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        match token {
+            Token::Punct(text) if text == "#" => {
+                let mut open = index + 1;
+                if is_punct(tokens.get(open), "!") {
+                    open += 1;
+                }
+                if is_punct(tokens.get(open), "[") {
+                    attribute_uses(tokens, open + 1, group_end(tokens, open), &mut uses);
+                }
+            }
+            Token::Ident(name)
+                if is_punct(tokens.get(index + 1), "!")
+                    && matches!(
+                        tokens.get(index + 2),
+                        Some(Token::Punct(open)) if matches!(open.as_str(), "(" | "[" | "{")
+                    )
+                    && ident(index.checked_sub(1).and_then(|before| tokens.get(before)))
+                        != Some("macro_rules") =>
+            {
+                let mut path = vec![name.clone()];
+                let mut before = index;
+                while before >= 2
+                    && is_punct(tokens.get(before - 1), "::")
+                    && ident(tokens.get(before - 2)).is_some()
+                {
+                    path.insert(
+                        0,
+                        ident(tokens.get(before - 2))
+                            .unwrap_or_default()
+                            .to_string(),
+                    );
+                    before -= 2;
+                }
+                let dollar = before >= 1 && is_punct(tokens.get(before - 1), "$");
+                let local = defined.contains(name) && path.len() == 1;
+                let own_crate = matches!(path[0].as_str(), "crate" | "self" | "super");
+                if !dollar && !local && !own_crate {
+                    uses.push(Use {
+                        kind: Occurrence::Macro,
+                        path,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    uses
+}
+
+fn defined_macros(tokens: &[Token]) -> BTreeSet<String> {
+    tokens
+        .windows(3)
+        .filter_map(|window| match window {
+            [Token::Ident(keyword), Token::Punct(bang), Token::Ident(name)]
+                if keyword == "macro_rules" && bang == "!" =>
+            {
+                Some(name.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+const FILE_ACCESS: &[&str] = &[
+    "include",
+    "include_str",
+    "include_bytes",
+    "read",
+    "read_to_string",
+    "open",
+    "File",
+    "fs",
+    "Command",
+    "metadata",
+    "read_dir",
+];
+
+const PATTERN_CALLS: &[&str] = &[
+    "is_match",
+    "matches",
+    "contains",
+    "starts_with",
+    "ends_with",
+    "assert",
+    "assert_eq",
+    "assert_ne",
+];
+
+fn file_access_macros(tokens: &[Token]) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    for (index, window) in tokens.windows(3).enumerate() {
+        if let [Token::Ident(keyword), Token::Punct(bang), Token::Ident(name)] = window {
+            if keyword == "macro_rules" && bang == "!" {
+                let end = group_end(tokens, index + 3).min(tokens.len());
+                let accesses = tokens[(index + 3).min(end)..end].iter().any(
+                    |token| matches!(token, Token::Ident(word) if FILE_ACCESS.contains(&word.as_str())),
+                );
+                if accesses {
+                    found.insert(name.clone());
+                }
+            }
+        }
+    }
+    found
+}
+
+fn enclosing_open(tokens: &[Token], index: usize) -> Option<usize> {
+    let mut depth = 0;
+    for before in (0..index).rev() {
+        match &tokens[before] {
+            Token::Punct(text) if matches!(text.as_str(), ")" | "]" | "}") => depth += 1,
+            Token::Punct(text) if matches!(text.as_str(), "(" | "[" | "{") => {
+                if depth == 0 {
+                    return Some(before);
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn is_data_literal(
+    tokens: &[Token],
+    index: usize,
+    defined: &BTreeSet<String>,
+    file_access: &BTreeSet<String>,
+) -> bool {
+    let Some(open) = enclosing_open(tokens, index) else {
+        return false;
+    };
+    let Token::Punct(bracket) = &tokens[open] else {
+        return false;
+    };
+    let callee = open.checked_sub(1).and_then(|before| tokens.get(before));
+    match (bracket.as_str(), callee) {
+        ("[", _) => true,
+        ("(", Some(Token::Ident(name))) => PATTERN_CALLS.contains(&name.as_str()),
+        ("(", Some(Token::Punct(bang))) if bang == "!" => {
+            let name = ident(open.checked_sub(2).and_then(|before| tokens.get(before)));
+            name.is_some_and(|name| {
+                PATTERN_CALLS.contains(&name)
+                    || (defined.contains(name) && !file_access.contains(name))
+            })
+        }
+        ("(", Some(Token::Punct(_)) | None) => true,
+        _ => false,
+    }
+}
+
+fn normalized(name: &str) -> String {
+    name.replace('-', "_")
+}
+
+fn is_proven(usage: &Use, dependencies: &BTreeSet<String>) -> bool {
+    let name = usage.path.last().map(String::as_str).unwrap_or_default();
+    let qualifier = (usage.path.len() > 1).then(|| normalized(&usage.path[0]));
+    if matches!(qualifier.as_deref(), Some("std" | "core" | "alloc")) {
+        return usage.kind == Occurrence::Macro && STD_MACROS.contains(&name);
+    }
+    if usage.path.len() == 1 {
+        match usage.kind {
+            Occurrence::Macro if STD_MACROS.contains(&name) => return true,
+            Occurrence::Derive if STD_DERIVES.contains(&name) => return true,
+            _ => {}
+        }
+    }
+    PROVEN_NOT_TO_READ_THE_PACKAGE_VERSION.iter().any(|entry| {
+        entry.kind == usage.kind
+            && entry.names.contains(&name)
+            && entry.packages.iter().any(|package| {
+                dependencies.contains(&normalized(package))
+                    && qualifier
+                        .as_ref()
+                        .is_none_or(|first| first == &normalized(package))
+            })
+    })
+}
+
+fn string_reader(value: &str) -> Option<(&'static str, bool)> {
+    if value.starts_with("CARGO_PKG_VERSION") || value.ends_with("CARGO_PKG_") {
+        return Some(("a CARGO_PKG_VERSION variable name", false));
+    }
+    let base = value.rsplit('/').next().unwrap_or(value);
+    if base == "Cargo.lock" || (base == "Cargo.toml" && value.contains("..")) {
+        return Some((
+            "a path of the lock file or of a manifest outside the member",
+            true,
+        ));
+    }
+    if base == "Cargo.toml" {
+        return Some(("a path that ends in Cargo.toml", false));
+    }
+    if value == "CARGO" {
+        return Some(("the CARGO variable", false));
+    }
+    None
+}
+
+fn inside(path: &Path, member_dir: &Path, member_dirs: &[PathBuf]) -> bool {
+    path.starts_with(member_dir)
+        && !member_dirs.iter().any(|other| {
+            other != member_dir && other.starts_with(member_dir) && path.starts_with(other)
+        })
+}
+
+fn reads_outside(
+    tokens: &[Token],
+    file: &Path,
+    member_dir: &Path,
+    member_dirs: &[PathBuf],
+) -> bool {
+    let leaves = |literal: &str| {
+        literal.contains("..")
+            && !inside(
+                &normalize_path(&file.parent().unwrap_or(Path::new("")).join(literal)),
+                member_dir,
+                member_dirs,
+            )
+    };
+    for (index, token) in tokens.iter().enumerate() {
+        if let Token::Ident(name) = token {
+            if matches!(name.as_str(), "include" | "include_str" | "include_bytes")
+                && is_punct(tokens.get(index + 1), "!")
+            {
+                let end = group_end(tokens, index + 2);
+                let leaves_member = tokens[index + 2..end.min(tokens.len())]
+                    .iter()
+                    .any(|inner| matches!(inner, Token::Str(literal) if leaves(literal)));
+                if leaves_member {
+                    return true;
+                }
+            }
+            if name == "path"
+                && is_punct(tokens.get(index + 1), "=")
+                && index >= 1
+                && is_punct(tokens.get(index - 1), "[")
+                && matches!(tokens.get(index + 2), Some(Token::Str(literal)) if leaves(literal))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+struct SourceReaders {
+    own: Option<String>,
+    workspace: Option<String>,
+}
+
+fn source_readers(
+    lexed: &Lexed,
+    file: &Path,
+    member_dir: &Path,
+    member_dirs: &[PathBuf],
+    defined: &BTreeSet<String>,
+    file_access: &BTreeSet<String>,
+    dependencies: &BTreeSet<String>,
+) -> SourceReaders {
+    let tokens = &lexed.tokens;
+    let mut found = SourceReaders {
+        own: None,
+        workspace: None,
+    };
+    let shown = file.display();
+    if lexed.comment_mentions_version {
+        found.own = Some(format!("{shown} mentions CARGO_PKG_VERSION in a comment"));
+    }
+    let manifest_dir = tokens
+        .iter()
+        .any(|token| matches!(token, Token::Str(value) if value == "CARGO_MANIFEST_DIR"));
+    let metadata_literal = tokens
+        .iter()
+        .any(|token| matches!(token, Token::Str(value) if value == "metadata"));
+    for (index, token) in tokens.iter().enumerate() {
+        match token {
+            Token::Str(value) => {
+                let version_name = value.starts_with("CARGO_PKG_VERSION");
+                if !version_name && is_data_literal(tokens, index, defined, file_access) {
+                    continue;
+                }
+                if let Some((reason, workspace)) = string_reader(value) {
+                    let reason = format!("{shown} has {reason}");
+                    if workspace {
+                        found.workspace.get_or_insert_with(|| reason.clone());
+                    }
+                    found.own.get_or_insert(reason);
+                }
+            }
+            Token::Ident(name) => {
+                let next = tokens.get(index + 1);
+                let argument = tokens.get(index + 3);
+                if matches!(name.as_str(), "env" | "option_env")
+                    && is_punct(next, "!")
+                    && !matches!(argument, Some(Token::Str(_)))
+                {
+                    found
+                        .own
+                        .get_or_insert(format!("{shown} reads a variable with a computed name"));
+                }
+                let workspace_reason = match name.as_str() {
+                    "cargo_metadata" | "MetadataCommand" => Some(("reads cargo metadata", true)),
+                    "vars" | "vars_os"
+                        if index >= 2
+                            && is_punct(tokens.get(index - 1), "::")
+                            && ident(tokens.get(index - 2)) == Some("env") =>
+                    {
+                        Some(("reads all variables", false))
+                    }
+                    "Command"
+                        if is_punct(next, "::")
+                            && ident(tokens.get(index + 2)) == Some("new")
+                            && tokens[index + 3..group_end(tokens, index + 3).min(tokens.len())]
+                                .iter()
+                                .any(|inner| {
+                                    matches!(inner, Token::Str(value) if matches!(value.as_str(), "cargo" | "rustc" | "CARGO"))
+                                }) =>
+                    {
+                        Some(("runs cargo", metadata_literal))
+                    }
+                    walker if manifest_dir && WALKERS.contains(&walker) => {
+                        Some(("walks the manifest directory", false))
+                    }
+                    _ => None,
+                };
+                if let Some((reason, workspace)) = workspace_reason {
+                    let reason = format!("{shown} {reason}");
+                    if workspace {
+                        found.workspace.get_or_insert_with(|| reason.clone());
+                    }
+                    found.own.get_or_insert(reason);
+                }
+            }
+            Token::Punct(_) => {}
+        }
+    }
+    if reads_outside(tokens, file, member_dir, member_dirs) {
+        let reason = format!("{shown} includes a file outside the member");
+        found.workspace.get_or_insert_with(|| reason.clone());
+        found.own.get_or_insert(reason);
+    }
+    if found.own.is_none() {
+        for usage in collect_uses(tokens, defined) {
+            if !is_proven(&usage, dependencies) {
+                found.own = Some(format!(
+                    "{shown} uses {} that is not proven to leave the package version unread",
+                    usage.path.join("::")
+                ));
+                break;
+            }
+        }
+    }
+    found
+}
+
+fn member_files(
+    vfs: &dyn Vfs,
+    dir: &Path,
+    member_dirs: &[PathBuf],
+    found: &mut Vec<PathBuf>,
+    skipped: &mut Vec<PathBuf>,
+) {
+    let Ok(mut entries) = vfs.read_dir(dir) else {
+        return;
+    };
+    entries.sort();
+    for entry in entries {
+        let name = entry
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_string();
+        if vfs.is_dir(&entry) {
+            let nested_package = vfs.is_file(&entry.join("Cargo.toml"));
+            let skipped_name =
+                name.starts_with('.') || SKIPPED_DIRECTORIES.contains(&name.as_str());
+            if nested_package || member_dirs.contains(&entry) {
+                continue;
+            }
+            if skipped_name {
+                if name != ".git" && has_rust_file(vfs, &entry) {
+                    skipped.push(entry);
+                }
+            } else {
+                member_files(vfs, &entry, member_dirs, found, skipped);
+            }
+        } else if matches!(
+            entry.extension().and_then(|extension| extension.to_str()),
+            Some("rs" | "md" | "txt")
+        ) {
+            found.push(entry);
+        }
+    }
+}
+
+fn has_rust_file(vfs: &dyn Vfs, dir: &Path) -> bool {
+    let Ok(entries) = vfs.read_dir(dir) else {
+        return false;
+    };
+    entries.iter().any(|entry| {
+        if vfs.is_dir(entry) {
+            has_rust_file(vfs, entry)
+        } else {
+            entry.extension().is_some_and(|extension| extension == "rs")
+        }
+    })
+}
+
+const FILE_READ_FUNCTIONS: &[&str] = &[
+    "read",
+    "read_to_string",
+    "read_dir",
+    "metadata",
+    "symlink_metadata",
+    "canonicalize",
+    "copy",
+    "open",
+    "create",
+];
+
+fn read_aliases(tokens: &[Token]) -> BTreeSet<String> {
+    tokens
+        .windows(3)
+        .filter_map(|window| match window {
+            [Token::Ident(original), Token::Ident(keyword), Token::Ident(alias)]
+                if keyword == "as" && FILE_READ_FUNCTIONS.contains(&original.as_str()) =>
+            {
+                Some(alias.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn is_read_name(name: &str, aliases: &BTreeSet<String>) -> bool {
+    FILE_READ_FUNCTIONS.contains(&name) || aliases.contains(name)
+}
+
+fn is_file_read_call(tokens: &[Token], index: usize, aliases: &BTreeSet<String>) -> bool {
+    let Some(name) = ident(tokens.get(index)) else {
+        return false;
+    };
+    if !is_read_name(name, aliases)
+        || !is_punct(tokens.get(index + 1), "(")
+        || is_punct(tokens.get(index + 2), ")")
+    {
+        return false;
+    }
+    let before = index.checked_sub(1).and_then(|before| tokens.get(before));
+    if matches!(before, Some(Token::Ident(word)) if word == "fn") {
+        return false;
+    }
+    !is_punct(before, ".") || name == "open"
+}
+
+fn is_inside_use(tokens: &[Token], index: usize) -> bool {
+    tokens[..index]
+        .iter()
+        .rev()
+        .take_while(|token| !is_punct(Some(token), ";"))
+        .any(|token| matches!(token, Token::Ident(word) if word == "use"))
+}
+
+fn is_file_read_reference(tokens: &[Token], index: usize, aliases: &BTreeSet<String>) -> bool {
+    let Some(name) = ident(tokens.get(index)) else {
+        return false;
+    };
+    let owner = (index >= 2 && is_punct(tokens.get(index - 1), "::"))
+        .then(|| ident(tokens.get(index - 2)))
+        .flatten();
+    is_read_name(name, aliases)
+        && !is_punct(tokens.get(index + 1), "(")
+        && matches!(owner, Some("fs" | "io" | "File" | "OpenOptions"))
+        && !is_inside_use(tokens, index)
+}
+
+fn single_literal(tokens: &[Token], open: usize) -> Option<&str> {
+    match (tokens.get(open + 1), tokens.get(open + 2)) {
+        (Some(Token::Str(literal)), Some(Token::Punct(close)))
+            if matches!(close.as_str(), ")" | "," | "]" | "}") =>
+        {
+            Some(literal)
+        }
+        _ => None,
+    }
+}
+
+struct UseLeaf {
+    path: Vec<String>,
+    alias: Option<String>,
+    glob: bool,
+}
+
+fn parse_use_tree(
+    tokens: &[Token],
+    index: &mut usize,
+    end: usize,
+    prefix: Vec<String>,
+    leaves: &mut Vec<UseLeaf>,
+) -> bool {
+    let mut path = prefix;
+    if is_punct(tokens.get(*index), "::") {
+        *index += 1;
+    }
+    loop {
+        if *index >= end {
+            return false;
+        }
+        if is_punct(tokens.get(*index), "$") && ident(tokens.get(*index + 1)) == Some("crate") {
+            *index += 1;
+        }
+        match &tokens[*index] {
+            Token::Ident(name) if name != "as" => {
+                path.push(name.clone());
+                *index += 1;
+                if is_punct(tokens.get(*index), "::") {
+                    *index += 1;
+                    continue;
+                }
+                let mut alias = None;
+                if ident(tokens.get(*index)) == Some("as") {
+                    let Some(name) = ident(tokens.get(*index + 1)) else {
+                        return false;
+                    };
+                    alias = Some(name.to_string());
+                    *index += 2;
+                }
+                leaves.push(UseLeaf {
+                    path,
+                    alias,
+                    glob: false,
+                });
+                return true;
+            }
+            Token::Punct(text) if text == "*" => {
+                *index += 1;
+                leaves.push(UseLeaf {
+                    path,
+                    alias: None,
+                    glob: true,
+                });
+                return true;
+            }
+            Token::Punct(text) if text == "{" => {
+                let close = group_end(tokens, *index);
+                if close >= end {
+                    return false;
+                }
+                *index += 1;
+                while *index < close {
+                    if !parse_use_tree(tokens, index, close, path.clone(), leaves) {
+                        return false;
+                    }
+                    if is_punct(tokens.get(*index), ",") {
+                        *index += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if *index != close {
+                    return false;
+                }
+                *index = close + 1;
+                return true;
+            }
+            _ => return false,
+        }
+    }
+}
+
+const FILE_MODULES: &[&str] = &["fs", "io", "File", "OpenOptions"];
+
+fn is_file_path(path: &[String]) -> bool {
+    let Some(root) = path.first() else {
+        return false;
+    };
+    if matches!(root.as_str(), "crate" | "self" | "super") {
+        return false;
+    }
+    path.iter()
+        .any(|segment| FILE_MODULES.contains(&segment.as_str()))
+        || path
+            .last()
+            .is_some_and(|last| FILE_READ_FUNCTIONS.contains(&last.as_str()))
+}
+
+const STD_NAMES_WITHOUT_FILE_ACCESS: &[&str] = &["SeekFrom", "ErrorKind", "Error", "Result"];
+
+fn cannot_read_a_file(path: &[String]) -> bool {
+    matches!(path, [root, module, name]
+        if root == "std"
+            && module == "io"
+            && STD_NAMES_WITHOUT_FILE_ACCESS.contains(&name.as_str()))
+}
+
+#[derive(Default)]
+struct UseNames {
+    bound: BTreeMap<String, String>,
+    unresolved: bool,
+    exported: bool,
+}
+
+fn is_public_use(tokens: &[Token], index: usize) -> bool {
+    match index.checked_sub(1).and_then(|before| tokens.get(before)) {
+        Some(Token::Ident(word)) => word == "pub",
+        Some(Token::Punct(close)) if close == ")" => tokens[..index - 1]
+            .iter()
+            .rposition(|token| is_punct(Some(token), "("))
+            .is_some_and(|open| {
+                ident(open.checked_sub(1).and_then(|b| tokens.get(b))) == Some("pub")
+            }),
+        _ => false,
+    }
+}
+
+fn is_use_start(tokens: &[Token], index: usize) -> bool {
+    if ident(tokens.get(index)) != Some("use") {
+        return false;
+    }
+    match index.checked_sub(1).and_then(|before| tokens.get(before)) {
+        None => true,
+        Some(Token::Ident(word)) => word == "pub",
+        Some(Token::Punct(text)) => matches!(text.as_str(), ";" | "{" | "}" | "]" | ")"),
+        Some(Token::Str(_)) => false,
+    }
+}
+
+fn use_names(tokens: &[Token]) -> UseNames {
+    let mut names = UseNames::default();
+    for index in 0..tokens.len() {
+        if !is_use_start(tokens, index) {
+            continue;
+        }
+        let end = tokens[index..]
+            .iter()
+            .position(|token| is_punct(Some(token), ";"))
+            .map_or(tokens.len(), |offset| index + offset);
+        let public = is_public_use(tokens, index);
+        let mut leaves = Vec::new();
+        let mut cursor = index + 1;
+        if !parse_use_tree(tokens, &mut cursor, end, Vec::new(), &mut leaves) || cursor != end {
+            names.unresolved = true;
+            continue;
+        }
+        for mut leaf in leaves {
+            if leaf.path.len() > 1 && leaf.path.last().is_some_and(|last| last == "self") {
+                leaf.path.pop();
+            }
+            if leaf.glob {
+                let module = leaf
+                    .path
+                    .last()
+                    .is_some_and(|last| matches!(last.as_str(), "fs" | "io"));
+                if module && is_file_path(&leaf.path) {
+                    names.unresolved = true;
+                }
+                continue;
+            }
+            if !is_file_path(&leaf.path) {
+                continue;
+            }
+            names.exported |= public && !cannot_read_a_file(&leaf.path);
+            let original = leaf.path.last().cloned().unwrap_or_default();
+            let bound = leaf.alias.unwrap_or_else(|| original.clone());
+            if bound != "_" {
+                names.bound.insert(bound, original);
+            }
+        }
+    }
+    names
+}
+
+fn skip_generics(tokens: &[Token], open: usize) -> usize {
+    let mut depth = 0;
+    for (offset, token) in tokens[open..].iter().enumerate() {
+        match token {
+            Token::Punct(text) if text == "<" => depth += 1,
+            Token::Punct(text) if text == ">" => {
+                depth -= 1;
+                if depth == 0 {
+                    return open + offset + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    tokens.len()
+}
+
+fn mentions_unresolved_file_name(tokens: &[Token], bound: &BTreeMap<String, String>) -> bool {
+    for (index, token) in tokens.iter().enumerate() {
+        let Token::Ident(name) = token else {
+            continue;
+        };
+        let Some(original) = bound.get(name) else {
+            continue;
+        };
+        let declared = match index.checked_sub(1).and_then(|before| tokens.get(before)) {
+            Some(Token::Punct(text)) => matches!(text.as_str(), "." | "::"),
+            Some(Token::Ident(word)) => matches!(
+                word.as_str(),
+                "fn" | "let"
+                    | "mut"
+                    | "struct"
+                    | "enum"
+                    | "mod"
+                    | "trait"
+                    | "type"
+                    | "const"
+                    | "static"
+                    | "as"
+            ),
+            _ => false,
+        };
+        if declared || is_inside_use(tokens, index) {
+            continue;
+        }
+        let (segments, mut after) = path_at(tokens, index);
+        if after > 0 && is_punct(tokens.get(after - 1), "::") {
+            if is_punct(tokens.get(after), "<") {
+                after = skip_generics(tokens, after);
+            } else {
+                continue;
+            }
+        }
+        let last = if segments.len() > 1 {
+            segments.last().unwrap_or(original)
+        } else {
+            original
+        };
+        if is_punct(tokens.get(after), "(") {
+            let reads = FILE_READ_FUNCTIONS.contains(&last.as_str());
+            if reads
+                && !is_punct(tokens.get(after + 1), ")")
+                && single_literal(tokens, after).is_none()
+            {
+                return true;
+            }
+            continue;
+        }
+        let module = segments.len() == 1 && matches!(original.as_str(), "fs" | "io");
+        let value = last
+            .chars()
+            .next()
+            .is_some_and(|first| !first.is_uppercase());
+        if value && !module {
+            return true;
+        }
+    }
+    false
+}
+
+fn module_candidates(file: &Path, name: &str) -> Vec<PathBuf> {
+    let parent = file.parent().unwrap_or(Path::new(""));
+    let mut dirs = vec![parent.to_path_buf()];
+    if let Some(stem) = file.file_stem() {
+        dirs.push(parent.join(stem));
+    }
+    dirs.iter()
+        .flat_map(|dir| {
+            [
+                dir.join(format!("{name}.rs")),
+                dir.join(name).join("mod.rs"),
+            ]
+        })
+        .collect()
+}
+
+fn unproven_reference(
+    tokens: &[Token],
+    file: &Path,
+    member_dir: &Path,
+    member_dirs: &[PathBuf],
+    scanned: &BTreeSet<PathBuf>,
+    names: &UseNames,
+    bound: &BTreeMap<String, String>,
+) -> Option<String> {
+    let shown = file.display();
+    let parent = file.parent().unwrap_or(Path::new(""));
+    let resolve = |literal: &str| normalize_path(&parent.join(literal));
+    let mut last_path_attribute = None;
+    let aliases = read_aliases(tokens);
+    for (index, token) in tokens.iter().enumerate() {
+        let Token::Ident(name) = token else {
+            continue;
+        };
+        let before = index.checked_sub(1).and_then(|before| tokens.get(before));
+        if name == "path"
+            && is_punct(tokens.get(index + 1), "=")
+            && matches!(before, Some(Token::Punct(open)) if matches!(open.as_str(), "[" | "," | "("))
+        {
+            last_path_attribute = Some(index);
+            match tokens.get(index + 2) {
+                Some(Token::Str(literal)) if scanned.contains(&resolve(literal)) => {}
+                _ => {
+                    return Some(format!(
+                        "{shown} has a path attribute to a file that the scan did not read"
+                    ))
+                }
+            }
+        }
+        if name == "mod"
+            && matches!(tokens.get(index + 1), Some(Token::Ident(_)))
+            && is_punct(tokens.get(index + 2), ";")
+            && last_path_attribute.is_none_or(|attribute| index - attribute > 12)
+        {
+            let module = ident(tokens.get(index + 1)).unwrap_or_default();
+            let found = module_candidates(file, module)
+                .iter()
+                .any(|candidate| scanned.contains(&normalize_path(candidate)));
+            if !found {
+                return Some(format!(
+                    "{shown} declares mod {module} in a file that the scan did not read"
+                ));
+            }
+        }
+        if matches!(name.as_str(), "include" | "include_str" | "include_bytes")
+            && is_punct(tokens.get(index + 1), "!")
+        {
+            let resolved = single_literal(tokens, index + 2).map(resolve);
+            let proven = resolved.is_some_and(|target| {
+                if name == "include" {
+                    scanned.contains(&target)
+                        && target
+                            .extension()
+                            .is_some_and(|extension| extension == "rs")
+                } else {
+                    inside(&target, member_dir, member_dirs)
+                }
+            });
+            if !proven {
+                return Some(format!(
+                    "{shown} includes a file that the scan did not read"
+                ));
+            }
+        }
+        if (is_file_read_call(tokens, index, &aliases)
+            && single_literal(tokens, index + 1).is_none())
+            || is_file_read_reference(tokens, index, &aliases)
+        {
+            return Some(format!(
+                "{shown} reads a file with a path that the scan cannot resolve"
+            ));
+        }
+    }
+    if names.unresolved {
+        return Some(format!(
+            "{shown} imports a name that the scan cannot resolve from a file module"
+        ));
+    }
+    if mentions_unresolved_file_name(tokens, bound) {
+        return Some(format!(
+            "{shown} uses an imported file name other than in a call with a literal path"
+        ));
+    }
+    None
+}
+
+fn unread_target(
+    vfs: &dyn Vfs,
+    manifest: &Table,
+    member_dir: &Path,
+    scanned: &BTreeSet<PathBuf>,
+) -> Option<String> {
+    let mut paths: Vec<&str> = Vec::new();
+    paths.extend(
+        manifest
+            .get("lib")
+            .and_then(|lib| lib.get("path"))
+            .and_then(Value::as_str),
+    );
+    for kind in ["bin", "test", "bench", "example"] {
+        for target in manifest
+            .get(kind)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            paths.extend(target.get("path").and_then(Value::as_str));
+        }
+    }
+    paths.into_iter().find_map(|path| {
+        let resolved = normalize_path(&member_dir.join(path));
+        (!scanned.contains(&resolved) || !vfs.is_file(&resolved))
+            .then(|| format!("the target path {path} is a file that the scan did not read"))
+    })
+}
+
+fn dependency_packages(manifest: &Table, workspace_dependencies: &Table) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let mut tables: Vec<&Table> = Vec::new();
+    for key in [
+        "dependencies",
+        "dev-dependencies",
+        "build-dependencies",
+        "dev_dependencies",
+        "build_dependencies",
+    ] {
+        tables.extend(manifest.get(key).and_then(Value::as_table));
+    }
+    if let Some(targets) = manifest.get("target").and_then(Value::as_table) {
+        for target in targets.values().filter_map(Value::as_table) {
+            for key in ["dependencies", "dev-dependencies", "build-dependencies"] {
+                tables.extend(target.get(key).and_then(Value::as_table));
+            }
+        }
+    }
+    for table in tables {
+        for (key, value) in table {
+            let renamed = value.get("package").and_then(Value::as_str).or_else(|| {
+                let inherits = value.get("workspace").and_then(Value::as_bool) == Some(true);
+                inherits
+                    .then(|| workspace_dependencies.get(key))
+                    .flatten()
+                    .and_then(|shared| shared.get("package"))
+                    .and_then(Value::as_str)
+            });
+            names.insert(normalized(renamed.unwrap_or(key)));
+        }
+    }
+    names
+}
+
+pub fn version_readers(
+    vfs: &dyn Vfs,
+    member_dir: &Path,
+    member_dirs: &[PathBuf],
+    manifest: &Table,
+    workspace_dependencies: &Table,
+) -> VersionReaders {
+    let mut readers = VersionReaders::default();
+    let build = manifest
+        .get("package")
+        .and_then(|package| package.get("build"));
+    let script = match build {
+        Some(Value::Boolean(false)) => None,
+        Some(Value::String(path)) => Some(member_dir.join(path)),
+        _ => Some(member_dir.join("build.rs")),
+    };
+    if let Some(script) = script.filter(|script| vfs.is_file(script)) {
+        let reason = format!("{} is a build script", script.display());
+        readers.own = Some(reason);
+    }
+    let dependencies = dependency_packages(manifest, workspace_dependencies);
+    let mut files = Vec::new();
+    let mut skipped = Vec::new();
+    member_files(vfs, member_dir, member_dirs, &mut files, &mut skipped);
+    let scanned: BTreeSet<PathBuf> = files.iter().map(|file| normalize_path(file)).collect();
+    let mut unproven = skipped
+        .first()
+        .map(|dir| format!("{} is a skipped folder with Rust files", dir.display()))
+        .or_else(|| unread_target(vfs, manifest, member_dir, &scanned));
+    let mut lexed = Vec::new();
+    for file in files {
+        let Ok(text) = vfs.read_to_string(&file) else {
+            continue;
+        };
+        if file.extension().is_some_and(|extension| extension == "rs") {
+            lexed.push((file, lex(&text)));
+        } else if text.contains("CARGO_PKG_VERSION") {
+            readers
+                .own
+                .get_or_insert(format!("{} mentions CARGO_PKG_VERSION", file.display()));
+        }
+    }
+    let defined: BTreeSet<String> = lexed
+        .iter()
+        .flat_map(|(_, lexed)| defined_macros(&lexed.tokens))
+        .collect();
+    let file_access: BTreeSet<String> = lexed
+        .iter()
+        .flat_map(|(_, lexed)| file_access_macros(&lexed.tokens))
+        .collect();
+    let uses: Vec<UseNames> = lexed
+        .iter()
+        .map(|(_, lexed)| use_names(&lexed.tokens))
+        .collect();
+    let bound: BTreeMap<String, String> =
+        uses.iter().flat_map(|names| names.bound.clone()).collect();
+    for ((file, lexed), names) in lexed.iter().zip(&uses) {
+        if names.exported && readers.shared.is_none() {
+            let reason = format!("{} re-exports an imported file name", file.display());
+            readers.shared = Some(reason.clone());
+            unproven.get_or_insert(reason);
+        }
+        if unproven.is_none() {
+            unproven = unproven_reference(
+                &lexed.tokens,
+                file,
+                member_dir,
+                member_dirs,
+                &scanned,
+                names,
+                &bound,
+            );
+        }
+        let found = source_readers(
+            lexed,
+            file,
+            member_dir,
+            member_dirs,
+            &defined,
+            &file_access,
+            &dependencies,
+        );
+        if readers.own.is_none() {
+            readers.own = found.own;
+        }
+        if readers.workspace.is_none() {
+            readers.workspace = found.workspace;
+        }
+    }
+    if let Some(reason) = unproven {
+        readers.own.get_or_insert_with(|| reason.clone());
+        readers.workspace.get_or_insert(reason);
+    }
+    readers
+}

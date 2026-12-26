@@ -411,6 +411,19 @@ impl AffectedSet {
                 soll_lockfile::manifest::DeoptScope::Workspace => {
                     graph.nodes_by_path().map(|n| n.file_id).collect()
                 }
+                soll_lockfile::manifest::DeoptScope::RootPackage(except) => {
+                    let prefixes: Vec<String> =
+                        except.iter().map(|prefix| format!("{prefix}/")).collect();
+                    graph
+                        .nodes_by_path()
+                        .filter(|n| {
+                            !prefixes
+                                .iter()
+                                .any(|prefix| n.path.as_str().starts_with(prefix.as_str()))
+                        })
+                        .map(|n| n.file_id)
+                        .collect()
+                }
                 soll_lockfile::manifest::DeoptScope::Package(prefix) => {
                     let prefix_with_slash = format!("{prefix}/");
                     graph

@@ -1,0 +1,733 @@
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::process::Command;
+
+use tempfile::TempDir;
+
+const READS_VERSION: &str = "pub fn v() -> &'static str {\n    env!(\"CARGO_PKG_VERSION\")\n}\n";
+const TEST: &str = "\n#[test]\nfn t() {}\n";
+
+fn package(name: &str, version: &str, extra: &str) -> String {
+    format!("[package]\nname = \"{name}\"\nversion = \"{version}\"\nedition = \"2021\"\n{extra}")
+}
+
+fn lock(entries: &[(&str, &str, &[&str])], registry: &[(&str, &str, &str)]) -> String {
+    let mut out = String::from("version = 4\n");
+    for (name, version, dependencies) in entries {
+        out.push_str(&format!(
+            "\n[[package]]\nname = \"{name}\"\nversion = \"{version}\"\n"
+        ));
+        if !dependencies.is_empty() {
+            let quoted: Vec<String> = dependencies.iter().map(|d| format!("\"{d}\"")).collect();
+            out.push_str(&format!("dependencies = [{}]\n", quoted.join(", ")));
+        }
+    }
+    for (name, version, checksum) in registry {
+        out.push_str(&format!(
+            "\n[[package]]\nname = \"{name}\"\nversion = \"{version}\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"{checksum}\"\n"
+        ));
+    }
+    out
+}
+
+fn workspace() -> Vec<(String, String)> {
+    vec![
+        (
+            "Cargo.toml".into(),
+            "[workspace]\nmembers = [\"a\", \"b\", \"c\"]\nresolver = \"2\"\n".into(),
+        ),
+        (
+            "Cargo.lock".into(),
+            lock(
+                &[
+                    ("a", "0.1.0", &[]),
+                    ("b", "0.1.0", &["a"]),
+                    ("c", "0.1.0", &[]),
+                ],
+                &[],
+            ),
+        ),
+        ("a/Cargo.toml".into(), package("a", "0.1.0", "")),
+        (
+            "a/src/lib.rs".into(),
+            format!("pub const M: u8 = 1;\n{TEST}"),
+        ),
+        (
+            "b/Cargo.toml".into(),
+            package("b", "0.1.0", "[dependencies]\na = { path = \"../a\" }\n"),
+        ),
+        ("b/src/lib.rs".into(), format!("pub use a::M;\n{TEST}")),
+        ("c/Cargo.toml".into(), package("c", "0.1.0", "")),
+        ("c/src/lib.rs".into(), TEST.into()),
+    ]
+}
+
+fn with(mut files: Vec<(String, String)>, extra: &[(&str, &str)]) -> Vec<(String, String)> {
+    for (path, content) in extra {
+        files.retain(|(existing, _)| existing != path);
+        files.push((path.to_string(), content.to_string()));
+    }
+    files
+}
+
+fn git(root: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .expect("git runs");
+    assert!(
+        output.status.success(),
+        "git {} failed: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn write_all(root: &Path, files: &[(String, String)]) {
+    for (path, content) in files {
+        let full = root.join(path);
+        std::fs::create_dir_all(full.parent().expect("a parent")).unwrap();
+        std::fs::write(full, content).unwrap();
+    }
+}
+
+fn commit(root: &Path, files: &[(String, String)]) {
+    write_all(root, files);
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-q", "-m", "change"]);
+}
+
+fn repository(files: &[(String, String)]) -> TempDir {
+    let repository = TempDir::new().expect("a directory");
+    let root = repository.path();
+    git(root, &["init", "-q", "--initial-branch=main"]);
+    git(root, &["config", "user.email", "test@test.com"]);
+    git(root, &["config", "user.name", "Test"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    commit(root, files);
+    repository
+}
+
+fn affected(root: &Path, args: &[&str]) -> BTreeSet<String> {
+    affected_for_task(root, Some("test"), args)
+}
+
+fn affected_for_task(root: &Path, task: Option<&str>, args: &[&str]) -> BTreeSet<String> {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_soll"));
+    command.args(["affected", "--no-cache"]);
+    if let Some(task) = task {
+        command.args(["--task", task]);
+    }
+    let output = command
+        .args(args)
+        .current_dir(root)
+        .output()
+        .expect("spawn soll binary");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let json: serde_json::Value = serde_json::from_str(&stdout).unwrap_or_else(|error| {
+        panic!(
+            "soll output was not valid JSON: {error}\nstdout: {stdout}\nstderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+    json["data"]["files"]
+        .as_array()
+        .expect("files must be an array")
+        .iter()
+        .map(|file| file["path"].as_str().expect("path is a string").to_string())
+        .collect()
+}
+
+fn version_bump_selection(files: Vec<(String, String)>) -> BTreeSet<String> {
+    version_bump_selection_for_task(files, Some("test"))
+}
+
+fn version_bump_selection_for_task(
+    files: Vec<(String, String)>,
+    task: Option<&str>,
+) -> BTreeSet<String> {
+    let a_manifest = files
+        .iter()
+        .find(|(path, _)| path == "a/Cargo.toml")
+        .map(|(_, content)| content.replacen("0.1.0", "0.2.0", 1))
+        .expect("a has a manifest");
+    let repository = repository(&files);
+    let bumped = files
+        .iter()
+        .find(|(path, _)| path == "Cargo.lock")
+        .map(|(_, content)| {
+            content.replacen(
+                "name = \"a\"\nversion = \"0.1.0\"",
+                "name = \"a\"\nversion = \"0.2.0\"",
+                1,
+            )
+        })
+        .expect("a lock");
+    let change = vec![
+        ("Cargo.lock".to_string(), bumped),
+        ("a/Cargo.toml".to_string(), a_manifest),
+    ];
+    commit(repository.path(), &change);
+    affected_for_task(repository.path(), task, &["--base", "HEAD~1"])
+}
+
+fn assert_kept_in_both_tasks(files: Vec<(String, String)>, expected: &[&str]) {
+    let mut failures = Vec::new();
+    for task in [Some("test"), None] {
+        let selected = version_bump_selection_for_task(files.clone(), task);
+        for file in expected {
+            if !selected.contains(*file) {
+                failures.push(format!(
+                    "{file} is missing for task {task:?} in {selected:?}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+fn assert_dropped_in_both_tasks(files: Vec<(String, String)>, dropped: &str) {
+    let mut failures = Vec::new();
+    for task in [Some("test"), None] {
+        let selected = version_bump_selection_for_task(files.clone(), task);
+        if selected.contains(dropped) {
+            failures.push(format!(
+                "{dropped} is selected for task {task:?} in {selected:?}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+fn assert_selects(selected: &BTreeSet<String>, expected: &[&str]) {
+    for file in expected {
+        assert!(
+            selected.contains(*file),
+            "{file} is missing in {selected:?}"
+        );
+    }
+}
+
+#[test]
+fn a_reader_in_a_target_folder_keeps_the_package_and_its_dependents() {
+    let files = with(
+        workspace(),
+        &[
+            ("a/src/lib.rs", &format!("pub mod target;\n{TEST}")),
+            ("a/src/target/mod.rs", READS_VERSION),
+        ],
+    );
+    assert_selects(
+        &version_bump_selection(files),
+        &["a/src/lib.rs", "b/src/lib.rs"],
+    );
+}
+
+#[test]
+fn a_reader_in_a_node_modules_folder_keeps_the_package_and_its_dependents() {
+    let files = with(
+        workspace(),
+        &[
+            (
+                "a/src/lib.rs",
+                &format!("#[path = \"node_modules/v.rs\"]\nmod v;\n{TEST}"),
+            ),
+            ("a/src/node_modules/v.rs", READS_VERSION),
+        ],
+    );
+    assert_selects(
+        &version_bump_selection(files),
+        &["a/src/lib.rs", "b/src/lib.rs"],
+    );
+}
+
+#[test]
+fn a_lib_path_outside_the_member_folder_keeps_the_package_and_its_dependents() {
+    let files = with(
+        workspace(),
+        &[
+            (
+                "a/Cargo.toml",
+                &package("a", "0.1.0", "[lib]\npath = \"../shared/a.rs\"\n"),
+            ),
+            ("a/src/lib.rs", "pub const UNUSED: u8 = 0;\n"),
+            (
+                "shared/a.rs",
+                &format!("{READS_VERSION}pub const M: u8 = 1;\n{TEST}"),
+            ),
+        ],
+    );
+    assert_selects(
+        &version_bump_selection(files),
+        &["a/src/lib.rs", "b/src/lib.rs"],
+    );
+}
+
+#[test]
+fn a_test_path_outside_the_member_folder_keeps_the_package_and_its_dependents() {
+    let files = with(
+        workspace(),
+        &[
+            (
+                "a/Cargo.toml",
+                &package(
+                    "a",
+                    "0.1.0",
+                    "[[test]]\nname = \"o\"\npath = \"../outer/o.rs\"\n",
+                ),
+            ),
+            (
+                "outer/o.rs",
+                "#[test]\nfn o() {\n    assert_eq!(env!(\"CARGO_PKG_VERSION\"), \"0.1.0\");\n}\n",
+            ),
+        ],
+    );
+    assert_selects(
+        &version_bump_selection(files),
+        &["a/src/lib.rs", "b/src/lib.rs"],
+    );
+}
+
+#[test]
+fn a_reader_in_an_included_file_of_another_extension_keeps_the_package_and_its_dependents() {
+    let files = with(
+        workspace(),
+        &[
+            ("a/src/lib.rs", &format!("include!(\"v.in\");\n{TEST}")),
+            ("a/src/v.in", READS_VERSION),
+        ],
+    );
+    assert_selects(
+        &version_bump_selection(files),
+        &["a/src/lib.rs", "b/src/lib.rs"],
+    );
+}
+
+#[test]
+fn a_lock_read_through_a_path_the_scan_cannot_resolve_keeps_the_member() {
+    let files = with(
+        workspace(),
+        &[(
+            "c/src/lib.rs",
+            "#[test]\nfn t() {\n    for f in [\"../Cargo.lock\"] {\n        assert!(std::fs::read_to_string(f).unwrap().contains(\"0.1.0\"));\n    }\n}\n",
+        )],
+    );
+    assert_selects(&version_bump_selection(files), &["c/src/lib.rs"]);
+}
+
+fn lock_reader_in_c(body: &str) -> Vec<(String, String)> {
+    with(
+        workspace(),
+        &[("c/src/lib.rs", &format!("{body}\n#[test]\nfn t() {{}}\n"))],
+    )
+}
+
+#[test]
+fn a_lock_read_through_a_renamed_fs_module_keeps_the_member() {
+    let files = lock_reader_in_c(
+        "use std::fs as f;\n\n#[test]\nfn r() {\n    for p in [\"../Cargo.lock\"] {\n        assert!(f::read_to_string(p).unwrap().contains(\"0.1.0\"));\n    }\n}",
+    );
+    assert_selects(&version_bump_selection(files), &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_lock_read_through_the_io_reader_and_open_options_keeps_the_member() {
+    let files = lock_reader_in_c(
+        "use std::fs::OpenOptions;\n\n#[test]\nfn r() -> std::io::Result<()> {\n    for p in [\"../Cargo.lock\"] {\n        let text = std::io::read_to_string(OpenOptions::new().read(true).open(p)?)?;\n        assert!(text.contains(\"0.1.0\"));\n    }\n    Ok(())\n}",
+    );
+    assert_selects(&version_bump_selection(files), &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_lock_read_through_a_renamed_function_keeps_the_member() {
+    let files = lock_reader_in_c(
+        "use std::fs::read as load;\n\n#[test]\nfn r() {\n    for p in [\"../Cargo.lock\"] {\n        assert!(!load(p).unwrap().is_empty());\n    }\n}",
+    );
+    assert_selects(&version_bump_selection(files), &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_lock_read_through_a_function_pointer_keeps_the_member() {
+    let files = lock_reader_in_c(
+        "#[test]\nfn r() {\n    let load = std::fs::read_to_string;\n    for p in [\"../Cargo.lock\"] {\n        assert!(load(p).unwrap().contains(\"0.1.0\"));\n    }\n}",
+    );
+    assert_selects(&version_bump_selection(files), &["c/src/lib.rs"]);
+}
+
+#[test]
+fn an_import_and_a_read_of_a_literal_path_do_not_keep_an_unrelated_member() {
+    let files = lock_reader_in_c(
+        "use std::fs::read_to_string;\n\n#[test]\nfn r() {\n    assert!(read_to_string(\"data.txt\").is_err());\n}",
+    );
+    let selected = version_bump_selection(files);
+    assert!(
+        !selected.contains("c/src/lib.rs"),
+        "c/src/lib.rs is selected in {selected:?}"
+    );
+}
+
+#[test]
+fn a_loop_without_a_file_call_does_not_keep_an_unrelated_member() {
+    let files = lock_reader_in_c(
+        "#[test]\nfn r() {\n    for p in [\"alpha\"] {\n        assert_eq!(p.len(), 5);\n    }\n}",
+    );
+    let selected = version_bump_selection(files);
+    assert!(
+        !selected.contains("c/src/lib.rs"),
+        "c/src/lib.rs is selected in {selected:?}"
+    );
+}
+
+const LOCK_PATH: &str = "[\"../Cargo.lock\"]";
+
+fn function_value_cases() -> Vec<(&'static str, String)> {
+    let reader = |head: &str, body: &str| {
+        format!("{head}\n\n#[test]\nfn r() {{\n    let paths = {LOCK_PATH};\n    {body}\n}}")
+    };
+    vec![
+        (
+            "imported function passed to map",
+            reader(
+                "use std::fs::read_to_string;",
+                "let _ = paths.into_iter().map(read_to_string).count();",
+            ),
+        ),
+        (
+            "renamed module function passed to map",
+            reader(
+                "use std::fs as f;",
+                "let _ = paths.into_iter().map(f::read_to_string).count();",
+            ),
+        ),
+        (
+            "renamed type function passed to map",
+            reader(
+                "use std::fs::File as F;",
+                "let _ = paths.into_iter().map(F::open).count();",
+            ),
+        ),
+        (
+            "renamed function passed to map",
+            reader(
+                "use std::fs::read_to_string as slurp;",
+                "let _ = paths.into_iter().map(slurp).count();",
+            ),
+        ),
+        (
+            "imported function bound to a variable",
+            reader(
+                "use std::fs::read_to_string;",
+                "let r = read_to_string;\n    for p in paths {\n        let _ = r(p);\n    }",
+            ),
+        ),
+        (
+            "renamed function bound to a variable",
+            reader(
+                "use std::fs::read_to_string as slurp;",
+                "let r = slurp;\n    for p in paths {\n        let _ = r(p);\n    }",
+            ),
+        ),
+        (
+            "nested use with a renamed module",
+            reader(
+                "use std::{io::Read, fs::{self as f}};",
+                "let _ = paths.into_iter().map(f::read).count();",
+            ),
+        ),
+    ]
+}
+
+#[test]
+fn a_lock_read_through_a_function_value_keeps_the_member() {
+    let mut missing = Vec::new();
+    for (name, body) in function_value_cases() {
+        let files = lock_reader_in_c(&body);
+        for task in [Some("test"), None] {
+            let selected = version_bump_selection_for_task(files.clone(), task);
+            if !selected.contains("c/src/lib.rs") {
+                missing.push(format!("{name} (task {task:?})"));
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "c/src/lib.rs is missing for: {missing:#?}"
+    );
+}
+
+#[test]
+fn a_lock_read_through_a_function_that_another_file_re_exports_keeps_the_member() {
+    let files = with(
+        workspace(),
+        &[
+            (
+                "c/src/lib.rs",
+                &format!(
+                    "mod r;\n\n#[test]\nfn t() {{\n    for p in {LOCK_PATH} {{\n        let _ = r::slurp(p);\n    }}\n}}\n"
+                ),
+            ),
+            ("c/src/r.rs", "pub use std::fs::read_to_string as slurp;\n"),
+        ],
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_re_export_of_a_read_function_keeps_the_dependent_member() {
+    let mut files = with(
+        workspace(),
+        &[
+            ("Cargo.toml", "[workspace]\nmembers = [\"a\", \"b\", \"c\", \"d\"]\nresolver = \"2\"\n"),
+            (
+                "Cargo.lock",
+                &lock(
+                    &[
+                        ("a", "0.1.0", &[]),
+                        ("b", "0.1.0", &["a"]),
+                        ("c", "0.1.0", &[]),
+                        ("d", "0.1.0", &["c"]),
+                    ],
+                    &[],
+                ),
+            ),
+            ("c/src/lib.rs", &format!("pub use std::fs::read_to_string as slurp;\n{TEST}")),
+            (
+                "d/Cargo.toml",
+                &package("d", "0.1.0", "[dependencies]\nc = { path = \"../c\" }\n"),
+            ),
+            (
+                "d/src/lib.rs",
+                &format!(
+                    "#[test]\nfn t() {{\n    for p in {LOCK_PATH} {{\n        let _ = c::slurp(p);\n    }}\n}}\n"
+                ),
+            ),
+        ],
+    );
+    files.sort();
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs", "d/src/lib.rs"]);
+}
+
+#[test]
+fn a_trait_call_that_reads_a_lock_keeps_the_member() {
+    let files = lock_reader_in_c(
+        "use std::io::Read;\n\n#[test]\nfn r() {\n    for p in [\"../Cargo.lock\"] {\n        let mut file = std::fs::File::open(p).unwrap();\n        let mut text = String::new();\n        Read::read_to_string(&mut file, &mut text).unwrap();\n    }\n}",
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_re_export_that_is_not_a_read_name_does_not_keep_an_unrelated_member() {
+    let files = lock_reader_in_c("pub use std::collections::BTreeMap as Map;");
+    assert_dropped_in_both_tasks(files, "c/src/lib.rs");
+}
+
+#[test]
+fn a_re_export_of_a_std_name_that_cannot_read_a_file_does_not_keep_an_unrelated_member() {
+    for line in [
+        "pub use std::io::SeekFrom;",
+        "pub use std::io::ErrorKind;",
+        "pub use std::io::Error;",
+        "pub use std::io::Result;",
+        "pub use std::io::SeekFrom as Whence;",
+        "pub use std::io::{Error, ErrorKind, Result, SeekFrom};",
+        "pub(crate) use std::io::SeekFrom;",
+    ] {
+        assert_dropped_in_both_tasks(lock_reader_in_c(line), "c/src/lib.rs");
+    }
+}
+
+#[test]
+fn a_re_export_of_a_std_name_that_can_read_a_file_keeps_the_member() {
+    for line in [
+        "pub use std::fs::File;",
+        "pub use std::fs::OpenOptions;",
+        "pub use std::io::Read;",
+        "pub use std::io::BufRead;",
+        "pub use std::io::BufReader;",
+        "pub use std::fs::File as F;",
+        "pub use std::io::Read as R;",
+        "pub use std::io::{SeekFrom, BufReader};",
+    ] {
+        assert_kept_in_both_tasks(lock_reader_in_c(line), &["c/src/lib.rs"]);
+    }
+}
+
+#[test]
+fn a_type_that_another_file_re_exports_under_an_alias_keeps_the_member_for_a_value_mention() {
+    let files = with(
+        workspace(),
+        &[
+            (
+                "c/src/lib.rs",
+                &format!(
+                    "mod r;\n\n#[test]\nfn t() {{\n    let _ = {LOCK_PATH}.into_iter().map(r::F::open).count();\n}}\n"
+                ),
+            ),
+            ("c/src/r.rs", "pub use std::fs::File as F;\n"),
+        ],
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_member_that_main_keeps_for_its_version_read_stays_kept_with_a_seek_re_export() {
+    let files = with(
+        workspace(),
+        &[(
+            "a/src/lib.rs",
+            &format!("pub use std::io::SeekFrom;\n{READS_VERSION}{TEST}"),
+        )],
+    );
+    assert_selects(
+        &version_bump_selection(files),
+        &["a/src/lib.rs", "b/src/lib.rs"],
+    );
+}
+
+#[test]
+fn calls_with_a_literal_path_under_every_import_form_do_not_keep_an_unrelated_member() {
+    let files = lock_reader_in_c(
+        "use std::fs::{self as f, read_to_string as slurp, File as F};\nuse std::io::{self, Read};\n\n#[test]\nfn r() -> io::Result<()> {\n    assert!(slurp(\"data.txt\").is_err());\n    assert!(f::read(\"data.txt\").is_err());\n    assert!(F::open(\"data.txt\").is_err());\n    let mut text = String::new();\n    let _ = io::stdin().read_to_string(&mut text);\n    Ok(())\n}",
+    );
+    assert_dropped_in_both_tasks(files, "c/src/lib.rs");
+}
+
+#[test]
+fn a_local_function_with_a_read_name_and_a_type_mention_do_not_keep_an_unrelated_member() {
+    let files = lock_reader_in_c(
+        "use std::fs::File;\nuse std::io;\n\nfn load(file: &File) -> io::Result<()> {\n    let _ = file;\n    Ok(())\n}\n\n#[test]\nfn r() {\n    assert_eq!(1, 1);\n}",
+    );
+    assert_dropped_in_both_tasks(files, "c/src/lib.rs");
+}
+
+#[test]
+fn a_macro_that_imports_from_its_own_crate_does_not_keep_an_unrelated_member() {
+    let files = lock_reader_in_c(
+        "macro_rules! bring {\n    () => {\n        use $crate::utils::error::*;\n    };\n}\n\n#[test]\nfn r() {\n    assert_eq!(1, 1);\n}",
+    );
+    assert_dropped_in_both_tasks(files, "c/src/lib.rs");
+}
+
+fn two_registry_dependencies(x: &str, y: &str) -> String {
+    lock(
+        &[
+            ("a", "0.1.0", &["y"]),
+            ("b", "0.1.0", &["a"]),
+            ("c", "0.1.0", &["x"]),
+        ],
+        &[("x", x, x), ("y", y, y)],
+    )
+}
+
+fn registry_workspace() -> Vec<(String, String)> {
+    with(
+        workspace(),
+        &[
+            (
+                "a/Cargo.toml",
+                &package("a", "0.1.0", "[dependencies]\ny = \"1\"\n"),
+            ),
+            (
+                "c/Cargo.toml",
+                &package("c", "0.1.0", "[dependencies]\nx = \"1\"\n"),
+            ),
+            ("Cargo.lock", &two_registry_dependencies("1.0.0", "1.0.0")),
+        ],
+    )
+}
+
+fn lock_change(text: String) -> Vec<(String, String)> {
+    vec![("Cargo.lock".to_string(), text)]
+}
+
+#[test]
+fn a_changed_lock_without_a_base_after_two_lock_commits_keeps_every_changed_dependency() {
+    let repository = repository(&registry_workspace());
+    let root = repository.path();
+    commit(
+        root,
+        &lock_change(two_registry_dependencies("1.0.1", "1.0.0")),
+    );
+    commit(
+        root,
+        &lock_change(two_registry_dependencies("1.0.1", "1.0.1")),
+    );
+    let selected = affected(root, &["--changed", "Cargo.lock"]);
+    assert_selects(&selected, &["a/src/lib.rs", "b/src/lib.rs", "c/src/lib.rs"]);
+}
+
+#[test]
+fn a_changed_lock_without_a_base_after_a_commit_and_an_edit_keeps_every_changed_dependency() {
+    let repository = repository(&registry_workspace());
+    let root = repository.path();
+    commit(
+        root,
+        &lock_change(two_registry_dependencies("1.0.1", "1.0.0")),
+    );
+    write_all(
+        root,
+        &lock_change(two_registry_dependencies("1.0.1", "1.0.1")),
+    );
+    let selected = affected(root, &["--changed", "Cargo.lock"]);
+    assert_selects(&selected, &["a/src/lib.rs", "b/src/lib.rs", "c/src/lib.rs"]);
+}
+
+const LOCK_V1: &str = "[[package]]\nname = \"a\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"b\"\nversion = \"0.1.0\"\ndependencies = [\"a 0.1.0\"]\n\n[[package]]\nname = \"c\"\nversion = \"0.1.0\"\ndependencies = [\"x 1.0.0 (registry+https://github.com/rust-lang/crates.io-index)\"]\n\n[[package]]\nname = \"x\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n\n[metadata]\n\"checksum x 1.0.0 (registry+https://github.com/rust-lang/crates.io-index)\" = \"aaa\"\n";
+
+#[test]
+fn a_checksum_change_in_the_metadata_table_of_a_version_1_lock_selects_every_test_file() {
+    let files = with(
+        workspace(),
+        &[
+            (
+                "c/Cargo.toml",
+                &package("c", "0.1.0", "[dependencies]\nx = \"1\"\n"),
+            ),
+            ("Cargo.lock", LOCK_V1),
+        ],
+    );
+    let repository = repository(&files);
+    let root = repository.path();
+    commit(root, &lock_change(LOCK_V1.replace("\"aaa\"", "\"bbb\"")));
+    let selected = affected(root, &["--base", "HEAD~1"]);
+    assert_selects(&selected, &["a/src/lib.rs", "b/src/lib.rs", "c/src/lib.rs"]);
+}
+
+#[test]
+fn a_committed_deletion_of_the_lock_selects_every_test_file() {
+    let repository = repository(&workspace());
+    let root = repository.path();
+    git(root, &["rm", "-q", "Cargo.lock"]);
+    git(root, &["commit", "-q", "-m", "delete the lock"]);
+    let selected = affected(root, &["--base", "HEAD~1"]);
+    assert_selects(&selected, &["a/src/lib.rs", "b/src/lib.rs", "c/src/lib.rs"]);
+}
+
+#[test]
+fn a_deletion_of_the_lock_in_the_work_tree_selects_every_test_file() {
+    let repository = repository(&workspace());
+    let root = repository.path();
+    std::fs::remove_file(root.join("Cargo.lock")).unwrap();
+    let selected = affected(root, &["--changed", "Cargo.lock", "--base", "HEAD"]);
+    assert_selects(&selected, &["a/src/lib.rs", "b/src/lib.rs", "c/src/lib.rs"]);
+}
+
+#[test]
+fn a_deletion_of_the_lock_without_a_base_selects_every_test_file() {
+    let repository = repository(&workspace());
+    let root = repository.path();
+    std::fs::remove_file(root.join("Cargo.lock")).unwrap();
+    let selected = affected(root, &["--changed", "Cargo.lock"]);
+    assert_selects(&selected, &["a/src/lib.rs", "b/src/lib.rs", "c/src/lib.rs"]);
+}
+
+#[test]
+fn a_committed_deletion_of_the_lock_of_a_registry_workspace_selects_every_test_file() {
+    let repository = repository(&registry_workspace());
+    let root = repository.path();
+    git(root, &["rm", "-q", "Cargo.lock"]);
+    git(root, &["commit", "-q", "-m", "delete the lock"]);
+    let selected = affected(root, &["--base", "HEAD~1"]);
+    assert_selects(&selected, &["a/src/lib.rs", "b/src/lib.rs", "c/src/lib.rs"]);
+}
