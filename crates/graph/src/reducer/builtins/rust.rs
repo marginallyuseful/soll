@@ -527,6 +527,16 @@ impl SpecifierReducer for RustReducer {
                 }
             }
         }
+        if request.kind == RustImportKind::SuperRelative {
+            if let Some(file_id) = self
+                .main_candidate(&request, ctx)
+                .and_then(|candidate| super_target_of_main(&request, &candidate, ctx))
+            {
+                if !found.contains(&file_id) {
+                    found.push(file_id);
+                }
+            }
+        }
         if request.kind == RustImportKind::ModDeclaration
             && request.path_overrides.iter().any(Option::is_none)
         {
@@ -778,6 +788,24 @@ fn included_mod_alternative(
 ) -> Option<FileId> {
     let resolved = candidate_resolver(candidate, Arc::default())
         .included_mod_declaration_alternative(
+            &request.module_path,
+            &request.from_abs,
+            ctx.interner,
+            ctx.vfs,
+        )?;
+    match source_resolution(resolved, ctx) {
+        SpecifierResolution::Resolved { file_id } => Some(file_id),
+        _ => None,
+    }
+}
+
+fn super_target_of_main(
+    request: &Request,
+    candidate: &Candidate,
+    ctx: &mut ReducerContext<'_>,
+) -> Option<FileId> {
+    let resolved = candidate_resolver(candidate, Arc::default())
+        .resolve_super_relative_from_grandparent_dir(
             &request.module_path,
             &request.from_abs,
             ctx.interner,

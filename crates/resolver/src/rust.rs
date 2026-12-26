@@ -484,7 +484,44 @@ impl RustResolver {
             super_dir = super_dir.parent().unwrap_or(&super_dir).to_path_buf();
             segments.remove(0);
         }
-        self.probe_segments(&super_dir, &segments, specifier, from_file, interner, vfs)
+        let probed =
+            self.probe_segments(&super_dir, &segments, specifier, from_file, interner, vfs);
+        if probed.is_ok() || segments != [""] {
+            return probed;
+        }
+        match file_module_of_dir(&super_dir) {
+            Some(module_file) if vfs.is_file(&module_file) => {
+                Ok(make_source(module_file, interner))
+            }
+            _ => probed,
+        }
+    }
+
+    pub fn resolve_super_relative_from_grandparent_dir(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        interner: &mut Interner,
+        vfs: &dyn Vfs,
+    ) -> Option<ResolvedModule> {
+        let containing_dir = from_file.parent()?;
+        let mut dir = containing_dir
+            .parent()
+            .unwrap_or(containing_dir)
+            .to_path_buf();
+        let segments: Vec<&str> = specifier.split("::").collect();
+        let (last, parents) = segments.split_last()?;
+        for seg in parents {
+            dir = dir.join(without_raw_prefix(seg));
+        }
+        let last = without_raw_prefix(last);
+        [
+            dir.join(format!("{last}.rs")),
+            dir.join(last).join("mod.rs"),
+        ]
+        .into_iter()
+        .find(|candidate| vfs.is_file(candidate))
+        .map(|candidate| make_source(candidate, interner))
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -684,6 +721,11 @@ fn unresolved(name: &str, from_file: &Path, detail: String) -> Diagnostic {
 /// Used to extract the crate name from paths like `serde::de::Deserialize`.
 fn without_raw_prefix(segment: &str) -> &str {
     segment.strip_prefix("r#").unwrap_or(segment)
+}
+
+fn file_module_of_dir(dir: &Path) -> Option<PathBuf> {
+    let name = dir.file_name()?.to_str()?;
+    Some(dir.parent()?.join(format!("{name}.rs")))
 }
 
 fn first_segment(specifier: &str) -> &str {
