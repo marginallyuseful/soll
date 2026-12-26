@@ -38,10 +38,10 @@ pub fn resolve_changed_packages(
     if manifest_deopt_enabled && !changed.is_empty() {
         let read_base = |p: &Path| base_text(base, root, &p.to_string_lossy());
         let read_current = |p: &Path| std::fs::read_to_string(root.join(p)).ok();
-        let (cargo_paths, other_paths): (Vec<PathBuf>, Vec<PathBuf>) = changed
-            .iter()
-            .cloned()
-            .partition(|path| base.is_some() && is_cargo_dependency_file(path));
+        let (cargo_paths, other_paths): (Vec<PathBuf>, Vec<PathBuf>) =
+            changed.iter().cloned().partition(|path| {
+                base.is_some() && is_cargo_dependency_file(path) && !is_deleted_lock(path, root)
+            });
         let resolution = soll_lockfile::manifest::resolve_manifest_changes(
             &other_paths,
             &read_base,
@@ -59,6 +59,10 @@ pub fn resolve_changed_packages(
     }
 
     (changed_packages, deopts)
+}
+
+fn is_deleted_lock(path: &Path, root: &Path) -> bool {
+    path.file_name().is_some_and(|name| name == "Cargo.lock") && !root.join(path).is_file()
 }
 
 fn deopts_of_findings(findings: Vec<CargoFinding>, root: &Path) -> Vec<Deopt> {
