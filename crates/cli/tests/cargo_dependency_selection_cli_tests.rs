@@ -795,3 +795,45 @@ fn rule1_a_git_entry_next_to_a_registry_entry_of_the_same_name_and_version_selec
         &["other"],
     );
 }
+
+fn registry_copy_of_the_member_corelib() -> Vec<Edit> {
+    vec![
+        edit(
+            LOCK,
+            "dependencies = [\n \"corelib\",\n \"ext_a\",",
+            "dependencies = [\n \"corelib 0.1.0\",\n \"ext_a\",",
+        ),
+        edit(
+            LOCK,
+            "name = \"ext_dev\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"eeee\"",
+            "name = \"ext_dev\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"eeee\"\ndependencies = [\n \"corelib 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)\",\n]",
+        ),
+        edit(
+            LOCK,
+            "[[package]]\nname = \"ext_a\"",
+            "[[package]]\nname = \"corelib\"\nversion = \"0.1.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"hhhh\"\n\n[[package]]\nname = \"ext_a\"",
+        ),
+    ]
+}
+
+#[test]
+fn rule1_a_member_dependency_without_a_source_next_to_a_registry_copy_of_the_same_version_resolves() {
+    selects_with_base(
+        &registry_copy_of_the_member_corelib(),
+        &[edit(
+            LOCK,
+            "name = \"ext_t\"\nversion = \"1.0.0\"",
+            "name = \"ext_t\"\nversion = \"1.0.1\"",
+        )],
+        &["app", "corelib"],
+    );
+}
+
+#[test]
+fn rule1_control_a_registry_copy_of_a_member_name_does_not_select_the_member() {
+    selects_with_base(
+        &registry_copy_of_the_member_corelib(),
+        &[edit(LOCK, "checksum = \"hhhh\"", "checksum = \"h2h2\"")],
+        &["app"],
+    );
+}
