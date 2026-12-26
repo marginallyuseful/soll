@@ -1225,7 +1225,7 @@ fn cannot_read_a_file(path: &[String]) -> bool {
 
 #[derive(Default)]
 struct Scopes {
-    names: BTreeMap<String, Vec<Option<usize>>>,
+    names: BTreeMap<String, BTreeSet<Option<usize>>>,
     glob: bool,
 }
 
@@ -1234,21 +1234,19 @@ impl Scopes {
         let Some(places) = self.names.get(name) else {
             return false;
         };
-        places.iter().any(|place| {
-            let mut cursor = enclosing_open(tokens, index);
-            loop {
-                if cursor == *place {
-                    return true;
-                }
-                let Some(open) = cursor else {
-                    return false;
-                };
-                if is_module_open(tokens, open) {
-                    return false;
-                }
-                cursor = enclosing_open(tokens, open);
+        let mut cursor = enclosing_open(tokens, index);
+        loop {
+            if places.contains(&cursor) {
+                return true;
             }
-        })
+            let Some(open) = cursor else {
+                return false;
+            };
+            if is_module_open(tokens, open) {
+                return false;
+            }
+            cursor = enclosing_open(tokens, open);
+        }
     }
 }
 
@@ -1302,7 +1300,7 @@ fn use_names(tokens: &Tokens) -> UseNames {
                     .names
                     .entry(normalized(name))
                     .or_default()
-                    .push(enclosing_open(tokens, index));
+                    .insert(enclosing_open(tokens, index));
             }
         }
     }
@@ -1333,7 +1331,7 @@ fn use_names(tokens: &Tokens) -> UseNames {
                     .names
                     .entry(normalized(&bound))
                     .or_default()
-                    .push(enclosing_open(tokens, index));
+                    .insert(enclosing_open(tokens, index));
             }
             if leaf.glob {
                 let module = leaf
