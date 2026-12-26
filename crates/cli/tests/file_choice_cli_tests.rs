@@ -172,10 +172,6 @@ const JEST_KEY: (&str, &str) = (
     r#"{ "name": "fixture", "private": true, "workspaces": ["packages/*"], "jest": {} }"#,
 );
 
-fn repository() -> TempDir {
-    repository_with(&[])
-}
-
 fn repository_with(extra: &[(&str, &str)]) -> TempDir {
     let repository = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
     let mut files = fixture_files();
