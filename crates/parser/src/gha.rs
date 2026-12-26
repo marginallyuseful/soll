@@ -411,7 +411,7 @@ fn run_script_paths(node: &Value, default_directory: Option<&str>) -> Vec<RunPat
         let Some(run) = step.get("run").and_then(Value::as_str) else {
             continue;
         };
-        for run_path in run_tokens(run).filter_map(|token| join_inside_repository(&base, token)) {
+        for run_path in run_file_paths(run, &base) {
             if !paths
                 .iter()
                 .any(|known| known.specifier == run_path.specifier)
@@ -423,10 +423,28 @@ fn run_script_paths(node: &Value, default_directory: Option<&str>) -> Vec<RunPat
     paths
 }
 
-fn run_tokens(run: &str) -> impl Iterator<Item = &str> {
-    run.lines()
-        .flat_map(|line| without_comment(line).split(is_token_separator))
-        .filter(|token| is_file_token(token))
+fn run_file_paths(run: &str, base: &[&str]) -> Vec<RunPath> {
+    let mut paths = Vec::new();
+    for line in run.lines() {
+        let mut directory = Some(base.to_vec());
+        let mut words = without_comment(line)
+            .split(is_token_separator)
+            .filter(|word| !word.is_empty());
+        while let Some(word) = words.next() {
+            if word == "cd" {
+                let target = words.next().filter(|target| is_file_token(target));
+                directory = directory
+                    .zip(target)
+                    .and_then(|(current, target)| join_segments(&current, target));
+            } else if is_file_token(word) {
+                let run_path = directory
+                    .as_ref()
+                    .and_then(|current| join_inside_repository(current, word));
+                paths.extend(run_path);
+            }
+        }
+    }
+    paths
 }
 
 fn without_comment(line: &str) -> &str {
