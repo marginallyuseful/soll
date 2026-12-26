@@ -107,9 +107,11 @@ fn find_named_export<'a, 'b>(
         }?;
         declaration.declarations.iter().find_map(|declarator| {
             let binding = declarator.id.get_binding_identifier()?;
-            (binding.name.as_str() == local)
-                .then(|| declarator.init.as_ref())
-                .flatten()
+            if binding.name.as_str() == local {
+                declarator.init.as_ref()
+            } else {
+                None
+            }
         })
     })
 }

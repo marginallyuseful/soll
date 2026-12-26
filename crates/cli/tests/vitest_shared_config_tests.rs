@@ -276,3 +276,35 @@ fn include_with_a_relative_prefix_keeps_a_test_outside_the_prefix_out() {
         );
     }
 }
+
+fn selected_with_cache(root: &Path, changed: &str) -> Vec<String> {
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(["affected", "--changed", changed, "--task", "test"])
+        .current_dir(root)
+        .output()
+        .expect("soll runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let value: Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("soll printed no JSON envelope: {error}: {stdout}"));
+    value["data"]["files"]
+        .as_array()
+        .expect("the data has files")
+        .iter()
+        .filter_map(|entry| entry["path"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn edit_of_an_imported_layer_selects_the_same_tests_in_a_warm_run() {
+    let config = format!(
+        "{MERGE_IMPORT}import extra from \"./extra.mjs\";\nexport default mergeConfig({{ test: {{ name: \"app\" }} }}, extra);\n"
+    );
+    let narrow = "export default { test: { include: [\"**/*.none.mjs\"] } };\n";
+    let repository = plant_with(SHARED, &config, &[("packages/app/extra.mjs", narrow)]);
+    let root = repository.path();
+    let cold = selected_with_cache(root, "packages/app/extra.mjs");
+    assert!(!cold.iter().any(|file| file == TESTS[1]), "{cold:?}");
+    std::fs::write(root.join("packages/app/extra.mjs"), EXTRA_WITH_INCLUDE).expect("an edit");
+    let warm = selected_with_cache(root, "packages/app/extra.mjs");
+    assert!(warm.iter().any(|file| file == TESTS[1]), "{warm:?}");
+}
