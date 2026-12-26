@@ -5,7 +5,7 @@ use soll_core::{path::normalize_path, vfs::Vfs};
 use toml::{Table, Value};
 
 use crate::cargo::{cargo_member_dirs, read_manifest};
-use crate::cargo_dependents::override_targets;
+use crate::cargo_dependents::{cargo_dependents, override_targets};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CargoSelection {
@@ -987,6 +987,19 @@ struct Workspace<'a> {
 }
 
 impl Workspace<'_> {
+    fn members_with_path_dependents(&self) -> Option<BTreeSet<PathBuf>> {
+        let mut dirs = BTreeSet::new();
+        for dir in &self.member_dirs {
+            let found = cargo_dependents(&self.context.root, self.context.vfs, dir)?;
+            if found.reaches_override {
+                return None;
+            }
+            dirs.insert(dir.clone());
+            dirs.extend(found.dependents);
+        }
+        Some(dirs)
+    }
+
     fn manifest_text(&self, side: Side, dir: &Path) -> Option<String> {
         let relative = dir
             .strip_prefix(&self.context.root)
@@ -1305,6 +1318,7 @@ fn analyze_workspace(
         overrides,
     };
     let graphs = workspace.graphs();
+    let first = findings.len();
     for path in paths {
         if context.base(path).is_none() {
             findings.push(select_all(
@@ -1323,6 +1337,15 @@ fn analyze_workspace(
                 findings.push(select_all(path, 1, reason.clone()));
             }
             _ => manifest_findings(&workspace, path, &graphs, findings),
+        }
+    }
+    if !relative.as_os_str().is_empty() {
+        if let Some(dirs) = workspace.members_with_path_dependents() {
+            for finding in &mut findings[first..] {
+                if finding.selection == CargoSelection::All {
+                    finding.selection = CargoSelection::Dirs(dirs.clone());
+                }
+            }
         }
     }
 }
