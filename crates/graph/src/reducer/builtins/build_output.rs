@@ -9,8 +9,13 @@ use soll_discovery::IgnoreRules;
 use soll_resolver::extension_probing::probe_extensions_with_set;
 use soll_resolver::types::PackageJson;
 
-use super::resolve_utils::{bare_package_name, resolve_relative_base};
-use crate::reducer::types::ReducerContext;
+use soll_resolver::typescript::strip_vite_query;
+
+use super::resolve_utils::{
+    bare_package_name, is_relative_specifier, is_script_file, resolve_relative_base,
+};
+use crate::reducer::traits::SpecifierReducer;
+use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 
 const SOURCE_DIRECTORY: &str = "src";
 
@@ -35,7 +40,7 @@ impl BuildOutputSources {
         ctx: &mut ReducerContext<'_>,
     ) -> Option<FileId> {
         let base = resolve_relative_base(specifier, from_file)?;
-        self.source_of_output(&base, ctx)
+        self.source_of_output(&base, false, ctx)
     }
 
     pub fn source_of_workspace_import(
@@ -59,11 +64,16 @@ impl BuildOutputSources {
         targets.into_iter().flatten().find_map(|target| {
             let joined = Path::new(directory.as_str()).join(target.trim_start_matches("./"));
             let base = normalize_path(&joined).to_string_lossy().into_owned();
-            self.source_of_output(&base, ctx)
+            self.source_of_output(&base, true, ctx)
         })
     }
 
-    fn source_of_output(&self, base: &str, ctx: &mut ReducerContext<'_>) -> Option<FileId> {
+    fn source_of_output(
+        &self,
+        base: &str,
+        entry_fallbacks: bool,
+        ctx: &mut ReducerContext<'_>,
+    ) -> Option<FileId> {
         let files = ctx.file_set?;
         let rules = self.rules(files, ctx.root);
         let directory = rules.ignored_prefix(base)?;
@@ -80,12 +90,14 @@ impl BuildOutputSources {
                 format!("{package_directory}/{SOURCE_DIRECTORY}/{path}")
             }
         };
-        let leaf = Path::new(rest).file_stem().and_then(|stem| stem.to_str());
         let mut candidates = vec![below_source(rest)];
-        if let Some(leaf) = leaf.filter(|leaf| *leaf != "index") {
-            candidates.push(below_source(&format!("{leaf}/index")));
+        if entry_fallbacks {
+            let leaf = Path::new(rest).file_stem().and_then(|stem| stem.to_str());
+            if let Some(leaf) = leaf.filter(|leaf| *leaf != "index") {
+                candidates.push(below_source(&format!("{leaf}/index")));
+            }
+            candidates.push(below_source("index"));
         }
-        candidates.push(below_source("index"));
         let source = candidates.iter().find_map(|candidate| {
             if files.contains(candidate) {
                 Some(candidate.clone())
@@ -108,5 +120,51 @@ impl BuildOutputSources {
                 Rules(IgnoreRules::load(root, &ignore_files))
             })
             .0
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct BuildOutputReducer {
+    sources: BuildOutputSources,
+}
+
+impl BuildOutputReducer {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl SpecifierReducer for BuildOutputReducer {
+    fn name(&self) -> &str {
+        "BuildOutput"
+    }
+
+    fn cache_scope(&self) -> CacheScope {
+        CacheScope::Global
+    }
+
+    fn resolve_specifier(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        ctx: &mut ReducerContext<'_>,
+    ) -> SpecifierResolution {
+        let specifier = strip_vite_query(specifier);
+        if !is_script_file(from_file) || !is_relative_specifier(specifier) {
+            return SpecifierResolution::Skip;
+        }
+        let Some(files) = ctx.file_set else {
+            return SpecifierResolution::Skip;
+        };
+        let Some(literal) = resolve_relative_base(specifier, from_file) else {
+            return SpecifierResolution::Skip;
+        };
+        if files.contains(&literal) || probe_extensions_with_set(&literal, files).is_some() {
+            return SpecifierResolution::Skip;
+        }
+        match self.sources.source_of_relative(specifier, from_file, ctx) {
+            Some(file_id) => SpecifierResolution::Resolved { file_id },
+            None => SpecifierResolution::Skip,
+        }
     }
 }
