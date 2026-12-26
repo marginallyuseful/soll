@@ -62,7 +62,7 @@ use serde::{Deserialize, Serialize};
 /// - v25: A comment between a Rust attribute and its item keeps the attribute in the test,
 ///   `cfg(test)` and `macro_use` facts. The `rust.cfg` fact of a `mod` name that is declared
 ///   more than once has the condition of each declaration. Facts and graphs of v24 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 25;
+pub const CACHE_SCHEMA_VERSION: u32 = 26;
 
 /// A single key-value annotation entry in the cached format.
 ///
