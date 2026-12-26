@@ -89,8 +89,17 @@ use serde::{Deserialize, Serialize};
 ///   Facts and graphs of v35 are discarded.
 /// - v37: The generated file of a SvelteKit route, a Nuxt ESLint config or a Prisma client has an edge to the
 ///   files that generate it. Facts and graphs of v36 are discarded.
-/// - v38: The version-reader rules of the Cargo selection changed. Facts and graphs of v37 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 38;
+/// - v38: A tsconfig has an edge to a deleted `extends` base that has no tsconfig name, or no
+///   extension. Graphs of v37 are discarded.
+/// - v39: A Rust item path resolves to the longest prefix that names a module file. The
+///   `rust.path_refs` fact has the paths and the `CARGO_BIN_EXE_<name>` names that a Rust file
+///   uses without a top-level `use`. Facts and graphs of v38 are discarded.
+/// - v40: A `./` specifier resolves from the folder of the importing file, then through the
+///   `rootDirs` of its governing tsconfig or jsconfig. The edge to the repository-root file stays
+///   until a file next to the importer takes the specifier. Resolutions and graphs of v39 are
+///   discarded.
+/// - v41: The version-reader rules of the Cargo selection changed. Facts and graphs of v40 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 41;
 
 /// A single key-value annotation entry in the cached format.
 ///
