@@ -425,26 +425,56 @@ fn run_script_paths(node: &Value, default_directory: Option<&str>) -> Vec<RunPat
 
 fn run_file_paths(run: &str, base: &[&str]) -> Vec<RunPath> {
     let mut paths = Vec::new();
+    let mut directory = Some(base.to_vec());
+    let mut outer_directories = Vec::new();
     for line in run.lines() {
-        let mut directory = Some(base.to_vec());
-        let mut words = without_comment(line)
-            .split(is_token_separator)
-            .filter(|word| !word.is_empty());
+        let mut words = shell_words(without_comment(line)).into_iter();
         while let Some(word) = words.next() {
-            if word == "cd" {
-                let target = words.next().filter(|target| is_file_token(target));
-                directory = directory
-                    .zip(target)
-                    .and_then(|(current, target)| join_segments(&current, target));
-            } else if is_file_token(word) {
-                let run_path = directory
-                    .as_ref()
-                    .and_then(|current| join_inside_repository(current, word));
-                paths.extend(run_path);
+            match word {
+                "(" => outer_directories.push(directory.clone()),
+                ")" => {
+                    if let Some(outer) = outer_directories.pop() {
+                        directory = outer;
+                    }
+                }
+                "cd" => {
+                    let target = words.next().filter(|target| is_file_token(target));
+                    directory = directory
+                        .zip(target)
+                        .and_then(|(current, target)| join_segments(&current, target));
+                }
+                _ if is_file_token(word) => {
+                    let run_path = directory
+                        .as_ref()
+                        .and_then(|current| join_inside_repository(current, word));
+                    paths.extend(run_path);
+                }
+                _ => {}
             }
         }
     }
     paths
+}
+
+fn shell_words(line: &str) -> Vec<&str> {
+    let mut words = Vec::new();
+    let mut start = None;
+    for (index, c) in line.char_indices() {
+        if is_token_separator(c) {
+            if let Some(begin) = start.take() {
+                words.push(&line[begin..index]);
+            }
+            if matches!(c, '(' | ')') {
+                words.push(&line[index..index + 1]);
+            }
+        } else if start.is_none() {
+            start = Some(index);
+        }
+    }
+    if let Some(begin) = start {
+        words.push(&line[begin..]);
+    }
+    words
 }
 
 fn without_comment(line: &str) -> &str {
