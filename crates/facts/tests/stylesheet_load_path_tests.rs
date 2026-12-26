@@ -122,7 +122,11 @@ const STRING_FORMS: [&str; 8] = [
 
 #[test]
 fn a_string_with_the_name_names_preprocessor_options() {
-    for path in ["vite.unit.config.ts", "vitest.unit.config.ts", "app.config.ts"] {
+    for path in [
+        "vite.unit.config.ts",
+        "vitest.unit.config.ts",
+        "app.config.ts",
+    ] {
         let missed = STRING_FORMS
             .iter()
             .filter(|source| !names_preprocessor_options(path, source))

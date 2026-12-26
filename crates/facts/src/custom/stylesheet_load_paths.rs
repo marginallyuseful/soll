@@ -7,8 +7,8 @@ use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     Argument, ArrayExpressionElement, AssignmentExpression, BindingIdentifier, BindingProperty,
     ComputedMemberExpression, ExportSpecifier, Expression, IdentifierReference, MemberExpression,
-    ObjectExpression, ObjectProperty, ObjectPropertyKind, PropertyDefinition,
-    StaticMemberExpression,
+    ObjectExpression, ObjectProperty, ObjectPropertyKind, PropertyDefinition, PropertyKey,
+    StaticMemberExpression, StringLiteral, TemplateElement,
 };
 use oxc_ast_visit::{walk, Visit};
 use oxc_parser::Parser;
@@ -23,8 +23,9 @@ pub fn stylesheet_load_paths(path: &str, source: &str) -> Vec<String> {
     visit_config(path, source).entries
 }
 
-/// Returns whether code in a config has a property named `preprocessorOptions`.
-/// A comment or a string with that name gives `false`.
+/// Returns whether a config names `preprocessorOptions` in code or in a string.
+/// A comment gives `false`. A literal value of the property, and the string key of a literal
+/// assignment, give `false`.
 pub fn names_preprocessor_options(path: &str, source: &str) -> bool {
     visit_config(path, source).named
 }
@@ -39,6 +40,7 @@ fn visit_config<'s>(path: &str, source: &'s str) -> OptionsVisitor<'s> {
         named: false,
         parents: Vec::new(),
         literal_targets: HashSet::new(),
+        exempt_strings: HashSet::new(),
     };
     visitor.visit_program(&parsed.program);
     visitor
@@ -56,6 +58,7 @@ struct OptionsVisitor<'s> {
     named: bool,
     parents: Vec<String>,
     literal_targets: HashSet<Span>,
+    exempt_strings: HashSet<Span>,
 }
 
 impl<'a> Visit<'a> for OptionsVisitor<'_> {
@@ -63,7 +66,11 @@ impl<'a> Visit<'a> for OptionsVisitor<'_> {
         let name = property.key.static_name();
         match name.as_deref() {
             Some("preprocessorOptions") => {
-                self.named |= !is_literal(&property.value);
+                let literal = is_literal(&property.value);
+                if literal {
+                    self.exempt_key(&property.key);
+                }
+                self.named |= !literal;
                 self.read_options(&property.value);
             }
             Some("css")
@@ -97,6 +104,9 @@ impl<'a> Visit<'a> for OptionsVisitor<'_> {
         if let Some(member) = target {
             if names_options(member) && is_literal(&assignment.right) {
                 self.literal_targets.insert(member.span());
+                if let MemberExpression::ComputedMemberExpression(computed) = member {
+                    self.exempt_expression(&computed.expression);
+                }
             }
         }
         walk::walk_assignment_expression(self, assignment);
@@ -128,6 +138,9 @@ impl<'a> Visit<'a> for OptionsVisitor<'_> {
 
     fn visit_property_definition(&mut self, property: &PropertyDefinition<'a>) {
         let literal = property.value.as_ref().is_some_and(is_literal);
+        if literal {
+            self.exempt_key(&property.key);
+        }
         self.named |= !literal && property.key.static_name().as_deref() == Some(OPTIONS_NAME);
         walk::walk_property_definition(self, property);
     }
@@ -140,6 +153,16 @@ impl<'a> Visit<'a> for OptionsVisitor<'_> {
 
     fn visit_identifier_reference(&mut self, identifier: &IdentifierReference<'a>) {
         self.named |= identifier.name == OPTIONS_NAME;
+    }
+
+    fn visit_string_literal(&mut self, text: &StringLiteral<'a>) {
+        self.named |=
+            text.value.contains(OPTIONS_NAME) && !self.exempt_strings.contains(&text.span);
+    }
+
+    fn visit_template_element(&mut self, element: &TemplateElement<'a>) {
+        self.named |= element.value.raw.contains(OPTIONS_NAME)
+            && !self.exempt_strings.contains(&element.span);
     }
 }
 
@@ -175,6 +198,26 @@ fn is_literal(expression: &Expression<'_>) -> bool {
 }
 
 impl OptionsVisitor<'_> {
+    fn exempt_key(&mut self, key: &PropertyKey<'_>) {
+        if let PropertyKey::StringLiteral(text) = key {
+            self.exempt_strings.insert(text.span);
+        }
+    }
+
+    fn exempt_expression(&mut self, expression: &Expression<'_>) {
+        match expression.get_inner_expression() {
+            Expression::StringLiteral(text) => {
+                self.exempt_strings.insert(text.span);
+            }
+            Expression::TemplateLiteral(template) => {
+                if let Some(element) = template.quasis.first() {
+                    self.exempt_strings.insert(element.span);
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn computed(&mut self, dialect: &str, expression: &Expression<'_>) {
         let span = oxc_span::GetSpan::span(expression);
         let text = self
