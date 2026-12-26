@@ -94,9 +94,7 @@ use serde::{Deserialize, Serialize};
 /// - v39: A Rust item path resolves to the longest prefix that names a module file. The
 ///   `rust.path_refs` fact has the paths and the `CARGO_BIN_EXE_<name>` names that a Rust file
 ///   uses without a top-level `use`. Facts and graphs of v38 are discarded.
-/// - v40: A run outside CI selects the tests of the uncommitted changes of the working tree next to the
-///   base diff. Graphs of v39 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 40;
+pub const CACHE_SCHEMA_VERSION: u32 = 39;
 
 /// A single key-value annotation entry in the cached format.
 ///
