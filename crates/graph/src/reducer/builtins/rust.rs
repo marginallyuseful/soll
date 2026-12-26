@@ -528,12 +528,12 @@ impl SpecifierReducer for RustReducer {
             }
         }
         if request.kind == RustImportKind::SuperRelative {
-            if let Some(file_id) = self
-                .main_candidate(&request, ctx)
-                .and_then(|candidate| super_target_of_main(&request, &candidate, ctx))
-            {
-                if !found.contains(&file_id) {
-                    found.push(file_id);
+            let main = self.main_candidate(&request, ctx);
+            if let Some(candidate) = main.as_ref().or(candidates.first()) {
+                if let Some(file_id) = super_target_of_main(&request, candidate, ctx) {
+                    if !found.contains(&file_id) {
+                        found.push(file_id);
+                    }
                 }
             }
         }
