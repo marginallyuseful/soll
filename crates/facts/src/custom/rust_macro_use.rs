@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use soll_core::{
     category::Language, AnnotationKey, DiagnosticBag, Interner, ModuleSpecifier, Span, TypeTag,
 };
+use soll_parser::rust::outer_attributes;
 
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector, ImportAction,
@@ -158,24 +159,10 @@ impl FactCollector for RustMacroUseCollector {
 // AST walking helpers
 // ---------------------------------------------------------------------------
 
-/// Returns `true` when the item at `idx` is immediately preceded by one or
-/// more contiguous `attribute_item` siblings that include `#[macro_use]`.
-///
-/// "Immediately preceded" means the scan only crosses contiguous
-/// `attribute_item` nodes — it stops at the first non-attribute sibling.
-/// This mirrors the behaviour of the Rust compiler, where attribute items
-/// must be adjacent to the item they annotate.
 fn has_preceding_macro_use(siblings: &[tree_sitter::Node<'_>], idx: usize, source: &[u8]) -> bool {
-    // Scan backwards from idx-1, collecting only contiguous attribute_item nodes.
-    for attr_node in siblings[..idx].iter().rev() {
-        if attr_node.kind() != "attribute_item" {
-            break;
-        }
-        if attribute_contains_macro_use(attr_node, source) {
-            return true;
-        }
-    }
-    false
+    outer_attributes(siblings, idx)
+        .iter()
+        .any(|attr| attribute_contains_macro_use(attr, source))
 }
 
 /// Returns `true` when the given `attribute_item` node contains `macro_use`.
