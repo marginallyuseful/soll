@@ -1109,15 +1109,34 @@ fn rule4_control_an_edition_that_moves_to_a_workspace_package_with_another_value
 }
 
 #[test]
-fn rule3_a_descriptive_package_key_of_a_member_selects_nothing() {
+fn rule3_a_package_key_that_no_cargo_variable_exposes_selects_nothing() {
     selects(
         &[edit(
             COREL,
             "name = \"corelib\"\n",
-            "name = \"corelib\"\ndescription = \"core\"\nkeywords = [\"core\"]\nexclude = [\"/docs\"]\n",
+            "name = \"corelib\"\nkeywords = [\"core\"]\ncategories = [\"development-tools\"]\ndocumentation = \"https://example.com\"\nexclude = [\"/docs\"]\n",
         )],
         &[],
     );
+}
+
+#[test]
+fn rule3_control_a_package_key_that_a_cargo_variable_exposes_selects_the_member_and_its_dependents()
+{
+    for added in [
+        "name = \"corelib\"\ndescription = \"core\"\n",
+        "name = \"corelib\"\nhomepage = \"https://example.com\"\n",
+        "name = \"corelib\"\nrepository = \"https://example.com/repo\"\n",
+        "name = \"corelib\"\nlicense = \"MIT\"\n",
+        "name = \"corelib\"\nlicense-file = \"LICENSE\"\n",
+        "name = \"corelib\"\nreadme = \"README.md\"\n",
+        "name = \"corelib\"\nauthors = [\"a\"]\n",
+    ] {
+        selects(
+            &[edit(COREL, "name = \"corelib\"\n", added)],
+            &["app", "corelib"],
+        );
+    }
 }
 
 #[test]
@@ -1157,7 +1176,32 @@ fn rule3_control_a_doctest_key_of_a_library_target_selects_the_member_and_its_de
 }
 
 #[test]
-fn rule3_a_descriptive_workspace_package_key_selects_nothing() {
+fn rule3_a_workspace_package_key_that_no_cargo_variable_exposes_selects_nothing() {
+    let outcome = run_from(
+        &[],
+        &[
+            edit(
+                ROOT,
+                "[workspace.package]\n",
+                "[workspace.package]\nkeywords = [\"a\"]\n",
+            ),
+            edit(
+                COREL,
+                "name = \"corelib\"\n",
+                "name = \"corelib\"\nkeywords.workspace = true\n",
+            ),
+        ],
+        &[edit(ROOT, "keywords = [\"a\"]", "keywords = [\"b\"]")],
+    );
+    assert!(
+        outcome.packages.is_empty(),
+        "reasons: {:?}",
+        outcome.reasons
+    );
+}
+
+#[test]
+fn rule3_control_a_workspace_package_description_selects_the_members_that_inherit_it() {
     let outcome = run_from(
         &[],
         &[
@@ -1174,9 +1218,6 @@ fn rule3_a_descriptive_workspace_package_key_selects_nothing() {
         ],
         &[edit(ROOT, "description = \"a\"", "description = \"b\"")],
     );
-    assert!(
-        outcome.packages.is_empty(),
-        "reasons: {:?}",
-        outcome.reasons
-    );
+    let expected: BTreeSet<&str> = ["app", "corelib"].into_iter().collect();
+    assert_eq!(outcome.packages, expected, "reasons: {:?}", outcome.reasons);
 }
