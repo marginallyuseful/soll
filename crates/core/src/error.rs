@@ -96,6 +96,7 @@ error_codes! {
     /// specifiers when `file-relative` is disabled). The diagnostic message
     /// names the provision and suggests the corresponding `soll.toml` change.
     ProvisionAvailable,
+    MissingRunFile,
 }
 
 impl ErrorCode {
@@ -104,7 +105,9 @@ impl ErrorCode {
     pub fn is_warning(&self) -> bool {
         matches!(
             self,
-            ErrorCode::StarExportInBarrel | ErrorCode::ProvisionAvailable
+            ErrorCode::StarExportInBarrel
+                | ErrorCode::ProvisionAvailable
+                | ErrorCode::MissingRunFile
         )
     }
 }
