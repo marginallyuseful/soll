@@ -226,7 +226,14 @@ fn rule1_a_lock_dependency_that_does_not_resolve_selects_all_with_a_reason() {
 #[test]
 fn rule2_a_requirement_of_a_dependency_selects_the_members_that_reach_it() {
     selects(
-        &[edit(COREL, "ext_b = \"1\"", "ext_b = \"2\"")],
+        &[
+            edit(COREL, "ext_b = \"1\"", "ext_b = \"2\""),
+            edit(
+                LOCK,
+                "name = \"ext_b\"\nversion = \"1.0.0\"",
+                "name = \"ext_b\"\nversion = \"2.0.0\"",
+            ),
+        ],
         &["app", "corelib"],
     );
 }
@@ -313,13 +320,30 @@ fn rule2_a_path_of_a_dependency_selects_its_members() {
 
 #[test]
 fn rule2_a_dev_dependency_requirement_selects_the_declaring_member_only() {
-    selects(&[edit(APP, "ext_dev = \"1\"", "ext_dev = \"2\"")], &["app"]);
+    selects(
+        &[
+            edit(APP, "ext_dev = \"1\"", "ext_dev = \"2\""),
+            edit(
+                LOCK,
+                "name = \"ext_dev\"\nversion = \"1.0.0\"",
+                "name = \"ext_dev\"\nversion = \"2.0.0\"",
+            ),
+        ],
+        &["app"],
+    );
 }
 
 #[test]
 fn rule2_a_build_dependency_requirement_selects_the_members_that_reach_it() {
     selects(
-        &[edit(COREL, "ext_build = \"1\"", "ext_build = \"2\"")],
+        &[
+            edit(COREL, "ext_build = \"1\"", "ext_build = \"2\""),
+            edit(
+                LOCK,
+                "name = \"ext_build\"\nversion = \"1.0.0\"",
+                "name = \"ext_build\"\nversion = \"2.0.0\"",
+            ),
+        ],
         &["app", "corelib"],
     );
 }
@@ -347,7 +371,14 @@ fn rule2_a_removed_dependency_selects_the_declaring_member() {
 #[test]
 fn rule2_a_workspace_dependencies_entry_selects_the_members_that_reach_it() {
     selects(
-        &[edit(ROOT, "ext_a = \"1.0\"", "ext_a = \"1.1\"")],
+        &[
+            edit(ROOT, "ext_a = \"1.0\"", "ext_a = \"1.1\""),
+            edit(
+                LOCK,
+                "name = \"ext_a\"\nversion = \"1.0.0\"",
+                "name = \"ext_a\"\nversion = \"1.1.0\"",
+            ),
+        ],
         &["app"],
     );
 }
@@ -747,10 +778,7 @@ fn rule2_control_a_feature_that_enables_a_feature_without_a_dependency_does_not_
 #[test]
 fn rule2_control_a_requirement_of_a_dependency_does_not_select_the_members_that_reach_what_it_forwards_to(
 ) {
-    selects_with_other_reaching_ext_t(
-        &[edit(COREL, "ext_b = \"1\"", "ext_b = \"1.0\"")],
-        &["app", "corelib"],
-    );
+    selects_with_other_reaching_ext_t(&[edit(COREL, "ext_b = \"1\"", "ext_b = \"1.0\"")], &[]);
 }
 
 fn other_uses_a_git_copy_of_ext_t() -> [Edit; 4] {
@@ -964,7 +992,7 @@ fn rule2_a_requirement_of_a_locked_dependency_leaves_out_the_other_members_of_th
             "[dependencies.ext_r]\nversion = \"1\"",
             "[dependencies.ext_r]\nversion = \"1.0\"",
         )],
-        &["app", "corelib"],
+        &[],
     );
 }
 

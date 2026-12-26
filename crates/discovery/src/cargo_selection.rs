@@ -307,6 +307,28 @@ impl Graph {
             .collect()
     }
 
+    fn closure_entries(&self, starts: &[usize]) -> BTreeSet<String> {
+        self.below(starts)
+            .into_iter()
+            .map(|index| {
+                let node = &self.nodes[index];
+                let edges: Vec<&str> = node
+                    .deps
+                    .iter()
+                    .map(|&dep| self.nodes[dep].key.as_str())
+                    .collect();
+                format!(
+                    "{}|{}|{:?}|{:?}|{}",
+                    node.name,
+                    node.version,
+                    node.source,
+                    node.checksum,
+                    edges.join(",")
+                )
+            })
+            .collect()
+    }
+
     fn below(&self, starts: &[usize]) -> BTreeSet<usize> {
         let mut seen: BTreeSet<usize> = starts.iter().copied().collect();
         let mut frontier: Vec<usize> = starts.to_vec();
@@ -494,6 +516,7 @@ struct Starts {
     members: BTreeSet<String>,
     versioned: BTreeSet<String>,
     requirement_versioned: bool,
+    declaration_skipped: bool,
     patched: BTreeSet<String>,
     own_dirs: BTreeSet<PathBuf>,
     all: Vec<String>,
@@ -525,6 +548,14 @@ struct Declarations<'a> {
     base_workspace_dependencies: &'a Table,
     head_workspace_dependencies: &'a Table,
     locked: bool,
+    graphs: Option<&'a WorkspaceGraphs>,
+}
+
+impl Declarations<'_> {
+    fn closure_unchanged(&self, name: &str) -> bool {
+        self.graphs
+            .is_some_and(|graphs| graphs.closure_unchanged(name))
+    }
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -632,6 +663,15 @@ fn diff_dependency_declarations(
         if let (Some((old_value, _)), Some((new_value, _))) = (old, new) {
             if only_version_differs(old_value, new_value) {
                 starts.requirement_versioned = true;
+                starts.declaration_skipped = true;
+                continue;
+            }
+        }
+        if let (Some((old_value, _)), Some((new_value, name))) = (old, new) {
+            if only_requirement_differs(old_value, new_value)
+                && declarations_context.closure_unchanged(name)
+            {
+                starts.declaration_skipped = true;
                 continue;
             }
         }
@@ -667,6 +707,13 @@ fn diff_workspace_dependencies(
         if let (Some(old), Some(new)) = (base.get(key), head.get(key)) {
             if only_version_differs(old, new) {
                 starts.versioned.extend(view.inheriting_dependents(key));
+                continue;
+            }
+        }
+        if let (Some(old), Some(new)) = (base.get(key), head.get(key)) {
+            if only_requirement_differs(old, new)
+                && declarations.closure_unchanged(&dependency_name(key, new, &Table::new()))
+            {
                 continue;
             }
         }
@@ -969,6 +1016,24 @@ fn only_version_differs(old: &Value, new: &Value) -> bool {
     has_path(old) && has_path(new) && without_version(old) == without_version(new)
 }
 
+fn only_requirement_differs(old: &Value, new: &Value) -> bool {
+    let table = |value: &Value| match value {
+        Value::String(requirement) => Some(Table::from_iter([(
+            "version".to_string(),
+            Value::String(requirement.clone()),
+        )])),
+        Value::Table(table) => Some(table.clone()),
+        _ => None,
+    };
+    let (Some(old), Some(new)) = (table(old), table(new)) else {
+        return false;
+    };
+    let registry = |table: &Table| {
+        table.contains_key("version") && !table.contains_key("path") && !table.contains_key("git")
+    };
+    registry(&old) && registry(&new) && without_version(&old) == without_version(&new)
+}
+
 fn diff_manifest(
     base: &Table,
     head: &Table,
@@ -1037,7 +1102,7 @@ fn diff_manifest(
             | "build_dependencies" | "target" => {
                 diff_dependency_declarations(base, head, view, declarations_context, starts);
                 starts.declarations_changed |=
-                    starts.declaration_seen || !starts.requirement_versioned;
+                    starts.declaration_seen || !starts.declaration_skipped;
             }
             "patch" | "replace" => diff_patches(base, head, starts),
             "badges" => {}
@@ -1158,6 +1223,19 @@ fn diff_members(base: &Table, head: &Table, view: &WorkspaceView, starts: &mut S
 struct WorkspaceGraphs {
     base: Graph,
     head: Graph,
+}
+
+impl WorkspaceGraphs {
+    fn closure_unchanged(&self, name: &str) -> bool {
+        if !self.base.from_lock || !self.head.from_lock {
+            return false;
+        }
+        let (base, head) = (self.base.named(name), self.head.named(name));
+        if base.is_empty() || head.is_empty() {
+            return false;
+        }
+        self.base.closure_entries(&base) == self.head.closure_entries(&head)
+    }
 }
 
 struct Workspace<'a> {
@@ -1641,6 +1719,7 @@ fn manifest_findings(
         locked: graphs
             .as_ref()
             .is_ok_and(|graphs| graphs.base.from_lock && graphs.head.from_lock),
+        graphs: graphs.as_ref().ok(),
     };
     for (table, side) in [(&base, Side::Base), (&head, Side::Head)] {
         if let Some(key) = unresolved_inheritance(table, &workspace.workspace_dependencies(side)) {
