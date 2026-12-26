@@ -1234,3 +1234,61 @@ fn an_aliased_read_after_a_range_operator_keeps_the_member() {
         "for p in paths {\n        for _ in 0..slurp(p).unwrap().len() {}\n    }",
     );
 }
+
+fn timed_version_bump(source: &str) -> f64 {
+    let files = with(workspace(), &[("c/src/lib.rs", &format!("{source}{TEST}"))]);
+    (0..3)
+        .map(|_| {
+            let start = std::time::Instant::now();
+            version_bump_selection(files.clone());
+            start.elapsed().as_secs_f64()
+        })
+        .fold(f64::MAX, f64::min)
+}
+
+fn assert_linear_growth(source: impl Fn(usize) -> String, small: usize, large: usize) {
+    let low = timed_version_bump(&source(small));
+    let high = timed_version_bump(&source(large));
+    let ratio = high / low;
+    assert!(
+        ratio < 5.5,
+        "{small} items took {low:.2}s and {large} items took {high:.2}s: ratio {ratio:.1}"
+    );
+}
+
+#[test]
+fn a_file_with_many_enum_variants_grows_linearly() {
+    assert_linear_growth(
+        |count| {
+            let variants: String = (0..count).map(|i| format!("V{i},\n")).collect();
+            format!("pub enum E {{\n{variants}}}\n")
+        },
+        20_000,
+        80_000,
+    );
+}
+
+#[test]
+fn a_file_with_many_function_lines_that_name_a_file_type_grows_linearly() {
+    assert_linear_growth(
+        |count| {
+            (0..count)
+                .map(|i| format!("fn f{i}(_x: std::fs::File) {{}}\n"))
+                .collect()
+        },
+        5_000,
+        20_000,
+    );
+}
+
+#[test]
+fn a_file_with_a_large_string_table_grows_linearly() {
+    assert_linear_growth(
+        |count| {
+            let words: String = (0..count).map(|i| format!("\"w{i}\",\n")).collect();
+            format!("pub const T: &[&str] = &[\n{words}];\n")
+        },
+        20_000,
+        80_000,
+    );
+}

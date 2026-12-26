@@ -1392,10 +1392,8 @@ fn mentions_file_api(tokens: &Tokens, bound: &BTreeMap<String, String>) -> bool 
         let Some((segments, after)) = file_mention(tokens, index, bound) else {
             return false;
         };
-        if bodies
-            .iter()
-            .any(|(start, end)| (*start..*end).contains(&index))
-        {
+        let before = bodies.partition_point(|(start, _)| *start <= index);
+        if before > 0 && index < bodies[before - 1].1 {
             return true;
         }
         if is_punct(tokens.get(after), "(") {
