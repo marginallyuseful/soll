@@ -121,3 +121,9 @@ fn step_with_a_working_directory_gives_no_edge_from_the_workspace_root() {
     let envelope = affected("tools/scripts/t.sh");
     assert!(file_entry(&envelope, WORKFLOW.0).is_none(), "{envelope}");
 }
+
+#[test]
+fn run_path_without_a_file_gives_no_error() {
+    let envelope = affected("scripts/t.sh");
+    assert_eq!(envelope["errors"], serde_json::json!([]), "{envelope}");
+}

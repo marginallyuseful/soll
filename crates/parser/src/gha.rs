@@ -186,7 +186,11 @@ fn parse_composite_action(
         }
     } else {
         // Composite action (or unknown): extract step-level uses imports.
-        extract_step_uses_imports(&doc, interner)
+        let mut imports = extract_step_uses_imports(&doc, interner);
+        for path in run_script_paths(&doc, false) {
+            imports.push(side_effect_import(interner, &path));
+        }
+        imports
     };
 
     ParsedFile {
@@ -227,6 +231,7 @@ fn parse_workflow(
 
     // Compute shared-key bytes once and reuse for every job's hash.
     let shared_bytes = canonicalize_shared_keys(&doc);
+    let workflow_has_working_directory = has_default_working_directory(&doc);
 
     let mut all_jobs: Vec<GhaJobInfo> = Vec::new();
     let mut job_hashes: HashMap<String, Vec<u8>> = HashMap::new();
@@ -274,6 +279,16 @@ fn parse_workflow(
             if seen_specifiers.insert(spec_str) {
                 file_imports.push(import.clone());
             }
+        }
+
+        let inherits_working_directory =
+            workflow_has_working_directory || has_default_working_directory(job_val);
+        for path in run_script_paths(job_val, inherits_working_directory) {
+            let specifier = path.clone();
+            if seen_specifiers.insert(specifier.clone()) {
+                file_imports.push(side_effect_import(interner, &specifier));
+            }
+            per_job_uses.push(path);
         }
 
         // 3. `needs:` → only stored in annotations, NOT converted to imports.
@@ -351,6 +366,76 @@ fn extract_step_uses_imports(node: &Value, interner: &mut Interner) -> Vec<Impor
         }
     }
     imports
+}
+
+fn side_effect_import(interner: &mut Interner, specifier: &str) -> ImportRecord {
+    ImportRecord {
+        all_specifiers_type: false,
+        specifier: ModuleSpecifier::new(interner.intern(specifier)),
+        names: vec![],
+        default: None,
+        namespace: None,
+        is_type_only: false,
+        is_side_effect: true,
+        is_dynamic: false,
+        span: Span { start: 0, end: 0 },
+    }
+}
+
+fn has_default_working_directory(node: &Value) -> bool {
+    node.get("defaults")
+        .and_then(|defaults| defaults.get("run"))
+        .and_then(|run| run.get("working-directory"))
+        .is_some()
+}
+
+fn run_script_paths(node: &Value, inherits_working_directory: bool) -> Vec<String> {
+    if inherits_working_directory {
+        return vec![];
+    }
+    let steps = node
+        .get("steps")
+        .or_else(|| node.get("runs").and_then(|runs| runs.get("steps")))
+        .and_then(Value::as_sequence);
+    let mut paths: Vec<String> = Vec::new();
+    for step in steps.into_iter().flatten() {
+        if step.get("working-directory").is_some() {
+            continue;
+        }
+        let Some(run) = step.get("run").and_then(Value::as_str) else {
+            continue;
+        };
+        for path in dot_slash_paths_of_run(run) {
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+    }
+    paths
+}
+
+fn dot_slash_paths_of_run(run: &str) -> Vec<String> {
+    run.split(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                ';' | '&' | '|' | '(' | ')' | '<' | '>' | '`' | '"' | '\''
+            )
+    })
+    .filter_map(|word| word.strip_prefix("./"))
+    .filter(|path| is_plain_relative_path(path))
+    .map(str::to_owned)
+    .collect()
+}
+
+fn is_plain_relative_path(path: &str) -> bool {
+    !path.is_empty()
+        && path
+            .split('/')
+            .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
+        && path
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-'))
 }
 
 /// Converts a local step `uses:` reference to a canonical `action.yml` path.

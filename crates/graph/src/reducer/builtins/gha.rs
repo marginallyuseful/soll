@@ -42,11 +42,10 @@ impl SpecifierReducer for GhaReducer {
     fn resolve_specifier(
         &self,
         specifier: &str,
-        _from_file: &Path,
+        from_file: &Path,
         ctx: &mut ReducerContext<'_>,
     ) -> SpecifierResolution {
-        // Only handle specifiers that look like GHA paths.
-        if !specifier.starts_with(".github/") {
+        if !specifier.starts_with(".github/") && !is_actions_yaml(from_file) {
             return SpecifierResolution::Skip;
         }
 
@@ -62,4 +61,11 @@ impl SpecifierReducer for GhaReducer {
         // discovered but not yet in the graph as a node).
         SpecifierResolution::Skip
     }
+}
+
+fn is_actions_yaml(file: &Path) -> bool {
+    file.starts_with(".github")
+        && file
+            .extension()
+            .is_some_and(|extension| extension == "yml" || extension == "yaml")
 }
