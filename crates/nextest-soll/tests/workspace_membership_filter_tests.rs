@@ -317,17 +317,23 @@ fn a_path_dependency_of_a_member_below_the_root_stays_in_the_filter() {
 }
 
 #[test]
-fn a_repository_without_a_root_manifest_keeps_the_filter_of_the_nearest_package() {
+fn a_repository_without_a_root_manifest_gets_the_filter_of_a_root_workspace_of_the_same_package() {
     let files = package("alpha", "crates/alpha/", "inner", "");
+    let in_workspace = with_root_manifest(
+        files.clone(),
+        "[workspace]\nresolver = \"2\"\nmembers = [\"crates/alpha\"]\n",
+    );
 
     let output = run(&files, "crates/alpha/src/inner.rs");
+    let workspace_output = run(&in_workspace, "crates/alpha/src/inner.rs");
 
     assert_eq!(
         expression(&output),
-        "package(alpha) & test(/^inner::/)",
+        "package(alpha) & binary(alpha_it) | package(alpha) & test(/^inner::/)",
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    assert_eq!(expression(&output), expression(&workspace_output));
 }
 
 fn flat_package(name: &str, dir: &str) -> Files {
