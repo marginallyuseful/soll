@@ -82,7 +82,8 @@ use serde::{Deserialize, Serialize};
 /// - v34: An import of git-ignored build output of a workspace package has an edge to its source.
 ///   Facts and graphs of v33 are discarded.
 /// - v35: A Rust `macro_rules!` body records each call of another macro, also in a macro_rules
-///   inside a macro call. Facts and graphs of v34 are discarded.
+///   inside a macro call, and an include in such a macro_rules is also an include of the file that
+///   holds the macro call. Facts and graphs of v34 are discarded.
 pub const CACHE_SCHEMA_VERSION: u32 = 35;
 
 /// A single key-value annotation entry in the cached format.

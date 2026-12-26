@@ -160,18 +160,20 @@ fn collect_includes(
     aliases: &HashMap<String, &'static str>,
     includes: &mut HashMap<String, String>,
 ) {
-    let mut stack: Vec<(Node<'_>, Option<&str>)> = vec![(root, None)];
-    while let Some((node, macro_body)) = stack.pop() {
+    let mut stack: Vec<(Node<'_>, Option<&str>, Option<&str>)> = vec![(root, None, None)];
+    while let Some((node, macro_body, defined_body)) = stack.pop() {
         let mut cursor = node.walk();
         let children: Vec<Node<'_>> = node.children(&mut cursor).collect();
         let mut body = macro_body;
+        let mut defined = defined_body;
         let mut wrapped: Vec<(usize, &str)> = Vec::new();
         match node.kind() {
             "macro_definition" => {
-                body = node
+                let name = node
                     .child_by_field_name("name")
-                    .and_then(|n| text(n, source))
-                    .or(macro_body);
+                    .and_then(|n| text(n, source));
+                body = name.or(macro_body);
+                defined = name.or(defined_body);
             }
             "macro_invocation" => {
                 if let (Some(name), Some(arguments)) = (
@@ -180,6 +182,9 @@ fn collect_includes(
                     children.iter().find(|c| c.kind() == "token_tree"),
                 ) {
                     record_call(name, *arguments, source, macro_body, aliases, includes);
+                    if defined_body != macro_body {
+                        record_call(name, *arguments, source, defined_body, aliases, includes);
+                    }
                 }
             }
             "token_tree" => {
@@ -191,6 +196,16 @@ fn collect_includes(
                     {
                         if let Some(name) = text(window[0], source) {
                             record_call(name, window[2], source, macro_body, aliases, includes);
+                            if defined_body != macro_body {
+                                record_call(
+                                    name,
+                                    window[2],
+                                    source,
+                                    defined_body,
+                                    aliases,
+                                    includes,
+                                );
+                            }
                         }
                     }
                 }
@@ -202,7 +217,7 @@ fn collect_includes(
                 .iter()
                 .find(|(body_index, _)| *body_index == index)
                 .map_or(body, |(_, name)| Some(*name));
-            (child, child_body)
+            (child, child_body, defined)
         }));
     }
 }
