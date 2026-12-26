@@ -1,0 +1,510 @@
+#[path = "support/cargo_deps_fixture.rs"]
+mod fixture;
+
+use std::collections::BTreeSet;
+use std::process::Command;
+
+use fixture::{changed_paths, edit, repository, test_file, Edit, PACKAGES};
+
+struct Outcome {
+    packages: BTreeSet<&'static str>,
+    reasons: Vec<String>,
+}
+
+fn run(edits: &[Edit]) -> Outcome {
+    let repository = repository(None, edits);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_soll"));
+    command.args(["affected", "--task", "test"]);
+    for path in changed_paths(edits) {
+        command.args(["--changed", path]);
+    }
+    let output = command
+        .current_dir(repository.path())
+        .output()
+        .expect("spawn soll binary");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let json: serde_json::Value = serde_json::from_str(&stdout).unwrap_or_else(|error| {
+        panic!(
+            "soll output was not valid JSON: {error}\nstdout: {stdout}\nstderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+    let files: BTreeSet<String> = json["data"]["files"]
+        .as_array()
+        .expect("files must be an array")
+        .iter()
+        .map(|file| file["path"].as_str().expect("path is a string").to_string())
+        .collect();
+    let packages = PACKAGES
+        .into_iter()
+        .filter(|package| files.contains(&test_file(package)))
+        .collect();
+    let reasons = json["data"]["deopts"]
+        .as_array()
+        .map(|deopts| {
+            deopts
+                .iter()
+                .filter(|deopt| deopt["scope"].as_str() == Some("workspace"))
+                .map(|deopt| deopt["reason"].as_str().unwrap_or_default().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    Outcome { packages, reasons }
+}
+
+fn selects(edits: &[Edit], expected: &[&str]) {
+    let outcome = run(edits);
+    let expected: BTreeSet<&str> = expected.iter().copied().collect();
+    assert_eq!(outcome.packages, expected, "reasons: {:?}", outcome.reasons);
+}
+
+fn selects_all(edits: &[Edit]) {
+    let outcome = run(edits);
+    let all: BTreeSet<&str> = PACKAGES.into_iter().collect();
+    assert_eq!(outcome.packages, all, "reasons: {:?}", outcome.reasons);
+    assert!(
+        outcome.reasons.iter().all(|reason| !reason.is_empty()) && !outcome.reasons.is_empty(),
+        "no reason in the output"
+    );
+}
+
+const LOCK: &str = "Cargo.lock";
+const ROOT: &str = "Cargo.toml";
+const COREL: &str = "crates/corelib/Cargo.toml";
+const APP: &str = "crates/app/Cargo.toml";
+const OTHER: &str = "crates/other/Cargo.toml";
+
+#[test]
+fn rule1_a_version_of_a_transitive_entry_selects_its_members_and_their_dependents() {
+    selects(
+        &[edit(
+            LOCK,
+            "name = \"ext_t\"\nversion = \"1.0.0\"",
+            "name = \"ext_t\"\nversion = \"1.0.1\"",
+        )],
+        &["app", "corelib"],
+    );
+}
+
+#[test]
+fn rule1_a_checksum_of_an_entry_selects_the_members_that_reach_it_only() {
+    selects(
+        &[edit(LOCK, "checksum = \"dddd\"", "checksum = \"d2d2\"")],
+        &["other"],
+    );
+}
+
+#[test]
+fn rule1_a_source_of_an_entry_selects_the_members_that_reach_it_only() {
+    selects(
+        &[edit(
+            LOCK,
+            "name = \"ext_a\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"aaaa\"",
+            "name = \"ext_a\"\nversion = \"1.0.0\"\nsource = \"git+https://example.invalid/ext_a#abc\"",
+        )],
+        &["app"],
+    );
+}
+
+#[test]
+fn rule1_a_dependency_list_of_an_entry_selects_the_members_that_reach_it() {
+    selects(
+        &[edit(
+            LOCK,
+            "checksum = \"bbbb\"\ndependencies = [\n \"ext_t\",\n]",
+            "checksum = \"bbbb\"\ndependencies = [\n \"ext_c\",\n \"ext_t\",\n]",
+        )],
+        &["app", "corelib"],
+    );
+}
+
+#[test]
+fn rule1_a_removed_entry_selects_the_members_that_reached_it_in_the_base() {
+    selects(
+        &[
+            edit(
+                LOCK,
+                "[[package]]\nname = \"ext_c\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"dddd\"\n\n",
+                "",
+            ),
+            edit(
+                LOCK,
+                "dependencies = [\n \"ext_c\",\n \"helper\",\n]",
+                "dependencies = [\n \"helper\",\n]",
+            ),
+        ],
+        &["other"],
+    );
+}
+
+#[test]
+fn rule1_an_added_entry_selects_the_members_that_reach_it_in_the_head() {
+    selects(
+        &[
+            edit(
+                LOCK,
+                "[[package]]\nname = \"ext_r\"",
+                "[[package]]\nname = \"ext_new\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"hhhh\"\n\n[[package]]\nname = \"ext_r\"",
+            ),
+            edit(
+                LOCK,
+                "dependencies = [\n \"ext_c\",\n \"helper\",\n]",
+                "dependencies = [\n \"ext_c\",\n \"ext_new\",\n \"helper\",\n]",
+            ),
+        ],
+        &["other"],
+    );
+}
+
+#[test]
+fn rule1_a_version_line_of_a_path_package_outside_the_workspace_selects_its_dependents() {
+    selects(
+        &[edit(
+            LOCK,
+            "name = \"helper\"\nversion = \"1.0.0\"",
+            "name = \"helper\"\nversion = \"1.0.1\"",
+        )],
+        &["other"],
+    );
+}
+
+#[test]
+fn rule1_control_a_version_line_of_a_member_in_the_lock_alone_selects_nothing() {
+    selects(
+        &[edit(
+            LOCK,
+            "name = \"corelib\"\nversion = \"0.1.0\"",
+            "name = \"corelib\"\nversion = \"0.1.1\"",
+        )],
+        &[],
+    );
+}
+
+#[test]
+fn rule1_control_a_new_header_version_and_an_order_change_select_nothing() {
+    selects(
+        &[
+            edit(LOCK, "version = 3\n", "version = 4\n"),
+            edit(
+                LOCK,
+                "dependencies = [\n \"corelib\",\n \"ext_a\",\n \"ext_dev\",\n \"rootpkg\",\n]",
+                "dependencies = [\n \"rootpkg\",\n \"ext_dev\",\n \"ext_a\",\n \"corelib\",\n]",
+            ),
+        ],
+        &[],
+    );
+}
+
+#[test]
+fn rule1_a_lock_that_does_not_parse_selects_all_with_a_reason() {
+    selects_all(&[edit(LOCK, "version = 3\n", "version = [3\n")]);
+}
+
+#[test]
+fn rule1_a_lock_dependency_that_does_not_resolve_selects_all_with_a_reason() {
+    selects_all(&[edit(
+        LOCK,
+        "dependencies = [\n \"ext_c\",\n \"helper\",\n]",
+        "dependencies = [\n \"ext_c\",\n \"ghost\",\n \"helper\",\n]",
+    )]);
+}
+
+#[test]
+fn rule2_a_requirement_of_a_dependency_selects_the_members_that_reach_it() {
+    selects(
+        &[edit(COREL, "ext_b = \"1\"", "ext_b = \"2\"")],
+        &["app", "corelib"],
+    );
+}
+
+#[test]
+fn rule2_a_feature_of_a_dependency_selects_the_members_that_reach_it_without_a_lock_change() {
+    selects(
+        &[edit(
+            COREL,
+            "ext_b = \"1\"",
+            "ext_b = { version = \"1\", features = [\"x\"] }",
+        )],
+        &["app", "corelib"],
+    );
+}
+
+#[test]
+fn rule2_a_feature_in_a_member_selects_the_other_members_that_unify_it() {
+    selects(
+        &[edit(
+            OTHER,
+            "ext_c = { version = \"1\", optional = true }",
+            "ext_c = { version = \"1\", optional = true, features = [\"x\"] }",
+        )],
+        &["other"],
+    );
+}
+
+#[test]
+fn rule2_default_features_of_a_dependency_select_its_members() {
+    selects(
+        &[edit(
+            OTHER,
+            "ext_c = { version = \"1\", optional = true }",
+            "ext_c = { version = \"1\", optional = true, default-features = false }",
+        )],
+        &["other"],
+    );
+}
+
+#[test]
+fn rule2_an_optional_flag_of_a_dependency_selects_its_members() {
+    selects(
+        &[edit(
+            OTHER,
+            "ext_c = { version = \"1\", optional = true }",
+            "ext_c = \"1\"",
+        )],
+        &["other"],
+    );
+}
+
+#[test]
+fn rule2_a_rename_of_a_dependency_selects_its_members() {
+    selects(
+        &[edit(
+            OTHER,
+            "ext_c = { version = \"1\", optional = true }",
+            "renamed = { version = \"1\", optional = true, package = \"ext_c\" }",
+        )],
+        &["other"],
+    );
+}
+
+#[test]
+fn rule2_a_git_source_of_a_dependency_selects_its_members() {
+    selects(
+        &[edit(
+            OTHER,
+            "ext_c = { version = \"1\", optional = true }",
+            "ext_c = { git = \"https://example.invalid/ext_c\", optional = true }",
+        )],
+        &["other"],
+    );
+}
+
+#[test]
+fn rule2_a_path_of_a_dependency_selects_its_members() {
+    selects(
+        &[edit(OTHER, "vendor/helper\"", "vendor/helper2\"")],
+        &["other"],
+    );
+}
+
+#[test]
+fn rule2_a_dev_dependency_requirement_selects_the_declaring_member_only() {
+    selects(&[edit(APP, "ext_dev = \"1\"", "ext_dev = \"2\"")], &["app"]);
+}
+
+#[test]
+fn rule2_a_build_dependency_requirement_selects_the_members_that_reach_it() {
+    selects(
+        &[edit(COREL, "ext_build = \"1\"", "ext_build = \"2\"")],
+        &["app", "corelib"],
+    );
+}
+
+#[test]
+fn rule2_a_dependency_in_a_target_table_selects_the_members_that_reach_it() {
+    selects(
+        &[edit(
+            COREL,
+            "[features]",
+            "[target.'cfg(unix)'.dependencies]\next_c = \"1\"\n\n[features]",
+        )],
+        &["app", "corelib", "other"],
+    );
+}
+
+#[test]
+fn rule2_a_removed_dependency_selects_the_declaring_member() {
+    selects(
+        &[edit(APP, "\n[dev-dependencies]\next_dev = \"1\"\n", "")],
+        &["app"],
+    );
+}
+
+#[test]
+fn rule2_a_workspace_dependencies_entry_selects_the_members_that_reach_it() {
+    selects(
+        &[edit(ROOT, "ext_a = \"1.0\"", "ext_a = \"1.1\"")],
+        &["app"],
+    );
+}
+
+#[test]
+fn rule2_a_feature_table_entry_of_a_member_selects_the_member_and_its_dependents() {
+    selects(
+        &[edit(COREL, "fast = []", "fast = [\"ext_b/x\"]")],
+        &["app", "corelib"],
+    );
+}
+
+#[test]
+fn rule2_control_a_comment_and_a_key_order_change_select_nothing() {
+    selects(
+        &[edit(
+            COREL,
+            "[dependencies]\next_b = \"1\"\n\n[build-dependencies]\next_build = \"1\"",
+            "# note\n[build-dependencies]\next_build = \"1\"\n\n[dependencies]\next_b = \"1\"",
+        )],
+        &[],
+    );
+}
+
+#[test]
+fn rule3_a_version_of_a_member_selects_the_member_and_its_dependents() {
+    selects(
+        &[
+            edit(COREL, "version = \"0.1.0\"", "version = \"0.1.1\""),
+            edit(
+                LOCK,
+                "name = \"corelib\"\nversion = \"0.1.0\"",
+                "name = \"corelib\"\nversion = \"0.1.1\"",
+            ),
+        ],
+        &["app", "corelib"],
+    );
+}
+
+#[test]
+fn rule3_a_version_of_the_root_package_selects_the_root_package_and_its_dependents() {
+    selects(
+        &[
+            edit(
+                ROOT,
+                "name = \"rootpkg\"\nversion = \"0.1.0\"",
+                "name = \"rootpkg\"\nversion = \"0.1.1\"",
+            ),
+            edit(
+                LOCK,
+                "name = \"rootpkg\"\nversion = \"0.1.0\"",
+                "name = \"rootpkg\"\nversion = \"0.1.1\"",
+            ),
+        ],
+        &["app", "rootpkg"],
+    );
+}
+
+#[test]
+fn rule3_a_workspace_version_selects_the_members_that_inherit_it() {
+    selects(
+        &[
+            edit(
+                ROOT,
+                "[workspace.package]\nversion = \"0.1.0\"",
+                "[workspace.package]\nversion = \"0.2.0\"",
+            ),
+            edit(
+                LOCK,
+                "name = \"other\"\nversion = \"0.1.0\"",
+                "name = \"other\"\nversion = \"0.2.0\"",
+            ),
+        ],
+        &["other"],
+    );
+}
+
+#[test]
+fn rule4_a_profile_change_selects_all_with_a_reason() {
+    selects_all(&[edit(
+        ROOT,
+        "debug-assertions = true",
+        "debug-assertions = false",
+    )]);
+}
+
+#[test]
+fn rule4_a_resolver_change_selects_all_with_a_reason() {
+    selects_all(&[edit(ROOT, "resolver = \"2\"", "resolver = \"1\"")]);
+}
+
+#[test]
+fn rule4_a_members_change_selects_all_with_a_reason() {
+    selects_all(&[edit(
+        ROOT,
+        "members = [\"crates/app\", \"crates/corelib\", \"crates/other\"]",
+        "members = [\"crates/app\", \"crates/other\", \"crates/corelib\"]",
+    )]);
+}
+
+#[test]
+fn rule4_an_exclude_change_selects_all_with_a_reason() {
+    selects_all(&[edit(ROOT, "\"vendor/helper2\", ", "")]);
+}
+
+#[test]
+fn rule4_a_toolchain_change_selects_all_with_a_reason() {
+    selects_all(&[edit("rust-toolchain.toml", "1.80.0", "1.81.0")]);
+}
+
+#[test]
+fn rule4_a_cargo_config_change_selects_all_with_a_reason() {
+    selects_all(&[edit(".cargo/config.toml", "MODE = \"a\"", "MODE = \"b\"")]);
+}
+
+#[test]
+fn rule4_a_rust_lint_of_the_workspace_selects_all_with_a_reason() {
+    selects_all(&[edit(
+        ROOT,
+        "[workspace.lints.clippy]",
+        "[workspace.lints.rust]\nunsafe_code = \"forbid\"\n\n[workspace.lints.clippy]",
+    )]);
+}
+
+#[test]
+fn rule4_control_a_clippy_lint_of_the_workspace_selects_nothing() {
+    selects(
+        &[edit(ROOT, "dbg_macro = \"warn\"", "dbg_macro = \"deny\"")],
+        &[],
+    );
+}
+
+#[test]
+fn rule4_a_patch_selects_the_members_that_reach_the_replaced_dependency() {
+    selects(
+        &[edit(
+            ROOT,
+            "[profile.dev]",
+            "[patch.crates-io]\next_c = { path = \"vendor/ext_c_a\" }\n\n[profile.dev]",
+        )],
+        &["other"],
+    );
+}
+
+#[test]
+fn rule4_a_patch_of_a_dependency_that_no_graph_has_selects_all_with_a_reason() {
+    selects_all(&[edit(
+        ROOT,
+        "[profile.dev]",
+        "[patch.crates-io]\nghost = { path = \"vendor/ext_c_a\" }\n\n[profile.dev]",
+    )]);
+}
+
+#[test]
+fn rule4_a_manifest_that_does_not_parse_selects_all_with_a_reason() {
+    selects_all(&[edit(COREL, "[features]", "[features")]);
+}
+
+#[test]
+fn rule4_an_unknown_top_level_table_selects_all_with_a_reason() {
+    selects_all(&[edit(
+        COREL,
+        "[features]",
+        "[mystery]\nkey = 1\n\n[features]",
+    )]);
+}
+
+#[test]
+fn rule4_control_a_package_table_change_of_a_member_selects_the_member_and_its_dependents() {
+    selects(
+        &[edit(COREL, "edition = \"2021\"", "edition = \"2024\"")],
+        &["app", "corelib"],
+    );
+}
