@@ -139,9 +139,18 @@ impl Vfs for DiscoveredFilesOnly<'_> {
 
 /// Query parameters that Vite reads from an import specifier to select how
 /// the target file is loaded.
-const VITE_QUERY_PARAMETERS: &[&str] = &["url", "raw", "worker", "inline"];
+const VITE_QUERY_PARAMETERS: &[&str] = &[
+    "url",
+    "raw",
+    "worker",
+    "sharedworker",
+    "inline",
+    "no-inline",
+    "init",
+];
 
-/// Removes a Vite query suffix (`?url`, `?raw`, `?worker`, `?inline`, or a
+/// Removes a Vite query suffix (`?url`, `?raw`, `?worker`, `?sharedworker`,
+/// `?inline`, `?no-inline`, `?init`, or a
 /// `&`-joined combination such as `?worker&inline`) from an import specifier.
 ///
 /// The query selects how the bundler loads the file; the import still
