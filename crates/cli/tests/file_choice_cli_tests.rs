@@ -19,12 +19,17 @@ fn fixture_files() -> Vec<(String, String)> {
         ),
         (
             "tsconfig.json".into(),
-            r#"{ "compilerOptions": { "baseUrl": ".", "paths": { "@paths/*": ["src/*"], "@exact": ["src/exact.ts"], "@exactjs": ["src/exactjs.js"] } } }"#
+            r#"{ "compilerOptions": { "baseUrl": ".", "paths": { "@paths/*": ["src/*"], "@exact": ["src/exact.ts"], "@exactjs": ["src/exactjs.js"], "@dual/*": ["lib/*"] } } }"#
                 .into(),
         ),
         (
             "vitest.config.ts".into(),
-            "export default { resolve: { alias: { '@alias': 'src' } } };\n".into(),
+            "export default { resolve: { alias: { '@alias': './src' } } };\n".into(),
+        ),
+        (
+            "vite.config.ts".into(),
+            "export default { resolve: { alias: { '@vite': './src', '@dual': './dualsrc' } } };\n"
+                .into(),
         ),
         ("src/viapaths.ts".into(), SOURCE.into()),
         ("src/viapaths.js".into(), SOURCE.into()),
@@ -72,6 +77,30 @@ fn fixture_files() -> Vec<(String, String)> {
         ("src/exactjs.js".into(), SOURCE.into()),
         ("src/pinned.ts".into(), SOURCE.into()),
         ("src/pinned.js".into(), SOURCE.into()),
+        ("src/viavite.ts".into(), SOURCE.into()),
+        ("src/viavite.js".into(), SOURCE.into()),
+        ("lib/dual.ts".into(), SOURCE.into()),
+        ("dualsrc/dual.ts".into(), SOURCE.into()),
+        ("dualsrc/dual.js".into(), SOURCE.into()),
+        ("index.ts".into(), SOURCE.into()),
+        ("index.js".into(), SOURCE.into()),
+        ("src/typedfolder/self.test.ts".into(), importer("./")),
+        ("src/typedfolder/dot.test.ts".into(), importer(".")),
+        ("src/slashfolder.test.ts".into(), importer("./typedfolder/")),
+        ("root.test.ts".into(), importer(".")),
+        ("src/jsxdecl.d.ts".into(), DECLARATION.into()),
+        ("src/jsxdecl.js".into(), SOURCE.into()),
+        ("src/jsxdecl.jsx".into(), SOURCE.into()),
+        ("src/jestjsx.ts".into(), SOURCE.into()),
+        ("src/jestjsx.jsx".into(), SOURCE.into()),
+        ("src/cjsts.ts".into(), SOURCE.into()),
+        ("src/cjsts.cjs".into(), SOURCE.into()),
+        ("src/cjstsx.tsx".into(), SOURCE.into()),
+        ("src/cjstsx.cjs".into(), SOURCE.into()),
+        ("src/cjsjsx.jsx".into(), SOURCE.into()),
+        ("src/cjsjsx.cjs".into(), SOURCE.into()),
+        ("src/ctstsx.tsx".into(), SOURCE.into()),
+        ("src/ctstsx.cts".into(), SOURCE.into()),
     ];
     for (test, specifier) in [
         ("test/literal.test.ts", "../src/literal.js"),
@@ -92,6 +121,16 @@ fn fixture_files() -> Vec<(String, String)> {
         ("test/exact.test.ts", "@exact"),
         ("test/exactjs.test.ts", "@exactjs"),
         ("test/pinned.test.ts", "@paths/pinned.js"),
+        ("test/viavite.test.ts", "@vite/viavite"),
+        ("test/dual.test.ts", "@dual/dual"),
+        ("test/up.test.ts", ".."),
+        ("test/upslash.test.ts", "../"),
+        ("test/jsxdecl.test.ts", "../src/jsxdecl.js"),
+        ("test/jestjsx.test.ts", "../src/jestjsx"),
+        ("test/cjsts.test.ts", "../src/cjsts"),
+        ("test/cjstsx.test.ts", "../src/cjstsx"),
+        ("test/cjsjsx.test.ts", "../src/cjsjsx"),
+        ("test/ctstsx.test.ts", "../src/ctstsx"),
     ] {
         files.push((test.into(), importer(specifier)));
     }
@@ -131,9 +170,11 @@ fn repository() -> TempDir {
     repository
 }
 
-fn selected(root: &Path, changed: &str) -> BTreeSet<String> {
+fn selected(root: &Path, changed: &str, task: &[&str]) -> BTreeSet<String> {
     let output = Command::new(env!("CARGO_BIN_EXE_soll"))
-        .args(["affected", "--no-cache", "--changed", changed])
+        .arg("affected")
+        .args(task)
+        .args(["--no-cache", "--changed", changed])
         .current_dir(root)
         .output()
         .expect("soll runs");
@@ -149,22 +190,28 @@ fn selected(root: &Path, changed: &str) -> BTreeSet<String> {
         .collect()
 }
 
+const TASKS: [&[&str]; 2] = [&[], &["--task", "test"]];
+
 fn assert_selects(changed: &str, reader: &str) {
     let repository = repository();
-    let files = selected(repository.path(), changed);
-    assert!(
-        files.contains(reader),
-        "{changed} does not select {reader}; selected: {files:?}"
-    );
+    for task in TASKS {
+        let files = selected(repository.path(), changed, task);
+        assert!(
+            files.contains(reader),
+            "{changed} does not select {reader} with {task:?}; selected: {files:?}"
+        );
+    }
 }
 
 fn assert_does_not_select(changed: &str, reader: &str) {
     let repository = repository();
-    let files = selected(repository.path(), changed);
-    assert!(
-        !files.contains(reader),
-        "{changed} selects {reader}; selected: {files:?}"
-    );
+    for task in TASKS {
+        let files = selected(repository.path(), changed, task);
+        assert!(
+            !files.contains(reader),
+            "{changed} selects {reader} with {task:?}; selected: {files:?}"
+        );
+    }
 }
 
 #[test]
@@ -269,4 +316,72 @@ fn tsconfig_paths_import_keeps_the_edge_that_main_resolves() {
 fn tsconfig_paths_import_selects_on_change_of_the_javascript_file_that_the_import_names() {
     assert_selects("src/exactjs.js", "test/exactjs.test.ts");
     assert_selects("src/pinned.js", "test/pinned.test.ts");
+}
+
+#[test]
+fn vite_alias_import_keeps_the_edge_that_main_resolves() {
+    assert_selects("src/viavite.ts", "test/viavite.test.ts");
+    assert_selects("src/viaalias.ts", "test/viaalias.test.ts");
+}
+
+#[test]
+fn relative_vite_and_vitest_alias_imports_select_on_change_of_the_javascript_file() {
+    assert_selects("src/viaalias.js", "test/viaalias.test.ts");
+    assert_selects("src/viavite.js", "test/viavite.test.ts");
+}
+
+#[test]
+fn paths_and_vite_alias_imports_keep_both_typescript_edges() {
+    assert_selects("lib/dual.ts", "test/dual.test.ts");
+    assert_selects("dualsrc/dual.ts", "test/dual.test.ts");
+}
+
+#[test]
+fn paths_and_vite_alias_imports_select_on_change_of_the_javascript_file_of_the_alias() {
+    assert_selects("dualsrc/dual.js", "test/dual.test.ts");
+}
+
+#[test]
+fn import_of_a_folder_with_a_dot_or_a_slash_keeps_the_typescript_edge() {
+    assert_selects("index.ts", "root.test.ts");
+    assert_selects("index.ts", "test/up.test.ts");
+    assert_selects("index.ts", "test/upslash.test.ts");
+    assert_selects("src/typedfolder/index.ts", "src/typedfolder/self.test.ts");
+    assert_selects("src/typedfolder/index.ts", "src/typedfolder/dot.test.ts");
+    assert_selects("src/typedfolder/index.ts", "src/slashfolder.test.ts");
+}
+
+#[test]
+fn import_of_a_folder_with_a_dot_or_a_slash_selects_on_change_of_the_index_javascript_file() {
+    assert_selects("index.js", "root.test.ts");
+    assert_selects("index.js", "test/up.test.ts");
+    assert_selects("index.js", "test/upslash.test.ts");
+    assert_selects("src/typedfolder/index.js", "src/typedfolder/self.test.ts");
+    assert_selects("src/typedfolder/index.js", "src/typedfolder/dot.test.ts");
+    assert_selects("src/typedfolder/index.js", "src/slashfolder.test.ts");
+}
+
+#[test]
+fn javascript_extension_import_of_a_declaration_does_not_select_on_change_of_the_jsx_file() {
+    assert_selects("src/jsxdecl.js", "test/jsxdecl.test.ts");
+    assert_selects("src/jsxdecl.d.ts", "test/jsxdecl.test.ts");
+    assert_does_not_select("src/jsxdecl.jsx", "test/jsxdecl.test.ts");
+}
+
+#[test]
+fn extensionless_import_keeps_the_edge_that_main_resolves_beside_the_jest_files() {
+    assert_selects("src/jestjsx.ts", "test/jestjsx.test.ts");
+    assert_selects("src/cjsts.ts", "test/cjsts.test.ts");
+    assert_selects("src/cjstsx.tsx", "test/cjstsx.test.ts");
+    assert_selects("src/cjsjsx.jsx", "test/cjsjsx.test.ts");
+    assert_selects("src/ctstsx.tsx", "test/ctstsx.test.ts");
+}
+
+#[test]
+fn extensionless_import_selects_on_change_of_the_file_that_jest_loads() {
+    assert_selects("src/jestjsx.jsx", "test/jestjsx.test.ts");
+    assert_selects("src/cjsts.cjs", "test/cjsts.test.ts");
+    assert_selects("src/cjstsx.cjs", "test/cjstsx.test.ts");
+    assert_selects("src/cjsjsx.cjs", "test/cjsjsx.test.ts");
+    assert_selects("src/ctstsx.cts", "test/ctstsx.test.ts");
 }
