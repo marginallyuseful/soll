@@ -259,22 +259,22 @@ fn rust_path_without_use_in_a_function_selects_the_test_for_a_change_of_the_modu
 }
 
 #[test]
-fn rust_path_in_an_assert_macro_does_not_select_the_test_for_a_change_of_the_module() {
-    assert_test_target_not_selected_by_util_change(
+fn rust_path_in_an_assert_macro_selects_the_test_for_a_change_of_the_module() {
+    assert_test_target_selected_by_util_change(
         "#[test]\nfn t() {\n    assert_eq!(basec::util::f(), 1);\n}\n",
     );
 }
 
 #[test]
-fn rust_path_in_a_vec_macro_does_not_select_the_test_for_a_change_of_the_module() {
-    assert_test_target_not_selected_by_util_change(
+fn rust_path_in_a_vec_macro_selects_the_test_for_a_change_of_the_module() {
+    assert_test_target_selected_by_util_change(
         "#[test]\nfn t() {\n    let v = vec![basec::util::f()];\n    assert_eq!(v.len(), 1);\n}\n",
     );
 }
 
 #[test]
-fn rust_path_in_a_local_macro_rules_does_not_select_the_test_for_a_change_of_the_module() {
-    assert_test_target_not_selected_by_util_change(
+fn rust_path_in_a_local_macro_rules_selects_the_test_for_a_change_of_the_module() {
+    assert_test_target_selected_by_util_change(
         "macro_rules! call_it {\n    () => {\n        basec::util::f()\n    };\n}\n\n\
          #[test]\nfn t() {\n    assert_eq!(call_it!(), 1);\n}\n",
     );
@@ -295,8 +295,8 @@ fn rust_path_of_a_trait_in_an_impl_selects_the_test_for_a_change_of_the_module()
 }
 
 #[test]
-fn rust_path_in_a_derive_does_not_select_the_test_for_a_change_of_the_module() {
-    assert_test_target_not_selected_by_util_change(
+fn rust_path_in_a_derive_selects_the_test_for_a_change_of_the_module() {
+    assert_test_target_selected_by_util_change(
         "#[derive(basec::util::Derive)]\nstruct S;\n\n#[test]\nfn t() {}\n",
     );
 }
@@ -317,8 +317,8 @@ fn rust_path_in_a_string_argument_of_an_attribute_does_not_select_the_test_for_a
 }
 
 #[test]
-fn rust_path_in_a_test_case_argument_does_not_select_the_test_for_a_change_of_the_module() {
-    assert_test_target_not_selected_by_util_change(
+fn rust_path_in_a_test_case_argument_selects_the_test_for_a_change_of_the_module() {
+    assert_test_target_selected_by_util_change(
         "#[test_case(basec::util::f() => 1)]\nfn t(x: i32) -> i32 {\n    x\n}\n\n#[test]\nfn other() {}\n",
     );
 }
@@ -1680,4 +1680,57 @@ fn rust_crate_path_drops_the_other_root_edge_when_the_tree_has_only_builtin_attr
         let by_lib = selection_for_task(repo.path(), "appa/src/lib.rs", task);
         assert!(!by_lib.contains("appa/src/x.rs"), "{task:?}: {by_lib:?}");
     }
+}
+
+#[test]
+fn rust_path_in_a_nested_macro_argument_selects_the_test_for_a_change_of_the_module() {
+    assert_test_target_selected_by_util_change(
+        "#[test]\nfn t() {\n    assert_eq!(vec![Some(basec::util::f())].len(), 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_in_a_string_literal_of_a_macro_does_not_select_the_test_for_a_change_of_the_module() {
+    assert_test_target_not_selected_by_util_change(
+        "#[test]\nfn t() {\n    assert_eq!(\"basec::util::f\", \"basec::util::f\");\n}\n",
+    );
+}
+
+#[test]
+fn rust_field_access_in_a_macro_does_not_select_the_test_for_a_change_of_the_module() {
+    assert_test_target_not_selected_by_util_change(
+        "struct S {\n    basec: i32,\n}\n\n#[test]\nfn t() {\n    let s = S { basec: 1 };\n    assert_eq!(s.basec, 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_local_variable_named_like_a_crate_in_a_macro_does_not_select_the_test_for_a_change_of_the_module(
+) {
+    assert_test_target_not_selected_by_util_change(
+        "#[test]\nfn t() {\n    let basec = 1;\n    assert_eq!(basec, 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_of_an_unknown_crate_in_a_macro_does_not_select_the_test_for_a_change_of_the_module() {
+    assert_test_target_not_selected_by_util_change(
+        "#[test]\nfn t() {\n    assert_eq!(nocrate::util::f(), 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_in_a_macro_keeps_the_edge_that_the_import_resolves_through_a_re_export() {
+    let files = [
+        (
+            "basec/src/lib.rs",
+            "pub mod chain;\npub mod util;\npub use chain::f;\n",
+        ),
+        ("basec/src/chain.rs", "pub use crate::util::f;\n"),
+        (
+            "appa/tests/t.rs",
+            "use basec::f;\n\n#[test]\nfn t() {\n    assert_eq!(f(), 1);\n    assert_eq!(basec::util::f(), 1);\n}\n",
+        ),
+    ];
+    assert_change_selects(&files, "basec/src/chain.rs", "appa/tests/t.rs");
+    assert_change_selects(&files, "basec/src/util.rs", "appa/tests/t.rs");
 }

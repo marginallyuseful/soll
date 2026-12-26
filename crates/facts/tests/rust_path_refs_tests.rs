@@ -74,22 +74,29 @@ fn rust_path_refs_record_a_path_with_a_turbofish() {
 }
 
 #[test]
-fn rust_path_refs_skip_the_paths_in_macro_arguments() {
+fn rust_path_refs_record_the_paths_in_macro_arguments() {
     let found = path_refs(
         "fn t() {\n    assert_eq!(basec::util::f(), 1);\n    let v = vec![basec::util::g()];\n    \
          println!(\"{}\", basec::other::h());\n}",
     );
 
-    assert_eq!(found, refs(&[]));
+    assert_eq!(
+        found,
+        refs(&[
+            ("basec::util::f", "ExternCrate"),
+            ("basec::util::g", "ExternCrate"),
+            ("basec::other::h", "ExternCrate"),
+        ])
+    );
 }
 
 #[test]
-fn rust_path_refs_skip_the_paths_in_a_macro_rules_body() {
+fn rust_path_refs_record_the_paths_in_a_macro_rules_body_and_skip_a_dollar_crate_path() {
     let found = path_refs(
         "macro_rules! call_it {\n    () => { basec::util::f() };\n    (c) => { $crate::a::f() };\n}",
     );
 
-    assert_eq!(found, refs(&[]));
+    assert_eq!(found, refs(&[("basec::util::f", "ExternCrate")]));
 }
 
 #[test]
@@ -132,12 +139,18 @@ fn rust_path_refs_record_the_trait_of_a_qualified_path() {
 }
 
 #[test]
-fn rust_path_refs_record_the_path_of_an_attribute_and_skip_the_paths_in_a_derive() {
+fn rust_path_refs_record_the_path_of_an_attribute_and_the_paths_in_a_derive() {
     let found = path_refs(
         "#[basec::util::attr]\nfn marked() {}\n#[derive(Clone, basec::util::Derive)]\nstruct S;",
     );
 
-    assert_eq!(found, refs(&[("basec::util::attr", "ExternCrate")]));
+    assert_eq!(
+        found,
+        refs(&[
+            ("basec::util::attr", "ExternCrate"),
+            ("basec::util::Derive", "ExternCrate"),
+        ])
+    );
 }
 
 #[test]
@@ -150,8 +163,35 @@ fn rust_path_refs_skip_a_path_in_the_string_argument_of_an_attribute() {
 }
 
 #[test]
-fn rust_path_refs_skip_a_path_in_the_arguments_of_a_test_case_attribute() {
+fn rust_path_refs_record_a_path_in_the_arguments_of_a_test_case_attribute() {
     let found = path_refs("#[test_case(basec::util::f() => 1)]\nfn t(x: i32) -> i32 { x }");
+
+    assert_eq!(found, refs(&[("basec::util::f", "ExternCrate")]));
+}
+
+#[test]
+fn rust_path_refs_record_a_crate_name_path_in_a_nested_macro_argument() {
+    let found = path_refs(
+        "fn t() {\n    assert_eq!(vec![Some(basec::util::f())].len(), 1);\n    \
+         println!(\"{}\", Some(basec::other::h()).is_some());\n}",
+    );
+
+    assert_eq!(
+        found,
+        refs(&[
+            ("basec::util::f", "ExternCrate"),
+            ("basec::other::h", "ExternCrate"),
+        ])
+    );
+}
+
+#[test]
+fn rust_path_refs_skip_text_in_a_macro_that_only_looks_like_a_path() {
+    let found = path_refs(
+        "fn t(s: S) {\n    assert_eq!(\"basec::util::f\", s.basec);\n    let basec = 1;\n    assert_eq!(basec, 1);\n    \
+         assert_eq!(s.basec::util, 1);\n    assert_eq!(Vec::<u8>::new().len(), std::mem::size_of::<u8>());\n    \
+         assert_eq!($crate::a::f(), 1);\n    assert_eq!(Color::Red, Self::new());\n}",
+    );
 
     assert_eq!(found, refs(&[]));
 }
