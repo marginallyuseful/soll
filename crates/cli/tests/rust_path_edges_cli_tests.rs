@@ -1904,10 +1904,13 @@ fn rust_use_of_a_crate_path_in_an_item_macro_selects_the_test_for_a_change_of_th
 }
 
 #[test]
-fn rust_use_of_a_crate_relative_path_in_an_item_macro_does_not_select_the_unit_file() {
-    assert_change_selects_neither_task(
+fn rust_use_of_a_crate_relative_path_in_an_item_macro_selects_the_unit_file() {
+    assert_change_selects_both_tasks(
         &[
-            ("appa/src/lib.rs", "pub mod a;\npub mod helper;\nmod unit;\n"),
+            (
+                "appa/src/lib.rs",
+                "pub mod a;\npub mod helper;\nmod unit;\n",
+            ),
             (
                 "appa/src/unit.rs",
                 "cfg_x! {\n    use crate::a::f;\n}\n\n#[test]\nfn t() {\n    assert_eq!(f(), 3);\n}\n",
@@ -1933,17 +1936,17 @@ fn rust_local_module_named_like_a_crate_gives_an_edge_to_the_crate_in_a_macro() 
     );
 }
 
-fn assert_change_selects_neither_task(overrides: &[(&str, &str)], changed: &str, file: &str) {
+fn assert_change_selects_both_tasks(overrides: &[(&str, &str)], changed: &str, file: &str) {
     let repo = workspace(overrides);
     let default_task = selection(repo.path(), changed);
     let test_task = task_selection(repo.path(), changed);
     assert!(
-        !default_task.contains(file),
-        "default task: change of {changed} must not select {file}, selected: {default_task:?}"
+        default_task.contains(file),
+        "default task: change of {changed} must select {file}, selected: {default_task:?}"
     );
     assert!(
-        !test_task.contains(file),
-        "test task: change of {changed} must not select {file}, selected: {test_task:?}"
+        test_task.contains(file),
+        "test task: change of {changed} must select {file}, selected: {test_task:?}"
     );
 }
 
@@ -1972,4 +1975,115 @@ fn rust_path_in_a_macro_keeps_the_edge_of_main_when_another_reducer_resolves_the
             );
         }
     }
+}
+
+const HUB_FILES: [(&str, &str); 5] = [
+    (
+        "appa/src/lib.rs",
+        "pub mod a;\npub mod helper;\npub mod hub;\nmod unit;\n",
+    ),
+    (
+        "appa/src/hub/mod.rs",
+        "mod left;\nmod right;\npub use self::left::L;\npub use self::right::R;\npub struct D;\n",
+    ),
+    ("appa/src/hub/left.rs", "pub struct L;\n"),
+    ("appa/src/hub/right.rs", "pub struct R;\n"),
+    ("appa/src/unit.rs", ""),
+];
+
+const WRAPPED_USE: &str = "macro_rules! wrap {\n    ($($i:item)*) => { $($i)* };\n}\n\nwrap! {\n    use crate::hub::L;\n}\n\n#[test]\nfn t() {}\n";
+
+fn hub_selections(
+    unit_source: &str,
+    hub_mod_source: Option<&str>,
+    changed: &str,
+) -> [(&'static str, BTreeSet<String>); 2] {
+    let mut files: Vec<(&str, &str)> = HUB_FILES.to_vec();
+    for entry in &mut files {
+        if entry.0 == "appa/src/unit.rs" {
+            entry.1 = unit_source;
+        }
+        if let (Some(source), "appa/src/hub/mod.rs") = (hub_mod_source, entry.0) {
+            entry.1 = source;
+        }
+    }
+    let repo = workspace(&files);
+    [
+        ("default", selection(repo.path(), changed)),
+        ("test", task_selection(repo.path(), changed)),
+    ]
+}
+
+fn assert_hub_selection(
+    unit_source: &str,
+    hub_mod_source: Option<&str>,
+    changed: &str,
+    expected: bool,
+) {
+    let failures: Vec<String> = hub_selections(unit_source, hub_mod_source, changed)
+        .into_iter()
+        .filter(|(_, selected)| selected.contains("appa/src/unit.rs") != expected)
+        .map(|(task, selected)| format!("task {task}: selected {selected:?}"))
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "change of {changed}, expected unit.rs selected = {expected}: {failures:#?}"
+    );
+}
+
+#[test]
+fn rust_use_in_an_item_macro_selects_the_unit_for_a_change_of_the_file_that_names_the_item() {
+    assert_hub_selection(WRAPPED_USE, None, "appa/src/hub/left.rs", true);
+}
+
+#[test]
+fn rust_use_in_an_item_macro_does_not_select_the_unit_for_a_change_of_a_sibling_of_the_item() {
+    assert_hub_selection(WRAPPED_USE, None, "appa/src/hub/right.rs", false);
+}
+
+#[test]
+fn rust_use_in_an_item_macro_does_not_select_the_unit_for_a_change_of_the_hub_that_only_re_exports()
+{
+    assert_hub_selection(WRAPPED_USE, None, "appa/src/hub/mod.rs", false);
+}
+
+#[test]
+fn rust_use_in_an_item_macro_of_an_item_that_the_hub_defines_selects_the_unit_for_a_change_of_the_hub(
+) {
+    let unit = WRAPPED_USE.replace("crate::hub::L", "crate::hub::D");
+    assert_hub_selection(&unit, None, "appa/src/hub/mod.rs", true);
+}
+
+#[test]
+fn rust_use_in_an_item_macro_through_a_re_export_in_a_macro_selects_the_unit_for_a_change_of_the_source(
+) {
+    let hub = "wrap! {\n    mod left;\n    pub use self::left::L;\n}\nmod right;\npub use self::right::R;\n";
+    assert_hub_selection(WRAPPED_USE, Some(hub), "appa/src/hub/left.rs", true);
+}
+
+#[test]
+fn rust_use_in_an_item_macro_that_main_resolves_through_a_top_level_use_keeps_the_edge_to_the_hub()
+{
+    let unit = format!("use crate::hub::R;\n\n{WRAPPED_USE}");
+    assert_hub_selection(&unit, None, "appa/src/hub/mod.rs", true);
+}
+
+#[test]
+fn rust_use_in_an_item_macro_that_main_resolves_through_a_path_in_a_function_keeps_the_edge_to_the_hub(
+) {
+    let unit =
+        format!("fn f() -> usize {{\n    let _ = crate::hub::R;\n    0\n}}\n\n{WRAPPED_USE}");
+    assert_hub_selection(&unit, None, "appa/src/hub/mod.rs", true);
+}
+
+#[test]
+fn rust_path_in_a_macro_argument_that_is_not_an_item_list_adds_no_edge() {
+    let unit = "#[test]\nfn t() {\n    assert_eq!(crate::a::f(), 3);\n}\n";
+    assert_hub_selection(unit, None, "appa/src/a.rs", false);
+}
+
+#[test]
+fn rust_use_in_an_item_macro_of_a_missing_item_adds_no_edge() {
+    let unit = WRAPPED_USE.replace("crate::hub::L", "crate::hub::Missing");
+    assert_hub_selection(&unit, None, "appa/src/hub/left.rs", false);
 }

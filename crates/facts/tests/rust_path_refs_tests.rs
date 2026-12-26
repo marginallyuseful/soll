@@ -509,3 +509,41 @@ fn rust_tree_items_grow_linearly_with_the_nesting_depth_of_modules() {
         large / small
     );
 }
+
+#[test]
+fn rust_path_refs_record_a_crate_path_of_a_use_in_an_item_macro_with_a_macro_kind() {
+    let found = path_refs("wrap! {\n    use crate::hub::L;\n    use self::inner::M;\n}\n");
+    assert_eq!(
+        found,
+        refs(&[
+            ("crate::hub::L", "MacroCrateRelative"),
+            ("self::inner::M", "MacroSelfRelative"),
+        ])
+    );
+}
+
+#[test]
+fn rust_path_refs_record_no_macro_kind_for_an_argument_that_is_not_an_item_list() {
+    let found = path_refs("fn t() {\n    assert_eq!(crate::a::f(), 3);\n}\n");
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn rust_path_refs_record_a_use_in_an_item_macro_inside_an_item_macro() {
+    let found = path_refs("outer! {\n    inner! {\n        use crate::hub::L;\n    }\n}\n");
+    assert_eq!(found, refs(&[("crate::hub::L", "MacroCrateRelative")]));
+}
+
+#[test]
+fn rust_path_refs_stop_at_the_depth_limit_of_nested_item_macros() {
+    let mut source = String::new();
+    for _ in 0..40 {
+        source.push_str("m! {\n");
+    }
+    source.push_str("use crate::hub::L;\n");
+    for _ in 0..40 {
+        source.push_str("}\n");
+    }
+    let found = path_refs(&source);
+    assert!(found.len() <= 1, "{found:?}");
+}
