@@ -687,11 +687,13 @@ fn rust_crate_path_that_names_a_module_file_keeps_its_edge_and_adds_no_crate_roo
 const PACKAGE_MANIFEST: &str =
     "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
 
-fn package_layouts() -> Vec<(
+type Layout = (
     &'static str,
     &'static str,
     Vec<(&'static str, &'static str)>,
-)> {
+);
+
+fn package_layouts() -> Vec<Layout> {
     vec![
         (
             "single root package",
