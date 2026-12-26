@@ -1285,3 +1285,35 @@ fn a_wrapped_macro_include_still_selects_the_invoker_that_calls_the_macro_by_nam
         "src/u.rs",
     );
 }
+
+const EXPORTED_LOAD: (&str, &str) = (
+    "src/d.rs",
+    "#[macro_export]\nmacro_rules! load {\n    ($k:expr) => {\n        (include_str!(\"real.txt\"), $k)\n    };\n}\n",
+);
+
+fn alias_in_another_scope_fixture(b: &str) -> [(&str, &str); 6] {
+    [
+        MANIFEST,
+        ("src/lib.rs", "mod d;\nmod b;\n"),
+        EXPORTED_LOAD,
+        ("src/b.rs", b),
+        ("src/real.txt", "one\n"),
+        ("src/x.txt", "x\n"),
+    ]
+}
+
+#[test]
+fn a_call_of_a_macro_with_the_name_of_an_include_alias_in_another_module_selects_the_caller() {
+    let fixture = alias_in_another_scope_fixture(
+        "pub mod m {\n    use std::include_str as load;\n    pub const A: &str = load!(\"x.txt\");\n}\npub mod n {\n    use crate::load;\n    pub const B: (&str, &str) = load!(\"k\");\n}\n",
+    );
+    assert_selects(&fixture, "src/real.txt", "src/b.rs");
+}
+
+#[test]
+fn a_call_of_a_macro_with_the_name_of_an_include_alias_in_a_function_body_selects_the_caller() {
+    let fixture = alias_in_another_scope_fixture(
+        "pub mod m {\n    pub fn a() -> &'static str {\n        use std::include_str as load;\n        load!(\"x.txt\")\n    }\n}\npub mod n {\n    use crate::load;\n    pub const B: (&str, &str) = load!(\"k\");\n}\n",
+    );
+    assert_selects(&fixture, "src/real.txt", "src/b.rs");
+}

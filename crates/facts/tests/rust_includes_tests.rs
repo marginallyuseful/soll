@@ -274,3 +274,30 @@ fn an_include_in_a_macro_defined_in_a_macro_call_is_also_an_include_of_the_file(
         Some("include_str")
     );
 }
+
+#[test]
+fn a_call_of_an_include_alias_is_also_a_call_of_the_macro_with_that_name() {
+    let source = "mod m {\n    use std::include_str as load;\n    const A: &str = load!(\"x.txt\");\n}\nmod n {\n    use crate::load;\n    const B: (&str, &str) = load!(\"k\");\n}\n";
+    assert_eq!(
+        includes(source),
+        entries(&[
+            ("Relative:k", "include_str"),
+            ("Relative:x.txt", "include_str")
+        ])
+    );
+    assert_eq!(calls(source), entries(&[("Call:load", "load")]));
+}
+
+#[test]
+fn a_call_of_an_include_alias_in_a_macro_body_is_also_a_call_of_that_name() {
+    let source = "use std::include_str as load;\nmacro_rules! outer {\n    () => {\n        load!(\"x.txt\")\n    };\n}\n";
+    let found = includes(source);
+    assert_eq!(
+        found.get("Macro:outer:Relative:x.txt").map(String::as_str),
+        Some("include_str")
+    );
+    assert_eq!(
+        found.get("Macro:outer:Call:load").map(String::as_str),
+        Some("load")
+    );
+}
