@@ -734,9 +734,7 @@ fn heredoc_operator(chars: &[char], start: usize) -> Option<(usize, String, bool
         .get(index)
         .copied()
         .filter(|c| matches!(c, '\'' | '"'));
-    if quote.is_some() {
-        index += 1;
-    } else if chars.get(index) == Some(&'\\') {
+    if quote.is_some() || chars.get(index) == Some(&'\\') {
         index += 1;
     }
     while let Some(c) = chars.get(index) {
