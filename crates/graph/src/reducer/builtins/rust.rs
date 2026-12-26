@@ -501,6 +501,18 @@ impl SpecifierReducer for RustReducer {
                 }
             }
         }
+        if request.kind == RustImportKind::ModDeclaration
+            && request.path_overrides.iter().any(Option::is_none)
+        {
+            let main = self.main_candidate(&request, ctx);
+            for candidate in main.iter().chain(&candidates) {
+                if let Some(file_id) = included_mod_alternative(&request, candidate, ctx) {
+                    if !found.contains(&file_id) {
+                        found.push(file_id);
+                    }
+                }
+            }
+        }
         found
     }
 }
@@ -719,16 +731,7 @@ impl RustReducer {
             ModuleFolder::OfDeclaringFile => Arc::default(),
             ModuleFolder::OfLoadingFile => Arc::clone(self.path_loaded_files(ctx)),
         };
-        let resolver = RustResolver::new(
-            candidate.info.crate_root.clone(),
-            candidate.info.crate_src_dir.clone(),
-            Arc::clone(&candidate.workspace_crates),
-            DepScope::Prod,
-        )
-        .with_target_roots(candidate.info.target_roots.clone())
-        .with_path_loaded_files(path_loaded_files);
-
-        match resolver.resolve_with_kind(
+        match candidate_resolver(candidate, path_loaded_files).resolve_with_kind(
             &request.module_path,
             &request.from_abs,
             request.kind,
@@ -736,20 +739,61 @@ impl RustReducer {
             ctx.interner,
             ctx.vfs,
         ) {
-            Ok(soll_resolver::types::ResolvedModule::Source { path, .. }) => {
-                let normalized = normalize_path(&path);
-                match RootRelativePath::from_absolute(&normalized, ctx.root) {
-                    Some(rel) => {
-                        let file_id = FileId::from_root_relative(&rel, ctx.interner);
-                        SpecifierResolution::Resolved { file_id }
-                    }
-                    None => SpecifierResolution::Unresolved,
-                }
-            }
-            Ok(soll_resolver::types::ResolvedModule::External { package_name }) => {
-                SpecifierResolution::External { package_name }
-            }
+            Ok(resolved) => source_resolution(resolved, ctx),
             Err(_) => SpecifierResolution::Unresolved,
+        }
+    }
+}
+
+fn included_mod_alternative(
+    request: &Request,
+    candidate: &Candidate,
+    ctx: &mut ReducerContext<'_>,
+) -> Option<FileId> {
+    let resolved = candidate_resolver(candidate, Arc::default())
+        .included_mod_declaration_alternative(
+            &request.module_path,
+            &request.from_abs,
+            ctx.interner,
+            ctx.vfs,
+        )?;
+    match source_resolution(resolved, ctx) {
+        SpecifierResolution::Resolved { file_id } => Some(file_id),
+        _ => None,
+    }
+}
+
+fn candidate_resolver(
+    candidate: &Candidate,
+    path_loaded_files: Arc<HashSet<PathBuf>>,
+) -> RustResolver {
+    RustResolver::new(
+        candidate.info.crate_root.clone(),
+        candidate.info.crate_src_dir.clone(),
+        Arc::clone(&candidate.workspace_crates),
+        DepScope::Prod,
+    )
+    .with_target_roots(candidate.info.target_roots.clone())
+    .with_path_loaded_files(path_loaded_files)
+}
+
+fn source_resolution(
+    resolved: soll_resolver::types::ResolvedModule,
+    ctx: &mut ReducerContext<'_>,
+) -> SpecifierResolution {
+    match resolved {
+        soll_resolver::types::ResolvedModule::Source { path, .. } => {
+            let normalized = normalize_path(&path);
+            match RootRelativePath::from_absolute(&normalized, ctx.root) {
+                Some(rel) => {
+                    let file_id = FileId::from_root_relative(&rel, ctx.interner);
+                    SpecifierResolution::Resolved { file_id }
+                }
+                None => SpecifierResolution::Unresolved,
+            }
+        }
+        soll_resolver::types::ResolvedModule::External { package_name } => {
+            SpecifierResolution::External { package_name }
         }
     }
 }

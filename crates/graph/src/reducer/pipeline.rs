@@ -472,24 +472,24 @@ impl Pipeline {
                     .keeps_inline_type_imports(&ctx.root.join(&from_path), ctx.vfs);
             let erased_by_compiler = is_type_only || (all_specifiers_type && !inline_kept);
 
-            let mut extra_targets = match winner_name.as_deref() {
-                Some(winner) => {
-                    if !extra_cache.contains_key(key_buf.as_str()) {
-                        let found = self
-                            .specifier_reducers
-                            .iter()
-                            .find(|reducer| reducer.name() == winner)
-                            .map(|reducer| reducer.extra_resolutions(&specifier, &from_path, ctx))
-                            .unwrap_or_default();
-                        extra_cache.insert(key_buf.clone(), found);
+            if !extra_cache.contains_key(key_buf.as_str()) {
+                let mut found: Vec<FileId> = Vec::new();
+                for reducer in self.specifier_reducers.iter().filter(|reducer| {
+                    winner_name.as_deref() == Some(reducer.name())
+                        || reducer.adds_edges_beside_any_resolution()
+                }) {
+                    for target in reducer.extra_resolutions(&specifier, &from_path, ctx) {
+                        if !found.contains(&target) {
+                            found.push(target);
+                        }
                     }
-                    extra_cache
-                        .get(key_buf.as_str())
-                        .cloned()
-                        .unwrap_or_default()
                 }
-                None => Vec::new(),
-            };
+                extra_cache.insert(key_buf.clone(), found);
+            }
+            let mut extra_targets = extra_cache
+                .get(key_buf.as_str())
+                .cloned()
+                .unwrap_or_default();
             if let Some(root_target) =
                 root_target_of_dot_specifier(&specifier, &from_path, &resolution, ctx)
             {

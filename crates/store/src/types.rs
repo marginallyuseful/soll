@@ -83,9 +83,15 @@ use serde::{Deserialize, Serialize};
 ///   Facts and graphs of v33 are discarded.
 /// - v35: The `rust.path_override` fact has the path of a `#[cfg_attr(<cfg>, path = "...")]`
 ///   attribute. Facts and graphs of v34 are discarded.
+/// - v36: A Rust `macro_rules!` body records each call of another macro, also in a macro_rules
+///   inside a macro call, and an include in such a macro_rules is also an include of the file that
+///   holds the macro call. A call of an include alias is also a call of the macro with that name.
+///   Facts and graphs of v35 are discarded.
+/// - v37: The generated file of a SvelteKit route, a Nuxt ESLint config or a Prisma client has an edge to the
+///   files that generate it. Facts and graphs of v36 are discarded.
 /// - v38: A `./` specifier resolves from the folder of the importing file, then through the
 ///   `rootDirs` of its governing tsconfig or jsconfig. The edge to the repository-root file stays
-///   until a file next to the importer takes the specifier. Resolutions and graphs of v35 are
+///   until a file next to the importer takes the specifier. Resolutions and graphs of v37 are
 ///   discarded.
 pub const CACHE_SCHEMA_VERSION: u32 = 38;
 
