@@ -138,6 +138,54 @@ fn css_import_review_vitest_off_stylesheet_listed_after_the_test_keeps_the_packa
     lockfile_bump_selects_the_test("src/m.css", "src/a.test.ts");
 }
 
+fn token_edit_selects_the_script(stylesheet: &str) {
+    let repository = synthetic_repository(&[
+        (
+            "soll.toml",
+            "[plugins]\nvitest = false\n\n[resolve]\nfile-relative = false\n",
+        ),
+        (
+            "tsconfig.json",
+            r#"{"compilerOptions":{"baseUrl":".","paths":{"theme":["tokens/theme.ts"]}}}"#,
+        ),
+        ("tokens/theme.ts", "export const theme = 1;\n"),
+        ("src/m.test.ts", "import 'theme';\n"),
+        (stylesheet, "@import \"theme\";\n"),
+    ]);
+    commit_change(
+        repository.path(),
+        &[("tokens/theme.ts", "export const theme = 2;\n")],
+    );
+
+    let run = run_soll(
+        repository.path(),
+        &[
+            "affected",
+            "--base",
+            "HEAD~1",
+            "--task",
+            "test",
+            "--no-cache",
+        ],
+    );
+
+    assert!(
+        paths(&run).contains(&"src/m.test.ts".to_owned()),
+        "{stylesheet} beside src/m.test.ts: {:?}",
+        paths(&run)
+    );
+}
+
+#[test]
+fn css_import_review_file_relative_off_stylesheet_listed_before_the_test_keeps_the_tsconfig_edge() {
+    token_edit_selects_the_script("src/a.css");
+}
+
+#[test]
+fn css_import_review_file_relative_off_stylesheet_listed_after_the_test_keeps_the_tsconfig_edge() {
+    token_edit_selects_the_script("src/z.css");
+}
+
 #[test]
 fn css_import_review_style_only_workspace_package_gives_no_diagnostic() {
     let repository = synthetic_repository(&[
