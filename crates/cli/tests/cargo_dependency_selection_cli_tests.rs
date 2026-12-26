@@ -1393,6 +1393,39 @@ fn rule3_a_dependent_that_reads_cargo_metadata_is_selected_for_the_version_of_a_
 }
 
 #[test]
+fn rule3_a_dependent_that_runs_cargo_without_metadata_is_not_selected_for_the_version_of_a_member()
+{
+    selects_from(
+        &[
+            without_reader(COREL_LIB),
+            edit(
+                APP_LIB,
+                VERSION_READER,
+                "pub fn build() {\n    std::process::Command::new(\"cargo\").arg(\"build\").output().unwrap();\n}\n",
+            ),
+        ],
+        &corelib_version_bump(),
+        &[],
+    );
+}
+
+#[test]
+fn rule3_a_dependent_that_reads_the_lock_file_is_selected_for_the_version_of_a_member() {
+    selects_from(
+        &[
+            without_reader(COREL_LIB),
+            edit(
+                APP_LIB,
+                VERSION_READER,
+                "pub fn lock() -> String {\n    std::fs::read_to_string(\"../../Cargo.lock\").unwrap()\n}\n",
+            ),
+        ],
+        &corelib_version_bump(),
+        &["app"],
+    );
+}
+
+#[test]
 fn rule3_reader_env_of_the_package_version() {
     corelib_bump_selects_with_reader(VERSION_READER);
 }
