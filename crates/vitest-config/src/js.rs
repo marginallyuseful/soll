@@ -28,7 +28,7 @@ use oxc_ast::ast::{Argument, ArrayExpressionElement, Expression, ObjectPropertyK
 
 use crate::types::{
     AliasEntry, ConfigFileRef, ConfigOption, SkipReason, SkippedConfigKey, VitestConfig,
-    VitestWorkspace, DEFAULT_EXCLUDE, DEFAULT_INCLUDE,
+    VitestWorkspace, DEFAULT_EXCLUDE, DEFAULT_INCLUDE, OPEN_INCLUDE,
 };
 
 /// Extract Vitest configuration metadata from a parsed JS/TS AST.
@@ -48,9 +48,135 @@ use crate::types::{
 /// AST. This prevents non-config files from producing spurious `VitestConfig`
 /// annotations when the collector runs on all TypeScript files.
 pub fn parse_js<'a>(program: &'a oxc_ast::ast::Program<'a>) -> Option<VitestConfig> {
-    let config_expr = find_config_expression(program)?;
+    let consts = collect_consts(program);
+    let Some(config_expr) = find_config_expression(program) else {
+        return unreadable_default_refs(program, &consts).map(open_config);
+    };
 
-    Some(config_project(config_expr).map_or_else(empty_config, |project| project.config))
+    Some(config_project(config_expr, &consts).map_or_else(empty_config, |project| project.config))
+}
+
+pub fn parse_imported_module(source: &str, file_name: &str, export: &str) -> Option<VitestConfig> {
+    let allocator = oxc_allocator::Allocator::default();
+    let source_type = oxc_span::SourceType::from_path(file_name).ok()?;
+    let parsed = oxc_parser::Parser::new(&allocator, source, source_type).parse();
+    if parsed.panicked {
+        return None;
+    }
+    let program = parsed.program;
+    let consts = collect_consts(&program);
+    let expr = if export == "default" {
+        match find_config_expression(&program) {
+            Some(expr) => expr,
+            None => return unreadable_default_refs(&program, &consts).map(open_config),
+        }
+    } else {
+        find_named_export(&program, export)?
+    };
+    Some(config_project(expr, &consts).map_or_else(empty_config, |project| project.config))
+}
+
+fn find_named_export<'a, 'b>(
+    program: &'b oxc_ast::ast::Program<'a>,
+    export: &str,
+) -> Option<&'b Expression<'a>> {
+    let local = program
+        .body
+        .iter()
+        .find_map(|stmt| match stmt {
+            Statement::ExportNamedDeclaration(declaration) if declaration.source.is_none() => {
+                declaration
+                    .specifiers
+                    .iter()
+                    .find(|specifier| specifier.exported.name() == export)
+                    .map(|specifier| specifier.local.name().to_string())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| export.to_owned());
+    program.body.iter().find_map(|stmt| {
+        let declaration = match stmt {
+            Statement::VariableDeclaration(declaration) => Some(&**declaration),
+            Statement::ExportNamedDeclaration(export) => match &export.declaration {
+                Some(oxc_ast::ast::Declaration::VariableDeclaration(declaration)) => {
+                    Some(&**declaration)
+                }
+                _ => None,
+            },
+            _ => None,
+        }?;
+        declaration.declarations.iter().find_map(|declarator| {
+            let binding = declarator.id.get_binding_identifier()?;
+            if binding.name.as_str() == local {
+                declarator.init.as_ref()
+            } else {
+                None
+            }
+        })
+    })
+}
+
+fn unreadable_default_refs(
+    program: &oxc_ast::ast::Program<'_>,
+    consts: &Consts,
+) -> Option<Vec<ConfigFileRef>> {
+    if let Some(raw) = find_raw_config_expression(program) {
+        return Some(imported_ref(raw, consts).into_iter().collect());
+    }
+    program.body.iter().find_map(|stmt| {
+        let Statement::ExportNamedDeclaration(export) = stmt else {
+            return None;
+        };
+        let specifier = export
+            .specifiers
+            .iter()
+            .find(|specifier| specifier.exported.name() == "default")?;
+        let local = specifier.local.name().to_string();
+        let file_ref = match &export.source {
+            Some(source) => config_file_ref(source.value.to_string(), local),
+            None => {
+                let (module, export) = consts.imports.get(&local)?;
+                config_file_ref(module.clone(), export.clone())
+            }
+        };
+        Some(vec![file_ref])
+    })
+}
+
+fn config_file_ref(specifier: String, export: String) -> ConfigFileRef {
+    ConfigFileRef {
+        option: ConfigOption::ImportedConfig { export },
+        specifier,
+    }
+}
+
+fn imported_ref(expr: &Expression<'_>, consts: &Consts) -> Option<ConfigFileRef> {
+    let Expression::Identifier(id) = peel_type_wrappers(expr) else {
+        return None;
+    };
+    let (module, export) = consts.imports.get(id.name.as_str())?;
+    Some(config_file_ref(module.clone(), export.clone()))
+}
+
+fn imported_part(file_ref: ConfigFileRef) -> ExtractedProject {
+    let mut part = unknown_part();
+    part.config.file_refs.push(file_ref);
+    part
+}
+
+fn open_pattern_note(option: &str) -> SkippedConfigKey {
+    SkippedConfigKey {
+        option: option.to_string(),
+        reason: SkipReason::OpenPattern,
+    }
+}
+
+fn open_config(file_refs: Vec<ConfigFileRef>) -> VitestConfig {
+    let mut config = empty_config();
+    append_missing(&mut config.include, &[OPEN_INCLUDE.to_string()]);
+    config.skipped.push(open_pattern_note("default"));
+    config.file_refs = file_refs;
+    config
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -59,11 +185,14 @@ enum Combine {
     Merge,
 }
 
-fn config_project(expr: &Expression<'_>) -> Option<ExtractedProject> {
+fn config_project(expr: &Expression<'_>, consts: &Consts) -> Option<ExtractedProject> {
     let expr = peel_parens(expr);
     let expr = peel_parens(unwrap_define_call(expr, "defineConfig").unwrap_or(expr));
+    if let Some(file_ref) = imported_ref(expr, consts) {
+        return Some(imported_part(file_ref));
+    }
     if let Some(obj) = unwrap_to_object(expr) {
-        return Some(extract_project(obj));
+        return Some(extract_project(obj, consts));
     }
     let (parts, mode, may_return_nothing) = match expr {
         Expression::ArrowFunctionExpression(arrow) => {
@@ -101,7 +230,10 @@ fn config_project(expr: &Expression<'_>) -> Option<ExtractedProject> {
     let mut project = combine(
         parts
             .into_iter()
-            .map(|part| part.and_then(config_project).unwrap_or_else(unknown_part))
+            .map(|part| {
+                part.and_then(|expr| config_project(expr, consts))
+                    .unwrap_or_else(unknown_part)
+            })
             .chain(may_return_nothing.then(nothing_returned_part)),
         mode,
     )?;
@@ -333,7 +465,7 @@ pub fn parse_workspace_js(program: &oxc_ast::ast::Program<'_>) -> Option<VitestW
         }
     };
 
-    Some(extract_workspace_from_array(arr))
+    Some(extract_workspace_from_array(arr, &collect_consts(program)))
 }
 
 /// Unwrap an expression to its inner `ArrayExpression`.
@@ -360,7 +492,10 @@ fn unwrap_to_array<'a, 'b>(
 /// - **SpreadElement:** recorded in [`VitestWorkspace::skipped`] as [`SkipReason::SpreadElement`].
 /// - **Anything else:** recorded in [`VitestWorkspace::skipped`] with the appropriate
 ///   [`SkipReason`] (template literal vs computed value).
-fn extract_workspace_from_array(arr: &oxc_ast::ast::ArrayExpression<'_>) -> VitestWorkspace {
+fn extract_workspace_from_array(
+    arr: &oxc_ast::ast::ArrayExpression<'_>,
+    consts: &Consts,
+) -> VitestWorkspace {
     let mut project_globs: Vec<String> = Vec::new();
     let mut inline_projects: Vec<VitestConfig> = Vec::new();
     let mut skipped: Vec<SkippedConfigKey> = Vec::new();
@@ -382,7 +517,7 @@ fn extract_workspace_from_array(arr: &oxc_ast::ast::ArrayExpression<'_>) -> Vite
                     }
                     // Try as an object expression (inline config)
                     if let Some(obj) = unwrap_to_object(expr) {
-                        inline_projects.push(extract_from_object(obj));
+                        inline_projects.push(extract_from_object(obj, consts));
                         continue;
                     }
                     // Non-extractable: record skip with appropriate reason
@@ -655,8 +790,8 @@ fn test_base_dir_values(test_obj: &oxc_ast::ast::ObjectExpression<'_>) -> Vec<Op
         .collect()
 }
 
-fn extract_from_object(obj: &oxc_ast::ast::ObjectExpression<'_>) -> VitestConfig {
-    extract_project(obj).config
+fn extract_from_object(obj: &oxc_ast::ast::ObjectExpression<'_>, consts: &Consts) -> VitestConfig {
+    extract_project(obj, consts).config
 }
 
 /// Extract Vitest config from the top-level config object.
@@ -665,7 +800,7 @@ fn extract_from_object(obj: &oxc_ast::ast::ObjectExpression<'_>) -> VitestConfig
 /// sub-objects. Test-related options are extracted from the `test` property,
 /// while `resolve.alias` is extracted from the `resolve` property. Spread
 /// elements at the top level are recorded as skipped entries.
-fn extract_project(obj: &oxc_ast::ast::ObjectExpression<'_>) -> ExtractedProject {
+fn extract_project(obj: &oxc_ast::ast::ObjectExpression<'_>, consts: &Consts) -> ExtractedProject {
     let mut file_refs: Vec<ConfigFileRef> = Vec::new();
     let mut skipped: Vec<SkippedConfigKey> = Vec::new();
     let mut include: Option<Vec<String>> = None;
@@ -706,6 +841,7 @@ fn extract_project(obj: &oxc_ast::ast::ObjectExpression<'_>) -> ExtractedProject
                             base_dir_values.extend(test_base_dir_values(test_obj));
                             extract_test_options(
                                 test_obj,
+                                consts,
                                 &mut file_refs,
                                 &mut skipped,
                                 &mut include,
@@ -770,6 +906,7 @@ fn extract_project(obj: &oxc_ast::ast::ObjectExpression<'_>) -> ExtractedProject
 #[allow(clippy::too_many_arguments)]
 fn extract_test_options(
     obj: &oxc_ast::ast::ObjectExpression<'_>,
+    consts: &Consts,
     file_refs: &mut Vec<ConfigFileRef>,
     skipped: &mut Vec<SkippedConfigKey>,
     include: &mut Option<Vec<String>>,
@@ -849,12 +986,12 @@ fn extract_test_options(
 
                     // ── glob pattern fields ──────────────────────────────
                     "include" => {
-                        *include = Some(extract_include_patterns(&p.value));
+                        *include = Some(extract_include_patterns(&p.value, consts, skipped));
                     }
                     "exclude" => {
                         *exclude = Some(extract_plain_string_array(&p.value));
                     }
-                    "projects" => extract_projects(&p.value, projects, skipped),
+                    "projects" => extract_projects(&p.value, consts, projects, skipped),
                     "includeSource" => {
                         *include_source = extract_plain_string_array(&p.value);
                     }
@@ -903,6 +1040,7 @@ fn extract_test_options(
 
 fn extract_projects(
     expr: &Expression<'_>,
+    consts: &Consts,
     projects: &mut Vec<ExtractedProject>,
     skipped: &mut Vec<SkippedConfigKey>,
 ) {
@@ -922,7 +1060,7 @@ fn extract_projects(
                 };
                 let entry = unwrap_define_call(entry, "defineProject").unwrap_or(entry);
                 if let Some(obj) = unwrap_to_object(entry) {
-                    projects.push(extract_project(obj));
+                    projects.push(extract_project(obj, consts));
                 } else if try_extract_static_string(entry).is_some() {
                     skip_project(SkipReason::ProjectPath, projects, skipped);
                 } else {
@@ -1305,15 +1443,27 @@ fn extract_string_array_valued(
     }
 }
 
-/// Extract a plain array of strings from an expression (for `include`, `exclude`, etc.).
-///
-/// Returns an empty vec if the expression is not an array. Non-string elements
-/// within the array are silently skipped.
-fn extract_include_patterns(expr: &Expression<'_>) -> Vec<String> {
+fn extract_include_patterns(
+    expr: &Expression<'_>,
+    consts: &Consts,
+    skipped: &mut Vec<SkippedConfigKey>,
+) -> Vec<String> {
     let mut patterns = extract_plain_string_array(expr);
     let is_static = matches!(expr, Expression::ArrayExpression(arr)
         if arr.elements.iter().all(|elem| elem.as_expression().is_some_and(|e| try_extract_static_string(e).is_some())));
     if !is_static {
+        let value = pattern_value(expr, consts, 0);
+        append_missing(&mut patterns, &value.patterns);
+        let named_or_listed = matches!(
+            peel_type_wrappers(expr),
+            Expression::Identifier(_)
+                | Expression::ArrayExpression(_)
+                | Expression::ConditionalExpression(_)
+        );
+        if value.open && named_or_listed {
+            append_missing(&mut patterns, &[OPEN_INCLUDE.to_string()]);
+            skipped.push(open_pattern_note("include"));
+        }
         append_missing(&mut patterns, &default_include());
     }
     patterns
@@ -1363,6 +1513,158 @@ fn map_environment(s: &str) -> Option<String> {
         "edge-runtime" => Some("@edge-runtime/vm".to_string()),
         other => Some(format!("vitest-environment-{other}")),
     }
+}
+
+const CONST_DEPTH_LIMIT: usize = 16;
+
+#[derive(Clone, Default)]
+struct PatternValue {
+    patterns: Vec<String>,
+    open: bool,
+}
+
+#[derive(Default)]
+struct Consts {
+    values: std::collections::HashMap<String, PatternValue>,
+    imports: std::collections::HashMap<String, ConfigOptionRef>,
+}
+
+type ConfigOptionRef = (String, String);
+
+fn collect_consts(program: &oxc_ast::ast::Program<'_>) -> Consts {
+    let mut consts = Consts::default();
+    for stmt in &program.body {
+        if let Statement::ImportDeclaration(import) = stmt {
+            if import.import_kind.is_type() {
+                continue;
+            }
+            let module = import.source.value.to_string();
+            for specifier in import.specifiers.iter().flatten() {
+                use oxc_ast::ast::ImportDeclarationSpecifier as Specifier;
+                match specifier {
+                    Specifier::ImportDefaultSpecifier(default)
+                        if !default.local.name.is_empty() =>
+                    {
+                        consts.imports.insert(
+                            default.local.name.to_string(),
+                            (module.clone(), "default".to_owned()),
+                        );
+                    }
+                    Specifier::ImportSpecifier(named) if !named.import_kind.is_type() => {
+                        consts.imports.insert(
+                            named.local.name.to_string(),
+                            (module.clone(), named.imported.name().to_string()),
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let declaration = match stmt {
+            Statement::VariableDeclaration(decl) => Some(&**decl),
+            Statement::ExportNamedDeclaration(export) => match &export.declaration {
+                Some(oxc_ast::ast::Declaration::VariableDeclaration(decl)) => Some(&**decl),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(decl) = declaration else {
+            continue;
+        };
+        if decl.kind != oxc_ast::ast::VariableDeclarationKind::Const {
+            continue;
+        }
+        for declarator in &decl.declarations {
+            let (Some(binding), Some(init)) =
+                (declarator.id.get_binding_identifier(), &declarator.init)
+            else {
+                continue;
+            };
+            let value = pattern_value(init, &consts, 0);
+            consts.values.insert(binding.name.to_string(), value);
+        }
+    }
+    consts
+}
+
+fn peel_type_wrappers<'a, 'b>(expr: &'b Expression<'a>) -> &'b Expression<'a> {
+    match expr {
+        Expression::ParenthesizedExpression(inner) => peel_type_wrappers(&inner.expression),
+        Expression::TSAsExpression(inner) => peel_type_wrappers(&inner.expression),
+        Expression::TSSatisfiesExpression(inner) => peel_type_wrappers(&inner.expression),
+        Expression::TSNonNullExpression(inner) => peel_type_wrappers(&inner.expression),
+        _ => expr,
+    }
+}
+
+fn pattern_value(expr: &Expression<'_>, consts: &Consts, depth: usize) -> PatternValue {
+    let open = PatternValue {
+        patterns: Vec::new(),
+        open: true,
+    };
+    if depth > CONST_DEPTH_LIMIT {
+        return open;
+    }
+    let expr = peel_type_wrappers(expr);
+    if let Some(pattern) = try_extract_static_string(expr) {
+        return PatternValue {
+            patterns: vec![pattern],
+            open: false,
+        };
+    }
+    match expr {
+        Expression::StaticMemberExpression(member)
+            if member.property.name.as_str() == "include"
+                && is_config_defaults(&member.object, consts) =>
+        {
+            PatternValue {
+                patterns: default_include(),
+                open: false,
+            }
+        }
+        Expression::Identifier(id) => consts.values.get(id.name.as_str()).cloned().unwrap_or(open),
+        Expression::ConditionalExpression(cond) => {
+            let mut value = pattern_value(&cond.consequent, consts, depth + 1);
+            let other = pattern_value(&cond.alternate, consts, depth + 1);
+            append_missing(&mut value.patterns, &other.patterns);
+            value.open |= other.open;
+            value
+        }
+        Expression::ArrayExpression(arr) => {
+            let mut value = PatternValue::default();
+            for elem in &arr.elements {
+                let part = match elem {
+                    ArrayExpressionElement::SpreadElement(spread) => {
+                        pattern_value(&spread.argument, consts, depth + 1)
+                    }
+                    ArrayExpressionElement::Elision(_) => continue,
+                    _ => match elem.as_expression() {
+                        Some(inner) => pattern_value(inner, consts, depth + 1),
+                        None => PatternValue {
+                            patterns: Vec::new(),
+                            open: true,
+                        },
+                    },
+                };
+                append_missing(&mut value.patterns, &part.patterns);
+                value.open |= part.open;
+            }
+            value
+        }
+        _ => open,
+    }
+}
+
+fn is_config_defaults(object: &Expression<'_>, consts: &Consts) -> bool {
+    let Expression::Identifier(id) = peel_type_wrappers(object) else {
+        return false;
+    };
+    consts
+        .imports
+        .get(id.name.as_str())
+        .is_some_and(|(module, export)| {
+            export == "configDefaults" && matches!(module.as_str(), "vitest/config" | "vitest")
+        })
 }
 
 /// Return Vitest's default `include` globs as owned strings.
