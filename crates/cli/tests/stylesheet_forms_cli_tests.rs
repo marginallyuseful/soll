@@ -735,3 +735,45 @@ fn a_literal_value_of_a_preprocessor_options_property_gives_no_warning() {
         }
     }
 }
+
+#[test]
+fn a_member_access_of_the_preprocessor_options_in_a_vite_named_config_gives_a_warning() {
+    let configs = [
+        "const c: any = { css: {} };\nc.css.preprocessorOptions.scss = { loadPaths: ['styles'] };\nexport default c;\n",
+        "const c: any = { css: {} };\nc.css.preprocessorOptions!.scss.loadPaths = ['styles'];\nexport default c;\n",
+        "declare const preprocessorOptions: any;\npreprocessorOptions!.scss.loadPaths = ['styles'];\nexport default {};\n",
+        "const c: any = { css: {} };\nObject.assign(c.css.preprocessorOptions, { scss: { loadPaths: ['styles'] } });\nexport default c;\n",
+        "const c: any = { css: {} };\nconst po = c.css.preprocessorOptions;\npo.scss = { loadPaths: ['styles'] };\nexport default c;\n",
+        "const c: any = { css: {} };\n(c.css.preprocessorOptions as any) = { scss: { loadPaths: ['styles'] } };\nexport default c;\n",
+        "declare const shared: any;\nexport default { css: makeCss(shared.preprocessorOptions) };\n",
+        "declare const shared: any;\nconst { preprocessorOptions } = shared.css;\nexport default {};\n",
+    ];
+    let mut misses = Vec::new();
+    for name in ["vite.unit.config.ts", "vitest.unit.config.ts"] {
+        for source in configs {
+            for (task, warnings) in config_case((name, source)) {
+                if warnings.matches(name).count() != 1 {
+                    misses.push(format!("{name} {task:?} {source}: {warnings}"));
+                }
+            }
+        }
+    }
+    assert!(misses.is_empty(), "no warning in:\n{}", misses.join("\n"));
+}
+
+#[test]
+fn a_literal_assignment_to_the_preprocessor_options_in_a_vite_named_config_gives_no_warning() {
+    let configs = [
+        "const c: any = { css: {} };\nc.css.preprocessorOptions = true;\nexport default c;\n",
+        "const c: any = { css: {} };\n(c.css.preprocessorOptions as any) = null;\nexport default c;\n",
+    ];
+    for source in configs {
+        for (task, warnings) in config_case(("vite.unit.config.ts", source)) {
+            assert_eq!(
+                warnings.matches("preprocessorOptions").count(),
+                0,
+                "{source} {task:?}: {warnings}"
+            );
+        }
+    }
+}

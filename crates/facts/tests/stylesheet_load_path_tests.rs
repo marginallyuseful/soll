@@ -106,3 +106,38 @@ fn only_code_names_preprocessor_options() {
         "export default [{ css: { 'preprocessorOptions': shared } }];\n"
     ));
 }
+
+#[test]
+fn a_member_access_of_preprocessor_options_in_a_vite_named_config_names_it() {
+    let named = |source: &str| names_preprocessor_options("vite.unit.config.ts", source);
+    let missed = [
+        "c.css.preprocessorOptions.scss = { loadPaths: ['styles'] };\n",
+        "c.css.preprocessorOptions!.scss.loadPaths = ['styles'];\n",
+        "preprocessorOptions!.scss.loadPaths = ['styles'];\n",
+        "Object.assign(c.css.preprocessorOptions, { scss: {} });\n",
+        "const po = c.css.preprocessorOptions;\npo.scss = {};\n",
+        "(c.css.preprocessorOptions as any) = { scss: {} };\n",
+        "export default { css: makeCss(shared.preprocessorOptions) };\n",
+        "export default { css: makeCss(shared['preprocessorOptions']) };\n",
+        "const po = c.css?.preprocessorOptions;\n",
+        "const { preprocessorOptions } = shared.css;\n",
+        "const { preprocessorOptions: po } = shared.css;\n",
+    ]
+    .into_iter()
+    .filter(|source| !named(source))
+    .collect::<Vec<_>>();
+    assert!(missed.is_empty(), "not named: {missed:?}");
+}
+
+#[test]
+fn a_literal_assignment_through_a_wrapper_does_not_name_preprocessor_options() {
+    let named = |source: &str| names_preprocessor_options("vite.unit.config.ts", source);
+    for source in [
+        "c.css.preprocessorOptions = true;\n",
+        "(c.css.preprocessorOptions as any) = null;\n",
+        "c.css.preprocessorOptions! = 'x';\n",
+        "c.css['preprocessorOptions'] = 1;\n",
+    ] {
+        assert!(!named(source), "{source}");
+    }
+}
