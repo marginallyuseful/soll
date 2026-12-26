@@ -141,6 +141,8 @@ use serde::{Deserialize, Serialize};
 ///   inline module, or an attribute that is not built in. A `rust.tree_items` fact has these
 ///   items of a Rust file. A `#[path]` or `#[cfg_attr(.., path = ..)]` attribute with a raw
 ///   string gives a module edge. Facts and graphs of v54 are discarded.
+/// - v56: A GitHub Actions step that runs a `./` path or names a file in its `run` command has an
+///   edge to that file. Facts and graphs of v55 are discarded.
 /// - v57: The `rust.path_refs` fact also has a path that starts with a crate name in the argument
 ///   of a macro, in a `macro_rules!` body and in a derive list. Facts and graphs of v56 are
 ///   discarded.
