@@ -1286,3 +1286,35 @@ fn relative_import_folder_cli_own_index_file_keeps_the_root_file() {
         "x",
     );
 }
+
+#[test]
+fn relative_import_folder_cli_path_argument_from_the_working_folder_keeps_the_root_file() {
+    let readers = [
+        "import { readFileSync } from 'node:fs';\nreadFileSync('./x.ts');\n",
+        "import { spawn } from 'node:child_process';\nspawn('node', ['./x.ts']);\n",
+        "import { Worker } from 'node:worker_threads';\nnew Worker('./x.ts');\n",
+    ];
+    for reader in readers {
+        for own_file in [false, true] {
+            let mut files = vec![
+                ("src/a.test.ts", reader),
+                ("src/control.test.ts", "export const control = 1;\n"),
+                ("x.ts", "export const x = 'root';\n"),
+            ];
+            if own_file {
+                files.push(("src/x.ts", "export const x = 'own';\n"));
+            }
+            let repository = repository(&files);
+
+            let after = selected(repository.path(), "x.ts");
+            assert!(
+                after.contains("src/a.test.ts"),
+                "own src/x.ts {own_file}, {reader:?}: a change of x.ts selects src/a.test.ts: {after:?}"
+            );
+            assert!(
+                !after.contains("src/control.test.ts"),
+                "own src/x.ts {own_file}, {reader:?}: a change of x.ts does not select the control: {after:?}"
+            );
+        }
+    }
+}
