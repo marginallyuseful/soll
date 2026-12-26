@@ -64,13 +64,31 @@ pub fn resolve_changed_packages(
 fn deopts_of_findings(findings: Vec<CargoFinding>, root: &Path) -> Vec<Deopt> {
     let root = normalize_path(root);
     let other_members = || -> Vec<String> {
-        cargo_member_dirs(&root, &OsFs)
+        let mut prefixes: Vec<String> = cargo_member_dirs(&root, &OsFs)
             .unwrap_or_default()
             .iter()
             .filter_map(|dir| dir.strip_prefix(&root).ok())
             .filter(|relative| !relative.as_os_str().is_empty())
             .map(|relative| relative.display().to_string())
-            .collect()
+            .collect();
+        let excluded = std::fs::read_to_string(root.join("Cargo.toml"))
+            .ok()
+            .and_then(|text| text.parse::<toml::Table>().ok())
+            .and_then(|manifest| {
+                manifest
+                    .get("workspace")?
+                    .get("exclude")?
+                    .as_array()
+                    .cloned()
+            })
+            .unwrap_or_default();
+        prefixes.extend(
+            excluded
+                .iter()
+                .filter_map(|entry| entry.as_str())
+                .map(|entry| entry.trim_matches('/').to_string()),
+        );
+        prefixes
     };
     let mut deopts = Vec::new();
     for finding in findings {

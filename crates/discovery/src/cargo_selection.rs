@@ -496,8 +496,16 @@ fn diff_dependency_declarations(
     }
 }
 
-fn diff_workspace_dependencies(base: &Table, head: &Table, starts: &mut Starts) {
+fn diff_workspace_dependencies(
+    base: &Table,
+    head: &Table,
+    inherited: &BTreeSet<String>,
+    starts: &mut Starts,
+) {
     for key in changed_keys(base, head) {
+        if !inherited.contains(key.as_str()) {
+            continue;
+        }
         for table in [base, head] {
             if let Some(value) = table.get(key) {
                 starts
@@ -545,6 +553,35 @@ struct WorkspaceView<'a> {
 }
 
 impl WorkspaceView<'_> {
+    fn inherited_keys(&self) -> BTreeSet<String> {
+        let mut keys = BTreeSet::new();
+        for dir in self.member_dirs {
+            let Ok(relative) = dir.strip_prefix(&self.ctx.root) else {
+                continue;
+            };
+            let manifest_path = relative.join("Cargo.toml");
+            for text in [self.ctx.head(&manifest_path), self.ctx.base(&manifest_path)]
+                .into_iter()
+                .flatten()
+            {
+                let Ok(manifest) = text.parse::<Table>() else {
+                    continue;
+                };
+                for (_, table) in dependency_tables(&manifest) {
+                    keys.extend(
+                        table
+                            .iter()
+                            .filter(|(_, value)| {
+                                value.get("workspace").and_then(Value::as_bool) == Some(true)
+                            })
+                            .map(|(key, _)| key.clone()),
+                    );
+                }
+            }
+        }
+        keys
+    }
+
     fn inheriting_members(&self, key: &str) -> BTreeSet<String> {
         let mut names = BTreeSet::new();
         for dir in self.member_dirs {
@@ -574,6 +611,12 @@ impl WorkspaceView<'_> {
     }
 }
 
+fn package_without_metadata(package: &Table) -> Table {
+    let mut package = package.clone();
+    package.remove("metadata");
+    package
+}
+
 fn package_name(manifest: &Table) -> Option<String> {
     manifest
         .get("package")?
@@ -592,7 +635,36 @@ fn diff_manifest(
     let member = package_name(head).or_else(|| package_name(base));
     for key in changed_keys(base, head) {
         match key.as_str() {
-            "package" | "lib" | "bin" | "test" | "bench" | "example" => {
+            "package" if base.contains_key("workspace") || head.contains_key("workspace") => {
+                let (before, after) = (sub_table(base, "package"), sub_table(head, "package"));
+                let resolver_may_change = changed_keys(&before, &after)
+                    .into_iter()
+                    .any(|field| field == "edition" || field == "resolver");
+                let explicit = |manifest: &Table| {
+                    sub_table(manifest, "workspace").contains_key("resolver")
+                        && !changed_keys(&before, &after)
+                            .into_iter()
+                            .any(|field| field == "resolver")
+                };
+                if resolver_may_change && !(explicit(base) && explicit(head)) {
+                    starts.all.push(
+                        "the edition or the resolver of the root package can change the workspace resolver"
+                            .to_string(),
+                    );
+                }
+                if package_without_metadata(&before) != package_without_metadata(&after) {
+                    starts.members.extend(member.clone());
+                    starts.members.extend(package_name(base));
+                }
+            }
+            "package" => {
+                let (before, after) = (sub_table(base, "package"), sub_table(head, "package"));
+                if package_without_metadata(&before) != package_without_metadata(&after) {
+                    starts.members.extend(member.clone());
+                    starts.members.extend(package_name(base));
+                }
+            }
+            "lib" | "bin" | "test" | "bench" | "example" => {
                 starts.members.extend(member.clone());
                 starts.members.extend(package_name(base));
             }
@@ -632,6 +704,7 @@ fn diff_workspace(base: &Table, head: &Table, view: &WorkspaceView, starts: &mut
             "dependencies" => diff_workspace_dependencies(
                 &sub_table(base, "dependencies"),
                 &sub_table(head, "dependencies"),
+                &view.inherited_keys(),
                 starts,
             ),
             "package" => {
