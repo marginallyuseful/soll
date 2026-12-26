@@ -852,12 +852,16 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
                         unresolved_deleted = true;
                         errors.push(CliError {
                             code: "CHANGED_FILE_NOT_IN_GRAPH".to_string(),
-                            message: format!("changed file not in graph: {}", path.display()),
+                            message: format!(
+                                "changed file not in graph: {}: {} has no content for it and no file imports it; pass --base with a revision that has the file",
+                                path.display(),
+                                args.base.as_deref().unwrap_or("HEAD"),
+                            ),
                             file: Some(path.display().to_string()),
                             line: None,
                             column: None,
                             help: Some(
-                                "the path has no file, no content at the revision and no importer, so soll cannot tell what it affected; pass --base with a revision that has the file"
+                                "the path has no file, no content at the revision and no importer, so soll cannot tell what it affected"
                                     .to_string(),
                             ),
                         });

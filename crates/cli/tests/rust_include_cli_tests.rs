@@ -1,0 +1,826 @@
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::process::Command;
+
+use tempfile::TempDir;
+
+const MANIFEST: (&str, &str) = (
+    "Cargo.toml",
+    "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+);
+
+const LIB: (&str, &str) = ("src/lib.rs", "pub mod inc;\npub mod other;\n");
+
+const OTHER: (&str, &str) = ("src/other.rs", "pub fn other() -> u32 {\n    1\n}\n");
+
+fn git(root: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .unwrap_or_else(|error| panic!("git {}: {error}", args.join(" ")));
+    assert!(
+        output.status.success(),
+        "git {} failed: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn repository(files: &[(&str, &str)]) -> TempDir {
+    let dir = TempDir::new().expect("create temp dir");
+    let root = dir.path();
+    for (path, content) in files {
+        let full = root.join(path);
+        std::fs::create_dir_all(full.parent().expect("fixture path has a parent")).unwrap();
+        std::fs::write(full, content).unwrap();
+    }
+    git(root, &["init", "--initial-branch=main"]);
+    git(root, &["config", "user.email", "test@test.com"]);
+    git(root, &["config", "user.name", "Test"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "init"]);
+    dir
+}
+
+fn selection(root: &Path, changed: &str) -> BTreeSet<String> {
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(["affected", "--changed", changed])
+        .current_dir(root)
+        .output()
+        .expect("spawn soll binary");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let envelope: serde_json::Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("soll output was not valid JSON: {error}\n{stdout}"));
+    envelope["data"]["files"]
+        .as_array()
+        .expect("files must be an array")
+        .iter()
+        .map(|file| file["path"].as_str().expect("path").to_string())
+        .collect()
+}
+
+fn assert_selects(files: &[(&str, &str)], changed: &str, selected: &str) {
+    let repo = repository(files);
+    let found = selection(repo.path(), changed);
+    assert!(
+        found.contains(selected),
+        "change of {changed} must select {selected}, selected: {found:?}"
+    );
+}
+
+fn assert_does_not_select(files: &[(&str, &str)], changed: &str, unselected: &str) {
+    let repo = repository(files);
+    let found = selection(repo.path(), changed);
+    assert!(
+        !found.contains(unselected),
+        "change of {changed} must not select {unselected}, selected: {found:?}"
+    );
+}
+
+#[test]
+fn a_rust_file_pulled_in_with_include_selects_the_including_file() {
+    assert_selects(
+        &[
+            MANIFEST,
+            LIB,
+            OTHER,
+            ("src/inc.rs", "include!(\"../shared.rs\");\n"),
+            ("shared.rs", "pub fn value() -> u32 {\n    1\n}\n"),
+        ],
+        "shared.rs",
+        "src/inc.rs",
+    );
+}
+
+#[test]
+fn a_file_read_with_include_str_selects_the_including_file() {
+    assert_selects(
+        &[
+            MANIFEST,
+            LIB,
+            OTHER,
+            (
+                "src/inc.rs",
+                "pub const TEXT: &str = include_str!(\"../text.txt\");\n",
+            ),
+            ("text.txt", "one\n"),
+        ],
+        "text.txt",
+        "src/inc.rs",
+    );
+}
+
+#[test]
+fn a_file_read_with_include_bytes_selects_the_including_file() {
+    assert_selects(
+        &[
+            MANIFEST,
+            LIB,
+            OTHER,
+            (
+                "src/inc.rs",
+                "pub const BLOB: &[u8] = include_bytes!(\"../blob.bin\");\n",
+            ),
+            ("blob.bin", "abc"),
+        ],
+        "blob.bin",
+        "src/inc.rs",
+    );
+}
+
+#[test]
+fn an_include_with_the_manifest_dir_selects_the_including_file() {
+    assert_selects(
+        &[
+            MANIFEST,
+            LIB,
+            OTHER,
+            (
+                "src/inc.rs",
+                "include!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/data/shared.rs\"));\n",
+            ),
+            ("data/shared.rs", "pub fn value() -> u32 {\n    1\n}\n"),
+        ],
+        "data/shared.rs",
+        "src/inc.rs",
+    );
+}
+
+#[test]
+fn an_include_with_concat_of_two_literals_selects_the_including_file() {
+    assert_selects(
+        &[
+            MANIFEST,
+            LIB,
+            OTHER,
+            (
+                "src/inc.rs",
+                "include!(concat!(\"../data/\", \"shared.rs\"));\n",
+            ),
+            ("data/shared.rs", "pub fn value() -> u32 {\n    1\n}\n"),
+        ],
+        "data/shared.rs",
+        "src/inc.rs",
+    );
+}
+
+#[test]
+fn an_include_str_in_a_function_body_selects_the_including_file() {
+    assert_selects(
+        &[
+            MANIFEST,
+            LIB,
+            OTHER,
+            (
+                "src/inc.rs",
+                "pub fn text() -> &'static str {\n    std::include_str!(\"../text.txt\")\n}\n",
+            ),
+            ("text.txt", "one\n"),
+        ],
+        "text.txt",
+        "src/inc.rs",
+    );
+}
+
+#[test]
+fn an_include_in_a_macro_rules_body_selects_the_including_file() {
+    assert_selects(
+        &[
+            MANIFEST,
+            LIB,
+            OTHER,
+            (
+                "src/inc.rs",
+                "macro_rules! text {\n    () => {\n        include_str!(\"../text.txt\")\n    };\n}\npub fn text() -> &'static str {\n    text!()\n}\n",
+            ),
+            ("text.txt", "one\n"),
+        ],
+        "text.txt",
+        "src/inc.rs",
+    );
+}
+
+#[test]
+fn an_include_of_the_out_dir_selects_the_including_file_on_a_change_of_the_build_script() {
+    assert_selects(
+        &[
+            MANIFEST,
+            LIB,
+            OTHER,
+            (
+                "src/inc.rs",
+                "include!(concat!(env!(\"OUT_DIR\"), \"/gen.rs\"));\n",
+            ),
+            ("build.rs", "fn main() {}\n"),
+        ],
+        "build.rs",
+        "src/inc.rs",
+    );
+}
+
+#[test]
+fn an_include_that_cannot_be_resolved_selects_the_including_file_on_a_change_in_its_package() {
+    assert_selects(
+        &[
+            MANIFEST,
+            LIB,
+            OTHER,
+            ("src/inc.rs", "include!(env!(\"EXTRA_SOURCE\"));\n"),
+            ("data/extra.rs", "pub fn extra() {}\n"),
+        ],
+        "data/extra.rs",
+        "src/inc.rs",
+    );
+}
+
+const WORKSPACE: (&str, &str) = ("Cargo.toml", "[workspace]\nmembers = [\"app\"]\n");
+
+const APP_MANIFEST: (&str, &str) = (
+    "app/Cargo.toml",
+    "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+);
+
+const APP_LIB: (&str, &str) = ("app/src/lib.rs", "pub mod inc;\npub mod other;\n");
+
+const APP_OTHER: (&str, &str) = ("app/src/other.rs", "pub fn other() -> u32 {\n    1\n}\n");
+
+const OUTSIDE: (&str, &str) = ("shared/x.txt", "one\n");
+
+fn assert_outside_file_selects(includer: &str) {
+    assert_selects(
+        &[
+            WORKSPACE,
+            APP_MANIFEST,
+            APP_LIB,
+            APP_OTHER,
+            ("app/src/inc.rs", includer),
+            OUTSIDE,
+        ],
+        "shared/x.txt",
+        "app/src/inc.rs",
+    );
+}
+
+#[test]
+fn an_include_str_with_an_env_variable_selects_the_including_file_on_a_change_outside_the_package()
+{
+    assert_outside_file_selects(
+        "pub const TEXT: &str = include_str!(concat!(env!(\"SOME_DIR\"), \"/x.txt\"));\n",
+    );
+}
+
+#[test]
+fn an_include_str_with_option_env_selects_the_including_file_on_a_change_outside_the_package() {
+    assert_outside_file_selects(
+        "pub const TEXT: &str = include_str!(concat!(option_env!(\"SOME_DIR\").unwrap(), \"/x.txt\"));\n",
+    );
+}
+
+#[test]
+fn an_include_str_with_a_custom_macro_selects_the_including_file_on_a_change_outside_the_package() {
+    assert_outside_file_selects(
+        "macro_rules! target {\n    () => {\n        \"../../shared/x.txt\"\n    };\n}\npub const TEXT: &str = include_str!(target!());\n",
+    );
+}
+
+#[test]
+fn an_include_bytes_with_an_env_variable_selects_the_including_file_on_a_change_outside_the_package(
+) {
+    assert_outside_file_selects(
+        "pub const BYTES: &[u8] = include_bytes!(concat!(env!(\"SOME_DIR\"), \"/x.txt\"));\n",
+    );
+}
+
+#[test]
+fn an_include_with_out_dir_and_another_unresolved_part_does_not_select_on_a_change_of_a_data_file()
+{
+    assert_does_not_select(
+        &[
+            WORKSPACE,
+            APP_MANIFEST,
+            APP_LIB,
+            APP_OTHER,
+            (
+                "app/src/inc.rs",
+                "include!(concat!(env!(\"OUT_DIR\"), \"/\", env!(\"GENERATED\")));\n",
+            ),
+            ("app/build.rs", "fn main() {}\n"),
+            ("app/data.txt", "one\n"),
+        ],
+        "app/data.txt",
+        "app/src/inc.rs",
+    );
+}
+
+#[test]
+fn an_include_with_option_env_of_out_dir_selects_the_including_file_on_a_change_of_the_build_script(
+) {
+    assert_selects(
+        &[
+            WORKSPACE,
+            APP_MANIFEST,
+            APP_LIB,
+            APP_OTHER,
+            (
+                "app/src/inc.rs",
+                "include!(concat!(option_env!(\"OUT_DIR\").unwrap(), \"/gen.rs\"));\n",
+            ),
+            ("app/build.rs", "fn main() {}\n"),
+        ],
+        "app/build.rs",
+        "app/src/inc.rs",
+    );
+}
+
+#[test]
+fn a_file_that_no_include_names_does_not_select_the_including_file() {
+    assert_does_not_select(
+        &[
+            MANIFEST,
+            LIB,
+            OTHER,
+            ("src/inc.rs", "include!(\"../shared.rs\");\n"),
+            ("shared.rs", "pub fn value() -> u32 {\n    1\n}\n"),
+            ("unrelated.rs", "pub fn unrelated() {}\n"),
+        ],
+        "unrelated.rs",
+        "src/inc.rs",
+    );
+}
+
+#[test]
+fn an_include_of_a_missing_file_adds_no_edge_and_does_not_fail() {
+    assert_does_not_select(
+        &[
+            MANIFEST,
+            LIB,
+            OTHER,
+            ("src/inc.rs", "include!(\"../missing.rs\");\n"),
+            ("shared.rs", "pub fn value() -> u32 {\n    1\n}\n"),
+        ],
+        "shared.rs",
+        "src/inc.rs",
+    );
+}
+
+const README: (&str, &str) = ("README.md", "one\n");
+const DATA: (&str, &str) = ("data/x.txt", "one\n");
+
+fn assert_include_selects(includer: &str, target: (&str, &str)) {
+    assert_selects(
+        &[MANIFEST, LIB, OTHER, ("src/inc.rs", includer), target],
+        target.0,
+        "src/inc.rs",
+    );
+}
+
+#[test]
+fn an_include_in_an_inner_doc_attribute_selects_the_including_file() {
+    assert_include_selects("#![doc = include_str!(\"../README.md\")]\n", README);
+}
+
+#[test]
+fn an_include_in_a_cfg_attr_attribute_selects_the_including_file() {
+    assert_include_selects(
+        "#[cfg_attr(docsrs, doc = include_str!(\"../README.md\"))]\npub struct A;\n",
+        README,
+    );
+}
+
+#[test]
+fn an_include_in_the_arguments_of_another_macro_selects_the_including_file() {
+    assert_include_selects(
+        "#[test]\nfn t() {\n    assert_eq!(include_str!(\"../data/x.txt\"), \"one\\n\");\n}\n",
+        DATA,
+    );
+}
+
+#[test]
+fn an_include_named_by_a_std_path_selects_the_including_file() {
+    assert_include_selects(
+        "pub const A: &str = ::std::include_str!(\"../data/x.txt\");\n",
+        DATA,
+    );
+}
+
+#[test]
+fn an_include_with_braces_selects_the_including_file() {
+    assert_include_selects(
+        "pub const A: &str = include_str! { \"../data/x.txt\" };\n",
+        DATA,
+    );
+}
+
+#[test]
+fn an_included_file_that_includes_a_file_selects_the_first_including_file() {
+    assert_selects(
+        &[
+            MANIFEST,
+            LIB,
+            OTHER,
+            ("src/inc.rs", "include!(\"../gen/inner.rs\");\n"),
+            (
+                "gen/inner.rs",
+                "pub const A: &str = include_str!(\"../data/x.txt\");\n",
+            ),
+            DATA,
+        ],
+        DATA.0,
+        "src/inc.rs",
+    );
+}
+
+#[test]
+fn an_include_with_a_macro_parameter_selects_the_file_that_passes_the_path() {
+    assert_selects(
+        &[
+            MANIFEST,
+            (
+                "src/lib.rs",
+                "#[macro_use]\npub mod mac;\npub mod inc;\npub mod other;\n",
+            ),
+            OTHER,
+            (
+                "src/mac.rs",
+                "macro_rules! read {\n    ($p:literal) => {\n        include_str!($p)\n    };\n}\n",
+            ),
+            (
+                "src/inc.rs",
+                "pub const A: &str = read!(\"../data/x.txt\");\n",
+            ),
+            DATA,
+        ],
+        DATA.0,
+        "src/inc.rs",
+    );
+}
+
+const OUT_DIR_INCLUDER: (&str, &str) = (
+    "src/inc.rs",
+    "include!(concat!(env!(\"OUT_DIR\"), \"/gen.rs\"));\n",
+);
+
+const SCRIPT: &str = "fn main() {}\n";
+
+fn manifest_with(extra: &str) -> String {
+    format!("{}{extra}", MANIFEST.1)
+}
+
+fn write(root: &Path, path: &str, content: &str) {
+    let full = root.join(path);
+    std::fs::create_dir_all(full.parent().expect("fixture path has a parent")).unwrap();
+    std::fs::write(full, content).unwrap();
+}
+
+fn selection_since_parent(root: &Path) -> Vec<BTreeSet<String>> {
+    [&[][..], &["--no-cache"][..]]
+        .iter()
+        .map(|extra| {
+            let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+                .args(["affected", "--task", "test", "--base", "HEAD~1"])
+                .args(*extra)
+                .current_dir(root)
+                .output()
+                .expect("spawn soll binary");
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let envelope: serde_json::Value =
+                serde_json::from_str(&stdout).unwrap_or_else(|error| {
+                    panic!("soll output was not valid JSON: {error}\n{stdout}")
+                });
+            envelope["data"]["files"]
+                .as_array()
+                .expect("files must be an array")
+                .iter()
+                .map(|file| file["path"].as_str().expect("path").to_string())
+                .collect()
+        })
+        .collect()
+}
+
+fn commit_all(root: &Path) {
+    git(root, &["add", "--all"]);
+    git(root, &["commit", "-m", "change"]);
+}
+
+fn build_script_fixture(manifest: &str, scripts: &[&str]) -> TempDir {
+    let mut files = vec![("Cargo.toml", manifest), LIB, OTHER, OUT_DIR_INCLUDER];
+    files.extend(scripts.iter().map(|path| (*path, SCRIPT)));
+    repository(&files)
+}
+
+fn assert_change_selects_includer(repo: &TempDir, selected: bool) {
+    for found in selection_since_parent(repo.path()) {
+        assert_eq!(
+            found.contains(OUT_DIR_INCLUDER.0),
+            selected,
+            "selection of {} must be {selected}, selected: {found:?}",
+            OUT_DIR_INCLUDER.0
+        );
+    }
+}
+
+#[test]
+fn a_deleted_build_script_selects_the_file_that_includes_the_out_dir() {
+    let repo = build_script_fixture(MANIFEST.1, &["build.rs"]);
+    git(repo.path(), &["rm", "-q", "build.rs"]);
+    commit_all(repo.path());
+    assert_change_selects_includer(&repo, true);
+}
+
+#[test]
+fn a_deleted_build_script_that_the_manifest_names_selects_the_file_that_includes_the_out_dir() {
+    let repo = build_script_fixture(
+        &manifest_with("build = \"tools/gen.rs\"\n"),
+        &["tools/gen.rs"],
+    );
+    git(repo.path(), &["rm", "-q", "tools/gen.rs"]);
+    commit_all(repo.path());
+    assert_change_selects_includer(&repo, true);
+}
+
+#[test]
+fn a_renamed_build_script_that_the_manifest_names_selects_the_file_that_includes_the_out_dir() {
+    let repo = build_script_fixture(
+        &manifest_with("build = \"tools/gen.rs\"\n"),
+        &["tools/gen.rs"],
+    );
+    git(repo.path(), &["mv", "tools/gen.rs", "tools/codegen.rs"]);
+    write(
+        repo.path(),
+        "Cargo.toml",
+        &manifest_with("build = \"tools/codegen.rs\"\n"),
+    );
+    commit_all(repo.path());
+    assert_change_selects_includer(&repo, true);
+}
+
+#[test]
+fn a_build_script_renamed_to_a_path_that_the_manifest_names_selects_the_file_that_includes_the_out_dir(
+) {
+    let repo = build_script_fixture(MANIFEST.1, &["build.rs"]);
+    std::fs::create_dir_all(repo.path().join("tools")).unwrap();
+    git(repo.path(), &["mv", "build.rs", "tools/gen.rs"]);
+    write(
+        repo.path(),
+        "Cargo.toml",
+        &manifest_with("build = \"tools/gen.rs\"\n"),
+    );
+    commit_all(repo.path());
+    assert_change_selects_includer(&repo, true);
+}
+
+#[test]
+fn a_build_script_deleted_with_its_manifest_entry_selects_the_file_that_includes_the_out_dir() {
+    let repo = build_script_fixture(
+        &manifest_with("build = \"tools/gen.rs\"\n"),
+        &["tools/gen.rs"],
+    );
+    git(repo.path(), &["rm", "-q", "tools/gen.rs"]);
+    write(repo.path(), "Cargo.toml", MANIFEST.1);
+    commit_all(repo.path());
+    assert_change_selects_includer(&repo, true);
+}
+
+#[test]
+fn a_build_script_deleted_and_turned_off_in_the_manifest_selects_the_file_that_includes_the_out_dir(
+) {
+    let repo = build_script_fixture(MANIFEST.1, &["build.rs"]);
+    git(repo.path(), &["rm", "-q", "build.rs"]);
+    write(repo.path(), "Cargo.toml", &manifest_with("build = false\n"));
+    commit_all(repo.path());
+    assert_change_selects_includer(&repo, true);
+}
+
+#[test]
+fn a_manifest_that_names_another_build_script_selects_the_file_that_includes_the_out_dir() {
+    let repo = build_script_fixture(
+        &manifest_with("build = \"tools/a.rs\"\n"),
+        &["tools/a.rs", "tools/b.rs"],
+    );
+    write(
+        repo.path(),
+        "Cargo.toml",
+        &manifest_with("build = \"tools/b.rs\"\n"),
+    );
+    commit_all(repo.path());
+    assert_change_selects_includer(&repo, true);
+}
+
+#[test]
+fn a_change_of_a_build_rs_that_the_manifest_does_not_name_does_not_select_the_out_dir_includer() {
+    let repo = build_script_fixture(
+        &manifest_with("build = \"tools/gen.rs\"\n"),
+        &["tools/gen.rs", "build.rs"],
+    );
+    write(repo.path(), "build.rs", "fn main() {\n    println!();\n}\n");
+    commit_all(repo.path());
+    assert_change_selects_includer(&repo, false);
+}
+
+#[test]
+fn a_deleted_build_rs_that_the_manifest_does_not_name_does_not_select_the_out_dir_includer() {
+    let repo = build_script_fixture(
+        &manifest_with("build = \"tools/gen.rs\"\n"),
+        &["tools/gen.rs", "build.rs"],
+    );
+    git(repo.path(), &["rm", "-q", "build.rs"]);
+    commit_all(repo.path());
+    assert_change_selects_includer(&repo, false);
+}
+
+#[test]
+fn a_manifest_change_does_not_select_a_file_that_includes_no_out_dir_path() {
+    let repo = repository(&[
+        MANIFEST,
+        LIB,
+        OTHER,
+        ("src/inc.rs", "include!(\"../gen/inner.rs\");\n"),
+        ("gen/inner.rs", "pub fn inner() {}\n"),
+        ("build.rs", SCRIPT),
+    ]);
+    write(repo.path(), "Cargo.toml", &manifest_with("build = false\n"));
+    commit_all(repo.path());
+    assert_change_selects_includer(&repo, false);
+}
+
+#[test]
+fn a_manifest_change_of_another_package_does_not_select_the_out_dir_includer() {
+    let other_manifest = "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+    let repo = repository(&[
+        ("Cargo.toml", "[workspace]\nmembers = [\"app\", \"tool\"]\n"),
+        APP_MANIFEST,
+        APP_LIB,
+        APP_OTHER,
+        ("app/src/inc.rs", OUT_DIR_INCLUDER.1),
+        ("app/build.rs", SCRIPT),
+        ("tool/Cargo.toml", other_manifest),
+        ("tool/src/lib.rs", "pub fn tool() {}\n"),
+        ("tool/build.rs", SCRIPT),
+    ]);
+    write(
+        repo.path(),
+        "tool/Cargo.toml",
+        &format!("{other_manifest}build = false\n"),
+    );
+    git(repo.path(), &["rm", "-q", "tool/build.rs"]);
+    commit_all(repo.path());
+    for found in selection_since_parent(repo.path()) {
+        assert!(
+            !found.contains("app/src/inc.rs"),
+            "a change of tool/Cargo.toml must not select app/src/inc.rs, selected: {found:?}"
+        );
+    }
+}
+
+fn edges_of(root: &Path, file: &str) -> BTreeSet<String> {
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(["inspect", file])
+        .current_dir(root)
+        .output()
+        .expect("spawn soll binary");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let envelope: serde_json::Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("soll output was not valid JSON: {error}\n{stdout}"));
+    envelope["data"]["edges"]
+        .as_array()
+        .expect("edges must be an array")
+        .iter()
+        .filter(|edge| edge["from"] == file)
+        .map(|edge| edge["to"].as_str().expect("to").to_string())
+        .collect()
+}
+
+fn set(paths: &[&str]) -> BTreeSet<String> {
+    paths.iter().map(|path| (*path).to_string()).collect()
+}
+
+const MODULE_DATA: (&str, &str) = ("src/data.rs", "pub fn data() {}\n");
+const FILE_DATA: (&str, &str) = ("src/data", "one\n");
+
+#[test]
+fn a_module_named_like_the_include_path_keeps_both_edges() {
+    let repo = repository(&[
+        MANIFEST,
+        (
+            "src/lib.rs",
+            "pub mod data;\npub mod other;\npub const T: &str = include_str!(\"data\");\n",
+        ),
+        OTHER,
+        MODULE_DATA,
+        FILE_DATA,
+    ]);
+    assert_eq!(
+        edges_of(repo.path(), "src/lib.rs"),
+        set(&["src/data", "src/data.rs", "src/other.rs"])
+    );
+    for changed in [FILE_DATA.0, MODULE_DATA.0] {
+        assert!(
+            selection(repo.path(), changed).contains("src/lib.rs"),
+            "change of {changed} must select src/lib.rs"
+        );
+    }
+}
+
+#[test]
+fn a_module_named_like_a_file_with_no_include_adds_no_edge_to_that_file() {
+    let repo = repository(&[
+        MANIFEST,
+        ("src/lib.rs", "pub mod data;\npub mod other;\n"),
+        OTHER,
+        MODULE_DATA,
+        FILE_DATA,
+    ]);
+    assert_eq!(
+        edges_of(repo.path(), "src/lib.rs"),
+        set(&["src/data.rs", "src/other.rs"])
+    );
+    assert!(!selection(repo.path(), FILE_DATA.0).contains("src/lib.rs"));
+}
+
+#[test]
+fn an_include_named_like_a_module_with_no_module_file_adds_only_the_include_edge() {
+    let repo = repository(&[
+        MANIFEST,
+        (
+            "src/lib.rs",
+            "pub mod other;\npub const T: &str = include_str!(\"data\");\n",
+        ),
+        OTHER,
+        MODULE_DATA,
+        FILE_DATA,
+    ]);
+    assert_eq!(
+        edges_of(repo.path(), "src/lib.rs"),
+        set(&["src/data", "src/other.rs"])
+    );
+    assert!(!selection(repo.path(), MODULE_DATA.0).contains("src/lib.rs"));
+}
+
+const MACRO_LIB: (&str, &str) = (
+    "src/lib.rs",
+    "#[macro_use]\nmod mac;\npub mod sub;\npub mod other;\n",
+);
+
+const MACRO_DEFINITION: (&str, &str) = (
+    "src/mac.rs",
+    "macro_rules! text {\n    () => {\n        include_str!(\"data.txt\")\n    };\n}\n",
+);
+
+const MACRO_SUB: (&str, &str) = ("src/sub/mod.rs", "pub mod user;\n");
+
+const MACRO_USER: (&str, &str) = (
+    "src/sub/user.rs",
+    "pub fn text() -> &'static str {\n    text!()\n}\n",
+);
+
+fn macro_fixture() -> Vec<(&'static str, &'static str)> {
+    vec![
+        MANIFEST,
+        MACRO_LIB,
+        OTHER,
+        MACRO_DEFINITION,
+        MACRO_SUB,
+        MACRO_USER,
+        ("src/sub/data.txt", "one\n"),
+        ("src/data.txt", "decoy\n"),
+    ]
+}
+
+#[test]
+fn a_relative_include_in_a_macro_rules_body_selects_the_invoking_file_in_another_folder() {
+    assert_selects(&macro_fixture(), "src/sub/data.txt", MACRO_USER.0);
+}
+
+#[test]
+fn a_relative_include_in_a_macro_rules_body_does_not_resolve_from_the_defining_file() {
+    assert_does_not_select(&macro_fixture(), "src/data.txt", MACRO_USER.0);
+}
+
+#[test]
+fn a_file_that_does_not_invoke_the_macro_is_not_selected_by_its_include() {
+    assert_does_not_select(&macro_fixture(), "src/sub/data.txt", OTHER.0);
+}
+
+#[test]
+fn an_include_with_a_macro_parameter_does_not_select_a_file_that_invokes_another_macro() {
+    assert_does_not_select(
+        &[
+            MANIFEST,
+            (
+                "src/lib.rs",
+                "#[macro_use]\npub mod mac;\npub mod inc;\npub mod other;\n",
+            ),
+            OTHER,
+            (
+                "src/mac.rs",
+                "macro_rules! read {\n    ($p:literal) => {\n        include_str!($p)\n    };\n}\nmacro_rules! plain {\n    () => {\n        1\n    };\n}\n",
+            ),
+            ("src/inc.rs", "pub const A: u32 = plain!();\n"),
+            DATA,
+        ],
+        DATA.0,
+        "src/inc.rs",
+    );
+}

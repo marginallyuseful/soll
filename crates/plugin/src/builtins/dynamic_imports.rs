@@ -10,6 +10,7 @@ use soll_facts::custom::dynamic_require::DynamicRequireCollector;
 use soll_facts::custom::react_lazy::ReactLazyCollector;
 use soll_facts::custom::read_inputs::ReadInputsCollector;
 use soll_facts::custom::traits::FactCollector;
+use soll_graph::reducer::builtins::import_patterns::ImportPatternsReducer;
 use soll_graph::reducer::builtins::read_inputs::ReadInputsReducer;
 use soll_graph::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 
@@ -79,11 +80,14 @@ impl Plugin for DynamicImportsPlugin {
     }
 
     fn graph_reducers(&self, enabled: &HashSet<String>) -> Vec<Box<dyn GraphReducer>> {
-        if enabled.contains("read-inputs") {
-            vec![Box::new(ReadInputsReducer::new())]
-        } else {
-            vec![]
+        let mut reducers: Vec<Box<dyn GraphReducer>> = Vec::new();
+        if enabled.contains("lazy-detection") {
+            reducers.push(Box::new(ImportPatternsReducer::new()));
         }
+        if enabled.contains("read-inputs") {
+            reducers.push(Box::new(ReadInputsReducer::new()));
+        }
+        reducers
     }
 
     fn enrichment_reducers(&self, _enabled: &HashSet<String>) -> Vec<Box<dyn EnrichmentReducer>> {
@@ -127,7 +131,7 @@ mod tests {
 
         assert_eq!(DynamicImportsPlugin.fact_collectors(&enabled).len(), 3);
         assert_eq!(DynamicImportsPlugin.specifier_reducers(&enabled).len(), 0);
-        assert_eq!(DynamicImportsPlugin.graph_reducers(&enabled).len(), 1);
+        assert_eq!(DynamicImportsPlugin.graph_reducers(&enabled).len(), 2);
         assert_eq!(DynamicImportsPlugin.enrichment_reducers(&enabled).len(), 0);
     }
 

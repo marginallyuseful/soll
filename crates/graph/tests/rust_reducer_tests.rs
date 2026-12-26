@@ -36,7 +36,7 @@ use soll_graph::types::ImportGraph;
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 /// Inserts a stub `FileFact` into `facts` for the given root-relative path,
-/// optionally attaching a `rust.kind` annotation map to `parsed.annotations`.
+/// optionally attaching a `rust.kind` annotation map to the parsed and the merged annotations.
 ///
 /// The `kind_map` entries map specifier strings to kind strings as produced by
 /// the Rust parser (e.g. `"bar" -> "ModDeclaration"`).
@@ -63,9 +63,9 @@ fn insert_rust_fact(
             file_id,
             imports: vec![],
             exports: vec![],
-            annotations: parsed_annotations,
+            annotations: parsed_annotations.clone(),
         },
-        annotations: Annotations::new(),
+        annotations: parsed_annotations,
     };
 
     facts.insert(fact);
@@ -767,10 +767,11 @@ mod rust_glob_specifier {
         let mut annotations = Annotations::new();
         annotations.set_map(&soll_parser::rust::RUST_KIND, &to_map(kinds));
         if !path_overrides.is_empty() {
-            annotations.set_map(
-                &soll_parser::rust::RUST_PATH_OVERRIDE,
-                &to_map(path_overrides),
-            );
+            let declarations: HashMap<String, Vec<String>> = path_overrides
+                .iter()
+                .map(|(key, value)| (key.to_string(), vec![value.to_string()]))
+                .collect();
+            annotations.set_map(&soll_parser::rust::RUST_PATH_OVERRIDE, &declarations);
         }
         let mut facts = FactsMap::new();
         facts.insert(FileFact {
@@ -782,9 +783,9 @@ mod rust_glob_specifier {
                 file_id,
                 imports: vec![],
                 exports: vec![],
-                annotations,
+                annotations: annotations.clone(),
             },
-            annotations: Annotations::new(),
+            annotations,
         });
 
         let mut diags = DiagnosticBag::new();

@@ -1,12 +1,13 @@
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use oxc_resolver::{
     FileMetadata, FileSystem, FileSystemOs, ResolveError, ResolveOptions, ResolverGeneric,
-    TsconfigDiscovery,
+    TsconfigDiscovery, TsconfigOptions, TsconfigReferences,
 };
+use rustc_hash::FxHashSet;
 use soll_core::workspace::WorkspaceTopology;
 
 /// The result of one replayed TypeScript resolution.
@@ -79,6 +80,37 @@ pub struct RepoSnapshot {
     files: HashSet<PathBuf>,
     dirs: HashSet<PathBuf>,
     contents: HashMap<PathBuf, String>,
+    listed: Option<Listed>,
+}
+
+#[derive(Debug)]
+struct Listed {
+    root: PathBuf,
+    files: Arc<FxHashSet<String>>,
+    dirs: OnceLock<FxHashSet<String>>,
+}
+
+impl Listed {
+    fn has_dir(&self, relative: &str) -> bool {
+        relative.is_empty()
+            || self
+                .dirs
+                .get_or_init(|| parent_folders(&self.files))
+                .contains(relative)
+    }
+}
+
+fn parent_folders(files: &FxHashSet<String>) -> FxHashSet<String> {
+    let mut dirs = FxHashSet::default();
+    for file in files {
+        for (end, _) in file.rmatch_indices('/') {
+            if dirs.contains(&file[..end]) {
+                break;
+            }
+            dirs.insert(file[..end].to_owned());
+        }
+    }
+    dirs
 }
 
 fn is_config_name(name: &str) -> bool {
@@ -120,6 +152,39 @@ impl RepoSnapshot {
         }
         snapshot
     }
+
+    pub fn listed(root: &Path, files: Arc<FxHashSet<String>>) -> Self {
+        Self {
+            listed: Some(Listed {
+                root: root.to_path_buf(),
+                files,
+                dirs: OnceLock::new(),
+            }),
+            ..Self::default()
+        }
+    }
+
+    fn is_file(&self, path: &Path) -> bool {
+        match &self.listed {
+            Some(listed) => path
+                .strip_prefix(&listed.root)
+                .ok()
+                .and_then(Path::to_str)
+                .is_some_and(|relative| listed.files.contains(relative)),
+            None => self.files.contains(path),
+        }
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        match &self.listed {
+            Some(listed) => path
+                .strip_prefix(&listed.root)
+                .ok()
+                .and_then(Path::to_str)
+                .is_some_and(|relative| listed.has_dir(relative)),
+            None => self.dirs.contains(path),
+        }
+    }
 }
 
 /// Replays `ts.resolveModuleName` for a repository with `oxc_resolver`.
@@ -132,7 +197,9 @@ impl RepoSnapshot {
 /// configuration files.
 pub struct TsReplay {
     resolver: ResolverGeneric<WorkspaceOverlayFs>,
+    root_config_resolver: ResolverGeneric<WorkspaceOverlayFs>,
     root: PathBuf,
+    links: HashMap<PathBuf, PathBuf>,
 }
 
 impl std::fmt::Debug for TsReplay {
@@ -210,9 +277,9 @@ impl WorkspaceOverlayFs {
         if !self.in_repo(path) {
             return self.os.metadata(path);
         }
-        if self.snapshot.files.contains(path) {
+        if self.snapshot.is_file(path) {
             Ok(FileMetadata::new(true, false, false))
-        } else if self.snapshot.dirs.contains(path) {
+        } else if self.snapshot.is_dir(path) {
             Ok(FileMetadata::new(false, true, false))
         } else {
             Err(io::ErrorKind::NotFound.into())
@@ -226,7 +293,7 @@ impl WorkspaceOverlayFs {
         if let Some(content) = self.snapshot.contents.get(path) {
             return Ok(content.clone());
         }
-        if self.snapshot.files.contains(path) {
+        if self.snapshot.is_file(path) {
             self.os.read_to_string(path)
         } else {
             Err(io::ErrorKind::NotFound.into())
@@ -367,13 +434,71 @@ impl TsReplay {
             symlinks: true,
             ..ResolveOptions::default()
         };
+        let root_config_options = ResolveOptions {
+            tsconfig: Some(TsconfigDiscovery::Manual(TsconfigOptions {
+                config_file: root.join("tsconfig.json"),
+                references: TsconfigReferences::Disabled,
+            })),
+            ..options.clone()
+        };
+        let overlay = WorkspaceOverlayFs::new(&root, topology, snapshot);
+        let links = overlay.links.clone();
+        let resolver = ResolverGeneric::new_with_file_system(overlay, options);
         Some(Self {
-            resolver: ResolverGeneric::new_with_file_system(
-                WorkspaceOverlayFs::new(&root, topology, snapshot),
-                options,
-            ),
+            root_config_resolver: resolver.clone_with_options(root_config_options),
+            resolver,
             root,
+            links,
         })
+    }
+
+    /// Every file that `tsconfig` reads through `extends` and `references`.
+    pub fn tsconfig_inputs(&self, tsconfig: &Path) -> Vec<PathBuf> {
+        let Ok(config) = self.resolver.resolve_tsconfig(tsconfig) else {
+            return Vec::new();
+        };
+        let mut inputs = Vec::new();
+        let mut seen = HashSet::new();
+        let mut pending = vec![config.as_ref()];
+        while let Some(config) = pending.pop() {
+            inputs.extend(
+                config
+                    .extended_paths()
+                    .iter()
+                    .map(|path| self.on_disk(path)),
+            );
+            for reference in &config.references_resolved {
+                if seen.insert(reference.path()) {
+                    inputs.push(self.on_disk(reference.path()));
+                    pending.push(reference);
+                }
+            }
+        }
+        inputs
+    }
+
+    /// Every file that `tsconfig` extends, directly or through a chain.
+    ///
+    /// The `extends` value can be a relative path, a package name with or
+    /// without a subpath and `.json` extension, or an array. A package name
+    /// resolves through `node_modules` and the workspace links, honouring the
+    /// `exports` field of the package.
+    pub fn extended_configs(&self, tsconfig: &Path) -> Vec<PathBuf> {
+        let Ok(config) = self.resolver.resolve_tsconfig(tsconfig) else {
+            return Vec::new();
+        };
+        config
+            .extended_paths()
+            .iter()
+            .map(|path| self.on_disk(path))
+            .collect()
+    }
+
+    fn on_disk(&self, path: &Path) -> PathBuf {
+        self.links
+            .iter()
+            .find_map(|(link, target)| path.strip_prefix(link).ok().map(|rest| target.join(rest)))
+            .unwrap_or_else(|| path.to_path_buf())
     }
 
     pub fn root(&self) -> &Path {
@@ -384,12 +509,28 @@ impl TsReplay {
     ///
     /// A relative `from_file` is taken relative to the repository root.
     pub fn resolve(&self, from_file: &Path, specifier: &str) -> ReplayOutcome {
+        self.resolve_with(&self.resolver, from_file, specifier)
+    }
+
+    pub fn resolve_with_root_config(&self, from_file: &Path, specifier: &str) -> Option<PathBuf> {
+        match self.resolve_with(&self.root_config_resolver, from_file, specifier) {
+            ReplayOutcome::File(path) => Some(path),
+            _ => None,
+        }
+    }
+
+    fn resolve_with(
+        &self,
+        resolver: &ResolverGeneric<WorkspaceOverlayFs>,
+        from_file: &Path,
+        specifier: &str,
+    ) -> ReplayOutcome {
         let from = if from_file.is_absolute() {
             from_file.to_path_buf()
         } else {
             self.root.join(from_file)
         };
-        let resolution = match self.resolver.resolve_dts(&from, specifier) {
+        let resolution = match resolver.resolve_dts(&from, specifier) {
             Ok(resolution) => resolution,
             Err(error) if is_nothing_found(&error) => return ReplayOutcome::NotFound,
             Err(error) => {
@@ -579,6 +720,24 @@ mod tests {
     }
 
     #[test]
+    fn a_listed_snapshot_has_the_listed_files_and_their_folders_only() {
+        let dir = workspace();
+        write(dir.path(), "src/a.ts", "");
+        write(dir.path(), "src/b.ts", "");
+        let root = dir.path().canonicalize().unwrap();
+        let listed = Arc::new(FxHashSet::from_iter(["src/a.ts".to_owned()]));
+        let snapshot = RepoSnapshot::listed(&root, listed);
+
+        assert!(snapshot.is_file(&root.join("src/a.ts")));
+        assert!(!snapshot.is_file(&root.join("src/b.ts")));
+        assert!(snapshot.is_dir(&root.join("src")));
+        assert!(!snapshot.is_dir(&root.join("src/a.ts")));
+        std::fs::create_dir_all(root.join("empty")).unwrap();
+        assert!(snapshot.is_dir(&root));
+        assert!(!snapshot.is_dir(&root.join("empty")));
+    }
+
+    #[test]
     fn resolve_finds_a_file_that_is_in_the_snapshot_but_not_on_disk() {
         let dir = TempDir::new().unwrap();
         let root = dir.path().canonicalize().unwrap();
@@ -621,6 +780,41 @@ mod tests {
         assert_eq!(
             replay.resolve(Path::new("src/a.ts"), "@app/b"),
             ReplayOutcome::File(root.join("src/b.ts"))
+        );
+    }
+
+    #[test]
+    fn resolve_with_root_config_uses_the_paths_of_the_root_tsconfig() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let root_config = r#"{"compilerOptions":{"paths":{"@app/*":["./src/*"]}}}"#;
+        let snapshot = Arc::new(RepoSnapshot::new(
+            &root,
+            ["tsconfig.json", "app/tsconfig.json", "app/a.ts", "src/b.ts"],
+            |path| match path.strip_prefix(&root).ok().and_then(Path::to_str) {
+                Some("tsconfig.json") => Ok(root_config.to_owned()),
+                Some("app/tsconfig.json") => Ok("{}".to_owned()),
+                _ => Err(io::ErrorKind::NotFound.into()),
+            },
+        ));
+        let replay = TsReplay::new(
+            &root,
+            &WorkspaceTopology::new(root.clone(), Vec::new()),
+            snapshot,
+        )
+        .unwrap();
+
+        assert_eq!(
+            replay.resolve(Path::new("app/a.ts"), "@app/b"),
+            ReplayOutcome::NotFound
+        );
+        assert_eq!(
+            replay.resolve_with_root_config(Path::new("app/a.ts"), "@app/b"),
+            Some(root.join("src/b.ts"))
+        );
+        assert_eq!(
+            replay.resolve_with_root_config(Path::new("app/a.ts"), "@app/missing"),
+            None
         );
     }
 

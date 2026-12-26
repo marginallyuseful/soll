@@ -52,7 +52,11 @@ impl GraphReducer for PackageNodeReducer {
             .iter()
             .filter(|edge| edge.kind == EdgeKind::Unresolved)
             .filter_map(|edge| {
-                let specifier = ctx.interner.get(edge.raw_specifier?.0)?;
+                let specifier = match edge.raw_specifier {
+                    Some(raw) => ctx.interner.get(raw.0)?,
+                    None if ctx.graph.node(edge.to).is_none() => ctx.interner.get(edge.to.0)?,
+                    None => return None,
+                };
                 if is_relative_specifier(specifier) {
                     return None;
                 }

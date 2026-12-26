@@ -15,7 +15,8 @@
 //!
 //! 2. **`mod foo;` declarations** — file-based module inclusions emitted as
 //!    [`ImportRecord`] with `is_side_effect = true` and kind `"ModDeclaration"`.
-//!    Inline `mod foo { ... }` blocks are skipped. `pub mod` additionally
+//!    A `mod bar;` inside an inline `mod foo { ... }` block has the specifier
+//!    `"mod foo::bar"`, a key that no `use` path can produce. `pub mod` additionally
 //!    produces an [`ExportRecord`] with [`ExportKind::Named`].
 //!
 //! 3. **`extern crate` declarations** — emitted as [`ImportRecord`] with kind
@@ -26,8 +27,10 @@
 //! preceding `attribute_item` siblings to populate:
 //!
 //! - **`rust.cfg`** — maps each specifier to its `#[cfg(...)]` condition string.
-//! - **`rust.path_override`** — maps each mod specifier to its `#[path = "..."]`
-//!   value, indicating a non-default source file path for the module.
+//! - **`rust.path_override`** — maps each mod specifier that has a `#[path = "..."]`
+//!   attribute to one entry for each `mod` declaration of that name, in source
+//!   order: the attribute value, or an empty string for a declaration without
+//!   the attribute.
 //! - **`rust.visibility`** — maps each specifier to its visibility modifier text
 //!   (`"pub"`, `"pub(crate)"`, `"pub(super)"`, etc.).
 //!
@@ -75,13 +78,17 @@ pub const RUST_CFG: AnnotationKey<HashMap<String, String>> =
 
 /// Typed annotation key for Rust path overrides.
 ///
-/// The value is a `HashMap<String, String>` mapping each mod-specifier string to
-/// the path override string from a `#[path = "..."]` attribute. For example,
-/// `#[path = "custom.rs"] mod foo;` stores `"foo" -> "custom.rs"`. Only
-/// `mod_item` nodes can carry `#[path]`; `use_declaration` nodes do not. Exported
-/// so downstream crates can read this annotation from parsed file facts.
-pub const RUST_PATH_OVERRIDE: AnnotationKey<HashMap<String, String>> =
-    AnnotationKey::new("rust.path_override", TypeTag::HashMapStringString);
+/// The value is a `HashMap<String, Vec<String>>` mapping each mod-specifier string
+/// to one entry for each `mod` declaration of that name, in source order. An entry
+/// is the path string from a `#[path = "..."]` attribute, or an empty string for a
+/// declaration without the attribute. For example, `#[path = "custom.rs"] mod foo;`
+/// stores `"foo" -> ["custom.rs"]`, and `mod foo;` followed by
+/// `#[path = "custom.rs"] mod foo;` stores `"foo" -> ["", "custom.rs"]`. A name
+/// without any `#[path]` attribute does not appear. Only `mod_item` nodes can carry
+/// `#[path]`; `use_declaration` nodes do not. Exported so downstream crates can
+/// read this annotation from parsed file facts.
+pub const RUST_PATH_OVERRIDE: AnnotationKey<HashMap<String, Vec<String>>> =
+    AnnotationKey::new("rust.path_override", TypeTag::HashMapStringVecString);
 
 /// Typed annotation key for Rust visibility modifiers.
 ///
@@ -147,9 +154,11 @@ impl RustKind {
 ///   `"SelfRelative"`, `"ExternCrate"`, `"ModDeclaration"`, `"ExternCrateDecl"`).
 /// - A `"rust.cfg"` annotation (`HashMap<String, String>`) populated when items
 ///   carry a `#[cfg(...)]` attribute; maps each specifier to the cfg condition.
-/// - A `"rust.path_override"` annotation (`HashMap<String, String>`) populated
+/// - A `"rust.path_override"` annotation (`HashMap<String, Vec<String>>`) populated
 ///   when `mod` items carry a `#[path = "..."]` attribute; maps the mod name to
-///   the overridden path string.
+///   one entry for each declaration of that name, in source order. An entry is
+///   the overridden path string, or an empty string for a declaration without
+///   the attribute.
 /// - A `"rust.visibility"` annotation (`HashMap<String, String>`) populated for
 ///   items with an explicit visibility modifier; maps each specifier to the
 ///   modifier text (`"pub"`, `"pub(crate)"`, `"pub(super)"`, etc.).
@@ -225,9 +234,10 @@ impl LanguageParser for RustParser {
         let mut annotations = Annotations::new();
         let mut rust_kinds: HashMap<String, String> = HashMap::new();
         let mut rust_cfg: HashMap<String, String> = HashMap::new();
-        let mut rust_path_overrides: HashMap<String, String> = HashMap::new();
+        let mut rust_path_overrides: HashMap<String, Vec<String>> = HashMap::new();
         let mut rust_visibility: HashMap<String, String> = HashMap::new();
         let mut declared_modules: Vec<String> = Vec::new();
+        let mut mod_cfgs: HashMap<String, Vec<Option<String>>> = HashMap::new();
 
         // Collect top-level children into a Vec so we can look back at
         // preceding siblings when processing each annotated item.
@@ -243,10 +253,7 @@ impl LanguageParser for RustParser {
             };
             match child.kind() {
                 "use_declaration" => {
-                    // Collect all attribute_item nodes that immediately precede
-                    // this declaration (contiguous backward scan stops at the
-                    // first non-attribute sibling).
-                    let attrs = collect_preceding_attributes(&top_level, idx);
+                    let attrs = outer_attributes(&top_level, idx);
 
                     // Extract the visibility modifier text if present.
                     let visibility_text = extract_visibility_text(child, source_bytes);
@@ -294,9 +301,37 @@ impl LanguageParser for RustParser {
                     }
                 }
                 "mod_item" => {
-                    // Skip inline mod blocks — they have a `body` field.
-                    // Only file-based `mod foo;` declarations are imports.
-                    if child.child_by_field_name("body").is_some() {
+                    if let Some(body) = child.child_by_field_name("body") {
+                        let attrs = outer_attributes(&top_level, idx);
+                        let name = child
+                            .child_by_field_name("name")
+                            .and_then(|node| node.utf8_text(source_bytes).ok());
+                        if let (Some(name), None) = (name, find_path_override(&attrs, source_bytes))
+                        {
+                            for nested in inline_mod_declarations(body, name, source_bytes) {
+                                rust_kinds.insert(
+                                    nested.specifier.clone(),
+                                    RustKind::ModDeclaration.as_str().to_owned(),
+                                );
+                                rust_path_overrides
+                                    .entry(nested.specifier.clone())
+                                    .or_default()
+                                    .push(nested.path_override.unwrap_or_default());
+                                imports.push(ImportRecord {
+                                    all_specifiers_type: false,
+                                    specifier: ModuleSpecifier::new(
+                                        interner.intern(&nested.specifier),
+                                    ),
+                                    names: vec![],
+                                    default: None,
+                                    namespace: None,
+                                    is_type_only: false,
+                                    is_side_effect: true,
+                                    is_dynamic: false,
+                                    span: nested.span,
+                                });
+                            }
+                        }
                         continue;
                     }
                     if let Some(name_node) = child.child_by_field_name("name") {
@@ -306,7 +341,7 @@ impl LanguageParser for RustParser {
                         };
 
                         // Inspect preceding attribute_item siblings.
-                        let attrs = collect_preceding_attributes(&top_level, idx);
+                        let attrs = outer_attributes(&top_level, idx);
                         let visibility_text = extract_visibility_text(child, source_bytes);
 
                         rust_kinds.insert(
@@ -319,13 +354,15 @@ impl LanguageParser for RustParser {
                             rust_visibility.insert(name.to_owned(), vis.clone());
                         }
 
-                        if let Some(cfg_cond) = find_cfg_condition(&attrs, source_bytes) {
-                            rust_cfg.insert(name.to_owned(), cfg_cond);
-                        }
+                        mod_cfgs
+                            .entry(name.to_owned())
+                            .or_default()
+                            .push(find_cfg_condition(&attrs, source_bytes));
 
-                        if let Some(path_val) = find_path_override(&attrs, source_bytes) {
-                            rust_path_overrides.insert(name.to_owned(), path_val);
-                        }
+                        rust_path_overrides
+                            .entry(name.to_owned())
+                            .or_default()
+                            .push(find_path_override(&attrs, source_bytes).unwrap_or_default());
 
                         let specifier = ModuleSpecifier::new(interner.intern(name));
                         imports.push(ImportRecord {
@@ -420,6 +457,12 @@ impl LanguageParser for RustParser {
             }
         }
 
+        for (name, conditions) in mod_cfgs {
+            if let Some(condition) = any_condition(conditions) {
+                rust_cfg.insert(name, condition);
+            }
+        }
+
         for module in &declared_modules {
             mark_glob_use_of_declared_module(&mut rust_kinds, module);
         }
@@ -430,6 +473,7 @@ impl LanguageParser for RustParser {
         if !rust_cfg.is_empty() {
             annotations.set_map(&RUST_CFG, &rust_cfg);
         }
+        rust_path_overrides.retain(|_, entries| entries.iter().any(|entry| !entry.is_empty()));
         if !rust_path_overrides.is_empty() {
             annotations.set_map(&RUST_PATH_OVERRIDE, &rust_path_overrides);
         }
@@ -464,18 +508,75 @@ fn extract_visibility_text(node: &tree_sitter::Node<'_>, source: &[u8]) -> Optio
     None
 }
 
-/// Collects the consecutive `attribute_item` nodes that immediately precede the
-/// item at position `idx` in `top_level`.
+struct NestedModDeclaration {
+    specifier: String,
+    path_override: Option<String>,
+    span: Span,
+}
+
+fn inline_mod_declarations(
+    body: tree_sitter::Node<'_>,
+    prefix: &str,
+    source: &[u8],
+) -> Vec<NestedModDeclaration> {
+    let mut found = Vec::new();
+    let mut pending = vec![(body, prefix.to_owned())];
+    while let Some((block, block_prefix)) = pending.pop() {
+        let items: Vec<tree_sitter::Node<'_>> = {
+            let mut cur = block.walk();
+            block.children(&mut cur).collect()
+        };
+        for (idx, item) in items.iter().enumerate() {
+            if item.kind() != "mod_item" {
+                continue;
+            }
+            let Some(name) = item
+                .child_by_field_name("name")
+                .and_then(|node| node.utf8_text(source).ok())
+            else {
+                continue;
+            };
+            let attrs = outer_attributes(&items, idx);
+            let path_override = find_path_override(&attrs, source);
+            match item.child_by_field_name("body") {
+                Some(inner) if path_override.is_none() => {
+                    pending.push((inner, format!("{block_prefix}::{name}")));
+                }
+                Some(_) => {}
+                None => found.push(NestedModDeclaration {
+                    specifier: nested_mod_specifier(&block_prefix, name),
+                    path_override,
+                    span: Span {
+                        start: item.start_byte() as u32,
+                        end: item.end_byte() as u32,
+                    },
+                }),
+            }
+        }
+    }
+    found
+}
+
+fn any_condition(conditions: Vec<Option<String>>) -> Option<String> {
+    let mut distinct: Vec<String> = Vec::new();
+    for condition in conditions {
+        let condition = condition?;
+        if !distinct.contains(&condition) {
+            distinct.push(condition);
+        }
+    }
+    match distinct.len() {
+        0 => None,
+        1 => distinct.pop(),
+        _ => Some(format!("any({})", distinct.join(", "))),
+    }
+}
+
+/// Returns the outer attributes of the item at `idx` in `siblings`, in source order.
 ///
-/// Walks backward from `idx - 1`, collecting each node whose kind is
-/// `"attribute_item"`. Stops at the first non-attribute sibling. Returns the
-/// collected attribute nodes in source order (i.e. outermost first, same order
-/// they appear in the file).
-///
-/// This reflects how tree-sitter-rust represents outer attributes: they are
-/// separate sibling nodes before the item they annotate, not sub-nodes of the
-/// item itself.
-fn collect_preceding_attributes<'tree>(
+/// tree-sitter-rust puts outer attributes before their item as sibling nodes.
+/// Line, block and doc comments between them are skipped, as rustc does.
+pub fn outer_attributes<'tree>(
     siblings: &'tree [tree_sitter::Node<'tree>],
     idx: usize,
 ) -> Vec<tree_sitter::Node<'tree>> {
@@ -483,10 +584,10 @@ fn collect_preceding_attributes<'tree>(
     let mut i = idx;
     while i > 0 {
         i -= 1;
-        if siblings[i].kind() == "attribute_item" {
-            attrs.push(siblings[i]);
-        } else {
-            break;
+        match siblings[i].kind() {
+            "attribute_item" => attrs.push(siblings[i]),
+            "line_comment" | "block_comment" => {}
+            _ => break,
         }
     }
     // Reverse so that the topmost attribute comes first (source order).
@@ -959,6 +1060,19 @@ fn build_prefix(prefix: &str, segment: &str) -> String {
 }
 
 pub const GLOB_SPECIFIER_SUFFIX: &str = "::*";
+
+pub const NESTED_MOD_SPECIFIER_PREFIX: &str = "mod ";
+
+fn nested_mod_specifier(inline_modules: &str, name: &str) -> String {
+    format!("{NESTED_MOD_SPECIFIER_PREFIX}{inline_modules}::{name}")
+}
+
+pub fn split_mod_declaration_specifier(specifier: &str) -> (&str, &str) {
+    match specifier.strip_prefix(NESTED_MOD_SPECIFIER_PREFIX) {
+        Some(path) => path.rsplit_once("::").unwrap_or(("", path)),
+        None => ("", specifier),
+    }
+}
 
 fn glob_specifier(module_path: &str) -> String {
     if module_path.is_empty() {

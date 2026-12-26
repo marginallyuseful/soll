@@ -7,6 +7,7 @@ use soll_core::FileId;
 use soll_core::Vfs;
 use soll_resolver::ts_replay::{ReplayErrorKind, ReplayOutcome, RepoSnapshot, TsReplay};
 
+use crate::reducer::builtins::build_output::BuildOutputSources;
 use crate::reducer::builtins::resolve_utils::{
     bare_package_name, is_relative_specifier, is_script_file,
 };
@@ -17,6 +18,7 @@ use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 #[derive(Debug, Default)]
 pub struct TsReplayReducer {
     replay: OnceLock<Option<TsReplay>>,
+    build_output: BuildOutputSources,
 }
 
 impl TsReplayReducer {
@@ -72,7 +74,7 @@ fn replay_diagnostic(
     .with_file(from)
 }
 
-fn build_snapshot(root: &Path, ctx: &ReducerContext<'_>) -> Arc<RepoSnapshot> {
+pub(super) fn build_snapshot(root: &Path, ctx: &ReducerContext<'_>) -> Arc<RepoSnapshot> {
     let read = |path: &Path| ctx.vfs.read_to_string(path);
     Arc::new(match ctx.file_set {
         Some(set) => RepoSnapshot::new(root, set.iter().map(String::as_str), read),
@@ -151,6 +153,38 @@ impl SpecifierReducer for TsReplayReducer {
                 }
             }
         }
+    }
+
+    fn extra_resolutions(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        ctx: &mut ReducerContext<'_>,
+    ) -> Vec<FileId> {
+        let Some(replay) = self.replay.get().and_then(Option::as_ref) else {
+            return Vec::new();
+        };
+        let names_workspace_package = !is_relative_specifier(specifier)
+            && ctx
+                .topology
+                .find_by_name(bare_package_name(specifier))
+                .is_some();
+        if !names_workspace_package
+            || !matches!(
+                replay.resolve(from_file, specifier),
+                ReplayOutcome::NotFound
+            )
+        {
+            return Vec::new();
+        }
+        let configured = replay
+            .resolve_with_root_config(from_file, specifier)
+            .and_then(|path| RootRelativePath::from_absolute(&path, replay.root()))
+            .map(|rel| FileId::from_root_relative(&rel, ctx.interner));
+        configured
+            .or_else(|| self.build_output.source_of_workspace_import(specifier, ctx))
+            .into_iter()
+            .collect()
     }
 }
 

@@ -21,6 +21,7 @@
 use std::collections::HashMap;
 
 use soll_core::{category::Language, AnnotationKey, DiagnosticBag, Interner, TypeTag};
+use soll_parser::rust::outer_attributes;
 
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector,
@@ -158,24 +159,10 @@ impl FactCollector for RustCfgCollector {
 // AST walking helpers
 // ---------------------------------------------------------------------------
 
-/// Returns `true` when the `mod_item` at `idx` is immediately preceded by
-/// one or more `attribute_item` nodes containing `#[cfg(test)]`.
-///
-/// Scans backward from `idx - 1` through contiguous `attribute_item` siblings.
-/// Stops at the first non-attribute node or the beginning of the list.
 fn has_cfg_test_attribute(nodes: &[tree_sitter::Node<'_>], idx: usize, source: &[u8]) -> bool {
-    let mut i = idx;
-    while i > 0 {
-        i -= 1;
-        let node = &nodes[i];
-        if node.kind() != "attribute_item" {
-            break;
-        }
-        if node_text(node, source).map(is_cfg_test).unwrap_or(false) {
-            return true;
-        }
-    }
-    false
+    outer_attributes(nodes, idx)
+        .iter()
+        .any(|attr| node_text(attr, source).map(is_cfg_test).unwrap_or(false))
 }
 
 /// Returns `true` when `text` represents a `#[cfg(test)]` attribute.

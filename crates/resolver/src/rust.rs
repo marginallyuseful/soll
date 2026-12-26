@@ -58,6 +58,7 @@ use std::sync::Arc;
 
 use soll_core::vfs::Vfs;
 use soll_core::{Diagnostic, ErrorCode, FileId, Interner};
+use soll_parser::rust::split_mod_declaration_specifier;
 
 use crate::types::{Resolve, ResolvedModule};
 
@@ -318,9 +319,13 @@ impl RustResolver {
     /// - `<module_dir>/<name>.rs` — the inline module file.
     /// - `<module_dir>/<name>/mod.rs` — the directory module file.
     ///
+    /// A `name` of the form `mod a::b` is a `mod b;` inside the inline module `a`,
+    /// and its module directory is `<module_dir>/a`.
+    ///
     /// When a `#[path]` override is present the relative `path_override` value is
-    /// joined to the *module directory* instead of probing the two conventional
-    /// candidates.
+    /// joined to the folder of the declaring file, as rustc does for a `mod`
+    /// outside an inline module, and to the module directory for a `mod` inside
+    /// an inline module, instead of probing the two conventional candidates.
     ///
     /// If **both** `<name>.rs` and `<name>/mod.rs` exist, `<name>.rs` wins and a
     /// warning is signalled via the returned `Ok(Source)` path (the warning itself
@@ -333,11 +338,21 @@ impl RustResolver {
         interner: &mut Interner,
         vfs: &dyn Vfs,
     ) -> Result<ResolvedModule, Diagnostic> {
-        let module_dir = self.module_dir_of(from_file);
+        let (inline_modules, name) = split_mod_declaration_specifier(name);
+        let module_dir = inline_modules
+            .split("::")
+            .filter(|segment| !segment.is_empty())
+            .fold(self.module_dir_of(from_file), |dir, segment| {
+                dir.join(without_raw_prefix(segment))
+            });
 
-        // #[path] override: resolve the given relative path inside module_dir.
         if let Some(override_path) = path_override {
-            let candidate = module_dir.join(override_path);
+            let base = if inline_modules.is_empty() {
+                from_file.parent().unwrap_or(Path::new("."))
+            } else {
+                module_dir.as_path()
+            };
+            let candidate = base.join(override_path);
             if vfs.is_file(&candidate) {
                 return Ok(make_source(candidate, interner));
             }
@@ -348,6 +363,7 @@ impl RustResolver {
             ));
         }
 
+        let name = without_raw_prefix(name);
         let file_candidate = module_dir.join(format!("{}.rs", name));
         let mod_candidate = module_dir.join(name).join("mod.rs");
 
@@ -508,10 +524,10 @@ impl RustResolver {
         // Walk all segments except the last as directory components.
         let mut dir = base_dir.to_path_buf();
         for seg in &segments[..segments.len() - 1] {
-            dir = dir.join(seg);
+            dir = dir.join(without_raw_prefix(seg));
         }
 
-        let last = segments[segments.len() - 1];
+        let last = without_raw_prefix(segments[segments.len() - 1]);
         let file_candidate = dir.join(format!("{}.rs", last));
         let mod_candidate = dir.join(last).join("mod.rs");
 
@@ -604,6 +620,10 @@ fn unresolved(name: &str, from_file: &Path, detail: String) -> Diagnostic {
 /// Returns the first `::` segment of `specifier`, or the whole string.
 ///
 /// Used to extract the crate name from paths like `serde::de::Deserialize`.
+fn without_raw_prefix(segment: &str) -> &str {
+    segment.strip_prefix("r#").unwrap_or(segment)
+}
+
 fn first_segment(specifier: &str) -> &str {
     specifier.split("::").next().unwrap_or(specifier)
 }
