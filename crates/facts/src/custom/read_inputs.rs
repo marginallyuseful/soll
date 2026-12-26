@@ -972,6 +972,94 @@ mod tests {
         )
     }
 
+    fn kinds(path: &str, source: &str) -> Vec<String> {
+        collect_output(path, source)
+            .annotations
+            .get(&TEST_RUNTIME_KINDS)
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn read_inputs_collector_records_a_snapshot_call_without_a_name() {
+        for call in [
+            "expect(page).toHaveScreenshot()",
+            "expect(page).toHaveScreenshot({ fullPage: true })",
+            "expect(text).toMatchSnapshot()",
+            "expect(box).toMatchScreenshot(name)",
+        ] {
+            let found = kinds("pkg/test/a.test.ts", &format!("{call};\n"));
+            assert!(
+                found.contains(&UNNAMED_SNAPSHOT.to_string()),
+                "{call}: {found:?}"
+            );
+            assert!(
+                found.contains(&SNAPSHOT_MATCHER.to_string()),
+                "{call}: {found:?}"
+            );
+        }
+        for call in [
+            "expect(page).toHaveScreenshot(\"home.png\")",
+            "expect(page).toHaveScreenshot([\"dir\", \"home.png\"])",
+            "expect(box).toMatchScreenshot(`card`)",
+        ] {
+            let found = kinds("pkg/test/a.test.ts", &format!("{call};\n"));
+            assert!(
+                !found.contains(&UNNAMED_SNAPSHOT.to_string()),
+                "{call}: {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn read_inputs_collector_records_image_snapshots_and_type_checkers() {
+        let image = kinds(
+            "pkg/test/a.test.ts",
+            "expect(a).toMatchImageSnapshot({ customSnapshotIdentifier: () => id });\n",
+        );
+        assert!(image.contains(&IMAGE_SNAPSHOT.to_string()), "{image:?}");
+        assert!(
+            image.contains(&IMAGE_SNAPSHOT_ANY_NAME.to_string()),
+            "{image:?}"
+        );
+        let literal = kinds(
+            "pkg/test/a.test.ts",
+            "expect(a).toMatchImageSnapshot({ customSnapshotIdentifier: \"hero\" });\n",
+        );
+        assert!(
+            !literal.contains(&IMAGE_SNAPSHOT_ANY_NAME.to_string()),
+            "{literal:?}"
+        );
+        for command in [
+            "execSync(\"tsc --noEmit\")",
+            "spawn(\"node_modules/.bin/vue-tsc\", [])",
+            "execSync(`npx tsgo ${flags}`)",
+        ] {
+            let found = kinds("pkg/test/a.test.ts", &format!("{command};\n"));
+            assert!(
+                found.contains(&TYPE_CHECKER.to_string()),
+                "{command}: {found:?}"
+            );
+        }
+        let other = kinds("pkg/test/a.test.ts", "execSync(\"echo tscx\");\n");
+        assert!(!other.contains(&TYPE_CHECKER.to_string()), "{other:?}");
+    }
+
+    #[test]
+    fn read_inputs_collector_records_the_snapshot_settings_of_a_config() {
+        let output = collect_output(
+            "pkg/playwright.config.ts",
+            "export default { snapshotPathTemplate: \"{testDir}/{arg}{ext}\", snapshotDir: dir, resolveScreenshotPath: () => \"x\" };\n",
+        );
+        let entries = output.annotations.get(&SNAPSHOT_CONFIG).unwrap_or_default();
+        for expected in [
+            "template={testDir}/{arg}{ext}",
+            "snapshot_dir_dynamic",
+            "resolver",
+        ] {
+            assert!(entries.contains(&expected.to_string()), "{entries:?}");
+        }
+    }
+
     #[test]
     fn read_inputs_collector_records_joined_and_url_literals() {
         let (literals, scans) = collect(
