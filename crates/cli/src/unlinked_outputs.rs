@@ -45,7 +45,8 @@ pub fn group_unlinked_outputs(errors: Vec<CliError>, detailed: bool) -> Vec<CliE
         return grouped;
     }
     unlinked.sort_by_key(place_of);
-    let places: Vec<String> = unlinked.iter().map(place_of).collect();
+    let mut places: Vec<String> = unlinked.iter().map(place_of).collect();
+    places.dedup();
     grouped.push(summary_of(&places));
     if detailed {
         grouped.extend(unlinked);
@@ -93,6 +94,7 @@ mod tests {
             other(),
             unlinked("b.ts", 2),
             unlinked("c.ts", 3),
+            unlinked("a.ts", 4),
             unlinked("a.ts", 4),
         ];
         let grouped = group_unlinked_outputs(errors, false);
