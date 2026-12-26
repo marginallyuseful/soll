@@ -998,6 +998,9 @@ fn parse_use_tree(
         if *index >= end {
             return false;
         }
+        if is_punct(tokens.get(*index), "$") && ident(tokens.get(*index + 1)) == Some("crate") {
+            *index += 1;
+        }
         match &tokens[*index] {
             Token::Ident(name) if name != "as" => {
                 path.push(name.clone());
