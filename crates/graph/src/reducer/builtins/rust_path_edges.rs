@@ -174,7 +174,7 @@ fn add_edges(
         .entry(crate_info.crate_root.clone())
         .or_insert_with(|| resolver_of(ctx, owners.member_topology, crate_info));
     let mut targets: Vec<FileId> = Vec::new();
-    let target_dirs = target_dirs_of(ctx, crate_info, trees, &mut cache.indexes, item, &from_abs);
+    let target_dirs = target_dirs_of(ctx, crate_info, trees, cache, item, &from_abs);
     for (path, kind) in &item.refs {
         let resolved: Vec<PathBuf> = if kind == BIN_EXE_KIND {
             bin_target_root(ctx, &from_abs, path).into_iter().collect()
@@ -188,7 +188,7 @@ fn add_edges(
                 trees,
                 &mut cache.decls,
             );
-            files.extend(target_use_files(ctx, cache, crate_info, &target_dirs, path));
+            files.extend(target_use_files(ctx, cache, &target_dirs, path));
             files
         } else {
             classify(path, kind, crates).map_or_else(Vec::new, |(kind, specifier)| {
@@ -270,6 +270,7 @@ struct TargetIndex {
 }
 
 struct DirGroup {
+    id: usize,
     dir: PathBuf,
     roots: Vec<usize>,
 }
@@ -287,8 +288,9 @@ type Declarations = HashMap<FileId, HashMap<String, FileId>>;
 #[derive(Default)]
 struct TargetCache {
     indexes: HashMap<PathBuf, Arc<TargetIndex>>,
+    group_ids: HashMap<(PathBuf, Vec<usize>), usize>,
     probes: HashMap<ProbeKey, Option<(PathBuf, FileId)>>,
-    module_files: HashMap<ProbeKey, HashMap<usize, Option<PathBuf>>>,
+    module_files: HashMap<(usize, String), Vec<PathBuf>>,
     decls: Declarations,
 }
 
@@ -296,14 +298,15 @@ fn target_dirs_of(
     ctx: &ReducerContext<'_>,
     crate_info: &CrateInfo,
     trees: &mut HashMap<PathBuf, ModuleTree>,
-    indexes: &mut HashMap<PathBuf, Arc<TargetIndex>>,
+    cache: &mut TargetCache,
     item: &Pending,
     from_abs: &Path,
 ) -> TargetDirs {
     if item.crate_uses.is_empty() && !item.refs.iter().any(|(_, kind)| kind == "CrateRelative") {
         return TargetDirs::default();
     }
-    let index = indexes
+    let index = cache
+        .indexes
         .entry(crate_info.crate_root.clone())
         .or_insert_with(|| {
             let mut index = TargetIndex::default();
@@ -338,10 +341,16 @@ fn target_dirs_of(
         match groups.iter_mut().find(|group| group.dir == dir) {
             Some(group) => group.roots.push(position),
             None => groups.push(DirGroup {
+                id: 0,
                 dir: dir.to_path_buf(),
                 roots: vec![position],
             }),
         }
+    }
+    for group in &mut groups {
+        let next = cache.group_ids.len();
+        let key = (crate_info.crate_root.clone(), group.roots.clone());
+        group.id = *cache.group_ids.entry(key).or_insert(next);
     }
     TargetDirs { index, groups }
 }
@@ -393,7 +402,6 @@ fn target_module_files(
 fn target_use_files(
     ctx: &ReducerContext<'_>,
     cache: &mut TargetCache,
-    crate_info: &CrateInfo,
     targets: &TargetDirs,
     path: &str,
 ) -> Vec<PathBuf> {
@@ -401,15 +409,23 @@ fn target_use_files(
         return Vec::new();
     };
     let segments: Vec<&str> = specifier.split("::").collect();
-    let key = (crate_info.crate_root.clone(), specifier.to_owned());
-    let found = cache.module_files.entry(key).or_default();
     let mut files: Vec<PathBuf> = Vec::new();
-    for position in targets.groups.iter().flat_map(|group| &group.roots) {
-        let file = found.entry(*position).or_insert_with(|| {
-            let root = &targets.index.roots[*position];
-            module_file_of_path(ctx, &mut cache.decls, root, &segments)
-        });
-        if let Some(file) = file {
+    for group in &targets.groups {
+        let found = cache
+            .module_files
+            .entry((group.id, specifier.to_owned()))
+            .or_insert_with(|| {
+                let mut found: Vec<PathBuf> = Vec::new();
+                for position in &group.roots {
+                    let root = &targets.index.roots[*position];
+                    let file = module_file_of_path(ctx, &mut cache.decls, root, &segments);
+                    if let Some(file) = file.filter(|file| !found.contains(file)) {
+                        found.push(file);
+                    }
+                }
+                found
+            });
+        for file in found.iter() {
             if !files.contains(file) {
                 files.push(file.clone());
             }
