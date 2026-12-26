@@ -584,11 +584,17 @@ fn string_reader(value: &str) -> Option<(&'static str, bool)> {
         return Some(("a CARGO_PKG_VERSION variable name", false));
     }
     let base = value.rsplit('/').next().unwrap_or(value);
-    if matches!(base, "Cargo.toml" | "Cargo.lock") {
-        return Some(("a path that ends in Cargo.toml or Cargo.lock", true));
+    if base == "Cargo.lock" || (base == "Cargo.toml" && value.contains("..")) {
+        return Some((
+            "a path of the lock file or of a manifest outside the member",
+            true,
+        ));
+    }
+    if base == "Cargo.toml" {
+        return Some(("a path that ends in Cargo.toml", false));
     }
     if value == "CARGO" {
-        return Some(("the CARGO variable", true));
+        return Some(("the CARGO variable", false));
     }
     None
 }
@@ -665,6 +671,9 @@ fn source_readers(
     let manifest_dir = tokens
         .iter()
         .any(|token| matches!(token, Token::Str(value) if value == "CARGO_MANIFEST_DIR"));
+    let metadata_literal = tokens
+        .iter()
+        .any(|token| matches!(token, Token::Str(value) if value == "metadata"));
     for (index, token) in tokens.iter().enumerate() {
         match token {
             Token::Str(value) => {
@@ -688,13 +697,13 @@ fn source_readers(
                         .get_or_insert(format!("{shown} reads a variable with a computed name"));
                 }
                 let workspace_reason = match name.as_str() {
-                    "cargo_metadata" | "MetadataCommand" => Some("reads cargo metadata"),
+                    "cargo_metadata" | "MetadataCommand" => Some(("reads cargo metadata", true)),
                     "vars" | "vars_os"
                         if index >= 2
                             && is_punct(tokens.get(index - 1), "::")
                             && ident(tokens.get(index - 2)) == Some("env") =>
                     {
-                        Some("reads all variables")
+                        Some(("reads all variables", false))
                     }
                     "Command"
                         if is_punct(next, "::")
@@ -705,16 +714,18 @@ fn source_readers(
                                     matches!(inner, Token::Str(value) if matches!(value.as_str(), "cargo" | "rustc" | "CARGO"))
                                 }) =>
                     {
-                        Some("runs cargo")
+                        Some(("runs cargo", metadata_literal))
                     }
                     walker if manifest_dir && WALKERS.contains(&walker) => {
-                        Some("walks the manifest directory")
+                        Some(("walks the manifest directory", false))
                     }
                     _ => None,
                 };
-                if let Some(reason) = workspace_reason {
+                if let Some((reason, workspace)) = workspace_reason {
                     let reason = format!("{shown} {reason}");
-                    found.workspace.get_or_insert_with(|| reason.clone());
+                    if workspace {
+                        found.workspace.get_or_insert_with(|| reason.clone());
+                    }
                     found.own.get_or_insert(reason);
                 }
             }
