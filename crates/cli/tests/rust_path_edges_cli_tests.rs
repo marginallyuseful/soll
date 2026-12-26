@@ -47,14 +47,18 @@ fn git(root: &Path, args: &[&str]) {
 }
 
 fn workspace(overrides: &[(&str, &str)]) -> TempDir {
-    let dir = TempDir::new().expect("create temp dir");
-    let root = dir.path();
     let mut files: Vec<(&str, &str)> = BASE_FILES
         .iter()
         .copied()
         .filter(|(path, _)| !overrides.iter().any(|(over, _)| over == path))
         .collect();
     files.extend_from_slice(overrides);
+    repository(&files)
+}
+
+fn repository(files: &[(&str, &str)]) -> TempDir {
+    let dir = TempDir::new().expect("create temp dir");
+    let root = dir.path();
     for (path, content) in files {
         let full = root.join(path);
         std::fs::create_dir_all(full.parent().expect("fixture path has a parent")).unwrap();
@@ -678,4 +682,142 @@ fn rust_crate_path_that_names_a_module_file_keeps_its_edge_and_adds_no_crate_roo
 
     assert!(by_module.contains("appa/src/unit_r.rs"), "{by_module:?}");
     assert!(!by_root.contains("appa/src/unit_r.rs"), "{by_root:?}");
+}
+
+const PACKAGE_MANIFEST: &str =
+    "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+
+fn package_layouts() -> Vec<(
+    &'static str,
+    &'static str,
+    Vec<(&'static str, &'static str)>,
+)> {
+    vec![
+        (
+            "single root package",
+            "",
+            vec![("Cargo.toml", PACKAGE_MANIFEST)],
+        ),
+        (
+            "nested package outside the workspace",
+            "pkg/",
+            vec![
+                (
+                    "Cargo.toml",
+                    "[workspace]\nmembers = [\"other\"]\nresolver = \"2\"\n",
+                ),
+                (
+                    "other/Cargo.toml",
+                    "[package]\nname = \"other\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+                ),
+                ("other/src/lib.rs", ""),
+                ("pkg/Cargo.toml", PACKAGE_MANIFEST),
+            ],
+        ),
+        (
+            "root package that is also the workspace root",
+            "",
+            vec![
+                (
+                    "Cargo.toml",
+                    "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+                     [workspace]\nmembers = [\"member\"]\n",
+                ),
+                (
+                    "member/Cargo.toml",
+                    "[package]\nname = \"member\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+                ),
+                ("member/src/lib.rs", ""),
+            ],
+        ),
+        (
+            "listed workspace member",
+            "pkg/",
+            vec![
+                (
+                    "Cargo.toml",
+                    "[workspace]\nmembers = [\"pkg\"]\nresolver = \"2\"\n",
+                ),
+                ("pkg/Cargo.toml", PACKAGE_MANIFEST),
+            ],
+        ),
+    ]
+}
+
+fn assert_change_selects_in_each_layout(
+    sources: &[(&str, &str)],
+    changed: &str,
+    selected_file: &str,
+) {
+    let mut failures: Vec<String> = Vec::new();
+    for (layout, prefix, manifests) in package_layouts() {
+        let paths: Vec<(String, &str)> = sources
+            .iter()
+            .map(|(path, content)| (format!("{prefix}src/{path}"), *content))
+            .collect();
+        let mut files: Vec<(&str, &str)> = manifests;
+        files.extend(
+            paths
+                .iter()
+                .map(|(path, content)| (path.as_str(), *content)),
+        );
+        let repo = repository(&files);
+        let selected = selection(repo.path(), &format!("{prefix}src/{changed}"));
+        if !selected.contains(&format!("{prefix}src/{selected_file}")) {
+            failures.push(format!("{layout}: selected {selected:?}"));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "change of {changed} must select {selected_file}: {failures:#?}"
+    );
+}
+
+#[test]
+fn rust_top_level_super_use_of_a_crate_root_item_selects_it_for_a_change_of_the_root_in_each_layout(
+) {
+    assert_change_selects_in_each_layout(
+        &[
+            ("lib.rs", "pub mod user;\n\npub fn f() -> i32 {\n    3\n}\n"),
+            (
+                "user.rs",
+                "use super::f;\n\n#[test]\nfn t() {\n    assert_eq!(f(), 3);\n}\n",
+            ),
+        ],
+        "lib.rs",
+        "user.rs",
+    );
+}
+
+#[test]
+fn rust_top_level_super_use_in_a_child_of_a_file_module_selects_it_for_a_change_of_the_parent_in_each_layout(
+) {
+    assert_change_selects_in_each_layout(
+        &[
+            ("lib.rs", "pub mod a;\n"),
+            ("a.rs", "pub mod sub;\n\npub fn f() -> i32 {\n    3\n}\n"),
+            (
+                "a/sub.rs",
+                "use super::f;\n\n#[test]\nfn t() {\n    assert_eq!(f(), 3);\n}\n",
+            ),
+        ],
+        "a.rs",
+        "a/sub.rs",
+    );
+}
+
+#[test]
+fn rust_top_level_super_glob_in_a_child_of_a_file_module_keeps_its_edge_in_each_layout() {
+    assert_change_selects_in_each_layout(
+        &[
+            ("lib.rs", "pub mod a;\n"),
+            ("a.rs", "pub mod sub;\n\npub fn f() -> i32 {\n    3\n}\n"),
+            (
+                "a/sub.rs",
+                "use super::*;\n\n#[test]\nfn t() {\n    assert_eq!(f(), 3);\n}\n",
+            ),
+        ],
+        "a.rs",
+        "a/sub.rs",
+    );
 }

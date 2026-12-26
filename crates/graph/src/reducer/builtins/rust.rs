@@ -660,7 +660,9 @@ impl RustReducer {
         request: &Request,
         ctx: &mut ReducerContext<'_>,
     ) -> Option<FileId> {
-        let candidate = self.main_candidate(request, ctx)?;
+        let candidate = self
+            .main_candidate(request, ctx)
+            .or_else(|| self.new_candidates(request, ctx).into_iter().next())?;
         let mut resolves = false;
         for folder in self.module_folders(request, ctx) {
             for path_override in &request.path_overrides {
