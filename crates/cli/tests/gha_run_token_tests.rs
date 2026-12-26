@@ -119,9 +119,14 @@ fn change_of_a_script_in_the_default_working_directory_selects_the_job() {
 }
 
 #[test]
-fn path_outside_of_the_repository_and_an_expression_directory_give_no_edge() {
+fn path_outside_of_the_repository_gives_no_edge() {
     assert!(affected_jobs(&affected("escape.sh")).is_empty());
-    assert!(affected_jobs(&affected("build.sh")).is_empty());
+}
+
+#[test]
+fn an_expression_directory_resolves_the_token_from_the_root_when_the_file_exists() {
+    let envelope = affected("build.sh");
+    assert_eq!(affected_jobs(&envelope), vec!["matrix"], "{envelope}");
 }
 
 #[test]
