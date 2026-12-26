@@ -197,43 +197,6 @@ fn a_shell_script_without_an_extension_does_not_get_the_node_candidates() {
 }
 
 #[test]
-fn the_value_of_the_require_option_is_not_the_script() {
-    let others = [
-        ("x.js", "export {};\n"),
-        ("scripts/other.js", "export {};\n"),
-    ];
-    assert_no_warning("node -r scripts/setup x.js", None, &others);
-    assert_selects("node -r scripts/setup x.js", &others, "x.js", true);
-    assert_no_warning("node --require scripts/setup x.js", None, &others);
-}
-
-#[test]
-fn a_missing_script_after_the_require_option_still_warns() {
-    let text = workflow("node -r scripts/setup absent.js", None);
-    let files = [
-        (WORKFLOW, text.as_str()),
-        ("x.js", "export {};\n"),
-        ("scripts/other.js", "export {};\n"),
-    ];
-    for outcome in outcomes(&files, "x.js") {
-        assert_eq!(outcome.warnings.len(), 1, "{:?}", outcome.warnings);
-        assert!(outcome.warnings[0].contains("absent.js"));
-    }
-}
-
-#[test]
-fn the_folder_of_the_test_option_is_not_a_script() {
-    let others = [("test/a.test.js", "export {};\n")];
-    assert_no_warning("node --test test", None, &others);
-}
-
-#[test]
-fn a_matrix_directory_gives_no_warning_for_a_file_of_a_package_folder() {
-    let others = [("packages/app/build.sh", "exit 0\n")];
-    assert_no_warning("./build.sh", Some("${{ matrix.dir }}"), &others);
-}
-
-#[test]
 fn a_matrix_directory_still_links_a_file_of_the_root() {
     let text = workflow("./build.sh", Some("${{ matrix.dir }}"));
     let files = [(WORKFLOW, text.as_str()), ("build.sh", "exit 0\n")];
@@ -250,4 +213,277 @@ fn a_candidate_does_not_replace_the_literal_edge_of_main() {
     ];
     assert_selects("node scripts/gen.js", &others, "scripts/gen.js", true);
     assert_selects("node scripts/gen.js", &others, "scripts/gen.js.js", false);
+}
+
+fn assert_warns(run: &str, directory: Option<&str>, others: &[(&str, &str)], expected: &[&str]) {
+    let text = workflow(run, directory);
+    let mut files = vec![(WORKFLOW, text.as_str())];
+    files.extend_from_slice(others);
+    for outcome in outcomes(&files, others[0].0) {
+        assert_eq!(
+            outcome.warnings.len(),
+            expected.len(),
+            "{run}: {:?}",
+            outcome.warnings
+        );
+        for (warning, part) in outcome.warnings.iter().zip(expected) {
+            assert!(warning.contains(part), "{run}: {warning} lacks {part}");
+        }
+    }
+}
+
+const JS: &str = "export {};\n";
+
+#[test]
+fn the_value_of_the_require_option_links_the_file_that_node_loads() {
+    let others = [("scripts/setup.js", JS), ("x.js", JS)];
+    for run in [
+        "node -r ./scripts/setup x.js",
+        "node --require ./scripts/setup.js x.js",
+        "node -r ./scripts/../scripts/setup x.js",
+    ] {
+        assert_no_warning(run, None, &others);
+        assert_selects(run, &others, "scripts/setup.js", true);
+        assert_selects(run, &others, "x.js", true);
+    }
+}
+
+#[test]
+fn the_literal_file_of_the_require_option_comes_before_the_extension() {
+    let others = [
+        ("scripts/setup", "1\n"),
+        ("scripts/setup.js", JS),
+        ("x.js", JS),
+    ];
+    assert_selects(
+        "node -r ./scripts/setup x.js",
+        &others,
+        "scripts/setup",
+        true,
+    );
+    assert_selects(
+        "node -r ./scripts/setup x.js",
+        &others,
+        "scripts/setup.js",
+        false,
+    );
+}
+
+#[test]
+fn a_missing_file_of_the_require_option_warns() {
+    let others = [("x.js", JS), ("scripts/other.js", JS)];
+    for (run, name) in [
+        ("node -r ./scripts/nope.js x.js", "scripts/nope.js"),
+        ("node -r ./scripts/nope x.js", "scripts/nope"),
+        ("node --require scripts/nope.js x.js", "scripts/nope.js"),
+        ("node -r scripts/setup x.js", "scripts/setup"),
+        (
+            "node -r ./scripts/setup.js scripts/nope.js",
+            "scripts/nope.js",
+        ),
+    ] {
+        assert_warns(run, None, &others, &[name]);
+    }
+}
+
+#[test]
+fn a_package_name_after_the_require_option_is_not_a_file() {
+    let others = [("x.js", JS), ("scripts/other.js", JS)];
+    for run in [
+        "node -r ts-node/register x.js",
+        "node -r tsx x.js",
+        "node --require @scope/pkg/register x.js",
+    ] {
+        assert_no_warning(run, None, &others);
+        assert_selects(run, &others, "x.js", true);
+    }
+}
+
+#[test]
+fn a_file_after_the_test_option_warns_when_it_is_missing() {
+    let others = [("scripts/other.js", JS)];
+    assert_warns(
+        "node --test scripts/nope.test.js",
+        None,
+        &others,
+        &["scripts/nope.test.js"],
+    );
+    assert_warns(
+        "node --test ./scripts/nope.test.js",
+        None,
+        &others,
+        &["scripts/nope.test.js"],
+    );
+    assert_warns(
+        "node --test --test-reporter spec scripts/nope.test.js",
+        None,
+        &others,
+        &["scripts/nope.test.js"],
+    );
+    assert_warns(
+        "node --test test",
+        None,
+        &[("test/a.test.js", JS)],
+        &["test"],
+    );
+}
+
+#[test]
+fn a_file_after_the_test_option_is_linked() {
+    let others = [("scripts/a.test.js", JS)];
+    assert_no_warning("node --test scripts/a.test.js", None, &others);
+    assert_selects(
+        "node --test scripts/a.test.js",
+        &others,
+        "scripts/a.test.js",
+        true,
+    );
+}
+
+#[test]
+fn node_with_a_folder_reads_the_main_field_of_the_package_file() {
+    let others = [
+        ("scripts/main.js", JS),
+        ("scripts/index.js", JS),
+        ("scripts/package.json", "{\"main\": \"main.js\"}\n"),
+    ];
+    assert_no_warning("node scripts", None, &others);
+    assert_selects("node scripts", &others, "scripts/main.js", true);
+    assert_selects("node scripts", &others, "scripts/index.js", false);
+    let without_extension = [
+        ("scripts/lib/main.js", JS),
+        ("scripts/package.json", "{\"main\": \"./lib/main\"}\n"),
+    ];
+    assert_selects(
+        "node scripts",
+        &without_extension,
+        "scripts/lib/main.js",
+        true,
+    );
+}
+
+#[test]
+fn node_with_a_folder_falls_back_to_the_index_when_the_main_field_has_no_file() {
+    let others = [
+        ("scripts/index.js", JS),
+        ("scripts/package.json", "{\"main\": \"nope.js\"}\n"),
+    ];
+    assert_selects("node scripts", &others, "scripts/index.js", true);
+    let absent = [("scripts/package.json", "{\"main\": \"nope.js\"}\n")];
+    assert_warns("node scripts", None, &absent, &["scripts"]);
+}
+
+#[test]
+fn an_unknown_directory_gives_one_warning_for_the_step() {
+    let others = [("scripts/other.sh", "exit 0\n")];
+    for directory in [
+        "${{ matrix.dir }}",
+        "$SOMEDIR",
+        "${{ github.workspace }}/packages/@s",
+    ] {
+        assert_warns(
+            "bash scripts/nope.sh\nbash scripts/also-nope.sh",
+            Some(directory),
+            &others,
+            &["working directory"],
+        );
+        assert_warns(
+            "./build.sh",
+            Some(directory),
+            &others,
+            &["working directory"],
+        );
+    }
+}
+
+#[test]
+fn an_unknown_directory_gives_no_warning_when_the_file_is_linked() {
+    let others = [("scripts/other.sh", "exit 0\n")];
+    assert_no_warning("bash scripts/other.sh", Some("${{ matrix.dir }}"), &others);
+}
+
+#[test]
+fn a_quoted_path_or_a_workspace_path_gets_the_node_candidates() {
+    let others = [("scripts/gen.js", JS)];
+    for run in [
+        "node \"scripts/gen\"",
+        "node 'scripts/gen'",
+        "node \"$GITHUB_WORKSPACE/scripts/gen\"",
+        "node $GITHUB_WORKSPACE/scripts/gen",
+        "node \"./scripts/gen\"",
+    ] {
+        assert_selects(run, &others, "scripts/gen.js", true);
+    }
+}
+
+#[test]
+fn node_with_a_dot_runs_the_index_file_of_the_folder() {
+    let others = [("index.js", JS)];
+    assert_no_warning("node .", None, &others);
+    assert_selects("node .", &others, "index.js", true);
+    let text = workflow("node .", Some("scripts"));
+    let files = [(WORKFLOW, text.as_str()), ("scripts/index.js", JS)];
+    for outcome in outcomes(&files, "scripts/index.js") {
+        assert!(outcome.selected);
+    }
+}
+
+#[test]
+fn the_value_of_an_import_or_loader_option_is_not_the_script() {
+    let others = [("scripts/gen.js", JS), ("tsx.js", JS)];
+    for run in [
+        "node --import tsx scripts/gen",
+        "node --loader ts-node/esm scripts/gen",
+        "node --experimental-loader tsx scripts/gen",
+        "node --test-reporter spec scripts/gen",
+    ] {
+        assert_no_warning(run, None, &others[..1]);
+        assert_selects(run, &others, "scripts/gen.js", true);
+        assert_selects(run, &others, "tsx.js", false);
+    }
+}
+
+#[test]
+fn a_file_value_of_an_import_option_links_and_warns() {
+    let others = [("scripts/setup.mjs", JS), ("scripts/gen.js", JS)];
+    assert_no_warning(
+        "node --import ./scripts/setup.mjs scripts/gen",
+        None,
+        &others,
+    );
+    assert_selects(
+        "node --import ./scripts/setup.mjs scripts/gen",
+        &others,
+        "scripts/setup.mjs",
+        true,
+    );
+    assert_warns(
+        "node --import ./scripts/nope.mjs scripts/gen",
+        None,
+        &others,
+        &["scripts/nope.mjs"],
+    );
+    assert_warns("node --env-file .env scripts/gen", None, &others, &[".env"]);
+}
+
+#[test]
+fn an_unknown_name_after_the_o_option_is_the_script() {
+    let others = [("scripts/t.sh", "exit 0\n")];
+    assert_warns(
+        "bash -o scripts/nope.sh",
+        None,
+        &others,
+        &["scripts/nope.sh"],
+    );
+    assert_warns("bash -o nope scripts/t.sh", None, &others, &["nope"]);
+}
+
+#[test]
+fn main_resolves_the_import_through_another_reducer_and_the_edge_stays() {
+    let others = [
+        ("scripts/gen.js", JS),
+        ("scripts/gen/index.js", JS),
+        ("scripts/gen.js.js", JS),
+    ];
+    assert_selects("node scripts/gen.js", &others, "scripts/gen.js", true);
 }
