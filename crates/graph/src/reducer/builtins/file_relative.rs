@@ -35,6 +35,10 @@ impl SpecifierReducer for FileRelativeReducer {
         CacheScope::FileLocal
     }
 
+    fn resolves_per_importing_file(&self, from_file: &Path) -> bool {
+        is_stylesheet(from_file)
+    }
+
     fn resolve_specifier(
         &self,
         specifier: &str,
@@ -42,6 +46,13 @@ impl SpecifierReducer for FileRelativeReducer {
         ctx: &mut ReducerContext<'_>,
     ) -> SpecifierResolution {
         let specifier = strip_vite_query(specifier);
+        let stylesheet_relative;
+        let specifier = if is_stylesheet(from_file) && !is_relative_specifier(specifier) {
+            stylesheet_relative = format!("./{specifier}");
+            stylesheet_relative.as_str()
+        } else {
+            specifier
+        };
         if !is_relative_specifier(specifier) {
             return SpecifierResolution::Skip;
         }
@@ -61,4 +72,8 @@ impl SpecifierReducer for FileRelativeReducer {
             SpecifierResolution::Skip
         }
     }
+}
+
+fn is_stylesheet(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension == "css")
 }

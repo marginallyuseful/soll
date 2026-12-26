@@ -58,7 +58,7 @@ const RUST_PATH_OVERRIDE: AnnotationKey<HashMap<String, Vec<String>>> =
 #[derive(Debug)]
 pub(super) struct CrateInfo {
     /// Absolute path to the crate's directory.
-    crate_dir: PathBuf,
+    pub(super) crate_dir: PathBuf,
 
     /// `true` for a package that is not a workspace member.
     ///
@@ -209,8 +209,12 @@ impl CrateMap {
     }
 }
 
-fn standalone_crate_info(crate_dir: &Path, vfs: &dyn soll_core::Vfs) -> Option<CrateInfo> {
-    let meta = cargo_package_metadata(crate_dir, vfs)?;
+fn standalone_crate_info(
+    crate_dir: &Path,
+    root: &Path,
+    vfs: &dyn soll_core::Vfs,
+) -> Option<CrateInfo> {
+    let meta = cargo_package_metadata(crate_dir, root, vfs)?;
     let targets = cargo_targets(crate_dir, vfs);
     let crate_root = [TargetKind::Lib, TargetKind::Bin]
         .iter()
@@ -260,7 +264,7 @@ impl MainLookup {
     }
 }
 
-fn topology_with_member_packages(
+pub(super) fn topology_with_member_packages(
     root: &Path,
     topology: &WorkspaceTopology,
     vfs: &dyn soll_core::Vfs,
@@ -379,9 +383,6 @@ impl RustReducer {
         from_abs: &Path,
         ctx: &ReducerContext<'_>,
     ) -> Option<Arc<CrateInfo>> {
-        if crate_map.entries.is_empty() {
-            return None;
-        }
         let member = crate_map.find_owning_crate(from_rel.as_str());
         let package_dir = self.nearest_package_dir(from_abs, ctx.root, ctx.vfs);
         match (member, package_dir) {
@@ -400,7 +401,7 @@ impl RustReducer {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .entry(dir.to_path_buf())
-            .or_insert_with(|| standalone_crate_info(dir, ctx.vfs).map(Arc::new))
+            .or_insert_with(|| standalone_crate_info(dir, ctx.root, ctx.vfs).map(Arc::new))
             .clone()
     }
 
