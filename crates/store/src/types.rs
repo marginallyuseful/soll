@@ -167,7 +167,12 @@ use serde::{Deserialize, Serialize};
 /// - v65: A Rust `use crate::..` declaration that no file path resolves, for example a path through
 ///   a `#[path]` module, has an edge to the file of the deepest module that the path reaches. The
 ///   edge comes from the graph. No stored fact changes. Graphs of v64 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 65;
+/// - v68: The `include` of a Vitest config that names a constant, spreads an array, is a
+///   ternary or has an element that cannot be read gives the test an edge to the config. A
+///   config that exports an imported value or re-exports the default of a module gives the
+///   same edge. The `vitest_config` fact changes, so FACTS_EXTRACTION_VERSION is 31. Facts and
+///   graphs of v67 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 68;
 
 /// A single key-value annotation entry in the cached format.
 ///
