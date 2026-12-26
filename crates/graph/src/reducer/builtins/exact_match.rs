@@ -1,26 +1,28 @@
-//! SpecifierReducer that resolves root-relative, fully-specified specifiers.
+//! SpecifierReducer that resolves fully-specified `./` specifiers.
 //!
-//! The simplest possible reducer: strips the `./` prefix from a specifier
-//! and checks whether the result exists in the file set. No path arithmetic,
-//! no extension probing, no directory-relative joining. The specifier *is*
-//! the root-relative path.
+//! The simplest possible reducer: joins a `./` specifier with the folder of
+//! the importing file and checks whether the result exists in the file set.
+//! No extension probing. A `./` specifier is relative to the importing file
+//! only, as in node and tsc, never to the repository root.
 //!
 //! This is the always-on core reducer in the pipeline, handling the ideal
-//! case where imports use root-relative, fully-specified paths.
+//! case where imports are fully specified.
 
 use std::path::Path;
 
 use soll_core::FileId;
 
+use super::resolve_utils::resolve_relative_base;
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 
-/// Resolves root-relative, fully-specified specifiers via a single file-set lookup.
+/// Resolves fully-specified `./` specifiers via a single file-set lookup.
 ///
-/// Only handles specifiers starting with `./` (root-relative convention).
-/// Strips the `./` prefix and checks the file set. No directory-relative
-/// joining — the specifier is already the root-relative path. Skips for
-/// bare specifiers, `../` relative specifiers, or when no file set is available.
+/// Only handles specifiers starting with `./`. Joins the specifier with the
+/// folder of the importing file and checks the file set. A file at the
+/// repository root does not match a `./` specifier of a file in another
+/// folder. Skips for bare specifiers, `../` relative specifiers, or when no
+/// file set is available.
 #[derive(Debug)]
 pub struct ExactMatchReducer;
 
@@ -38,12 +40,9 @@ impl SpecifierReducer for ExactMatchReducer {
     fn resolve_specifier(
         &self,
         specifier: &str,
-        _from_file: &Path,
+        from_file: &Path,
         ctx: &mut ReducerContext<'_>,
     ) -> SpecifierResolution {
-        // Only handle root-relative specifiers starting with `./`.
-        // `../` specifiers require directory-relative joining and are handled
-        // by FileRelativeReducer or ExtensionProbeReducer.
         if !specifier.starts_with("./") {
             return SpecifierResolution::Skip;
         }
@@ -53,11 +52,12 @@ impl SpecifierReducer for ExactMatchReducer {
             return SpecifierResolution::Skip;
         };
 
-        // Strip `./` prefix to get root-relative path.
-        let root_relative = &specifier[2..];
+        let Some(resolved) = resolve_relative_base(specifier, from_file) else {
+            return SpecifierResolution::Skip;
+        };
 
-        if set.contains(root_relative) {
-            let file_id = FileId::new(ctx.interner.intern(root_relative));
+        if set.contains(&resolved) {
+            let file_id = FileId::new(ctx.interner.intern(&resolved));
             SpecifierResolution::Resolved { file_id }
         } else {
             SpecifierResolution::Skip
