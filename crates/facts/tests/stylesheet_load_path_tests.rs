@@ -292,6 +292,10 @@ fn only_a_comment_and_a_key_of_a_literal_value_are_proven_safe() {
     ] {
         assert!(!named(source), "{source}");
     }
-    assert!(named("export default { preprocessorOptions: 'preprocessorOptions' };\n"));
-    assert!(named("// c\nexport default { [`preprocessorOptions`]: true };\n"));
+    assert!(named(
+        "export default { preprocessorOptions: 'preprocessorOptions' };\n"
+    ));
+    assert!(named(
+        "// c\nexport default { [`preprocessorOptions`]: true };\n"
+    ));
 }

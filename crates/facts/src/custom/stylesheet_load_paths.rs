@@ -1,78 +1,143 @@
 //! Reads the Sass and Less load paths of a Vite or Vitest config.
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    Argument, ArrayExpressionElement, AssignmentExpression, BindingIdentifier, BindingProperty,
-    ComputedMemberExpression, ExportSpecifier, Expression, IdentifierReference, MemberExpression,
-    ObjectExpression, ObjectProperty, ObjectPropertyKind, PropertyDefinition, PropertyKey,
-    StaticMemberExpression, StringLiteral, TemplateElement,
+    Argument, ArrayExpressionElement, AssignmentExpression, Expression, MemberExpression,
+    ObjectExpression, ObjectProperty, ObjectPropertyKind, PropertyDefinition,
 };
 use oxc_ast_visit::{walk, Visit};
 use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType, Span};
 use soll_core::normalize_path;
 
+use crate::extract::MAX_TYPESCRIPT_PARSE_SIZE;
+
 /// Returns the Sass and Less load paths that a Vite or Vitest config names in `css.preprocessorOptions`.
 ///
 /// An entry is `<dialect>:<path>` with the path relative to the directory of the config,
 /// or `!<dialect>:<source text>` for a value that is not a static path.
 pub fn stylesheet_load_paths(path: &str, source: &str) -> Vec<String> {
-    visit_config(path, source).entries
-}
-
-/// Returns whether a config names `preprocessorOptions` in code or in a string.
-/// A comment gives `false`. A literal value of the property, and the string key of a literal
-/// assignment, give `false`.
-pub fn names_preprocessor_options(path: &str, source: &str) -> bool {
-    visit_config(path, source).named
-}
-
-fn visit_config<'s>(path: &str, source: &'s str) -> OptionsVisitor<'s> {
     let allocator = Allocator::default();
     let source_type = SourceType::from_path(path).unwrap_or_else(|_| SourceType::ts());
     let parsed = Parser::new(&allocator, source, source_type).parse();
     let mut visitor = OptionsVisitor {
         source,
         entries: Vec::new(),
-        named: false,
         parents: Vec::new(),
-        literal_targets: HashSet::new(),
-        exempt_strings: HashSet::new(),
     };
     visitor.visit_program(&parsed.program);
-    visitor
+    visitor.entries
+}
+
+const OPTIONS_NAME: &str = "preprocessorOptions";
+
+/// Returns whether a config has a text occurrence of `preprocessorOptions` that is not proven safe.
+///
+/// Every text occurrence counts, as in a text search for a substring. An occurrence is proven
+/// safe only inside a comment, or as the key of a property with a literal value. A file that
+/// has a syntax error, or that is above the parse limit, gives `true` when it has the text.
+pub fn names_preprocessor_options(path: &str, source: &str) -> bool {
+    let mut occurrences = source
+        .match_indices(OPTIONS_NAME)
+        .map(|(at, _)| at)
+        .peekable();
+    if occurrences.peek().is_none() {
+        return false;
+    }
+    if source.len() > MAX_TYPESCRIPT_PARSE_SIZE {
+        return true;
+    }
+    let allocator = Allocator::default();
+    let source_type = SourceType::from_path(path).unwrap_or_else(|_| SourceType::ts());
+    let parsed = Parser::new(&allocator, source, source_type).parse();
+    if parsed.panicked || !parsed.errors.is_empty() {
+        return true;
+    }
+    let mut finder = SafeSpans {
+        spans: parsed
+            .program
+            .comments
+            .iter()
+            .map(|comment| comment.span)
+            .collect(),
+    };
+    finder.visit_program(&parsed.program);
+    let mut spans = finder.spans;
+    spans.sort_by_key(|span| span.start);
+    occurrences.any(|at| {
+        let end = at + OPTIONS_NAME.len();
+        let after = spans.partition_point(|span| span.start as usize <= at);
+        after == 0 || (spans[after - 1].end as usize) < end
+    })
+}
+
+struct SafeSpans {
+    spans: Vec<Span>,
+}
+
+impl<'a> Visit<'a> for SafeSpans {
+    fn visit_object_property(&mut self, property: &ObjectProperty<'a>) {
+        if !property.computed && is_literal(&property.value) {
+            self.spans.push(property.key.span());
+        }
+        walk::walk_object_property(self, property);
+    }
+
+    fn visit_property_definition(&mut self, property: &PropertyDefinition<'a>) {
+        if !property.computed && property.value.as_ref().is_some_and(is_literal) {
+            self.spans.push(property.key.span());
+        }
+        walk::walk_property_definition(self, property);
+    }
+
+    fn visit_assignment_expression(&mut self, assignment: &AssignmentExpression<'a>) {
+        let target = assignment.left.as_member_expression().or_else(|| {
+            assignment
+                .left
+                .get_expression()
+                .and_then(|inner| inner.get_inner_expression().as_member_expression())
+        });
+        if is_literal(&assignment.right) {
+            match target {
+                Some(MemberExpression::StaticMemberExpression(member)) => {
+                    self.spans.push(member.property.span);
+                }
+                Some(MemberExpression::ComputedMemberExpression(member)) => {
+                    match member.expression.get_inner_expression() {
+                        Expression::StringLiteral(text) => self.spans.push(text.span),
+                        Expression::TemplateLiteral(template)
+                            if template.expressions.is_empty() =>
+                        {
+                            self.spans
+                                .extend(template.quasis.iter().map(|element| element.span));
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        walk::walk_assignment_expression(self, assignment);
+    }
 }
 
 const NOT_CSS_OPTION_PATHS: [&[&str]; 2] = [&["build", "lib", "entry"], &["esbuild", "loader"]];
 
 const TEXT_LIMIT: usize = 80;
 
-const OPTIONS_NAME: &str = "preprocessorOptions";
-
 struct OptionsVisitor<'s> {
     source: &'s str,
     entries: Vec<String>,
-    named: bool,
     parents: Vec<String>,
-    literal_targets: HashSet<Span>,
-    exempt_strings: HashSet<Span>,
 }
 
 impl<'a> Visit<'a> for OptionsVisitor<'_> {
     fn visit_object_property(&mut self, property: &ObjectProperty<'a>) {
         let name = property.key.static_name();
         match name.as_deref() {
-            Some("preprocessorOptions") => {
-                let literal = is_literal(&property.value);
-                if literal {
-                    self.exempt_key(&property.key);
-                }
-                self.named |= !literal;
-                self.read_options(&property.value);
-            }
+            Some("preprocessorOptions") => self.read_options(&property.value),
             Some("css")
                 if !NOT_CSS_OPTION_PATHS
                     .iter()
@@ -93,97 +158,6 @@ impl<'a> Visit<'a> for OptionsVisitor<'_> {
         walk::walk_object_property(self, property);
         self.parents.pop();
     }
-
-    fn visit_assignment_expression(&mut self, assignment: &AssignmentExpression<'a>) {
-        let target = assignment.left.as_member_expression().or_else(|| {
-            assignment
-                .left
-                .get_expression()
-                .and_then(|inner| inner.get_inner_expression().as_member_expression())
-        });
-        if let Some(member) = target {
-            if names_options(member) && is_literal(&assignment.right) {
-                self.literal_targets.insert(member.span());
-                if let MemberExpression::ComputedMemberExpression(computed) = member {
-                    self.exempt_expression(&computed.expression);
-                }
-            }
-        }
-        walk::walk_assignment_expression(self, assignment);
-    }
-
-    fn visit_static_member_expression(&mut self, member: &StaticMemberExpression<'a>) {
-        if member.property.name == OPTIONS_NAME && !self.literal_targets.contains(&member.span) {
-            self.named = true;
-        }
-        walk::walk_static_member_expression(self, member);
-    }
-
-    fn visit_computed_member_expression(&mut self, member: &ComputedMemberExpression<'a>) {
-        if computed_names_options(member) && !self.literal_targets.contains(&member.span) {
-            self.named = true;
-        }
-        walk::walk_computed_member_expression(self, member);
-    }
-
-    fn visit_binding_property(&mut self, property: &BindingProperty<'a>) {
-        let name = property.key.static_name();
-        self.named |= name.as_deref() == Some(OPTIONS_NAME);
-        walk::walk_binding_property(self, property);
-    }
-
-    fn visit_binding_identifier(&mut self, identifier: &BindingIdentifier<'a>) {
-        self.named |= identifier.name == OPTIONS_NAME;
-    }
-
-    fn visit_property_definition(&mut self, property: &PropertyDefinition<'a>) {
-        let literal = property.value.as_ref().is_some_and(is_literal);
-        if literal {
-            self.exempt_key(&property.key);
-        }
-        self.named |= !literal && property.key.static_name().as_deref() == Some(OPTIONS_NAME);
-        walk::walk_property_definition(self, property);
-    }
-
-    fn visit_export_specifier(&mut self, specifier: &ExportSpecifier<'a>) {
-        self.named |=
-            specifier.local.name() == OPTIONS_NAME || specifier.exported.name() == OPTIONS_NAME;
-        walk::walk_export_specifier(self, specifier);
-    }
-
-    fn visit_identifier_reference(&mut self, identifier: &IdentifierReference<'a>) {
-        self.named |= identifier.name == OPTIONS_NAME;
-    }
-
-    fn visit_string_literal(&mut self, text: &StringLiteral<'a>) {
-        self.named |=
-            text.value.contains(OPTIONS_NAME) && !self.exempt_strings.contains(&text.span);
-    }
-
-    fn visit_template_element(&mut self, element: &TemplateElement<'a>) {
-        self.named |= element.value.raw.contains(OPTIONS_NAME)
-            && !self.exempt_strings.contains(&element.span);
-    }
-}
-
-fn names_options(member: &MemberExpression<'_>) -> bool {
-    match member {
-        MemberExpression::StaticMemberExpression(member) => member.property.name == OPTIONS_NAME,
-        MemberExpression::ComputedMemberExpression(member) => computed_names_options(member),
-        MemberExpression::PrivateFieldExpression(_) => false,
-    }
-}
-
-fn computed_names_options(member: &ComputedMemberExpression<'_>) -> bool {
-    match member.expression.get_inner_expression() {
-        Expression::StringLiteral(text) => text.value == OPTIONS_NAME,
-        Expression::TemplateLiteral(template) => {
-            template.expressions.is_empty()
-                && template.quasis.len() == 1
-                && template.quasis[0].value.raw == OPTIONS_NAME
-        }
-        _ => false,
-    }
 }
 
 fn is_literal(expression: &Expression<'_>) -> bool {
@@ -198,26 +172,6 @@ fn is_literal(expression: &Expression<'_>) -> bool {
 }
 
 impl OptionsVisitor<'_> {
-    fn exempt_key(&mut self, key: &PropertyKey<'_>) {
-        if let PropertyKey::StringLiteral(text) = key {
-            self.exempt_strings.insert(text.span);
-        }
-    }
-
-    fn exempt_expression(&mut self, expression: &Expression<'_>) {
-        match expression.get_inner_expression() {
-            Expression::StringLiteral(text) => {
-                self.exempt_strings.insert(text.span);
-            }
-            Expression::TemplateLiteral(template) => {
-                if let Some(element) = template.quasis.first() {
-                    self.exempt_strings.insert(element.span);
-                }
-            }
-            _ => {}
-        }
-    }
-
     fn computed(&mut self, dialect: &str, expression: &Expression<'_>) {
         let span = oxc_span::GetSpan::span(expression);
         let text = self
