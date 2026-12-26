@@ -98,6 +98,53 @@ impl GeneratedSourceRule {
     }
 }
 
+const SVELTE_KIT_ROUTE_SOURCES: [&str; 6] = [
+    "svelte.config.js",
+    "src/routes/{route}/+page.ts",
+    "src/routes/{route}/+page.server.ts",
+    "src/routes/{route}/+layout.ts",
+    "src/routes/{route}/+layout.server.ts",
+    "src/routes/{route}/+server.ts",
+];
+
+const SVELTE_KIT_ROOT_SOURCES: [&str; 6] = [
+    "svelte.config.js",
+    "src/routes/+page.ts",
+    "src/routes/+page.server.ts",
+    "src/routes/+layout.ts",
+    "src/routes/+layout.server.ts",
+    "src/routes/+server.ts",
+];
+
+const BUILTIN_RULES: [(&str, &[&str]); 5] = [
+    ("src/routes/{route}/$types", &SVELTE_KIT_ROUTE_SOURCES),
+    ("src/routes/$types", &SVELTE_KIT_ROOT_SOURCES),
+    (
+        ".nuxt/eslint.config.mjs",
+        &["nuxt.config.ts", "nuxt.config.js"],
+    ),
+    ("generated/prisma", &["prisma/schema.prisma"]),
+    ("generated/prisma/{file}", &["prisma/schema.prisma"]),
+];
+
+fn builtin_rules() -> Vec<GeneratedSourceRule> {
+    let valid = "a built-in rule is valid";
+    BUILTIN_RULES
+        .iter()
+        .flat_map(|(output, sources)| {
+            let in_app: Vec<String> = sources
+                .iter()
+                .map(|source| format!("{{app}}/{source}"))
+                .collect();
+            let in_app: Vec<&str> = in_app.iter().map(String::as_str).collect();
+            [
+                GeneratedSourceRule::new(output, sources).expect(valid),
+                GeneratedSourceRule::new(&format!("{{app}}/{output}"), &in_app).expect(valid),
+            ]
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GeneratedSourcesConfig {
     rules: Vec<GeneratedSourceRule>,
@@ -106,6 +153,17 @@ pub struct GeneratedSourcesConfig {
 impl GeneratedSourcesConfig {
     pub fn new(rules: Vec<GeneratedSourceRule>) -> Self {
         Self { rules }
+    }
+
+    pub fn builtin() -> Self {
+        Self {
+            rules: builtin_rules(),
+        }
+    }
+
+    pub fn with_rules_of(mut self, other: Self) -> Self {
+        self.rules.extend(other.rules);
+        self
     }
 
     pub fn from_toml(value: &toml::Value) -> Result<Self, String> {

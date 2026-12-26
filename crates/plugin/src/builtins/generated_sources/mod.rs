@@ -14,9 +14,19 @@ use crate::traits::{Plugin, ReducerPhase};
 use self::config::{GeneratedSourcesConfig, PLUGIN_NAME};
 use self::reducer::{GeneratedSourcesGraphReducer, GeneratedSourcesSpecifierReducer};
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct GeneratedSourcesPlugin {
-    config: Option<Arc<GeneratedSourcesConfig>>,
+    config: Arc<GeneratedSourcesConfig>,
+    has_user_rules: bool,
+}
+
+impl Default for GeneratedSourcesPlugin {
+    fn default() -> Self {
+        Self {
+            config: Arc::new(GeneratedSourcesConfig::builtin()),
+            has_user_rules: false,
+        }
+    }
 }
 
 impl GeneratedSourcesPlugin {
@@ -25,7 +35,8 @@ impl GeneratedSourcesPlugin {
     }
 
     pub fn with_config(mut self, config: GeneratedSourcesConfig) -> Self {
-        self.config = (!config.is_empty()).then(|| Arc::new(config));
+        self.has_user_rules = !config.is_empty();
+        self.config = Arc::new(GeneratedSourcesConfig::builtin().with_rules_of(config));
         self
     }
 }
@@ -40,29 +51,25 @@ impl Plugin for GeneratedSourcesPlugin {
     }
 
     fn reads_other_files(&self) -> bool {
-        self.config.is_some()
+        self.has_user_rules
     }
 
     fn specifier_reducers(
         &self,
         _enabled: &HashSet<String>,
     ) -> Vec<(ReducerPhase, Box<dyn SpecifierReducer>)> {
-        match &self.config {
-            Some(config) => vec![(
-                ReducerPhase::Early,
-                Box::new(GeneratedSourcesSpecifierReducer::new(Arc::clone(config))),
-            )],
-            None => vec![],
-        }
+        vec![(
+            ReducerPhase::Early,
+            Box::new(GeneratedSourcesSpecifierReducer::new(Arc::clone(
+                &self.config,
+            ))),
+        )]
     }
 
     fn graph_reducers(&self, _enabled: &HashSet<String>) -> Vec<Box<dyn GraphReducer>> {
-        match &self.config {
-            Some(config) => vec![Box::new(GeneratedSourcesGraphReducer::new(Arc::clone(
-                config,
-            )))],
-            None => vec![],
-        }
+        vec![Box::new(GeneratedSourcesGraphReducer::new(Arc::clone(
+            &self.config,
+        )))]
     }
 
     fn enrichment_reducers(&self, _enabled: &HashSet<String>) -> Vec<Box<dyn EnrichmentReducer>> {
@@ -76,13 +83,14 @@ mod tests {
     use crate::builtins::generated_sources::config::GeneratedSourceRule;
 
     #[test]
-    fn generated_sources_plugin_without_rules_adds_no_reducers() {
+    fn generated_sources_plugin_without_user_rules_keeps_the_built_in_reducers() {
         let plugin = GeneratedSourcesPlugin::new().with_config(GeneratedSourcesConfig::default());
         let enabled = HashSet::new();
 
         assert_eq!(plugin.name(), "generated-sources");
-        assert_eq!(plugin.specifier_reducers(&enabled).len(), 0);
-        assert_eq!(plugin.graph_reducers(&enabled).len(), 0);
+        assert_eq!(plugin.specifier_reducers(&enabled).len(), 1);
+        assert_eq!(plugin.graph_reducers(&enabled).len(), 1);
+        assert!(!plugin.reads_other_files());
     }
 
     #[test]
@@ -97,5 +105,6 @@ mod tests {
         assert_eq!(specifier_reducers.len(), 1);
         assert_eq!(specifier_reducers[0].0, ReducerPhase::Early);
         assert_eq!(plugin.graph_reducers(&enabled).len(), 1);
+        assert!(plugin.reads_other_files());
     }
 }
