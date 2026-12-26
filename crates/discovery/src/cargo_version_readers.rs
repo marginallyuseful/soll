@@ -240,8 +240,49 @@ enum Token {
     Punct(String),
 }
 
+struct Tokens {
+    items: Vec<Token>,
+    inside_use: Vec<bool>,
+    open: Vec<Option<usize>>,
+}
+
+impl std::ops::Deref for Tokens {
+    type Target = [Token];
+
+    fn deref(&self) -> &[Token] {
+        &self.items
+    }
+}
+
+impl Tokens {
+    fn new(items: Vec<Token>) -> Self {
+        let mut inside_use = Vec::with_capacity(items.len());
+        let mut open = Vec::with_capacity(items.len());
+        let mut stack: Vec<usize> = Vec::new();
+        let mut in_use = false;
+        for (index, token) in items.iter().enumerate() {
+            inside_use.push(in_use);
+            open.push(stack.last().copied());
+            match token {
+                Token::Punct(text) if text == ";" => in_use = false,
+                Token::Punct(text) if matches!(text.as_str(), "(" | "[" | "{") => stack.push(index),
+                Token::Punct(text) if matches!(text.as_str(), ")" | "]" | "}") => {
+                    stack.pop();
+                }
+                Token::Ident(word) if word == "use" => in_use = true,
+                _ => {}
+            }
+        }
+        Tokens {
+            items,
+            inside_use,
+            open,
+        }
+    }
+}
+
 struct Lexed {
-    tokens: Vec<Token>,
+    tokens: Tokens,
     comment_mentions_version: bool,
 }
 
@@ -325,7 +366,7 @@ fn lex(text: &str) -> Lexed {
         }
     }
     Lexed {
-        tokens,
+        tokens: Tokens::new(tokens),
         comment_mentions_version,
     }
 }
@@ -594,25 +635,12 @@ fn file_access_macros(tokens: &[Token]) -> BTreeSet<String> {
     found
 }
 
-fn enclosing_open(tokens: &[Token], index: usize) -> Option<usize> {
-    let mut depth = 0;
-    for before in (0..index).rev() {
-        match &tokens[before] {
-            Token::Punct(text) if matches!(text.as_str(), ")" | "]" | "}") => depth += 1,
-            Token::Punct(text) if matches!(text.as_str(), "(" | "[" | "{") => {
-                if depth == 0 {
-                    return Some(before);
-                }
-                depth -= 1;
-            }
-            _ => {}
-        }
-    }
-    None
+fn enclosing_open(tokens: &Tokens, index: usize) -> Option<usize> {
+    tokens.open.get(index).copied().flatten()
 }
 
 fn is_data_literal(
-    tokens: &[Token],
+    tokens: &Tokens,
     index: usize,
     defined: &BTreeSet<String>,
     file_access: &BTreeSet<String>,
@@ -738,8 +766,11 @@ fn reads_outside(
 struct WorkspaceNames<'a> {
     members: &'a BTreeSet<String>,
     dependencies: &'a BTreeSet<String>,
+    roots: &'a BTreeSet<String>,
+    locals: &'a BTreeSet<String>,
     bound: &'a BTreeMap<String, String>,
     names_path: bool,
+    lib_unknown: bool,
 }
 
 struct SourceReaders {
@@ -949,18 +980,27 @@ fn is_file_read_call(tokens: &[Token], index: usize, aliases: &BTreeSet<String>)
     if matches!(before, Some(Token::Ident(word)) if word == "fn") {
         return false;
     }
-    !is_punct(before, ".") || name == "open"
+    !is_method_dot(tokens, index) || name == "open"
 }
 
-fn is_inside_use(tokens: &[Token], index: usize) -> bool {
-    tokens[..index]
-        .iter()
-        .rev()
-        .take_while(|token| !is_punct(Some(token), ";"))
-        .any(|token| matches!(token, Token::Ident(word) if word == "use"))
+fn is_inside_use(tokens: &Tokens, index: usize) -> bool {
+    tokens.inside_use.get(index).copied().unwrap_or(false)
 }
 
-fn is_file_read_reference(tokens: &[Token], index: usize, aliases: &BTreeSet<String>) -> bool {
+fn is_item_keyword(word: &str) -> bool {
+    matches!(
+        word,
+        "fn" | "struct" | "enum" | "mod" | "trait" | "type" | "const" | "static"
+    )
+}
+
+fn is_method_dot(tokens: &[Token], index: usize) -> bool {
+    index >= 1
+        && is_punct(tokens.get(index - 1), ".")
+        && !(index >= 2 && is_punct(tokens.get(index - 2), "."))
+}
+
+fn is_file_read_reference(tokens: &Tokens, index: usize, aliases: &BTreeSet<String>) -> bool {
     let Some(name) = ident(tokens.get(index)) else {
         return false;
     };
@@ -1186,7 +1226,7 @@ fn skip_generics(tokens: &[Token], open: usize) -> usize {
     tokens.len()
 }
 
-fn mentions_unresolved_file_name(tokens: &[Token], bound: &BTreeMap<String, String>) -> bool {
+fn mentions_unresolved_file_name(tokens: &Tokens, bound: &BTreeMap<String, String>) -> bool {
     for (index, token) in tokens.iter().enumerate() {
         let Token::Ident(name) = token else {
             continue;
@@ -1194,23 +1234,11 @@ fn mentions_unresolved_file_name(tokens: &[Token], bound: &BTreeMap<String, Stri
         let Some(original) = bound.get(name) else {
             continue;
         };
-        let declared = match index.checked_sub(1).and_then(|before| tokens.get(before)) {
-            Some(Token::Punct(text)) => matches!(text.as_str(), "." | "::"),
-            Some(Token::Ident(word)) => matches!(
-                word.as_str(),
-                "fn" | "let"
-                    | "mut"
-                    | "struct"
-                    | "enum"
-                    | "mod"
-                    | "trait"
-                    | "type"
-                    | "const"
-                    | "static"
-                    | "as"
-            ),
-            _ => false,
-        };
+        let declared = is_method_dot(tokens, index)
+            || matches!(
+                index.checked_sub(1).and_then(|before| tokens.get(before)),
+                Some(Token::Ident(word)) if is_item_keyword(word)
+            );
         if declared || is_inside_use(tokens, index) {
             continue;
         }
@@ -1252,12 +1280,12 @@ fn mentions_unresolved_file_name(tokens: &[Token], bound: &BTreeMap<String, Stri
 const FILE_TYPES: &[&str] = &["File", "OpenOptions"];
 
 fn file_mention(
-    tokens: &[Token],
+    tokens: &Tokens,
     index: usize,
     bound: &BTreeMap<String, String>,
 ) -> Option<(Vec<String>, usize)> {
     let before = index.checked_sub(1).and_then(|before| tokens.get(before));
-    if is_punct(before, "::") || is_punct(before, ".") || is_inside_use(tokens, index) {
+    if is_punct(before, "::") || is_method_dot(tokens, index) || is_inside_use(tokens, index) {
         return None;
     }
     if matches!(before, Some(Token::Ident(word)) if matches!(
@@ -1355,7 +1383,7 @@ fn alias_bodies(tokens: &[Token]) -> Vec<(usize, usize)> {
     bodies
 }
 
-fn mentions_file_api(tokens: &[Token], bound: &BTreeMap<String, String>) -> bool {
+fn mentions_file_api(tokens: &Tokens, bound: &BTreeMap<String, String>) -> bool {
     let bodies = alias_bodies(tokens);
     tokens.iter().enumerate().any(|(index, token)| {
         if !matches!(token, Token::Ident(_)) {
@@ -1377,7 +1405,7 @@ fn mentions_file_api(tokens: &[Token], bound: &BTreeMap<String, String>) -> bool
     })
 }
 
-fn exports_file_type_alias(tokens: &[Token], bound: &BTreeMap<String, String>) -> bool {
+fn exports_file_type_alias(tokens: &Tokens, bound: &BTreeMap<String, String>) -> bool {
     tokens.iter().enumerate().any(|(index, token)| {
         if !matches!(token, Token::Ident(word) if word == "type") {
             return false;
@@ -1434,6 +1462,33 @@ fn local_names(tokens: &[Token]) -> BTreeSet<String> {
             _ => None,
         })
         .collect()
+}
+
+fn member_local_names(tokens: &Tokens) -> BTreeSet<String> {
+    let mut names = local_names(tokens);
+    for index in 0..tokens.len() {
+        if !is_use_start(tokens, index) {
+            continue;
+        }
+        let end = tokens[index..]
+            .iter()
+            .position(|token| is_punct(Some(token), ";"))
+            .map_or(tokens.len(), |offset| index + offset);
+        let mut leaves = Vec::new();
+        let mut cursor = index + 1;
+        if !parse_use_tree(tokens, &mut cursor, end, Vec::new(), &mut leaves) {
+            continue;
+        }
+        for mut leaf in leaves {
+            if leaf.path.len() > 1 && leaf.path.last().is_some_and(|last| last == "self") {
+                leaf.path.pop();
+            }
+            if let Some(bound) = leaf.alias.or_else(|| leaf.path.last().cloned()) {
+                names.insert(normalized(&bound));
+            }
+        }
+    }
+    names
 }
 
 fn is_external_root(root: &str, members: &BTreeSet<String>, local: &BTreeSet<String>) -> bool {
@@ -1559,14 +1614,59 @@ fn external_imports(
     found
 }
 
+fn is_primitive_root(name: &str) -> bool {
+    matches!(
+        name,
+        "bool"
+            | "char"
+            | "str"
+            | "u8"
+            | "u16"
+            | "u32"
+            | "u64"
+            | "u128"
+            | "usize"
+            | "i8"
+            | "i16"
+            | "i32"
+            | "i64"
+            | "i128"
+            | "isize"
+            | "f32"
+            | "f64"
+    )
+}
+
+fn is_path_start(tokens: &[Token], index: usize) -> bool {
+    !(index >= 2
+        && is_punct(tokens.get(index - 1), "::")
+        && matches!(tokens.get(index - 2), Some(Token::Ident(_))))
+}
+
+fn is_leading_separator(tokens: &[Token], index: usize) -> bool {
+    index >= 1
+        && is_punct(tokens.get(index - 1), "::")
+        && !matches!(
+            index.checked_sub(2).and_then(|b| tokens.get(b)),
+            Some(Token::Ident(_))
+        )
+}
+
 fn external_function_reference(
-    tokens: &[Token],
+    tokens: &Tokens,
     imports: &ExternalImports,
-    members: &BTreeSet<String>,
     local: &BTreeSet<String>,
-    dependencies: &BTreeSet<String>,
-    names_path: bool,
+    workspace: &WorkspaceNames,
 ) -> Option<String> {
+    let WorkspaceNames {
+        members,
+        dependencies,
+        roots,
+        locals,
+        names_path,
+        lib_unknown,
+        ..
+    } = *workspace;
     if imports.glob && names_path {
         return Some("imports all names of a crate that is not part of the workspace".to_string());
     }
@@ -1587,22 +1687,23 @@ fn external_function_reference(
             continue;
         };
         let before = index.checked_sub(1).and_then(|before| tokens.get(before));
-        let declared = matches!(before, Some(Token::Ident(word)) if matches!(
-            word.as_str(),
-            "fn" | "let" | "mut" | "struct" | "enum" | "mod" | "trait" | "type" | "const" | "static" | "as" | "use"
-        ));
-        if is_punct(before, ".")
-            || is_punct(before, "::")
-            || declared
-            || is_inside_use(tokens, index)
-        {
+        let declared = matches!(before, Some(Token::Ident(word)) if is_item_keyword(word));
+        if is_method_dot(tokens, index) || declared || is_inside_use(tokens, index) {
             continue;
         }
         let imported = imports.bound.contains_key(name);
-        let qualified = is_punct(tokens.get(index + 1), "::")
-            && (imports.roots.contains(name)
-                || (dependencies.contains(&normalized(name))
-                    && is_external_root(name, members, local)));
+        let separated = is_punct(tokens.get(index + 1), "::");
+        let leading = is_leading_separator(tokens, index);
+        let known_root = roots.contains(&normalized(name))
+            && (leading || is_external_root(name, members, local));
+        let unknown_root = lib_unknown
+            && separated
+            && is_path_start(tokens, index)
+            && name.chars().next().is_some_and(char::is_lowercase)
+            && !is_primitive_root(name)
+            && is_external_root(name, members, locals)
+            && !roots.contains(&normalized(name));
+        let qualified = separated && (imports.roots.contains(name) || known_root || unknown_root);
         if !imported && !qualified {
             continue;
         }
@@ -1631,7 +1732,7 @@ fn external_function_reference(
 }
 
 fn unproven_reference(
-    tokens: &[Token],
+    tokens: &Tokens,
     file: &Path,
     member_dir: &Path,
     member_dirs: &[PathBuf],
@@ -1725,15 +1826,8 @@ fn unproven_reference(
     }
     let local = local_names(tokens);
     let imports = external_imports(tokens, workspace.members, &local, workspace.dependencies);
-    external_function_reference(
-        tokens,
-        &imports,
-        workspace.members,
-        &local,
-        workspace.dependencies,
-        workspace.names_path,
-    )
-    .map(|reason| format!("{shown} {reason}"))
+    external_function_reference(tokens, &imports, &local, workspace)
+        .map(|reason| format!("{shown} {reason}"))
 }
 
 fn unread_target(
@@ -1766,8 +1860,22 @@ fn unread_target(
     })
 }
 
-fn dependency_packages(manifest: &Table, workspace_dependencies: &Table) -> BTreeSet<String> {
-    let mut names = BTreeSet::new();
+struct DependencyNames {
+    packages: BTreeSet<String>,
+    roots: BTreeSet<String>,
+    lib_unknown: bool,
+}
+
+fn dependency_names(
+    manifest: &Table,
+    workspace_dependencies: &Table,
+    members: &BTreeSet<String>,
+) -> DependencyNames {
+    let mut names = DependencyNames {
+        packages: BTreeSet::new(),
+        roots: BTreeSet::new(),
+        lib_unknown: false,
+    };
     let mut tables: Vec<&Table> = Vec::new();
     for key in [
         "dependencies",
@@ -1795,7 +1903,9 @@ fn dependency_packages(manifest: &Table, workspace_dependencies: &Table) -> BTre
                     .and_then(|shared| shared.get("package"))
                     .and_then(Value::as_str)
             });
-            names.insert(normalized(renamed.unwrap_or(key)));
+            names.packages.insert(normalized(renamed.unwrap_or(key)));
+            names.roots.insert(normalized(key));
+            names.lib_unknown |= renamed.is_none() && !members.contains(&normalized(key));
         }
     }
     names
@@ -1822,8 +1932,12 @@ pub fn version_readers(
         let reason = format!("{} is a build script", script.display());
         readers.own = Some(reason);
     }
-    let dependencies = dependency_packages(manifest, workspace_dependencies);
     let members: BTreeSet<String> = member_names.iter().map(|name| normalized(name)).collect();
+    let DependencyNames {
+        packages: dependencies,
+        roots,
+        lib_unknown,
+    } = dependency_names(manifest, workspace_dependencies, &members);
     let mut files = Vec::new();
     let mut skipped = Vec::new();
     member_files(vfs, member_dir, member_dirs, &mut files, &mut skipped);
@@ -1868,11 +1982,18 @@ pub fn version_readers(
         .collect();
     let bound: BTreeMap<String, String> =
         uses.iter().flat_map(|names| names.bound.clone()).collect();
+    let locals: BTreeSet<String> = lexed
+        .iter()
+        .flat_map(|(_, lexed)| member_local_names(&lexed.tokens))
+        .collect();
     let workspace = WorkspaceNames {
         members: &members,
         dependencies: &dependencies,
+        roots: &roots,
+        locals: &locals,
         bound: &bound,
         names_path,
+        lib_unknown,
     };
     for ((file, lexed), names) in lexed.iter().zip(&uses) {
         let aliased = exports_file_type_alias(&lexed.tokens, &bound);
