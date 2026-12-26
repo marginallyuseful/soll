@@ -550,6 +550,94 @@ fn defined_macros(tokens: &[Token]) -> BTreeSet<String> {
         .collect()
 }
 
+const FILE_ACCESS: &[&str] = &[
+    "include",
+    "include_str",
+    "include_bytes",
+    "read",
+    "read_to_string",
+    "open",
+    "File",
+    "fs",
+    "Command",
+    "metadata",
+    "read_dir",
+];
+
+const PATTERN_CALLS: &[&str] = &[
+    "is_match",
+    "matches",
+    "contains",
+    "starts_with",
+    "ends_with",
+    "assert",
+    "assert_eq",
+    "assert_ne",
+];
+
+fn file_access_macros(tokens: &[Token]) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    for (index, window) in tokens.windows(3).enumerate() {
+        if let [Token::Ident(keyword), Token::Punct(bang), Token::Ident(name)] = window {
+            if keyword == "macro_rules" && bang == "!" {
+                let end = group_end(tokens, index + 3).min(tokens.len());
+                let accesses = tokens[(index + 3).min(end)..end].iter().any(
+                    |token| matches!(token, Token::Ident(word) if FILE_ACCESS.contains(&word.as_str())),
+                );
+                if accesses {
+                    found.insert(name.clone());
+                }
+            }
+        }
+    }
+    found
+}
+
+fn enclosing_open(tokens: &[Token], index: usize) -> Option<usize> {
+    let mut depth = 0;
+    for before in (0..index).rev() {
+        match &tokens[before] {
+            Token::Punct(text) if matches!(text.as_str(), ")" | "]" | "}") => depth += 1,
+            Token::Punct(text) if matches!(text.as_str(), "(" | "[" | "{") => {
+                if depth == 0 {
+                    return Some(before);
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn is_data_literal(
+    tokens: &[Token],
+    index: usize,
+    defined: &BTreeSet<String>,
+    file_access: &BTreeSet<String>,
+) -> bool {
+    let Some(open) = enclosing_open(tokens, index) else {
+        return false;
+    };
+    let Token::Punct(bracket) = &tokens[open] else {
+        return false;
+    };
+    let callee = open.checked_sub(1).and_then(|before| tokens.get(before));
+    match (bracket.as_str(), callee) {
+        ("[", _) => true,
+        ("(", Some(Token::Ident(name))) => PATTERN_CALLS.contains(&name.as_str()),
+        ("(", Some(Token::Punct(bang))) if bang == "!" => {
+            let name = ident(open.checked_sub(2).and_then(|before| tokens.get(before)));
+            name.is_some_and(|name| {
+                PATTERN_CALLS.contains(&name)
+                    || (defined.contains(name) && !file_access.contains(name))
+            })
+        }
+        ("(", Some(Token::Punct(_)) | None) => true,
+        _ => false,
+    }
+}
+
 fn normalized(name: &str) -> String {
     name.replace('-', "_")
 }
@@ -657,6 +745,7 @@ fn source_readers(
     member_dir: &Path,
     member_dirs: &[PathBuf],
     defined: &BTreeSet<String>,
+    file_access: &BTreeSet<String>,
     dependencies: &BTreeSet<String>,
 ) -> SourceReaders {
     let tokens = &lexed.tokens;
@@ -677,6 +766,10 @@ fn source_readers(
     for (index, token) in tokens.iter().enumerate() {
         match token {
             Token::Str(value) => {
+                let version_name = value.starts_with("CARGO_PKG_VERSION");
+                if !version_name && is_data_literal(tokens, index, defined, file_access) {
+                    continue;
+                }
                 if let Some((reason, workspace)) = string_reader(value) {
                     let reason = format!("{shown} has {reason}");
                     if workspace {
@@ -852,6 +945,10 @@ pub fn version_readers(
         .iter()
         .flat_map(|(_, lexed)| defined_macros(&lexed.tokens))
         .collect();
+    let file_access: BTreeSet<String> = lexed
+        .iter()
+        .flat_map(|(_, lexed)| file_access_macros(&lexed.tokens))
+        .collect();
     for (file, lexed) in &lexed {
         let found = source_readers(
             lexed,
@@ -859,6 +956,7 @@ pub fn version_readers(
             member_dir,
             member_dirs,
             &defined,
+            &file_access,
             &dependencies,
         );
         if readers.own.is_none() {
