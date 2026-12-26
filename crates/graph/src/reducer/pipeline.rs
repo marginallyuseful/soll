@@ -39,11 +39,14 @@ fn unresolved_reason(specifier: &str, topology: &WorkspaceTopology) -> Option<Un
     })
 }
 
-fn is_stylesheet_package_import(from_file: &Path, specifier: &str) -> bool {
+fn is_stylesheet(from_file: &Path) -> bool {
     from_file
         .extension()
         .is_some_and(|extension| extension == "css")
-        && !is_relative_specifier(specifier)
+}
+
+fn is_stylesheet_package_import(from_file: &Path, specifier: &str) -> bool {
+    is_stylesheet(from_file) && !is_relative_specifier(specifier)
 }
 
 /// Tracks which reducer resolved each specifier during pipeline execution.
@@ -433,10 +436,11 @@ impl Pipeline {
             key_buf.push_str(&from_str[..dir_end]);
             key_buf.push('\0');
             key_buf.push_str(&specifier);
-            if self
-                .specifier_reducers
-                .iter()
-                .any(|reducer| reducer.resolves_per_importing_file(&from_path))
+            if is_stylesheet(&from_path)
+                || self
+                    .specifier_reducers
+                    .iter()
+                    .any(|reducer| reducer.resolves_per_importing_file(&from_path))
             {
                 key_buf.push('\0');
                 key_buf.push_str(from_str[dir_end..].trim_start_matches('/'));
