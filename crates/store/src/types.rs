@@ -98,7 +98,10 @@ use serde::{Deserialize, Serialize};
 ///   `rootDirs` of its governing tsconfig or jsconfig. The edge to the repository-root file stays
 ///   until a file next to the importer takes the specifier. Resolutions and graphs of v39 are
 ///   discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 40;
+/// - v41: A Rust path to an item of the crate root, of the root of a `main.rs` tree or of the parent
+///   module has an edge to the file that declares the item, after the probe of the module file
+///   finds no file. A top-level `use super::item` has the same edge. Graphs of v40 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 41;
 
 /// A single key-value annotation entry in the cached format.
 ///
