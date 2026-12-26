@@ -123,15 +123,17 @@ use serde::{Deserialize, Serialize};
 ///   discarded.
 /// - v52: A `use super::…` in a child module of a file that a `#[path]` attribute loads has an
 ///   edge to that file. Graphs of v51 are discarded.
-/// - v53: A Rust path to an item of the crate root, of the root of a `main.rs` tree or of the parent
+/// - v53: The `rust.path_refs` fact has the `CARGO_BIN_EXE_<name>` name that a `concat!` of string
+///   literals joins, next to the first literal. Facts and graphs of v52 are discarded.
+/// - v54: A Rust path to an item of the crate root, of the root of a `main.rs` tree or of the parent
 ///   module has an edge to the file that declares the item, after the probe of the module file
 ///   finds no file. A top-level `use super::item` has the same edge. The edge to a crate root is
 ///   left out only when the module tree of that root is readable and one tree has the file. A
 ///   tree is unreadable when it has an item macro call, an `include!`, a `mod x;` in a block or an
 ///   inline module, or an attribute that is not built in. A `rust.tree_items` fact has these
 ///   items of a Rust file. A `#[path]` or `#[cfg_attr(.., path = ..)]` attribute with a raw
-///   string gives a module edge. Facts and graphs of v52 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 53;
+///   string gives a module edge. Facts and graphs of v53 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 54;
 
 /// A single key-value annotation entry in the cached format.
 ///

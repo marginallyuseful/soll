@@ -451,24 +451,61 @@ impl Walker<'_> {
         let mut trees = vec![root];
         while let Some(node) = trees.pop() {
             let mut cursor = node.walk();
+            let mut last_ident: Option<&str> = None;
+            let mut concat_bang = false;
             for child in node.children(&mut cursor) {
                 match child.kind() {
-                    "token_tree" => trees.push(child),
+                    "token_tree" => {
+                        if concat_bang {
+                            self.record_concat(child, refs);
+                        }
+                        trees.push(child);
+                    }
                     "string_literal" | "raw_string_literal" => self.record_bin_exe(child, refs),
                     _ => {}
                 }
+                concat_bang = child.kind() == "!" && last_ident == Some("concat");
+                last_ident = if child.kind() == "identifier" {
+                    self.text(child)
+                } else {
+                    None
+                };
             }
         }
     }
 
+    fn record_concat(&self, tree: Node<'_>, refs: &mut HashMap<String, String>) {
+        let mut joined = String::new();
+        let mut cursor = tree.walk();
+        for child in tree.children(&mut cursor) {
+            match child.kind() {
+                "string_literal" | "raw_string_literal" => match self.literal(child) {
+                    Some(text) => joined.push_str(text),
+                    None => return,
+                },
+                "(" | ")" | "[" | "]" | "{" | "}" | "," => {}
+                _ => return,
+            }
+        }
+        self.record_bin_exe_name(&joined, refs);
+    }
+
+    fn literal(&self, node: Node<'_>) -> Option<&str> {
+        let text = self.text(node)?;
+        Some(
+            text.trim_start_matches('r')
+                .trim_matches('#')
+                .trim_matches('"'),
+        )
+    }
+
     fn record_bin_exe(&self, node: Node<'_>, refs: &mut HashMap<String, String>) {
-        let Some(text) = self.text(node) else {
-            return;
-        };
-        let literal = text
-            .trim_start_matches('r')
-            .trim_matches('#')
-            .trim_matches('"');
+        if let Some(literal) = self.literal(node) {
+            self.record_bin_exe_name(literal, refs);
+        }
+    }
+
+    fn record_bin_exe_name(&self, literal: &str, refs: &mut HashMap<String, String>) {
         let is_binary = literal
             .strip_prefix(BIN_EXE_PREFIX)
             .is_some_and(|name| !name.is_empty() && !name.contains(char::is_whitespace));
