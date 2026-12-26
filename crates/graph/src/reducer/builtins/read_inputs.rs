@@ -9,8 +9,9 @@ use soll_core::annotations::{AnnotationKey, TypeTag};
 use soll_core::{Diagnostic, ErrorCode, FileId, LineColumn};
 use soll_facts::custom::read_inputs::{
     IMAGE_SNAPSHOT, IMAGE_SNAPSHOT_ANY_NAME, MODULE_ANCHORED_LITERALS, MODULE_UNANCHORED_LITERALS,
-    SNAPSHOT_CONFIG, SNAPSHOT_MATCHER, TEST_INPUT_LITERALS, TEST_PATH_ARGUMENT_LITERALS,
-    TEST_RUNTIME_KINDS, TEST_SCANS_PACKAGE, TYPE_CHECKER, UNNAMED_SNAPSHOT,
+    PLAYWRIGHT_IMPORT, SCREENSHOT_MATCHER, SNAPSHOT_CONFIG, SNAPSHOT_MATCHER, TEST_INPUT_LITERALS,
+    TEST_PATH_ARGUMENT_LITERALS, TEST_RUNTIME_KINDS, TEST_SCANS_PACKAGE, TYPE_CHECKER,
+    TYPE_CHECKER_PROJECT_PREFIX, UNNAMED_SNAPSHOT,
 };
 
 use soll_resolver::compiled_output::{is_compiled_script, CompiledOutputMap};
@@ -20,7 +21,7 @@ use crate::reducer::builtins::compiled_output::output_map;
 use crate::reducer::builtins::directory_limit::DIRECTORY_EDGE_LIMIT;
 use crate::reducer::traits::GraphReducer;
 use crate::reducer::types::ReducerContext;
-use crate::types::{EdgeKind, FileEdge, FileNode};
+use crate::types::{EdgeKind, FileEdge, FileNode, ImportGraph};
 
 /// The sorted directories that a test or a module reads as a whole.
 /// A directory with more files than [`DIRECTORY_EDGE_LIMIT`] gets this annotation instead of one edge for each file.
@@ -72,12 +73,14 @@ impl ReadInputsReducer {
 struct Targets {
     files: Vec<FileId>,
     directories: Vec<String>,
+    checker_inputs: Vec<FileId>,
 }
 
 impl Targets {
     fn clear(&mut self) {
         self.files.clear();
         self.directories.clear();
+        self.checker_inputs.clear();
     }
 }
 
@@ -85,6 +88,7 @@ struct Reads {
     reader: FileId,
     edges: Vec<FileEdge>,
     directories: Vec<String>,
+    checker_inputs: Vec<FileId>,
 }
 
 struct TestInputs<'a> {
@@ -99,6 +103,12 @@ struct TestInputs<'a> {
 impl TestInputs<'_> {
     fn has_kind(&self, kind: &str) -> bool {
         self.kinds.contains(&kind)
+    }
+
+    fn checker_projects(&self) -> impl Iterator<Item = &str> {
+        self.kinds
+            .iter()
+            .filter_map(|kind| kind.strip_prefix(TYPE_CHECKER_PROJECT_PREFIX))
     }
 }
 
@@ -419,6 +429,7 @@ impl Scratch {
             reader,
             edges: resolved_edges(reader, &self.unique),
             directories: self.raw.directories.clone(),
+            checker_inputs: self.raw.checker_inputs.clone(),
         }
     }
 }
@@ -466,6 +477,35 @@ fn squashed(name: &str) -> String {
         .filter(char::is_ascii_alphanumeric)
         .map(|character| character.to_ascii_lowercase())
         .collect()
+}
+
+const CHECKER_EXTENSIONS: [&str; 10] = [
+    ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".json", ".vue",
+];
+
+fn is_checker_input(path: &str) -> bool {
+    CHECKER_EXTENSIONS
+        .iter()
+        .any(|extension| path.ends_with(extension))
+}
+
+fn type_only_targets(graph: &ImportGraph, reader: FileId, inputs: &[FileId]) -> Vec<FileId> {
+    let mut visited: FxHashSet<FileId> = inputs.iter().copied().collect();
+    let mut stack: Vec<FileId> = inputs.to_vec();
+    let mut targets: FxHashSet<FileId> = FxHashSet::default();
+    while let Some(file) = stack.pop() {
+        for edge in graph.imports(file) {
+            if edge.is_type_only && edge.to != reader {
+                targets.insert(edge.to);
+            }
+            if visited.insert(edge.to) {
+                stack.push(edge.to);
+            }
+        }
+    }
+    let mut targets: Vec<FileId> = targets.into_iter().collect();
+    targets.sort_unstable_by_key(|id| id.0 .0);
+    targets
 }
 
 fn file_name(path: &str) -> &str {
@@ -588,7 +628,9 @@ impl Resolver<'_> {
                     }
                 }
             }
-            if folders.dynamic {
+            if folders.dynamic
+                && (test.has_kind(SCREENSHOT_MATCHER) || test.has_kind(PLAYWRIGHT_IMPORT))
+            {
                 for (path, id) in self.index.files_under(&config.directory) {
                     if without_screenshot_extension(path).is_some() {
                         raw.files.push(*id);
@@ -659,27 +701,52 @@ impl Resolver<'_> {
             return;
         }
         let directory = parent(test.path);
-        let mut found = false;
-        for literal in &test.literals {
-            if literal.is_empty() || literal.starts_with('/') || literal.contains("://") {
+        let mut folders: Vec<String> = Vec::new();
+        for project in test.checker_projects() {
+            if project.is_empty() || project.starts_with('/') || project.contains("://") {
                 continue;
             }
             for base in [directory, package] {
-                if normalize_into(buffer, base, literal)
-                    && self.index.directories.contains(buffer.as_str())
-                {
-                    self.index.under(buffer, raw);
-                    found = true;
+                if !normalize_into(buffer, base, project) {
+                    continue;
+                }
+                if self.index.directories.contains(buffer.as_str()) {
+                    folders.push(buffer.clone());
+                } else if self.index.exact.contains_key(buffer.as_str()) {
+                    let folder = parent(buffer);
+                    if !folder.is_empty() {
+                        folders.push(folder.to_string());
+                    }
                 }
             }
         }
-        if !found {
-            let scope = if package.is_empty() {
-                directory
+        if folders.is_empty() {
+            folders.push(
+                if package.is_empty() {
+                    directory
+                } else {
+                    package
+                }
+                .to_string(),
+            );
+        }
+        for folder in folders {
+            let readable: Vec<FileId> = self
+                .index
+                .files_under(&folder)
+                .iter()
+                .filter(|(path, _)| is_checker_input(path))
+                .map(|(_, id)| *id)
+                .collect();
+            if readable.is_empty() {
+                continue;
+            }
+            if readable.len() <= DIRECTORY_EDGE_LIMIT {
+                raw.files.extend(readable.iter().copied());
             } else {
-                package
-            };
-            self.index.under(scope, raw);
+                raw.directories.push(folder);
+            }
+            raw.checker_inputs.extend(readable);
         }
     }
 
@@ -820,6 +887,12 @@ impl GraphReducer for ReadInputsReducer {
         }
         let mut directories: FxHashMap<FileId, BTreeSet<String>> = FxHashMap::default();
         for read in reads {
+            if !read.checker_inputs.is_empty() {
+                let targets = type_only_targets(&ctx.graph, read.reader, &read.checker_inputs);
+                for edge in resolved_edges(read.reader, &targets) {
+                    ctx.graph.add_edge(edge);
+                }
+            }
             for edge in read.edges {
                 ctx.graph.add_edge(edge);
             }
@@ -873,8 +946,64 @@ fn has_package_json(ctx: &ReducerContext<'_>, directory: &str) -> bool {
         .is_file(&ctx.root.join(directory).join("package.json"))
 }
 
+const INHERITED_KINDS: [&str; 6] = [
+    SNAPSHOT_MATCHER,
+    SCREENSHOT_MATCHER,
+    UNNAMED_SNAPSHOT,
+    IMAGE_SNAPSHOT,
+    IMAGE_SNAPSHOT_ANY_NAME,
+    PLAYWRIGHT_IMPORT,
+];
+
+fn is_test_entry(path: &str) -> bool {
+    let name = file_name(path);
+    name.contains(".test.") || name.contains(".spec.")
+}
+
+fn helper_kinds(ctx: &ReducerContext<'_>) -> FxHashMap<FileId, Vec<&'static str>> {
+    let mut inherited: FxHashMap<FileId, Vec<&'static str>> = FxHashMap::default();
+    for helper in ctx.graph.nodes_by_path() {
+        let kinds = helper
+            .annotations
+            .get_strs(&TEST_RUNTIME_KINDS)
+            .unwrap_or_default();
+        if !kinds.contains(&SNAPSHOT_MATCHER) && !kinds.contains(&IMAGE_SNAPSHOT) {
+            continue;
+        }
+        let mut visited: FxHashSet<FileId> = FxHashSet::default();
+        visited.insert(helper.file_id);
+        let mut stack = vec![helper.file_id];
+        while let Some(file) = stack.pop() {
+            for edge in ctx.graph.imported_by(file) {
+                if edge.is_type_only || !visited.insert(edge.from) {
+                    continue;
+                }
+                stack.push(edge.from);
+                let Some(importer) = ctx.graph.node(edge.from) else {
+                    continue;
+                };
+                if is_test_entry(importer.path.as_str()) {
+                    let slot = inherited.entry(edge.from).or_default();
+                    for kind in INHERITED_KINDS {
+                        let wanted = match kind {
+                            UNNAMED_SNAPSHOT => kinds.contains(&SNAPSHOT_MATCHER),
+                            IMAGE_SNAPSHOT_ANY_NAME => kinds.contains(&IMAGE_SNAPSHOT),
+                            other => kinds.contains(&other),
+                        };
+                        if wanted && !slot.contains(&kind) {
+                            slot.push(kind);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    inherited
+}
+
 fn build_reads(ctx: &ReducerContext<'_>) -> Vec<Reads> {
     let nodes: Vec<&FileNode> = ctx.graph.nodes_by_path().collect();
+    let inherited = helper_kinds(ctx);
     let tests: Vec<TestInputs<'_>> = nodes
         .par_iter()
         .filter_map(|node| {
@@ -890,10 +1019,13 @@ fn build_reads(ctx: &ReducerContext<'_>) -> Vec<Reads> {
                 .annotations
                 .get(&TEST_SCANS_PACKAGE)
                 .unwrap_or_default();
-            let kinds = node
+            let mut kinds = node
                 .annotations
                 .get_strs(&TEST_RUNTIME_KINDS)
                 .unwrap_or_default();
+            if let Some(extra) = inherited.get(&node.file_id) {
+                kinds.extend(extra.iter().copied());
+            }
             (!literals.is_empty() || scans_package || !kinds.is_empty()).then(|| TestInputs {
                 test: node.file_id,
                 path: node.path.as_str(),
@@ -1005,11 +1137,11 @@ fn unresolved_output(ctx: &ReducerContext<'_>, reader: &str, path: &str) -> Diag
     let diagnostic = Diagnostic::new(
         ErrorCode::UnresolvedImport,
         format!(
-            "cannot link '{reader}{UNLINKED_OUTPUT_MARKER}{path}': the package manifest does not declare it"
+            "cannot link '{reader}{UNLINKED_OUTPUT_MARKER}{path}': the package manifest does not declare it; declare it in main, module, browser, unpkg, jsdelivr or exports"
         ),
     )
     .with_file(reader)
-    .with_help("declare the output in the package manifest or add a read rule to soll.toml");
+    .with_help("declare the output in the package manifest: main, module, browser, unpkg, jsdelivr or exports");
     match line {
         Some(line) => diagnostic.with_location(LineColumn { line, column: 1 }),
         None => diagnostic,
@@ -1024,14 +1156,43 @@ fn build_output_reads(ctx: &mut ReducerContext<'_>) -> BuildOutputReads {
     let Some(files) = ctx.file_set else {
         return reads;
     };
-    let mut candidates: Vec<(FileId, String, String)> = Vec::new();
+    struct Reader {
+        id: FileId,
+        path: String,
+        literals: Vec<String>,
+        reads: Vec<String>,
+    }
+    let readers: Vec<Reader> = ctx
+        .graph
+        .nodes_by_path()
+        .filter_map(|node| {
+            let literals = node
+                .annotations
+                .get_strs(&TEST_INPUT_LITERALS)
+                .unwrap_or_default();
+            let reads = node
+                .annotations
+                .get_strs(&TEST_PATH_ARGUMENT_LITERALS)
+                .unwrap_or_default();
+            (!literals.is_empty()).then(|| Reader {
+                id: node.file_id,
+                path: node.path.to_string(),
+                literals: literals.iter().map(ToString::to_string).collect(),
+                reads: reads.iter().map(ToString::to_string).collect(),
+            })
+        })
+        .collect();
+    let roots = package_roots(ctx, readers.iter().map(|reader| reader.path.as_str()));
+    let roots: FxHashMap<String, String> = roots
+        .into_iter()
+        .map(|(directory, root)| (directory.to_string(), root))
+        .collect();
+    let sources = BuildOutputSources::default();
     let mut buffer = String::new();
-    for node in ctx.graph.nodes_by_path() {
-        let literals = node
-            .annotations
-            .get_strs(&TEST_INPUT_LITERALS)
-            .unwrap_or_default();
-        for literal in literals {
+    for reader in &readers {
+        let directory = parent(&reader.path);
+        let package = roots.get(directory).map_or("", String::as_str);
+        for literal in &reader.literals {
             if !literal.contains('/')
                 || literal.starts_with('/')
                 || literal.contains("://")
@@ -1039,32 +1200,36 @@ fn build_output_reads(ctx: &mut ReducerContext<'_>) -> BuildOutputReads {
             {
                 continue;
             }
-            if normalize_into(&mut buffer, parent(node.path.as_str()), literal)
-                && !files.contains(buffer.as_str())
-            {
-                candidates.push((node.file_id, node.path.to_string(), buffer.clone()));
+            let mut paths: Vec<String> = Vec::new();
+            for base in [directory, package, ""] {
+                if normalize_into(&mut buffer, base, literal) && !paths.contains(&buffer) {
+                    paths.push(buffer.clone());
+                }
             }
-        }
-    }
-    if candidates.is_empty() {
-        return reads;
-    }
-    let sources = BuildOutputSources::default();
-    for (reader, reader_path, path) in candidates {
-        let source = sources
-            .source_of_path(&path, ctx)
-            .or_else(|| sources.source_of_declared_output(&path, ctx));
-        match source {
-            Some(source) if source != reader => {
-                reads.edges.extend(resolved_edges(reader, &[source]));
+            if paths.iter().any(|path| files.contains(path.as_str())) {
+                continue;
             }
-            Some(_) => {}
-            None if sources.is_ignored_output(&path, ctx) => {
-                reads
-                    .diagnostics
-                    .push(unresolved_output(ctx, &reader_path, &path));
+            let mut linked = false;
+            for path in &paths {
+                let source = sources
+                    .source_of_path(path, ctx)
+                    .or_else(|| sources.source_of_declared_output(path, ctx));
+                if let Some(source) = source {
+                    linked = true;
+                    if source != reader.id {
+                        reads.edges.extend(resolved_edges(reader.id, &[source]));
+                    }
+                }
             }
-            None => {}
+            if !linked && reader.reads.contains(literal) {
+                if let Some(path) = paths.first() {
+                    if sources.is_ignored_output(path, ctx) {
+                        reads
+                            .diagnostics
+                            .push(unresolved_output(ctx, &reader.path, path));
+                    }
+                }
+            }
         }
     }
     reads

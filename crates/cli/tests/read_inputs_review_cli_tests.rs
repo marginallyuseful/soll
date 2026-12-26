@@ -208,9 +208,9 @@ fn read_of_an_undeclared_output_gives_a_diagnostic_with_a_working_remedy() {
     for task in TASKS {
         let found = errors(repository.path(), "pkg/src/index.ts", task);
         assert_eq!(found.len(), 1, "task {task}: {found:?}");
-        let help = found[0]["help"].as_str().unwrap_or_default();
-        assert!(!help.contains("read rule"), "{help}");
-        assert!(help.contains("manifest"), "{help}");
+        let message = found[0]["message"].as_str().unwrap_or_default();
+        assert!(!message.contains("read rule"), "{message}");
+        assert!(message.contains("declare it in main, module"), "{message}");
     }
 }
 
@@ -420,4 +420,49 @@ fn project_folder_of_the_type_checker_limits_its_input() {
     ];
     assert_selects(&files, "pkg/fixtures/p.ts", "pkg/test/a.test.ts");
     assert_skips(&files, "pkg/src/other.ts", "pkg/test/a.test.ts");
+}
+
+fn keep_files() -> Vec<(&'static str, &'static str)> {
+    vec![
+        (
+            "keep/package.json",
+            r#"{"name":"keep","private":true,"main":"dist/index.js"}"#,
+        ),
+        ("keep/.gitignore", "dist\n"),
+        ("keep/src/index.ts", "export const value = 1;\n"),
+        ("keep/src/other.ts", "export const other = 2;\n"),
+        (
+            "keep/test/a.test.ts",
+            "import { value } from \"../dist/index.js\";\nimport { expect, it } from \"vitest\";\nit(\"imports the entry\", () => expect(value).toBe(1));\n",
+        ),
+        (
+            "kept/package.json",
+            r#"{"name":"kept","private":true,"unpkg":"dist/kept.global.js"}"#,
+        ),
+        ("kept/.gitignore", "dist/*\n!dist/kept.global.js\n"),
+        ("kept/dist/kept.global.js", "var kept = 1;\n"),
+        ("kept/src/index.ts", "export const entry = 1;\n"),
+        (
+            "kept/test/bundle.test.ts",
+            "import { readFileSync } from \"node:fs\";\nimport { join } from \"node:path\";\nimport { expect, it } from \"vitest\";\nit(\"reads\", () => {\n  expect(readFileSync(join(__dirname, \"../dist/kept.global.js\"), \"utf8\")).toContain(\"x\");\n});\n",
+        ),
+    ]
+}
+
+#[test]
+fn import_that_another_reducer_resolves_keeps_its_edge_in_each_task() {
+    let files = keep_files();
+    assert_selects(&files, "keep/src/index.ts", "keep/test/a.test.ts");
+    assert_skips(&files, "keep/src/other.ts", "keep/test/a.test.ts");
+}
+
+#[test]
+fn literal_path_that_exists_keeps_its_edge_and_adds_no_entry_edge_in_each_task() {
+    let files = keep_files();
+    assert_selects(
+        &files,
+        "kept/dist/kept.global.js",
+        "kept/test/bundle.test.ts",
+    );
+    assert_skips(&files, "kept/src/index.ts", "kept/test/bundle.test.ts");
 }

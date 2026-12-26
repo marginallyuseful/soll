@@ -847,8 +847,10 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
                         .find(|restored| restored.path == rel.as_str());
                     let unknown_and_unused = restored_path.is_some_and(|restored| {
                         !restored.in_revision
-                            && graph.imported_by(file_id).next().is_none()
-                            && !directory_dependents.covers(rel.as_str())
+                            && graph
+                                .imported_by(file_id)
+                                .all(|edge| directory_dependents.is_checker(edge.from))
+                            && !directory_dependents.covers_outside_checkers(rel.as_str())
                     });
                     if unknown_and_unused {
                         unresolved_deleted = true;

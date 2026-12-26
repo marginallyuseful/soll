@@ -33,7 +33,10 @@ fn summary_of(places: &[String]) -> CliError {
         file: None,
         line: None,
         column: None,
-        help: Some("run with --explain to list each place".to_string()),
+        help: Some(
+            "declare each output in its package manifest, or run with --explain to list each place"
+                .to_string(),
+        ),
     }
 }
 

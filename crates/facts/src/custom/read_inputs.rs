@@ -44,6 +44,15 @@ pub const SNAPSHOT_CONFIG: AnnotationKey<Vec<String>> =
 /// A `toHaveScreenshot`, `toMatchScreenshot` or `toMatchSnapshot` call with any argument.
 pub const SNAPSHOT_MATCHER: &str = "snapshot_matcher";
 
+/// A `toHaveScreenshot` or `toMatchScreenshot` call with any argument.
+pub const SCREENSHOT_MATCHER: &str = "screenshot_matcher";
+
+/// An import of a `@playwright/` package.
+pub const PLAYWRIGHT_IMPORT: &str = "playwright_import";
+
+/// Prefix of the entries that give the literal project argument of a type checker run.
+pub const TYPE_CHECKER_PROJECT_PREFIX: &str = "type_checker_project=";
+
 /// A `toHaveScreenshot`, `toMatchScreenshot` or `toMatchSnapshot` call without a literal name.
 pub const UNNAMED_SNAPSHOT: &str = "unnamed_snapshot";
 
@@ -128,6 +137,13 @@ const MODULE_TEXT_MARKERS: [&str; 5] = ["join", "resolve", "URL", "Worker", "chi
 const PROCESS_CALLS: [&str; 5] = ["fork", "spawn", "spawnSync", "execFile", "execFileSync"];
 
 const SNAPSHOT_MATCHERS: [&str; 3] = ["toHaveScreenshot", "toMatchScreenshot", "toMatchSnapshot"];
+
+const MATCHER_MARKERS: [&str; 4] = [
+    "toHaveScreenshot",
+    "toMatchScreenshot",
+    "toMatchSnapshot",
+    "toMatchImageSnapshot",
+];
 
 const COMMAND_CALLS: [&str; 7] = [
     "exec",
@@ -242,6 +258,7 @@ impl FactCollector for ReadInputsCollector {
         }
         if !self.filter.matches(ctx.path) {
             collect_module(ctx.source, program, &mut output);
+            collect_helper_kinds(ctx.source, program, &mut output);
             return output;
         }
         let mut bindings = ImportBindings::default();
@@ -270,7 +287,7 @@ impl FactCollector for ReadInputsCollector {
                 .set(&TEST_PATH_ARGUMENT_LITERALS, &path_arguments);
         }
         if !visitor.kinds.is_empty() {
-            let kinds: Vec<String> = visitor.kinds.iter().map(|kind| kind.to_string()).collect();
+            let kinds: Vec<String> = visitor.kinds.iter().cloned().collect();
             output.annotations.set(&TEST_RUNTIME_KINDS, &kinds);
         }
         if visitor.scans_package && self.entries.matches(ctx.path) {
@@ -324,6 +341,22 @@ impl<'a> Visit<'a> for SnapshotConfigVisitor {
     }
 }
 
+fn collect_helper_kinds(source: &str, program: &Program<'_>, output: &mut CollectorOutput) {
+    if !MATCHER_MARKERS.iter().any(|marker| source.contains(marker)) {
+        return;
+    }
+    let mut visitor = InputVisitor::default();
+    visitor.visit_program(program);
+    visitor
+        .kinds
+        .retain(|kind| kind != TYPE_CHECKER && !kind.starts_with(TYPE_CHECKER_PROJECT_PREFIX));
+    visitor.kinds.remove(PLAYWRIGHT_IMPORT);
+    if !visitor.kinds.is_empty() {
+        let kinds: Vec<String> = visitor.kinds.into_iter().collect();
+        output.annotations.set(&TEST_RUNTIME_KINDS, &kinds);
+    }
+}
+
 fn collect_module(source: &str, program: &Program<'_>, output: &mut CollectorOutput) {
     if !MODULE_TEXT_MARKERS
         .iter()
@@ -369,7 +402,7 @@ struct InputVisitor {
     literals: Vec<String>,
     path_arguments: Vec<String>,
     scans_package: bool,
-    kinds: BTreeSet<&'static str>,
+    kinds: BTreeSet<String>,
 }
 
 impl InputVisitor {
@@ -390,7 +423,10 @@ impl InputVisitor {
         };
         let first = call.arguments.first().and_then(Argument::as_expression);
         if SNAPSHOT_MATCHERS.contains(&name) {
-            self.kinds.insert(SNAPSHOT_MATCHER);
+            self.kinds.insert(SNAPSHOT_MATCHER.to_string());
+            if name != "toMatchSnapshot" {
+                self.kinds.insert(SCREENSHOT_MATCHER.to_string());
+            }
             let named = first.is_some_and(|argument| {
                 string_value(argument).is_some()
                     || matches!(
@@ -399,23 +435,43 @@ impl InputVisitor {
                     )
             });
             if !named {
-                self.kinds.insert(UNNAMED_SNAPSHOT);
+                self.kinds.insert(UNNAMED_SNAPSHOT.to_string());
             }
         }
         if name == "toMatchImageSnapshot" {
-            self.kinds.insert(IMAGE_SNAPSHOT);
+            self.kinds.insert(IMAGE_SNAPSHOT.to_string());
             let identifier =
                 first.and_then(|options| object_property(options, "customSnapshotIdentifier"));
             if identifier.is_some_and(|value| string_value(value).is_none()) {
-                self.kinds.insert(IMAGE_SNAPSHOT_ANY_NAME);
+                self.kinds.insert(IMAGE_SNAPSHOT_ANY_NAME.to_string());
             }
         }
-        if COMMAND_CALLS.contains(&name)
-            && first
-                .and_then(leading_text)
-                .is_some_and(starts_type_checker)
-        {
-            self.kinds.insert(TYPE_CHECKER);
+        if COMMAND_CALLS.contains(&name) && !is_regular_expression_call(call) {
+            let command = first.and_then(leading_text);
+            if command.as_deref().is_some_and(starts_type_checker) {
+                self.kinds.insert(TYPE_CHECKER.to_string());
+                let mut words: Vec<String> = command
+                    .as_deref()
+                    .map(|text| text.split_whitespace().map(str::to_string).collect())
+                    .unwrap_or_default();
+                if let Some(Expression::ArrayExpression(array)) = call
+                    .arguments
+                    .get(1)
+                    .and_then(Argument::as_expression)
+                    .map(Expression::get_inner_expression)
+                {
+                    words.extend(
+                        array
+                            .elements
+                            .iter()
+                            .filter_map(|element| element.as_expression().and_then(string_value)),
+                    );
+                }
+                for project in project_arguments(&words) {
+                    self.kinds
+                        .insert(format!("{TYPE_CHECKER_PROJECT_PREFIX}{project}"));
+                }
+            }
         }
     }
 
@@ -584,7 +640,33 @@ fn leading_text(expression: &Expression<'_>) -> Option<String> {
     }
 }
 
-fn starts_type_checker(command: String) -> bool {
+fn is_regular_expression_call(call: &CallExpression<'_>) -> bool {
+    matches!(
+        call.callee.get_inner_expression(),
+        Expression::StaticMemberExpression(member)
+            if matches!(
+                member.object.get_inner_expression(),
+                Expression::RegExpLiteral(_)
+            )
+    )
+}
+
+fn project_arguments(words: &[String]) -> Vec<String> {
+    let mut projects = Vec::new();
+    let mut words = words.iter();
+    while let Some(word) = words.next() {
+        if word == "-p" || word == "--project" {
+            if let Some(value) = words.next() {
+                projects.push(value.clone());
+            }
+        } else if let Some(value) = word.strip_prefix("--project=") {
+            projects.push(value.to_string());
+        }
+    }
+    projects
+}
+
+fn starts_type_checker(command: &str) -> bool {
     command.split_whitespace().any(|word| {
         let word = word.rsplit('/').next().unwrap_or(word);
         TYPE_CHECKERS.contains(&word)
@@ -882,6 +964,9 @@ impl<'a> Visit<'a> for InputVisitor {
 
     fn visit_import_declaration(&mut self, declaration: &ImportDeclaration<'a>) {
         self.specifiers.insert(declaration.source.span);
+        if declaration.source.value.starts_with("@playwright/") {
+            self.kinds.insert(PLAYWRIGHT_IMPORT.to_string());
+        }
         walk::walk_import_declaration(self, declaration);
     }
 
