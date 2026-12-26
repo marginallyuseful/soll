@@ -943,14 +943,11 @@ const JEST_RUNNER_PACKAGES: [&str; 6] = [
 ];
 
 fn names_jest(name: &str) -> bool {
-    let package = name.rsplit('/').next().unwrap_or(name);
-    let lint_package =
-        package.starts_with("eslint-plugin-") || package.starts_with("eslint-config-");
     JEST_RUNNER_PACKAGES.contains(&name)
         || name == "jest"
         || name.starts_with("jest-")
         || name.starts_with("@jest/")
-        || (name.ends_with("-jest") && !lint_package)
+        || name.ends_with("-jest")
 }
 
 fn manifest_uses_jest(text: &str) -> bool {

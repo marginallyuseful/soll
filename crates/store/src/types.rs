@@ -154,8 +154,8 @@ use serde::{Deserialize, Serialize};
 ///   discarded.
 /// - v61: The Jest extension order also applies to a repository with a dependency on a package that
 ///   runs Jest (`react-scripts`, `@craco/craco`, `@nx/jest`, `@swc/jest`, `@angular-builders/jest`,
-///   `@react-native/jest-preset`) and to a `package.json` that starts with a byte order mark.
-///   Graphs of v60 are discarded.
+///   `@react-native/jest-preset`) and to a `package.json` that starts with a byte order mark. Each
+///   name that turned the order on before still turns it on. Graphs of v60 are discarded.
 pub const CACHE_SCHEMA_VERSION: u32 = 61;
 
 /// A single key-value annotation entry in the cached format.
