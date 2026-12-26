@@ -356,3 +356,226 @@ fn a_symlinked_folder_that_changes_its_target_follows_the_new_target() {
     assert!(affected(root, "src/other/a.ts", "test", true).contains(TEST_FILE));
     assert!(!affected(root, "src/real/a.ts", "test", true).contains(TEST_FILE));
 }
+
+fn selection(root: &Path, changed: &str, task: &str) -> BTreeSet<String> {
+    let mut args = vec!["affected", "--changed", changed, "--no-cache"];
+    if task != "default" {
+        args.extend(["--task", task]);
+    }
+    let value = envelope(root, &args);
+    value["data"]["files"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the envelope has no files: {value}"))
+        .iter()
+        .filter_map(|file| file["path"].as_str())
+        .map(str::to_string)
+        .collect()
+}
+
+fn form_repository(files: &[(&str, &str)], through_link: bool, importer: &str) -> TempDir {
+    let repository = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let root = repository.path();
+    write(root, "soll.toml", SOLL_TOML);
+    write(root, "tsconfig.json", TSCONFIG);
+    for (path, content) in files {
+        write(root, &format!("src/real/{path}"), content);
+    }
+    if through_link {
+        link(root, "real", "src/linkdir");
+    }
+    let dir = if through_link { "linkdir" } else { "real" };
+    write(root, TEST_FILE, &importer.replace("{l}", dir));
+    git(root, &["init", "--quiet"]);
+    commit(root);
+    repository
+}
+
+fn form_case(files: &[(&str, &str)], importer: &str, changed: &str, selects_test: bool) {
+    let mut problems = Vec::new();
+    for task in ["test", "default"] {
+        let control = form_repository(files, false, importer);
+        let expected = selection(control.path(), changed, task);
+        if selects_test {
+            assert!(
+                expected.contains(TEST_FILE),
+                "task {task}: the real path misses the test: {expected:?}"
+            );
+        }
+        let linked = form_repository(files, true, importer);
+        let found = selection(linked.path(), changed, task);
+        if found != expected {
+            problems.push(format!(
+                "task {task}: link {found:?}, real path {expected:?}"
+            ));
+        }
+    }
+    assert!(problems.is_empty(), "{problems:#?}");
+}
+
+const A_TS: (&str, &str) = ("a.ts", "export const a = 1;\nexport type T = number;\n");
+const USER: &str = "test('k', () => { expect(1).toBe(1); });\n";
+
+fn reexport_case(statement: &str, selects_test: bool) {
+    let importer = format!("import '../src/barrel';\n{USER}");
+    let barrel = statement.to_string();
+    let repository = |through_link: bool| {
+        let repository = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+        let root = repository.path();
+        write(root, "soll.toml", SOLL_TOML);
+        write(root, "tsconfig.json", TSCONFIG);
+        write(root, "src/real/a.ts", A_TS.1);
+        let dir = if through_link { "linkdir" } else { "real" };
+        if through_link {
+            link(root, "real", "src/linkdir");
+        }
+        write(root, "src/barrel.ts", &barrel.replace("{l}", dir));
+        write(root, TEST_FILE, &importer);
+        git(root, &["init", "--quiet"]);
+        commit(root);
+        repository
+    };
+    let mut problems = Vec::new();
+    for task in ["test", "default"] {
+        let control = repository(false);
+        let expected = selection(control.path(), "src/real/a.ts", task);
+        if selects_test {
+            assert!(expected.contains(TEST_FILE), "task {task}: {expected:?}");
+        }
+        let linked = repository(true);
+        let found = selection(linked.path(), "src/real/a.ts", task);
+        if found != expected {
+            problems.push(format!(
+                "task {task}: link {found:?}, real path {expected:?}"
+            ));
+        }
+    }
+    assert!(problems.is_empty(), "{problems:#?}");
+}
+
+#[test]
+fn a_named_re_export_through_a_symlinked_folder_selects_the_test() {
+    reexport_case("export { a } from './{l}/a';\n", true);
+}
+
+#[test]
+fn a_wildcard_re_export_through_a_symlinked_folder_selects_the_test() {
+    reexport_case("export * from './{l}/a';\n", true);
+}
+
+#[test]
+fn a_namespace_re_export_through_a_symlinked_folder_selects_the_test() {
+    reexport_case("export * as n from './{l}/a';\n", true);
+}
+
+#[test]
+fn a_type_re_export_through_a_symlinked_folder_matches_the_real_path() {
+    reexport_case("export type { T } from './{l}/a';\n", false);
+}
+
+#[test]
+fn a_type_import_before_a_value_import_through_the_link_selects_the_test() {
+    form_case(
+        &[A_TS],
+        &format!("import type {{ T }} from '../src/{{l}}/a';\nimport {{ a }} from '../src/{{l}}/a';\n{USER}"),
+        "src/real/a.ts",
+        true,
+    );
+}
+
+#[test]
+fn a_type_import_through_the_real_path_keeps_the_value_import_through_the_link() {
+    let importer = format!(
+        "import type {{ T }} from '../src/real/a';\nimport {{ a }} from '../src/{{l}}/a';\n{USER}"
+    );
+    form_case(&[A_TS], &importer, "src/real/a.ts", true);
+}
+
+#[test]
+fn a_value_import_through_the_link_before_a_type_import_through_the_real_path_selects_the_test() {
+    let importer = format!(
+        "import {{ a }} from '../src/{{l}}/a';\nimport type {{ T }} from '../src/real/a';\n{USER}"
+    );
+    form_case(&[A_TS], &importer, "src/real/a.ts", true);
+}
+
+fn target_case(file: &str, content: &str, import: &str) {
+    let importer = format!("{import}\n{USER}");
+    form_case(
+        &[(file, content)],
+        &importer,
+        &format!("src/real/{file}"),
+        true,
+    );
+}
+
+#[test]
+fn a_js_target_with_an_extension_is_selected() {
+    target_case(
+        "a.js",
+        "export const a = 1;\n",
+        "import { a } from '../src/{l}/a.js';",
+    );
+}
+
+#[test]
+fn a_jsx_target_with_an_extension_is_selected() {
+    target_case(
+        "a.jsx",
+        "export const a = 1;\n",
+        "import { a } from '../src/{l}/a.jsx';",
+    );
+}
+
+#[test]
+fn a_mjs_target_with_an_extension_is_selected() {
+    target_case(
+        "a.mjs",
+        "export const a = 1;\n",
+        "import { a } from '../src/{l}/a.mjs';",
+    );
+}
+
+#[test]
+fn a_json_target_with_an_extension_is_selected() {
+    target_case(
+        "a.json",
+        "{\"a\":1}\n",
+        "import a from '../src/{l}/a.json';",
+    );
+}
+
+#[test]
+fn a_css_target_with_an_extension_is_selected() {
+    target_case(
+        "a.css",
+        ".a { color: red; }\n",
+        "import '../src/{l}/a.css';",
+    );
+}
+
+#[test]
+fn a_js_target_without_an_extension_is_selected() {
+    target_case(
+        "a.js",
+        "export const a = 1;\n",
+        "import { a } from '../src/{l}/a';",
+    );
+}
+
+#[test]
+fn a_jsx_target_without_an_extension_is_selected() {
+    target_case(
+        "a.jsx",
+        "export const a = 1;\n",
+        "import { a } from '../src/{l}/a';",
+    );
+}
+
+#[test]
+fn an_index_js_target_without_an_extension_is_selected() {
+    target_case(
+        "subj/index.js",
+        "export const a = 1;\n",
+        "import { a } from '../src/{l}/subj/index';",
+    );
+}
