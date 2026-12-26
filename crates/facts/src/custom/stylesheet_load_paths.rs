@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    Argument, ArrayExpressionElement, Expression, ObjectExpression, ObjectProperty,
-    ObjectPropertyKind,
+    Argument, ArrayExpressionElement, AssignmentExpression, Expression, ObjectExpression,
+    ObjectProperty, ObjectPropertyKind,
 };
 use oxc_ast_visit::{walk, Visit};
 use oxc_parser::Parser;
@@ -40,7 +40,7 @@ fn visit_config<'s>(path: &str, source: &'s str) -> OptionsVisitor<'s> {
     visitor
 }
 
-const NOT_CSS_OPTION_PARENTS: [&str; 2] = ["build", "esbuild"];
+const NOT_CSS_OPTION_PATHS: [&[&str]; 2] = [&["build", "lib", "entry"], &["esbuild", "loader"]];
 
 const TEXT_LIMIT: usize = 80;
 
@@ -56,14 +56,13 @@ impl<'a> Visit<'a> for OptionsVisitor<'_> {
         let name = property.key.static_name();
         match name.as_deref() {
             Some("preprocessorOptions") => {
-                self.named = true;
+                self.named |= !is_literal(&property.value);
                 self.read_options(&property.value);
             }
             Some("css")
-                if !self
-                    .parents
+                if !NOT_CSS_OPTION_PATHS
                     .iter()
-                    .any(|parent| NOT_CSS_OPTION_PARENTS.contains(&parent.as_str()))
+                    .any(|path| self.parents == *path)
                     && matches!(
                         property.value,
                         Expression::Identifier(_)
@@ -80,6 +79,27 @@ impl<'a> Visit<'a> for OptionsVisitor<'_> {
         walk::walk_object_property(self, property);
         self.parents.pop();
     }
+
+    fn visit_assignment_expression(&mut self, assignment: &AssignmentExpression<'a>) {
+        let names_options = assignment
+            .left
+            .as_member_expression()
+            .and_then(|member| member.static_property_name())
+            == Some("preprocessorOptions");
+        self.named |= names_options && !is_literal(&assignment.right);
+        walk::walk_assignment_expression(self, assignment);
+    }
+}
+
+fn is_literal(expression: &Expression<'_>) -> bool {
+    matches!(
+        expression,
+        Expression::BooleanLiteral(_)
+            | Expression::NullLiteral(_)
+            | Expression::NumericLiteral(_)
+            | Expression::BigIntLiteral(_)
+            | Expression::StringLiteral(_)
+    )
 }
 
 impl OptionsVisitor<'_> {

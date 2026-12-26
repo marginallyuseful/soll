@@ -57,6 +57,42 @@ fn a_css_key_under_build_or_esbuild_is_no_css_option() {
 }
 
 #[test]
+fn a_css_key_below_another_build_or_esbuild_key_is_a_css_option() {
+    for source in [
+        "const m = { build: { css: shared.css }, serve: {} };\n",
+        "export default { build: { css: shared } };\n",
+        "export default { environments: { esbuild: { css: shared } } };\n",
+        "export default { esbuild: { css: shared } };\n",
+        "export default { build: { lib: { css: shared } } };\n",
+    ] {
+        assert_eq!(entries(source).len(), 1, "{source}");
+    }
+}
+
+#[test]
+fn an_assignment_names_preprocessor_options() {
+    let named = |source: &str| names_preprocessor_options("vite.unit.config.ts", source);
+    assert!(named("c.css.preprocessorOptions = { scss: {} };\n"));
+    assert!(named("c.css['preprocessorOptions'] = shared;\n"));
+    assert!(!named("c.css.preprocessorOptions = true;\n"));
+    assert!(!named("c.css.other = { scss: {} };\n"));
+    assert!(!named("// c.css.preprocessorOptions = {};\n"));
+}
+
+#[test]
+fn a_literal_value_does_not_name_preprocessor_options() {
+    let named = |source: &str| names_preprocessor_options("app.config.ts", source);
+    for value in ["true", "'x'", "1", "null", "10n"] {
+        assert!(!named(&format!(
+            "export const c = {{ preprocessorOptions: {value} }};\n"
+        )));
+    }
+    assert!(named(
+        "export const c = { preprocessorOptions: options };\n"
+    ));
+}
+
+#[test]
 fn only_code_names_preprocessor_options() {
     let named = |source: &str| names_preprocessor_options("vite.unit.config.ts", source);
     assert!(!named("// preprocessorOptions\nexport default {};\n"));
