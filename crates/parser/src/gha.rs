@@ -1167,7 +1167,7 @@ fn node_option_value(option: &str) -> Expected {
         "--import" | "--loader" | "--experimental-loader" | "--test-reporter" => Expected::Module {
             path_is_file: false,
         },
-        "--env-file" => Expected::File,
+        "--env-file" | "--watch-path" => Expected::File,
         "-C"
         | "--conditions"
         | "--title"
@@ -1179,7 +1179,6 @@ fn node_option_value(option: &str) -> Expected {
         | "--test-timeout"
         | "--test-shard"
         | "--test-reporter-destination"
-        | "--watch-path"
         | "--env-file-if-exists" => Expected::Skip,
         _ => Expected::Nothing,
     }
