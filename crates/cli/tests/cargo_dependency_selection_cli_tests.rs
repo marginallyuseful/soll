@@ -1221,3 +1221,309 @@ fn rule3_control_a_workspace_package_description_selects_the_members_that_inheri
     let expected: BTreeSet<&str> = ["app", "corelib"].into_iter().collect();
     assert_eq!(outcome.packages, expected, "reasons: {:?}", outcome.reasons);
 }
+
+const COREL_LIB: &str = "crates/corelib/src/lib.rs";
+const COREL_TEST: &str = "crates/corelib/tests/corelib_it.rs";
+const APP_LIB: &str = "crates/app/src/lib.rs";
+const ROOT_LIB: &str = "src/lib.rs";
+const OTHER_LIB: &str = "crates/other/src/lib.rs";
+const VERSION_READER: &str = "pub const VERSION: &str = env!(\"CARGO_PKG_VERSION\");\n";
+
+fn corelib_version_bump() -> Vec<Edit> {
+    vec![
+        edit(COREL, "version = \"0.1.0\"", "version = \"0.1.1\""),
+        edit(
+            LOCK,
+            "name = \"corelib\"\nversion = \"0.1.0\"",
+            "name = \"corelib\"\nversion = \"0.1.1\"",
+        ),
+    ]
+}
+
+fn selects_from(base_edits: &[Edit], edits: &[Edit], expected: &[&str]) {
+    let outcome = run_from(&[], base_edits, edits);
+    let expected: BTreeSet<&str> = expected.iter().copied().collect();
+    assert_eq!(outcome.packages, expected, "reasons: {:?}", outcome.reasons);
+}
+
+fn without_reader(path: &'static str) -> Edit {
+    edit(path, VERSION_READER, "")
+}
+
+fn corelib_reads(reader: &'static str) -> Vec<Edit> {
+    vec![edit(COREL_LIB, VERSION_READER, reader)]
+}
+
+fn corelib_bump_selects_with_reader(reader: &'static str) {
+    selects_from(
+        &corelib_reads(reader),
+        &corelib_version_bump(),
+        &["app", "corelib"],
+    );
+}
+
+#[test]
+fn rule3_a_version_of_a_member_without_a_reader_selects_nothing() {
+    selects_from(&[without_reader(COREL_LIB)], &corelib_version_bump(), &[]);
+}
+
+#[test]
+fn rule3_a_version_of_the_root_package_without_a_reader_selects_nothing() {
+    selects_from(
+        &[without_reader(ROOT_LIB)],
+        &[
+            edit(
+                ROOT,
+                "name = \"rootpkg\"\nversion = \"0.1.0\"",
+                "name = \"rootpkg\"\nversion = \"0.1.1\"",
+            ),
+            edit(
+                LOCK,
+                "name = \"rootpkg\"\nversion = \"0.1.0\"",
+                "name = \"rootpkg\"\nversion = \"0.1.1\"",
+            ),
+        ],
+        &[],
+    );
+}
+
+#[test]
+fn rule3_a_workspace_version_without_a_reader_selects_nothing() {
+    selects_from(
+        &[without_reader(OTHER_LIB)],
+        &[
+            edit(
+                ROOT,
+                "[workspace.package]\nversion = \"0.1.0\"",
+                "[workspace.package]\nversion = \"0.2.0\"",
+            ),
+            edit(
+                LOCK,
+                "name = \"other\"\nversion = \"0.1.0\"",
+                "name = \"other\"\nversion = \"0.2.0\"",
+            ),
+        ],
+        &[],
+    );
+}
+
+#[test]
+fn rule3_a_requirement_version_of_a_path_dependency_without_a_reader_in_the_declaring_member_selects_nothing(
+) {
+    selects_from(
+        &[without_reader(APP_LIB)],
+        &[edit(
+            APP,
+            "corelib = { path = \"../corelib\" }",
+            "corelib = { path = \"../corelib\", version = \"0.1\" }",
+        )],
+        &[],
+    );
+}
+
+#[test]
+fn rule3_control_a_requirement_version_of_a_path_dependency_with_a_reader_selects_the_declaring_member(
+) {
+    selects(
+        &[edit(
+            APP,
+            "corelib = { path = \"../corelib\" }",
+            "corelib = { path = \"../corelib\", version = \"0.1\" }",
+        )],
+        &["app"],
+    );
+}
+
+#[test]
+fn rule3_a_member_that_exposes_its_version_selects_its_dependents() {
+    selects_from(
+        &[without_reader(APP_LIB)],
+        &corelib_version_bump(),
+        &["app", "corelib"],
+    );
+}
+
+#[test]
+fn rule3_control_a_reader_in_a_dependent_does_not_select_it_for_the_version_of_a_member() {
+    selects_from(&[without_reader(COREL_LIB)], &corelib_version_bump(), &[]);
+}
+
+#[test]
+fn rule3_a_dependent_that_reads_cargo_metadata_is_selected_for_the_version_of_a_member() {
+    selects_from(
+        &[
+            without_reader(COREL_LIB),
+            edit(
+                APP_LIB,
+                VERSION_READER,
+                "pub fn metadata() {\n    std::process::Command::new(\"cargo\").arg(\"metadata\").output().unwrap();\n}\n",
+            ),
+        ],
+        &corelib_version_bump(),
+        &["app"],
+    );
+}
+
+#[test]
+fn rule3_reader_env_of_the_package_version() {
+    corelib_bump_selects_with_reader(VERSION_READER);
+}
+
+#[test]
+fn rule3_reader_option_env_of_a_version_part() {
+    corelib_bump_selects_with_reader(
+        "pub const MAJOR: Option<&str> = option_env!(\"CARGO_PKG_VERSION_MAJOR\");\n",
+    );
+}
+
+#[test]
+fn rule3_reader_env_with_a_name_that_is_built_at_compile_time() {
+    corelib_bump_selects_with_reader(
+        "pub const VERSION: &str = env!(concat!(\"CARGO_PKG_\", \"VERSION\"));\n",
+    );
+}
+
+#[test]
+fn rule3_reader_env_variable_at_run_time() {
+    corelib_bump_selects_with_reader(
+        "pub fn version() -> Option<String> {\n    std::env::var(\"CARGO_PKG_VERSION\").ok()\n}\n",
+    );
+}
+
+#[test]
+fn rule3_reader_include_of_cargo_toml() {
+    corelib_bump_selects_with_reader(
+        "pub const MANIFEST: &str = include_str!(\"../Cargo.toml\");\n",
+    );
+}
+
+#[test]
+fn rule3_reader_run_time_read_of_cargo_toml() {
+    corelib_bump_selects_with_reader(
+        "pub fn manifest() -> String {\n    std::fs::read_to_string(\"Cargo.toml\").unwrap()\n}\n",
+    );
+}
+
+#[test]
+fn rule3_reader_cargo_metadata() {
+    corelib_bump_selects_with_reader(
+        "pub fn metadata() {\n    std::process::Command::new(\"cargo\").arg(\"metadata\").output().unwrap();\n}\n",
+    );
+}
+
+#[test]
+fn rule3_reader_build_script() {
+    selects_from(
+        &[
+            without_reader(COREL_LIB),
+            edit("crates/corelib/build.rs", "", "fn main() {}\n"),
+        ],
+        &corelib_version_bump(),
+        &["app", "corelib"],
+    );
+}
+
+#[test]
+fn rule3_reader_in_an_integration_test_file() {
+    selects_from(
+        &[
+            without_reader(COREL_LIB),
+            edit(
+                COREL_TEST,
+                "use corelib::run;\n",
+                "use corelib::run;\n\nconst VERSION: &str = env!(\"CARGO_PKG_VERSION\");\n",
+            ),
+        ],
+        &corelib_version_bump(),
+        &["app", "corelib"],
+    );
+}
+
+#[test]
+fn rule3_reader_in_a_doc_comment() {
+    corelib_bump_selects_with_reader(
+        "/// ```\n/// assert_eq!(env!(\"CARGO_PKG_VERSION\"), \"0.1.0\");\n/// ```\npub fn documented() {}\n",
+    );
+}
+
+#[test]
+fn rule3_reader_include_of_a_file_of_another_member() {
+    corelib_bump_selects_with_reader(
+        "pub const OTHER: &str = include_str!(\"../../app/src/lib.rs\");\n",
+    );
+}
+
+#[test]
+fn rule3_reader_derive_of_an_external_crate() {
+    corelib_bump_selects_with_reader("#[derive(external_derive::Thing)]\npub struct Marked;\n");
+}
+
+#[test]
+fn rule3_reader_function_macro_of_an_external_crate() {
+    corelib_bump_selects_with_reader("pub fn made() {\n    external_macro::make!();\n}\n");
+}
+
+#[test]
+fn rule3_reader_attribute_of_an_external_crate() {
+    corelib_bump_selects_with_reader("#[external_attr::mark]\npub fn marked() {}\n");
+}
+
+const LOG_DEPENDENCY: [(&str, &str, &str); 2] = [
+    (COREL, "ext_b = \"1\"\n", "ext_b = \"1\"\nlog = \"0.4\"\n"),
+    (
+        LOCK,
+        "dependencies = [\n \"ext_b\",\n \"ext_build\",\n]\n",
+        "dependencies = [\n \"ext_b\",\n \"ext_build\",\n \"log\",\n]\n",
+    ),
+];
+
+fn with_log_dependency(reader: &'static str) -> Vec<Edit> {
+    let mut edits: Vec<Edit> = LOG_DEPENDENCY
+        .iter()
+        .map(|(path, from, to)| edit(path, from, to))
+        .collect();
+    edits.push(edit(
+        LOCK,
+        "[[package]]\nname = \"other\"",
+        "[[package]]\nname = \"log\"\nversion = \"0.4.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"llll\"\n\n[[package]]\nname = \"other\"",
+    ));
+    edits.push(edit(COREL_LIB, VERSION_READER, reader));
+    edits
+}
+
+#[test]
+fn rule3_a_listed_macro_of_a_declared_dependency_is_no_reader() {
+    selects_from(
+        &with_log_dependency("pub fn trace() {\n    log::debug!(\"x\");\n}\n"),
+        &corelib_version_bump(),
+        &[],
+    );
+}
+
+#[test]
+fn rule3_control_a_listed_macro_name_without_the_dependency_is_a_reader() {
+    corelib_bump_selects_with_reader("pub fn trace() {\n    log::debug!(\"x\");\n}\n");
+}
+
+#[test]
+fn rule3_control_a_bare_macro_name_without_the_dependency_is_a_reader() {
+    corelib_bump_selects_with_reader("pub fn trace() {\n    debug!(\"x\");\n}\n");
+}
+
+#[test]
+fn rule3_a_macro_that_the_member_defines_is_no_reader() {
+    selects_from(
+        &corelib_reads(
+            "macro_rules! local {\n    () => {\n        1\n    };\n}\n\npub fn made() -> u32 {\n    local!()\n}\n",
+        ),
+        &corelib_version_bump(),
+        &[],
+    );
+}
+
+#[test]
+fn rule3_a_macro_that_the_member_defines_with_a_reader_is_a_reader() {
+    corelib_bump_selects_with_reader(
+        "macro_rules! local {\n    () => {\n        env!(\"CARGO_PKG_VERSION\")\n    };\n}\n\npub fn made() -> &'static str {\n    local!()\n}\n",
+    );
+}

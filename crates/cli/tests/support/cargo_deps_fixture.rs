@@ -193,7 +193,7 @@ fn package_files(name: &str, dir: &str, manifest: &str) -> Vec<(String, String)>
         (format!("{dir}Cargo.toml"), manifest.to_string()),
         (
             format!("{dir}src/lib.rs"),
-            "pub fn run() {}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn works() {}\n}\n"
+            "pub const VERSION: &str = env!(\"CARGO_PKG_VERSION\");\n\npub fn run() {}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn works() {}\n}\n"
                 .to_string(),
         ),
         (
@@ -289,6 +289,10 @@ pub fn repository_from(
     let mut files = files();
     files.retain(|(file, _)| !omit.contains(&file.as_str()));
     for edit in base_edits {
+        if edit.from.is_empty() && !files.iter().any(|(file, _)| file == edit.path) {
+            files.push((edit.path.to_string(), edit.to.to_string()));
+            continue;
+        }
         let entry = files
             .iter_mut()
             .find(|(file, _)| file == edit.path)
