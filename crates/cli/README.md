@@ -119,7 +119,7 @@ The base is `--base`, or `HEAD`, or the parent of `HEAD` when `HEAD` has the cha
    This holds for the root package too: its tests are the files that are not in another member and not in an excluded directory.
    A `[workspace.package]` key selects the members that inherit it.
    A change in `[package.metadata]` and in the `clippy` and `rustdoc` tables of `[lints]` selects nothing.
-   The keys `description`, `documentation`, `homepage`, `repository`, `license`, `license-file`, `readme`, `keywords`, `categories`, `authors`, `exclude` and `include`, in `[package]` and in `[workspace.package]`, select nothing. The keys `doc` and `doc-scrape-examples` of a target table select nothing.
+   The keys `documentation`, `keywords`, `categories`, `exclude` and `include`, in `[package]` and in `[workspace.package]`, select nothing. The keys `description`, `homepage`, `repository`, `license`, `license-file`, `readme` and `authors` select the member and its dependents, because Cargo passes them to the code as `CARGO_PKG_*` variables that `env!` reads. The keys `doc` and `doc-scrape-examples` of a target table select nothing.
    A key that moves from `[package]` to `[workspace.package]` with the same value selects nothing.
 4. A change that is not a dependency and can affect every build selects every test: `[profile]`, `resolver`, the edition of a root package with no explicit resolver, `members`, `exclude`, `default-members`, `[workspace.metadata]`, a `[workspace.lints]` table of a build tool, an unknown table, `rust-toolchain` and `.cargo/config`.
    `[patch]` and `[replace]` start at the replaced dependency when the base graph and the head graph both have it, and select every test when one has not.

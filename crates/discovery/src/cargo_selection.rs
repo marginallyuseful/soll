@@ -854,18 +854,11 @@ impl WorkspaceView<'_> {
     }
 }
 
-const DESCRIPTIVE_PACKAGE_KEYS: [&str; 13] = [
+const PACKAGE_KEYS_OUTSIDE_THE_BUILD: [&str; 6] = [
     "metadata",
-    "description",
     "documentation",
-    "homepage",
-    "repository",
-    "license",
-    "license-file",
-    "readme",
     "keywords",
     "categories",
-    "authors",
     "exclude",
     "include",
 ];
@@ -874,7 +867,7 @@ const DOCUMENTATION_TARGET_KEYS: [&str; 2] = ["doc", "doc-scrape-examples"];
 
 fn package_without_metadata(package: &Table) -> Table {
     let mut package = package.clone();
-    for key in DESCRIPTIVE_PACKAGE_KEYS {
+    for key in PACKAGE_KEYS_OUTSIDE_THE_BUILD {
         package.remove(key);
     }
     package
@@ -1034,7 +1027,7 @@ fn diff_workspace(
                 let (before, after) = (sub_table(base, "package"), sub_table(head, "package"));
                 for field in changed_keys(&before, &after)
                     .into_iter()
-                    .filter(|field| !DESCRIPTIVE_PACKAGE_KEYS.contains(&field.as_str()))
+                    .filter(|field| !PACKAGE_KEYS_OUTSIDE_THE_BUILD.contains(&field.as_str()))
                 {
                     starts.members.extend(view.inheriting_members(field));
                 }
