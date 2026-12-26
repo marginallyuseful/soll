@@ -737,6 +737,7 @@ impl CachedGraphBuilder {
                 cached_graph = None;
             }
         }
+        let listing_differs = !has_restored && working_tree_matches_index && cached_graph.is_none();
         let cached_result = cached_graph
             .and_then(|graph| cached_graph_result(resolved_manifest.as_mut(), graph, &mut discard));
         let (overlay_dirty, overlay_fallback) = match overlay_decision {
@@ -751,8 +752,11 @@ impl CachedGraphBuilder {
 
         // Build the extension index for single-lookup resolution.
         let ext_index_start = Instant::now();
-        let extension_index: FxHashMap<String, String> =
-            resolve_extension_index(&file_set, resolved_manifest.as_ref(), !state_from_manifest);
+        let extension_index: FxHashMap<String, String> = resolve_extension_index(
+            &file_set,
+            resolved_manifest.as_ref(),
+            !state_from_manifest || listing_differs,
+        );
         let extension_index_ms = ext_index_start.elapsed().as_millis() as u64;
         phases.extension_index_us = since_us(ext_index_start);
 
@@ -851,7 +855,7 @@ impl CachedGraphBuilder {
             .any(|path| !file_set.contains(path));
         let manifest_interner = resolved_manifest
             .as_ref()
-            .filter(|_| !tracked_path_deleted && !has_restored)
+            .filter(|_| !tracked_path_deleted && !has_restored && !listing_differs)
             .and_then(|m| m.interner_strings.as_ref())
             .map(|strings| {
                 let mut map = rustc_hash::FxHashMap::default();
@@ -1106,10 +1110,31 @@ fn restore_deleted_paths(
                 snapshot.all_files.push(root.join(&path));
                 snapshot.all_files_relative.push(path.clone());
             }
-            let content = tree.as_ref().and_then(|tree| tree.blob(&path));
+            let content = deleted_content(root, tree.as_ref(), &path);
             (path, content)
         })
         .collect()
+}
+
+/// Reads the content of a deleted path from the revision tree.
+///
+/// A path below a nested checkout, for example a submodule, has no blob in the tree of the
+/// outer repository. Its last content is the `HEAD` of the checkout.
+fn deleted_content(root: &Path, tree: Option<&RevisionTree>, path: &str) -> Option<Vec<u8>> {
+    if let Some(content) = tree.and_then(|tree| tree.blob(path)) {
+        return Some(content);
+    }
+    let mut end = path.len();
+    let mut nested = None;
+    while let Some(slash) = path[..end].rfind('/') {
+        end = slash;
+        if root.join(&path[..end]).join(".git").exists() {
+            nested = Some(end);
+            break;
+        }
+    }
+    let end = nested?;
+    RevisionTree::open(&root.join(&path[..end]), "HEAD")?.blob(&path[end + 1..])
 }
 
 /// Returns the root-relative paths of `changed` that the graph does not know and that are gone from the working tree.
@@ -1170,7 +1195,7 @@ pub fn restored_contents(
     paths
         .iter()
         .map(|path| {
-            let content = tree.as_ref().and_then(|tree| tree.blob(path));
+            let content = deleted_content(root, tree.as_ref(), path);
             (path.clone(), content)
         })
         .collect()

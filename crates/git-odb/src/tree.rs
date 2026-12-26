@@ -29,6 +29,10 @@ impl TreeEntry {
     pub fn is_tree(&self) -> bool {
         self.mode.first() == Some(&b'4')
     }
+
+    pub fn is_symlink(&self) -> bool {
+        self.mode == b"120000"
+    }
 }
 
 /// Parse a tree object's raw data into a list of entries.
