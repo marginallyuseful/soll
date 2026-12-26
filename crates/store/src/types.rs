@@ -156,7 +156,9 @@ use serde::{Deserialize, Serialize};
 ///   references of that return. A config with several returns keeps a typecheck or benchmark
 ///   exclude pattern only when every return has it. The `vitest_config` fact changes, so
 ///   FACTS_EXTRACTION_VERSION is 30. Facts and graphs of v60 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 61;
+/// - v62: A graph has an edge from an imported symlink to its target inside the repository.
+///   Graphs of v61 are discarded. Facts do not change, so FACTS_EXTRACTION_VERSION stays 30.
+pub const CACHE_SCHEMA_VERSION: u32 = 62;
 
 /// A single key-value annotation entry in the cached format.
 ///
