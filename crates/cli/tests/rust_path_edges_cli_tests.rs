@@ -569,3 +569,37 @@ fn rust_pub_super_glob_in_a_child_file_selects_it_for_a_change_of_the_module_and
         "pub use super::*;\n\n#[test]\nfn t() {\n    assert_eq!(f(), 1);\n}\n",
     );
 }
+
+#[test]
+fn rust_path_to_an_item_of_the_crate_root_selects_the_file_for_a_change_of_the_crate_root() {
+    assert_change_selects(
+        &[
+            (
+                "appa/src/lib.rs",
+                "pub mod a;\npub mod helper;\nmod unit_r;\n\npub const ROOT: i32 = 3;\n",
+            ),
+            (
+                "appa/src/unit_r.rs",
+                "#[test]\nfn t() {\n    let x = crate::ROOT;\n    assert_eq!(x, 3);\n}\n",
+            ),
+        ],
+        "appa/src/lib.rs",
+        "appa/src/unit_r.rs",
+    );
+}
+
+#[test]
+fn rust_super_use_in_a_function_of_a_submodule_file_selects_it_for_a_change_of_the_parent_module()
+{
+    assert_change_selects(
+        &[
+            ("appa/src/a.rs", "pub mod sub;\n\npub fn f() -> i32 {\n    3\n}\n"),
+            (
+                "appa/src/a/sub.rs",
+                "#[test]\nfn t() {\n    use super::f;\n    let x = f();\n    assert_eq!(x, 3);\n}\n",
+            ),
+        ],
+        "appa/src/a.rs",
+        "appa/src/a/sub.rs",
+    );
+}
