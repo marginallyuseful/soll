@@ -68,6 +68,10 @@ impl BuildOutputSources {
         })
     }
 
+    pub fn source_of_path(&self, path: &str, ctx: &mut ReducerContext<'_>) -> Option<FileId> {
+        self.source_of_output(path, false, ctx)
+    }
+
     fn source_of_output(
         &self,
         base: &str,

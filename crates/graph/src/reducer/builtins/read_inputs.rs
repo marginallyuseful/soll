@@ -14,6 +14,7 @@ use soll_facts::custom::read_inputs::{
 
 use soll_resolver::compiled_output::{is_compiled_script, CompiledOutputMap};
 
+use crate::reducer::builtins::build_output::BuildOutputSources;
 use crate::reducer::builtins::compiled_output::output_map;
 use crate::reducer::builtins::directory_limit::DIRECTORY_EDGE_LIMIT;
 use crate::reducer::traits::GraphReducer;
@@ -378,7 +379,57 @@ impl Scratch {
     }
 }
 
+const SCREENSHOT_EXTENSIONS: [&str; 3] = [".png", ".jpeg", ".jpg"];
+
+fn screenshot_directories(test: &str) -> [String; 2] {
+    let (directory, name) = test.rsplit_once('/').unwrap_or(("", test));
+    let below = |path: String| {
+        if directory.is_empty() {
+            path
+        } else {
+            format!("{directory}/{path}")
+        }
+    };
+    [
+        below(format!("{name}-snapshots")),
+        below(format!("__screenshots__/{name}")),
+    ]
+}
+
+fn without_screenshot_extension(name: &str) -> Option<&str> {
+    SCREENSHOT_EXTENSIONS
+        .iter()
+        .find_map(|extension| name.strip_suffix(extension))
+}
+
+fn names_screenshot(literal: &str, relative: &str) -> bool {
+    let Some(screenshot) = without_screenshot_extension(relative) else {
+        return false;
+    };
+    let stem = without_screenshot_extension(literal).unwrap_or(literal);
+    !stem.is_empty()
+        && (screenshot == stem
+            || screenshot
+                .strip_prefix(stem)
+                .is_some_and(|rest| rest.starts_with('-')))
+}
+
 impl Resolver<'_> {
+    fn screenshots(&self, test: &TestInputs<'_>, raw: &mut Targets) {
+        for directory in screenshot_directories(test.path) {
+            for (path, id) in self.index.files_under(&directory) {
+                let relative = &path[directory.len() + 1..];
+                if test
+                    .literals
+                    .iter()
+                    .any(|literal| names_screenshot(literal, relative))
+                {
+                    raw.files.push(*id);
+                }
+            }
+        }
+    }
+
     fn compiled_sources(&self, candidate: &str, raw: &mut Targets) {
         if !is_compiled_script(candidate) || self.index.exact.contains_key(candidate) {
             return;
@@ -483,6 +534,7 @@ impl Resolver<'_> {
                 &mut scratch.raw,
             );
         }
+        self.screenshots(test, &mut scratch.raw);
         if test.scans_package {
             let scope = if package.is_empty() {
                 directory
@@ -502,7 +554,11 @@ impl GraphReducer for ReadInputsReducer {
 
     fn reduce(&self, ctx: &mut ReducerContext<'_>) {
         let reads = build_reads(ctx);
+        let build_output_edges = build_output_reads(ctx);
         drop_literals(ctx);
+        for edge in build_output_edges {
+            ctx.graph.add_edge(edge);
+        }
         let mut directories: FxHashMap<FileId, BTreeSet<String>> = FxHashMap::default();
         for read in reads {
             for edge in read.edges {
@@ -648,6 +704,47 @@ fn build_reads(ctx: &ReducerContext<'_>) -> Vec<Reads> {
         .collect();
     reads.extend(module_reads);
     reads
+}
+
+fn build_output_reads(ctx: &mut ReducerContext<'_>) -> Vec<FileEdge> {
+    let Some(files) = ctx.file_set else {
+        return Vec::new();
+    };
+    let mut candidates: Vec<(FileId, String)> = Vec::new();
+    let mut buffer = String::new();
+    for node in ctx.graph.nodes_by_path() {
+        let literals = node
+            .annotations
+            .get_strs(&TEST_INPUT_LITERALS)
+            .unwrap_or_default();
+        for literal in literals {
+            if !literal.contains('/')
+                || literal.starts_with('/')
+                || literal.contains("://")
+                || !is_compiled_script(literal)
+            {
+                continue;
+            }
+            if normalize_into(&mut buffer, parent(node.path.as_str()), literal)
+                && !files.contains(buffer.as_str())
+            {
+                candidates.push((node.file_id, buffer.clone()));
+            }
+        }
+    }
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    let sources = BuildOutputSources::default();
+    let mut edges = Vec::new();
+    for (reader, path) in candidates {
+        if let Some(source) = sources.source_of_path(&path, ctx) {
+            if source != reader {
+                edges.extend(resolved_edges(reader, &[source]));
+            }
+        }
+    }
+    edges
 }
 
 fn resolved_edges(from: FileId, targets: &[FileId]) -> Vec<FileEdge> {

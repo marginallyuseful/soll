@@ -98,7 +98,7 @@ use serde::{Deserialize, Serialize};
 ///   `rootDirs` of its governing tsconfig or jsconfig. The edge to the repository-root file stays
 ///   until a file next to the importer takes the specifier. Resolutions and graphs of v39 are
 ///   discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 40;
+pub const CACHE_SCHEMA_VERSION: u32 = 41;
 
 /// A single key-value annotation entry in the cached format.
 ///
