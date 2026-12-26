@@ -77,7 +77,10 @@ fn set(entries: &[&str]) -> BTreeSet<String> {
 fn a_sass_use_selects_the_test_through_a_partial() {
     let root = repository(&[
         ("src/button.test.ts", "import './button.scss';\n"),
-        ("src/button.scss", "@use \"theme\";\n.a { color: theme.$c; }\n"),
+        (
+            "src/button.scss",
+            "@use \"theme\";\n.a { color: theme.$c; }\n",
+        ),
         ("src/_theme.scss", "$c: red;\n"),
         ("src/_unused.scss", "$u: 1;\n"),
     ]);
@@ -170,9 +173,13 @@ fn a_computed_load_path_gives_a_diagnostic() {
         ("src/menu.scss", "@use \"colors\";\n"),
         ("styles/_colors.scss", "$c: red;\n"),
     ]);
-    let envelope = soll(root.path(), "affected", &["--changed", "styles/_colors.scss"]);
+    let envelope = soll(
+        root.path(),
+        "affected",
+        &["--changed", "styles/_colors.scss"],
+    );
     assert!(
-        envelope["errors"].to_string().contains("loadPaths"),
+        envelope["errors"].to_string().contains("load paths"),
         "{envelope}"
     );
 }
@@ -203,7 +210,10 @@ fn a_ts_edge_of_main_to_a_partial_stays() {
     ]);
     let inspected = soll(root.path(), "inspect", &["src/direct.test.ts"]);
     let edges = inspected["data"]["edges"].to_string();
-    assert!(edges.contains("\"rawSpecifier\":\"./_theme.scss\""), "{edges}");
+    assert!(
+        edges.contains("\"rawSpecifier\":\"./_theme.scss\""),
+        "{edges}"
+    );
     assert_eq!(
         selected(root.path(), "src/_theme.scss"),
         set(&[
@@ -213,4 +223,264 @@ fn a_ts_edge_of_main_to_a_partial_stays() {
             "src/direct.test.ts"
         ])
     );
+}
+
+struct Lookup {
+    name: &'static str,
+    files: &'static [(&'static str, &'static str)],
+    load_paths: &'static str,
+    entry: &'static str,
+    loaded: &'static [&'static str],
+}
+
+const LOOKUPS: &[Lookup] = &[
+    Lookup {
+        name: "S1 use partial",
+        files: &[
+            ("src/entry.scss", "@use \"theme\";"),
+            ("src/_theme.scss", ".a{}"),
+        ],
+        load_paths: "",
+        entry: "src/entry.scss",
+        loaded: &["src/_theme.scss"],
+    },
+    Lookup {
+        name: "S2 use with theme.scss and _theme.scss",
+        files: &[
+            ("src/entry.scss", "@use \"theme\";"),
+            ("src/theme.scss", ".a{}"),
+            ("src/_theme.scss", ".b{}"),
+        ],
+        load_paths: "",
+        entry: "src/entry.scss",
+        loaded: &["src/_theme.scss", "src/theme.scss"],
+    },
+    Lookup {
+        name: "S3 import with an extension, both files",
+        files: &[
+            ("src/entry.scss", "@import \"theme.scss\";"),
+            ("src/theme.scss", ".a{}"),
+            ("src/_theme.scss", ".b{}"),
+        ],
+        load_paths: "",
+        entry: "src/entry.scss",
+        loaded: &["src/_theme.scss", "src/theme.scss"],
+    },
+    Lookup {
+        name: "S4 forward folder index partial",
+        files: &[
+            ("src/entry.scss", "@forward \"tokens\";"),
+            ("src/tokens/_index.scss", ".a{}"),
+        ],
+        load_paths: "",
+        entry: "src/entry.scss",
+        loaded: &["src/tokens/_index.scss"],
+    },
+    Lookup {
+        name: "S5 folder index and index.scss",
+        files: &[
+            ("src/entry.scss", "@forward \"tokens\";"),
+            ("src/tokens/index.scss", ".a{}"),
+            ("src/tokens/_index.scss", ".b{}"),
+        ],
+        load_paths: "",
+        entry: "src/entry.scss",
+        loaded: &["src/tokens/_index.scss", "src/tokens/index.scss"],
+    },
+    Lookup {
+        name: "S6 file wins over folder",
+        files: &[
+            ("src/entry.scss", "@use \"tokens\";"),
+            ("src/tokens.scss", ".a{}"),
+            ("src/tokens/_index.scss", ".b{}"),
+        ],
+        load_paths: "",
+        entry: "src/entry.scss",
+        loaded: &["src/tokens.scss"],
+    },
+    Lookup {
+        name: "S7 partial file wins over folder",
+        files: &[
+            ("src/entry.scss", "@use \"tokens\";"),
+            ("src/_tokens.scss", ".a{}"),
+            ("src/tokens/_index.scss", ".b{}"),
+        ],
+        load_paths: "",
+        entry: "src/entry.scss",
+        loaded: &["src/_tokens.scss"],
+    },
+    Lookup {
+        name: "S8 import list with an omitted extension",
+        files: &[
+            ("src/entry.scss", "@import \"one\", \"./two\";"),
+            ("src/_one.scss", ".a{}"),
+            ("src/two.scss", ".b{}"),
+        ],
+        load_paths: "",
+        entry: "src/entry.scss",
+        loaded: &["src/_one.scss", "src/two.scss"],
+    },
+    Lookup {
+        name: "S9 import of a css name is plain css",
+        files: &[
+            ("src/entry.scss", "@import \"plain.css\";"),
+            ("src/plain.css", ".a{}"),
+        ],
+        load_paths: "",
+        entry: "src/entry.scss",
+        loaded: &[],
+    },
+    Lookup {
+        name: "S10 use finds a css file",
+        files: &[
+            ("src/entry.scss", "@use \"plain\";"),
+            ("src/plain.css", ".a{}"),
+        ],
+        load_paths: "",
+        entry: "src/entry.scss",
+        loaded: &["src/plain.css"],
+    },
+    Lookup {
+        name: "S11 load path",
+        files: &[
+            ("src/entry.scss", "@use \"colors\";"),
+            ("src/styles/_colors.scss", ".a{}"),
+        ],
+        load_paths: "'src/styles'",
+        entry: "src/entry.scss",
+        loaded: &["src/styles/_colors.scss"],
+    },
+    Lookup {
+        name: "S12 relative wins over a load path",
+        files: &[
+            ("src/entry.scss", "@use \"colors\";"),
+            ("src/_colors.scss", ".a{}"),
+            ("src/styles/_colors.scss", ".b{}"),
+        ],
+        load_paths: "'src/styles'",
+        entry: "src/entry.scss",
+        loaded: &["src/_colors.scss"],
+    },
+    Lookup {
+        name: "S13 two load paths, the first wins",
+        files: &[
+            ("src/entry.scss", "@use \"colors\";"),
+            ("a/_colors.scss", ".a{}"),
+            ("b/_colors.scss", ".b{}"),
+        ],
+        load_paths: "'a', 'b'",
+        entry: "src/entry.scss",
+        loaded: &["a/_colors.scss"],
+    },
+    Lookup {
+        name: "S14 load path folder index",
+        files: &[
+            ("src/entry.scss", "@use \"tokens\";"),
+            ("styles/tokens/_index.scss", ".a{}"),
+        ],
+        load_paths: "'styles'",
+        entry: "src/entry.scss",
+        loaded: &["styles/tokens/_index.scss"],
+    },
+    Lookup {
+        name: "S15 parent relative",
+        files: &[
+            ("src/deep/entry.scss", "@use \"../shared\";"),
+            ("src/_shared.scss", ".a{}"),
+        ],
+        load_paths: "",
+        entry: "src/deep/entry.scss",
+        loaded: &["src/_shared.scss"],
+    },
+    Lookup {
+        name: "L1 omitted extension",
+        files: &[
+            ("src/entry.less", "@import \"vars\";"),
+            ("src/vars.less", "@a: 1;"),
+        ],
+        load_paths: "",
+        entry: "src/entry.less",
+        loaded: &["src/vars.less"],
+    },
+    Lookup {
+        name: "L3 underscore partial is not used",
+        files: &[
+            ("src/entry.less", "@import \"vars\";"),
+            ("src/_vars.less", "@a: 1;"),
+        ],
+        load_paths: "",
+        entry: "src/entry.less",
+        loaded: &[],
+    },
+    Lookup {
+        name: "L4 folder index is not used",
+        files: &[
+            ("src/entry.less", "@import \"dir\";"),
+            ("src/dir/index.less", "@a: 1;"),
+        ],
+        load_paths: "",
+        entry: "src/entry.less",
+        loaded: &[],
+    },
+    Lookup {
+        name: "L5 paths option",
+        files: &[
+            ("src/entry.less", "@import \"vars\";"),
+            ("lib/vars.less", "@a: 1;"),
+        ],
+        load_paths: "'lib'",
+        entry: "src/entry.less",
+        loaded: &["lib/vars.less"],
+    },
+    Lookup {
+        name: "L6 relative wins over paths",
+        files: &[
+            ("src/entry.less", "@import \"vars\";"),
+            ("src/vars.less", "@a: 1;"),
+            ("lib/vars.less", "@a: 2;"),
+        ],
+        load_paths: "'lib'",
+        entry: "src/entry.less",
+        loaded: &["src/vars.less"],
+    },
+    Lookup {
+        name: "L8 css extension is plain css",
+        files: &[
+            ("src/entry.less", "@import \"plain.css\";"),
+            ("src/plain.css", ".a{}"),
+        ],
+        load_paths: "",
+        entry: "src/entry.less",
+        loaded: &[],
+    },
+];
+
+#[test]
+fn the_lookup_order_matches_the_sass_and_less_compilers() {
+    for lookup in LOOKUPS {
+        let dialect = if lookup.entry.ends_with(".less") {
+            "less: { paths"
+        } else {
+            "scss: { loadPaths"
+        };
+        let config = format!(
+            "export default {{ css: {{ preprocessorOptions: {{ {dialect}: [{}] }} }} }} }};\n",
+            lookup.load_paths
+        );
+        let mut files: Vec<(&str, &str)> = lookup.files.to_vec();
+        if !lookup.load_paths.is_empty() {
+            files.push(("vite.config.ts", &config));
+        }
+        let root = repository(&files);
+        let inspected = soll(root.path(), "inspect", &[lookup.entry]);
+        let loaded: BTreeSet<String> = inspected["data"]["edges"]
+            .as_array()
+            .expect("edges")
+            .iter()
+            .filter(|edge| edge["from"] == lookup.entry)
+            .filter_map(|edge| edge["to"].as_str())
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(loaded, set(lookup.loaded), "{}", lookup.name);
+    }
 }

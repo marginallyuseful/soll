@@ -483,6 +483,12 @@ fn extract_file_fact_in_pass(
         );
     }
 
+    if let Some(fact) =
+        crate::stylesheet::extract_stylesheet_file(path, rel_path.clone(), category, file_id, vfs)
+    {
+        return Some(fact);
+    }
+
     let language = match category {
         FileCategory::Source(lang)
             if lang.is_typescript_family()
