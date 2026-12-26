@@ -62,9 +62,19 @@ use serde::{Deserialize, Serialize};
 /// - v25: A comment between a Rust attribute and its item keeps the attribute in the test,
 ///   `cfg(test)` and `macro_use` facts. The `rust.cfg` fact of a `mod` name that is declared
 ///   more than once has the condition of each declaration. Facts and graphs of v24 are discarded.
-/// - v26: An import that resolves to a declaration file also has an edge to the runtime file
-///   beside it. Facts and graphs of v25 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 26;
+/// - v26: A `tsconfig*.json` file has an edge to each file that its `extends` chain reads, also a
+///   package name, an array entry or a file that is not named `tsconfig*.json`. Facts and graphs
+///   of v25 are discarded.
+/// - v27: The collector fingerprint stored with a fact covers the root-relative path of the file,
+///   because the facts of a file depend on its name and folder. Facts and graphs of v26 are
+///   discarded.
+/// - v28: A literal path to compiled JavaScript output gives an edge to its TypeScript source.
+///   Facts and graphs of v27 are discarded.
+/// - v29: A TypeScript `import x = require(...)` declaration is a module edge. Facts and graphs of
+///   v28 are discarded.
+/// - v30: A change of a JavaScript file that sits beside its declaration file selects the importers of the
+///   declaration. Facts and graphs of v29 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 30;
 
 /// A single key-value annotation entry in the cached format.
 ///

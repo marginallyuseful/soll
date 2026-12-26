@@ -72,7 +72,7 @@ fn replay_diagnostic(
     .with_file(from)
 }
 
-fn build_snapshot(root: &Path, ctx: &ReducerContext<'_>) -> Arc<RepoSnapshot> {
+pub(super) fn build_snapshot(root: &Path, ctx: &ReducerContext<'_>) -> Arc<RepoSnapshot> {
     let read = |path: &Path| ctx.vfs.read_to_string(path);
     Arc::new(match ctx.file_set {
         Some(set) => RepoSnapshot::new(root, set.iter().map(String::as_str), read),
