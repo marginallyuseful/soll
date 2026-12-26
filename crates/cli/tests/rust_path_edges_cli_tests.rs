@@ -569,3 +569,27 @@ fn rust_pub_super_glob_in_a_child_file_selects_it_for_a_change_of_the_module_and
         "pub use super::*;\n\n#[test]\nfn t() {\n    assert_eq!(f(), 1);\n}\n",
     );
 }
+
+const WORKSPACE_WITH_RENAMED_DEPENDENCY: &str =
+    "[workspace]\nresolver = \"2\"\nmembers = [\"basec\", \"appa\"]\n\n\
+     [workspace.dependencies]\nbc = { package = \"basec\", path = \"basec\" }\n";
+
+const APPA_INHERITED_RENAMED_DEPENDENCY: &str =
+    "[package]\nname = \"appa\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+     [dependencies]\nbc = { workspace = true }\n";
+
+#[test]
+fn rust_path_of_a_renamed_workspace_dependency_selects_the_test_for_a_change_of_the_module() {
+    assert_change_selects(
+        &[
+            ("Cargo.toml", WORKSPACE_WITH_RENAMED_DEPENDENCY),
+            ("appa/Cargo.toml", APPA_INHERITED_RENAMED_DEPENDENCY),
+            (
+                "appa/tests/t.rs",
+                "#[test]\nfn t() {\n    let x = bc::util::f();\n    assert_eq!(x, 1);\n}\n",
+            ),
+        ],
+        "basec/src/util.rs",
+        "appa/tests/t.rs",
+    );
+}

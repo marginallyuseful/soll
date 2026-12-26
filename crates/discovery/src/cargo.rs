@@ -133,10 +133,52 @@ impl CargoCrateMap {
 /// can safely probe without aborting.
 pub fn build_cargo_crate_map(root: &Path, vfs: &dyn Vfs) -> CargoCrateMap {
     let mut map = CargoCrateMap::new();
+    let workspace_dependencies = read_manifest(&root.join("Cargo.toml"), vfs)
+        .and_then(|manifest| manifest.workspace)
+        .map(|workspace| workspace.dependencies)
+        .unwrap_or_default();
     for crate_dir in cargo_member_dirs(root, vfs).unwrap_or_default() {
-        collect_member_metadata(&crate_dir, vfs, &mut map);
+        let Some((name, mut meta)) = read_package_metadata(&crate_dir, vfs) else {
+            continue;
+        };
+        if let Some(manifest) = read_manifest(&crate_dir.join("Cargo.toml"), vfs) {
+            add_inherited_path_deps(
+                &mut meta.prod_deps,
+                &manifest.dependencies,
+                &workspace_dependencies,
+                root,
+            );
+            add_inherited_path_deps(
+                &mut meta.dev_deps,
+                &manifest.dev_dependencies,
+                &workspace_dependencies,
+                root,
+            );
+        }
+        map.insert(name, meta);
     }
     map
+}
+
+fn add_inherited_path_deps(
+    map: &mut HashMap<String, PathBuf>,
+    deps: &DepsSet,
+    workspace_dependencies: &DepsSet,
+    root: &Path,
+) {
+    for (name, dependency) in deps {
+        if !matches!(dependency, Dependency::Inherited(_)) {
+            continue;
+        }
+        let Some(Dependency::Detailed(detail)) = workspace_dependencies.get(name) else {
+            continue;
+        };
+        let Some(path) = detail.path.as_deref() else {
+            continue;
+        };
+        map.entry(normalise_name(name))
+            .or_insert_with(|| normalize_path(&root.join(path)));
+    }
 }
 
 /// Returns the absolute directories of the packages that belong to the Cargo workspace at `root`.
@@ -409,13 +451,6 @@ fn path_dependencies(
 /// ensures map keys match the identifiers used in source code.
 pub(crate) fn normalise_name(name: &str) -> String {
     name.replace('-', "_")
-}
-
-/// Collects the metadata of the package in `crate_dir`.
-fn collect_member_metadata(crate_dir: &Path, vfs: &dyn Vfs, map: &mut CargoCrateMap) {
-    if let Some((name, meta)) = read_package_metadata(crate_dir, vfs) {
-        map.insert(name, meta);
-    }
 }
 
 /// Reads the manifest of `crate_dir` and returns the normalised crate name and its metadata.

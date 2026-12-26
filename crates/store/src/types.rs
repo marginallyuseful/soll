@@ -100,7 +100,10 @@ use serde::{Deserialize, Serialize};
 ///   discarded.
 /// - v41: An import through a relative alias replacement of a Vite or Vitest config has an edge to
 ///   the file of the replacement. Graphs of v40 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 41;
+/// - v52: A `workspace = true` dependency of a Cargo member names the crate at the `path` of its
+///   `[workspace.dependencies]` entry, also when that entry renames the package. Graphs of v41 are
+///   discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 52;
 
 /// A single key-value annotation entry in the cached format.
 ///
