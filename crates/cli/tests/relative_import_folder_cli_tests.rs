@@ -534,3 +534,46 @@ fn relative_import_folder_cli_vi_mock_selects_the_file_next_to_the_importer() {
         "import { vi } from 'vitest';\nvi.mock('./x.ts', () => ({ x: 1 }));\n",
     );
 }
+
+const ROOT_DIRS_TSCONFIG: &str = r#"{
+  "compilerOptions": {
+    "rootDirs": ["src", "."],
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "noEmit": true
+  }
+}
+"#;
+
+fn assert_root_dirs_import_selects_only_the_importer(target: &str, content: &str, specifier: &str) {
+    let repository = repository(&[
+        ("tsconfig.json", ROOT_DIRS_TSCONFIG),
+        (target, content),
+        ("a.test.ts", &format!("import x from '{specifier}';\nx;\n")),
+        ("b.test.ts", "import { y } from './y';\ny;\n"),
+        ("y.ts", "export const y = 'y';\n"),
+    ]);
+
+    let after = selected(repository.path(), target);
+    let expected: BTreeSet<String> = [target.to_string(), "a.test.ts".to_string()].into();
+    assert_eq!(after, expected, "b.test.ts is the control");
+}
+
+#[test]
+fn relative_import_folder_cli_root_dirs_ts_extension_reaches_the_file_in_another_root_dir() {
+    assert_root_dirs_import_selects_only_the_importer(
+        "src/x.ts",
+        "export default 'x';\n",
+        "./x.ts",
+    );
+}
+
+#[test]
+fn relative_import_folder_cli_root_dirs_json_reaches_the_file_in_another_root_dir() {
+    assert_root_dirs_import_selects_only_the_importer("src/x.json", "{ \"x\": 1 }\n", "./x.json");
+}
+
+#[test]
+fn relative_import_folder_cli_root_dirs_extensionless_reaches_the_file_in_another_root_dir() {
+    assert_root_dirs_import_selects_only_the_importer("src/x.ts", "export default 'x';\n", "./x");
+}
