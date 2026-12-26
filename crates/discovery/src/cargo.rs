@@ -432,11 +432,15 @@ fn read_package_metadata(crate_dir: &Path, vfs: &dyn Vfs) -> Option<(String, Cra
 ///
 /// Used for a package that is not a workspace member, for example a standalone
 /// crate below the root. Returns `None` when `crate_dir` holds no package manifest.
-pub fn cargo_package_metadata(crate_dir: &Path, vfs: &dyn Vfs) -> Option<CrateMetadata> {
+pub fn cargo_package_metadata(
+    crate_dir: &Path,
+    root: &Path,
+    vfs: &dyn Vfs,
+) -> Option<CrateMetadata> {
     let manifest = read_manifest(&crate_dir.join("Cargo.toml"), vfs)?;
     manifest.package.as_ref()?;
     let mut meta = extract_crate_metadata(crate_dir, &manifest)?;
-    add_further_path_dependencies(&mut meta, &manifest, crate_dir, vfs);
+    add_further_path_dependencies(&mut meta, &manifest, crate_dir, root, vfs);
     Some(meta)
 }
 
@@ -444,6 +448,7 @@ fn add_further_path_dependencies(
     meta: &mut CrateMetadata,
     manifest: &Manifest,
     crate_dir: &Path,
+    root: &Path,
     vfs: &dyn Vfs,
 ) {
     let mut prod_sets: Vec<&DepsSet> = vec![&manifest.dependencies, &manifest.build_dependencies];
@@ -452,7 +457,7 @@ fn add_further_path_dependencies(
         prod_sets.extend([&target.dependencies, &target.build_dependencies]);
         dev_sets.push(&target.dev_dependencies);
     }
-    let mut workspace = InheritedWorkspace::new(crate_dir, manifest, vfs);
+    let mut workspace = InheritedWorkspace::new(crate_dir, root, manifest, vfs);
     for set in prod_sets {
         add_path_dependencies(&mut meta.prod_deps, set, crate_dir, &mut workspace);
     }
@@ -481,15 +486,17 @@ fn add_path_dependencies(
 
 struct InheritedWorkspace<'a> {
     crate_dir: &'a Path,
+    root: &'a Path,
     manifest: &'a Manifest,
     vfs: &'a dyn Vfs,
     found: Option<Option<(PathBuf, Manifest)>>,
 }
 
 impl<'a> InheritedWorkspace<'a> {
-    fn new(crate_dir: &'a Path, manifest: &'a Manifest, vfs: &'a dyn Vfs) -> Self {
+    fn new(crate_dir: &'a Path, root: &'a Path, manifest: &'a Manifest, vfs: &'a dyn Vfs) -> Self {
         Self {
             crate_dir,
+            root,
             manifest,
             vfs,
             found: None,
@@ -503,13 +510,17 @@ impl<'a> InheritedWorkspace<'a> {
                 if self.manifest.workspace.is_some() {
                     return Some((self.crate_dir.to_path_buf(), self.manifest.clone()));
                 }
-                self.crate_dir.ancestors().skip(1).find_map(|dir| {
-                    let manifest = read_manifest(&dir.join("Cargo.toml"), self.vfs)?;
-                    manifest
-                        .workspace
-                        .is_some()
-                        .then(|| (dir.to_path_buf(), manifest))
-                })
+                let root = self.root;
+                let above = self.crate_dir.ancestors().skip(1);
+                above
+                    .take_while(|dir| dir.starts_with(root))
+                    .find_map(|dir| {
+                        let manifest = read_manifest(&dir.join("Cargo.toml"), self.vfs)?;
+                        manifest
+                            .workspace
+                            .is_some()
+                            .then(|| (dir.to_path_buf(), manifest))
+                    })
             })
             .as_ref()?;
         let workspace = manifest.workspace.as_ref()?;
