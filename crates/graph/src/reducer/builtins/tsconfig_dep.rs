@@ -29,14 +29,18 @@
 //! [`compose_pipeline`]: crate::compose::compose_pipeline
 //! [`ReducerCache`]: crate::reducer::cache::ReducerCache
 
+use std::collections::HashSet;
+
 use soll_core::path::{normalize_path, RootRelativePath};
 use soll_core::FileId;
 use soll_facts::custom::tsconfig_dep::{
     TSCONFIG_DEP_KEY, TSCONFIG_DEP_VALUE, TSCONFIG_EXTENDS_KEY,
 };
+use soll_resolver::ts_replay::TsReplay;
 use soll_resolver::tsconfig::TsconfigStore;
 
 use super::bundler::CHUNK_KIND_KEY;
+use super::ts_replay::build_snapshot;
 use crate::reducer::traits::GraphReducer;
 use crate::reducer::types::ReducerContext;
 use crate::types::{EdgeKind, FileEdge};
@@ -178,6 +182,38 @@ impl GraphReducer for TsconfigDepReducer {
                         symbol_flow: None,
                         raw_specifier: None,
                     });
+                }
+            }
+        }
+
+        if !extends_info.is_empty() {
+            let root = ctx
+                .root
+                .canonicalize()
+                .unwrap_or_else(|_| ctx.root.to_path_buf());
+            if let Some(replay) = TsReplay::new(&root, ctx.topology, build_snapshot(&root, ctx)) {
+                let mut seen: HashSet<(FileId, FileId)> =
+                    edges_to_add.iter().map(|e| (e.from, e.to)).collect();
+                for (tsconfig_fid, tsconfig_path, _) in &extends_info {
+                    for extended in replay.extended_configs(&root.join(tsconfig_path)) {
+                        let Some(rel) = RootRelativePath::from_absolute(&extended, &root) else {
+                            continue;
+                        };
+                        let target = FileId::from_root_relative(&rel, ctx.interner);
+                        if target != *tsconfig_fid
+                            && ctx.graph.node(target).is_some()
+                            && seen.insert((*tsconfig_fid, target))
+                        {
+                            edges_to_add.push(FileEdge {
+                                from: *tsconfig_fid,
+                                to: target,
+                                kind: EdgeKind::Resolved,
+                                is_type_only: false,
+                                symbol_flow: None,
+                                raw_specifier: None,
+                            });
+                        }
+                    }
                 }
             }
         }
