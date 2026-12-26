@@ -62,9 +62,32 @@ use serde::{Deserialize, Serialize};
 /// - v25: A comment between a Rust attribute and its item keeps the attribute in the test,
 ///   `cfg(test)` and `macro_use` facts. The `rust.cfg` fact of a `mod` name that is declared
 ///   more than once has the condition of each declaration. Facts and graphs of v24 are discarded.
-/// - v26: An alias or extensionless import can resolve to a JavaScript or JSON file. Resolutions
-///   and graphs of v25 can miss these edges. They are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 26;
+/// - v26: A `tsconfig*.json` file has an edge to each file that its `extends` chain reads, also a
+///   package name, an array entry or a file that is not named `tsconfig*.json`. Facts and graphs
+///   of v25 are discarded.
+/// - v27: The collector fingerprint stored with a fact covers the root-relative path of the file,
+///   because the facts of a file depend on its name and folder. Facts and graphs of v26 are
+///   discarded.
+/// - v28: A literal path to compiled JavaScript output gives an edge to its TypeScript source.
+///   Facts and graphs of v27 are discarded.
+/// - v29: A TypeScript `import x = require(...)` declaration is a module edge. Facts and graphs of
+///   v28 are discarded.
+/// - v30: A change of a JavaScript file that sits beside its declaration file selects the importers of the
+///   declaration. Facts and graphs of v29 are discarded.
+/// - v31: A Rust `mod r#name;` resolves to `name.rs`. Facts and graphs of v30 are discarded.
+/// - v32: A workspace import that the root tsconfig paths or a custom export condition map to the source has
+///   an edge to that source and keeps its package dependency. Facts and graphs of v31 are discarded.
+/// - v33: A dynamic import with a fixed directory or file name has an edge to each file that matches.
+///   Facts and graphs of v32 are discarded.
+/// - v34: An import of git-ignored build output of a workspace package has an edge to its source.
+///   Facts and graphs of v33 are discarded.
+/// - v35: An alias or extensionless import can resolve to a JavaScript or JSON file. A Vitest alias
+///   is the only edge of an import only when the importing file imports `vitest` and its Vitest
+///   config alone runs it. A config that sets `root` or `dir`, a config with an option that is not
+///   static and a Vitest command with `--root`, `--dir` or `--config` do not count as proof. In
+///   every other case the edge of the next resolver is kept too.
+///   Resolutions and graphs of v34 can miss these edges. They are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 35;
 
 /// A single key-value annotation entry in the cached format.
 ///
