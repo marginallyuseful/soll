@@ -67,10 +67,6 @@ impl SpecifierReducer for GhaReducer {
     }
 }
 
-pub(crate) fn is_bare_run_specifier(specifier: &str) -> bool {
-    specifier.contains("/./")
-}
-
 pub(crate) fn is_run_script_specifier(specifier: &str, from_file: &Path) -> bool {
     is_actions_yaml(from_file)
         && !specifier.starts_with(".github/")

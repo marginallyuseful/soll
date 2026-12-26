@@ -423,77 +423,288 @@ fn run_script_paths(node: &Value, default_directory: Option<&str>) -> Vec<RunPat
     paths
 }
 
-fn run_file_paths(run: &str, base: &[&str]) -> Vec<RunPath> {
+type Base = Vec<String>;
+
+#[derive(Default)]
+struct Word {
+    text: String,
+    quoted: bool,
+    nested: Vec<String>,
+}
+
+enum Token {
+    Word(Word),
+    NextCommand,
+    Open,
+    Close,
+}
+
+struct Scan {
+    bases: Vec<Base>,
+    subshells: Vec<Vec<Base>>,
+    pushed: Vec<Vec<Base>>,
+}
+
+fn run_file_paths(run: &str, base: &[String]) -> Vec<RunPath> {
     let mut paths = Vec::new();
-    let mut directory = Some(base.to_vec());
-    let mut outer_directories = Vec::new();
-    for line in run.lines() {
-        let mut words = shell_words(without_comment(line)).into_iter();
-        while let Some(word) = words.next() {
-            match word {
-                "(" => outer_directories.push(directory.clone()),
-                ")" => {
-                    if let Some(outer) = outer_directories.pop() {
-                        directory = outer;
-                    }
-                }
-                "cd" => {
-                    let target = words.next().filter(|target| is_file_token(target));
-                    directory = directory
-                        .zip(target)
-                        .and_then(|(current, target)| join_segments(&current, target));
-                }
-                _ if is_file_token(word) => {
-                    let run_path = directory
-                        .as_ref()
-                        .and_then(|current| join_inside_repository(current, word));
-                    paths.extend(run_path);
-                }
-                _ => {}
-            }
-        }
-    }
+    let joined = run.replace("\\\n", "");
+    scan_commands(&joined, vec![base.to_vec()], &mut paths);
     paths
 }
 
-fn shell_words(line: &str) -> Vec<&str> {
-    let mut words = Vec::new();
-    let mut start = None;
-    for (index, c) in line.char_indices() {
-        if is_token_separator(c) {
-            if let Some(begin) = start.take() {
-                words.push(&line[begin..index]);
+fn scan_commands(text: &str, bases: Vec<Base>, paths: &mut Vec<RunPath>) {
+    let mut scan = Scan {
+        bases,
+        subshells: Vec::new(),
+        pushed: Vec::new(),
+    };
+    let mut at_command = true;
+    let mut tokens = shell_tokens(text).into_iter().peekable();
+    while let Some(token) = tokens.next() {
+        match token {
+            Token::NextCommand => at_command = true,
+            Token::Open => {
+                scan.subshells.push(scan.bases.clone());
+                at_command = true;
             }
-            if matches!(c, '(' | ')') {
-                words.push(&line[index..index + 1]);
+            Token::Close => {
+                if let Some(outer) = scan.subshells.pop() {
+                    scan.bases = outer;
+                }
+                at_command = true;
             }
-        } else if start.is_none() {
-            start = Some(index);
+            Token::Word(word) => {
+                scan_nested(&word, &scan, paths);
+                let plain = !word.quoted && word.nested.is_empty();
+                if at_command && plain {
+                    match word.text.as_str() {
+                        "cd" | "pushd" => {
+                            let target = match tokens.next_if(|next| matches!(next, Token::Word(_)))
+                            {
+                                Some(Token::Word(target)) => {
+                                    scan_nested(&target, &scan, paths);
+                                    Some(target.text)
+                                }
+                                _ => None,
+                            };
+                            if word.text == "pushd" {
+                                scan.pushed.push(scan.bases.clone());
+                            }
+                            scan.change_directory(target.as_deref());
+                            at_command = false;
+                            continue;
+                        }
+                        "popd" => {
+                            if let Some(outer) = scan.pushed.pop() {
+                                scan.bases = outer;
+                            }
+                            at_command = false;
+                            continue;
+                        }
+                        "then" | "do" | "else" | "elif" | "if" | "while" | "until" | "{" | "!" => {
+                            continue
+                        }
+                        _ => {}
+                    }
+                }
+                at_command = false;
+                scan.add_file_token(&word.text, paths);
+            }
         }
     }
-    if let Some(begin) = start {
-        words.push(&line[begin..]);
-    }
-    words
 }
 
-fn without_comment(line: &str) -> &str {
-    let mut previous_is_space = true;
-    for (index, c) in line.char_indices() {
-        if c == '#' && previous_is_space {
-            return &line[..index];
+fn scan_nested(word: &Word, scan: &Scan, paths: &mut Vec<RunPath>) {
+    for nested in &word.nested {
+        scan_commands(nested, scan.bases.clone(), paths);
+    }
+}
+
+impl Scan {
+    fn change_directory(&mut self, target: Option<&str>) {
+        let moved = target.and_then(|target| match workspace_rest(target) {
+            Some("") => Some(vec![Vec::new()]),
+            Some(rest) if is_file_token(rest) => join_segments(&[], rest).map(|base| vec![base]),
+            Some(_) => None,
+            None if is_file_token(target) => {
+                let moved: Vec<Base> = self
+                    .bases
+                    .iter()
+                    .filter_map(|base| join_segments(base, target))
+                    .collect();
+                (!moved.is_empty()).then_some(moved)
+            }
+            None => None,
+        });
+        match moved {
+            Some(moved) => self.bases = moved,
+            None if !self.bases.contains(&Vec::new()) => self.bases.push(Vec::new()),
+            None => {}
         }
-        previous_is_space = c.is_whitespace();
     }
-    line
+
+    fn add_file_token(&self, text: &str, paths: &mut Vec<RunPath>) {
+        let root = [Vec::new()];
+        let (token, bases) = match workspace_rest(text) {
+            Some(rest) => (rest, &root[..]),
+            None => (text, &self.bases[..]),
+        };
+        if is_file_token(token) {
+            paths.extend(
+                bases
+                    .iter()
+                    .filter_map(|base| join_inside_repository(base, token)),
+            );
+        }
+    }
 }
 
-fn is_token_separator(c: char) -> bool {
-    c.is_whitespace()
-        || matches!(
-            c,
-            ';' | '&' | '|' | '(' | ')' | '<' | '>' | '`' | '"' | '\''
-        )
+fn workspace_rest(text: &str) -> Option<&str> {
+    const ROOTS: [&str; 4] = [
+        "$GITHUB_WORKSPACE",
+        "${GITHUB_WORKSPACE}",
+        "${{ github.workspace }}",
+        "$(git rev-parse --show-toplevel)",
+    ];
+    ROOTS.iter().find_map(|root| {
+        let rest = text.strip_prefix(root)?;
+        match rest.strip_prefix('/') {
+            Some(inner) => Some(inner),
+            None if rest.is_empty() => Some(rest),
+            None => None,
+        }
+    })
+}
+
+fn shell_tokens(text: &str) -> Vec<Token> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut tokens = Vec::new();
+    let mut word: Option<Word> = None;
+    let mut index = 0;
+    while index < chars.len() {
+        let c = chars[index];
+        let next = chars.get(index + 1).copied();
+        let mut flush = true;
+        match c {
+            '\'' | '"' => {
+                let end = closing_quote(&chars, index);
+                let inner: String = chars[index + 1..end].iter().collect();
+                let current = word.get_or_insert_with(Word::default);
+                current.quoted = true;
+                current.text.push_str(&inner);
+                if inner.contains(|c: char| c.is_whitespace() || ";&|()`".contains(c)) {
+                    current.nested.push(inner);
+                }
+                index = end;
+                flush = false;
+            }
+            '\\' => {
+                if let Some(escaped) = next {
+                    word.get_or_insert_with(Word::default).text.push(escaped);
+                    index += 1;
+                }
+                flush = false;
+            }
+            '$' if next == Some('(') => {
+                let end = matching(&chars, index + 1, '(', ')');
+                let current = word.get_or_insert_with(Word::default);
+                current
+                    .text
+                    .extend(&chars[index..=end.min(chars.len() - 1)]);
+                current.nested.push(chars[index + 2..end].iter().collect());
+                index = end;
+                flush = false;
+            }
+            '$' if next == Some('{') => {
+                let end = matching(&chars, index + 1, '{', '}');
+                let current = word.get_or_insert_with(Word::default);
+                current
+                    .text
+                    .extend(&chars[index..=end.min(chars.len() - 1)]);
+                index = end;
+                flush = false;
+            }
+            '`' => {
+                let end = chars[index + 1..]
+                    .iter()
+                    .position(|c| *c == '`')
+                    .map_or(chars.len(), |offset| index + 1 + offset);
+                let current = word.get_or_insert_with(Word::default);
+                current
+                    .text
+                    .extend(&chars[index..=end.min(chars.len() - 1)]);
+                current.nested.push(chars[index + 1..end].iter().collect());
+                index = end;
+                flush = false;
+            }
+            '#' if word.is_none() => {
+                while index + 1 < chars.len() && chars[index + 1] != '\n' {
+                    index += 1;
+                }
+                flush = false;
+            }
+            '\n' | ';' | '&' | '|' => {
+                finish_word(&mut word, &mut tokens);
+                tokens.push(Token::NextCommand);
+                flush = false;
+            }
+            '(' => {
+                finish_word(&mut word, &mut tokens);
+                tokens.push(Token::Open);
+                flush = false;
+            }
+            ')' => {
+                finish_word(&mut word, &mut tokens);
+                tokens.push(Token::Close);
+                flush = false;
+            }
+            c if c.is_whitespace() || matches!(c, '<' | '>') => {}
+            c => {
+                word.get_or_insert_with(Word::default).text.push(c);
+                flush = false;
+            }
+        }
+        if flush {
+            finish_word(&mut word, &mut tokens);
+        }
+        index += 1;
+    }
+    finish_word(&mut word, &mut tokens);
+    tokens
+}
+
+fn finish_word(word: &mut Option<Word>, tokens: &mut Vec<Token>) {
+    if let Some(word) = word.take() {
+        tokens.push(Token::Word(word));
+    }
+}
+
+fn closing_quote(chars: &[char], start: usize) -> usize {
+    let quote = chars[start];
+    let mut index = start + 1;
+    while index < chars.len() && chars[index] != quote {
+        index += if quote == '"' && chars[index] == '\\' {
+            2
+        } else {
+            1
+        };
+    }
+    index.min(chars.len())
+}
+
+fn matching(chars: &[char], start: usize, open: char, close: char) -> usize {
+    let mut depth = 0;
+    for (offset, c) in chars[start..].iter().enumerate() {
+        if *c == open {
+            depth += 1;
+        } else if *c == close {
+            depth -= 1;
+            if depth == 0 {
+                return start + offset;
+            }
+        }
+    }
+    chars.len()
 }
 
 fn is_file_token(token: &str) -> bool {
@@ -505,14 +716,14 @@ fn is_file_token(token: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-'))
 }
 
-fn repository_segments(directory: &str) -> Option<Vec<&str>> {
+fn repository_segments(directory: &str) -> Option<Base> {
     if !is_file_token(directory) {
         return None;
     }
     join_segments(&[], directory)
 }
 
-fn join_segments<'a>(base: &[&'a str], path: &'a str) -> Option<Vec<&'a str>> {
+fn join_segments(base: &[String], path: &str) -> Option<Base> {
     let mut segments = base.to_vec();
     for segment in path.split('/') {
         match segment {
@@ -520,20 +731,20 @@ fn join_segments<'a>(base: &[&'a str], path: &'a str) -> Option<Vec<&'a str>> {
             ".." => {
                 segments.pop()?;
             }
-            name => segments.push(name),
+            name => segments.push(name.to_string()),
         }
     }
     Some(segments)
 }
 
-fn join_inside_repository(base: &[&str], token: &str) -> Option<RunPath> {
+fn join_inside_repository(base: &[String], token: &str) -> Option<RunPath> {
     let segments = join_segments(base, token)?;
     let last = segments.last()?;
     if last.chars().all(|c| c == '.') {
         return None;
     }
     let path = segments.join("/");
-    let specifier = if token.contains('/') || base.is_empty() {
+    let specifier = if base.is_empty() || token != last {
         path.clone()
     } else {
         format!("{}/./{last}", base.join("/"))

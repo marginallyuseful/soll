@@ -178,11 +178,10 @@ fn deleted_file_that_a_step_names_without_a_slash_selects_the_job() {
 }
 
 #[test]
-fn only_a_repository_path_without_a_file_gives_a_diagnostic() {
+fn a_repository_path_without_a_file_gives_no_error() {
     let envelope = affected("scripts/other.sh");
     let messages = error_messages(&envelope);
-    assert_eq!(messages.len(), 1, "{messages:?}");
-    assert!(messages[0].contains("scripts/gone.sh"), "{messages:?}");
+    assert!(messages.is_empty(), "{messages:?}");
 }
 
 #[test]

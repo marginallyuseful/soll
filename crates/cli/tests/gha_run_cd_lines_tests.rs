@@ -162,7 +162,7 @@ fn change_of_the_root_script_does_not_select_the_job_with_the_cd() {
     let envelope = affected(&with_root(), "scripts/gen.js");
     assert_eq!(
         affected_jobs(&envelope),
-        vec!["plain", "steps", "subshell"],
+        vec!["dynamic", "plain", "steps", "subshell"],
         "{envelope}"
     );
 }
@@ -195,10 +195,10 @@ fn a_cd_does_not_reach_the_next_step() {
 }
 
 #[test]
-fn a_cd_to_a_path_with_an_expression_gives_no_edge_on_the_next_line() {
+fn a_cd_to_a_path_with_an_expression_keeps_the_edge_from_the_root_on_the_next_line() {
     let envelope = affected(&with_root(), "scripts/gen.js");
     assert!(
-        !affected_jobs(&envelope).contains(&"dynamic".to_string()),
+        affected_jobs(&envelope).contains(&"dynamic".to_string()),
         "{envelope}"
     );
 }

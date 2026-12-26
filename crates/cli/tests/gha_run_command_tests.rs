@@ -100,11 +100,10 @@ fn error_messages(envelope: &Value) -> Vec<String> {
 }
 
 #[test]
-fn a_cd_in_the_command_line_gives_no_diagnostic_for_a_file_below_that_folder() {
+fn a_cd_in_the_command_line_gives_no_error_for_a_file_below_that_folder() {
     let envelope = affected("tools/other.sh");
     let messages = error_messages(&envelope);
-    assert_eq!(messages.len(), 1, "{messages:?}");
-    assert!(messages[0].contains("site/scripts/gone.sh"), "{messages:?}");
+    assert!(messages.is_empty(), "{messages:?}");
 }
 
 #[test]
@@ -124,7 +123,7 @@ fn two_cd_commands_and_a_working_directory_add_up() {
 }
 
 #[test]
-fn a_cd_to_a_path_with_an_expression_gives_no_edge_and_no_diagnostic_after_it() {
+fn a_cd_to_a_path_with_an_expression_gives_no_diagnostic_after_it() {
     let envelope = affected("scripts/keep.sh");
     assert!(
         !affected_jobs(&envelope).contains(&"dynamic".to_string()),

@@ -14,7 +14,7 @@ use rustc_hash::FxHashMap;
 use super::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 use super::types::{CacheScope, ReducerContext, SpecifierResolution};
 use crate::reducer::builtins::barrel_classifier::mixes_local_exports_and_reexports;
-use crate::reducer::builtins::gha::{is_bare_run_specifier, is_run_script_specifier};
+use crate::reducer::builtins::gha::is_run_script_specifier;
 use crate::reducer::builtins::resolve_utils::{bare_package_name, is_relative_specifier};
 use crate::reducer::builtins::root_dirs::root_target_of_dot_specifier;
 use crate::types::{EdgeKind, FileEdge};
@@ -405,7 +405,6 @@ impl Pipeline {
             FxHashMap::with_capacity_and_hasher(resolved_work.len(), Default::default());
         let mut extra_cache: FxHashMap<String, Vec<FileId>> = FxHashMap::default();
 
-        let mut repository_folders: Option<rustc_hash::FxHashSet<String>> = None;
         let mut importer_source = ImporterSource::default();
         let mut inline_type_imports = soll_resolver::tsconfig::InlineTypeImportCache::default();
 
@@ -488,10 +487,14 @@ impl Pipeline {
                 }
                 extra_cache.insert(key_buf.clone(), found);
             }
-            let mut extra_targets = extra_cache
-                .get(key_buf.as_str())
-                .cloned()
-                .unwrap_or_default();
+            let mut extra_targets = if is_run_script_specifier(&specifier, &from_path) {
+                Vec::new()
+            } else {
+                extra_cache
+                    .get(key_buf.as_str())
+                    .cloned()
+                    .unwrap_or_default()
+            };
             if let Some(root_target) =
                 root_target_of_dot_specifier(&specifier, &from_path, &resolution, ctx)
             {
@@ -597,39 +600,9 @@ impl Pipeline {
                         }
 
                         ctx.diagnostics.push(diag);
-                    } else if is_run_script_specifier(&specifier, &from_path) {
-                        let folders = repository_folders.get_or_insert_with(|| {
-                            let mut folders = rustc_hash::FxHashSet::default();
-                            for node in ctx.graph.nodes_by_path() {
-                                let path = node.path.as_str();
-                                for (index, _) in path.match_indices('/') {
-                                    folders.insert(path[..index].to_owned());
-                                }
-                            }
-                            folders
-                        });
-                        let names_repository_path = !is_bare_run_specifier(&specifier)
-                            && !folders.contains(specifier.trim_end_matches('/'))
-                            && specifier
-                                .split_once('/')
-                                .is_some_and(|(folder, _)| folders.contains(folder));
-                        if names_repository_path {
-                            let site = ImportSite {
-                                file: &from_path,
-                                specifier: &specifier,
-                                span: Some(span),
-                            };
-                            let source = importer_source.read(&from_path, ctx.root, ctx.vfs);
-                            ctx.diagnostics.push(
-                                UnresolvedImport::at_site(
-                                    &site,
-                                    source,
-                                    UnresolvedReason::RelativeTargetMissing,
-                                )
-                                .to_diagnostic(),
-                            );
-                        }
-                    } else if let Some(reason) = unresolved_reason(&specifier, ctx.topology) {
+                    } else if let Some(reason) = unresolved_reason(&specifier, ctx.topology)
+                        .filter(|_| !is_run_script_specifier(&specifier, &from_path))
+                    {
                         let site = ImportSite {
                             file: &from_path,
                             specifier: &specifier,
