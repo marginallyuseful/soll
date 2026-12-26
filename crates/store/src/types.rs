@@ -62,6 +62,8 @@ use serde::{Deserialize, Serialize};
 /// - v25: A comment between a Rust attribute and its item keeps the attribute in the test,
 ///   `cfg(test)` and `macro_use` facts. The `rust.cfg` fact of a `mod` name that is declared
 ///   more than once has the condition of each declaration. Facts and graphs of v24 are discarded.
+/// - v26: A TypeScript `import x = require(...)` declaration is a module edge. Facts and graphs
+///   of v25 are discarded.
 pub const CACHE_SCHEMA_VERSION: u32 = 26;
 
 /// A single key-value annotation entry in the cached format.
