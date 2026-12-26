@@ -94,15 +94,19 @@ use serde::{Deserialize, Serialize};
 /// - v39: A Rust item path resolves to the longest prefix that names a module file. The
 ///   `rust.path_refs` fact has the paths and the `CARGO_BIN_EXE_<name>` names that a Rust file
 ///   uses without a top-level `use`. Facts and graphs of v38 are discarded.
-/// - v40: A `require(...)` call with an argument that is not a string literal, or that spreads its
+/// - v40: A `./` specifier resolves from the folder of the importing file, then through the
+///   `rootDirs` of its governing tsconfig or jsconfig. The edge to the repository-root file stays
+///   until a file next to the importer takes the specifier. Resolutions and graphs of v39 are
+///   discarded.
+/// - v41: A `require(...)` call with an argument that is not a string literal, or that spreads its
 ///   arguments, gives an unresolved-import diagnostic. So do `require.resolve(...)`,
 ///   `module.require(...)` and a call of `createRequire(...)(...)` with such an argument. A
 ///   `require` that a function parameter or a local declaration shadows gives no diagnostic. A
 ///   `require` of a template without parts or of a parenthesised literal has an edge. A Rust file
 ///   of a package outside a root Cargo workspace resolves the path dependencies of its own
 ///   manifest, also in a target table, in `[build-dependencies]` and through
-///   `workspace = true`. Facts and graphs of v39 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 40;
+///   `workspace = true`. Facts and graphs of v40 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 41;
 
 /// A single key-value annotation entry in the cached format.
 ///
