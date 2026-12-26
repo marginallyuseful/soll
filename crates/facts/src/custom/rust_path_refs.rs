@@ -1,6 +1,9 @@
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
-use soll_core::{category::Language, AnnotationKey, DiagnosticBag, Interner, TypeTag};
+use soll_core::{
+    category::Language, AnnotationKey, Diagnostic, DiagnosticBag, ErrorCode, Interner, TypeTag,
+};
 use tree_sitter::Node;
 
 use crate::custom::traits::{
@@ -76,18 +79,34 @@ impl FactCollector for RustPathRefCollector {
         &self,
         ctx: &CollectorContext<'_>,
         _interner: &mut Interner,
-        _diagnostics: &mut DiagnosticBag,
+        diagnostics: &mut DiagnosticBag,
     ) -> CollectorOutput {
         let AstContext::Rust { tree } = &ctx.ast else {
             return CollectorOutput::default();
         };
         let mut refs: HashMap<String, String> = HashMap::new();
+        let parser = RefCell::new(tree_sitter::Parser::new());
+        let skipped = Cell::new(0usize);
         let walker = Walker {
             source: ctx.source.as_bytes(),
             in_macro_items: false,
             macro_level: 0,
+            parser: &parser,
+            skipped: &skipped,
         };
         walker.walk(tree.root_node(), 0, &mut refs);
+        if skipped.get() > 0 {
+            diagnostics.push(
+                Diagnostic::new(
+                    ErrorCode::MacroArgumentSkipped,
+                    format!(
+                        "{} macro argument(s) above {MAX_ITEM_ARGUMENT_BYTES} bytes were not scanned for paths",
+                        skipped.get()
+                    ),
+                )
+                .with_file(ctx.path.as_str()),
+            );
+        }
         let mut output = CollectorOutput::default();
         if !refs.is_empty() {
             output.annotations.set_map(&RUST_PATH_REFS, &refs);
@@ -294,6 +313,8 @@ struct Walker<'a> {
     source: &'a [u8],
     in_macro_items: bool,
     macro_level: usize,
+    parser: &'a RefCell<tree_sitter::Parser>,
+    skipped: &'a Cell<usize>,
 }
 
 struct Frame<'t> {
@@ -468,21 +489,31 @@ impl Walker<'_> {
         let Some(text) = self.text(token_tree) else {
             return;
         };
-        if text.len() > MAX_ITEM_ARGUMENT_BYTES || self.macro_level >= MAX_ITEM_ARGUMENT_LEVEL {
+        if self.macro_level >= MAX_ITEM_ARGUMENT_LEVEL {
             return;
         }
         let Some(inner) = text.get(1..text.len().saturating_sub(1)) else {
             return;
         };
-        let mut parser = tree_sitter::Parser::new();
-        if parser
-            .set_language(&tree_sitter_rust::LANGUAGE.into())
-            .is_err()
-        {
+        if !may_hold_item_paths(inner) {
             return;
         }
-        let Some(tree) = parser.parse(inner, None) else {
+        if text.len() > MAX_ITEM_ARGUMENT_BYTES {
+            self.skipped.set(self.skipped.get() + 1);
             return;
+        }
+        let tree = {
+            let mut parser = self.parser.borrow_mut();
+            if parser
+                .set_language(&tree_sitter_rust::LANGUAGE.into())
+                .is_err()
+            {
+                return;
+            }
+            let Some(tree) = parser.parse(inner, None) else {
+                return;
+            };
+            tree
         };
         let root = tree.root_node();
         if !is_item_list(root) {
@@ -492,19 +523,28 @@ impl Walker<'_> {
             source: inner.as_bytes(),
             in_macro_items: true,
             macro_level: self.macro_level + 1,
+            parser: self.parser,
+            skipped: self.skipped,
         };
         nested.walk(root, depth, refs);
     }
 
+    fn macro_name_of(&self, token_tree: Node<'_>) -> Option<&str> {
+        let name = token_tree.parent()?.child_by_field_name("macro")?;
+        self.text(name)?.rsplit("::").next()
+    }
+
     fn scan_token_tree(&self, root: Node<'_>, depth: usize, refs: &mut HashMap<String, String>) {
-        let mut trees = vec![(root, 0usize)];
-        while let Some((node, level)) = trees.pop() {
-            if node.kind() == "token_tree" && level < MAX_ITEM_ARGUMENT_LEVEL {
+        let quoted = self.macro_name_of(root).is_some_and(is_quoting_macro);
+        let mut trees = vec![(root, 0usize, quoted)];
+        while let Some((node, level, quoted)) = trees.pop() {
+            if node.kind() == "token_tree" && level < MAX_ITEM_ARGUMENT_LEVEL && !quoted {
                 self.scan_item_arguments(node, depth, refs);
             }
             let mut cursor = node.walk();
             let mut last_ident: Option<&str> = None;
             let mut concat_bang = false;
+            let mut quote_bang = false;
             let tokens: Vec<Node<'_>> = node
                 .children(&mut cursor)
                 .filter(|child| !is_comment(*child))
@@ -515,13 +555,14 @@ impl Walker<'_> {
                         if concat_bang {
                             self.record_concat(*child, refs);
                         }
-                        trees.push((*child, level + 1));
+                        trees.push((*child, level + 1, quoted || quote_bang));
                     }
-                    "token_repetition" => trees.push((*child, level + 1)),
+                    "token_repetition" => trees.push((*child, level + 1, quoted)),
                     "string_literal" | "raw_string_literal" => self.record_bin_exe(*child, refs),
                     _ => {}
                 }
                 concat_bang = child.kind() == "!" && last_ident == Some("concat");
+                quote_bang = child.kind() == "!" && last_ident.is_some_and(is_quoting_macro);
                 last_ident = if child.kind() == "identifier" {
                     self.text(*child)
                 } else {
@@ -623,6 +664,39 @@ fn is_path_segment_end(kind: &str) -> bool {
     matches!(
         kind,
         "identifier" | "crate" | "self" | "super" | "metavariable" | ">"
+    )
+}
+
+fn is_quoting_macro(name: &str) -> bool {
+    matches!(
+        name,
+        "quote" | "quote_spanned" | "stringify" | "parse_quote" | "parse_quote_spanned"
+    )
+}
+
+fn may_hold_item_paths(text: &str) -> bool {
+    if !text.contains("::") {
+        return false;
+    }
+    let mut rest = text.trim_start();
+    loop {
+        if let Some(after) = rest.strip_prefix("//") {
+            rest = after.split_once('\n').map_or("", |(_, tail)| tail).trim_start();
+        } else if let Some(after) = rest.strip_prefix("/*") {
+            rest = after.split_once("*/").map_or("", |(_, tail)| tail).trim_start();
+        } else {
+            break;
+        }
+    }
+    if rest.starts_with('#') {
+        return true;
+    }
+    let end = rest
+        .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .unwrap_or(rest.len());
+    matches!(
+        &rest[..end],
+        "use" | "pub" | "mod" | "fn" | "impl" | "unsafe" | "async" | "extern" | "const"
     )
 }
 

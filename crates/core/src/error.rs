@@ -97,6 +97,10 @@ error_codes! {
     /// names the provision and suggests the corresponding `soll.toml` change.
     ProvisionAvailable,
     MissingRunFile,
+    /// An item macro argument above the size limit was not scanned for paths.
+    ///
+    /// The selection can miss a file that the argument imports from.
+    MacroArgumentSkipped,
 }
 
 impl ErrorCode {
@@ -108,6 +112,7 @@ impl ErrorCode {
             ErrorCode::StarExportInBarrel
                 | ErrorCode::ProvisionAvailable
                 | ErrorCode::MissingRunFile
+                | ErrorCode::MacroArgumentSkipped
         )
     }
 }

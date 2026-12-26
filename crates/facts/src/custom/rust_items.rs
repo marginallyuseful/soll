@@ -45,7 +45,7 @@ fn collect(source: &str, out: &mut Vec<ItemDecl>, level: usize) {
         match child.kind() {
             "use_declaration" => {
                 if let Some(argument) = child.child_by_field_name("argument") {
-                    flatten(argument, source, Vec::new(), out);
+                    flatten_at(argument, source, Vec::new(), out, 0);
                 }
             }
             "macro_invocation" => {
@@ -90,7 +90,18 @@ fn split_path(text: &str) -> Vec<String> {
         .collect()
 }
 
-fn flatten(node: Node<'_>, source: &str, prefix: Vec<String>, out: &mut Vec<ItemDecl>) {
+const MAX_USE_NESTING: usize = 64;
+
+fn flatten_at(
+    node: Node<'_>,
+    source: &str,
+    prefix: Vec<String>,
+    out: &mut Vec<ItemDecl>,
+    level: usize,
+) {
+    if level > MAX_USE_NESTING {
+        return;
+    }
     match node.kind() {
         "scoped_use_list" => {
             let mut next = prefix;
@@ -101,13 +112,13 @@ fn flatten(node: Node<'_>, source: &str, prefix: Vec<String>, out: &mut Vec<Item
                 next.extend(split_path(path));
             }
             if let Some(list) = node.child_by_field_name("list") {
-                flatten(list, source, next, out);
+                flatten_at(list, source, next, out, level + 1);
             }
         }
         "use_list" => {
             let mut cursor = node.walk();
             for child in node.named_children(&mut cursor) {
-                flatten(child, source, prefix.clone(), out);
+                flatten_at(child, source, prefix.clone(), out, level + 1);
             }
         }
         "use_wildcard" => {
