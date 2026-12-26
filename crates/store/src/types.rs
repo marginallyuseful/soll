@@ -113,15 +113,25 @@ use serde::{Deserialize, Serialize};
 ///   `workspace = true`. Facts and graphs of v46 are discarded.
 /// - v49: A Rust file of a root package that a workspace table does not list as `.` in its
 ///   members gets path edges. Graphs of v48 are discarded.
-/// - v50: A Rust path to an item of the crate root, of the root of a `main.rs` tree or of the parent
+/// - v50: A Vitest config gives setupFiles as a string, globalSetup as an array, and the test options of a
+///   function form or of mergeConfig. These two forms read no alias and keep the default include next to
+///   a part with projects. A Vitest config in a subdirectory resolves files against its package
+///   root, a Jest config resolves <rootDir> and rootDir, and a Playwright spec has an edge to its config.
+///   Facts and graphs of v49 are discarded.
+/// - v51: A `workspace = true` dependency of a Cargo member names the crate at the `path` of its
+///   `[workspace.dependencies]` entry, also when that entry renames the package. Graphs of v50 are
+///   discarded.
+/// - v52: A `use super::…` in a child module of a file that a `#[path]` attribute loads has an
+///   edge to that file. Graphs of v51 are discarded.
+/// - v53: A Rust path to an item of the crate root, of the root of a `main.rs` tree or of the parent
 ///   module has an edge to the file that declares the item, after the probe of the module file
 ///   finds no file. A top-level `use super::item` has the same edge. The edge to a crate root is
 ///   left out only when the module tree of that root is readable and one tree has the file. A
 ///   tree is unreadable when it has an item macro call, an `include!`, a `mod x;` in a block or an
 ///   inline module, or an attribute that is not built in. A `rust.tree_items` fact has these
 ///   items of a Rust file. A `#[path]` or `#[cfg_attr(.., path = ..)]` attribute with a raw
-///   string gives a module edge. Facts and graphs of v49 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 50;
+///   string gives a module edge. Facts and graphs of v52 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 53;
 
 /// A single key-value annotation entry in the cached format.
 ///

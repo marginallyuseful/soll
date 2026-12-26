@@ -921,6 +921,67 @@ fn rust_crate_path_in_a_path_dependency_that_no_members_list_names_selects_the_f
     );
 }
 
+const WORKSPACE_WITH_RENAMED_DEPENDENCY: &str =
+    "[workspace]\nresolver = \"2\"\nmembers = [\"basec\", \"appa\"]\n\n\
+     [workspace.dependencies]\nbc = { package = \"basec\", path = \"basec\" }\n";
+
+const APPA_INHERITED_RENAMED_DEPENDENCY: &str =
+    "[package]\nname = \"appa\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+     [dependencies]\nbc = { workspace = true }\n";
+
+#[test]
+fn rust_path_of_a_renamed_workspace_dependency_selects_the_test_for_a_change_of_the_module() {
+    assert_change_selects(
+        &[
+            ("Cargo.toml", WORKSPACE_WITH_RENAMED_DEPENDENCY),
+            ("appa/Cargo.toml", APPA_INHERITED_RENAMED_DEPENDENCY),
+            (
+                "appa/tests/t.rs",
+                "#[test]\nfn t() {\n    let x = bc::util::f();\n    assert_eq!(x, 1);\n}\n",
+            ),
+        ],
+        "basec/src/util.rs",
+        "appa/tests/t.rs",
+    );
+}
+
+#[test]
+fn rust_path_of_a_direct_renamed_dependency_keeps_its_edge_when_a_member_inherits_the_same_name() {
+    const USE_BC: &str =
+        "#[test]\nfn t() {\n    let x = bc::util::f();\n    assert_eq!(x, 1);\n}\n";
+    let package = |name: &str, dependency: &str| {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [dependencies]\n{dependency}\n"
+        )
+    };
+    let appa = package("appa", "bc = { package = \"basec\", path = \"../basec\" }");
+    let appb = package("appb", "bc = { workspace = true }");
+    let repo = workspace(&[
+        (
+            "Cargo.toml",
+            "[workspace]\nresolver = \"2\"\nmembers = [\"basec\", \"otherc\", \"appa\", \"appb\"]\n\n\
+             [workspace.dependencies]\nbc = { package = \"otherc\", path = \"otherc\" }\n",
+        ),
+        (
+            "otherc/Cargo.toml",
+            "[package]\nname = \"otherc\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        ("otherc/src/lib.rs", "pub mod util;\n"),
+        ("otherc/src/util.rs", "pub fn f() -> i32 {\n    1\n}\n"),
+        ("appa/Cargo.toml", &appa),
+        ("appa/tests/t.rs", USE_BC),
+        ("appb/Cargo.toml", &appb),
+        ("appb/src/lib.rs", ""),
+        ("appb/tests/t.rs", USE_BC),
+    ]);
+
+    let direct = selection(repo.path(), "basec/src/util.rs");
+
+    assert!(direct.contains("appa/tests/t.rs"), "selected: {direct:?}");
+    assert!(!direct.contains("appb/tests/t.rs"), "selected: {direct:?}");
+}
+
 #[test]
 fn rust_path_to_an_item_of_the_crate_root_selects_the_file_for_a_change_of_the_crate_root() {
     assert_change_selects(
