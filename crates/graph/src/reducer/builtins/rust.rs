@@ -18,7 +18,7 @@
 //! annotations are written by [`soll_parser::RustParser`] during fact
 //! extraction.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -27,7 +27,7 @@ use soll_core::{AnnotationKey, FileId, TypeTag, WorkspaceTopology};
 use soll_discovery::cargo::cargo_member_packages;
 use soll_discovery::cargo::{build_cargo_crate_map, cargo_package_metadata, CargoCrateMap};
 use soll_discovery::cargo_legacy::{legacy_cargo_crate_map, legacy_cargo_packages};
-use soll_parser::rust::GLOB_SPECIFIER_SUFFIX;
+use soll_parser::rust::{GLOB_SPECIFIER_SUFFIX, NESTED_MOD_SPECIFIER_PREFIX};
 use soll_resolver::cargo_targets::{cargo_targets, package_dir_of, package_name, TargetKind};
 use soll_resolver::rust::{DepScope, RustImportKind, RustResolver};
 
@@ -316,6 +316,8 @@ pub struct RustReducer {
 
     main_lookup: OnceLock<MainLookup>,
 
+    path_loaded_files: OnceLock<Arc<HashSet<PathBuf>>>,
+
     member_topology: OnceLock<WorkspaceTopology>,
 
     mode: LookupMode,
@@ -335,6 +337,7 @@ impl RustReducer {
         Self {
             crate_map: OnceLock::new(),
             main_lookup: OnceLock::new(),
+            path_loaded_files: OnceLock::new(),
             member_topology: OnceLock::new(),
             mode: LookupMode::from_env(),
             package_dirs: Mutex::new(HashMap::new()),
@@ -445,11 +448,18 @@ impl SpecifierReducer for RustReducer {
         let Some(candidate) = self.main_candidate(&request, ctx) else {
             return SpecifierResolution::Unresolved;
         };
-        for path_override in &request.path_overrides {
-            let resolution =
-                self.resolve_candidate(&request, path_override.as_deref(), &candidate, ctx);
-            if resolution != SpecifierResolution::Unresolved {
-                return resolution;
+        for folder in self.module_folders(&request, ctx) {
+            for path_override in &request.path_overrides {
+                let resolution = self.resolve_candidate(
+                    &request,
+                    path_override.as_deref(),
+                    &candidate,
+                    folder,
+                    ctx,
+                );
+                if resolution != SpecifierResolution::Unresolved {
+                    return resolution;
+                }
             }
         }
         SpecifierResolution::Unresolved
@@ -465,7 +475,8 @@ impl SpecifierReducer for RustReducer {
             return Vec::new();
         };
         let mut candidates = Vec::new();
-        if request.path_overrides.len() > 1 {
+        let folders = self.module_folders(&request, ctx);
+        if request.path_overrides.len() > 1 || folders.len() > 1 {
             candidates.extend(self.main_candidate(&request, ctx));
         }
         if self.mode == LookupMode::Additive {
@@ -474,10 +485,28 @@ impl SpecifierReducer for RustReducer {
         }
         let mut found: Vec<FileId> = Vec::new();
         for candidate in &candidates {
-            for path_override in &request.path_overrides {
-                if let SpecifierResolution::Resolved { file_id } =
-                    self.resolve_candidate(&request, path_override.as_deref(), candidate, ctx)
-                {
+            for &folder in &folders {
+                for path_override in &request.path_overrides {
+                    if let SpecifierResolution::Resolved { file_id } = self.resolve_candidate(
+                        &request,
+                        path_override.as_deref(),
+                        candidate,
+                        folder,
+                        ctx,
+                    ) {
+                        if !found.contains(&file_id) {
+                            found.push(file_id);
+                        }
+                    }
+                }
+            }
+        }
+        if request.kind == RustImportKind::ModDeclaration
+            && request.path_overrides.iter().any(Option::is_none)
+        {
+            let main = self.main_candidate(&request, ctx);
+            for candidate in main.iter().chain(&candidates) {
+                if let Some(file_id) = included_mod_alternative(&request, candidate, ctx) {
                     if !found.contains(&file_id) {
                         found.push(file_id);
                     }
@@ -500,6 +529,12 @@ struct Request {
 struct Candidate {
     info: Arc<CrateInfo>,
     workspace_crates: Arc<HashMap<String, PathBuf>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModuleFolder {
+    OfDeclaringFile,
+    OfLoadingFile,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -671,22 +706,32 @@ impl RustReducer {
         .pop()
     }
 
+    fn path_loaded_files(&self, ctx: &ReducerContext<'_>) -> &Arc<HashSet<PathBuf>> {
+        self.path_loaded_files
+            .get_or_init(|| Arc::new(path_loaded_files(ctx.root, ctx.facts)))
+    }
+
+    fn module_folders(&self, request: &Request, ctx: &ReducerContext<'_>) -> Vec<ModuleFolder> {
+        let mut folders = vec![ModuleFolder::OfDeclaringFile];
+        if self.path_loaded_files(ctx).contains(&request.from_abs) {
+            folders.push(ModuleFolder::OfLoadingFile);
+        }
+        folders
+    }
+
     fn resolve_candidate(
         &self,
         request: &Request,
         path_override: Option<&str>,
         candidate: &Candidate,
+        folder: ModuleFolder,
         ctx: &mut ReducerContext<'_>,
     ) -> SpecifierResolution {
-        let resolver = RustResolver::new(
-            candidate.info.crate_root.clone(),
-            candidate.info.crate_src_dir.clone(),
-            Arc::clone(&candidate.workspace_crates),
-            DepScope::Prod,
-        )
-        .with_target_roots(candidate.info.target_roots.clone());
-
-        match resolver.resolve_with_kind(
+        let path_loaded_files = match folder {
+            ModuleFolder::OfDeclaringFile => Arc::default(),
+            ModuleFolder::OfLoadingFile => Arc::clone(self.path_loaded_files(ctx)),
+        };
+        match candidate_resolver(candidate, path_loaded_files).resolve_with_kind(
             &request.module_path,
             &request.from_abs,
             request.kind,
@@ -694,20 +739,61 @@ impl RustReducer {
             ctx.interner,
             ctx.vfs,
         ) {
-            Ok(soll_resolver::types::ResolvedModule::Source { path, .. }) => {
-                let normalized = normalize_path(&path);
-                match RootRelativePath::from_absolute(&normalized, ctx.root) {
-                    Some(rel) => {
-                        let file_id = FileId::from_root_relative(&rel, ctx.interner);
-                        SpecifierResolution::Resolved { file_id }
-                    }
-                    None => SpecifierResolution::Unresolved,
-                }
-            }
-            Ok(soll_resolver::types::ResolvedModule::External { package_name }) => {
-                SpecifierResolution::External { package_name }
-            }
+            Ok(resolved) => source_resolution(resolved, ctx),
             Err(_) => SpecifierResolution::Unresolved,
+        }
+    }
+}
+
+fn included_mod_alternative(
+    request: &Request,
+    candidate: &Candidate,
+    ctx: &mut ReducerContext<'_>,
+) -> Option<FileId> {
+    let resolved = candidate_resolver(candidate, Arc::default())
+        .included_mod_declaration_alternative(
+            &request.module_path,
+            &request.from_abs,
+            ctx.interner,
+            ctx.vfs,
+        )?;
+    match source_resolution(resolved, ctx) {
+        SpecifierResolution::Resolved { file_id } => Some(file_id),
+        _ => None,
+    }
+}
+
+fn candidate_resolver(
+    candidate: &Candidate,
+    path_loaded_files: Arc<HashSet<PathBuf>>,
+) -> RustResolver {
+    RustResolver::new(
+        candidate.info.crate_root.clone(),
+        candidate.info.crate_src_dir.clone(),
+        Arc::clone(&candidate.workspace_crates),
+        DepScope::Prod,
+    )
+    .with_target_roots(candidate.info.target_roots.clone())
+    .with_path_loaded_files(path_loaded_files)
+}
+
+fn source_resolution(
+    resolved: soll_resolver::types::ResolvedModule,
+    ctx: &mut ReducerContext<'_>,
+) -> SpecifierResolution {
+    match resolved {
+        soll_resolver::types::ResolvedModule::Source { path, .. } => {
+            let normalized = normalize_path(&path);
+            match RootRelativePath::from_absolute(&normalized, ctx.root) {
+                Some(rel) => {
+                    let file_id = FileId::from_root_relative(&rel, ctx.interner);
+                    SpecifierResolution::Resolved { file_id }
+                }
+                None => SpecifierResolution::Unresolved,
+            }
+        }
+        soll_resolver::types::ResolvedModule::External { package_name } => {
+            SpecifierResolution::External { package_name }
         }
     }
 }
@@ -758,4 +844,28 @@ fn add_dependencies(workspace_crates: &mut HashMap<String, PathBuf>, info: &Crat
             .entry(name.clone())
             .or_insert_with(|| path.clone());
     }
+}
+
+fn path_loaded_files(root: &Path, facts: &soll_facts::types::FactsMap) -> HashSet<PathBuf> {
+    let mut files = HashSet::new();
+    for (_, fact) in facts.iter() {
+        let overrides: Option<HashMap<String, Vec<String>>> =
+            fact.annotations.get(&RUST_PATH_OVERRIDE);
+        let Some(overrides) = overrides else {
+            continue;
+        };
+        let declaring = root.join(fact.path.as_str());
+        let Some(folder) = declaring.parent() else {
+            continue;
+        };
+        for (specifier, entries) in &overrides {
+            if specifier.starts_with(NESTED_MOD_SPECIFIER_PREFIX) {
+                continue;
+            }
+            for entry in entries.iter().filter(|entry| !entry.is_empty()) {
+                files.insert(normalize_path(&folder.join(entry)));
+            }
+        }
+    }
+    files
 }

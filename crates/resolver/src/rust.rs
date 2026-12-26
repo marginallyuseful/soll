@@ -52,7 +52,7 @@
 //! The resolver itself does not re-filter; it resolves whatever is present in the
 //! map and returns `External` for anything absent.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -173,6 +173,8 @@ pub struct RustResolver {
     /// itself does not filter `workspace_crates` by scope.
     #[allow(dead_code)]
     dep_scope: DepScope,
+
+    path_loaded_files: Arc<HashSet<PathBuf>>,
 }
 
 impl RustResolver {
@@ -195,6 +197,7 @@ impl RustResolver {
             target_roots: Vec::new(),
             workspace_crates: workspace_crates.into(),
             dep_scope,
+            path_loaded_files: Arc::default(),
         }
     }
 
@@ -202,6 +205,11 @@ impl RustResolver {
     /// `self::` resolution treats each as a module root, like `crate_root`.
     pub fn with_target_roots(mut self, target_roots: Vec<PathBuf>) -> Self {
         self.target_roots = target_roots;
+        self
+    }
+
+    pub fn with_path_loaded_files(mut self, files: Arc<HashSet<PathBuf>>) -> Self {
+        self.path_loaded_files = files;
         self
     }
 
@@ -254,6 +262,34 @@ impl RustResolver {
                 })
             }
         }
+    }
+
+    pub fn included_mod_declaration_alternative(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        interner: &mut Interner,
+        vfs: &dyn Vfs,
+    ) -> Option<ResolvedModule> {
+        let (inline_modules, name) = split_mod_declaration_specifier(specifier);
+        if !inline_modules.is_empty() {
+            return None;
+        }
+        let file_dir = from_file.parent()?;
+        if self.has_parent_module_file(file_dir, vfs) {
+            return None;
+        }
+        let module_dir = self.module_dir_of(from_file);
+        included_module_candidate(name, from_file, &module_dir, vfs)
+            .map(|candidate| make_source(candidate, interner))
+    }
+
+    fn has_parent_module_file(&self, dir: &Path, vfs: &dyn Vfs) -> bool {
+        let is_root_dir = |root: &Path| root.parent() == Some(dir);
+        if is_root_dir(&self.crate_root) || self.target_roots.iter().any(|root| is_root_dir(root)) {
+            return true;
+        }
+        vfs.is_file(&dir.with_extension("rs")) || vfs.is_file(&dir.join("mod.rs"))
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -378,16 +414,19 @@ impl RustResolver {
                 Ok(make_source(file_candidate, interner))
             }
             (false, true) => Ok(make_source(mod_candidate, interner)),
-            (false, false) => Err(unresolved(
-                name,
-                from_file,
-                format!(
-                    "neither '{}.rs' nor '{}/mod.rs' found in '{}'",
+            (false, false) => match included_module_candidate(name, from_file, &module_dir, vfs) {
+                Some(candidate) => Ok(make_source(candidate, interner)),
+                None => Err(unresolved(
                     name,
-                    name,
-                    module_dir.display()
-                ),
-            )),
+                    from_file,
+                    format!(
+                        "neither '{}.rs' nor '{}/mod.rs' found in '{}'",
+                        name,
+                        name,
+                        module_dir.display()
+                    ),
+                )),
+            },
         }
     }
 
@@ -491,7 +530,7 @@ impl RustResolver {
         }
 
         // mod.rs — module dir is its own parent directory.
-        if file_name == "mod.rs" {
+        if file_name == "mod.rs" || self.path_loaded_files.contains(file) {
             return file.parent().unwrap_or(Path::new(".")).to_path_buf();
         }
 
@@ -592,6 +631,24 @@ impl Resolve for RustResolver {
 // ──────────────────────────────────────────────────────────────────────────────
 // Private helpers
 // ──────────────────────────────────────────────────────────────────────────────
+
+fn included_module_candidate(
+    name: &str,
+    from_file: &Path,
+    module_dir: &Path,
+    vfs: &dyn Vfs,
+) -> Option<PathBuf> {
+    let file_dir = from_file.parent()?;
+    if file_dir == module_dir {
+        return None;
+    }
+    [
+        file_dir.join(format!("{name}.rs")),
+        file_dir.join(name).join("mod.rs"),
+    ]
+    .into_iter()
+    .find(|candidate| vfs.is_file(candidate))
+}
 
 /// Interns `path` and wraps it in [`ResolvedModule::Source`].
 ///

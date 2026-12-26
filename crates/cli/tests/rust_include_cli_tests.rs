@@ -113,6 +113,54 @@ fn a_file_read_with_include_str_selects_the_including_file() {
 }
 
 #[test]
+fn a_file_read_with_a_renamed_include_str_selects_the_including_file() {
+    assert_selects(
+        &[
+            MANIFEST,
+            (
+                "src/lib.rs",
+                "use std::include_str as embed;\npub const T: &str = embed!(\"data.txt\");\n",
+            ),
+            ("src/data.txt", "one\n"),
+        ],
+        "src/data.txt",
+        "src/lib.rs",
+    );
+}
+
+#[test]
+fn a_file_read_with_a_renamed_include_bytes_in_a_use_group_selects_the_including_file() {
+    assert_selects(
+        &[
+            MANIFEST,
+            (
+                "src/lib.rs",
+                "use core::{include_bytes as raw, include_str};\npub const T: &[u8] = raw!(\"data.txt\");\n",
+            ),
+            ("src/data.txt", "one\n"),
+        ],
+        "src/data.txt",
+        "src/lib.rs",
+    );
+}
+
+#[test]
+fn a_local_macro_with_the_name_of_a_renamed_include_does_not_select_the_file() {
+    assert_does_not_select(
+        &[
+            MANIFEST,
+            (
+                "src/lib.rs",
+                "macro_rules! embed {\n    ($x:literal) => {\n        $x\n    };\n}\npub const T: &str = embed!(\"data.txt\");\n",
+            ),
+            ("src/data.txt", "one\n"),
+        ],
+        "src/data.txt",
+        "src/lib.rs",
+    );
+}
+
+#[test]
 fn a_file_read_with_include_bytes_selects_the_including_file() {
     assert_selects(
         &[
@@ -146,6 +194,33 @@ fn an_include_with_the_manifest_dir_selects_the_including_file() {
         "data/shared.rs",
         "src/inc.rs",
     );
+}
+
+const NON_RUST_BODY_FIXTURE: [(&str, &str); 6] = [
+    MANIFEST,
+    ("src/lib.rs", "include!(\"body.inc\");\npub mod other;\n"),
+    OTHER,
+    (
+        "src/body.inc",
+        "pub const T: &str = include_str!(\"data.txt\");\n",
+    ),
+    ("src/data.txt", "one\n"),
+    ("src/other.txt", "two\n"),
+];
+
+#[test]
+fn an_include_str_in_an_included_non_rust_body_selects_the_including_file() {
+    assert_selects(&NON_RUST_BODY_FIXTURE, "src/data.txt", "src/lib.rs");
+}
+
+#[test]
+fn an_include_str_in_an_included_non_rust_body_selects_the_body() {
+    assert_selects(&NON_RUST_BODY_FIXTURE, "src/data.txt", "src/body.inc");
+}
+
+#[test]
+fn a_file_that_an_included_non_rust_body_does_not_name_does_not_select_the_including_file() {
+    assert_does_not_select(&NON_RUST_BODY_FIXTURE, "src/other.txt", "src/lib.rs");
 }
 
 #[test]
@@ -824,5 +899,443 @@ fn an_include_with_a_macro_parameter_does_not_select_a_file_that_invokes_another
         ],
         DATA.0,
         "src/inc.rs",
+    );
+}
+
+const TOP_LEVEL_INCLUDE_LIB: (&str, &str) = (
+    "src/lib.rs",
+    "include!(\"gen.rs\");\npub mod other;\npub fn lib() -> u32 {\n    gen()\n}\n",
+);
+
+const TOP_LEVEL_INCLUDED: (&str, &str) = ("src/gen.rs", "pub fn gen() -> u32 {\n    1\n}\n");
+
+fn top_level_include_fixture() -> Vec<(&'static str, &'static str)> {
+    vec![MANIFEST, TOP_LEVEL_INCLUDE_LIB, TOP_LEVEL_INCLUDED, OTHER]
+}
+
+fn affected_envelope(root: &Path, extra: &[&str]) -> (i32, serde_json::Value) {
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(["affected", "--changed", TOP_LEVEL_INCLUDED.0])
+        .args(extra)
+        .current_dir(root)
+        .output()
+        .expect("spawn soll binary");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let envelope: serde_json::Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("soll output was not valid JSON: {error}\n{stdout}"));
+    (output.status.code().expect("exit code"), envelope)
+}
+
+fn selected_paths(envelope: &serde_json::Value) -> BTreeSet<String> {
+    envelope["data"]["files"]
+        .as_array()
+        .expect("files must be an array")
+        .iter()
+        .map(|file| file["path"].as_str().expect("path").to_string())
+        .collect()
+}
+
+fn reported_diagnostics(envelope: &serde_json::Value) -> (serde_json::Value, serde_json::Value) {
+    (
+        envelope.get("errors").cloned().unwrap_or_default(),
+        envelope.get("warnings").cloned().unwrap_or_default(),
+    )
+}
+
+#[test]
+fn a_top_level_include_passes_strict_and_selects_the_including_file() {
+    let repo = repository(&top_level_include_fixture());
+    let (code, envelope) = affected_envelope(repo.path(), &["--strict", "--no-cache"]);
+    assert_eq!(code, 0, "strict run must exit 0: {envelope}");
+    assert_eq!(
+        envelope["errors"],
+        serde_json::json!([]),
+        "a top-level include must not report an error"
+    );
+    assert!(
+        selected_paths(&envelope).contains(TOP_LEVEL_INCLUDE_LIB.0),
+        "change of {} must select {}: {envelope}",
+        TOP_LEVEL_INCLUDED.0,
+        TOP_LEVEL_INCLUDE_LIB.0
+    );
+}
+
+#[test]
+fn a_top_level_include_passes_strict_with_a_warm_cache() {
+    let repo = repository(&top_level_include_fixture());
+    let (cold_code, cold) = affected_envelope(repo.path(), &["--strict"]);
+    let (warm_code, warm) = affected_envelope(repo.path(), &["--strict"]);
+    assert_eq!(cold_code, 0, "cold strict run must exit 0: {cold}");
+    assert_eq!(warm_code, 0, "warm strict run must exit 0: {warm}");
+    assert!(selected_paths(&warm).contains(TOP_LEVEL_INCLUDE_LIB.0));
+}
+
+#[test]
+fn a_top_level_include_reports_the_same_diagnostics_cold_warm_and_without_cache() {
+    let repo = repository(&top_level_include_fixture());
+    let (_, cold) = affected_envelope(repo.path(), &[]);
+    std::fs::write(
+        repo.path().join(OTHER.0),
+        "pub fn other() -> u32 {\n    2\n}\n",
+    )
+    .unwrap();
+    let (_, warm) = affected_envelope(repo.path(), &[]);
+    let (_, uncached) = affected_envelope(repo.path(), &["--no-cache"]);
+    assert_eq!(
+        reported_diagnostics(&cold),
+        reported_diagnostics(&warm),
+        "cold and warm runs must report the same diagnostics"
+    );
+    assert_eq!(
+        reported_diagnostics(&warm),
+        reported_diagnostics(&uncached),
+        "warm and uncached runs must report the same diagnostics"
+    );
+}
+
+#[test]
+fn a_top_level_include_does_not_select_an_unrelated_module() {
+    let repo = repository(&top_level_include_fixture());
+    let (_, envelope) = affected_envelope(repo.path(), &["--no-cache"]);
+    assert!(
+        !selected_paths(&envelope).contains(OTHER.0),
+        "change of {} must not select {}: {envelope}",
+        TOP_LEVEL_INCLUDED.0,
+        OTHER.0
+    );
+}
+
+fn linked_repository(files: &[(&str, &str)], links: &[(&str, &str)]) -> TempDir {
+    let dir = repository(files);
+    let root = dir.path();
+    for (link, target) in links {
+        let full = root.join(link);
+        std::fs::create_dir_all(full.parent().expect("link path has a parent")).unwrap();
+        std::os::unix::fs::symlink(target, full).unwrap();
+    }
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "links"]);
+    dir
+}
+
+const LINKED_FILE_FIXTURE: [(&str, &str); 5] = [
+    MANIFEST,
+    (
+        "src/lib.rs",
+        "pub const T: &str = include_str!(\"link.txt\");\npub mod other;\n",
+    ),
+    OTHER,
+    ("real/data.txt", "one\n"),
+    ("real/other.txt", "two\n"),
+];
+
+const LINKED_FOLDER_FIXTURE: [(&str, &str); 5] = [
+    MANIFEST,
+    (
+        "src/lib.rs",
+        "pub const T: &str = include_str!(\"assets/data.txt\");\npub mod other;\n",
+    ),
+    OTHER,
+    ("shared/data.txt", "one\n"),
+    ("shared/other.txt", "two\n"),
+];
+
+fn linked_selection(
+    files: &[(&str, &str)],
+    links: &[(&str, &str)],
+    changed: &str,
+) -> BTreeSet<String> {
+    let repo = linked_repository(files, links);
+    selection(repo.path(), changed)
+}
+
+#[test]
+fn a_change_of_the_target_of_a_linked_include_selects_the_including_file() {
+    let found = linked_selection(
+        &LINKED_FILE_FIXTURE,
+        &[("src/link.txt", "../real/data.txt")],
+        "real/data.txt",
+    );
+    assert!(found.contains("src/lib.rs"), "selected: {found:?}");
+}
+
+#[test]
+fn a_change_of_a_file_in_a_linked_include_folder_selects_the_including_file() {
+    let found = linked_selection(
+        &LINKED_FOLDER_FIXTURE,
+        &[("src/assets", "../shared")],
+        "shared/data.txt",
+    );
+    assert!(found.contains("src/lib.rs"), "selected: {found:?}");
+}
+
+#[test]
+fn a_change_of_a_file_next_to_a_linked_include_target_does_not_select_the_including_file() {
+    let found = linked_selection(
+        &LINKED_FILE_FIXTURE,
+        &[("src/link.txt", "../real/data.txt")],
+        "real/other.txt",
+    );
+    assert!(!found.contains("src/lib.rs"), "selected: {found:?}");
+}
+
+#[test]
+fn a_change_of_an_unnamed_file_in_a_linked_include_folder_does_not_select_the_including_file() {
+    let found = linked_selection(
+        &LINKED_FOLDER_FIXTURE,
+        &[("src/assets", "../shared")],
+        "shared/other.txt",
+    );
+    assert!(!found.contains("src/lib.rs"), "selected: {found:?}");
+}
+
+const INCLUDED_MOD_FIXTURE: [(&str, &str); 6] = [
+    MANIFEST,
+    ("src/lib.rs", "include!(\"gen/a.rs\");\npub mod other;\n"),
+    OTHER,
+    ("src/gen/a.rs", "mod child;\n"),
+    ("src/gen/child.rs", "pub fn f() {}\n"),
+    ("src/child.rs", "pub fn f() {}\n"),
+];
+
+#[test]
+fn a_module_that_an_included_file_declares_selects_the_including_file() {
+    assert_selects(&INCLUDED_MOD_FIXTURE, "src/gen/child.rs", "src/lib.rs");
+}
+
+#[test]
+fn a_file_next_to_the_including_file_with_the_name_of_an_included_module_does_not_select_it() {
+    assert_does_not_select(&INCLUDED_MOD_FIXTURE, "src/child.rs", "src/lib.rs");
+}
+
+const NESTED_MACRO_FIXTURE: [(&str, &str); 7] = [
+    MANIFEST,
+    (
+        "src/lib.rs",
+        "macro_rules! inner {\n    () => {\n        include_str!(\"data.txt\")\n    };\n}\nmacro_rules! outer {\n    () => {\n        inner!()\n    };\n}\npub mod sub;\npub mod other;\n",
+    ),
+    OTHER,
+    ("src/sub/mod.rs", "pub const T: &str = outer!();\n"),
+    ("src/sub/data.txt", "one\n"),
+    ("src/sub/other.txt", "two\n"),
+    ("src/data.txt", "three\n"),
+];
+
+#[test]
+fn an_include_in_a_macro_that_another_macro_calls_selects_the_invoker() {
+    assert_selects(&NESTED_MACRO_FIXTURE, "src/sub/data.txt", "src/sub/mod.rs");
+}
+
+#[test]
+fn a_file_that_a_nested_macro_include_does_not_name_does_not_select_the_invoker() {
+    assert_does_not_select(&NESTED_MACRO_FIXTURE, "src/sub/other.txt", "src/sub/mod.rs");
+}
+
+const WRAPPED_MACRO_FIXTURE: [(&str, &str); 7] = [
+    MANIFEST,
+    (
+        "src/lib.rs",
+        "macro_rules! wrap {\n    ($($t:tt)*) => {\n        $($t)*\n    };\n}\nwrap! {\n    macro_rules! m {\n        () => {\n            include_str!(\"data.txt\")\n        };\n    }\n}\npub mod sub;\npub mod other;\n",
+    ),
+    OTHER,
+    ("src/sub/mod.rs", "pub const T: &str = m!();\n"),
+    ("src/sub/data.txt", "one\n"),
+    ("src/sub/other.txt", "two\n"),
+    ("src/data.txt", "three\n"),
+];
+
+#[test]
+fn an_include_in_a_macro_defined_in_a_macro_call_selects_the_invoker_in_another_folder() {
+    assert_selects(&WRAPPED_MACRO_FIXTURE, "src/sub/data.txt", "src/sub/mod.rs");
+}
+
+#[test]
+fn a_file_that_a_wrapped_macro_include_does_not_name_does_not_select_the_invoker() {
+    assert_does_not_select(
+        &WRAPPED_MACRO_FIXTURE,
+        "src/sub/other.txt",
+        "src/sub/mod.rs",
+    );
+}
+
+const INCLUDED_MOD_WITH_MODULE_FOLDER_FIXTURE: [(&str, &str); 7] = [
+    MANIFEST,
+    ("src/lib.rs", "include!(\"gen/a.rs\");\npub mod other;\n"),
+    OTHER,
+    ("src/gen/a.rs", "mod child;\n"),
+    ("src/gen/child.rs", "pub fn f() {}\n"),
+    ("src/gen/a/child.rs", "pub fn f() {}\n"),
+    ("src/unrelated.rs", "pub fn f() {}\n"),
+];
+
+#[test]
+fn a_module_that_an_included_file_declares_selects_the_including_file_when_a_module_folder_also_has_it(
+) {
+    assert_selects(
+        &INCLUDED_MOD_WITH_MODULE_FOLDER_FIXTURE,
+        "src/gen/child.rs",
+        "src/lib.rs",
+    );
+}
+
+#[test]
+fn a_module_in_the_module_folder_of_an_included_file_still_selects_the_including_file() {
+    assert_selects(
+        &INCLUDED_MOD_WITH_MODULE_FOLDER_FIXTURE,
+        "src/gen/a/child.rs",
+        "src/lib.rs",
+    );
+}
+
+const NESTED_INCLUDED_MOD_WITH_MODULE_FOLDER_FIXTURE: [(&str, &str); 8] = [
+    MANIFEST,
+    ("src/lib.rs", "pub mod m;\npub mod other;\n"),
+    OTHER,
+    ("src/m.rs", "include!(\"deep/gen/a.rs\");\n"),
+    ("src/deep/gen/a.rs", "mod child;\n"),
+    ("src/deep/gen/child.rs", "pub fn f() {}\n"),
+    ("src/deep/gen/a/child.rs", "pub fn f() {}\n"),
+    ("src/m/child.rs", "pub fn f() {}\n"),
+];
+
+#[test]
+fn a_module_that_a_nested_included_file_declares_selects_the_including_module() {
+    assert_selects(
+        &NESTED_INCLUDED_MOD_WITH_MODULE_FOLDER_FIXTURE,
+        "src/deep/gen/child.rs",
+        "src/m.rs",
+    );
+}
+
+const PLAIN_MODULE_FIXTURE: [(&str, &str); 6] = [
+    MANIFEST,
+    ("src/lib.rs", "pub mod child;\npub mod m;\npub mod other;\n"),
+    OTHER,
+    ("src/m.rs", "mod child;\n"),
+    ("src/m/child.rs", "pub fn f() {}\n"),
+    ("src/child.rs", "pub fn f() {}\n"),
+];
+
+#[test]
+fn a_sibling_file_with_the_name_of_a_module_of_a_plain_module_does_not_select_it() {
+    assert_does_not_select(&PLAIN_MODULE_FIXTURE, "src/child.rs", "src/m.rs");
+}
+
+const WRAP_DEFINITION: &str =
+    "macro_rules! wrap {\n    ($($t:tt)*) => {\n        $($t)*\n    };\n}\n";
+
+const WRAPPED_MANIFEST_INCLUDE: &str = "wrap! {\n    macro_rules! m {\n        () => {\n            include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/data.txt\"))\n        };\n    }\n}\n";
+
+fn wrapped_definition(tail: &str) -> String {
+    format!("{WRAP_DEFINITION}{WRAPPED_MANIFEST_INCLUDE}{tail}")
+}
+
+#[test]
+fn a_wrapped_macro_include_selects_the_defining_file_when_the_macro_is_renamed_by_a_use() {
+    let definition = wrapped_definition("pub(crate) use m as n;\n");
+    assert_selects(
+        &[
+            MANIFEST,
+            ("src/lib.rs", "pub mod d;\npub mod u;\npub mod other;\n"),
+            OTHER,
+            ("src/d.rs", &definition),
+            ("src/u.rs", "use crate::d::n;\npub const T: &str = n!();\n"),
+            ("data.txt", "one\n"),
+        ],
+        "data.txt",
+        "src/d.rs",
+    );
+}
+
+#[test]
+fn a_wrapped_macro_include_selects_the_test_that_calls_the_macro_under_another_name() {
+    let definition = wrapped_definition("");
+    let definition = definition.replace(
+        "wrap! {\n    macro_rules! m",
+        "wrap! {\n    #[macro_export]\n    macro_rules! m",
+    );
+    assert_selects(
+        &[
+            MANIFEST,
+            ("src/lib.rs", "pub mod d;\npub mod other;\n"),
+            OTHER,
+            ("src/d.rs", &definition),
+            (
+                "tests/t.rs",
+                "use app::m as mm;\n#[test]\nfn t() {\n    let _ = mm!();\n}\n",
+            ),
+            ("data.txt", "one\n"),
+        ],
+        "data.txt",
+        "tests/t.rs",
+    );
+}
+
+#[test]
+fn a_wrapped_macro_include_still_selects_the_invoker_that_calls_the_macro_by_name() {
+    let definition = wrapped_definition("pub(crate) use m;\n");
+    assert_selects(
+        &[
+            MANIFEST,
+            ("src/lib.rs", "pub mod d;\npub mod u;\npub mod other;\n"),
+            OTHER,
+            ("src/d.rs", &definition),
+            ("src/u.rs", "use crate::d::m;\npub const T: &str = m!();\n"),
+            ("data.txt", "one\n"),
+        ],
+        "data.txt",
+        "src/u.rs",
+    );
+}
+
+const EXPORTED_LOAD: (&str, &str) = (
+    "src/d.rs",
+    "#[macro_export]\nmacro_rules! load {\n    ($k:expr) => {\n        (include_str!(\"real.txt\"), $k)\n    };\n}\n",
+);
+
+fn alias_in_another_scope_fixture(b: &str) -> [(&str, &str); 6] {
+    [
+        MANIFEST,
+        ("src/lib.rs", "mod d;\nmod b;\n"),
+        EXPORTED_LOAD,
+        ("src/b.rs", b),
+        ("src/real.txt", "one\n"),
+        ("src/x.txt", "x\n"),
+    ]
+}
+
+#[test]
+fn a_call_of_a_macro_with_the_name_of_an_include_alias_in_another_module_selects_the_caller() {
+    let fixture = alias_in_another_scope_fixture(
+        "pub mod m {\n    use std::include_str as load;\n    pub const A: &str = load!(\"x.txt\");\n}\npub mod n {\n    use crate::load;\n    pub const B: (&str, &str) = load!(\"k\");\n}\n",
+    );
+    assert_selects(&fixture, "src/real.txt", "src/b.rs");
+}
+
+#[test]
+fn a_call_of_a_macro_with_the_name_of_an_include_alias_in_a_function_body_selects_the_caller() {
+    let fixture = alias_in_another_scope_fixture(
+        "pub mod m {\n    pub fn a() -> &'static str {\n        use std::include_str as load;\n        load!(\"x.txt\")\n    }\n}\npub mod n {\n    use crate::load;\n    pub const B: (&str, &str) = load!(\"k\");\n}\n",
+    );
+    assert_selects(&fixture, "src/real.txt", "src/b.rs");
+}
+
+#[test]
+fn a_module_with_a_cfg_attr_path_in_an_included_file_selects_the_including_file() {
+    assert_selects(
+        &[
+            MANIFEST,
+            ("src/lib.rs", "include!(\"gen/a.rs\");\npub mod other;\n"),
+            OTHER,
+            (
+                "src/gen/a.rs",
+                "#[cfg_attr(feature = \"alt\", path = \"alt.rs\")]\nmod child;\n",
+            ),
+            ("src/gen/child.rs", "pub fn f() {}\n"),
+            ("src/gen/a/child.rs", "pub fn f() {}\n"),
+            ("src/gen/alt.rs", "pub fn f() {}\n"),
+        ],
+        "src/gen/child.rs",
+        "src/lib.rs",
     );
 }
