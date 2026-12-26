@@ -1316,7 +1316,10 @@ fn is_type_position(tokens: &[Token], start: usize, after: usize) -> bool {
                     position -= 2;
                 }
             }
-            Token::Punct(text) => return matches!(text.as_str(), ":" | "->"),
+            Token::Punct(text) if text == ">" => {
+                return position >= 2 && is_punct(tokens.get(position - 2), "-");
+            }
+            Token::Punct(text) => return text == ":",
             _ => return false,
         }
     }

@@ -661,6 +661,21 @@ fn a_public_type_alias_of_a_file_type_keeps_the_dependent_member() {
 }
 
 #[test]
+fn a_file_type_in_the_type_of_a_parameter_a_field_or_a_return_value_does_not_keep_an_unrelated_member() {
+    for source in [
+        "fn go(f: std::fs::File) -> usize {\n    let _ = f;\n    0\n}",
+        "use std::fs::File;\nfn go(f: &mut File, n: usize) -> usize {\n    let _ = f;\n    n\n}",
+        "use std::fs::File;\nstruct W {\n    file: Option<File>,\n}",
+        "use std::fs::File;\nfn make() -> std::io::Result<File> {\n    unimplemented!()\n}",
+        "use std::fs::OpenOptions as O;\nfn go(o: &O) -> bool {\n    let _ = o;\n    true\n}",
+        "fn go() {\n    assert!(std::fs::File::open(\"data.txt\").is_err());\n}",
+    ] {
+        let files = lock_reader_in_c(&format!("{source}\n\n#[test]\nfn t() {{}}"));
+        assert_dropped_in_both_tasks(files, "c/src/lib.rs");
+    }
+}
+
+#[test]
 fn a_member_that_main_keeps_for_its_version_read_stays_kept_with_a_seek_re_export() {
     let files = with(
         workspace(),
