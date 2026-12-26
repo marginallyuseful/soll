@@ -31,6 +31,15 @@ fn write_all(root: &Path, files: &[(&str, &str)]) {
 }
 
 fn repo_with_deleted(files: &[(&str, &str)], deleted: &[&str]) -> TempDir {
+    let dir = committed_repo(files);
+    for path in deleted {
+        git(dir.path(), &["rm", "-q", path]);
+    }
+    git(dir.path(), &["commit", "-m", "delete"]);
+    dir
+}
+
+fn committed_repo(files: &[(&str, &str)]) -> TempDir {
     let dir = TempDir::new().expect("create temp dir");
     let root = dir.path();
     git(root, &["init", "--initial-branch=main"]);
@@ -54,23 +63,17 @@ fn repo_with_deleted(files: &[(&str, &str)], deleted: &[&str]) -> TempDir {
     write_all(root, files);
     git(root, &["add", "."]);
     git(root, &["commit", "-m", "base"]);
-    for path in deleted {
-        git(root, &["rm", "-q", path]);
-    }
-    git(root, &["commit", "-m", "delete"]);
     dir
 }
 
 fn affected_since_base(root: &Path) -> BTreeSet<String> {
+    affected(root, &["--base", "HEAD~1"])
+}
+
+fn affected(root: &Path, args: &[&str]) -> BTreeSet<String> {
     let output = Command::new(env!("CARGO_BIN_EXE_soll"))
-        .args([
-            "affected",
-            "--no-cache",
-            "--base",
-            "HEAD~1",
-            "--task",
-            "test",
-        ])
+        .args(["affected", "--no-cache", "--task", "test"])
+        .args(args)
         .current_dir(root)
         .output()
         .expect("spawn soll binary");
@@ -90,7 +93,10 @@ fn affected_since_base(root: &Path) -> BTreeSet<String> {
 }
 
 fn assert_selects_app_only(repo: &TempDir) {
-    let files = affected_since_base(repo.path());
+    assert_app_only(affected_since_base(repo.path()));
+}
+
+fn assert_app_only(files: BTreeSet<String>) {
     assert!(
         files.contains(APP_TEST),
         "the deleted base must select {APP_TEST}; selected: {files:?}"
@@ -158,4 +164,78 @@ fn deleted_package_name_extends_base_selects_the_test() {
         &["packages/tsconfig/base.json"],
     );
     assert_selects_app_only(&repo);
+}
+
+#[test]
+fn renamed_extends_base_selects_the_test() {
+    let repo = committed_repo(&[
+        ("config/mid.json", r#"{"compilerOptions":{"strict":true}}"#),
+        (
+            "packages/app/tsconfig.json",
+            r#"{"extends":"../../config/mid.json"}"#,
+        ),
+    ]);
+    git(repo.path(), &["mv", "config/mid.json", "config/moved.json"]);
+    git(repo.path(), &["commit", "-m", "rename"]);
+    assert_selects_app_only(&repo);
+}
+
+#[test]
+fn deleted_base_in_extends_array_selects_the_test() {
+    let repo = repo_with_deleted(
+        &[
+            ("config/a.json", r#"{"compilerOptions":{"strict":true}}"#),
+            ("config/b.json", r#"{"compilerOptions":{"noEmit":true}}"#),
+            (
+                "packages/app/tsconfig.json",
+                r#"{"extends":["../../config/a.json","../../config/b.json"]}"#,
+            ),
+        ],
+        &["config/b.json"],
+    );
+    assert_selects_app_only(&repo);
+}
+
+#[test]
+fn deleted_extends_base_named_without_json_selects_the_test() {
+    let repo = repo_with_deleted(
+        &[
+            ("config/mid.json", r#"{"compilerOptions":{"strict":true}}"#),
+            (
+                "packages/app/tsconfig.json",
+                r#"{"extends":"../../config/mid"}"#,
+            ),
+        ],
+        &["config/mid.json"],
+    );
+    assert_selects_app_only(&repo);
+}
+
+#[test]
+fn deleted_extensionless_base_next_to_its_json_twin_selects_the_test() {
+    let repo = repo_with_deleted(
+        &[
+            ("config/base", r#"{"compilerOptions":{"strict":true}}"#),
+            ("config/base.json", r#"{"compilerOptions":{"noEmit":true}}"#),
+            (
+                "packages/app/tsconfig.json",
+                r#"{"extends":"../../config/base"}"#,
+            ),
+        ],
+        &["config/base"],
+    );
+    assert_selects_app_only(&repo);
+}
+
+#[test]
+fn deleted_base_named_through_changed_selects_the_test() {
+    let repo = committed_repo(&[
+        ("config/mid.json", r#"{"compilerOptions":{"strict":true}}"#),
+        (
+            "packages/app/tsconfig.json",
+            r#"{"extends":"../../config/mid.json"}"#,
+        ),
+    ]);
+    std::fs::remove_file(repo.path().join("config/mid.json")).unwrap();
+    assert_app_only(affected(repo.path(), &["--changed", "config/mid.json"]));
 }
