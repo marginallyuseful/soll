@@ -119,7 +119,7 @@ fn selection(path: &str, from: &str, to: &str) -> BTreeSet<String> {
     write(root, path, &before.replacen(from, to, 1));
 
     let output = Command::new(env!("CARGO_BIN_EXE_soll"))
-        .args(["affected", "--changed", path])
+        .args(["affected", "--base", "HEAD", "--changed", path])
         .current_dir(root)
         .output()
         .expect("spawn soll binary");

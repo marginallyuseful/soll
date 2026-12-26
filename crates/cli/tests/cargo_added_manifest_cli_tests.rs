@@ -60,7 +60,7 @@ fn repository_with_added_member_without(
 
 fn selected(repository: &TempDir) -> (BTreeSet<String>, String) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_soll"));
-    command.args(["affected", "--task", "test"]);
+    command.args(["affected", "--task", "test", "--base", "HEAD~1"]);
     if repository.path().join("Cargo.lock").exists() {
         command.args(["--changed", "Cargo.lock"]);
     }

@@ -22,6 +22,7 @@ fn run(edits: &[Edit]) -> Output {
         std::env::var("PATH").unwrap_or_default()
     );
     let mut command = Command::new(env!("CARGO_BIN_EXE_cargo-nextest-soll"));
+    command.args(["--base", "HEAD"]);
     for path in changed_paths(edits) {
         command.args(["--changed", path]);
     }

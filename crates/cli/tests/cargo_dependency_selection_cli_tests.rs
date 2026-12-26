@@ -23,7 +23,7 @@ fn run_without(omit: &[&str], edits: &[Edit]) -> Outcome {
 fn run_from(omit: &[&str], base_edits: &[Edit], edits: &[Edit]) -> Outcome {
     let repository = repository_from(None, omit, base_edits, edits);
     let mut command = Command::new(env!("CARGO_BIN_EXE_soll"));
-    command.args(["affected", "--task", "test"]);
+    command.args(["affected", "--task", "test", "--base", "HEAD"]);
     for path in changed_paths(edits) {
         command.args(["--changed", path]);
     }

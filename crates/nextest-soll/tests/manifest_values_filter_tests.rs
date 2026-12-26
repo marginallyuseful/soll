@@ -132,7 +132,7 @@ fn run_after_edit(path: &str, from: &str, to: &str) -> Output {
     );
 
     Command::new(env!("CARGO_BIN_EXE_cargo-nextest-soll"))
-        .args(["--changed", path])
+        .args(["--base", "HEAD", "--changed", path])
         .env("PATH", search_path)
         .current_dir(root)
         .output()
