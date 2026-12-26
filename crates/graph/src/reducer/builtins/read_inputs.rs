@@ -13,7 +13,7 @@ use soll_facts::custom::read_inputs::{
     PLAYWRIGHT_IMPORT, SCREENSHOT_MATCHER, SNAPSHOT_CONFIG, SNAPSHOT_MATCHER, TEST_INPUT_LITERALS,
     TEST_PATH_ARGUMENT_LITERALS, TEST_RUNTIME_KINDS, TEST_SCANS_PACKAGE, TYPE_CHECKER,
     TYPE_CHECKER_BUILD_PREFIX, TYPE_CHECKER_CWD_PREFIX, TYPE_CHECKER_OPEN,
-    TYPE_CHECKER_PROJECT_PREFIX, UNNAMED_SNAPSHOT,
+    TYPE_CHECKER_PROJECT_PREFIX, TYPE_CHECKER_SPREAD, UNNAMED_SNAPSHOT,
 };
 
 use soll_resolver::compiled_output::{is_compiled_script, CompiledOutputMap};
@@ -752,13 +752,7 @@ impl Resolver<'_> {
         }
     }
 
-    fn type_checker(
-        &self,
-        test: &TestInputs<'_>,
-        package: &str,
-        buffer: &mut String,
-        raw: &mut Targets,
-    ) {
+    fn type_checker(&self, test: &TestInputs<'_>, package: &str, raw: &mut Targets) {
         if !test.has_kind(TYPE_CHECKER) {
             return;
         }
@@ -766,13 +760,15 @@ impl Resolver<'_> {
         let mut files: Vec<String> = Vec::new();
         let projects: Vec<&str> = test.checker_projects().collect();
         let complete = !test.has_kind(TYPE_CHECKER_OPEN)
-            && self.project_inputs(test, &projects, package, buffer, &mut folders, &mut files);
+            && self.project_inputs(test, &projects, false, package, &mut folders, &mut files);
         if !complete {
             folders = vec![package.to_string()];
             files.clear();
+        } else if test.has_kind(TYPE_CHECKER_SPREAD) {
+            folders.push(package.to_string());
         }
         let builds: Vec<&str> = test.checker_builds().collect();
-        self.project_inputs(test, &builds, package, buffer, &mut folders, &mut files);
+        self.project_inputs(test, &builds, true, package, &mut folders, &mut files);
         let mut readable: Vec<FileId> = Vec::new();
         for file in &files {
             if let Some(id) = self.index.exact.get(file.as_str()) {
@@ -805,11 +801,12 @@ impl Resolver<'_> {
         &self,
         test: &TestInputs<'_>,
         projects: &[&str],
+        lenient: bool,
         package: &str,
-        buffer: &mut String,
         folders: &mut Vec<String>,
         files: &mut Vec<String>,
     ) -> bool {
+        let buffer = &mut String::new();
         let directory = parent(test.path);
         let mut working: Vec<String> = Vec::new();
         for cwd in test.checker_working_folders() {
@@ -830,10 +827,12 @@ impl Resolver<'_> {
             working.iter().map(String::as_str).collect()
         };
         let mut seen = 0;
+        let mut complete = true;
         for project in projects.iter().copied() {
             seen += 1;
             if project.is_empty() || project.starts_with('/') || project.contains("://") {
-                return false;
+                complete = false;
+                continue;
             }
             let mut found = false;
             for base in &bases {
@@ -849,16 +848,13 @@ impl Resolver<'_> {
                 if self.index.exact.contains_key(candidate.as_str()) {
                     found = true;
                     let mut visited: FxHashSet<String> = FxHashSet::default();
-                    if !self.config_inputs(&candidate, 0, &mut visited, folders, files) {
-                        return false;
-                    }
+                    complete &=
+                        self.config_inputs(&candidate, 0, &mut visited, lenient, folders, files);
                 }
             }
-            if !found {
-                return false;
-            }
+            complete &= found;
         }
-        seen > 0
+        seen > 0 && complete
     }
 
     fn config_inputs(
@@ -866,6 +862,7 @@ impl Resolver<'_> {
         config: &str,
         depth: usize,
         visited: &mut FxHashSet<String>,
+        lenient: bool,
         folders: &mut Vec<String>,
         files: &mut Vec<String>,
     ) -> bool {
@@ -879,21 +876,8 @@ impl Resolver<'_> {
         let Some(settings) = self.read_config(config) else {
             return false;
         };
-        let mut chain = vec![(config.to_string(), settings)];
-        while let Some(extends) = chain.last().and_then(|(_, value)| value.get("extends")) {
-            let directory = parent(&chain[chain.len() - 1].0).to_string();
-            let Some(next) = self.extended_config(&directory, extends) else {
-                return false;
-            };
-            if chain.len() > MAX_CONFIG_DEPTH || chain.iter().any(|(path, _)| *path == next) {
-                return false;
-            }
-            files.push(next.clone());
-            let Some(value) = self.read_config(&next) else {
-                return false;
-            };
-            chain.push((next, value));
-        }
+        let mut chain = vec![(config.to_string(), settings.clone())];
+        let mut complete = self.base_configs(config, &settings, 0, lenient, &mut chain, files);
         let mut buffer = String::new();
         let mut has_roots = false;
         for (key, is_include) in [("include", true), ("files", false)] {
@@ -904,22 +888,33 @@ impl Resolver<'_> {
                 continue;
             };
             let Some(entries) = value.as_array() else {
-                return false;
+                complete = false;
+                continue;
             };
             has_roots = true;
             for entry in entries {
                 let Some(entry) = entry.as_str() else {
-                    return false;
+                    complete = false;
+                    continue;
                 };
-                let (base, entry) = match entry.strip_prefix(CONFIG_DIR) {
-                    Some(rest) if rest.is_empty() || rest.starts_with('/') => {
-                        (parent(config), rest)
+                let configured = entry.strip_prefix(CONFIG_DIR);
+                if configured.is_none() && entry.contains("${") {
+                    folders.push(parent(config).to_string());
+                }
+                let (base, relative) = match configured {
+                    Some(rest) => (parent(config), rest),
+                    None => (parent(path), entry),
+                };
+                if configured.is_some() && normalize_into(&mut buffer, parent(path), entry) {
+                    if self.index.directories.contains(buffer.as_str()) {
+                        folders.push(buffer.clone());
+                    } else if self.index.exact.contains_key(buffer.as_str()) {
+                        files.push(buffer.clone());
                     }
-                    _ if entry.contains("${") => return false,
-                    _ => (parent(path), entry),
-                };
-                let Some(root) = config_root(&mut buffer, base, entry, is_include) else {
-                    return false;
+                }
+                let Some(root) = config_root(&mut buffer, base, relative, is_include) else {
+                    complete = false;
+                    continue;
                 };
                 if root.is_empty() || self.index.directories.contains(root.as_str()) {
                     folders.push(root);
@@ -931,43 +926,101 @@ impl Resolver<'_> {
         if !has_roots {
             folders.push(parent(config).to_string());
         }
-        let Some(references) = chain[0].1.get("references") else {
-            return true;
+        let Some(references) = settings.get("references") else {
+            return complete;
         };
         let Some(references) = references.as_array() else {
             return false;
         };
         for reference in references {
             let Some(path) = reference.get("path").and_then(serde_json::Value::as_str) else {
-                return false;
+                complete = false;
+                continue;
             };
             if !normalize_into(&mut buffer, parent(config), path) {
-                return false;
+                complete = false;
+                continue;
             }
             let target = if buffer.is_empty() || self.index.directories.contains(buffer.as_str()) {
                 join_config(&buffer, "tsconfig.json")
             } else {
                 buffer.clone()
             };
-            if !self.index.exact.contains_key(target.as_str())
-                || !self.config_inputs(&target, depth + 1, visited, folders, files)
-            {
-                return false;
+            if !self.index.exact.contains_key(target.as_str()) {
+                complete = false;
+                continue;
             }
+            complete &= self.config_inputs(&target, depth + 1, visited, lenient, folders, files);
         }
-        true
+        complete
     }
 
-    fn extended_config(&self, directory: &str, extends: &serde_json::Value) -> Option<String> {
+    fn base_configs(
+        &self,
+        config: &str,
+        settings: &serde_json::Value,
+        depth: usize,
+        lenient: bool,
+        chain: &mut Vec<(String, serde_json::Value)>,
+        files: &mut Vec<String>,
+    ) -> bool {
+        let Some(extends) = settings.get("extends") else {
+            return true;
+        };
+        if depth > MAX_CONFIG_DEPTH {
+            return false;
+        }
+        let entries: Vec<&serde_json::Value> = match extends.as_array() {
+            Some(entries) if lenient => entries.iter().rev().collect(),
+            Some(_) => return false,
+            None => vec![extends],
+        };
+        let mut complete = true;
+        for entry in entries {
+            let Some(next) = self.extended_config(parent(config), entry, lenient) else {
+                complete = false;
+                continue;
+            };
+            if chain.iter().any(|(path, _)| *path == next) {
+                continue;
+            }
+            files.push(next.clone());
+            let Some(value) = self.read_config(&next) else {
+                complete = false;
+                continue;
+            };
+            chain.push((next.clone(), value.clone()));
+            complete &= self.base_configs(&next, &value, depth + 1, lenient, chain, files);
+        }
+        complete
+    }
+
+    fn extended_config(
+        &self,
+        directory: &str,
+        extends: &serde_json::Value,
+        lenient: bool,
+    ) -> Option<String> {
         let path = extends.as_str()?;
         let mut buffer = String::new();
-        if !path.starts_with('.') || !normalize_into(&mut buffer, directory, path) {
-            return None;
+        let mut targets: Vec<String> = Vec::new();
+        if path.starts_with('.') {
+            if normalize_into(&mut buffer, directory, path) {
+                targets.push(buffer.clone());
+            }
+        } else if lenient {
+            for (_, package, rest) in self.packages.matches(path) {
+                if normalize_into(&mut buffer, package, rest) {
+                    targets.push(buffer.clone());
+                }
+            }
         }
-        let with_extension = format!("{buffer}.json");
-        [buffer, with_extension]
-            .into_iter()
-            .find(|candidate| self.index.exact.contains_key(candidate.as_str()))
+        targets.into_iter().find_map(|target| {
+            let with_extension = format!("{target}.json");
+            [target, with_extension]
+                .into_iter()
+                .find(|candidate| self.index.exact.contains_key(candidate.as_str()))
+        })
     }
 
     fn read_config(&self, path: &str) -> Option<serde_json::Value> {
@@ -1082,7 +1135,7 @@ impl Resolver<'_> {
         self.screenshots(test, &mut scratch.raw);
         self.configured_screenshots(test, &mut scratch.buffer, &mut scratch.raw);
         self.image_snapshots(test, package, &mut scratch.buffer, &mut scratch.raw);
-        self.type_checker(test, package, &mut scratch.buffer, &mut scratch.raw);
+        self.type_checker(test, package, &mut scratch.raw);
         if test.scans_package {
             let scope = if package.is_empty() {
                 directory

@@ -74,6 +74,9 @@ pub const TYPE_CHECKER: &str = "type_checker";
 /// A type checker call without a literal project, or with an argument or option that is not a literal.
 pub const TYPE_CHECKER_OPEN: &str = "type_checker_open";
 
+/// A type checker call whose options object has a spread, so the options can change the `cwd`.
+pub const TYPE_CHECKER_SPREAD: &str = "type_checker_spread";
+
 /// Path literals of a source module that start at the module itself, as in
 /// `join(import.meta.dirname, "..", "db")` or `new URL("../db", import.meta.url)`.
 pub const MODULE_ANCHORED_LITERALS: AnnotationKey<Vec<String>> =
@@ -365,6 +368,7 @@ fn collect_helper_kinds(source: &str, program: &Program<'_>, output: &mut Collec
     visitor.kinds.retain(|kind| {
         kind != TYPE_CHECKER
             && kind != TYPE_CHECKER_OPEN
+            && kind != TYPE_CHECKER_SPREAD
             && !kind.starts_with(TYPE_CHECKER_PROJECT_PREFIX)
             && !kind.starts_with(TYPE_CHECKER_BUILD_PREFIX)
             && !kind.starts_with(TYPE_CHECKER_CWD_PREFIX)
@@ -523,8 +527,7 @@ impl InputVisitor {
                 continue;
             }
             if has_spread(option) {
-                self.kinds.insert(TYPE_CHECKER_OPEN.to_string());
-                continue;
+                self.kinds.insert(TYPE_CHECKER_SPREAD.to_string());
             }
             let Some(value) = object_property(option, "cwd") else {
                 continue;
