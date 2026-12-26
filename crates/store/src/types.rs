@@ -158,9 +158,15 @@ use serde::{Deserialize, Serialize};
 ///   FACTS_EXTRACTION_VERSION is 30. Facts and graphs of v60 are discarded.
 /// - v62: A Playwright spec has an edge to the config that names its test directory. Graphs of
 ///   v61 are discarded.
-/// - v63: A Sass file with `meta.load-css($url: ...)` or `meta.load_css(...)` has the load
-///   specifier in `stylesheet.loads`. Facts and graphs of v62 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 63;
+/// - v63: The Jest extension order also applies to a repository with a dependency on a package that
+///   runs Jest (`react-scripts`, `@craco/craco`, `@nx/jest`, `@swc/jest`, `@angular-builders/jest`,
+///   `@react-native/jest-preset`) and to a `package.json` that starts with a byte order mark. Each
+///   name that turned the order on before still turns it on. Graphs of v62 are discarded.
+/// - v64: A graph has an edge from an imported symlink to its target inside the repository.
+///   Graphs of v63 are discarded. Facts do not change, so FACTS_EXTRACTION_VERSION stays 30.
+/// - v65: A Sass file with `meta.load-css($url: ...)` or `meta.load_css(...)` has the load
+///   specifier in `stylesheet.loads`. Facts and graphs of v64 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 65;
 
 /// A single key-value annotation entry in the cached format.
 ///
