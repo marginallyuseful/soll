@@ -31,10 +31,10 @@ use crate::custom::traits::{
 pub const VITEST_CONFIG: AnnotationKey<soll_vitest_config::VitestConfig> =
     AnnotationKey::new("vitest_config", TypeTag::VitestConfig);
 
-/// Typed annotation key for Vitest workspace configuration extracted from `vitest.workspace.*` files.
 pub const VITE_CONFIG_ALIASES: AnnotationKey<soll_vitest_config::VitestConfig> =
     AnnotationKey::new("vite_config_aliases", TypeTag::VitestConfig);
 
+/// Typed annotation key for Vitest workspace configuration extracted from `vitest.workspace.*` files.
 pub const VITEST_WORKSPACE: AnnotationKey<soll_vitest_config::VitestWorkspace> =
     AnnotationKey::new("vitest_workspace", TypeTag::VitestWorkspace);
 

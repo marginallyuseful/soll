@@ -55,13 +55,24 @@ impl VitestAliasCache {
     fn is_empty(&self) -> bool {
         self.configs.is_empty() && self.vite_configs.is_empty()
     }
+
+    /// Finds the alias map for the closest vitest config to `file_path`.
+    ///
+    /// Walks up the directory hierarchy of `file_path` and returns the first
+    /// config whose `config_dir` is a prefix of (or equal to) the file's
+    /// parent directory. Falls back to root-level config if none match.
+    fn find_aliases_for(&self, file_path: &str) -> Option<&AliasMap> {
+        if self.configs.len() == 1 {
+            // Single config — skip directory walking.
+            return Some(&self.configs[0].alias_map);
+        }
+
+        find_enclosing(&self.configs, file_path).map(|cfg| &cfg.alias_map)
+    }
 }
 
-fn find_closest<'a>(configs: &'a [ConfigAliases], file_path: &str) -> Option<&'a ConfigAliases> {
-    if configs.len() == 1 {
-        return Some(&configs[0]);
-    }
-
+/// Finds the closest config whose directory contains `file_path`.
+fn find_enclosing<'a>(configs: &'a [ConfigAliases], file_path: &str) -> Option<&'a ConfigAliases> {
     let mut dir = parent_dir(file_path);
     loop {
         if let Some(cfg) = configs.iter().find(|c| c.config_dir == dir) {
@@ -144,22 +155,85 @@ impl SpecifierReducer for VitestAliasReducer {
             from_file.to_str().unwrap_or("").to_owned()
         };
 
-        let matches: Vec<(AliasMap, String)> = [&cache.configs, &cache.vite_configs]
-            .into_iter()
-            .filter_map(|configs| find_closest(configs, &from_rel))
-            .map(|cfg| (cfg.alias_map.clone(), cfg.config_dir.clone()))
-            .collect();
+        // Find the closest config's alias map for this file.
+        let alias_map = match cache.find_aliases_for(&from_rel) {
+            Some(map) => map.clone(),
+            None => {
+                ctx.reducer_cache.insert(cache);
+                return SpecifierResolution::Skip;
+            }
+        };
+
+        // Attempt alias resolution.
+        let rewritten = match alias_map.resolve(specifier) {
+            Some(rewritten) => rewritten,
+            None => {
+                ctx.reducer_cache.insert(cache);
+                return SpecifierResolution::Skip;
+            }
+        };
+
+        // Persist the cache before attempting resolution.
         ctx.reducer_cache.insert(cache);
 
-        for (alias_map, config_dir) in matches {
-            let Some(rewritten) = alias_map.resolve(specifier) else {
-                continue;
-            };
-            if let Some(file_id) = resolve_rewritten(&rewritten, &from_rel, &config_dir, ctx) {
-                return SpecifierResolution::Resolved { file_id };
+        match probe_alias_target(&rewritten, ctx) {
+            Some(file_id) => SpecifierResolution::Resolved { file_id },
+            None => SpecifierResolution::Skip,
+        }
+    }
+
+    fn adds_edges_beside_any_resolution(&self) -> bool {
+        true
+    }
+
+    fn extra_resolutions(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        ctx: &mut ReducerContext<'_>,
+    ) -> Vec<FileId> {
+        if is_relative_specifier(specifier) {
+            return Vec::new();
+        }
+        let cache = ctx
+            .reducer_cache
+            .get::<VitestAliasCache>()
+            .cloned()
+            .unwrap_or_else(|| build_alias_cache(ctx));
+        let from_rel = root_relative(from_file, ctx);
+        let candidates: Vec<(String, String, bool)> =
+            [(&cache.configs, false), (&cache.vite_configs, true)]
+                .into_iter()
+                .filter_map(|(configs, reads_literal_path)| {
+                    let config = find_enclosing(configs, &from_rel)?;
+                    let rewritten = config.alias_map.resolve(specifier)?;
+                    Some((rewritten, config.config_dir.clone(), reads_literal_path))
+                })
+                .collect();
+        ctx.reducer_cache.insert(cache);
+
+        for (rewritten, config_dir, reads_literal_path) in candidates {
+            if let Some(file_id) =
+                resolve_rewritten(&rewritten, &from_rel, &config_dir, reads_literal_path, ctx)
+            {
+                return vec![file_id];
             }
         }
-        SpecifierResolution::Skip
+        Vec::new()
+    }
+}
+
+fn is_relative_specifier(specifier: &str) -> bool {
+    specifier.starts_with("./") || specifier.starts_with("../") || specifier == "."
+}
+
+fn root_relative(from_file: &Path, ctx: &ReducerContext<'_>) -> String {
+    if from_file.is_absolute() {
+        RootRelativePath::from_absolute(from_file, ctx.root)
+            .map(|r| r.as_str().to_owned())
+            .unwrap_or_default()
+    } else {
+        from_file.to_str().unwrap_or("").to_owned()
     }
 }
 
@@ -167,45 +241,40 @@ fn resolve_rewritten(
     rewritten: &str,
     from_rel: &str,
     config_dir: &str,
+    reads_literal_path: bool,
     ctx: &mut ReducerContext<'_>,
 ) -> Option<FileId> {
-    if let Some(file_id) = probe_alias_target(rewritten, ctx) {
-        return Some(file_id);
-    }
     if !is_relative(rewritten) {
-        return None;
+        return if reads_literal_path {
+            probe_alias_target(rewritten, ctx)
+        } else {
+            None
+        };
     }
     [parent_dir(from_rel), config_dir]
         .into_iter()
-        .find_map(|dir| probe_alias_target(&join_relative(dir, rewritten), ctx))
+        .find_map(|dir| probe_alias_target(&join_relative(dir, rewritten)?, ctx))
 }
 
 fn is_relative(path: &str) -> bool {
     path.starts_with("./") || path.starts_with("../") || path == "." || path == ".."
 }
 
-fn join_relative(dir: &str, relative: &str) -> String {
-    let joined = if dir.is_empty() {
-        relative.to_owned()
-    } else {
-        format!("{dir}/{relative}")
-    };
+fn join_relative(dir: &str, relative: &str) -> Option<String> {
     let mut parts: Vec<&str> = Vec::new();
-    for part in joined.split('/') {
+    for part in dir.split('/').chain(relative.split('/')) {
         match part {
             "" | "." => {}
             ".." => {
-                parts.pop();
+                parts.pop()?;
             }
             other => parts.push(other),
         }
     }
-    parts.join("/")
+    Some(parts.join("/"))
 }
 
 fn probe_alias_target(rewritten: &str, ctx: &mut ReducerContext<'_>) -> Option<FileId> {
-    // Try to resolve the rewritten specifier to a known file.
-    // First: direct lookup by exact path.
     if let Some(id) = ctx.interner.lookup(rewritten) {
         let file_id = FileId(id);
         if ctx.graph.node(file_id).is_some() {
@@ -213,29 +282,24 @@ fn probe_alias_target(rewritten: &str, ctx: &mut ReducerContext<'_>) -> Option<F
         }
     }
 
-    // Extension probing: try index, file_set, then VFS (same cascade as
-    // TsconfigPathsReducer) so alias resolution works in all pipeline modes.
     let abs_candidate = ctx.root.join(rewritten);
     if let Some(idx) = ctx.extension_index {
         if let Some(probed) =
             soll_resolver::extension_probing::probe_extensions_with_index(rewritten, idx)
         {
-            let probed_id = FileId::new(ctx.interner.intern(probed));
-            return Some(probed_id);
+            return Some(FileId::new(ctx.interner.intern(probed)));
         }
     } else if let Some(set) = ctx.file_set {
         if let Some(probed) =
             soll_resolver::extension_probing::probe_extensions_with_set(rewritten, set)
         {
-            let probed_id = FileId::new(ctx.interner.intern(&probed));
-            return Some(probed_id);
+            return Some(FileId::new(ctx.interner.intern(&probed)));
         }
     } else if let Some(resolved_path) =
         soll_resolver::extension_probing::probe_extensions(&abs_candidate, ctx.vfs)
     {
         if let Some(rel) = RootRelativePath::from_absolute(&resolved_path, ctx.root) {
-            let file_id = FileId::from_root_relative(&rel, ctx.interner);
-            return Some(file_id);
+            return Some(FileId::from_root_relative(&rel, ctx.interner));
         }
     }
 

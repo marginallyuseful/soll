@@ -550,3 +550,45 @@ fn warm_run_after_an_edit_of_a_vite_config_alias_selects_the_new_target() {
 fn warm_run_after_an_edit_of_a_vitest_config_alias_selects_the_new_target() {
     warm_run_after_an_edit_of_a_config_alias("vitest.config.ts");
 }
+
+fn sorted(mut edges: Vec<(String, String)>) -> Vec<(String, String)> {
+    edges.sort();
+    edges
+}
+
+#[test]
+fn edge_of_main_stays_next_to_the_edge_of_a_vite_alias() {
+    let repository = repository(&[
+        ("package.json", "{\"name\":\"root\",\"private\":true}\n"),
+        ("tsconfig.json", TSCONFIG_PATHS),
+        ("vite.config.ts", &alias_config("'@': './lib'")),
+        ("src/utils.ts", EXPORT_X),
+        ("lib/utils.ts", "export const x = 2;\n"),
+        ("test/a.test.ts", IMPORT_UTILS),
+    ]);
+    assert_eq!(
+        sorted(targets(repository.path(), "test/a.test.ts", "@/utils")),
+        vec![
+            ("lib/utils.ts".to_owned(), "Resolved".to_owned()),
+            ("src/utils.ts".to_owned(), "Resolved".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn edge_of_a_vitest_alias_stays_next_to_the_edge_of_a_vite_alias() {
+    let repository = repository(&[
+        ("vitest.config.ts", &alias_config("'@': 'src'")),
+        ("vite.config.ts", &alias_config("'@': './lib'")),
+        ("src/utils.ts", EXPORT_X),
+        ("lib/utils.ts", "export const x = 2;\n"),
+        ("test/a.test.ts", IMPORT_UTILS),
+    ]);
+    assert_eq!(
+        sorted(targets(repository.path(), "test/a.test.ts", "@/utils")),
+        vec![
+            ("lib/utils.ts".to_owned(), "Resolved".to_owned()),
+            ("src/utils.ts".to_owned(), "Resolved".to_owned()),
+        ]
+    );
+}
