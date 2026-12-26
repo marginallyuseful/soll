@@ -257,7 +257,14 @@ fn spec_edges(
 }
 
 fn has_spec_below(spec_paths: &[String], dir: &str) -> bool {
-    spec_paths.iter().any(|path| is_under(path, dir))
+    spec_paths
+        .iter()
+        .any(|path| is_spec_file_name(path) && is_under(path, dir))
+}
+
+fn is_spec_file_name(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.contains(".spec.") || name.contains(".test.")
 }
 
 fn directory_of(path: &str) -> String {

@@ -101,7 +101,21 @@ fn config_project(expr: &Expression<'_>) -> Option<ExtractedProject> {
     )?;
     append_missing(&mut project.config.include, &default_include());
     project.config.exclude = default_exclude();
+    clear_aliases(&mut project.config);
+    if !project.config.projects.is_empty() {
+        let mut own = empty_config();
+        own.include = project.config.include.clone();
+        project.config.projects.insert(0, own);
+    }
     Some(project)
+}
+
+fn clear_aliases(config: &mut VitestConfig) {
+    config.resolve_aliases.clear();
+    config.test_aliases.clear();
+    for project in &mut config.projects {
+        clear_aliases(project);
+    }
 }
 
 fn is_merge_config(callee: &Expression<'_>) -> bool {
