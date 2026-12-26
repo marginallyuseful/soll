@@ -1274,3 +1274,15 @@ fn relative_import_folder_cli_own_jsx_file_for_a_js_specifier_keeps_the_root_fil
         "x.js",
     );
 }
+
+#[test]
+fn relative_import_folder_cli_own_index_file_keeps_the_root_file() {
+    assert_root_file_change_selects_the_importer(
+        &[
+            ("src/x/index.ts", "export const x = 'own';\n"),
+            ("x", "export const x = 'root';\n"),
+        ],
+        "./x",
+        "x",
+    );
+}

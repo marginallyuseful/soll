@@ -75,8 +75,7 @@ fn is_next_to_importer(target: &str, resolved: &str) -> bool {
         return true;
     }
     if let Some(rest) = target.strip_prefix(resolved) {
-        let added_extension = rest.starts_with('.') && !rest.contains('/');
-        if added_extension || rest.starts_with("/index.") {
+        if rest.starts_with('.') && !rest.contains('/') {
             return true;
         }
     }
