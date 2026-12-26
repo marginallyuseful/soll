@@ -448,11 +448,18 @@ impl SpecifierReducer for RustReducer {
         let Some(candidate) = self.main_candidate(&request, ctx) else {
             return SpecifierResolution::Unresolved;
         };
-        for path_override in &request.path_overrides {
-            let resolution =
-                self.resolve_candidate(&request, path_override.as_deref(), &candidate, ctx);
-            if resolution != SpecifierResolution::Unresolved {
-                return resolution;
+        for folder in self.module_folders(&request, ctx) {
+            for path_override in &request.path_overrides {
+                let resolution = self.resolve_candidate(
+                    &request,
+                    path_override.as_deref(),
+                    &candidate,
+                    folder,
+                    ctx,
+                );
+                if resolution != SpecifierResolution::Unresolved {
+                    return resolution;
+                }
             }
         }
         SpecifierResolution::Unresolved
@@ -468,7 +475,8 @@ impl SpecifierReducer for RustReducer {
             return Vec::new();
         };
         let mut candidates = Vec::new();
-        if request.path_overrides.len() > 1 {
+        let folders = self.module_folders(&request, ctx);
+        if request.path_overrides.len() > 1 || folders.len() > 1 {
             candidates.extend(self.main_candidate(&request, ctx));
         }
         if self.mode == LookupMode::Additive {
@@ -477,12 +485,18 @@ impl SpecifierReducer for RustReducer {
         }
         let mut found: Vec<FileId> = Vec::new();
         for candidate in &candidates {
-            for path_override in &request.path_overrides {
-                if let SpecifierResolution::Resolved { file_id } =
-                    self.resolve_candidate(&request, path_override.as_deref(), candidate, ctx)
-                {
-                    if !found.contains(&file_id) {
-                        found.push(file_id);
+            for &folder in &folders {
+                for path_override in &request.path_overrides {
+                    if let SpecifierResolution::Resolved { file_id } = self.resolve_candidate(
+                        &request,
+                        path_override.as_deref(),
+                        candidate,
+                        folder,
+                        ctx,
+                    ) {
+                        if !found.contains(&file_id) {
+                            found.push(file_id);
+                        }
                     }
                 }
             }
@@ -503,6 +517,12 @@ struct Request {
 struct Candidate {
     info: Arc<CrateInfo>,
     workspace_crates: Arc<HashMap<String, PathBuf>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModuleFolder {
+    OfDeclaringFile,
+    OfLoadingFile,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -674,13 +694,31 @@ impl RustReducer {
         .pop()
     }
 
+    fn path_loaded_files(&self, ctx: &ReducerContext<'_>) -> &Arc<HashSet<PathBuf>> {
+        self.path_loaded_files
+            .get_or_init(|| Arc::new(path_loaded_files(ctx.root, ctx.facts)))
+    }
+
+    fn module_folders(&self, request: &Request, ctx: &ReducerContext<'_>) -> Vec<ModuleFolder> {
+        let mut folders = vec![ModuleFolder::OfDeclaringFile];
+        if self.path_loaded_files(ctx).contains(&request.from_abs) {
+            folders.push(ModuleFolder::OfLoadingFile);
+        }
+        folders
+    }
+
     fn resolve_candidate(
         &self,
         request: &Request,
         path_override: Option<&str>,
         candidate: &Candidate,
+        folder: ModuleFolder,
         ctx: &mut ReducerContext<'_>,
     ) -> SpecifierResolution {
+        let path_loaded_files = match folder {
+            ModuleFolder::OfDeclaringFile => Arc::default(),
+            ModuleFolder::OfLoadingFile => Arc::clone(self.path_loaded_files(ctx)),
+        };
         let resolver = RustResolver::new(
             candidate.info.crate_root.clone(),
             candidate.info.crate_src_dir.clone(),
@@ -688,10 +726,7 @@ impl RustReducer {
             DepScope::Prod,
         )
         .with_target_roots(candidate.info.target_roots.clone())
-        .with_path_loaded_files(Arc::clone(
-            self.path_loaded_files
-                .get_or_init(|| Arc::new(path_loaded_files(ctx.root, ctx.facts))),
-        ));
+        .with_path_loaded_files(path_loaded_files);
 
         match resolver.resolve_with_kind(
             &request.module_path,
