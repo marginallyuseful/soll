@@ -96,10 +96,6 @@ error_codes! {
     /// specifiers when `file-relative` is disabled). The diagnostic message
     /// names the provision and suggests the corresponding `soll.toml` change.
     ProvisionAvailable,
-    /// A `run` step of a workflow names a script that no file has.
-    ///
-    /// The step starts a `./` path or gives a script to `bash`, `sh`, `node` or
-    /// `python`. The CLI lists it as a warning.
     MissingRunFile,
 }
 

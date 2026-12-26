@@ -46,17 +46,9 @@ pub const GHA_NEEDS_GRAPH: AnnotationKey<HashMap<String, Vec<String>>> =
 pub const GHA_JOB_USES: AnnotationKey<HashMap<String, Vec<String>>> =
     AnnotationKey::new("gha.job_uses", TypeTag::HashMapStringVecString);
 
-/// Typed annotation key for the specifiers that only a `run:` command names.
-///
-/// A `uses:` reference with the same specifier is not in the list. The graph
-/// build drops these imports when the `gha` plugin is off.
 pub const GHA_RUN_TOKENS: AnnotationKey<Vec<String>> =
     AnnotationKey::new("gha.run_tokens", TypeTag::VecString);
 
-/// Typed annotation key for the run tokens that name a script on purpose.
-///
-/// The list has the tokens that start with `./` as a command word and the script
-/// argument of `bash`, `sh`, `node` and `python`. It is a subset of [`GHA_RUN_TOKENS`].
 pub const GHA_RUN_NAMED: AnnotationKey<Vec<String>> =
     AnnotationKey::new("gha.run_named", TypeTag::VecString);
 

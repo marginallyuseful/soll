@@ -52,7 +52,6 @@ impl PluginEntry {
         }
     }
 
-    /// Returns `true` when the entry disables the plugin or sets its feature `enabled` to `false`.
     pub fn is_switched_off(&self) -> bool {
         !self.is_enabled()
             || self
