@@ -545,7 +545,7 @@ pub fn collect_facts(
 /// graph of its commit. The source hash that protects them is absent when
 /// `source-versioned = false`, so the blob fingerprint, the manifest config
 /// hash and the graph invalidation key include this version.
-pub const FACTS_EXTRACTION_VERSION: u32 = 22;
+pub const FACTS_EXTRACTION_VERSION: u32 = 23;
 
 /// Mixes [`FACTS_EXTRACTION_VERSION`] into the fingerprint stored with each blob.
 fn blob_fingerprint(collector_fp: &[u8; 8]) -> [u8; 8] {
