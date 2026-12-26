@@ -89,7 +89,7 @@ use serde::{Deserialize, Serialize};
 ///   Facts and graphs of v35 are discarded.
 /// - v37: The generated file of a SvelteKit route, a Nuxt ESLint config or a Prisma client has an edge to the
 ///   files that generate it. Facts and graphs of v36 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 37;
+pub const CACHE_SCHEMA_VERSION: u32 = 38;
 
 /// A single key-value annotation entry in the cached format.
 ///
