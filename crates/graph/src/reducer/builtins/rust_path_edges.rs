@@ -14,7 +14,8 @@ use soll_resolver::rust::{DepScope, RustImportKind, RustResolver};
 use soll_resolver::types::ResolvedModule;
 
 use crate::reducer::builtins::rust::{
-    topology_with_member_packages, workspace_crates_of, CrateInfo, CrateMap, RUST_KIND,
+    standalone_crate_info, topology_with_member_packages, workspace_crates_of, CrateInfo, CrateMap,
+    RUST_KIND,
 };
 use crate::reducer::traits::GraphReducer;
 use crate::reducer::types::ReducerContext;
@@ -93,18 +94,29 @@ struct Crates<'a> {
     member_topology: &'a WorkspaceTopology,
 }
 
-fn owning_crate<'a>(
+fn owning_crates(
     ctx: &ReducerContext<'_>,
-    crates: &'a Crates<'_>,
+    crates: &Crates<'_>,
     from_abs: &Path,
     from_rel: &str,
-) -> Option<&'a Arc<CrateInfo>> {
+) -> Vec<Arc<CrateInfo>> {
+    let nearest = package_dir_of(from_abs, ctx.root, ctx.vfs).map(|dir| normalize_path(&dir));
+    let mut owners: Vec<Arc<CrateInfo>> = Vec::new();
     if let Some(info) = crates.maps[0].find_owning_crate(from_rel) {
-        return Some(info);
+        owners.push(Arc::clone(info));
+    } else if let Some(info) = crates.maps[1].find_owning_crate(from_rel) {
+        if nearest.as_deref() == Some(normalize_path(&info.crate_dir).as_path()) {
+            owners.push(Arc::clone(info));
+        }
     }
-    let info = crates.maps[1].find_owning_crate(from_rel)?;
-    let nearest = package_dir_of(from_abs, ctx.root, ctx.vfs)?;
-    (normalize_path(&nearest) == normalize_path(&info.crate_dir)).then_some(info)
+    let nearest_is_owner = owners
+        .iter()
+        .any(|info| nearest.as_deref() == Some(normalize_path(&info.crate_dir).as_path()));
+    if !nearest_is_owner {
+        let standalone = nearest.and_then(|dir| standalone_crate_info(&dir, ctx.root, ctx.vfs));
+        owners.extend(standalone.map(Arc::new));
+    }
+    owners
 }
 
 fn add_edges(
@@ -115,31 +127,45 @@ fn add_edges(
     item: &Pending,
 ) {
     let from_abs = ctx.root.join(&item.from_rel);
-    let Some(crate_info) = owning_crate(ctx, owners, &from_abs, &item.from_rel) else {
-        return;
-    };
+    for crate_info in owning_crates(ctx, owners, &from_abs, &item.from_rel) {
+        add_edges_of(ctx, owners, resolvers, trees, item, &from_abs, &crate_info);
+    }
+}
+
+fn add_edges_of(
+    ctx: &mut ReducerContext<'_>,
+    owners: &Crates<'_>,
+    resolvers: &mut HashMap<PathBuf, (RustResolver, HashMap<String, PathBuf>)>,
+    trees: &mut HashMap<PathBuf, ModuleTree>,
+    item: &Pending,
+    from_abs: &Path,
+    crate_info: &CrateInfo,
+) {
     let (resolver, crates) = resolvers
         .entry(crate_info.crate_root.clone())
         .or_insert_with(|| resolver_of(ctx, owners.member_topology, crate_info));
     let mut targets: Vec<FileId> = Vec::new();
     for (path, kind) in &item.refs {
-        let resolved: Vec<PathBuf> = if kind == BIN_EXE_KIND {
-            bin_target_root(ctx, &from_abs, path).into_iter().collect()
+        let mut resolved: Vec<PathBuf> = if kind == BIN_EXE_KIND {
+            bin_target_root(ctx, from_abs, path).into_iter().collect()
         } else {
             classify(path, kind, crates).map_or_else(Vec::new, |(kind, specifier)| {
                 match resolver.resolve_with_kind(
                     specifier,
-                    &from_abs,
+                    from_abs,
                     kind,
                     None,
                     ctx.interner,
                     ctx.vfs,
                 ) {
                     Ok(ResolvedModule::Source { path, .. }) => vec![path],
-                    _ => item_owners(ctx, crate_info, specifier, &from_abs, kind, resolver, trees),
+                    _ => item_owners(ctx, crate_info, specifier, from_abs, kind, resolver, trees),
                 }
             })
         };
+        if kind == "ExternCrate" {
+            resolved.extend(aliased_crate_entry(ctx, crate_info, path, from_abs));
+        }
         for path in resolved {
             let Some(rel) = RootRelativePath::from_absolute(&normalize_path(&path), ctx.root)
             else {
@@ -163,6 +189,37 @@ fn add_edges(
             symbol_flow: None,
             raw_specifier: None,
         });
+    }
+}
+
+fn aliased_crate_entry(
+    ctx: &mut ReducerContext<'_>,
+    crate_info: &CrateInfo,
+    path: &str,
+    from_abs: &Path,
+) -> Option<PathBuf> {
+    let name = path.split("::").next()?;
+    let alias_dir = crate_info
+        .prod_deps
+        .get(name)
+        .or_else(|| crate_info.dev_deps.get(name))?;
+    let alias_only = HashMap::from([(name.to_owned(), alias_dir.clone())]);
+    let alias_resolver = RustResolver::new(
+        crate_info.crate_root.clone(),
+        crate_info.crate_src_dir.clone(),
+        alias_only,
+        DepScope::Prod,
+    );
+    match alias_resolver.resolve_with_kind(
+        path,
+        from_abs,
+        RustImportKind::ExternCrate,
+        None,
+        ctx.interner,
+        ctx.vfs,
+    ) {
+        Ok(ResolvedModule::Source { path, .. }) => Some(path),
+        _ => None,
     }
 }
 

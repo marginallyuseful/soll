@@ -60,6 +60,7 @@ use soll_core::vfs::Vfs;
 use soll_core::{Diagnostic, ErrorCode, FileId, Interner};
 use soll_parser::rust::split_mod_declaration_specifier;
 
+use crate::cargo_targets::{cargo_targets, TargetKind};
 use crate::types::{Resolve, ResolvedModule};
 
 /// Whether a crate is a production or development dependency.
@@ -330,6 +331,10 @@ impl RustResolver {
             if vfs.is_file(&candidate) {
                 return Ok(make_source(candidate, interner));
             }
+        }
+
+        if let Some(candidate) = custom_lib_entry(crate_dir, vfs) {
+            return Ok(make_source(candidate, interner));
         }
 
         // The crate is listed in the workspace but has no entry point — this
@@ -690,6 +695,9 @@ impl Resolve for RustResolver {
                     return Ok(make_source(candidate, interner));
                 }
             }
+            if let Some(candidate) = custom_lib_entry(crate_root_dir, vfs) {
+                return Ok(make_source(candidate, interner));
+            }
         }
 
         // No kind information available — return External so the graph engine
@@ -703,6 +711,14 @@ impl Resolve for RustResolver {
 // ──────────────────────────────────────────────────────────────────────────────
 // Private helpers
 // ──────────────────────────────────────────────────────────────────────────────
+
+fn custom_lib_entry(crate_dir: &Path, vfs: &dyn Vfs) -> Option<PathBuf> {
+    cargo_targets(crate_dir, vfs)
+        .into_iter()
+        .find(|target| target.kind == TargetKind::Lib)
+        .map(|target| target.root)
+        .filter(|root| vfs.is_file(root))
+}
 
 fn included_module_candidate(
     name: &str,

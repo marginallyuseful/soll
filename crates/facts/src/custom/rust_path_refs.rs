@@ -307,9 +307,7 @@ impl Walker<'_> {
         {
             match node.kind() {
                 "use_declaration" => {
-                    if !top_level {
-                        self.record_use(node, depth, refs);
-                    }
+                    self.record_use(node, depth, top_level, refs);
                     continue;
                 }
                 "scoped_identifier" | "scoped_type_identifier" => {
@@ -384,12 +382,28 @@ impl Walker<'_> {
         Some(names.into_iter().map(str::to_owned).collect())
     }
 
-    fn record_use(&self, node: Node<'_>, depth: usize, refs: &mut HashMap<String, String>) {
+    fn record_use(
+        &self,
+        node: Node<'_>,
+        depth: usize,
+        top_level: bool,
+        refs: &mut HashMap<String, String>,
+    ) {
         if let Some(argument) = node.child_by_field_name("argument") {
             let mut leaves = Vec::new();
             self.use_leaves(argument, &mut leaves);
+            let rooted = self
+                .text(argument)
+                .is_some_and(|text| text.trim_start().starts_with("::"));
             for leaf in leaves {
-                record(leaf, depth, refs);
+                if rooted {
+                    record_rooted(leaf, refs);
+                    continue;
+                }
+                let is_root_item = leaf.len() == 2 && leaf[0] == "crate";
+                if !top_level || is_root_item {
+                    record(leaf, depth, refs);
+                }
             }
         }
     }
@@ -401,16 +415,15 @@ impl Walker<'_> {
             prefix.truncate(prefix_len);
             match node.kind() {
                 "scoped_use_list" => {
-                    let Some(path) = node
-                        .child_by_field_name("path")
-                        .and_then(|n| self.segments(n))
-                    else {
-                        continue;
-                    };
                     let Some(list) = node.child_by_field_name("list") else {
                         continue;
                     };
-                    prefix.extend(path);
+                    if let Some(path) = node.child_by_field_name("path") {
+                        let Some(path) = self.segments(path) else {
+                            continue;
+                        };
+                        prefix.extend(path);
+                    }
                     stack.push((list, prefix.len()));
                 }
                 "use_list" | "use_wildcard" => {
@@ -497,19 +510,34 @@ impl Walker<'_> {
     }
 
     fn record_concat(&self, tree: Node<'_>, refs: &mut HashMap<String, String>) {
+        if let Some(joined) = self.concat_value(tree) {
+            self.record_bin_exe_name(&joined, refs);
+        }
+    }
+
+    fn concat_value(&self, tree: Node<'_>) -> Option<String> {
         let mut joined = String::new();
         let mut cursor = tree.walk();
-        for child in tree.children(&mut cursor) {
+        let children: Vec<Node<'_>> = tree.children(&mut cursor).collect();
+        let mut index = 0;
+        while index < children.len() {
+            let child = children[index];
+            index += 1;
             match child.kind() {
-                "string_literal" | "raw_string_literal" => match self.literal(child) {
-                    Some(text) => joined.push_str(text),
-                    None => return,
-                },
-                "(" | ")" | "[" | "]" | "{" | "}" | "," => {}
-                _ => return,
+                "string_literal" | "raw_string_literal" => joined.push_str(self.literal(child)?),
+                "(" | ")" | "[" | "]" | "{" | "}" | "," | "line_comment" | "block_comment" => {}
+                "identifier" if self.text(child) == Some("concat") => {
+                    children.get(index).filter(|node| node.kind() == "!")?;
+                    let inner = children
+                        .get(index + 1)
+                        .filter(|node| node.kind() == "token_tree")?;
+                    joined.push_str(&self.concat_value(*inner)?);
+                    index += 2;
+                }
+                _ => return None,
             }
         }
-        self.record_bin_exe_name(&joined, refs);
+        Some(joined)
     }
 
     fn literal(&self, node: Node<'_>) -> Option<&str> {
@@ -582,6 +610,18 @@ fn unresolved_path_rest(node: Node<'_>) -> Vec<Node<'_>> {
                 return current.children(&mut cursor).collect();
             }
         }
+    }
+}
+
+fn record_rooted(segments: Vec<String>, refs: &mut HashMap<String, String>) {
+    let Some(first) = segments.first() else {
+        return;
+    };
+    if first.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
+        && !NOT_A_CRATE.contains(&first.as_str())
+        && !matches!(first.as_str(), "crate" | "self" | "super")
+    {
+        refs.insert(segments.join("::"), "ExternCrate".to_owned());
     }
 }
 

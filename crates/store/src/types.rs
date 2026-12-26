@@ -164,7 +164,10 @@ use serde::{Deserialize, Serialize};
 ///   name that turned the order on before still turns it on. Graphs of v62 are discarded.
 /// - v64: A graph has an edge from an imported symlink to its target inside the repository.
 ///   Graphs of v63 are discarded. Facts do not change, so FACTS_EXTRACTION_VERSION stays 30.
-pub const CACHE_SCHEMA_VERSION: u32 = 64;
+/// - v65: The `rust.path_refs` fact also has a rooted use path, a use of a crate root item and a
+///   concat name that nests another concat or holds a comment. Facts and graphs of v64 are
+///   discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 65;
 
 /// A single key-value annotation entry in the cached format.
 ///
