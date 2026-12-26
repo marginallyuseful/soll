@@ -479,3 +479,78 @@ fn excluded_fuzz_package_selects_its_target_for_a_change_of_the_root_library() {
         "fuzz/fuzz_targets/p.rs",
     );
 }
+
+const NEST_DEPTH: usize = 4000;
+
+fn concat_test_file(env_arg: &str) -> String {
+    format!("#[test]\nfn t() {{\n    let _ = vec![env!({env_arg})];\n}}\n")
+}
+
+fn nested_concat_file(depth: usize) -> String {
+    concat_test_file(&format!(
+        "{}\"CARGO_BIN_EXE_alpha\"{}",
+        "concat!(".repeat(depth),
+        ")".repeat(depth)
+    ))
+}
+
+fn flat_concat_file(size: usize) -> String {
+    let head = "concat!(\"CARGO_BIN_EXE_alpha\"";
+    let tail = ")";
+    let padding = size.saturating_sub(head.len() + tail.len());
+    concat_test_file(&format!("{head}{}{tail}", ", \"\"".repeat(padding / 4)))
+}
+
+fn timed_selection(test: &str, tasks: &[&str]) -> (std::time::Duration, BTreeSet<String>) {
+    let repo = repo_of(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        ("src/lib.rs", ""),
+        ("src/bin/alpha.rs", "fn main() {}\n"),
+        ("tests/t.rs", test),
+    ]);
+    let mut args = vec!["affected", "--no-cache"];
+    args.extend_from_slice(tasks);
+    args.extend_from_slice(&["--changed", "src/bin/alpha.rs"]);
+    let mut best = std::time::Duration::MAX;
+    let mut selected = BTreeSet::new();
+    for _ in 0..3 {
+        let start = std::time::Instant::now();
+        selected = selection_of(repo.path(), &args);
+        best = best.min(start.elapsed());
+    }
+    (best, selected)
+}
+
+fn assert_nest_is_not_slower_than_flat(tasks: &[&str]) {
+    let nested = nested_concat_file(NEST_DEPTH);
+    let flat = flat_concat_file(nested.len());
+    let (flat_time, flat_selected) = timed_selection(&flat, tasks);
+    let (nested_time, nested_selected) = timed_selection(&nested, tasks);
+    assert!(
+        flat_selected.contains("tests/t.rs"),
+        "flat: {flat_selected:?}"
+    );
+    assert!(
+        nested_selected.contains("tests/t.rs"),
+        "nested: {nested_selected:?}"
+    );
+    let bound = flat_time * 8 + std::time::Duration::from_millis(200);
+    assert!(
+        nested_time <= bound,
+        "nested concat of depth {NEST_DEPTH} took {nested_time:?}, flat file of {} bytes took {flat_time:?}, bound {bound:?}",
+        nested.len()
+    );
+}
+
+#[test]
+fn deeply_nested_concat_is_not_slower_than_a_flat_file_with_the_default_task() {
+    assert_nest_is_not_slower_than_flat(&[]);
+}
+
+#[test]
+fn deeply_nested_concat_is_not_slower_than_a_flat_file_with_the_test_task() {
+    assert_nest_is_not_slower_than_flat(&["--task", "test"]);
+}
