@@ -321,6 +321,7 @@ fn default_vitest_config() -> VitestConfig {
         test_aliases: vec![],
         projects: vec![],
         skipped: vec![],
+        scope_uncertain: false,
     }
 }
 

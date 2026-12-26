@@ -1229,3 +1229,34 @@ fn vitest_js_parser_projects_unreadable_entries_keep_the_root_include() {
         );
     }
 }
+
+#[test]
+fn vitest_js_parser_scope_is_certain_for_static_globs() {
+    let cfg = parse_config(
+        "export default { test: { include: ['a/**/*.test.ts'], exclude: ['b/**'] } };",
+    );
+    assert!(!cfg.scope_uncertain);
+}
+
+#[test]
+fn vitest_js_parser_test_dir_root_and_config_root_make_the_scope_uncertain() {
+    for source in [
+        "export default { test: { dir: 'unit' } };",
+        "export default { test: { root: 'unit' } };",
+        "export default { root: 'unit', test: {} };",
+    ] {
+        assert!(parse_config(source).scope_uncertain, "{source}");
+    }
+}
+
+#[test]
+fn vitest_js_parser_unreadable_test_options_make_the_scope_uncertain() {
+    for source in [
+        "const o = {}; export default { test: o };",
+        "export default { test: { exclude: ['a', ...extra] } };",
+        "export default { test: { include: patterns } };",
+        "export default { test: { ...base } };",
+    ] {
+        assert!(parse_config(source).scope_uncertain, "{source}");
+    }
+}

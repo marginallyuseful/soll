@@ -41,6 +41,7 @@ fn empty_config() -> VitestConfig {
         test_aliases: vec![],
         projects: vec![],
         skipped: vec![],
+        scope_uncertain: false,
     }
 }
 

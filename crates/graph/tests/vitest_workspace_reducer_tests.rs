@@ -104,6 +104,7 @@ fn default_vitest_config() -> VitestConfig {
         test_aliases: vec![],
         projects: vec![],
         skipped: vec![],
+        scope_uncertain: false,
     }
 }
 
@@ -301,6 +302,7 @@ fn vitest_workspace_reducer_inline_projects_as_standalone_configs() {
         test_aliases: vec![],
         projects: vec![],
         skipped: vec![],
+        scope_uncertain: false,
     };
 
     let workspace = VitestWorkspace {

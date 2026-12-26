@@ -111,7 +111,7 @@ fn alias_edit_replaces_cached_resolution() {
     write_file(
         root,
         TEST_FILE,
-        "import { helper } from \"@demo/lib/helper\";\nconsole.log(helper);\n",
+        "import { helper } from \"@demo/lib/helper\";\nimport { test } from \"vitest\";\nconsole.log(helper, test);\n",
     );
     write_file(root, "vitest.config.ts", LOOP_ALIAS_CONFIG);
     commit_all(root, "init");

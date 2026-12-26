@@ -165,6 +165,7 @@ fn vitest_config_types_vitest_config_empty_roundtrip() {
         test_aliases: vec![],
         projects: vec![],
         skipped: vec![],
+        scope_uncertain: false,
     };
     let json = soll_core::json::to_string(&cfg).expect("serialize empty VitestConfig");
     let back: VitestConfig = serde_json::from_str(&json).expect("deserialize empty VitestConfig");
@@ -213,11 +214,13 @@ fn vitest_config_types_vitest_config_populated_roundtrip() {
             test_aliases: vec![],
             projects: vec![],
             skipped: vec![],
+            scope_uncertain: false,
         }],
         skipped: vec![SkippedConfigKey {
             option: "projects".to_string(),
             reason: SkipReason::ProjectPath,
         }],
+        scope_uncertain: true,
     };
     let json = soll_core::json::to_string(&cfg).expect("serialize populated VitestConfig");
     let back: VitestConfig =
@@ -259,6 +262,7 @@ fn vitest_config_types_vitest_workspace_with_globs_roundtrip() {
             test_aliases: vec![],
             projects: vec![],
             skipped: vec![],
+            scope_uncertain: false,
         }],
         skipped: vec![SkippedConfigKey {
             option: "<spread>".to_string(),
