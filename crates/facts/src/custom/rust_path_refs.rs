@@ -94,9 +94,8 @@ impl FactCollector for RustPathRefCollector {
 
 fn tree_items(root: Node<'_>, source: &[u8]) -> HashMap<String, String> {
     let mut items = HashMap::new();
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
-        let in_scope = is_item_scope(node);
+    let mut stack = vec![(root, root.kind() == "source_file")];
+    while let Some((node, in_scope)) = stack.pop() {
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
             match child.kind() {
@@ -144,18 +143,11 @@ fn tree_items(root: Node<'_>, source: &[u8]) -> HashMap<String, String> {
                 }
                 _ => {}
             }
-            stack.push(child);
+            let child_in_scope = child.kind() == "declaration_list" && node.kind() == "mod_item";
+            stack.push((child, child_in_scope));
         }
     }
     items
-}
-
-fn is_item_scope(node: Node<'_>) -> bool {
-    match node.kind() {
-        "source_file" => true,
-        "declaration_list" => node.parent().is_some_and(|p| p.kind() == "mod_item"),
-        _ => false,
-    }
 }
 
 const BUILTIN_ATTRIBUTES: &[&str] = &[
@@ -335,7 +327,7 @@ impl Walker<'_> {
                     continue;
                 }
                 "token_tree" => {
-                    self.scan_token_tree(node, refs);
+                    self.scan_token_tree(node, depth, refs);
                     continue;
                 }
                 "string_literal" | "raw_string_literal" => {
@@ -442,30 +434,65 @@ impl Walker<'_> {
         }
     }
 
-    fn scan_token_tree(&self, root: Node<'_>, refs: &mut HashMap<String, String>) {
+    fn scan_token_tree(&self, root: Node<'_>, depth: usize, refs: &mut HashMap<String, String>) {
         let mut trees = vec![root];
         while let Some(node) = trees.pop() {
             let mut cursor = node.walk();
             let mut last_ident: Option<&str> = None;
             let mut concat_bang = false;
-            for child in node.children(&mut cursor) {
+            let tokens: Vec<Node<'_>> = node
+                .children(&mut cursor)
+                .filter(|child| !is_comment(*child))
+                .collect();
+            for child in &tokens {
                 match child.kind() {
                     "token_tree" => {
                         if concat_bang {
-                            self.record_concat(child, refs);
+                            self.record_concat(*child, refs);
                         }
-                        trees.push(child);
+                        trees.push(*child);
                     }
-                    "string_literal" | "raw_string_literal" => self.record_bin_exe(child, refs),
+                    "token_repetition" => trees.push(*child),
+                    "string_literal" | "raw_string_literal" => self.record_bin_exe(*child, refs),
                     _ => {}
                 }
                 concat_bang = child.kind() == "!" && last_ident == Some("concat");
                 last_ident = if child.kind() == "identifier" {
-                    self.text(child)
+                    self.text(*child)
                 } else {
                     None
                 };
             }
+            self.token_paths(&tokens, depth, refs);
+        }
+    }
+
+    fn token_paths(&self, tokens: &[Node<'_>], depth: usize, refs: &mut HashMap<String, String>) {
+        let mut index = 0;
+        while index < tokens.len() {
+            let starts_path =
+                tokens[index].kind() == "identifier" && !is_blocked_path_start(tokens, index);
+            if !starts_path {
+                index += 1;
+                continue;
+            }
+            let mut segments: Vec<String> = Vec::new();
+            let mut end = index;
+            loop {
+                if let Some(text) = self.text(tokens[end]) {
+                    segments.push(text.to_owned());
+                }
+                let continues = tokens.get(end + 1).is_some_and(|n| n.kind() == "::")
+                    && tokens
+                        .get(end + 2)
+                        .is_some_and(|n| n.kind() == "identifier");
+                if !continues {
+                    break;
+                }
+                end += 2;
+            }
+            record(segments, depth, refs);
+            index = end + 1;
         }
     }
 
@@ -508,6 +535,30 @@ impl Walker<'_> {
             refs.insert(literal.to_owned(), BIN_EXE_KIND.to_owned());
         }
     }
+}
+
+fn is_comment(node: Node<'_>) -> bool {
+    matches!(node.kind(), "line_comment" | "block_comment")
+}
+
+fn is_blocked_path_start(tokens: &[Node<'_>], index: usize) -> bool {
+    let Some(before) = index.checked_sub(1).map(|i| tokens[i].kind()) else {
+        return false;
+    };
+    match before {
+        "." | "$" | "metavariable" => true,
+        "::" => index
+            .checked_sub(2)
+            .is_some_and(|i| is_path_segment_end(tokens[i].kind())),
+        _ => false,
+    }
+}
+
+fn is_path_segment_end(kind: &str) -> bool {
+    matches!(
+        kind,
+        "identifier" | "crate" | "self" | "super" | "metavariable" | ">"
+    )
 }
 
 fn is_scoped_path(node: Node<'_>) -> bool {

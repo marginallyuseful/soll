@@ -149,11 +149,20 @@ use serde::{Deserialize, Serialize};
 ///   load paths, so a config has no fact for them. Facts and graphs of v56 are discarded.
 /// - v59: A test has an edge to the snapshot baselines, the image snapshots, the input of a type
 ///   checker and the declared bundle that it reads. Facts and graphs of v58 are discarded.
-/// - v60: A type checker project reads `${configDir}` in `include` and `files` as the folder of the
+/// - v60: The `rust.path_refs` fact also has a path that starts with a crate name in the argument
+///   of a macro, in a `macro_rules!` body and in a derive list. Facts and graphs of v59 are
+///   discarded.
+/// - v61: A Vitest config that returns from a loop body has the include, setup and config
+///   references of that return. A config with several returns keeps a typecheck or benchmark
+///   exclude pattern only when every return has it. The `vitest_config` fact changes, so
+///   FACTS_EXTRACTION_VERSION is 30. Facts and graphs of v60 are discarded.
+/// - v62: A Playwright spec has an edge to the config that names its test directory. Graphs of
+///   v61 are discarded.
+/// - v63: A type checker project reads `${configDir}` in `include` and `files` as the folder of the
 ///   project, a checker call with an options object that has a spread reads the whole package, and
 ///   a `tsc -b` run also reads the files of the projects that it names and references.
-///   Facts and graphs of v59 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 60;
+///   Facts and graphs of v62 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 63;
 
 /// A single key-value annotation entry in the cached format.
 ///
