@@ -463,3 +463,49 @@ fn rust_path_refs_record_a_path_with_a_comment_between_segments_in_a_macro() {
         ])
     );
 }
+
+fn collect_seconds(levels: usize) -> f64 {
+    let source = format!("{}{}\n", "mod a {".repeat(levels), "}".repeat(levels));
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .expect("tree-sitter-rust grammar must load");
+    let tree = parser.parse(&source, None).expect("tree");
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let path = RootRelativePath::new("src/unit.rs".to_string());
+    let file_id = FileId::from_root_relative(&path, &mut interner);
+    let ctx = CollectorContext {
+        ast: AstContext::Rust { tree: &tree },
+        source: &source,
+        path: &path,
+        file_id,
+        imports: &[],
+    };
+    (0..3)
+        .map(|_| {
+            let start = std::time::Instant::now();
+            let output = collect_for_test(
+                &RustPathRefCollector::new(),
+                &ctx,
+                &mut interner,
+                &mut diagnostics,
+            );
+            let seconds = start.elapsed().as_secs_f64();
+            drop(output);
+            seconds
+        })
+        .fold(f64::MAX, f64::min)
+}
+
+#[test]
+fn rust_tree_items_grow_linearly_with_the_nesting_depth_of_modules() {
+    let small = collect_seconds(500);
+    let large = collect_seconds(4_000);
+
+    assert!(
+        large < small * 24.0,
+        "8 times the depth took {:.1} times as long ({small:.6} s, {large:.6} s)",
+        large / small
+    );
+}
