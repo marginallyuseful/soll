@@ -151,3 +151,43 @@ fn config_in_a_subdirectory_is_linked_from_specs_next_to_that_directory() {
     assert!(targets.contains(&setup));
     assert!(!targets.contains(&other_config));
 }
+
+#[test]
+fn config_with_specs_of_its_own_does_not_take_specs_of_other_directories() {
+    let mut interner = Interner::new();
+    let mut graph = ImportGraph::new();
+    let config = add(
+        &mut graph,
+        &mut interner,
+        "website/playwright.config.ts",
+        Some((true, PLAYWRIGHT_CONFIG_VALUE)),
+    );
+    let own = add(&mut graph, &mut interner, "website/e2e/w.spec.ts", None);
+    let other = add(
+        &mut graph,
+        &mut interner,
+        "packages/p1/tests/c.spec.ts",
+        None,
+    );
+    graph.add_file_to_external_edge(own, "@playwright/test");
+    graph.add_file_to_external_edge(other, "@playwright/test");
+    run(&mut graph, &mut interner);
+    assert!(graph.imports(own).any(|e| e.to == config));
+    assert!(!graph.imports(other).any(|e| e.to == config));
+}
+
+#[test]
+fn config_without_specs_below_it_still_takes_specs_next_to_its_directory() {
+    let mut interner = Interner::new();
+    let mut graph = ImportGraph::new();
+    let config = add(
+        &mut graph,
+        &mut interner,
+        "config/playwright.config.ts",
+        Some((true, PLAYWRIGHT_CONFIG_VALUE)),
+    );
+    let spec = add(&mut graph, &mut interner, "e2e/a.spec.ts", None);
+    graph.add_file_to_external_edge(spec, "@playwright/test");
+    run(&mut graph, &mut interner);
+    assert!(graph.imports(spec).any(|e| e.to == config));
+}

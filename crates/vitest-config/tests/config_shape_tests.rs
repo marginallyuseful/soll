@@ -84,3 +84,96 @@ fn merge_config_with_plain_object_gives_setup_files() {
         vec!["./test/setup.ts"]
     );
 }
+
+fn includes(source: &str) -> Vec<String> {
+    parse_config(source).include
+}
+
+fn default_include() -> Vec<String> {
+    soll_vitest_config::types::DEFAULT_INCLUDE
+        .iter()
+        .map(|p| (*p).to_owned())
+        .collect()
+}
+
+#[test]
+fn merge_config_gives_the_union_of_the_include_lists() {
+    let include = includes(
+        "export default mergeConfig({ test: { include: ['**/*.test.ts'] } }, { test: { include: ['extra/**/*.check.ts'] } });",
+    );
+    assert_eq!(include, vec!["**/*.test.ts", "extra/**/*.check.ts"]);
+}
+
+#[test]
+fn merge_config_keeps_the_setup_files_of_each_object() {
+    let cfg = parse_config(
+        "export default mergeConfig({ test: { setupFiles: ['./a.ts'] } }, { test: { setupFiles: ['./b.ts'] } });",
+    );
+    assert_eq!(
+        specifiers(&cfg, ConfigOption::SetupFiles),
+        vec!["./a.ts", "./b.ts"]
+    );
+}
+
+#[test]
+fn merge_config_with_an_object_without_include_keeps_the_other_include() {
+    let include = includes(
+        "export default mergeConfig({ test: { include: ['a/**/*.test.ts'] } }, { test: { setupFiles: './s.ts' } });",
+    );
+    assert_eq!(include, vec!["a/**/*.test.ts"]);
+}
+
+#[test]
+fn include_that_is_not_static_gives_the_default_include() {
+    let include = includes(
+        "export default defineConfig(({ mode }) => ({ test: { include: mode === 'int' ? ['**/*.int.ts'] : ['**/*.test.ts'] } }));",
+    );
+    assert_eq!(include, default_include());
+}
+
+#[test]
+fn include_array_with_a_spread_adds_the_default_include() {
+    let include =
+        includes("export default { test: { include: [...base.include, 'x/**/*.test.ts'] } };");
+    for pattern in default_include() {
+        assert!(include.contains(&pattern), "{include:?}");
+    }
+    assert!(
+        include.contains(&"x/**/*.test.ts".to_owned()),
+        "{include:?}"
+    );
+}
+
+#[test]
+fn block_function_gives_the_union_of_all_returns() {
+    let cfg = parse_config(
+        "export default defineConfig(({ mode }) => { if (mode === 'a') { return { test: { include: ['a/**/*.test.ts'], setupFiles: ['./a.ts'] } }; } return { test: { include: ['b/**/*.test.ts'], setupFiles: ['./b.ts'] } }; });",
+    );
+    assert_eq!(cfg.include, vec!["a/**/*.test.ts", "b/**/*.test.ts"]);
+    assert_eq!(
+        specifiers(&cfg, ConfigOption::SetupFiles),
+        vec!["./a.ts", "./b.ts"]
+    );
+}
+
+#[test]
+fn function_expression_gives_its_returns() {
+    let cfg = parse_config(
+        "export default defineConfig(function () { return { test: { setupFiles: './s.ts' } }; });",
+    );
+    assert_eq!(specifiers(&cfg, ConfigOption::SetupFiles), vec!["./s.ts"]);
+}
+
+#[test]
+fn return_without_include_adds_the_default_include_to_the_union() {
+    let include = includes(
+        "export default defineConfig(({ mode }) => { if (mode === 'a') { return { test: { include: ['a/**/*.test.ts'] } }; } return { test: {} }; });",
+    );
+    assert!(
+        include.contains(&"a/**/*.test.ts".to_owned()),
+        "{include:?}"
+    );
+    for pattern in default_include() {
+        assert!(include.contains(&pattern), "{include:?}");
+    }
+}
