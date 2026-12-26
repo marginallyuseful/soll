@@ -111,15 +111,17 @@ use serde::{Deserialize, Serialize};
 ///   of a package outside a root Cargo workspace resolves the path dependencies of its own
 ///   manifest, also in a target table, in `[build-dependencies]` and through
 ///   `workspace = true`. Facts and graphs of v46 are discarded.
-/// - v49: An import of `./x.js` has an edge to `x.js` on disk beside its TypeScript edge. An extensionless
+/// - v49: A Rust file of a root package that a workspace table does not list as `.` in its
+///   members gets path edges. Graphs of v48 are discarded.
+/// - v50: An import of `./x.js` has an edge to `x.js` on disk beside its TypeScript edge. An extensionless
 ///   relative import has an edge to each script beside the resolved file with the same stem when the
 ///   default Vite, Node or TypeScript order, or the Jest order in a repository with a Jest config or
 ///   dependency, tries that extension before the extension of the
 ///   resolved file. An import of a folder through `.`, `..` or a trailing slash has the same edges for
 ///   `index`. An import of `x.d.ts` without a JavaScript extension has an edge to `x.jsx`. An import
 ///   through tsconfig paths, an alias, also a relative one, or a workspace package has the same
-///   sibling edges. Graphs of v48 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 49;
+///   sibling edges. Graphs of v49 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 50;
 
 /// A single key-value annotation entry in the cached format.
 ///
