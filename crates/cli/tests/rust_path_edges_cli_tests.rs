@@ -1,0 +1,571 @@
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::process::Command;
+
+use tempfile::TempDir;
+
+const BASE_FILES: [(&str, &str); 9] = [
+    (
+        "Cargo.toml",
+        "[workspace]\nresolver = \"2\"\nmembers = [\"basec\", \"appa\"]\n",
+    ),
+    (
+        "basec/Cargo.toml",
+        "[package]\nname = \"basec\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    ),
+    (
+        "basec/src/lib.rs",
+        "pub mod util;\npub struct T;\npub trait Tr {}\n",
+    ),
+    (
+        "basec/src/util.rs",
+        "pub fn f() -> i32 {\n    1\n}\npub struct U;\npub trait Tr {}\n",
+    ),
+    (
+        "appa/Cargo.toml",
+        "[package]\nname = \"appa\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+         [dependencies]\nbasec = { path = \"../basec\" }\n",
+    ),
+    ("appa/src/lib.rs", "pub mod a;\npub mod helper;\n"),
+    ("appa/src/helper.rs", "pub fn h() -> i32 {\n    2\n}\n"),
+    ("appa/src/a.rs", "pub fn f() -> i32 {\n    3\n}\n"),
+    ("appa/tests/.keep", ""),
+];
+
+fn git(root: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .unwrap_or_else(|error| panic!("git {}: {error}", args.join(" ")));
+    assert!(
+        output.status.success(),
+        "git {} failed: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn workspace(overrides: &[(&str, &str)]) -> TempDir {
+    let dir = TempDir::new().expect("create temp dir");
+    let root = dir.path();
+    let mut files: Vec<(&str, &str)> = BASE_FILES
+        .iter()
+        .copied()
+        .filter(|(path, _)| !overrides.iter().any(|(over, _)| over == path))
+        .collect();
+    files.extend_from_slice(overrides);
+    for (path, content) in files {
+        let full = root.join(path);
+        std::fs::create_dir_all(full.parent().expect("fixture path has a parent")).unwrap();
+        std::fs::write(full, content).unwrap();
+    }
+    git(root, &["init", "--initial-branch=main"]);
+    git(root, &["config", "user.email", "test@test.com"]);
+    git(root, &["config", "user.name", "Test"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "init"]);
+    dir
+}
+
+fn envelope(root: &Path, args: &[&str]) -> serde_json::Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(args)
+        .current_dir(root)
+        .output()
+        .expect("spawn soll binary");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    serde_json::from_str(&stdout).unwrap_or_else(|error| {
+        panic!(
+            "soll output was not valid JSON: {error}\nstdout: {stdout}\nstderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+    })
+}
+
+fn selection(root: &Path, changed: &str) -> BTreeSet<String> {
+    envelope(root, &["affected", "--changed", changed])["data"]["files"]
+        .as_array()
+        .expect("files must be an array")
+        .iter()
+        .map(|file| {
+            file["path"]
+                .as_str()
+                .expect("path must be a string")
+                .to_string()
+        })
+        .collect()
+}
+
+fn assert_change_selects(overrides: &[(&str, &str)], changed: &str, selected_file: &str) {
+    let repo = workspace(overrides);
+    let selected = selection(repo.path(), changed);
+    assert!(
+        selected.contains(selected_file),
+        "change of {changed} must select {selected_file}, selected: {selected:?}"
+    );
+}
+
+#[test]
+fn rust_item_use_of_a_crate_module_in_a_file_module_selects_it_for_a_change_of_the_module() {
+    assert_change_selects(
+        &[
+            (
+                "appa/src/lib.rs",
+                "pub mod a;\npub mod helper;\nmod unit_g;\n",
+            ),
+            (
+                "appa/src/unit_g.rs",
+                "use crate::helper::h;\n\n#[test]\nfn t() {\n    assert_eq!(h(), 2);\n}\n",
+            ),
+        ],
+        "appa/src/helper.rs",
+        "appa/src/unit_g.rs",
+    );
+}
+
+#[test]
+fn rust_item_use_in_a_use_list_selects_the_file_for_a_change_of_each_module() {
+    let overrides = [
+        ("appa/src/lib.rs", "pub mod a;\npub mod helper;\nmod unit_i;\n"),
+        (
+            "appa/src/unit_i.rs",
+            "use crate::{a::f, helper::h};\n\n#[test]\nfn t() {\n    assert_eq!(h() + f(), 5);\n}\n",
+        ),
+    ];
+    assert_change_selects(&overrides, "appa/src/helper.rs", "appa/src/unit_i.rs");
+    assert_change_selects(&overrides, "appa/src/a.rs", "appa/src/unit_i.rs");
+}
+
+#[test]
+fn rust_item_use_in_a_test_module_file_selects_it_for_a_change_of_the_module() {
+    assert_change_selects(
+        &[
+            (
+                "appa/src/lib.rs",
+                "pub mod a;\npub mod helper;\nmod unit_f;\n",
+            ),
+            ("appa/src/unit_f/mod.rs", "#[cfg(test)]\nmod tests;\n"),
+            (
+                "appa/src/unit_f/tests.rs",
+                "use crate::helper::h;\n\n#[test]\nfn t() {\n    assert_eq!(h(), 2);\n}\n",
+            ),
+        ],
+        "appa/src/helper.rs",
+        "appa/src/unit_f/tests.rs",
+    );
+}
+
+#[test]
+fn rust_item_use_through_super_in_a_sibling_module_selects_it_for_a_change_of_the_sibling() {
+    assert_change_selects(
+        &[
+            (
+                "appa/src/lib.rs",
+                "pub mod a;\npub mod helper;\nmod unit_p;\n",
+            ),
+            ("appa/src/unit_p/mod.rs", "mod child;\nmod sib;\n"),
+            (
+                "appa/src/unit_p/child.rs",
+                "use super::sib::f;\n\n#[test]\nfn t() {\n    assert_eq!(f(), 1);\n}\n",
+            ),
+            ("appa/src/unit_p/sib.rs", "pub fn f() -> i32 {\n    1\n}\n"),
+        ],
+        "appa/src/unit_p/sib.rs",
+        "appa/src/unit_p/child.rs",
+    );
+}
+
+#[test]
+fn rust_item_use_of_a_re_exported_item_in_a_pub_use_chain_selects_the_test_for_a_change_of_the_source(
+) {
+    assert_change_selects(
+        &[
+            (
+                "basec/src/lib.rs",
+                "pub mod chain;\npub mod util;\npub use chain::f;\n",
+            ),
+            ("basec/src/chain.rs", "pub use crate::util::f;\n"),
+            (
+                "appa/tests/t.rs",
+                "#[test]\nfn t() {\n    assert_eq!(basec::f(), 1);\n}\n",
+            ),
+            (
+                "appa/tests/use_item.rs",
+                "use basec::f;\n\n#[test]\nfn t() {\n    assert_eq!(f(), 1);\n}\n",
+            ),
+        ],
+        "basec/src/util.rs",
+        "appa/tests/use_item.rs",
+    );
+}
+
+const APPA_LIB_WITH_UNIT: &str = "pub mod a;\npub mod helper;\nmod unit;\n";
+
+const APPA_RENAMED_DEPENDENCY: &str =
+    "[package]\nname = \"appa\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+     [dependencies]\nbc = { package = \"basec\", path = \"../basec\" }\n";
+
+const APPA_DEV_DEPENDENCY: &str =
+    "[package]\nname = \"appa\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+     [dev-dependencies]\nbasec = { path = \"../basec\" }\n";
+
+fn assert_test_target_selected_by_util_change(test_source: &str) {
+    assert_change_selects(
+        &[("appa/tests/t.rs", test_source)],
+        "basec/src/util.rs",
+        "appa/tests/t.rs",
+    );
+}
+
+fn assert_test_target_not_selected_by_util_change(test_source: &str) {
+    let repo = workspace(&[("appa/tests/t.rs", test_source)]);
+    let selected = selection(repo.path(), "basec/src/util.rs");
+    assert!(
+        !selected.contains("appa/tests/t.rs"),
+        "change of basec/src/util.rs must not select appa/tests/t.rs, selected: {selected:?}"
+    );
+}
+
+fn assert_unit_selected(unit_source: &str, changed: &str) {
+    assert_change_selects(
+        &[
+            ("appa/src/lib.rs", APPA_LIB_WITH_UNIT),
+            ("appa/src/unit.rs", unit_source),
+        ],
+        changed,
+        "appa/src/unit.rs",
+    );
+}
+
+#[test]
+fn rust_path_without_use_in_a_function_selects_the_test_for_a_change_of_the_module() {
+    assert_test_target_selected_by_util_change(
+        "#[test]\nfn t() {\n    let x = basec::util::f();\n    assert_eq!(x, 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_in_an_assert_macro_does_not_select_the_test_for_a_change_of_the_module() {
+    assert_test_target_not_selected_by_util_change(
+        "#[test]\nfn t() {\n    assert_eq!(basec::util::f(), 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_in_a_vec_macro_does_not_select_the_test_for_a_change_of_the_module() {
+    assert_test_target_not_selected_by_util_change(
+        "#[test]\nfn t() {\n    let v = vec![basec::util::f()];\n    assert_eq!(v.len(), 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_in_a_local_macro_rules_does_not_select_the_test_for_a_change_of_the_module() {
+    assert_test_target_not_selected_by_util_change(
+        "macro_rules! call_it {\n    () => {\n        basec::util::f()\n    };\n}\n\n\
+         #[test]\nfn t() {\n    assert_eq!(call_it!(), 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_in_a_type_position_selects_the_test_for_a_change_of_the_module() {
+    assert_test_target_selected_by_util_change(
+        "#[test]\nfn t() {\n    let _x: Option<basec::util::U> = None;\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_of_a_trait_in_an_impl_selects_the_test_for_a_change_of_the_module() {
+    assert_test_target_selected_by_util_change(
+        "struct X;\nimpl basec::util::Tr for X {}\n\n#[test]\nfn t() {}\n",
+    );
+}
+
+#[test]
+fn rust_path_in_a_derive_does_not_select_the_test_for_a_change_of_the_module() {
+    assert_test_target_not_selected_by_util_change(
+        "#[derive(basec::util::Derive)]\nstruct S;\n\n#[test]\nfn t() {}\n",
+    );
+}
+
+#[test]
+fn rust_path_in_an_attribute_selects_the_test_for_a_change_of_the_module() {
+    assert_test_target_selected_by_util_change(
+        "#[basec::util::attr]\nfn marked() {}\n\n#[test]\nfn t() {}\n",
+    );
+}
+
+#[test]
+fn rust_path_in_a_string_argument_of_an_attribute_does_not_select_the_test_for_a_change_of_the_module(
+) {
+    assert_test_target_not_selected_by_util_change(
+        "struct S {\n    #[serde(with = \"basec::util\")]\n    v: i32,\n}\n\n#[test]\nfn t() {}\n",
+    );
+}
+
+#[test]
+fn rust_path_in_a_test_case_argument_does_not_select_the_test_for_a_change_of_the_module() {
+    assert_test_target_not_selected_by_util_change(
+        "#[test_case(basec::util::f() => 1)]\nfn t(x: i32) -> i32 {\n    x\n}\n\n#[test]\nfn other() {}\n",
+    );
+}
+
+#[test]
+fn rust_path_in_an_inline_module_selects_the_test_for_a_change_of_the_module() {
+    assert_test_target_selected_by_util_change(
+        "mod inner {\n    pub fn go() -> i32 {\n        basec::util::f()\n    }\n}\n\n\
+         #[test]\nfn t() {\n    assert_eq!(inner::go(), 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_through_a_re_export_of_the_crate_root_selects_the_test_for_a_change_of_the_module() {
+    assert_change_selects(
+        &[
+            (
+                "basec/src/lib.rs",
+                "pub mod chain;\npub mod util;\npub use chain::f;\n",
+            ),
+            ("basec/src/chain.rs", "pub use crate::util::f;\n"),
+            (
+                "appa/tests/t.rs",
+                "#[test]\nfn t() {\n    let x = basec::f();\n    assert_eq!(x, 1);\n}\n",
+            ),
+        ],
+        "basec/src/util.rs",
+        "appa/tests/t.rs",
+    );
+}
+
+#[test]
+fn rust_path_of_a_renamed_dependency_selects_the_test_for_a_change_of_the_module() {
+    assert_change_selects(
+        &[
+            ("appa/Cargo.toml", APPA_RENAMED_DEPENDENCY),
+            (
+                "appa/tests/t.rs",
+                "#[test]\nfn t() {\n    let x = bc::util::f();\n    assert_eq!(x, 1);\n}\n",
+            ),
+        ],
+        "basec/src/util.rs",
+        "appa/tests/t.rs",
+    );
+}
+
+#[test]
+fn rust_path_of_a_dev_dependency_selects_the_test_for_a_change_of_the_module() {
+    assert_change_selects(
+        &[
+            ("appa/Cargo.toml", APPA_DEV_DEPENDENCY),
+            (
+                "appa/tests/t.rs",
+                "#[test]\nfn t() {\n    let x = basec::util::f();\n    assert_eq!(x, 1);\n}\n",
+            ),
+        ],
+        "basec/src/util.rs",
+        "appa/tests/t.rs",
+    );
+}
+
+#[test]
+fn rust_path_through_an_aliased_extern_crate_keeps_the_test_selected() {
+    assert_test_target_selected_by_util_change(
+        "extern crate basec as b;\n\n#[test]\nfn t() {\n    assert_eq!(b::util::f(), 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_path_through_an_extern_crate_declaration_keeps_the_test_selected() {
+    assert_test_target_selected_by_util_change(
+        "extern crate basec;\n\n#[test]\nfn t() {\n    assert_eq!(basec::util::f(), 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_crate_path_without_use_selects_the_unit_for_a_change_of_the_module() {
+    assert_unit_selected(
+        "fn go() -> i32 {\n    crate::a::f()\n}\n\n#[test]\nfn t() {\n    assert_eq!(go(), 3);\n}\n",
+        "appa/src/a.rs",
+    );
+}
+
+#[test]
+fn rust_crate_path_in_an_inline_test_module_selects_the_unit_for_a_change_of_the_module() {
+    assert_unit_selected(
+        "#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {\n        let x = crate::a::f();\n        assert_eq!(x, 3);\n    }\n}\n",
+        "appa/src/a.rs",
+    );
+}
+
+#[test]
+fn rust_item_use_in_an_inline_test_module_selects_the_unit_for_a_change_of_the_module() {
+    assert_unit_selected(
+        "#[cfg(test)]\nmod tests {\n    use crate::helper::h;\n\n    #[test]\n    fn t() {\n        assert_eq!(h(), 2);\n    }\n}\n",
+        "appa/src/helper.rs",
+    );
+}
+
+#[test]
+fn rust_item_use_in_a_function_body_selects_the_unit_for_a_change_of_the_module() {
+    assert_unit_selected(
+        "#[test]\nfn t() {\n    use crate::helper::h;\n    assert_eq!(h(), 2);\n}\n",
+        "appa/src/helper.rs",
+    );
+}
+
+#[test]
+fn rust_super_super_path_in_an_inline_test_module_selects_the_unit_for_a_change_of_the_module() {
+    assert_unit_selected(
+        "#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {\n        let x = super::super::a::f();\n        assert_eq!(x, 3);\n    }\n}\n",
+        "appa/src/a.rs",
+    );
+}
+
+#[test]
+fn rust_super_path_of_a_sibling_module_selects_the_test_for_a_change_of_the_sibling() {
+    assert_change_selects(
+        &[
+            (
+                "appa/src/lib.rs",
+                "pub mod a;\npub mod helper;\nmod unit_p;\n",
+            ),
+            ("appa/src/unit_p/mod.rs", "mod child;\nmod sib;\n"),
+            (
+                "appa/src/unit_p/child.rs",
+                "#[test]\nfn t() {\n    let x = super::sib::f();\n    assert_eq!(x, 1);\n}\n",
+            ),
+            ("appa/src/unit_p/sib.rs", "pub fn f() -> i32 {\n    1\n}\n"),
+        ],
+        "appa/src/unit_p/sib.rs",
+        "appa/src/unit_p/child.rs",
+    );
+}
+
+#[test]
+fn rust_super_path_from_a_mod_rs_file_selects_the_test_for_a_change_of_the_parent_child() {
+    assert_change_selects(
+        &[
+            (
+                "appa/src/lib.rs",
+                "pub mod a;\npub mod helper;\nmod unit_q;\n",
+            ),
+            (
+                "appa/src/unit_q/mod.rs",
+                "#[test]\nfn t() {\n    let x = super::a::f();\n    assert_eq!(x, 3);\n}\n",
+            ),
+        ],
+        "appa/src/a.rs",
+        "appa/src/unit_q/mod.rs",
+    );
+}
+
+#[test]
+fn rust_self_path_selects_the_test_for_a_change_of_the_child_module() {
+    assert_change_selects(
+        &[
+            (
+                "appa/src/lib.rs",
+                "pub mod a;\npub mod helper;\nmod unit_s;\n",
+            ),
+            (
+                "appa/src/unit_s/mod.rs",
+                "#[test]\nfn t() {\n    let x = self::sib::f();\n    assert_eq!(x, 1);\n}\n",
+            ),
+            ("appa/src/unit_s/sib.rs", "pub fn f() -> i32 {\n    1\n}\n"),
+        ],
+        "appa/src/unit_s/sib.rs",
+        "appa/src/unit_s/mod.rs",
+    );
+}
+
+const PATHS_WITHOUT_AN_EDGE: &str = "use std::collections::HashMap;\n\n#[derive(serde::Serialize, Clone)]\n\
+     struct S;\n\nenum Color {\n    Red,\n}\n\n#[test]\nfn t() {\n    let basec = 1;\n    \
+     let util = basec + 1;\n    let mut m = HashMap::new();\n    m.insert(util, Color::Red as i32);\n    \
+     let v: Vec<u32> = (0..util).collect::<Vec<_>>();\n    let _ = (std::mem::size_of::<u8>(), \
+     u32::MAX, f64::from(1u8), Option::Some(v.len()), Self::new());\n    \
+     let _ = tokio::spawn(async {});\n    let _ = serde_json::to_string(&1);\n    \
+     assert_eq!(core::cmp::max(1, 2), 2);\n    let _ = vec![serde::de::value::Error::custom(\"x\")];\n}\n";
+
+fn affected_edge_count(root: &Path, changed: &str) -> u64 {
+    envelope(root, &["affected", "--changed", changed])["data"]["edgeCount"]
+        .as_u64()
+        .expect("edgeCount must be a number")
+}
+
+#[test]
+fn rust_path_of_an_external_crate_or_a_local_variable_adds_no_edge() {
+    let plain = workspace(&[("appa/tests/t.rs", "#[test]\nfn t() {}\n")]);
+    let with_paths = workspace(&[("appa/tests/t.rs", PATHS_WITHOUT_AN_EDGE)]);
+    let with_workspace_path = workspace(&[(
+        "appa/tests/t.rs",
+        "#[test]\nfn t() {\n    let _ = basec::util::f();\n}\n",
+    )]);
+
+    let plain_edges = affected_edge_count(plain.path(), "appa/tests/t.rs");
+    let path_edges = affected_edge_count(with_paths.path(), "appa/tests/t.rs");
+    let workspace_edges = affected_edge_count(with_workspace_path.path(), "appa/tests/t.rs");
+
+    assert_eq!(path_edges, plain_edges, "paths that name no workspace file");
+    assert_eq!(
+        workspace_edges,
+        plain_edges + 1,
+        "a path of a workspace crate adds one edge to its entry file"
+    );
+}
+
+#[test]
+fn rust_path_of_an_external_crate_adds_no_edge_in_inspect() {
+    let repo = workspace(&[("appa/tests/t.rs", PATHS_WITHOUT_AN_EDGE)]);
+
+    let inspected = envelope(repo.path(), &["inspect", "appa/tests/t.rs"]);
+
+    assert_eq!(
+        inspected["data"]["edges"],
+        serde_json::json!([]),
+        "{inspected}"
+    );
+}
+
+fn assert_super_glob_child_selected_by_module_and_parent(child_source: &str) {
+    let overrides = [
+        ("appa/src/lib.rs", "pub mod a;\npub mod helper;\nmod grp;\n"),
+        ("appa/src/grp/mod.rs", "mod queue;\n"),
+        (
+            "appa/src/grp/queue.rs",
+            "pub fn f() -> i32 {\n    1\n}\n\n#[cfg(test)]\nmod tests;\n",
+        ),
+        ("appa/src/grp/queue/tests.rs", child_source),
+    ];
+    let repo = workspace(&overrides);
+    for changed in ["appa/src/grp/queue.rs", "appa/src/grp/mod.rs"] {
+        let selected = selection(repo.path(), changed);
+        assert!(
+            selected.contains("appa/src/grp/queue/tests.rs"),
+            "change of {changed} must select appa/src/grp/queue/tests.rs, selected: {selected:?}"
+        );
+    }
+}
+
+#[test]
+fn rust_super_glob_in_a_child_file_of_a_file_module_selects_it_for_a_change_of_the_module_and_the_parent(
+) {
+    assert_super_glob_child_selected_by_module_and_parent(
+        "use super::*;\n\n#[test]\nfn t() {\n    assert_eq!(f(), 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_super_glob_in_a_use_list_of_a_child_file_selects_it_for_a_change_of_the_module_and_the_parent(
+) {
+    assert_super_glob_child_selected_by_module_and_parent(
+        "use super::{f, *};\n\n#[test]\nfn t() {\n    assert_eq!(f(), 1);\n}\n",
+    );
+}
+
+#[test]
+fn rust_pub_super_glob_in_a_child_file_selects_it_for_a_change_of_the_module_and_the_parent() {
+    assert_super_glob_child_selected_by_module_and_parent(
+        "pub use super::*;\n\n#[test]\nfn t() {\n    assert_eq!(f(), 1);\n}\n",
+    );
+}

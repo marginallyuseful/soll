@@ -89,10 +89,20 @@ use serde::{Deserialize, Serialize};
 ///   Facts and graphs of v35 are discarded.
 /// - v37: The generated file of a SvelteKit route, a Nuxt ESLint config or a Prisma client has an edge to the
 ///   files that generate it. Facts and graphs of v36 are discarded.
-/// - v38: A `require(...)` call with an argument that is not a string literal gives an
-///   unresolved-import diagnostic. A Rust file of a package outside a root Cargo workspace
-///   resolves the path dependencies of its own manifest. Facts and graphs of v37 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 38;
+/// - v38: A tsconfig has an edge to a deleted `extends` base that has no tsconfig name, or no
+///   extension. Graphs of v37 are discarded.
+/// - v39: A Rust item path resolves to the longest prefix that names a module file. The
+///   `rust.path_refs` fact has the paths and the `CARGO_BIN_EXE_<name>` names that a Rust file
+///   uses without a top-level `use`. Facts and graphs of v38 are discarded.
+/// - v40: A `require(...)` call with an argument that is not a string literal, or that spreads its
+///   arguments, gives an unresolved-import diagnostic. So do `require.resolve(...)`,
+///   `module.require(...)` and a call of `createRequire(...)(...)` with such an argument. A
+///   `require` that a function parameter or a local declaration shadows gives no diagnostic. A
+///   `require` of a template without parts or of a parenthesised literal has an edge. A Rust file
+///   of a package outside a root Cargo workspace resolves the path dependencies of its own
+///   manifest, also in a target table, in `[build-dependencies]` and through
+///   `workspace = true`. Facts and graphs of v39 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 40;
 
 /// A single key-value annotation entry in the cached format.
 ///
