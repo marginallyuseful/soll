@@ -518,3 +518,150 @@ fn a_css_option_from_another_file_gives_a_warning() {
     let warnings = envelope["errors"].to_string();
     assert_eq!(warnings.matches("vite.config.ts").count(), 1, "{envelope}");
 }
+
+#[test]
+fn meta_load_css_with_a_url_label_or_an_underscore_has_an_edge() {
+    let sources = [
+        "@use 'sass:meta';\n.a { @include meta.load-css($url: \"mixins\"); }\n",
+        "@use 'sass:meta';\n.a { @include meta.load_css(\"mixins\"); }\n",
+        "@use 'sass:meta';\n.a { @include meta.load_css($url: 'mixins', $with: (a: 1)); }\n",
+        "@use 'sass:meta' as m;\n.a { @include m.load-css( $url /* c */ : /* c */ 'mixins'); }\n",
+        "@use 'sass:meta' as *;\n.a { @include load_css($url: 'mixins'); }\n",
+    ];
+    for source in sources {
+        stylesheet_case(
+            source,
+            "src/entry.scss",
+            source,
+            &[MIXINS],
+            &["src/_mixins.scss"],
+        );
+    }
+}
+
+#[test]
+fn meta_load_css_with_another_label_or_a_computed_url_has_no_edge() {
+    let sources = [
+        "@use 'sass:meta';\n.a { @include meta.load-css($other: 'mixins'); }\n",
+        "@use 'sass:meta';\n$name: 'mixins';\n.a { @include meta.load-css($url: $name); }\n",
+        "@use 'sass:meta';\n.a { @include meta.load-css($url: 'mix' + 'ins'); }\n",
+    ];
+    for source in sources {
+        no_edge_case(
+            source,
+            "src/entry.scss",
+            source,
+            &[MIXINS],
+            &["src/_mixins.scss"],
+        );
+    }
+}
+
+#[test]
+fn meta_load_css_keeps_the_edge_of_main_through_another_reducer() {
+    let root = repository(&[
+        (
+            "src/entry.scss",
+            "@use 'sass:meta';\n@use 'mixins';\n.a { @include meta.load_css($url: 'other'); }\n",
+        ),
+        ("src/mixins.scss", "$m: 1;\n"),
+        ("src/_other.scss", "$o: 1;\n"),
+    ]);
+    let inspected = soll(root.path(), &["inspect", "src/entry.scss"]);
+    let mut edges: Vec<(String, String)> = inspected["data"]["edges"]
+        .as_array()
+        .expect("edges")
+        .iter()
+        .filter(|edge| edge["from"] == "src/entry.scss")
+        .map(|edge| {
+            (
+                edge["to"].as_str().expect("to").to_owned(),
+                edge["rawSpecifier"].as_str().expect("raw").to_owned(),
+            )
+        })
+        .collect();
+    edges.sort();
+    assert_eq!(
+        edges,
+        [
+            ("src/_other.scss".to_owned(), "other".to_owned()),
+            ("src/mixins.scss".to_owned(), "mixins".to_owned()),
+        ]
+    );
+}
+
+fn warnings_of(files: &[(&str, &str)], changed: &str) -> Vec<(Option<&'static str>, String)> {
+    let root = repository(files);
+    TASKS
+        .iter()
+        .map(|task| {
+            let mut args = vec!["affected", "--changed", changed];
+            if let Some(task) = task {
+                args.extend(["--task", task]);
+            }
+            (*task, soll(root.path(), &args)["errors"].to_string())
+        })
+        .collect()
+}
+
+const STYLE_FILES: [(&str, &str); 3] = [
+    ("src/menu.test.ts", "import './menu.scss';\n"),
+    ("src/menu.scss", "@use \"colors\";\n"),
+    ("styles/_colors.scss", "$c: red;\n"),
+];
+
+fn config_case(config: (&str, &str)) -> Vec<(Option<&'static str>, String)> {
+    let mut files = vec![config];
+    files.extend(STYLE_FILES);
+    warnings_of(&files, "styles/_colors.scss")
+}
+
+#[test]
+fn a_config_without_options_in_code_gives_no_warning() {
+    let configs = [
+        (
+            "vite.config.ts",
+            "import { entry, loader } from './parts';\nexport default { build: { lib: { entry: { css: entry } } }, esbuild: { loader: { css: loader } } };\n",
+        ),
+        (
+            "vite.config.ts",
+            "export default { build: { lib: { entry: { css: path.resolve('a') } } } };\n",
+        ),
+        (
+            "vitest.unit.config.ts",
+            "// the preprocessorOptions of the app are in another place\nexport default {};\n",
+        ),
+        (
+            "vitest.unit.config.ts",
+            "/* preprocessorOptions */\nexport default { name: 'preprocessorOptions' };\n",
+        ),
+    ];
+    for config in configs {
+        for (task, warnings) in config_case(config) {
+            assert_eq!(
+                warnings.matches("preprocessorOptions").count(),
+                0,
+                "{config:?} {task:?}: {warnings}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_workspace_file_or_a_unit_config_with_options_gives_one_warning() {
+    let options =
+        "export default [{ css: { preprocessorOptions: { scss: { loadPaths: ['styles'] } } } }];\n";
+    for name in [
+        "vitest.workspace.ts",
+        "vitest.workspace.mts",
+        "config/unit.config.ts",
+    ] {
+        for (task, warnings) in config_case((name, options)) {
+            assert_eq!(
+                warnings.matches(name).count(),
+                1,
+                "{name} {task:?}: {warnings}"
+            );
+        }
+    }
+}
