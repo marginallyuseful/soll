@@ -19,8 +19,8 @@ const RUST_CFG: AnnotationKey<HashMap<String, String>> =
     AnnotationKey::new("rust.cfg", TypeTag::HashMapStringString);
 
 /// Local typed key matching the parser's private `RUST_PATH_OVERRIDE` constant.
-const RUST_PATH_OVERRIDE: AnnotationKey<HashMap<String, String>> =
-    AnnotationKey::new("rust.path_override", TypeTag::HashMapStringString);
+const RUST_PATH_OVERRIDE: AnnotationKey<HashMap<String, Vec<String>>> =
+    AnnotationKey::new("rust.path_override", TypeTag::HashMapStringVecString);
 
 /// Local typed key matching the parser's private `RUST_VISIBILITY` constant.
 const RUST_VISIBILITY: AnnotationKey<HashMap<String, String>> =
@@ -160,14 +160,14 @@ mod foo;"#;
         assert_eq!(parsed.imports.len(), 1);
         assert_eq!(parsed.imports[0].specifier.resolve(&interner), "foo");
 
-        let overrides: HashMap<String, String> = parsed
+        let overrides: HashMap<String, Vec<String>> = parsed
             .annotations
             .get(&RUST_PATH_OVERRIDE)
             .expect("rust.path_override annotation must be present");
         assert_eq!(
-            overrides.get("foo").map(String::as_str),
-            Some("custom_path.rs"),
-            "rust.path_override[\"foo\"] must equal \"custom_path.rs\""
+            overrides.get("foo").map(Vec::as_slice),
+            Some(&["custom_path.rs".to_owned()][..]),
+            "rust.path_override[\"foo\"] must equal [\"custom_path.rs\"]"
         );
     }
 
@@ -182,12 +182,12 @@ mod b;"#;
 
         assert_eq!(parsed.imports.len(), 2);
 
-        let overrides: HashMap<String, String> = parsed
+        let overrides: HashMap<String, Vec<String>> = parsed
             .annotations
             .get(&RUST_PATH_OVERRIDE)
             .expect("rust.path_override annotation must be present");
-        assert_eq!(overrides.get("a").map(String::as_str), Some("a_impl.rs"));
-        assert_eq!(overrides.get("b").map(String::as_str), Some("b_impl.rs"));
+        assert_eq!(overrides["a"], ["a_impl.rs"]);
+        assert_eq!(overrides["b"], ["b_impl.rs"]);
     }
 
     /// `#[path = "..."]` does NOT appear on use declarations — only on mod items.
@@ -196,7 +196,7 @@ mod b;"#;
         let source = "mod plain;";
         let (parsed, _, _) = parse_rust(source);
 
-        let overrides: Option<HashMap<String, String>> =
+        let overrides: Option<HashMap<String, Vec<String>>> =
             parsed.annotations.get(&RUST_PATH_OVERRIDE);
         assert!(
             overrides.is_none_or(|m| m.is_empty()),
@@ -434,13 +434,34 @@ mod platform;"#;
             .expect("rust.cfg annotation must be present");
         assert_eq!(cfg.get("platform").map(String::as_str), Some("unix"));
 
-        let overrides: HashMap<String, String> = parsed
+        let overrides: HashMap<String, Vec<String>> = parsed
             .annotations
             .get(&RUST_PATH_OVERRIDE)
             .expect("rust.path_override annotation must be present");
-        assert_eq!(
-            overrides.get("platform").map(String::as_str),
-            Some("unix_impl.rs")
-        );
+        assert_eq!(overrides["platform"], ["unix_impl.rs"]);
+    }
+
+    /// Two `mod` declarations of one name get one entry each, in source order.
+    #[test]
+    fn path_override_has_one_entry_for_each_declaration_of_a_name() {
+        let source = "#[cfg(unix)]\nmod imp;\n#[cfg(windows)]\n#[path = \"win.rs\"]\n// Note.\nmod imp;\nmod other;";
+        let (parsed, _, _) = parse_rust(source);
+
+        let overrides: HashMap<String, Vec<String>> = parsed
+            .annotations
+            .get(&RUST_PATH_OVERRIDE)
+            .expect("rust.path_override annotation must be present");
+        assert_eq!(overrides["imp"], ["", "win.rs"]);
+        assert!(!overrides.contains_key("other"));
+    }
+
+    /// Repeated `mod` declarations without any `#[path]` add no entry.
+    #[test]
+    fn path_override_absent_for_repeated_declarations_without_attribute() {
+        let (parsed, _, _) = parse_rust("#[cfg(a)]\nmod imp;\n#[cfg(b)]\nmod imp;");
+
+        let overrides: Option<HashMap<String, Vec<String>>> =
+            parsed.annotations.get(&RUST_PATH_OVERRIDE);
+        assert!(overrides.is_none());
     }
 }
