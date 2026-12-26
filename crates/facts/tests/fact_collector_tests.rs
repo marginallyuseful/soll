@@ -391,6 +391,51 @@ const b = require('./b');
         assert!(output.import_actions.is_empty());
     }
 
+    fn import_actions_of(source: &str) -> Vec<String> {
+        let alloc = Allocator::default();
+        let program = parse_source(&alloc, source, false);
+        let path = rel_path();
+        let ctx = make_context(&program, source, &path, file_id(), false, &[]);
+        let mut interner = Interner::new();
+        let mut diag = DiagnosticBag::new();
+
+        let output = collect_for_test(
+            &DynamicRequireCollector::new(),
+            &ctx,
+            &mut interner,
+            &mut diag,
+        );
+        let mut specifiers: Vec<String> = output
+            .import_actions
+            .iter()
+            .filter(|(_, action)| matches!(action, ImportAction::Add { .. }))
+            .map(|(spec, _)| spec.resolve(&interner).to_string())
+            .collect();
+        specifiers.sort();
+        specifiers
+    }
+
+    #[test]
+    fn detects_import_equals_require() {
+        assert_eq!(
+            import_actions_of("import m = require('./module');"),
+            vec!["./module".to_string()]
+        );
+    }
+
+    #[test]
+    fn detects_export_import_equals_require() {
+        assert_eq!(
+            import_actions_of("export import m = require('./module');"),
+            vec!["./module".to_string()]
+        );
+    }
+
+    #[test]
+    fn ignores_import_equals_entity_name() {
+        assert!(import_actions_of("import m = Foo.Bar;\nimport n = Baz;").is_empty());
+    }
+
     #[test]
     fn collector_name_is_dynamic_require() {
         assert_eq!(DynamicRequireCollector::new().name(), "DynamicRequire");
