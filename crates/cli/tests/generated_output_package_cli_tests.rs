@@ -219,3 +219,96 @@ fn generated_output_package_schema_change_selects_the_importer_of_an_unwritten_o
         "{selected:?}"
     );
 }
+
+const ROOT_PATHS: &str = r#"{ "compilerOptions": { "baseUrl": ".", "paths": { "@a/db": ["./stubs/db.ts"], "@a/db/*": ["./stubs/*"] } } }"#;
+
+fn assert_selects_only_the_importer(files: &[(&str, &str)], changed: &str, importer: &str) {
+    let selected = selected(files, changed);
+    assert!(
+        selected.iter().any(|path| path == importer),
+        "{changed}: {selected:?}"
+    );
+    assert!(
+        selected
+            .iter()
+            .all(|path| path != "packages/other/b.test.ts" && path != "src/b.test.ts"),
+        "{changed}: {selected:?}"
+    );
+}
+
+#[test]
+fn generated_output_resolver_order_root_tsconfig_paths_over_main_into_an_unwritten_output() {
+    let mut files = workspace_files(
+        r#"{ "name": "@a/db", "main": "generated/prisma/index.js" }"#,
+        "import { db } from \"@a/db\";\nconsole.log(db);\n",
+    );
+    files.push(("tsconfig.json", ROOT_PATHS));
+    files.push(("stubs/db.ts", "export const db = 1;\n"));
+
+    assert_selects_only_the_importer(&files, "stubs/db.ts", "packages/app/a.test.ts");
+}
+
+#[test]
+fn generated_output_resolver_order_root_tsconfig_paths_over_an_export_subpath() {
+    let mut files = workspace_files(
+        r#"{ "name": "@a/db", "exports": { "./client": "./generated/prisma/index.js" } }"#,
+        "import { client } from \"@a/db/client\";\nconsole.log(client);\n",
+    );
+    files.push(("tsconfig.json", ROOT_PATHS));
+    files.push(("stubs/client.ts", "export const client = 1;\n"));
+
+    assert_selects_only_the_importer(&files, "stubs/client.ts", "packages/app/a.test.ts");
+}
+
+#[test]
+fn generated_output_resolver_order_package_tsconfig_paths_over_main_into_an_unwritten_output() {
+    let mut files = workspace_files(
+        r#"{ "name": "@a/db", "main": "generated/prisma/index.js" }"#,
+        "import { db } from \"@a/db\";\nconsole.log(db);\n",
+    );
+    files.push((
+        "packages/app/tsconfig.json",
+        r#"{ "compilerOptions": { "paths": { "@a/db": ["./stubs/db.ts"] } } }"#,
+    ));
+    files.push(("packages/app/stubs/db.ts", "export const db = 1;\n"));
+
+    assert_selects_only_the_importer(&files, "packages/app/stubs/db.ts", "packages/app/a.test.ts");
+}
+
+#[test]
+fn generated_output_resolver_order_committed_declaration_file_in_a_client_directory() {
+    let files = committed_files(
+        "generated/prisma/client/index.d.ts",
+        "import { PrismaClient } from \"../generated/prisma/client\";\nconsole.log(PrismaClient);\n",
+    );
+
+    assert_selects_only_the_importer(
+        &files,
+        "generated/prisma/client/index.d.ts",
+        "src/a.test.ts",
+    );
+}
+
+#[test]
+fn generated_output_resolver_order_committed_declaration_file_in_the_output_directory() {
+    let files = committed_files(
+        "generated/prisma/index.d.ts",
+        "import { PrismaClient } from \"../generated/prisma\";\nconsole.log(PrismaClient);\n",
+    );
+
+    assert_selects_only_the_importer(&files, "generated/prisma/index.d.ts", "src/a.test.ts");
+}
+
+#[test]
+fn generated_output_resolver_order_module_suffix_file_of_a_client_import() {
+    let mut files = committed_files(
+        "generated/prisma/client.web.ts",
+        "import { PrismaClient } from \"../generated/prisma/client\";\nconsole.log(PrismaClient);\n",
+    );
+    files.push((
+        "tsconfig.json",
+        r#"{ "compilerOptions": { "moduleSuffixes": [".web", ""] } }"#,
+    ));
+
+    assert_selects_only_the_importer(&files, "generated/prisma/client.web.ts", "src/a.test.ts");
+}
