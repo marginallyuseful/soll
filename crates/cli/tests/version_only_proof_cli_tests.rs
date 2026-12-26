@@ -575,11 +575,14 @@ fn a_member_that_main_keeps_for_its_version_read_stays_kept_with_a_seek_re_expor
     let files = with(
         workspace(),
         &[(
-            "c/src/lib.rs",
+            "a/src/lib.rs",
             &format!("pub use std::io::SeekFrom;\n{READS_VERSION}{TEST}"),
         )],
     );
-    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+    assert_selects(
+        &version_bump_selection(files),
+        &["a/src/lib.rs", "b/src/lib.rs"],
+    );
 }
 
 #[test]

@@ -1076,6 +1076,15 @@ fn is_file_path(path: &[String]) -> bool {
             .is_some_and(|last| FILE_READ_FUNCTIONS.contains(&last.as_str()))
 }
 
+const STD_NAMES_WITHOUT_FILE_ACCESS: &[&str] = &["SeekFrom", "ErrorKind", "Error", "Result"];
+
+fn cannot_read_a_file(path: &[String]) -> bool {
+    matches!(path, [root, module, name]
+        if root == "std"
+            && module == "io"
+            && STD_NAMES_WITHOUT_FILE_ACCESS.contains(&name.as_str()))
+}
+
 #[derive(Default)]
 struct UseNames {
     bound: BTreeMap<String, String>,
@@ -1142,7 +1151,7 @@ fn use_names(tokens: &[Token]) -> UseNames {
             if !is_file_path(&leaf.path) {
                 continue;
             }
-            names.exported |= public;
+            names.exported |= public && !cannot_read_a_file(&leaf.path);
             let original = leaf.path.last().cloned().unwrap_or_default();
             let bound = leaf.alias.unwrap_or_else(|| original.clone());
             if bound != "_" {
