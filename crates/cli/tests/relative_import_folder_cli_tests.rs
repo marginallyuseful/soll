@@ -1056,3 +1056,47 @@ fn relative_import_folder_cli_root_dirs_only_in_a_jsconfig_beside_an_empty_tscon
 fn relative_import_folder_cli_blank_governing_config_keeps_the_root_file() {
     assert_config_with_root_dirs_keeps_the_root_file(&[("tsconfig.json", "")]);
 }
+
+const DIST_ROOT_DIRS_TSCONFIG: &str = r#"{ "compilerOptions": { "rootDirs": [".", "gen"], "noEmit": true } }
+"#;
+
+fn build_output_files<'a>(extra: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+    let mut files = vec![
+        ("tsconfig.json", DIST_ROOT_DIRS_TSCONFIG),
+        (".gitignore", "/dist/\n"),
+        ("src/x.ts", "export const x = 1;\n"),
+        ("src/y.ts", "export const y = 2;\n"),
+        ("a.test.ts", "import { x } from './dist/x.js';\nx;\n"),
+        ("b.test.ts", "import { y } from './src/y';\ny;\n"),
+    ];
+    files.extend_from_slice(extra);
+    files
+}
+
+fn assert_ignored_dist_import_keeps_its_edge_to_the_source(files: &[(&str, &str)]) {
+    let repository = repository(files);
+
+    assert_eq!(
+        resolved_targets(repository.path(), "a.test.ts", "./dist/x.js"),
+        vec!["src/x.ts".to_string()]
+    );
+    let after = selected(repository.path(), "src/x.ts");
+    assert!(after.contains("a.test.ts"), "{after:?}");
+    assert!(!after.contains("b.test.ts"), "{after:?}");
+    let control = selected(repository.path(), "src/y.ts");
+    assert!(!control.contains("a.test.ts"), "{control:?}");
+}
+
+#[test]
+fn relative_import_folder_cli_import_of_ignored_build_output_keeps_its_edge_with_root_dirs() {
+    assert_ignored_dist_import_keeps_its_edge_to_the_source(&build_output_files(&[]));
+}
+
+#[test]
+fn relative_import_folder_cli_import_of_ignored_build_output_wins_over_a_file_in_another_root_dir()
+{
+    assert_ignored_dist_import_keeps_its_edge_to_the_source(&build_output_files(&[(
+        "gen/dist/x.js",
+        "export const x = 'gen';\n",
+    )]));
+}
