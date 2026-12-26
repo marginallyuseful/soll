@@ -309,7 +309,11 @@ fn parse_workflow(
             } else {
                 Vec::new()
             };
-            for path in std::iter::once(run_path.path).chain(candidates) {
+            let marker = (run_path.node && run_path.path.is_empty()).then(|| ".".to_owned());
+            for path in std::iter::once(run_path.path)
+                .chain(marker)
+                .chain(candidates)
+            {
                 if !path.is_empty() && !per_job_uses.contains(&path) {
                     per_job_uses.push(path);
                 }
@@ -555,6 +559,7 @@ struct Word {
 
 enum Token {
     Word(Word),
+    Redirect,
     NextCommand,
     Open,
     Close,
@@ -585,9 +590,14 @@ fn scan_commands(text: &str, bases: Vec<Base>, paths: &mut Vec<RunPath>) {
     let mut after_test = false;
     let mut runs_node = false;
     let mut runs_shell = false;
+    let mut redirected = false;
     let mut tokens = shell_tokens(text).into_iter().peekable();
     while let Some(token) = tokens.next() {
         match token {
+            Token::Redirect => redirected = true,
+            Token::Word(word) if std::mem::take(&mut redirected) => {
+                scan_nested(&word, &scan, paths);
+            }
             Token::NextCommand => {
                 at_command = true;
                 script_expected = false;
@@ -1003,6 +1013,12 @@ fn shell_tokens(text: &str) -> Vec<Token> {
                 }
                 flush = false;
             }
+            '&' if next == Some('>') => {
+                finish_word(&mut word, &mut tokens);
+                index += redirect_length(&chars, index + 1);
+                tokens.push(Token::Redirect);
+                flush = false;
+            }
             '\n' | ';' | '&' | '|' => {
                 finish_word(&mut word, &mut tokens);
                 tokens.push(Token::NextCommand);
@@ -1018,7 +1034,23 @@ fn shell_tokens(text: &str) -> Vec<Token> {
                 tokens.push(Token::Close);
                 flush = false;
             }
-            c if c.is_whitespace() || matches!(c, '<' | '>') => {}
+            '<' | '>' if next == Some('(') => {}
+            '<' | '>' => {
+                let is_descriptor = word.as_ref().is_some_and(|word| {
+                    !word.quoted
+                        && !word.text.is_empty()
+                        && word.text.chars().all(|c| c.is_ascii_digit())
+                });
+                if is_descriptor {
+                    word = None;
+                } else {
+                    finish_word(&mut word, &mut tokens);
+                }
+                index += redirect_length(&chars, index) - 1;
+                tokens.push(Token::Redirect);
+                flush = false;
+            }
+            c if c.is_whitespace() => {}
             c => {
                 word.get_or_insert_with(Word::default).text.push(c);
                 flush = false;
@@ -1031,6 +1063,14 @@ fn shell_tokens(text: &str) -> Vec<Token> {
     }
     finish_word(&mut word, &mut tokens);
     tokens
+}
+
+fn redirect_length(chars: &[char], start: usize) -> usize {
+    let mut length = 1;
+    while matches!(chars.get(start + length), Some('<' | '>' | '&' | '|')) {
+        length += 1;
+    }
+    length
 }
 
 fn finish_word(word: &mut Option<Word>, tokens: &mut Vec<Token>) {
