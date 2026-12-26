@@ -549,6 +549,9 @@ impl SpecifierReducer for RustReducer {
                 }
             }
         }
+        if found.is_empty() && request.kind == RustImportKind::SuperRelative {
+            found.extend(self.parent_module_file(&request, ctx));
+        }
         found
     }
 }
@@ -650,6 +653,44 @@ impl RustReducer {
             kind,
             path_overrides,
         })
+    }
+
+    fn parent_module_file(
+        &self,
+        request: &Request,
+        ctx: &mut ReducerContext<'_>,
+    ) -> Option<FileId> {
+        let candidate = self.main_candidate(request, ctx)?;
+        let mut resolves = false;
+        for folder in self.module_folders(request, ctx) {
+            for path_override in &request.path_overrides {
+                resolves |= self.resolve_candidate(
+                    request,
+                    path_override.as_deref(),
+                    &candidate,
+                    folder,
+                    ctx,
+                ) != SpecifierResolution::Unresolved;
+            }
+        }
+        if resolves {
+            return None;
+        }
+        let resolver = RustResolver::new(
+            candidate.info.crate_root.clone(),
+            candidate.info.crate_src_dir.clone(),
+            Arc::clone(&candidate.workspace_crates),
+            DepScope::Prod,
+        )
+        .with_target_roots(candidate.info.target_roots.clone());
+        let path = resolver.module_file_of_item(
+            &request.module_path,
+            &request.from_abs,
+            request.kind,
+            ctx.vfs,
+        )?;
+        let rel = RootRelativePath::from_absolute(&normalize_path(&path), ctx.root)?;
+        Some(FileId::from_root_relative(&rel, ctx.interner))
     }
 
     fn lookup_of_main(&self, ctx: &ReducerContext<'_>) -> &MainLookup {

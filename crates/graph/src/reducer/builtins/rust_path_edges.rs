@@ -84,10 +84,10 @@ fn add_edges(
     let from_abs = ctx.root.join(&item.from_rel);
     let mut targets: Vec<FileId> = Vec::new();
     for (path, kind) in &item.refs {
-        let resolved = if kind == BIN_EXE_KIND {
-            bin_target_root(ctx, &from_abs, path)
+        let resolved: Vec<PathBuf> = if kind == BIN_EXE_KIND {
+            bin_target_root(ctx, &from_abs, path).into_iter().collect()
         } else {
-            classify(path, kind, crates).and_then(|(kind, specifier)| {
+            classify(path, kind, crates).map_or_else(Vec::new, |(kind, specifier)| {
                 match resolver.resolve_with_kind(
                     specifier,
                     &from_abs,
@@ -96,20 +96,20 @@ fn add_edges(
                     ctx.interner,
                     ctx.vfs,
                 ) {
-                    Ok(ResolvedModule::Source { path, .. }) => Some(path),
-                    _ => resolver.module_file_of_item(specifier, &from_abs, kind, ctx.vfs),
+                    Ok(ResolvedModule::Source { path, .. }) => vec![path],
+                    _ => item_owners(ctx, crate_info, specifier, &from_abs, kind, resolver),
                 }
             })
         };
-        let Some(path) = resolved else {
-            continue;
-        };
-        let Some(rel) = RootRelativePath::from_absolute(&normalize_path(&path), ctx.root) else {
-            continue;
-        };
-        let to = FileId::from_root_relative(&rel, ctx.interner);
-        if to != item.from && ctx.graph.node(to).is_some() && !targets.contains(&to) {
-            targets.push(to);
+        for path in resolved {
+            let Some(rel) = RootRelativePath::from_absolute(&normalize_path(&path), ctx.root)
+            else {
+                continue;
+            };
+            let to = FileId::from_root_relative(&rel, ctx.interner);
+            if to != item.from && ctx.graph.node(to).is_some() && !targets.contains(&to) {
+                targets.push(to);
+            }
         }
     }
     for to in targets {
@@ -124,6 +124,34 @@ fn add_edges(
             symbol_flow: None,
             raw_specifier: None,
         });
+    }
+}
+
+fn item_owners(
+    ctx: &ReducerContext<'_>,
+    crate_info: &CrateInfo,
+    specifier: &str,
+    from_abs: &Path,
+    kind: RustImportKind,
+    resolver: &RustResolver,
+) -> Vec<PathBuf> {
+    match resolver.module_file_of_item(specifier, from_abs, kind, ctx.vfs) {
+        Some(root) if kind == RustImportKind::CrateRelative => {
+            let root_dir = root.parent().map(Path::to_path_buf);
+            let mut owners = vec![root];
+            owners.extend(
+                crate_info
+                    .target_roots
+                    .iter()
+                    .filter(|target| target.parent().map(Path::to_path_buf) == root_dir)
+                    .filter(|target| !owners.contains(target))
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            );
+            owners
+        }
+        Some(owner) => vec![owner],
+        None => Vec::new(),
     }
 }
 
