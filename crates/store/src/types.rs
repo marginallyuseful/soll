@@ -172,12 +172,12 @@ use serde::{Deserialize, Serialize};
 /// - v69: The facts of a tracked symlink come from the file that it points to, not from the link text.
 ///   Graphs of v68 are discarded. A stored fact keeps its shape, so FACTS_EXTRACTION_VERSION does
 ///   not change.
-/// - v78: A type checker project reads `${configDir}` in `include` and `files` as the folder of the
+/// - v81: A type checker project reads `${configDir}` in `include` and `files` as the folder of the
 ///   project, a checker call with an options object that has a spread reads the named project and
 ///   the whole package, and a `tsc -b` run also reads the files of the projects that it names and
 ///   references.
-///   FACTS_EXTRACTION_VERSION is 31. Facts and graphs of v77 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 78;
+///   FACTS_EXTRACTION_VERSION is 31. Facts and graphs of v80 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 81;
 
 /// A single key-value annotation entry in the cached format.
 ///
