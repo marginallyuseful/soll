@@ -123,15 +123,17 @@ use serde::{Deserialize, Serialize};
 ///   discarded.
 /// - v52: A `use super::…` in a child module of a file that a `#[path]` attribute loads has an
 ///   edge to that file. Graphs of v51 are discarded.
-/// - v53: An import of `./x.js` has an edge to `x.js` on disk beside its TypeScript edge. An extensionless
+/// - v53: The `rust.path_refs` fact has the `CARGO_BIN_EXE_<name>` name that a `concat!` of string
+///   literals joins, next to the first literal. Facts and graphs of v52 are discarded.
+/// - v54: An import of `./x.js` has an edge to `x.js` on disk beside its TypeScript edge. An extensionless
 ///   relative import has an edge to each script beside the resolved file with the same stem when the
 ///   default Vite, Node or TypeScript order, or the Jest order in a repository with a Jest config or
 ///   dependency, tries that extension before the extension of the
 ///   resolved file. An import of a folder through `.`, `..` or a trailing slash has the same edges for
 ///   `index`. An import of `x.d.ts` without a JavaScript extension has an edge to `x.jsx`. An import
 ///   through tsconfig paths, an alias, also a relative one, or a workspace package has the same
-///   sibling edges. Graphs of v52 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 53;
+///   sibling edges. Graphs of v53 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 54;
 
 /// A single key-value annotation entry in the cached format.
 ///
