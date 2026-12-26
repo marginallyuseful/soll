@@ -27,8 +27,10 @@
 //! preceding `attribute_item` siblings to populate:
 //!
 //! - **`rust.cfg`** — maps each specifier to its `#[cfg(...)]` condition string.
-//! - **`rust.path_override`** — maps each mod specifier to its `#[path = "..."]`
-//!   value, indicating a non-default source file path for the module.
+//! - **`rust.path_override`** — maps each mod specifier that has a `#[path = "..."]`
+//!   attribute to one entry for each `mod` declaration of that name, in source
+//!   order: the attribute value, or an empty string for a declaration without
+//!   the attribute.
 //! - **`rust.visibility`** — maps each specifier to its visibility modifier text
 //!   (`"pub"`, `"pub(crate)"`, `"pub(super)"`, etc.).
 //!
@@ -76,13 +78,17 @@ pub const RUST_CFG: AnnotationKey<HashMap<String, String>> =
 
 /// Typed annotation key for Rust path overrides.
 ///
-/// The value is a `HashMap<String, String>` mapping each mod-specifier string to
-/// the path override string from a `#[path = "..."]` attribute. For example,
-/// `#[path = "custom.rs"] mod foo;` stores `"foo" -> "custom.rs"`. Only
-/// `mod_item` nodes can carry `#[path]`; `use_declaration` nodes do not. Exported
-/// so downstream crates can read this annotation from parsed file facts.
-pub const RUST_PATH_OVERRIDE: AnnotationKey<HashMap<String, String>> =
-    AnnotationKey::new("rust.path_override", TypeTag::HashMapStringString);
+/// The value is a `HashMap<String, Vec<String>>` mapping each mod-specifier string
+/// to one entry for each `mod` declaration of that name, in source order. An entry
+/// is the path string from a `#[path = "..."]` attribute, or an empty string for a
+/// declaration without the attribute. For example, `#[path = "custom.rs"] mod foo;`
+/// stores `"foo" -> ["custom.rs"]`, and `mod foo;` followed by
+/// `#[path = "custom.rs"] mod foo;` stores `"foo" -> ["", "custom.rs"]`. A name
+/// without any `#[path]` attribute does not appear. Only `mod_item` nodes can carry
+/// `#[path]`; `use_declaration` nodes do not. Exported so downstream crates can
+/// read this annotation from parsed file facts.
+pub const RUST_PATH_OVERRIDE: AnnotationKey<HashMap<String, Vec<String>>> =
+    AnnotationKey::new("rust.path_override", TypeTag::HashMapStringVecString);
 
 /// Typed annotation key for Rust visibility modifiers.
 ///
@@ -148,9 +154,11 @@ impl RustKind {
 ///   `"SelfRelative"`, `"ExternCrate"`, `"ModDeclaration"`, `"ExternCrateDecl"`).
 /// - A `"rust.cfg"` annotation (`HashMap<String, String>`) populated when items
 ///   carry a `#[cfg(...)]` attribute; maps each specifier to the cfg condition.
-/// - A `"rust.path_override"` annotation (`HashMap<String, String>`) populated
+/// - A `"rust.path_override"` annotation (`HashMap<String, Vec<String>>`) populated
 ///   when `mod` items carry a `#[path = "..."]` attribute; maps the mod name to
-///   the overridden path string.
+///   one entry for each declaration of that name, in source order. An entry is
+///   the overridden path string, or an empty string for a declaration without
+///   the attribute.
 /// - A `"rust.visibility"` annotation (`HashMap<String, String>`) populated for
 ///   items with an explicit visibility modifier; maps each specifier to the
 ///   modifier text (`"pub"`, `"pub(crate)"`, `"pub(super)"`, etc.).
@@ -226,7 +234,7 @@ impl LanguageParser for RustParser {
         let mut annotations = Annotations::new();
         let mut rust_kinds: HashMap<String, String> = HashMap::new();
         let mut rust_cfg: HashMap<String, String> = HashMap::new();
-        let mut rust_path_overrides: HashMap<String, String> = HashMap::new();
+        let mut rust_path_overrides: HashMap<String, Vec<String>> = HashMap::new();
         let mut rust_visibility: HashMap<String, String> = HashMap::new();
         let mut declared_modules: Vec<String> = Vec::new();
 
@@ -351,9 +359,10 @@ impl LanguageParser for RustParser {
                             rust_cfg.insert(name.to_owned(), cfg_cond);
                         }
 
-                        if let Some(path_val) = find_path_override(&attrs, source_bytes) {
-                            rust_path_overrides.insert(name.to_owned(), path_val);
-                        }
+                        rust_path_overrides
+                            .entry(name.to_owned())
+                            .or_default()
+                            .push(find_path_override(&attrs, source_bytes).unwrap_or_default());
 
                         let specifier = ModuleSpecifier::new(interner.intern(name));
                         imports.push(ImportRecord {
@@ -458,6 +467,7 @@ impl LanguageParser for RustParser {
         if !rust_cfg.is_empty() {
             annotations.set_map(&RUST_CFG, &rust_cfg);
         }
+        rust_path_overrides.retain(|_, entries| entries.iter().any(|entry| !entry.is_empty()));
         if !rust_path_overrides.is_empty() {
             annotations.set_map(&RUST_PATH_OVERRIDE, &rust_path_overrides);
         }
@@ -544,9 +554,10 @@ fn inline_mod_declarations(
 /// item at position `idx` in `top_level`.
 ///
 /// Walks backward from `idx - 1`, collecting each node whose kind is
-/// `"attribute_item"`. Stops at the first non-attribute sibling. Returns the
-/// collected attribute nodes in source order (i.e. outermost first, same order
-/// they appear in the file).
+/// `"attribute_item"` and stepping over line, block and doc comments, which
+/// rustc ignores between an attribute and its item. Stops at the first other
+/// sibling. Returns the collected attribute nodes in source order (i.e.
+/// outermost first, same order they appear in the file).
 ///
 /// This reflects how tree-sitter-rust represents outer attributes: they are
 /// separate sibling nodes before the item they annotate, not sub-nodes of the
@@ -559,10 +570,10 @@ fn collect_preceding_attributes<'tree>(
     let mut i = idx;
     while i > 0 {
         i -= 1;
-        if siblings[i].kind() == "attribute_item" {
-            attrs.push(siblings[i]);
-        } else {
-            break;
+        match siblings[i].kind() {
+            "attribute_item" => attrs.push(siblings[i]),
+            "line_comment" | "block_comment" => {}
+            _ => break,
         }
     }
     // Reverse so that the topmost attribute comes first (source order).

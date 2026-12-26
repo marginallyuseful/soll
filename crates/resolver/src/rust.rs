@@ -322,7 +322,8 @@ impl RustResolver {
     /// and its module directory is `<module_dir>/a`.
     ///
     /// When a `#[path]` override is present the relative `path_override` value is
-    /// joined to the *module directory* instead of probing the two conventional
+    /// joined to the folder of the declaring file, as rustc does for a `mod`
+    /// outside an inline module, instead of probing the two conventional
     /// candidates.
     ///
     /// If **both** `<name>.rs` and `<name>/mod.rs` exist, `<name>.rs` wins and a
@@ -344,9 +345,11 @@ impl RustResolver {
                 dir.join(segment)
             });
 
-        // #[path] override: resolve the given relative path inside module_dir.
         if let Some(override_path) = path_override {
-            let candidate = module_dir.join(override_path);
+            let candidate = from_file
+                .parent()
+                .unwrap_or(Path::new("."))
+                .join(override_path);
             if vfs.is_file(&candidate) {
                 return Ok(make_source(candidate, interner));
             }
