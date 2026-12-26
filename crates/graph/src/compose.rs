@@ -4,6 +4,8 @@
 //! [`PluginReducers`], conditionally including core reducers based on config
 //! flags and appending plugin-contributed reducers from the plugin collection.
 
+use std::sync::Arc;
+
 use soll_core::config::SollConfig;
 
 use crate::reducer::builtins::barrel_classifier::BarrelClassifierReducer;
@@ -21,7 +23,8 @@ use crate::reducer::builtins::package_imports::PackageImportsReducer;
 use crate::reducer::builtins::package_manager::PackageManagerReducer;
 use crate::reducer::builtins::package_node::PackageNodeReducer;
 use crate::reducer::builtins::playwright_config::PlaywrightConfigReducer;
-use crate::reducer::builtins::ts_replay::TsReplayReducer;
+use crate::reducer::builtins::root_dirs::RootDirsReducer;
+use crate::reducer::builtins::ts_replay::{SharedReplay, TsReplayReducer};
 use crate::reducer::builtins::tsconfig_dep::TsconfigDepReducer;
 use crate::reducer::builtins::vite_config::ViteConfigReducer;
 use crate::reducer::builtins::workspace::WorkspaceReducer;
@@ -118,6 +121,7 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
     }
 
     // 2. Core: ExactMatchReducer (always present).
+    let replay = Arc::new(SharedReplay::default());
     p = p.add_specifier_reducer(ExactMatchReducer);
 
     let (late_for_scripts, late_for_others): (Vec<_>, Vec<_>) = reducers
@@ -128,7 +132,7 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
     for reducer in late_for_scripts {
         p = p.add_specifier_reducer(reducer);
     }
-    p = p.add_specifier_reducer(TsReplayReducer::new());
+    p = p.add_specifier_reducer(TsReplayReducer::sharing(Arc::clone(&replay)));
 
     // 4-5. Core: file-relative and package-manager reducers.
     if config.resolve.file_relative {
@@ -136,6 +140,7 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
     }
     p = p.add_specifier_reducer(CompiledOutputReducer::new());
     p = p.add_specifier_reducer(BuildOutputReducer::new());
+    p = p.add_specifier_reducer(RootDirsReducer::sharing(replay));
     if config.resolve.file_relative {
         p = p.add_specifier_reducer(ExtensionProbeReducer::new());
     }

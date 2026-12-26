@@ -58,6 +58,7 @@ pub mod read_inputs;
 /// Shared file-relative resolution utilities used by multiple reducers.
 pub mod resolve_utils;
 /// Rust module-path import resolution.
+pub mod root_dirs;
 pub mod rust;
 /// Import edges for the files that a Rust file pulls in with an include macro.
 pub mod rust_include_edges;
