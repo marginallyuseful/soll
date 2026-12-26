@@ -89,7 +89,15 @@ fn envelope(root: &Path, args: &[&str]) -> serde_json::Value {
 }
 
 fn selection(root: &Path, changed: &str) -> BTreeSet<String> {
-    envelope(root, &["affected", "--changed", changed])["data"]["files"]
+    selection_of(root, &["affected", "--changed", changed])
+}
+
+fn task_selection(root: &Path, changed: &str) -> BTreeSet<String> {
+    selection_of(root, &["affected", "--task", "test", "--changed", changed])
+}
+
+fn selection_of(root: &Path, args: &[&str]) -> BTreeSet<String> {
+    envelope(root, args)["data"]["files"]
         .as_array()
         .expect("files must be an array")
         .iter()
@@ -610,11 +618,21 @@ fn root_package_repo(workspace_table: &str) -> TempDir {
 
 fn assert_root_package_change_selects(workspace_table: &str, changed: &str, selected_file: &str) {
     let repo = root_package_repo(workspace_table);
-    let selected = selection(repo.path(), changed);
-    assert!(
-        selected.contains(selected_file),
-        "change of {changed} must select {selected_file}, selected: {selected:?}"
-    );
+    assert_selects_in_both_tasks(repo.path(), changed, &[selected_file]);
+}
+
+fn assert_selects_in_both_tasks(root: &Path, changed: &str, selected_files: &[&str]) {
+    for (task, selected) in [
+        ("default", selection(root, changed)),
+        ("test", task_selection(root, changed)),
+    ] {
+        for selected_file in selected_files {
+            assert!(
+                selected.contains(*selected_file),
+                "task {task}: change of {changed} must select {selected_file}, selected: {selected:?}"
+            );
+        }
+    }
 }
 
 fn assert_root_crate_path(workspace_table: &str) {
@@ -747,5 +765,158 @@ fn rust_crate_path_in_a_root_package_with_a_workspace_table_selects_the_file_for
         ],
         "src/a.rs",
         "src/unit_r.rs",
+    );
+}
+
+const OWN_NAME_FILES: [(&str, &str); 7] = [
+    ("src/lib.rs", "pub mod helper;\n"),
+    ("src/helper.rs", "pub fn h() {}\n"),
+    ("src/main.rs", "fn main() {\n    rootp::helper::h();\n}\n"),
+    (
+        "tests/own.rs",
+        "#[test]\nfn t() {\n    rootp::helper::h();\n}\n",
+    ),
+    (
+        "tests/cli.rs",
+        "#[test]\nfn t() {\n    let _ = env!(\"CARGO_BIN_EXE_rootp\");\n}\n",
+    ),
+    ("appa/src/lib.rs", "pub fn a() {}\n"),
+    (
+        "appa/Cargo.toml",
+        "[package]\nname = \"appa\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    ),
+];
+
+fn assert_own_crate_name_path(workspace_table: &str) {
+    let manifest = format!("{ROOT_PACKAGE}{workspace_table}");
+    let mut files = OWN_NAME_FILES.to_vec();
+    files.push(("Cargo.toml", manifest.as_str()));
+    let repo = repo_of(&files);
+    assert_selects_in_both_tasks(
+        repo.path(),
+        "src/helper.rs",
+        &["src/main.rs", "tests/cli.rs", "tests/own.rs"],
+    );
+}
+
+#[test]
+fn rust_own_crate_name_in_a_root_package_with_listed_members_selects_the_files_for_a_change_of_the_module(
+) {
+    assert_own_crate_name_path(MEMBERS_APPA);
+}
+
+#[test]
+fn rust_own_crate_name_in_a_root_package_with_a_member_glob_selects_the_files_for_a_change_of_the_module(
+) {
+    assert_own_crate_name_path(MEMBERS_GLOB);
+}
+
+#[test]
+fn rust_own_crate_name_in_a_root_package_with_an_empty_workspace_table_selects_the_files_for_a_change_of_the_module(
+) {
+    assert_own_crate_name_path("\n[workspace]\n");
+}
+
+#[test]
+fn rust_own_crate_name_in_a_plain_root_package_selects_the_files_for_a_change_of_the_module() {
+    assert_own_crate_name_path("");
+}
+
+#[test]
+fn rust_own_crate_name_in_a_root_package_listed_as_a_member_selects_the_files_for_a_change_of_the_module(
+) {
+    assert_own_crate_name_path(MEMBERS_ROOT_AND_APPA);
+}
+
+fn excluded_package_repo(workspace_table: &str) -> TempDir {
+    let manifest = format!("{ROOT_PACKAGE}{workspace_table}");
+    repo_of(&[
+        ("Cargo.toml", manifest.as_str()),
+        ("src/lib.rs", "pub mod util;\n"),
+        ("src/util.rs", "pub fn f() {}\n"),
+        ("appa/src/lib.rs", "pub fn a() {}\n"),
+        (
+            "appa/Cargo.toml",
+            "[package]\nname = \"appa\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        (
+            "fuzz/Cargo.toml",
+            "[package]\nname = \"fz\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        ("fuzz/src/lib.rs", "pub mod util;\npub mod user;\n"),
+        ("fuzz/src/util.rs", "pub fn f() {}\n"),
+        (
+            "fuzz/src/user.rs",
+            "pub fn u() {\n    crate::util::f();\n}\n",
+        ),
+    ])
+}
+
+fn edge_targets(root: &Path, file: &str) -> Vec<String> {
+    let inspected = envelope(root, &["inspect", file]);
+    inspected["data"]["edges"]
+        .as_array()
+        .expect("edges must be an array")
+        .iter()
+        .filter(|edge| edge["from"] == file)
+        .map(|edge| {
+            edge["to"]
+                .as_str()
+                .expect("to must be a string")
+                .to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn rust_crate_path_in_an_excluded_package_gets_no_edge_to_a_file_of_the_root_package() {
+    let repo = excluded_package_repo("\n[workspace]\nmembers = [\"appa\"]\nexclude = [\"fuzz\"]\n");
+    let targets = edge_targets(repo.path(), "fuzz/src/user.rs");
+    assert!(
+        !targets.contains(&"src/util.rs".to_string()),
+        "fuzz/src/user.rs belongs to the nearest manifest: {targets:?}"
+    );
+}
+
+#[test]
+fn rust_crate_path_in_a_root_package_with_an_excluded_package_selects_the_root_file() {
+    let repo = excluded_package_repo("\n[workspace]\nmembers = [\"appa\"]\nexclude = [\"fuzz\"]\n");
+    assert_selects_in_both_tasks(repo.path(), "src/util.rs", &["src/lib.rs"]);
+}
+
+fn path_dependency_repo() -> TempDir {
+    let manifest = |name: &str, dependencies: &str| {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n{dependencies}"
+        )
+    };
+    let appa = manifest("appa", "\n[dependencies]\nappb = { path = \"../appb\" }\n");
+    let appb = manifest("appb", "");
+    repo_of(&[
+        ("Cargo.toml", "[workspace]\nmembers = [\"appa\"]\n"),
+        ("appa/Cargo.toml", appa.as_str()),
+        ("appa/src/lib.rs", "pub fn a() {}\n"),
+        ("appb/Cargo.toml", appb.as_str()),
+        ("appb/src/lib.rs", "pub mod util;\npub mod user;\n"),
+        ("appb/src/util.rs", "pub fn f() {}\n"),
+        (
+            "appb/src/user.rs",
+            "pub fn u() {\n    crate::util::f();\n}\n",
+        ),
+        (
+            "appb/tests/t.rs",
+            "#[test]\nfn t() {\n    appb::user::u();\n}\n",
+        ),
+    ])
+}
+
+#[test]
+fn rust_crate_path_in_a_path_dependency_that_no_members_list_names_selects_the_file_for_a_change_of_the_module(
+) {
+    let repo = path_dependency_repo();
+    assert_selects_in_both_tasks(
+        repo.path(),
+        "appb/src/util.rs",
+        &["appb/src/user.rs", "appb/tests/t.rs"],
     );
 }
