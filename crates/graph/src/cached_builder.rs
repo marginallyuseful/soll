@@ -1106,10 +1106,31 @@ fn restore_deleted_paths(
                 snapshot.all_files.push(root.join(&path));
                 snapshot.all_files_relative.push(path.clone());
             }
-            let content = tree.as_ref().and_then(|tree| tree.blob(&path));
+            let content = deleted_content(root, tree.as_ref(), &path);
             (path, content)
         })
         .collect()
+}
+
+/// Reads the content of a deleted path from the revision tree.
+///
+/// A path below a nested checkout, for example a submodule, has no blob in the tree of the
+/// outer repository. Its last content is the `HEAD` of the checkout.
+fn deleted_content(root: &Path, tree: Option<&RevisionTree>, path: &str) -> Option<Vec<u8>> {
+    if let Some(content) = tree.and_then(|tree| tree.blob(path)) {
+        return Some(content);
+    }
+    let mut end = path.len();
+    let mut nested = None;
+    while let Some(slash) = path[..end].rfind('/') {
+        end = slash;
+        if root.join(&path[..end]).join(".git").exists() {
+            nested = Some(end);
+            break;
+        }
+    }
+    let end = nested?;
+    RevisionTree::open(&root.join(&path[..end]), "HEAD")?.blob(&path[end + 1..])
 }
 
 /// Returns the root-relative paths of `changed` that the graph does not know and that are gone from the working tree.
@@ -1170,7 +1191,7 @@ pub fn restored_contents(
     paths
         .iter()
         .map(|path| {
-            let content = tree.as_ref().and_then(|tree| tree.blob(path));
+            let content = deleted_content(root, tree.as_ref(), path);
             (path.clone(), content)
         })
         .collect()
