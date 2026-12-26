@@ -6,7 +6,7 @@ use tempfile::TempDir;
 
 const WORKFLOW: (&str, &str) = (
     ".github/workflows/ci.yml",
-    "on: push\njobs:\n  config:\n    runs-on: ubuntu-latest\n    steps:\n      - run: jq . settings.json\n  make:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make -f Makefile test\n        working-directory: app\n  docker:\n    runs-on: ubuntu-latest\n    steps:\n      - run: docker build -f Dockerfile .\n  words:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm ci && python -c 'print(json.dumps(x))' && jq .reason f && cat missing.txt\n        working-directory: app\n  missing:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bash scripts/gone.sh && bash nowhere/x.sh && ls tools/act\n  removed:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bash scripts/old.sh\n  dropped:\n    runs-on: ubuntu-latest\n    steps:\n      - run: jq . deleted.json\n  action:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./tools/act\n      - run: cat tools/act/action.yml\n",
+    "on: push\njobs:\n  config:\n    runs-on: ubuntu-latest\n    steps:\n      - run: jq . settings.json\n  make:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make -f Makefile test\n        working-directory: app\n  docker:\n    runs-on: ubuntu-latest\n    steps:\n      - run: docker build -f Dockerfile .\n  words:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm ci && python -c 'print(json.dumps(x))' && jq .reason f && cat missing.txt\n        working-directory: app\n  missing:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bash scripts/gone.sh && bash nowhere/x.sh && ls tools/act\n  removed:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bash scripts/old.sh\n  dropped:\n    runs-on: ubuntu-latest\n    steps:\n      - run: jq . deleted.json\n  commented:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          # read README.md first\n          echo done # and README.md again\n  action:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./tools/act\n      - run: cat tools/act/action.yml\n",
 );
 
 const FILES: [(&str, &str); 12] = [
@@ -190,6 +190,16 @@ fn action_that_main_resolves_stays_selected_with_a_run_token_of_the_same_path() 
     assert_eq!(
         affected_jobs(&envelope),
         vec!["action"],
+        "{}",
+        summary(&envelope)
+    );
+}
+
+#[test]
+fn file_name_in_a_shell_comment_gives_no_edge() {
+    let envelope = affected("README.md");
+    assert!(
+        affected_jobs(&envelope).is_empty(),
         "{}",
         summary(&envelope)
     );

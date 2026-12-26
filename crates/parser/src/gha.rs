@@ -424,14 +424,28 @@ fn run_script_paths(node: &Value, default_directory: Option<&str>) -> Vec<RunPat
 }
 
 fn run_tokens(run: &str) -> impl Iterator<Item = &str> {
-    run.split(|c: char| {
-        c.is_whitespace()
-            || matches!(
-                c,
-                ';' | '&' | '|' | '(' | ')' | '<' | '>' | '`' | '"' | '\''
-            )
-    })
-    .filter(|token| is_file_token(token))
+    run.lines()
+        .flat_map(|line| without_comment(line).split(is_token_separator))
+        .filter(|token| is_file_token(token))
+}
+
+fn without_comment(line: &str) -> &str {
+    let mut previous_is_space = true;
+    for (index, c) in line.char_indices() {
+        if c == '#' && previous_is_space {
+            return &line[..index];
+        }
+        previous_is_space = c.is_whitespace();
+    }
+    line
+}
+
+fn is_token_separator(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            ';' | '&' | '|' | '(' | ')' | '<' | '>' | '`' | '"' | '\''
+        )
 }
 
 fn is_file_token(token: &str) -> bool {
