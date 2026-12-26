@@ -92,7 +92,6 @@ struct Walker<'a> {
 struct Frame<'t> {
     node: Node<'t>,
     depth: usize,
-    in_attribute: bool,
     top_level: bool,
 }
 
@@ -101,13 +100,11 @@ impl Walker<'_> {
         let mut stack = vec![Frame {
             node: root,
             depth: 0,
-            in_attribute: false,
             top_level: false,
         }];
         while let Some(Frame {
             node,
             depth,
-            in_attribute,
             top_level,
         }) = stack.pop()
         {
@@ -126,7 +123,6 @@ impl Walker<'_> {
                             stack.push(Frame {
                                 node: rest,
                                 depth,
-                                in_attribute,
                                 top_level: false,
                             });
                         }
@@ -134,7 +130,7 @@ impl Walker<'_> {
                     continue;
                 }
                 "token_tree" => {
-                    self.scan_token_tree(node, depth, in_attribute, refs);
+                    self.scan_token_tree(node, refs);
                     continue;
                 }
                 "string_literal" | "raw_string_literal" => {
@@ -148,15 +144,12 @@ impl Walker<'_> {
             } else {
                 depth
             };
-            let child_in_attribute =
-                in_attribute || matches!(node.kind(), "attribute_item" | "inner_attribute_item");
             let child_top_level = node.kind() == "source_file";
             let mut cursor = node.walk();
             for child in node.children(&mut cursor) {
                 stack.push(Frame {
                     node: child,
                     depth: child_depth,
-                    in_attribute: child_in_attribute,
                     top_level: child_top_level,
                 });
             }
@@ -244,55 +237,17 @@ impl Walker<'_> {
         }
     }
 
-    fn scan_token_tree(
-        &self,
-        root: Node<'_>,
-        depth: usize,
-        in_attribute: bool,
-        refs: &mut HashMap<String, String>,
-    ) {
+    fn scan_token_tree(&self, root: Node<'_>, refs: &mut HashMap<String, String>) {
         let mut trees = vec![root];
         while let Some(node) = trees.pop() {
-            let mut current: Vec<String> = Vec::new();
-            let mut after_separator = false;
             let mut cursor = node.walk();
             for child in node.children(&mut cursor) {
-                let segment = match child.kind() {
-                    "identifier" | "crate" | "self" | "super" => {
-                        self.text(child).map(str::to_owned)
-                    }
-                    "metavariable" => self
-                        .text(child)
-                        .filter(|text| *text == "$crate")
-                        .map(|_| "crate".to_owned()),
-                    _ => None,
-                };
-                if let Some(segment) = segment {
-                    if !current.is_empty() && !after_separator {
-                        record(std::mem::take(&mut current), depth, refs);
-                    }
-                    current.push(segment);
-                    after_separator = false;
-                    continue;
-                }
-                if child.kind() == "::" && !current.is_empty() {
-                    after_separator = true;
-                    continue;
-                }
-                record(std::mem::take(&mut current), depth, refs);
-                after_separator = false;
                 match child.kind() {
                     "token_tree" => trees.push(child),
-                    "string_literal" | "raw_string_literal" => {
-                        self.record_bin_exe(child, refs);
-                        if in_attribute {
-                            self.record_string_path(child, depth, refs);
-                        }
-                    }
+                    "string_literal" | "raw_string_literal" => self.record_bin_exe(child, refs),
                     _ => {}
                 }
             }
-            record(current, depth, refs);
         }
     }
 
@@ -309,29 +264,6 @@ impl Walker<'_> {
             .is_some_and(|name| !name.is_empty() && !name.contains(char::is_whitespace));
         if is_binary {
             refs.insert(literal.to_owned(), BIN_EXE_KIND.to_owned());
-        }
-    }
-
-    fn record_string_path(&self, node: Node<'_>, depth: usize, refs: &mut HashMap<String, String>) {
-        let Some(text) = self.text(node) else {
-            return;
-        };
-        let inner = text.trim_matches('"');
-        let segments: Vec<&str> = inner.split("::").collect();
-        let is_path = segments.len() >= 2
-            && segments.iter().all(|segment| {
-                !segment.is_empty()
-                    && segment
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || c == '_')
-                    && !segment.starts_with(|c: char| c.is_ascii_digit())
-            });
-        if is_path {
-            record(
-                segments.iter().map(|s| (*s).to_owned()).collect(),
-                depth,
-                refs,
-            );
         }
     }
 }
