@@ -100,11 +100,23 @@ use serde::{Deserialize, Serialize};
 ///   discarded.
 /// - v41: An import through a relative alias replacement of a Vite or Vitest config has an edge to
 ///   the file of the replacement. Graphs of v40 are discarded.
-/// - v43: A Vitest config gives setupFiles as a string, globalSetup as an array, and the test options of a
-///   function form or of mergeConfig. A Vitest config in a subdirectory resolves files against its package
+/// - v46: A `.css` file with an `@import` has a fact with one side-effect import per `@import`. A
+///   bare stylesheet target resolves next to the importer. The resolution of a stylesheet import
+///   does not depend on the scripts in its folder. Facts and graphs of v41 are discarded.
+/// - v48: A `require(...)` call with an argument that is not a string literal, or that spreads its
+///   arguments, gives an unresolved-import diagnostic. So do `require.resolve(...)`,
+///   `module.require(...)` and a call of `createRequire(...)(...)` with such an argument. A
+///   `require` that a function parameter or a local declaration shadows gives no diagnostic. A
+///   `require` of a template without parts or of a parenthesised literal has an edge. A Rust file
+///   of a package outside a root Cargo workspace resolves the path dependencies of its own
+///   manifest, also in a target table, in `[build-dependencies]` and through
+///   `workspace = true`. Facts and graphs of v46 are discarded.
+/// - v49: A Vitest config gives setupFiles as a string, globalSetup as an array, and the test options of a
+///   function form or of mergeConfig. These two forms read no alias and keep the default include next to
+///   a part with projects. A Vitest config in a subdirectory resolves files against its package
 ///   root, a Jest config resolves <rootDir> and rootDir, and a Playwright spec has an edge to its config.
-///   Facts and graphs of v41 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 43;
+///   Facts and graphs of v48 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 49;
 
 /// A single key-value annotation entry in the cached format.
 ///
