@@ -21,11 +21,14 @@
 //! own YAML subtree. This enables structural diffing: if only an unrelated job
 //! changes, the hash for the unchanged job is stable.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use serde_yaml::Value;
 use soll_core::category::Language;
-use soll_core::gha::{GhaJobInfo, GHA_ALL_JOBS, GHA_JOB_HASHES, GHA_JOB_USES, GHA_NEEDS_GRAPH};
+use soll_core::gha::{
+    GhaJobInfo, GHA_ALL_JOBS, GHA_JOB_HASHES, GHA_JOB_USES, GHA_NEEDS_GRAPH, GHA_RUN_NAMED,
+    GHA_RUN_TOKENS,
+};
 use soll_core::path::RootRelativePath;
 use soll_core::{Annotations, DiagnosticBag, FileId, Interner, ModuleSpecifier, Span};
 
@@ -157,6 +160,7 @@ fn parse_composite_action(
         .and_then(|u| u.as_str())
         .unwrap_or_default();
 
+    let mut annotations = Annotations::new();
     let imports = if using.starts_with("node") {
         // JS action: create one import edge to the runs.main entry point.
         let main = runs
@@ -186,14 +190,24 @@ fn parse_composite_action(
         }
     } else {
         // Composite action (or unknown): extract step-level uses imports.
-        extract_step_uses_imports(&doc, interner)
+        let mut imports = extract_step_uses_imports(&doc, interner);
+        let mut tokens = RunTokens::default();
+        for import in &imports {
+            tokens.uses(import.specifier.resolve(interner));
+        }
+        for run_path in run_script_paths(&doc, None) {
+            tokens.add(&run_path);
+            imports.push(side_effect_import(interner, &run_path.specifier));
+        }
+        tokens.write(&mut annotations);
+        imports
     };
 
     ParsedFile {
         file_id,
         imports,
         exports: vec![],
-        annotations: Annotations::new(),
+        annotations,
     }
 }
 
@@ -227,6 +241,7 @@ fn parse_workflow(
 
     // Compute shared-key bytes once and reuse for every job's hash.
     let shared_bytes = canonicalize_shared_keys(&doc);
+    let workflow_directory = default_working_directory(&doc);
 
     let mut all_jobs: Vec<GhaJobInfo> = Vec::new();
     let mut job_hashes: HashMap<String, Vec<u8>> = HashMap::new();
@@ -236,6 +251,7 @@ fn parse_workflow(
     // Collect all file-level imports, deduplicating by specifier string.
     let mut seen_specifiers: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut file_imports: Vec<ImportRecord> = Vec::new();
+    let mut run_tokens = RunTokens::default();
 
     for (key_val, job_val) in jobs_map {
         let job_key = match key_val.as_str() {
@@ -249,6 +265,7 @@ fn parse_workflow(
         if let Some(uses_str) = job_val.get("uses").and_then(|u| u.as_str()) {
             if let Some(specifier) = resolve_local_reusable_workflow(uses_str) {
                 per_job_uses.push(specifier.clone());
+                run_tokens.uses(&specifier);
                 if seen_specifiers.insert(specifier.clone()) {
                     let id = interner.intern(&specifier);
                     file_imports.push(ImportRecord {
@@ -271,8 +288,20 @@ fn parse_workflow(
         for import in &step_imports {
             let spec_str = import.specifier.resolve(interner).to_owned();
             per_job_uses.push(spec_str.clone());
+            run_tokens.uses(&spec_str);
             if seen_specifiers.insert(spec_str) {
                 file_imports.push(import.clone());
+            }
+        }
+
+        let job_directory = default_working_directory(job_val).or(workflow_directory);
+        for run_path in run_script_paths(job_val, job_directory) {
+            run_tokens.add(&run_path);
+            if seen_specifiers.insert(run_path.specifier.clone()) {
+                file_imports.push(side_effect_import(interner, &run_path.specifier));
+            }
+            if !per_job_uses.contains(&run_path.path) {
+                per_job_uses.push(run_path.path);
             }
         }
 
@@ -304,6 +333,7 @@ fn parse_workflow(
     annotations.set_map(&GHA_JOB_HASHES, &job_hashes);
     annotations.set_map(&GHA_NEEDS_GRAPH, &needs_graph);
     annotations.set_map(&GHA_JOB_USES, &job_uses);
+    run_tokens.write(&mut annotations);
 
     ParsedFile {
         file_id,
@@ -351,6 +381,614 @@ fn extract_step_uses_imports(node: &Value, interner: &mut Interner) -> Vec<Impor
         }
     }
     imports
+}
+
+fn side_effect_import(interner: &mut Interner, specifier: &str) -> ImportRecord {
+    ImportRecord {
+        all_specifiers_type: false,
+        specifier: ModuleSpecifier::new(interner.intern(specifier)),
+        names: vec![],
+        default: None,
+        namespace: None,
+        is_type_only: false,
+        is_side_effect: true,
+        is_dynamic: false,
+        span: Span { start: 0, end: 0 },
+    }
+}
+
+fn default_working_directory(node: &Value) -> Option<&str> {
+    node.get("defaults")
+        .and_then(|defaults| defaults.get("run"))
+        .and_then(|run| run.get("working-directory"))
+        .and_then(Value::as_str)
+}
+
+struct RunPath {
+    path: String,
+    specifier: String,
+    named: bool,
+}
+
+#[derive(Default)]
+struct RunTokens {
+    uses: std::collections::HashSet<String>,
+    tokens: BTreeSet<String>,
+    named: BTreeSet<String>,
+}
+
+impl RunTokens {
+    fn uses(&mut self, specifier: &str) {
+        self.uses.insert(specifier.to_owned());
+        self.tokens.remove(specifier);
+        self.named.remove(specifier);
+    }
+
+    fn add(&mut self, run_path: &RunPath) {
+        if self.uses.contains(&run_path.specifier) {
+            return;
+        }
+        self.tokens.insert(run_path.specifier.clone());
+        if run_path.named {
+            self.named.insert(run_path.specifier.clone());
+        }
+    }
+
+    fn write(self, annotations: &mut Annotations) {
+        if self.tokens.is_empty() {
+            return;
+        }
+        annotations.set(&GHA_RUN_TOKENS, &self.tokens.into_iter().collect());
+        if !self.named.is_empty() {
+            annotations.set(&GHA_RUN_NAMED, &self.named.into_iter().collect());
+        }
+    }
+}
+
+fn run_script_paths(node: &Value, default_directory: Option<&str>) -> Vec<RunPath> {
+    let steps = node
+        .get("steps")
+        .or_else(|| node.get("runs").and_then(|runs| runs.get("steps")))
+        .and_then(Value::as_sequence);
+    let mut paths: Vec<RunPath> = Vec::new();
+    for step in steps.into_iter().flatten() {
+        let directory = match step.get("working-directory") {
+            Some(value) => value.as_str(),
+            None => default_directory,
+        };
+        let Some(base) = directory.map_or(Some(Vec::new()), step_base) else {
+            continue;
+        };
+        let Some(run) = step.get("run").and_then(Value::as_str) else {
+            continue;
+        };
+        for run_path in run_file_paths(run, &base) {
+            match paths
+                .iter_mut()
+                .find(|known| known.specifier == run_path.specifier)
+            {
+                Some(known) => known.named |= run_path.named,
+                None => paths.push(run_path),
+            }
+        }
+    }
+    paths
+}
+
+type Base = Vec<String>;
+
+const INTERPRETERS: [&str; 6] = ["bash", "sh", "node", "python", "python3", "nodejs"];
+
+#[derive(Default)]
+struct Word {
+    text: String,
+    quoted: bool,
+    nested: Vec<String>,
+}
+
+enum Token {
+    Word(Word),
+    NextCommand,
+    Open,
+    Close,
+}
+
+struct Scan {
+    bases: Vec<Base>,
+    subshells: Vec<Vec<Base>>,
+    pushed: Vec<Vec<Base>>,
+}
+
+fn run_file_paths(run: &str, base: &[String]) -> Vec<RunPath> {
+    let mut paths = Vec::new();
+    let joined = strip_heredocs(run).replace("\\\n", "");
+    scan_commands(&joined, vec![base.to_vec()], &mut paths);
+    paths
+}
+
+fn scan_commands(text: &str, bases: Vec<Base>, paths: &mut Vec<RunPath>) {
+    let mut scan = Scan {
+        bases,
+        subshells: Vec::new(),
+        pushed: Vec::new(),
+    };
+    let mut at_command = true;
+    let mut script_expected = false;
+    let mut tokens = shell_tokens(text).into_iter().peekable();
+    while let Some(token) = tokens.next() {
+        match token {
+            Token::NextCommand => {
+                at_command = true;
+                script_expected = false;
+            }
+            Token::Open => {
+                scan.subshells.push(scan.bases.clone());
+                at_command = true;
+                script_expected = false;
+            }
+            Token::Close => {
+                if let Some(outer) = scan.subshells.pop() {
+                    scan.bases = outer;
+                }
+                at_command = true;
+                script_expected = false;
+            }
+            Token::Word(word) => {
+                scan_nested(&word, &scan, paths);
+                let plain = !word.quoted && word.nested.is_empty();
+                if at_command && plain {
+                    match word.text.as_str() {
+                        "cd" | "pushd" => {
+                            let target = match tokens.next_if(|next| matches!(next, Token::Word(_)))
+                            {
+                                Some(Token::Word(target)) => {
+                                    scan_nested(&target, &scan, paths);
+                                    Some(target.text)
+                                }
+                                _ => None,
+                            };
+                            if word.text == "pushd" {
+                                scan.pushed.push(scan.bases.clone());
+                            }
+                            scan.change_directory(target.as_deref());
+                            at_command = false;
+                            continue;
+                        }
+                        "popd" => {
+                            if let Some(outer) = scan.pushed.pop() {
+                                scan.bases = outer;
+                            }
+                            at_command = false;
+                            continue;
+                        }
+                        "then" | "do" | "else" | "elif" | "if" | "while" | "until" | "{" | "!" => {
+                            continue
+                        }
+                        _ => {}
+                    }
+                }
+                let mut named = at_command && plain && word.text.starts_with("./");
+                if at_command && plain && INTERPRETERS.contains(&word.text.as_str()) {
+                    script_expected = true;
+                } else if script_expected && !at_command {
+                    if word.text.starts_with('-') {
+                        script_expected = !matches!(word.text.as_str(), "-c" | "-m" | "-e" | "-p");
+                    } else {
+                        named = plain;
+                        script_expected = false;
+                    }
+                }
+                at_command = false;
+                scan.add_file_token(&word.text, named, paths);
+            }
+        }
+    }
+}
+
+fn scan_nested(word: &Word, scan: &Scan, paths: &mut Vec<RunPath>) {
+    for nested in &word.nested {
+        scan_commands(nested, scan.bases.clone(), paths);
+    }
+}
+
+impl Scan {
+    fn change_directory(&mut self, target: Option<&str>) {
+        let moved = target.and_then(|target| match workspace_rest(target) {
+            Some("") => Some(vec![Vec::new()]),
+            Some(rest) if is_file_token(rest) => join_segments(&[], rest).map(|base| vec![base]),
+            Some(_) => None,
+            None if is_file_token(target) => {
+                let moved: Vec<Base> = self
+                    .bases
+                    .iter()
+                    .filter_map(|base| join_segments(base, target))
+                    .collect();
+                (!moved.is_empty()).then_some(moved)
+            }
+            None => None,
+        });
+        match moved {
+            Some(moved) => self.bases = moved,
+            None if !self.bases.contains(&Vec::new()) => self.bases.push(Vec::new()),
+            None => {}
+        }
+    }
+
+    fn add_file_token(&self, text: &str, named: bool, paths: &mut Vec<RunPath>) {
+        let root = [Vec::new()];
+        let (token, bases) = match workspace_rest(text) {
+            Some(rest) => (rest, &root[..]),
+            None => (text, &self.bases[..]),
+        };
+        if is_file_token(token) {
+            paths.extend(bases.iter().filter_map(|base| {
+                join_inside_repository(base, token).map(|run_path| RunPath {
+                    named: named && !text.contains('$'),
+                    ..run_path
+                })
+            }));
+        }
+    }
+}
+
+fn workspace_rest(text: &str) -> Option<&str> {
+    const ROOTS: [&str; 3] = [
+        "$GITHUB_WORKSPACE",
+        "${GITHUB_WORKSPACE}",
+        "$(git rev-parse --show-toplevel)",
+    ];
+    let after_root = match text.strip_prefix("${{") {
+        Some(expression) => {
+            let end = expression.find("}}")?;
+            (expression[..end].trim() == "github.workspace").then(|| &expression[end + 2..])
+        }
+        None => ROOTS.iter().find_map(|root| text.strip_prefix(root)),
+    }?;
+    match after_root.strip_prefix('/') {
+        Some(inner) => Some(inner),
+        None if after_root.is_empty() => Some(after_root),
+        None => None,
+    }
+}
+
+fn strip_heredocs(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut index = 0;
+    let mut quote: Option<char> = None;
+    let mut pending: Vec<(String, bool)> = Vec::new();
+    while index < chars.len() {
+        let c = chars[index];
+        if c == '\n' && quote.is_none() && !pending.is_empty() {
+            out.push('\n');
+            index = skip_heredoc_bodies(&chars, index + 1, &mut pending);
+            continue;
+        }
+        match quote {
+            Some(open) => {
+                if c == '\\' && open == '"' {
+                    out.push(c);
+                    index += 1;
+                    if let Some(escaped) = chars.get(index) {
+                        out.push(*escaped);
+                    }
+                } else {
+                    out.push(c);
+                    if c == open {
+                        quote = None;
+                    }
+                }
+            }
+            None => match c {
+                '\'' | '"' => {
+                    quote = Some(c);
+                    out.push(c);
+                }
+                '\\' => {
+                    out.push(c);
+                    index += 1;
+                    if let Some(escaped) = chars.get(index) {
+                        out.push(*escaped);
+                    }
+                }
+                '#' if index == 0 || chars[index - 1].is_whitespace() => {
+                    while index < chars.len() && chars[index] != '\n' {
+                        out.push(chars[index]);
+                        index += 1;
+                    }
+                    continue;
+                }
+                '<' if chars.get(index + 1) == Some(&'<')
+                    && chars.get(index + 2) != Some(&'<')
+                    && index.checked_sub(1).and_then(|before| chars.get(before)) != Some(&'<') =>
+                {
+                    if let Some((end, delimiter, indented)) = heredoc_operator(&chars, index) {
+                        if heredoc_terminator_exists(&chars, index, &delimiter, indented) {
+                            pending.push((delimiter, indented));
+                            out.push(' ');
+                            index = end;
+                            continue;
+                        }
+                    }
+                    out.push(c);
+                }
+                _ => out.push(c),
+            },
+        }
+        index += 1;
+    }
+    out
+}
+
+fn heredoc_operator(chars: &[char], start: usize) -> Option<(usize, String, bool)> {
+    let mut index = start + 2;
+    let indented = chars.get(index) == Some(&'-');
+    if indented {
+        index += 1;
+    }
+    while matches!(chars.get(index), Some(' ' | '\t')) {
+        index += 1;
+    }
+    let mut delimiter = String::new();
+    let quote = chars
+        .get(index)
+        .copied()
+        .filter(|c| matches!(c, '\'' | '"'));
+    if quote.is_some() || chars.get(index) == Some(&'\\') {
+        index += 1;
+    }
+    while let Some(c) = chars.get(index) {
+        if c.is_ascii_alphanumeric() || *c == '_' {
+            delimiter.push(*c);
+            index += 1;
+        } else {
+            break;
+        }
+    }
+    if let Some(open) = quote {
+        if chars.get(index) != Some(&open) {
+            return None;
+        }
+        index += 1;
+    }
+    (!delimiter.is_empty()).then_some((index, delimiter, indented))
+}
+
+fn heredoc_terminator_exists(
+    chars: &[char],
+    operator: usize,
+    delimiter: &str,
+    indented: bool,
+) -> bool {
+    let rest: String = chars[operator..].iter().collect();
+    rest.split('\n')
+        .skip(1)
+        .any(|line| heredoc_line_ends(line, delimiter, indented))
+}
+
+fn heredoc_line_ends(line: &str, delimiter: &str, indented: bool) -> bool {
+    let line = line.trim_end_matches('\r');
+    let line = if indented {
+        line.trim_start_matches('\t')
+    } else {
+        line
+    };
+    line == delimiter
+}
+
+fn skip_heredoc_bodies(
+    chars: &[char],
+    mut index: usize,
+    pending: &mut Vec<(String, bool)>,
+) -> usize {
+    for (delimiter, indented) in pending.drain(..) {
+        while index < chars.len() {
+            let end = chars[index..]
+                .iter()
+                .position(|c| *c == '\n')
+                .map_or(chars.len(), |offset| index + offset);
+            let line: String = chars[index..end].iter().collect();
+            index = (end + 1).min(chars.len());
+            if heredoc_line_ends(&line, &delimiter, indented) {
+                break;
+            }
+        }
+    }
+    index
+}
+
+fn shell_tokens(text: &str) -> Vec<Token> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut tokens = Vec::new();
+    let mut word: Option<Word> = None;
+    let mut index = 0;
+    while index < chars.len() {
+        let c = chars[index];
+        let next = chars.get(index + 1).copied();
+        let mut flush = true;
+        match c {
+            '\'' | '"' => {
+                let end = closing_quote(&chars, index);
+                let inner: String = chars[index + 1..end].iter().collect();
+                let current = word.get_or_insert_with(Word::default);
+                current.quoted = true;
+                current.text.push_str(&inner);
+                if inner.contains(|c: char| c.is_whitespace() || ";&|()`".contains(c)) {
+                    current.nested.push(inner);
+                }
+                index = end;
+                flush = false;
+            }
+            '\\' => {
+                if let Some(escaped) = next {
+                    word.get_or_insert_with(Word::default).text.push(escaped);
+                    index += 1;
+                }
+                flush = false;
+            }
+            '$' if next == Some('(') => {
+                let end = matching(&chars, index + 1, '(', ')');
+                let current = word.get_or_insert_with(Word::default);
+                current
+                    .text
+                    .extend(&chars[index..=end.min(chars.len() - 1)]);
+                current.nested.push(chars[index + 2..end].iter().collect());
+                index = end;
+                flush = false;
+            }
+            '$' if next == Some('{') => {
+                let end = matching(&chars, index + 1, '{', '}');
+                let current = word.get_or_insert_with(Word::default);
+                current
+                    .text
+                    .extend(&chars[index..=end.min(chars.len() - 1)]);
+                index = end;
+                flush = false;
+            }
+            '`' => {
+                let end = chars[index + 1..]
+                    .iter()
+                    .position(|c| *c == '`')
+                    .map_or(chars.len(), |offset| index + 1 + offset);
+                let current = word.get_or_insert_with(Word::default);
+                current
+                    .text
+                    .extend(&chars[index..=end.min(chars.len() - 1)]);
+                current.nested.push(chars[index + 1..end].iter().collect());
+                index = end;
+                flush = false;
+            }
+            '#' if word.is_none() => {
+                while index + 1 < chars.len() && chars[index + 1] != '\n' {
+                    index += 1;
+                }
+                flush = false;
+            }
+            '\n' | ';' | '&' | '|' => {
+                finish_word(&mut word, &mut tokens);
+                tokens.push(Token::NextCommand);
+                flush = false;
+            }
+            '(' => {
+                finish_word(&mut word, &mut tokens);
+                tokens.push(Token::Open);
+                flush = false;
+            }
+            ')' => {
+                finish_word(&mut word, &mut tokens);
+                tokens.push(Token::Close);
+                flush = false;
+            }
+            c if c.is_whitespace() || matches!(c, '<' | '>') => {}
+            c => {
+                word.get_or_insert_with(Word::default).text.push(c);
+                flush = false;
+            }
+        }
+        if flush {
+            finish_word(&mut word, &mut tokens);
+        }
+        index += 1;
+    }
+    finish_word(&mut word, &mut tokens);
+    tokens
+}
+
+fn finish_word(word: &mut Option<Word>, tokens: &mut Vec<Token>) {
+    if let Some(word) = word.take() {
+        tokens.push(Token::Word(word));
+    }
+}
+
+fn closing_quote(chars: &[char], start: usize) -> usize {
+    let quote = chars[start];
+    let mut index = start + 1;
+    while index < chars.len() && chars[index] != quote {
+        index += if quote == '"' && chars[index] == '\\' {
+            2
+        } else {
+            1
+        };
+    }
+    index.min(chars.len())
+}
+
+fn matching(chars: &[char], start: usize, open: char, close: char) -> usize {
+    let mut depth = 0;
+    for (offset, c) in chars[start..].iter().enumerate() {
+        if *c == open {
+            depth += 1;
+        } else if *c == close {
+            depth -= 1;
+            if depth == 0 {
+                return start + offset;
+            }
+        }
+    }
+    chars.len()
+}
+
+fn is_file_token(token: &str) -> bool {
+    !token.is_empty()
+        && !token.starts_with('/')
+        && !token.starts_with('-')
+        && token
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-'))
+}
+
+fn step_base(directory: &str) -> Option<Base> {
+    if let Some(rest) = workspace_rest(directory) {
+        return Some(
+            join_segments(&[], rest)
+                .filter(|_| is_file_token(rest))
+                .unwrap_or_default(),
+        );
+    }
+    if directory.contains('$') {
+        return Some(Vec::new());
+    }
+    repository_segments(directory)
+}
+
+fn repository_segments(directory: &str) -> Option<Base> {
+    if !is_file_token(directory) {
+        return None;
+    }
+    join_segments(&[], directory)
+}
+
+fn join_segments(base: &[String], path: &str) -> Option<Base> {
+    let mut segments = base.to_vec();
+    for segment in path.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                segments.pop()?;
+            }
+            name => segments.push(name.to_string()),
+        }
+    }
+    Some(segments)
+}
+
+fn join_inside_repository(base: &[String], token: &str) -> Option<RunPath> {
+    let segments = join_segments(base, token)?;
+    let last = segments.last()?;
+    if last.chars().all(|c| c == '.') {
+        return None;
+    }
+    let path = segments.join("/");
+    let specifier = if base.is_empty() || token != last {
+        path.clone()
+    } else {
+        format!("{}/./{last}", base.join("/"))
+    };
+    Some(RunPath {
+        path,
+        specifier,
+        named: false,
+    })
 }
 
 /// Converts a local step `uses:` reference to a canonical `action.yml` path.

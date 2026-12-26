@@ -11,7 +11,7 @@ use soll_graph::reducer::cache::ReducerCache;
 use soll_store::git_cache::GitCache;
 use soll_store::types::{ResolvedManifest, CACHE_SCHEMA_VERSION};
 
-const PREVIOUS_EXTRACTION_VERSION: u32 = 23;
+const PREVIOUS_EXTRACTION_VERSION: u32 = 24;
 const IMPORTER: &str = "apps/web/src/main.ts";
 
 const FILES: [(&str, &str); 5] = [
@@ -102,7 +102,7 @@ fn manifest_under_version(root: &Path, version: u32) -> Option<ResolvedManifest>
 }
 
 #[test]
-fn extraction_version_cache_of_the_previous_version_is_not_read() {
+fn a_cache_of_the_version_before_is_not_read() {
     let repository = repository();
     let root = repository.path().canonicalize().expect("the path resolves");
     build_and_write_the_manifest(&root, config_without_source_versioning());
