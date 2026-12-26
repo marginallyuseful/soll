@@ -969,3 +969,113 @@ fn rust_crate_path_in_a_nested_lib_module_adds_no_edge_to_main_rs() {
     assert!(!by_main.contains("appa/src/outer/inner.rs"), "{by_main:?}");
     assert!(by_lib.contains("appa/src/outer/inner.rs"), "{by_lib:?}");
 }
+
+const HIDDEN_X_FORMS: [(&str, &str); 6] = [
+    (
+        "macro_rules with mod inside",
+        "macro_rules! m {\n    () => {\n        mod x;\n    };\n}\nm!();\n",
+    ),
+    (
+        "item macro that passes items through",
+        "macro_rules! d {\n    ($($i:item)*) => {\n        $($i)*\n    };\n}\nd! {\n    mod x;\n}\n",
+    ),
+    (
+        "cfg_if",
+        "cfg_if! {\n    if #[cfg(unix)] {\n        mod x;\n    }\n}\n",
+    ),
+    ("include of a module list", "include!(\"mods.in.rs\");\n"),
+    (
+        "path module inside an inline module",
+        "#[cfg(unix)]\nmod w {\n    #[path = \"../x.rs\"]\n    mod x;\n}\n",
+    ),
+    ("module shadowed by a use", "mod x;\nuse crate::x as _y;\n"),
+];
+
+const READABLE_X_ROOT: &str = "mod x;\n";
+
+fn selection_for_task(root: &Path, changed: &str, task: Option<&str>) -> BTreeSet<String> {
+    let mut args = vec!["affected", "--changed", changed];
+    args.extend(task.map(|task| ["--task", task]).into_iter().flatten());
+    envelope(root, &args)["data"]["files"]
+        .as_array()
+        .expect("files must be an array")
+        .iter()
+        .map(|file| {
+            file["path"]
+                .as_str()
+                .expect("path must be a string")
+                .to_string()
+        })
+        .collect()
+}
+
+fn hidden_form_failures(hidden_in_lib: bool, forms: &[(&str, &str)]) -> Vec<String> {
+    let mut failures = Vec::new();
+    for (name, form) in forms {
+        let (lib_head, main_head) = if hidden_in_lib {
+            (*form, READABLE_X_ROOT)
+        } else {
+            (READABLE_X_ROOT, *form)
+        };
+        let lib = format!("{lib_head}\npub const ROOT: i32 = 3;\n");
+        let main = format!("{main_head}\nconst ROOT: i32 = 3;\n\nfn main() {{}}\n");
+        let sources = [
+            ("appa/src/lib.rs", lib.as_str()),
+            ("appa/src/main.rs", main.as_str()),
+            ("appa/src/x.rs", CRATE_ITEM_TEST),
+            ("appa/src/mods.in.rs", "mod x;\n"),
+        ];
+        let changed = if hidden_in_lib {
+            "appa/src/lib.rs"
+        } else {
+            "appa/src/main.rs"
+        };
+        let repo = workspace(&sources);
+        for task in [Some("test"), None] {
+            let selected = selection_for_task(repo.path(), changed, task);
+            if !selected.contains("appa/src/x.rs") {
+                failures.push(format!("{name}, task {task:?}: {selected:?}"));
+            }
+        }
+    }
+    failures
+}
+
+#[test]
+fn rust_crate_path_keeps_the_lib_edge_when_the_lib_declares_the_module_in_a_hidden_form() {
+    let failures = hidden_form_failures(true, &HIDDEN_X_FORMS);
+    assert!(
+        failures.is_empty(),
+        "a change of lib.rs must select x.rs:\n{}",
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn rust_crate_path_keeps_the_main_edge_when_main_declares_the_module_in_a_hidden_form() {
+    let failures = hidden_form_failures(false, &HIDDEN_X_FORMS);
+    assert!(
+        failures.is_empty(),
+        "a change of main.rs must select x.rs:\n{}",
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn rust_crate_path_drops_the_other_root_edge_when_the_tree_has_only_readable_items() {
+    let readable = "mod x;\nuse crate::x::g;\nuse crate::error;\n\nfn run() {\n    println!(\"{}\", vec![1].len());\n}\n";
+    for task in [Some("test"), None] {
+        let lib = format!("{readable}\npub const ROOT: i32 = 3;\n");
+        let sources = [
+            ("appa/src/lib.rs", lib.as_str()),
+            ("appa/src/main.rs", "fn main() {}\n"),
+            ("appa/src/x.rs", CRATE_ITEM_TEST),
+            ("appa/src/error.rs", "pub fn e() {}\n"),
+        ];
+        let repo = workspace(&sources);
+        let by_main = selection_for_task(repo.path(), "appa/src/main.rs", task);
+        let by_lib = selection_for_task(repo.path(), "appa/src/lib.rs", task);
+        assert!(!by_main.contains("appa/src/x.rs"), "{task:?}: {by_main:?}");
+        assert!(by_lib.contains("appa/src/x.rs"), "{task:?}: {by_lib:?}");
+    }
+}
