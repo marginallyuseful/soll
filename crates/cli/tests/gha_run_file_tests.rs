@@ -6,10 +6,10 @@ use tempfile::TempDir;
 
 const WORKFLOW: (&str, &str) = (
     ".github/workflows/ci.yml",
-    "on: push\njobs:\n  config:\n    runs-on: ubuntu-latest\n    steps:\n      - run: jq . settings.json\n  make:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make -f Makefile test\n        working-directory: app\n  docker:\n    runs-on: ubuntu-latest\n    steps:\n      - run: docker build -f Dockerfile .\n  words:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm ci && python -c 'print(json.dumps(x))' && jq .reason f && cat missing.txt\n        working-directory: app\n  missing:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bash scripts/gone.sh && bash nowhere/x.sh && ls tools/act\n  removed:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bash scripts/old.sh\n  dropped:\n    runs-on: ubuntu-latest\n    steps:\n      - run: jq . deleted.json\n  commented:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          # read README.md first\n          echo done # and README.md again\n  action:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./tools/act\n      - run: cat tools/act/action.yml\n",
+    "on: push\njobs:\n  config:\n    runs-on: ubuntu-latest\n    steps:\n      - run: jq . settings.json\n  make:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make -f Makefile test\n        working-directory: app\n  docker:\n    runs-on: ubuntu-latest\n    steps:\n      - run: docker build -f Dockerfile .\n  words:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm ci && python -c 'print(json.dumps(x))' && jq .reason f && cat missing.txt\n        working-directory: app\n  missing:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bash scripts/gone.sh && bash nowhere/x.sh && ls tools/dir\n  removed:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bash scripts/old.sh\n  dropped:\n    runs-on: ubuntu-latest\n    steps:\n      - run: jq . deleted.json\n  commented:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          # read README.md first\n          echo done # and README.md again\n  action:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./.github/actions/local\n      - run: cat .github/actions/local/action.yml\n",
 );
 
-const FILES: [(&str, &str); 12] = [
+const FILES: [(&str, &str); 13] = [
     WORKFLOW,
     ("package.json", "{\"name\":\"root\",\"private\":true}\n"),
     ("settings.json", "{}\n"),
@@ -20,11 +20,12 @@ const FILES: [(&str, &str); 12] = [
     ("scripts/old.sh", "exit 0\n"),
     ("scripts/other.sh", "exit 0\n"),
     (
-        "tools/act/action.yml",
+        ".github/actions/local/action.yml",
         "name: act\nruns:\n  using: composite\n  steps:\n    - run: echo hello\n      shell: bash\n",
     ),
     ("README.md", "text\n"),
     ("deleted.json", "{}\n"),
+    ("tools/dir/keep.txt", "x\n"),
 ];
 
 fn git(repository: &Path, args: &[&str]) {
@@ -185,8 +186,8 @@ fn only_a_repository_path_without_a_file_gives_a_diagnostic() {
 }
 
 #[test]
-fn action_that_main_resolves_stays_selected_with_a_run_token_of_the_same_path() {
-    let envelope = affected("tools/act/action.yml");
+fn local_action_of_main_stays_selected_with_a_run_token_of_the_same_path() {
+    let envelope = affected(".github/actions/local/action.yml");
     assert_eq!(
         affected_jobs(&envelope),
         vec!["action"],
