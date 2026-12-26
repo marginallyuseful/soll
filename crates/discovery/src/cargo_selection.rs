@@ -575,14 +575,34 @@ fn diff_patches(base: &Table, head: &Table, starts: &mut Starts) {
     }
 }
 
+fn chained_entries<'a>(tables: &[&'a Table], key: &str) -> Vec<&'a Value> {
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut pending = vec![key.to_string()];
+    let mut entries = Vec::new();
+    while let Some(name) = pending.pop() {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        for value in tables.iter().filter_map(|table| table.get(&name)) {
+            entries.push(value);
+            pending.extend(
+                value
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string),
+            );
+        }
+    }
+    entries
+}
+
 fn diff_features(base: &Table, head: &Table, member: &str, starts: &mut Starts) {
     let (before, after) = (sub_table(base, "features"), sub_table(head, "features"));
     starts.members.insert(member.to_string());
     for key in changed_keys(&before, &after) {
-        let entries: Vec<&Value> = [before.get(key), after.get(key)]
-            .into_iter()
-            .flatten()
-            .collect();
+        let entries = chained_entries(&[&before, &after], key);
         let names = entry_dependency_names(&entries);
         starts.forwarding.extend(names.iter().cloned());
         starts.dependencies.extend(names);
