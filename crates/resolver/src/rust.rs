@@ -463,14 +463,8 @@ impl RustResolver {
 
     /// Resolves a `super::name` path.
     ///
-    /// `super` refers to the *parent module*, which is the parent of the
-    /// directory that contains the calling file.
     ///
-    /// - For `src/foo/bar.rs` (lives in `src/foo/`): `super` = `src/`.
-    /// - For `src/foo/mod.rs` (lives in `src/foo/`): `super` = `src/`.
     ///
-    /// The rule is simply: take `from_file`'s parent directory (the directory
-    /// that contains the file), then take *its* parent.
     fn resolve_super_relative(
         &self,
         specifier: &str,
@@ -479,9 +473,55 @@ impl RustResolver {
         vfs: &dyn Vfs,
     ) -> Result<ResolvedModule, Diagnostic> {
         let containing_dir = from_file.parent().unwrap_or(Path::new("."));
-        let super_dir = containing_dir.parent().unwrap_or(containing_dir);
+        let mut super_dir = if from_file.file_name().is_some_and(|name| name == "mod.rs") {
+            containing_dir.parent().unwrap_or(containing_dir)
+        } else {
+            containing_dir
+        }
+        .to_path_buf();
+        let mut segments: Vec<&str> = specifier.split("::").collect();
+        while segments.len() > 1 && segments[0] == "super" {
+            super_dir = super_dir.parent().unwrap_or(&super_dir).to_path_buf();
+            segments.remove(0);
+        }
+        let probed =
+            self.probe_segments(&super_dir, &segments, specifier, from_file, interner, vfs);
+        if probed.is_ok() || segments != [""] {
+            return probed;
+        }
+        match file_module_of_dir(&super_dir) {
+            Some(module_file) if vfs.is_file(&module_file) => {
+                Ok(make_source(module_file, interner))
+            }
+            _ => probed,
+        }
+    }
+
+    pub fn resolve_super_relative_from_grandparent_dir(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        interner: &mut Interner,
+        vfs: &dyn Vfs,
+    ) -> Option<ResolvedModule> {
+        let containing_dir = from_file.parent()?;
+        let mut dir = containing_dir
+            .parent()
+            .unwrap_or(containing_dir)
+            .to_path_buf();
         let segments: Vec<&str> = specifier.split("::").collect();
-        self.probe_segments(super_dir, &segments, specifier, from_file, interner, vfs)
+        let (last, parents) = segments.split_last()?;
+        for seg in parents {
+            dir = dir.join(without_raw_prefix(seg));
+        }
+        let last = without_raw_prefix(last);
+        [
+            dir.join(format!("{last}.rs")),
+            dir.join(last).join("mod.rs"),
+        ]
+        .into_iter()
+        .find(|candidate| vfs.is_file(candidate))
+        .map(|candidate| make_source(candidate, interner))
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -541,8 +581,6 @@ impl RustResolver {
 
     /// Walks `segments` as path components starting from `base_dir`.
     ///
-    /// All segments except the last are treated as directory components.
-    /// The final segment is probed as `<seg>.rs` then `<seg>/mod.rs`.
     fn probe_segments(
         &self,
         base_dir: &Path,
@@ -560,23 +598,27 @@ impl RustResolver {
             ));
         }
 
-        // Walk all segments except the last as directory components.
+        for len in (1..=segments.len()).rev() {
+            let mut dir = base_dir.to_path_buf();
+            for seg in &segments[..len - 1] {
+                dir = dir.join(without_raw_prefix(seg));
+            }
+            let last = without_raw_prefix(segments[len - 1]);
+            let file_candidate = dir.join(format!("{}.rs", last));
+            if vfs.is_file(&file_candidate) {
+                return Ok(make_source(file_candidate, interner));
+            }
+            let mod_candidate = dir.join(last).join("mod.rs");
+            if vfs.is_file(&mod_candidate) {
+                return Ok(make_source(mod_candidate, interner));
+            }
+        }
+
         let mut dir = base_dir.to_path_buf();
         for seg in &segments[..segments.len() - 1] {
             dir = dir.join(without_raw_prefix(seg));
         }
-
         let last = without_raw_prefix(segments[segments.len() - 1]);
-        let file_candidate = dir.join(format!("{}.rs", last));
-        let mod_candidate = dir.join(last).join("mod.rs");
-
-        if vfs.is_file(&file_candidate) {
-            return Ok(make_source(file_candidate, interner));
-        }
-        if vfs.is_file(&mod_candidate) {
-            return Ok(make_source(mod_candidate, interner));
-        }
-
         Err(unresolved(
             specifier,
             from_file,
@@ -679,6 +721,11 @@ fn unresolved(name: &str, from_file: &Path, detail: String) -> Diagnostic {
 /// Used to extract the crate name from paths like `serde::de::Deserialize`.
 fn without_raw_prefix(segment: &str) -> &str {
     segment.strip_prefix("r#").unwrap_or(segment)
+}
+
+fn file_module_of_dir(dir: &Path) -> Option<PathBuf> {
+    let name = dir.file_name()?.to_str()?;
+    Some(dir.parent()?.join(format!("{name}.rs")))
 }
 
 fn first_segment(specifier: &str) -> &str {

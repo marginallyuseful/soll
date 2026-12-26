@@ -155,9 +155,9 @@ mod collector_registry {
     }
 
     #[test]
-    fn with_defaults_registers_nineteen_collectors() {
+    fn with_defaults_registers_twenty_collectors() {
         let registry = FactCollectorRegistry::new().with_defaults();
-        assert_eq!(registry.collectors().len(), 19);
+        assert_eq!(registry.collectors().len(), 20);
 
         let names: Vec<&str> = registry.collectors().iter().map(|c| c.name()).collect();
         assert!(names.contains(&"JestMock"));
@@ -175,6 +175,7 @@ mod collector_registry {
         assert!(names.contains(&"RustTest"));
         assert!(names.contains(&"RustMacroUse"));
         assert!(names.contains(&"RustVisibility"));
+        assert!(names.contains(&"RustPathRef"));
     }
 }
 
