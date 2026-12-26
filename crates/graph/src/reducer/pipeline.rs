@@ -560,15 +560,17 @@ impl Pipeline {
                         .add_file_to_external_edge(from_file_id, &package_name);
                 }
                 SpecifierResolution::Unresolved | SpecifierResolution::Skip => {
-                    let placeholder_id = FileId::new(ctx.interner.intern(&specifier));
-                    ctx.graph.add_edge(FileEdge {
-                        from: from_file_id,
-                        to: placeholder_id,
-                        is_type_only: erased_by_compiler,
-                        kind: EdgeKind::Unresolved,
-                        symbol_flow: symbol_flow.clone(),
-                        raw_specifier: Some(spec_id),
-                    });
+                    if !is_run_script_specifier(&specifier, &from_path) {
+                        let placeholder_id = FileId::new(ctx.interner.intern(&specifier));
+                        ctx.graph.add_edge(FileEdge {
+                            from: from_file_id,
+                            to: placeholder_id,
+                            is_type_only: erased_by_compiler,
+                            kind: EdgeKind::Unresolved,
+                            symbol_flow: symbol_flow.clone(),
+                            raw_specifier: Some(spec_id),
+                        });
+                    }
 
                     let provision_is_off = ctx.config.is_some_and(|config| {
                         is_relative_specifier(&specifier) && !config.resolve.file_relative

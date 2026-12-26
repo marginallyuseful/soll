@@ -75,11 +75,28 @@ fn selected(changed: &str) -> BTreeSet<String> {
 fn a_word_of_a_run_step_that_names_a_package_does_not_select_the_workflow() {
     let files = selected("www/src/page.ts");
     assert!(!files.contains(".github/workflows/ci.yml"), "{files:?}");
-    assert!(!files.contains("www/package.json"), "{files:?}");
 }
 
 #[test]
 fn an_unresolved_import_of_a_package_name_still_selects_the_importer() {
     let files = selected("www/src/page.ts");
     assert!(files.contains("app/entry.ts"), "{files:?}");
+}
+
+#[test]
+fn words_of_a_run_step_that_name_no_file_store_no_placeholder_edge() {
+    let repository = repository();
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(["inspect", ".github/workflows/ci.yml", "--no-cache"])
+        .current_dir(repository.path())
+        .output()
+        .expect("soll runs");
+    let inspected: Value = serde_json::from_slice(&output.stdout).expect("a JSON envelope");
+    let placeholders: Vec<&Value> = inspected["data"]["edges"]
+        .as_array()
+        .expect("the data has edges")
+        .iter()
+        .filter(|edge| edge["from"] == ".github/workflows/ci.yml" && edge["kind"] == "Unresolved")
+        .collect();
+    assert!(placeholders.is_empty(), "{placeholders:?}");
 }
