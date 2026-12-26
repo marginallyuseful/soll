@@ -4,12 +4,13 @@ use std::path::{Path, PathBuf};
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    Argument, ArrayExpressionElement, AssignmentExpression, Expression, ObjectExpression,
-    ObjectProperty, ObjectPropertyKind,
+    Argument, ArrayExpressionElement, AssignmentExpression, BindingProperty,
+    ComputedMemberExpression, Expression, IdentifierReference, ObjectExpression, ObjectProperty,
+    ObjectPropertyKind, StaticMemberExpression,
 };
 use oxc_ast_visit::{walk, Visit};
 use oxc_parser::Parser;
-use oxc_span::SourceType;
+use oxc_span::{GetSpan, SourceType, Span};
 use soll_core::normalize_path;
 
 /// Returns the Sass and Less load paths that a Vite or Vitest config names in `css.preprocessorOptions`.
@@ -35,6 +36,7 @@ fn visit_config<'s>(path: &str, source: &'s str) -> OptionsVisitor<'s> {
         entries: Vec::new(),
         named: false,
         parents: Vec::new(),
+        literal_targets: Vec::new(),
     };
     visitor.visit_program(&parsed.program);
     visitor
@@ -44,11 +46,14 @@ const NOT_CSS_OPTION_PATHS: [&[&str]; 2] = [&["build", "lib", "entry"], &["esbui
 
 const TEXT_LIMIT: usize = 80;
 
+const OPTIONS_NAME: &str = "preprocessorOptions";
+
 struct OptionsVisitor<'s> {
     source: &'s str,
     entries: Vec<String>,
     named: bool,
     parents: Vec<String>,
+    literal_targets: Vec<Span>,
 }
 
 impl<'a> Visit<'a> for OptionsVisitor<'_> {
@@ -81,13 +86,47 @@ impl<'a> Visit<'a> for OptionsVisitor<'_> {
     }
 
     fn visit_assignment_expression(&mut self, assignment: &AssignmentExpression<'a>) {
-        let names_options = assignment
-            .left
-            .as_member_expression()
-            .and_then(|member| member.static_property_name())
-            == Some("preprocessorOptions");
-        self.named |= names_options && !is_literal(&assignment.right);
+        let target = assignment.left.as_member_expression().or_else(|| {
+            assignment
+                .left
+                .get_expression()
+                .and_then(|inner| inner.get_inner_expression().as_member_expression())
+        });
+        if let Some(member) = target {
+            if member.static_property_name() == Some(OPTIONS_NAME) && is_literal(&assignment.right)
+            {
+                self.literal_targets.push(member.span());
+            }
+        }
         walk::walk_assignment_expression(self, assignment);
+    }
+
+    fn visit_static_member_expression(&mut self, member: &StaticMemberExpression<'a>) {
+        if member.property.name == OPTIONS_NAME && !self.literal_targets.contains(&member.span) {
+            self.named = true;
+        }
+        walk::walk_static_member_expression(self, member);
+    }
+
+    fn visit_computed_member_expression(&mut self, member: &ComputedMemberExpression<'a>) {
+        if member
+            .static_property_name()
+            .is_some_and(|name| name == OPTIONS_NAME)
+            && !self.literal_targets.contains(&member.span)
+        {
+            self.named = true;
+        }
+        walk::walk_computed_member_expression(self, member);
+    }
+
+    fn visit_binding_property(&mut self, property: &BindingProperty<'a>) {
+        let name = property.key.static_name();
+        self.named |= name.as_deref() == Some(OPTIONS_NAME);
+        walk::walk_binding_property(self, property);
+    }
+
+    fn visit_identifier_reference(&mut self, identifier: &IdentifierReference<'a>) {
+        self.named |= identifier.name == OPTIONS_NAME;
     }
 }
 
