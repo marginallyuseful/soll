@@ -772,7 +772,22 @@ fn declaration_jsx_sibling(path: &str) -> Option<String> {
 
 const JAVASCRIPT_EXTENSIONS: [&str; 4] = [".js", ".jsx", ".mjs", ".cjs"];
 
-const LOADER_SCRIPT_EXTENSIONS: [&str; 7] = [".d.ts", ".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx"];
+const LOADER_SCRIPT_ORDERS: [&[&str]; 3] = [
+    &[".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx"],
+    &[".js"],
+    &[".ts", ".tsx", ".d.ts", ".js", ".jsx"],
+];
+
+fn loader_can_take_before(sibling: &str, resolved: &str) -> bool {
+    LOADER_SCRIPT_ORDERS.iter().any(|order| {
+        let rank = |extension| order.iter().position(|e| *e == extension);
+        match (rank(sibling), rank(resolved)) {
+            (Some(sibling), Some(resolved)) => sibling < resolved,
+            (Some(_), None) => true,
+            _ => false,
+        }
+    })
+}
 
 fn loaded_javascript_files(specifier: &str, importer: &Path, resolved: &str) -> Vec<String> {
     let path = specifier
@@ -788,16 +803,19 @@ fn loaded_javascript_files(specifier: &str, importer: &Path, resolved: &str) -> 
         return vec![base];
     }
     let index = format!("{base}/index");
-    let Some(stem) = [base, index].into_iter().find(|stem| {
-        resolved
-            .strip_prefix(stem.as_str())
-            .is_some_and(|extension| LOADER_SCRIPT_EXTENSIONS.contains(&extension))
+    let Some((stem, extension)) = [base, index].into_iter().find_map(|stem| {
+        let extension = resolved.strip_prefix(stem.as_str())?.to_owned();
+        LOADER_SCRIPT_ORDERS
+            .iter()
+            .any(|order| order.contains(&extension.as_str()))
+            .then_some((stem, extension))
     }) else {
         return Vec::new();
     };
-    LOADER_SCRIPT_EXTENSIONS
-        .iter()
-        .map(|extension| format!("{stem}{extension}"))
+    [".d.ts", ".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx"]
+        .into_iter()
+        .filter(|sibling| loader_can_take_before(sibling, &extension))
+        .map(|sibling| format!("{stem}{sibling}"))
         .collect()
 }
 

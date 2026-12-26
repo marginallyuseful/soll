@@ -90,8 +90,8 @@ use serde::{Deserialize, Serialize};
 /// - v37: The generated file of a SvelteKit route, a Nuxt ESLint config or a Prisma client has an edge to the
 ///   files that generate it. Facts and graphs of v36 are discarded.
 /// - v38: An import of `./x.js` has an edge to `x.js` on disk beside its TypeScript edge. An extensionless
-///   relative import has an edge to each script beside the resolved file with the same stem and an
-///   extension of the default Vite, Node or TypeScript lists. An import of `x.d.ts` has an edge to `x.jsx`. Facts and graphs of v37 are discarded.
+///   relative import has an edge to each script beside the resolved file with the same stem when the
+///   default Vite, Node or TypeScript order tries that extension before the extension of the resolved file. An import of `x.d.ts` has an edge to `x.jsx`. Facts and graphs of v37 are discarded.
 pub const CACHE_SCHEMA_VERSION: u32 = 38;
 
 /// A single key-value annotation entry in the cached format.
