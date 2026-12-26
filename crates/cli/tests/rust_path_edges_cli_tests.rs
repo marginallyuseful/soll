@@ -2184,10 +2184,22 @@ fn rust_use_in_an_item_macro_through_a_hub_with_a_glob_of_super_selects_the_unit
 }
 
 fn selection_within(root: &Path, changed: &str, seconds: u64) -> BTreeSet<String> {
+    selection_within_task(root, changed, seconds, &["--task", "test"])
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn selection_within_task(
+    root: &Path,
+    changed: &str,
+    seconds: u64,
+    task: &[&str],
+) -> Result<BTreeSet<String>, String> {
     let out_path = root.join("selection.out");
     let out = std::fs::File::create(&out_path).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_soll"))
-        .args(["affected", "--task", "test", "--changed", changed])
+        .arg("affected")
+        .args(task)
+        .args(["--changed", changed])
         .current_dir(root)
         .stdout(out)
         .stderr(std::process::Stdio::null())
@@ -2196,24 +2208,28 @@ fn selection_within(root: &Path, changed: &str, seconds: u64) -> BTreeSet<String
     let start = std::time::Instant::now();
     loop {
         if let Some(status) = child.try_wait().unwrap() {
-            assert!(status.success(), "soll exited with {status}");
+            if !status.success() {
+                return Err(format!("soll exited with {status}"));
+            }
             break;
         }
         if start.elapsed().as_secs() >= seconds {
             let _ = child.kill();
             let _ = child.wait();
-            panic!("soll did not finish within {seconds} s for {changed}");
+            return Err(format!(
+                "soll did not finish within {seconds} s for {changed}"
+            ));
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     let value: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&out_path).unwrap()).unwrap();
-    value["data"]["files"]
+    Ok(value["data"]["files"]
         .as_array()
         .expect("files must be an array")
         .iter()
         .map(|file| file["path"].as_str().expect("path").to_string())
-        .collect()
+        .collect())
 }
 
 fn owned_files(files: Vec<(String, String)>) -> TempDir {
@@ -2485,4 +2501,187 @@ fn rust_item_macro_argument_above_the_limit_gives_a_visible_warning() {
     );
     let text = value["errors"].to_string();
     assert!(!text.contains("were not scanned"), "errors: {text}");
+}
+
+fn assert_selected_within_on_both_tasks(
+    files: Vec<(String, String)>,
+    changed: &str,
+    expected: &[&str],
+    seconds: u64,
+) {
+    let repo = owned_files(files);
+    let mut failures: Vec<String> = Vec::new();
+    for (name, task) in [("default", &[][..]), ("test", &["--task", "test"][..])] {
+        match selection_within_task(repo.path(), changed, seconds, task) {
+            Err(error) => failures.push(format!("task {name}: {error}")),
+            Ok(selected) => failures.extend(
+                expected
+                    .iter()
+                    .filter(|file| !selected.contains(**file))
+                    .map(|file| format!("task {name}: {file} is not selected")),
+            ),
+        }
+    }
+    assert!(failures.is_empty(), "change of {changed}: {failures:#?}");
+}
+
+fn assert_selected_with_small_stack(files: Vec<(String, String)>, changed: &str, expected: &str) {
+    let repo = owned_files(files);
+    let mut failures: Vec<String> = Vec::new();
+    for (name, task) in [("default", &[][..]), ("test", &["--task", "test"][..])] {
+        let output = Command::new("sh")
+            .arg("-c")
+            .arg(format!("ulimit -s {STACK_KIB} && exec \"$0\" \"$@\""))
+            .arg(env!("CARGO_BIN_EXE_soll"))
+            .arg("affected")
+            .args(task)
+            .args(["--changed", changed])
+            .current_dir(repo.path())
+            .output()
+            .expect("spawn soll binary");
+        if !output.status.success() {
+            failures.push(format!("task {name}: soll exited with {}", output.status));
+            continue;
+        }
+        let value: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("soll output is JSON");
+        let selected = value["data"]["files"].to_string();
+        if !selected.contains(expected) {
+            failures.push(format!("task {name}: {expected} is not selected"));
+        }
+    }
+    assert!(failures.is_empty(), "change of {changed}: {failures:#?}");
+}
+
+#[test]
+fn rust_chain_of_aliases_in_one_hub_does_not_overflow_the_stack() {
+    let depth = ALIAS_DEPTH;
+    let mut hub = format!("pub struct Z;\npub use self::Z as A{depth};\n");
+    for index in 0..depth {
+        hub.push_str(&format!("pub use self::A{} as A{index};\n", index + 1));
+    }
+    let files = vec![
+        (
+            "appa/src/lib.rs".to_string(),
+            "pub mod a;\npub mod helper;\npub mod hub;\nmod unit;\n".to_string(),
+        ),
+        ("appa/src/hub.rs".to_string(), hub),
+        ("appa/src/unit.rs".to_string(), macro_unit("crate::hub::A0")),
+    ];
+    assert_selected_with_small_stack(files, "appa/src/hub.rs", "appa/src/unit.rs");
+}
+
+const ALIAS_DEPTH: usize = 600;
+const CHAIN_DEPTH: usize = 600;
+const STACK_KIB: u32 = 512;
+const GLOB_COUNT: usize = 450;
+const MISS_COUNT: usize = 100;
+
+#[test]
+fn rust_chain_of_files_that_re_export_one_item_does_not_overflow_the_stack() {
+    let depth = CHAIN_DEPTH;
+    let names: Vec<String> = (0..=depth).map(|i| format!("c{i}")).collect();
+    let mut files = vec![
+        (
+            "appa/src/lib.rs".to_string(),
+            format!(
+                "pub mod a;\npub mod helper;\nmod unit;\n{}",
+                module_lines(&names)
+            ),
+        ),
+        ("appa/src/unit.rs".to_string(), macro_unit("crate::c0::X")),
+        (
+            format!("appa/src/c{depth}.rs"),
+            "pub struct X;\n".to_string(),
+        ),
+    ];
+    for index in 0..depth {
+        files.push((
+            format!("appa/src/c{index}.rs"),
+            format!("pub use crate::c{}::X;\n", index + 1),
+        ));
+    }
+    let changed = format!("appa/src/c{depth}.rs");
+    assert_selected_with_small_stack(files, &changed, "appa/src/unit.rs");
+}
+
+#[test]
+fn rust_hub_of_globs_with_many_importers_of_distinct_names_finishes() {
+    let count = GLOB_COUNT;
+    let modules: Vec<String> = (0..count).map(|i| format!("a{i}")).collect();
+    let importers: Vec<String> = (0..count).map(|i| format!("f{i}")).collect();
+    let mut files = vec![
+        (
+            "appa/src/lib.rs".to_string(),
+            "pub mod a;\npub mod helper;\npub mod hub;\npub mod m;\npub mod u;\n".to_string(),
+        ),
+        (
+            "appa/src/hub.rs".to_string(),
+            modules
+                .iter()
+                .map(|name| format!("pub use crate::m::{name}::*;\n"))
+                .collect(),
+        ),
+        ("appa/src/m/mod.rs".to_string(), module_lines(&modules)),
+        ("appa/src/u/mod.rs".to_string(), module_lines(&importers)),
+    ];
+    for index in 0..count {
+        files.push((
+            format!("appa/src/m/a{index}.rs"),
+            format!("pub struct X{index};\n"),
+        ));
+        files.push((
+            format!("appa/src/u/f{index}.rs"),
+            format!("cfg_x! {{ use crate::hub::X{index}; }}\n"),
+        ));
+    }
+    let last = count - 1;
+    assert_selected_within_on_both_tasks(
+        files,
+        &format!("appa/src/m/a{last}.rs"),
+        &[&format!("appa/src/u/f{last}.rs")],
+        GLOB_SECONDS,
+    );
+}
+
+const GLOB_SECONDS: u64 = 20;
+
+#[test]
+fn rust_prelude_of_globs_with_many_distinct_missing_names_finishes() {
+    let width = 300;
+    let names: Vec<String> = (0..width).map(|i| format!("m{i}")).collect();
+    let uses: String = (0..MISS_COUNT)
+        .map(|i| format!("    use crate::prelude::Q{i};\n"))
+        .collect();
+    let mut files = vec![
+        (
+            "appa/src/lib.rs".to_string(),
+            format!(
+                "pub mod a;\npub mod helper;\npub mod prelude;\nmod unit;\n{}",
+                module_lines(&names)
+            ),
+        ),
+        (
+            "appa/src/prelude.rs".to_string(),
+            names
+                .iter()
+                .map(|name| format!("pub use crate::{name}::*;\n"))
+                .collect(),
+        ),
+        (
+            "appa/src/unit.rs".to_string(),
+            format!(
+                "cfg_x! {{\n{uses}    use crate::prelude::S{};\n}}\n",
+                width - 1
+            ),
+        ),
+    ];
+    for (index, name) in names.iter().enumerate() {
+        files.push((
+            format!("appa/src/{name}.rs"),
+            format!("use crate::prelude::*;\npub struct S{index};\n"),
+        ));
+    }
+    let changed = format!("appa/src/m{}.rs", width - 1);
+    assert_selected_within_on_both_tasks(files, &changed, &["appa/src/unit.rs"], GLOB_SECONDS);
 }
