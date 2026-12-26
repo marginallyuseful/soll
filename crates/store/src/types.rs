@@ -156,13 +156,19 @@ use serde::{Deserialize, Serialize};
 ///   references of that return. A config with several returns keeps a typecheck or benchmark
 ///   exclude pattern only when every return has it. The `vitest_config` fact changes, so
 ///   FACTS_EXTRACTION_VERSION is 30. Facts and graphs of v60 are discarded.
-/// - v62: A `node` command in a GitHub Actions step has an edge to the file that Node loads for the
+/// - v62: A Playwright spec has an edge to the config that names its test directory. Graphs of
+///   v61 are discarded.
+/// - v63: The Jest extension order also applies to a repository with a dependency on a package that
+///   runs Jest (`react-scripts`, `@craco/craco`, `@nx/jest`, `@swc/jest`, `@angular-builders/jest`,
+///   `@react-native/jest-preset`) and to a `package.json` that starts with a byte order mark. Each
+///   name that turned the order on before still turns it on. Graphs of v62 are discarded.
+/// - v64: A `node` command in a GitHub Actions step has an edge to the file that Node loads for the
 ///   named path: the path with `.js`, `.json` or `.node`, the `main` file of the folder, or the
 ///   folder index. The new annotation `gha.run_node` names these paths. The new annotation
 ///   `gha.run_unknown_directory` names a step with a working directory that has an expression.
-///   The `gha.run_node` fact changes, so FACTS_EXTRACTION_VERSION is 31. Facts and graphs of v61 are
+///   The `gha.run_node` fact changes, so FACTS_EXTRACTION_VERSION is 31. Facts and graphs of v63 are
 ///   discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 62;
+pub const CACHE_SCHEMA_VERSION: u32 = 64;
 
 /// A single key-value annotation entry in the cached format.
 ///
