@@ -905,22 +905,24 @@ impl Resolver<'_> {
                     Some(rest) => (parent(config), rest),
                     None => (parent(path), entry),
                 };
-                if configured.is_some() && normalize_into(&mut buffer, parent(path), entry) {
-                    if self.index.directories.contains(buffer.as_str()) {
-                        folders.push(buffer.clone());
-                    } else if self.index.exact.contains_key(buffer.as_str()) {
-                        files.push(buffer.clone());
+                if configured.is_some() {
+                    if normalize_into(&mut buffer, parent(path), entry) {
+                        if self.index.directories.contains(buffer.as_str()) {
+                            folders.push(buffer.clone());
+                        } else if self.index.exact.contains_key(buffer.as_str()) {
+                            files.push(buffer.clone());
+                        }
+                    }
+                    match config_root(&mut buffer, parent(path), entry, is_include) {
+                        Some(root) => self.push_root(root, folders, files),
+                        None => complete = false,
                     }
                 }
                 let Some(root) = config_root(&mut buffer, base, relative, is_include) else {
                     complete = false;
                     continue;
                 };
-                if root.is_empty() || self.index.directories.contains(root.as_str()) {
-                    folders.push(root);
-                } else {
-                    files.push(root);
-                }
+                self.push_root(root, folders, files);
             }
         }
         if !has_roots {
@@ -953,6 +955,14 @@ impl Resolver<'_> {
             complete &= self.config_inputs(&target, depth + 1, visited, lenient, folders, files);
         }
         complete
+    }
+
+    fn push_root(&self, root: String, folders: &mut Vec<String>, files: &mut Vec<String>) {
+        if root.is_empty() || self.index.directories.contains(root.as_str()) {
+            folders.push(root);
+        } else {
+            files.push(root);
+        }
     }
 
     fn base_configs(

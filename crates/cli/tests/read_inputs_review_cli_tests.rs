@@ -888,15 +888,18 @@ fn run_in(root: &Path, changed: &str, task: Option<&str>) -> BTreeSet<String> {
 
 const RUNS: [Option<&str>; 2] = [Some("test"), None];
 
-fn assert_runs(files: &[(&str, &str)], changed: &str, test: &str, wanted: bool) {
+fn failed_runs(files: &[(&str, &str)], changed: &str, test: &str, wanted: bool) -> Vec<String> {
     let repository = repository(files);
-    let failed: Vec<String> = RUNS
-        .iter()
+    RUNS.iter()
         .filter_map(|task| {
             let found = run_in(repository.path(), changed, *task);
             (found.contains(test) != wanted).then(|| format!("task {task:?}, selected: {found:?}"))
         })
-        .collect();
+        .collect()
+}
+
+fn assert_runs(files: &[(&str, &str)], changed: &str, test: &str, wanted: bool) {
+    let failed = failed_runs(files, changed, test, wanted);
     assert!(
         failed.is_empty(),
         "{test} wanted {wanted} for {changed}: {failed:?}"
@@ -927,11 +930,11 @@ fn config_dir_in_the_include_of_an_extended_config_names_the_folder_of_the_leaf(
 }
 
 #[test]
-fn config_dir_with_a_parent_segment_in_the_leaf_names_the_folder_above() {
+fn config_dir_with_a_parent_segment_in_the_leaf_names_the_folder_above_and_keeps_the_leaf_folder() {
     let test = spec("execSync(\"tsc -p .\");");
     let files = config_dir_files(&test, r#"{"include":["${configDir}/../src"]}"#, "{}");
     assert_runs(&files, "src/up.ts", "pkg/test/a.test.ts", true);
-    assert_runs(&files, "pkg/other/o.ts", "pkg/test/a.test.ts", false);
+    assert_runs(&files, "pkg/other/o.ts", "pkg/test/a.test.ts", true);
 }
 
 #[test]
@@ -1249,4 +1252,244 @@ fn project_run_that_extends_a_package_or_an_array_keeps_the_package_of_main() {
         let files = lib_files(&test, lib, lib);
         assert_runs(&files, "pkg/o.ts", "pkg/test/a.test.ts", true);
     }
+}
+
+const CHECK: &str = "execSync(\"tsc -p .\");";
+
+fn union_files<'a>(test: &'a str, leaf: &'a str, base: &'a str) -> Vec<(&'a str, &'a str)> {
+    let mut files = config_dir_files(test, leaf, base);
+    files.push(("shared/lib.ts", "export const lib = 1;\n"));
+    files
+}
+
+#[test]
+fn config_dir_base_keeps_a_file_that_the_checker_reads_through_a_reference_comment() {
+    let test = spec(CHECK);
+    let mut files = union_files(&test, EXTENDS_BASE, BASE_ROOT);
+    files.push((
+        "pkg/src/a.ts",
+        "/// <reference path=\"../../shared/s.ts\" />\nexport const a = 1;\n",
+    ));
+    files.push(("shared/s.ts", "export const s = 1;\n"));
+    assert_runs(&files, "shared/s.ts", "pkg/test/a.test.ts", true);
+}
+
+#[test]
+fn config_dir_base_keeps_a_file_that_the_checker_reads_through_an_import_type() {
+    let test = spec(CHECK);
+    let mut files = union_files(&test, EXTENDS_BASE, BASE_ROOT);
+    files.push((
+        "pkg/src/b.ts",
+        "export type B = import(\"../../shared/t\").S;\n",
+    ));
+    files.push(("shared/t.ts", "export type S = string;\n"));
+    assert_runs(&files, "shared/t.ts", "pkg/test/a.test.ts", true);
+}
+
+#[test]
+fn config_dir_base_keeps_a_types_entry_of_the_base_file() {
+    let test = spec(CHECK);
+    let base = r#"{"include":["${configDir}/src"],"compilerOptions":{"types":["../shared/g"]}}"#;
+    let mut files = union_files(&test, EXTENDS_BASE, base);
+    files.push(("shared/g/index.d.ts", "declare const g: number;\n"));
+    assert_runs(&files, "shared/g/index.d.ts", "pkg/test/a.test.ts", true);
+}
+
+#[test]
+fn config_dir_base_keeps_a_type_root_of_the_base_file() {
+    let test = spec(CHECK);
+    let base = r#"{"include":["${configDir}/src"],"compilerOptions":{"typeRoots":["./types"]}}"#;
+    let mut files = union_files(&test, EXTENDS_BASE, base);
+    files.push(("shared/types/g/index.d.ts", "declare const g: number;\n"));
+    assert_runs(
+        &files,
+        "shared/types/g/index.d.ts",
+        "pkg/test/a.test.ts",
+        true,
+    );
+}
+
+type Form<'a> = (
+    &'a str,
+    &'a str,
+    &'a str,
+    Vec<(&'a str, &'a str)>,
+    &'a str,
+    &'a str,
+);
+
+#[test]
+fn config_dir_entry_forms_keep_the_base_folder_of_main_and_add_the_project_folder() {
+    let nested = r#"{"extends":"../shared/mid.json"}"#;
+    let referenced = r#"{"files":[],"references":[{"path":"../ref"}]}"#;
+    let forms: Vec<Form> = vec![
+        (
+            "base src",
+            EXTENDS_BASE,
+            BASE_ROOT,
+            vec![],
+            CHECK,
+            "shared/lib.ts",
+        ),
+        (
+            "leaf src",
+            r#"{"include":["${configDir}/src"]}"#,
+            "{}",
+            vec![],
+            CHECK,
+            "pkg/other/o.ts",
+        ),
+        (
+            "leaf with a parent segment",
+            r#"{"include":["${configDir}/../src"]}"#,
+            "{}",
+            vec![],
+            CHECK,
+            "pkg/other/o.ts",
+        ),
+        (
+            "all files",
+            EXTENDS_BASE,
+            r#"{"include":["${configDir}/**/*"]}"#,
+            vec![],
+            CHECK,
+            "shared/lib.ts",
+        ),
+        (
+            "alone",
+            EXTENDS_BASE,
+            r#"{"include":["${configDir}"]}"#,
+            vec![],
+            CHECK,
+            "shared/lib.ts",
+        ),
+        (
+            "no slash",
+            EXTENDS_BASE,
+            r#"{"include":["${configDir}src"]}"#,
+            vec![],
+            CHECK,
+            "shared/lib.ts",
+        ),
+        (
+            "suffix before the slash",
+            EXTENDS_BASE,
+            r#"{"include":["${configDir}x/src"]}"#,
+            vec![],
+            CHECK,
+            "shared/lib.ts",
+        ),
+        (
+            "glob",
+            EXTENDS_BASE,
+            r#"{"include":["${configDir}/src/**/*.ts"]}"#,
+            vec![],
+            CHECK,
+            "shared/lib.ts",
+        ),
+        (
+            "mixed list",
+            EXTENDS_BASE,
+            r#"{"include":["${configDir}/src","../src"]}"#,
+            vec![],
+            CHECK,
+            "shared/lib.ts",
+        ),
+        (
+            "two levels of extends",
+            nested,
+            r#"{"include":["${configDir}/src"]}"#,
+            vec![("shared/mid.json", r#"{"extends":"./deep/base.json"}"#)],
+            CHECK,
+            "shared/deep/lib.ts",
+        ),
+        (
+            "referenced project",
+            referenced,
+            "{}",
+            vec![("ref/tsconfig.json", r#"{"include":["${configDir}/src"]}"#)],
+            CHECK,
+            "ref/other.ts",
+        ),
+        (
+            "referenced project with a base",
+            referenced,
+            BASE_ROOT,
+            vec![("ref/tsconfig.json", r#"{"extends":"../shared/base.json"}"#)],
+            CHECK,
+            "shared/lib.ts",
+        ),
+        (
+            "spread options",
+            EXTENDS_BASE,
+            BASE_ROOT,
+            vec![],
+            "const o = { stdio: \"pipe\" };\nexecSync(\"tsc -p .\", { ...o });",
+            "shared/lib.ts",
+        ),
+    ];
+    let mut failures: Vec<String> = Vec::new();
+    for (name, leaf, base, extra, call, changed) in forms {
+        let test = spec(call);
+        let mut files = union_files(&test, leaf, base);
+        files.extend(extra);
+        files.push(("shared/deep/lib.ts", "export const deep = 1;\n"));
+        files.push(("shared/deep/base.json", base));
+        files.push(("ref/other.ts", "export const other = 1;\n"));
+        let mut failed = failed_runs(&files, changed, "pkg/test/a.test.ts", true);
+        if !name.starts_with("referenced") && !name.starts_with("suffix") {
+            failed.extend(failed_runs(
+                &files,
+                "pkg/src/only.ts",
+                "pkg/test/a.test.ts",
+                true,
+            ));
+        }
+        if !failed.is_empty() {
+            failures.push(format!("form {name}: {failed:?}"));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} forms lose a file:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn config_dir_base_keeps_the_import_edge_and_the_input_edges_of_main_beside_the_new_edge() {
+    let test = format!(
+        "import {{ lib }} from \"../../shared/lib\";\n{}",
+        spec(CHECK)
+    );
+    let mut files = union_files(&test, EXTENDS_BASE, BASE_ROOT);
+    files.push(("shared/other.ts", "export const other = 1;\n"));
+    assert_runs(&files, "shared/lib.ts", "pkg/test/a.test.ts", true);
+    assert_runs(&files, "shared/other.ts", "pkg/test/a.test.ts", true);
+    assert_runs(&files, "pkg/src/only.ts", "pkg/test/a.test.ts", true);
+    let repository = repository(&files);
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(["inspect", "pkg/test/a.test.ts"])
+        .current_dir(repository.path())
+        .output()
+        .expect("soll runs");
+    let envelope: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("stdout is JSON");
+    let edges = envelope["data"]["edges"].as_array().expect("edges");
+    let has = |to: &str| edges.iter().any(|edge| edge["to"] == to);
+    assert!(
+        edges
+            .iter()
+            .any(|edge| edge["rawSpecifier"] == "../../shared/lib" && edge["to"] == "shared/lib.ts"),
+        "the import edge of main is missing: {envelope}"
+    );
+    assert!(
+        has("shared/other.ts"),
+        "the base folder edge of main is missing: {envelope}"
+    );
+    assert!(
+        has("pkg/src/only.ts"),
+        "the project folder edge is missing: {envelope}"
+    );
 }
