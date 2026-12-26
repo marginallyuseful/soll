@@ -1317,3 +1317,23 @@ fn a_call_of_a_macro_with_the_name_of_an_include_alias_in_a_function_body_select
     );
     assert_selects(&fixture, "src/real.txt", "src/b.rs");
 }
+
+#[test]
+fn a_module_with_a_cfg_attr_path_in_an_included_file_selects_the_including_file() {
+    assert_selects(
+        &[
+            MANIFEST,
+            ("src/lib.rs", "include!(\"gen/a.rs\");\npub mod other;\n"),
+            OTHER,
+            (
+                "src/gen/a.rs",
+                "#[cfg_attr(feature = \"alt\", path = \"alt.rs\")]\nmod child;\n",
+            ),
+            ("src/gen/child.rs", "pub fn f() {}\n"),
+            ("src/gen/a/child.rs", "pub fn f() {}\n"),
+            ("src/gen/alt.rs", "pub fn f() {}\n"),
+        ],
+        "src/gen/child.rs",
+        "src/lib.rs",
+    );
+}
