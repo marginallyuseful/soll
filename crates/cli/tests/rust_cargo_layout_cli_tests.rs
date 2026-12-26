@@ -751,26 +751,37 @@ fn layout_virt_glob_below_excluded_literal() {
 
 #[rustfmt::skip]
 const ROWS_NO_ROOT_TOML: &[Row] = &[
-    ("a/src/dep.rs", "", "package(a) & test(/^dep::/)"),
-    ("a/src/lib.rs", "", "package(a)"),
+    ("a/src/dep.rs", "a/src/lib.rs a/tests/it.rs b/src/lib.rs b/tests/it.rs", "package(a); package(a) & binary(it); package(a) & test(/^dep::/); package(b); package(b) & binary(it)"),
+    ("a/src/lib.rs", "a/tests/it.rs b/src/lib.rs b/tests/it.rs", "package(a); package(a) & binary(it); package(b); package(b) & binary(it)"),
     ("a/tests/it.rs", "", "package(a) & binary(it)"),
-    ("b/src/dep.rs", "", "package(b) & test(/^dep::/)"),
-    ("b/src/lib.rs", "", "package(b)"),
+    ("b/src/dep.rs", "b/src/lib.rs b/tests/it.rs", "package(b); package(b) & binary(it); package(b) & test(/^dep::/)"),
+    ("b/src/lib.rs", "b/tests/it.rs", "package(b); package(b) & binary(it)"),
     ("b/tests/it.rs", "", "package(b) & binary(it)"),
 ];
 
+fn crates_a_and_b() -> Files {
+    let mut files = krate("a", "a", "", &[]);
+    files.extend(krate(
+        "b",
+        "b",
+        "[dependencies]\na = { path = \"../a\" }\n",
+        &["a"],
+    ));
+    files
+}
+
 #[test]
 fn layout_no_root_toml() {
-    let files = {
-        let mut files = krate("a", "a", "", &[]);
-        files.extend(krate(
-            "b",
-            "b",
-            "[dependencies]\na = { path = \"../a\" }\n",
-            &["a"],
-        ));
-        files
-    };
+    check(crates_a_and_b(), "", ROWS_NO_ROOT_TOML);
+}
+
+#[test]
+fn layout_no_root_toml_selects_as_a_root_workspace_of_the_same_crates() {
+    let files = with_manifest(
+        "Cargo.toml",
+        workspace(&["a", "b"], "", None),
+        vec![crates_a_and_b()],
+    );
     check(files, "", ROWS_NO_ROOT_TOML);
 }
 
