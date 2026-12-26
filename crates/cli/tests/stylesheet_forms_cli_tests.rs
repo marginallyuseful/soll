@@ -633,7 +633,7 @@ fn a_config_without_options_in_code_gives_no_warning() {
         ),
         (
             "vitest.unit.config.ts",
-            "/* preprocessorOptions */\nexport default { name: 'preprocessorOptions' };\n",
+            "/* preprocessorOptions */\nexport default { name: 'other' };\n",
         ),
     ];
     for config in configs {
@@ -807,6 +807,45 @@ fn a_literal_class_property_or_wrapped_key_in_a_vite_named_config_gives_no_warni
     let configs = [
         "class K { preprocessorOptions = true; }\nexport default {};\n",
         "const c: any = { css: {} };\nc.css[('preprocessorOptions')] = null;\nexport default c;\n",
+    ];
+    for source in configs {
+        for (task, warnings) in config_case(("vite.unit.config.ts", source)) {
+            assert_eq!(
+                warnings.matches("preprocessorOptions").count(),
+                0,
+                "{source} {task:?}: {warnings}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_string_with_the_name_gives_a_warning() {
+    let configs = [
+        "const c: any = { css: {} };\nObject.defineProperty(c.css, 'preprocessorOptions', { value: { scss: { loadPaths: ['styles'] } } });\nexport default c;\n",
+        "const c: any = { css: {} };\nReflect.set(c.css, 'preprocessorOptions', { scss: { loadPaths: ['styles'] } });\nexport default c;\n",
+        "const c: any = { css: {} };\nconst key = 'preprocessorOptions';\nc.css[key] = { scss: { loadPaths: ['styles'] } };\nexport default c;\n",
+        "declare function set(o: any, p: string, v: any): void;\nconst c: any = { css: {} };\nset(c, 'css.preprocessorOptions.scss', { loadPaths: ['styles'] });\nexport default c;\n",
+    ];
+    let mut misses = Vec::new();
+    for name in ["vite.unit.config.ts", "vitest.unit.config.ts"] {
+        for source in configs {
+            for (task, warnings) in config_case((name, source)) {
+                if warnings.matches(name).count() != 1 {
+                    misses.push(format!("{name} {task:?} {source}: {warnings}"));
+                }
+            }
+        }
+    }
+    assert!(misses.is_empty(), "no warning in:\n{}", misses.join("\n"));
+}
+
+#[test]
+fn a_comment_and_a_literal_target_with_a_string_key_give_no_warning() {
+    let configs = [
+        "// Object.defineProperty(c.css, 'preprocessorOptions', v)\nexport default {};\n",
+        "const c: any = { css: {} };\nc.css['preprocessorOptions'] = true;\nexport default c;\n",
+        "export default { 'preprocessorOptions': null };\n",
     ];
     for source in configs {
         for (task, warnings) in config_case(("vite.unit.config.ts", source)) {

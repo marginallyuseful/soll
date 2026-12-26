@@ -95,11 +95,11 @@ fn a_literal_value_does_not_name_preprocessor_options() {
 }
 
 #[test]
-fn only_code_names_preprocessor_options() {
+fn a_comment_does_not_name_preprocessor_options() {
     let named = |source: &str| names_preprocessor_options("vite.unit.config.ts", source);
     assert!(!named("// preprocessorOptions\nexport default {};\n"));
     assert!(!named(
-        "/* preprocessorOptions */ export default { a: 'preprocessorOptions' };\n"
+        "/* preprocessorOptions */ export default { a: 1 };\n"
     ));
     assert!(named(
         "export default { css: { preprocessorOptions: {} } };\n"
@@ -107,6 +107,41 @@ fn only_code_names_preprocessor_options() {
     assert!(named(
         "export default [{ css: { 'preprocessorOptions': shared } }];\n"
     ));
+}
+
+const STRING_FORMS: [&str; 8] = [
+    "Object.defineProperty(c.css, 'preprocessorOptions', { value: v });\n",
+    "Reflect.set(c.css, 'preprocessorOptions', v);\n",
+    "const key = 'preprocessorOptions';\nc.css[key] = v;\n",
+    "set(c, 'css.preprocessorOptions.scss', v);\n",
+    "export default { name: 'preprocessorOptions' };\n",
+    "Reflect.set(c.css, `preprocessorOptions`, v);\n",
+    "const key = `preprocessorOptions`;\nc.css[key] = v;\n",
+    "set(c, `css.preprocessorOptions.scss`, v);\n",
+];
+
+#[test]
+fn a_string_with_the_name_names_preprocessor_options() {
+    for path in ["vite.unit.config.ts", "vitest.unit.config.ts", "app.config.ts"] {
+        let missed = STRING_FORMS
+            .iter()
+            .filter(|source| !names_preprocessor_options(path, source))
+            .collect::<Vec<_>>();
+        assert!(missed.is_empty(), "{path} not named: {missed:?}");
+    }
+}
+
+#[test]
+fn a_literal_target_key_and_a_string_key_of_a_literal_value_do_not_name_preprocessor_options() {
+    let named = |source: &str| names_preprocessor_options("vite.unit.config.ts", source);
+    for source in [
+        "c.css['preprocessorOptions'] = 1;\n",
+        "c.css[`preprocessorOptions`] = null;\n",
+        "export default { 'preprocessorOptions': true };\n",
+        "class K { 'preprocessorOptions' = true; }\n",
+    ] {
+        assert!(!named(source), "{source}");
+    }
 }
 
 #[test]
