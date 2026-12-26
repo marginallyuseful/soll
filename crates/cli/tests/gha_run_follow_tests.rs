@@ -492,3 +492,92 @@ fn a_literal_file_keeps_its_edge_when_siblings_with_other_extensions_exist() {
     assert_selects("node scripts/m", &others, "scripts/m.js", false);
     assert_selects("node scripts/m", &others, "scripts/m.ts", false);
 }
+
+const IMPORTS_DEP: &str = "import \"./dep.js\";\n";
+
+#[test]
+fn a_main_file_outside_the_folder_selects_the_job() {
+    let others = [
+        ("scripts/package.json", "{\"main\": \"../lib/x.js\"}\n"),
+        ("lib/x.js", IMPORTS_DEP),
+        ("lib/dep.js", JS),
+    ];
+    assert_no_warning("node scripts", None, &others);
+    assert_selects("node scripts", &others, "lib/x.js", true);
+}
+
+#[test]
+fn a_dependency_of_a_main_file_outside_the_folder_selects_the_job() {
+    let others = [
+        ("scripts/package.json", "{\"main\": \"../lib/x.js\"}\n"),
+        ("lib/x.js", "import \"./dep.js\";\n"),
+        ("lib/dep.js", JS),
+    ];
+    assert_selects("node scripts", &others, "lib/dep.js", true);
+}
+
+#[test]
+fn the_main_file_of_the_root_selects_the_job_for_node_with_a_dot() {
+    let others = [
+        ("package.json", "{\"main\": \"src/main.js\"}\n"),
+        ("src/main.js", "import \"./dep.js\";\n"),
+        ("src/dep.js", JS),
+        ("index.js", JS),
+    ];
+    assert_no_warning("node .", None, &others);
+    assert_selects("node .", &others, "src/main.js", true);
+    assert_selects("node .", &others, "src/dep.js", true);
+    assert_selects("node .", &others, "index.js", false);
+}
+
+#[test]
+fn a_literal_file_keeps_its_edge_when_the_folder_has_a_main_field() {
+    let others = [
+        ("scripts/x.js", JS),
+        ("scripts/package.json", "{\"main\": \"../lib/x.js\"}\n"),
+        ("lib/x.js", JS),
+    ];
+    assert_selects("node scripts/x.js", &others, "scripts/x.js", true);
+    assert_selects("node scripts/x.js", &others, "lib/x.js", false);
+}
+
+#[test]
+fn a_redirect_target_is_not_a_script() {
+    let others = [("scripts/a.js", JS), ("scripts/out.js", JS)];
+    for run in [
+        "node --test scripts/a.js > t.log",
+        "node --test scripts/a.js >t.log",
+        "node --test scripts/a.js >> t.log",
+        "node --test scripts/a.js 2> e.log",
+        "node --test scripts/a.js 2>e.log",
+        "node --test scripts/a.js > t.log 2>&1",
+        "node --test scripts/a.js &> t.log",
+        "node --test scripts/a.js < in.txt",
+        "node --test scripts/a.js > t.log 2> e.log",
+    ] {
+        assert_no_warning(run, None, &others);
+    }
+    assert_selects(
+        "node --test scripts/a.js > scripts/out.js",
+        &others,
+        "scripts/out.js",
+        false,
+    );
+    assert_selects(
+        "node --test scripts/a.js > t.log",
+        &others,
+        "scripts/a.js",
+        true,
+    );
+}
+
+#[test]
+fn a_missing_script_before_a_redirect_still_warns_once() {
+    let others = [("scripts/a.js", JS)];
+    assert_warns(
+        "node --test scripts/nope.js > t.log 2> e.log",
+        None,
+        &others,
+        &["scripts/nope.js"],
+    );
+}
