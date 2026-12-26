@@ -665,3 +665,73 @@ fn a_workspace_file_or_a_unit_config_with_options_gives_one_warning() {
         }
     }
 }
+
+#[test]
+fn a_css_option_below_a_mode_key_named_build_gives_a_warning() {
+    let configs = [
+        (
+            "vite.config.ts",
+            "import shared from './shared';\nconst byMode = { build: { css: shared.css }, serve: {} };\nexport default ({ command }) => byMode[command];\n",
+        ),
+        (
+            "vite.config.ts",
+            "import shared from './shared';\nexport default { environments: { esbuild: { css: shared.css } } };\n",
+        ),
+        (
+            "vite.config.ts",
+            "import shared from './shared';\nexport default { build: { css: shared.css } };\n",
+        ),
+    ];
+    for config in configs {
+        let mut files = vec![config, ("shared.ts", "export default { css: {} };\n")];
+        files.extend(STYLE_FILES);
+        for (task, warnings) in warnings_of(&files, "styles/_colors.scss") {
+            assert_eq!(
+                warnings.matches("vite.config.ts").count(),
+                1,
+                "{config:?} {task:?}: {warnings}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_assignment_to_the_preprocessor_options_gives_a_warning() {
+    let configs = [
+        (
+            "vitest.unit.config.ts",
+            "const c: any = { css: {} };\nc.css.preprocessorOptions = { scss: { loadPaths: ['styles'] } };\nexport default c;\n",
+        ),
+        (
+            "vitest.unit.config.ts",
+            "const c: any = { css: {} };\nc.css['preprocessorOptions'] = { scss: { loadPaths: ['styles'] } };\nexport default c;\n",
+        ),
+        (
+            "config/unit.config.ts",
+            "const c: any = { css: {} };\nc.css.preprocessorOptions = { scss: { loadPaths: ['styles'] } };\nexport default c;\n",
+        ),
+    ];
+    for config in configs {
+        for (task, warnings) in config_case(config) {
+            assert_eq!(
+                warnings.matches(config.0).count(),
+                1,
+                "{config:?} {task:?}: {warnings}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_literal_value_of_a_preprocessor_options_property_gives_no_warning() {
+    for value in ["true", "'x'", "1", "null"] {
+        let source = format!("export const appConfig = {{ preprocessorOptions: {value} }};\n");
+        for (task, warnings) in config_case(("src/app.config.ts", &source)) {
+            assert_eq!(
+                warnings.matches("preprocessorOptions").count(),
+                0,
+                "{value} {task:?}: {warnings}"
+            );
+        }
+    }
+}
