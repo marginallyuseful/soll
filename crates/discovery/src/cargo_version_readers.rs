@@ -844,7 +844,13 @@ fn source_readers(
     found
 }
 
-fn member_files(vfs: &dyn Vfs, dir: &Path, member_dirs: &[PathBuf], found: &mut Vec<PathBuf>) {
+fn member_files(
+    vfs: &dyn Vfs,
+    dir: &Path,
+    member_dirs: &[PathBuf],
+    found: &mut Vec<PathBuf>,
+    skipped: &mut Vec<PathBuf>,
+) {
     let Ok(mut entries) = vfs.read_dir(dir) else {
         return;
     };
@@ -857,9 +863,17 @@ fn member_files(vfs: &dyn Vfs, dir: &Path, member_dirs: &[PathBuf], found: &mut 
             .to_string();
         if vfs.is_dir(&entry) {
             let nested_package = vfs.is_file(&entry.join("Cargo.toml"));
-            let skipped = name.starts_with('.') || SKIPPED_DIRECTORIES.contains(&name.as_str());
-            if !skipped && !nested_package && !member_dirs.contains(&entry) {
-                member_files(vfs, &entry, member_dirs, found);
+            let skipped_name =
+                name.starts_with('.') || SKIPPED_DIRECTORIES.contains(&name.as_str());
+            if nested_package || member_dirs.contains(&entry) {
+                continue;
+            }
+            if skipped_name {
+                if name != ".git" && has_rust_file(vfs, &entry) {
+                    skipped.push(entry);
+                }
+            } else {
+                member_files(vfs, &entry, member_dirs, found, skipped);
             }
         } else if matches!(
             entry.extension().and_then(|extension| extension.to_str()),
@@ -868,6 +882,186 @@ fn member_files(vfs: &dyn Vfs, dir: &Path, member_dirs: &[PathBuf], found: &mut 
             found.push(entry);
         }
     }
+}
+
+fn has_rust_file(vfs: &dyn Vfs, dir: &Path) -> bool {
+    let Ok(entries) = vfs.read_dir(dir) else {
+        return false;
+    };
+    entries.iter().any(|entry| {
+        if vfs.is_dir(entry) {
+            has_rust_file(vfs, entry)
+        } else {
+            entry.extension().is_some_and(|extension| extension == "rs")
+        }
+    })
+}
+
+const FILE_READ_FUNCTIONS: &[&str] = &[
+    "read",
+    "read_to_string",
+    "read_dir",
+    "metadata",
+    "symlink_metadata",
+    "canonicalize",
+    "copy",
+    "open",
+    "create",
+];
+
+fn is_file_read_call(tokens: &[Token], index: usize) -> bool {
+    let Some(name) = ident(tokens.get(index)) else {
+        return false;
+    };
+    if !FILE_READ_FUNCTIONS.contains(&name) || !is_punct(tokens.get(index + 1), "(") {
+        return false;
+    }
+    let owner = (index >= 2 && is_punct(tokens.get(index - 1), "::"))
+        .then(|| ident(tokens.get(index - 2)))
+        .flatten();
+    match owner {
+        Some("fs") => true,
+        Some("File" | "OpenOptions") => matches!(name, "open" | "create"),
+        Some(_) => false,
+        None => {
+            name == "read_to_string"
+                && !is_punct(
+                    index.checked_sub(1).and_then(|before| tokens.get(before)),
+                    ".",
+                )
+        }
+    }
+}
+
+fn single_literal(tokens: &[Token], open: usize) -> Option<&str> {
+    match (tokens.get(open + 1), tokens.get(open + 2)) {
+        (Some(Token::Str(literal)), Some(Token::Punct(close)))
+            if matches!(close.as_str(), ")" | "," | "]" | "}") =>
+        {
+            Some(literal)
+        }
+        _ => None,
+    }
+}
+
+fn module_candidates(file: &Path, name: &str) -> Vec<PathBuf> {
+    let parent = file.parent().unwrap_or(Path::new(""));
+    let mut dirs = vec![parent.to_path_buf()];
+    if let Some(stem) = file.file_stem() {
+        dirs.push(parent.join(stem));
+    }
+    dirs.iter()
+        .flat_map(|dir| {
+            [
+                dir.join(format!("{name}.rs")),
+                dir.join(name).join("mod.rs"),
+            ]
+        })
+        .collect()
+}
+
+fn unproven_reference(
+    tokens: &[Token],
+    file: &Path,
+    member_dir: &Path,
+    member_dirs: &[PathBuf],
+    scanned: &BTreeSet<PathBuf>,
+) -> Option<String> {
+    let shown = file.display();
+    let parent = file.parent().unwrap_or(Path::new(""));
+    let resolve = |literal: &str| normalize_path(&parent.join(literal));
+    let mut last_path_attribute = None;
+    for (index, token) in tokens.iter().enumerate() {
+        let Token::Ident(name) = token else {
+            continue;
+        };
+        let before = index.checked_sub(1).and_then(|before| tokens.get(before));
+        if name == "path"
+            && is_punct(tokens.get(index + 1), "=")
+            && matches!(before, Some(Token::Punct(open)) if matches!(open.as_str(), "[" | "," | "("))
+        {
+            last_path_attribute = Some(index);
+            match tokens.get(index + 2) {
+                Some(Token::Str(literal)) if scanned.contains(&resolve(literal)) => {}
+                _ => {
+                    return Some(format!(
+                        "{shown} has a path attribute to a file that the scan did not read"
+                    ))
+                }
+            }
+        }
+        if name == "mod"
+            && matches!(tokens.get(index + 1), Some(Token::Ident(_)))
+            && is_punct(tokens.get(index + 2), ";")
+            && last_path_attribute.is_none_or(|attribute| index - attribute > 12)
+        {
+            let module = ident(tokens.get(index + 1)).unwrap_or_default();
+            let found = module_candidates(file, module)
+                .iter()
+                .any(|candidate| scanned.contains(&normalize_path(candidate)));
+            if !found {
+                return Some(format!(
+                    "{shown} declares mod {module} in a file that the scan did not read"
+                ));
+            }
+        }
+        if matches!(name.as_str(), "include" | "include_str" | "include_bytes")
+            && is_punct(tokens.get(index + 1), "!")
+        {
+            let resolved = single_literal(tokens, index + 2).map(resolve);
+            let proven = resolved.is_some_and(|target| {
+                if name == "include" {
+                    scanned.contains(&target)
+                        && target
+                            .extension()
+                            .is_some_and(|extension| extension == "rs")
+                } else {
+                    inside(&target, member_dir, member_dirs)
+                }
+            });
+            if !proven {
+                return Some(format!(
+                    "{shown} includes a file that the scan did not read"
+                ));
+            }
+        }
+        if is_file_read_call(tokens, index) && single_literal(tokens, index + 1).is_none() {
+            return Some(format!(
+                "{shown} reads a file with a path that the scan cannot resolve"
+            ));
+        }
+    }
+    None
+}
+
+fn unread_target(
+    vfs: &dyn Vfs,
+    manifest: &Table,
+    member_dir: &Path,
+    scanned: &BTreeSet<PathBuf>,
+) -> Option<String> {
+    let mut paths: Vec<&str> = Vec::new();
+    paths.extend(
+        manifest
+            .get("lib")
+            .and_then(|lib| lib.get("path"))
+            .and_then(Value::as_str),
+    );
+    for kind in ["bin", "test", "bench", "example"] {
+        for target in manifest
+            .get(kind)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            paths.extend(target.get("path").and_then(Value::as_str));
+        }
+    }
+    paths.into_iter().find_map(|path| {
+        let resolved = normalize_path(&member_dir.join(path));
+        (!scanned.contains(&resolved) || !vfs.is_file(&resolved))
+            .then(|| format!("the target path {path} is a file that the scan did not read"))
+    })
 }
 
 fn dependency_packages(manifest: &Table, workspace_dependencies: &Table) -> BTreeSet<String> {
@@ -927,7 +1121,13 @@ pub fn version_readers(
     }
     let dependencies = dependency_packages(manifest, workspace_dependencies);
     let mut files = Vec::new();
-    member_files(vfs, member_dir, member_dirs, &mut files);
+    let mut skipped = Vec::new();
+    member_files(vfs, member_dir, member_dirs, &mut files, &mut skipped);
+    let scanned: BTreeSet<PathBuf> = files.iter().map(|file| normalize_path(file)).collect();
+    let mut unproven = skipped
+        .first()
+        .map(|dir| format!("{} is a skipped folder with Rust files", dir.display()))
+        .or_else(|| unread_target(vfs, manifest, member_dir, &scanned));
     let mut lexed = Vec::new();
     for file in files {
         let Ok(text) = vfs.read_to_string(&file) else {
@@ -950,6 +1150,9 @@ pub fn version_readers(
         .flat_map(|(_, lexed)| file_access_macros(&lexed.tokens))
         .collect();
     for (file, lexed) in &lexed {
+        if unproven.is_none() {
+            unproven = unproven_reference(&lexed.tokens, file, member_dir, member_dirs, &scanned);
+        }
         let found = source_readers(
             lexed,
             file,
@@ -965,6 +1168,10 @@ pub fn version_readers(
         if readers.workspace.is_none() {
             readers.workspace = found.workspace;
         }
+    }
+    if let Some(reason) = unproven {
+        readers.own.get_or_insert_with(|| reason.clone());
+        readers.workspace.get_or_insert(reason);
     }
     readers
 }

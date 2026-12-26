@@ -1589,6 +1589,14 @@ fn lock_findings(
     })
 }
 
+fn lock_metadata_changed(context: &Context, path: &Path) -> bool {
+    let metadata = |text: Option<String>| {
+        text.and_then(|text| text.parse::<Table>().ok())
+            .and_then(|table| table.get("metadata").cloned())
+    };
+    metadata(context.base(path)) != metadata(context.head(path))
+}
+
 fn select_all(path: &Path, rule: u8, reason: String) -> CargoFinding {
     CargoFinding {
         path: path.to_path_buf(),
@@ -1651,6 +1659,13 @@ fn analyze_workspace(
         }
         let name = path.file_name().and_then(|name| name.to_str());
         match (name, &graphs) {
+            (Some("Cargo.lock"), Ok(_)) if lock_metadata_changed(context, path) => {
+                findings.push(select_all(
+                    path,
+                    1,
+                    "the [metadata] table of the lock changed".to_string(),
+                ));
+            }
             (Some("Cargo.lock"), Ok(graphs)) => {
                 findings.extend(lock_findings(&workspace, path, graphs));
             }

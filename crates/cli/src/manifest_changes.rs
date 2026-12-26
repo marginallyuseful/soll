@@ -41,7 +41,7 @@ pub fn resolve_changed_packages(
         let (cargo_paths, other_paths): (Vec<PathBuf>, Vec<PathBuf>) = changed
             .iter()
             .cloned()
-            .partition(|path| is_cargo_dependency_file(path));
+            .partition(|path| base.is_some() && is_cargo_dependency_file(path));
         let resolution = soll_lockfile::manifest::resolve_manifest_changes(
             &other_paths,
             &read_base,
