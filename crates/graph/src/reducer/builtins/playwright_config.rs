@@ -159,14 +159,17 @@ impl GraphReducer for PlaywrightConfigReducer {
             })
             .collect();
 
+        let mut edges_to_add: Vec<FileEdge> = spec_edges(ctx, &config_ids, &setup_ids);
+
         // Step 5: No-op when no browser-test nodes exist.
         if test_ids.is_empty() {
+            for edge in edges_to_add {
+                ctx.graph.add_edge(edge);
+            }
             return;
         }
 
         // Steps 6 & 7: Add test→config and test→setup edges for every pair.
-        let capacity = test_ids.len() * (config_ids.len() + setup_ids.len());
-        let mut edges_to_add: Vec<FileEdge> = Vec::with_capacity(capacity);
 
         for &test in &test_ids {
             for &config in &config_ids {
@@ -194,5 +197,96 @@ impl GraphReducer for PlaywrightConfigReducer {
         for edge in edges_to_add {
             ctx.graph.add_edge(edge);
         }
+    }
+}
+
+const PLAYWRIGHT_TEST_PACKAGE: &str = "@playwright/test";
+
+fn spec_edges(
+    ctx: &ReducerContext<'_>,
+    config_ids: &[FileId],
+    setup_ids: &[FileId],
+) -> Vec<FileEdge> {
+    let path_of = |id: FileId| ctx.graph.node(id).map(|n| n.path.as_str().to_owned());
+    let configs: Vec<(FileId, String)> = config_ids
+        .iter()
+        .filter_map(|&id| path_of(id).map(|p| (id, directory_of(&p))))
+        .collect();
+    let setups: Vec<(FileId, String)> = setup_ids
+        .iter()
+        .filter_map(|&id| path_of(id).map(|p| (id, p)))
+        .collect();
+    let specs: Vec<FileId> = ctx
+        .graph
+        .files_importing_external(PLAYWRIGHT_TEST_PACKAGE)
+        .iter()
+        .copied()
+        .filter(|id| !config_ids.contains(id) && !setup_ids.contains(id))
+        .collect();
+    let spec_paths: Vec<String> = specs.iter().filter_map(|&id| path_of(id)).collect();
+    let mut edges = Vec::new();
+    for spec in specs {
+        let Some(spec_path) = path_of(spec) else {
+            continue;
+        };
+        let Some((config, config_dir)) = configs
+            .iter()
+            .filter(|(_, dir)| is_under(&spec_path, dir))
+            .max_by_key(|(_, dir)| dir.len())
+            .or_else(|| {
+                configs
+                    .iter()
+                    .filter(|(_, dir)| {
+                        !dir.is_empty()
+                            && is_under(&spec_path, &directory_of(dir))
+                            && !has_spec_below(&spec_paths, dir)
+                    })
+                    .max_by_key(|(_, dir)| dir.len())
+            })
+        else {
+            continue;
+        };
+        edges.push(spec_edge(spec, *config));
+        for (setup, setup_path) in &setups {
+            if is_under(setup_path, config_dir) {
+                edges.push(spec_edge(spec, *setup));
+            }
+        }
+    }
+    edges
+}
+
+fn has_spec_below(spec_paths: &[String], dir: &str) -> bool {
+    spec_paths
+        .iter()
+        .any(|path| is_spec_file_name(path) && is_under(path, dir))
+}
+
+fn is_spec_file_name(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.contains(".spec.") || name.contains(".test.")
+}
+
+fn directory_of(path: &str) -> String {
+    path.rfind('/')
+        .map(|i| path[..i].to_owned())
+        .unwrap_or_default()
+}
+
+fn is_under(path: &str, dir: &str) -> bool {
+    dir.is_empty()
+        || path
+            .strip_prefix(dir)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn spec_edge(from: FileId, to: FileId) -> FileEdge {
+    FileEdge {
+        from,
+        to,
+        kind: EdgeKind::Resolved,
+        is_type_only: false,
+        symbol_flow: None,
+        raw_specifier: None,
     }
 }

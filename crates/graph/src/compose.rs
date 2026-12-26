@@ -189,8 +189,8 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
     }
     if config.analysis.browser_test {
         p = p.add_graph_reducer(BrowserTestReducer::new());
-        p = p.add_graph_reducer(PlaywrightConfigReducer::new());
     }
+    p = p.add_graph_reducer(PlaywrightConfigReducer::new());
 
     // 11. Core: BarrelClassifierReducer (conditional).
     if config.analysis.barrels {
