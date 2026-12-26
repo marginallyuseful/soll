@@ -93,7 +93,7 @@ mod pipeline_attribution {
         file_set.insert("src/utils.ts".to_string());
         file_set.insert("src/app.ts".to_string());
 
-        let pipeline = Pipeline::new().add_specifier_reducer(ExactMatchReducer::default());
+        let pipeline = Pipeline::new().add_specifier_reducer(ExactMatchReducer);
 
         let mut cache = ReducerCache::new();
         let mut ctx = ReducerContext {
@@ -143,7 +143,7 @@ mod pipeline_attribution {
         file_set.insert("src/app.ts".to_string());
 
         let pipeline = Pipeline::new()
-            .add_specifier_reducer(ExactMatchReducer::default())
+            .add_specifier_reducer(ExactMatchReducer)
             .add_specifier_reducer(FileRelativeReducer);
 
         let mut cache = ReducerCache::new();
@@ -198,8 +198,8 @@ mod pipeline_attribution {
         file_set2.insert("src/utils.ts".to_string());
         file_set2.insert("src/app.ts".to_string());
 
-        let pipeline1 = Pipeline::new().add_specifier_reducer(ExactMatchReducer::default());
-        let pipeline2 = Pipeline::new().add_specifier_reducer(ExactMatchReducer::default());
+        let pipeline1 = Pipeline::new().add_specifier_reducer(ExactMatchReducer);
+        let pipeline2 = Pipeline::new().add_specifier_reducer(ExactMatchReducer);
 
         let mut cache1 = ReducerCache::new();
         let mut ctx1 = ReducerContext {

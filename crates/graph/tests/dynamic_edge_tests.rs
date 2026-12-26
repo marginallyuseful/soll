@@ -91,7 +91,7 @@ fn pipeline_creates_dynamic_edge_for_is_dynamic_import() {
     file_set.insert("src/a.ts".to_string());
     file_set.insert("src/b.ts".to_string());
 
-    let pipeline = Pipeline::new().add_specifier_reducer(ExactMatchReducer::default());
+    let pipeline = Pipeline::new().add_specifier_reducer(ExactMatchReducer);
 
     let mut cache = ReducerCache::new();
     let mut ctx = ReducerContext {
@@ -196,7 +196,7 @@ fn pipeline_creates_resolved_edge_for_static_import() {
     file_set.insert("src/a.ts".to_string());
     file_set.insert("src/b.ts".to_string());
 
-    let pipeline = Pipeline::new().add_specifier_reducer(ExactMatchReducer::default());
+    let pipeline = Pipeline::new().add_specifier_reducer(ExactMatchReducer);
 
     let mut cache = ReducerCache::new();
     let mut ctx = ReducerContext {
