@@ -83,7 +83,8 @@ use serde::{Deserialize, Serialize};
 ///   Facts and graphs of v33 are discarded.
 /// - v35: A Rust `macro_rules!` body records each call of another macro, also in a macro_rules
 ///   inside a macro call, and an include in such a macro_rules is also an include of the file that
-///   holds the macro call. Facts and graphs of v34 are discarded.
+///   holds the macro call. A call of an include alias is also a call of the macro with that name.
+///   Facts and graphs of v34 are discarded.
 pub const CACHE_SCHEMA_VERSION: u32 = 35;
 
 /// A single key-value annotation entry in the cached format.

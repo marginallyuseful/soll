@@ -17,7 +17,8 @@ use crate::custom::traits::{
 /// (any other argument, kept as its source text). An include in a `macro_rules!`
 /// body has the key `Macro:<macro>:<kind>:<path>`, a call of another macro in a
 /// `macro_rules!` body has the key `Macro:<macro>:Call:<called>`, and each other
-/// macro call of the file has the key `Call:<macro>`.
+/// macro call of the file has the key `Call:<macro>`. A call of an include alias
+/// has the include key and the call key of the alias name.
 pub const RUST_INCLUDES: AnnotationKey<HashMap<String, String>> =
     AnnotationKey::new("rust.includes", TypeTag::HashMapStringString);
 
@@ -249,19 +250,23 @@ fn record_call(
     includes: &mut HashMap<String, String>,
 ) {
     let last = name.rsplit("::").next().unwrap_or(name).trim();
-    let macro_name = match aliases.get(name.trim()) {
-        Some(original) => *original,
-        None => last,
-    };
-    if !INCLUDE_MACROS.contains(&macro_name) {
+    if !INCLUDE_MACROS.contains(&last) {
         let key = match macro_body {
-            Some(body) if body != macro_name => format!("Macro:{body}:Call:{macro_name}"),
-            Some(_) => return,
-            None => format!("Call:{macro_name}"),
+            Some(body) if body != last => Some(format!("Macro:{body}:Call:{last}")),
+            Some(_) => None,
+            None => Some(format!("Call:{last}")),
         };
-        includes.insert(key, macro_name.to_owned());
-        return;
+        if let Some(key) = key {
+            includes.insert(key, last.to_owned());
+        }
     }
+    let Some(macro_name) = aliases
+        .get(name.trim())
+        .copied()
+        .or_else(|| INCLUDE_MACROS.into_iter().find(|m| *m == last))
+    else {
+        return;
+    };
     let Some(raw) = text(arguments, source) else {
         return;
     };
