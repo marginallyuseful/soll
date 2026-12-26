@@ -482,6 +482,7 @@ fn entry_dependency_names(entries: &[&Value]) -> BTreeSet<String> {
 #[derive(Default)]
 struct Starts {
     dependencies: BTreeSet<String>,
+    stable: BTreeSet<String>,
     forwarding: BTreeSet<String>,
     declaring: BTreeSet<String>,
     local: BTreeSet<String>,
@@ -519,6 +520,63 @@ fn only_tool_lints(base: &Table, head: &Table) -> bool {
 struct Declarations<'a> {
     base_workspace_dependencies: &'a Table,
     head_workspace_dependencies: &'a Table,
+    locked: bool,
+}
+
+#[derive(Default, PartialEq, Eq)]
+struct FeatureSurface {
+    target: (BTreeSet<String>, bool),
+    build: (BTreeSet<String>, bool),
+}
+
+fn is_build_table(table_name: &str) -> bool {
+    table_name == "build-dependencies" || table_name.ends_with(".build-dependencies")
+}
+
+fn add_declaration_surface(
+    manifest: &Table,
+    workspace_dependencies: &Table,
+    name: &str,
+    surface: &mut FeatureSurface,
+) {
+    let flag = |value: Option<&Value>, key: &str| value.and_then(|v| v.get(key)?.as_bool());
+    for (table_name, table) in dependency_tables(manifest) {
+        for (key, value) in table {
+            if dependency_name(key, value, workspace_dependencies) != name {
+                continue;
+            }
+            let inherits = flag(Some(value), "workspace") == Some(true);
+            let shared = if inherits {
+                workspace_dependencies.get(key)
+            } else {
+                None
+            };
+            if flag(Some(value), "optional") == Some(true) {
+                continue;
+            }
+            let default_source = if inherits { shared } else { Some(value) };
+            let default = ["default-features", "default_features"]
+                .into_iter()
+                .all(|key| flag(default_source, key) != Some(false));
+            let slot = if is_build_table(&table_name) {
+                &mut surface.build
+            } else {
+                &mut surface.target
+            };
+            for source in [Some(value), shared].into_iter().flatten() {
+                slot.0.extend(
+                    source
+                        .get("features")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string),
+                );
+            }
+            slot.1 |= default;
+        }
+    }
 }
 
 fn feature_view(value: &Value) -> [Option<&Value>; 3] {
@@ -555,6 +613,7 @@ fn dev_only_names(manifest: &Table, workspace_dependencies: &Table) -> BTreeSet<
 fn diff_dependency_declarations(
     base: &Table,
     head: &Table,
+    view: &WorkspaceView,
     declarations_context: &Declarations,
     starts: &mut Starts,
 ) {
@@ -571,6 +630,10 @@ fn diff_dependency_declarations(
         let forwarding =
             feature_declaration_changed(old.map(|(value, _)| value), new.map(|(value, _)| value));
         for (_, name) in old.into_iter().chain(new) {
+            if declarations_context.locked && view.surface_is_stable(name, declarations_context) {
+                starts.stable.insert(name.clone());
+                continue;
+            }
             starts.dependencies.insert(name.clone());
             if forwarding {
                 starts.forwarding.insert(name.clone());
@@ -582,27 +645,32 @@ fn diff_dependency_declarations(
 fn diff_workspace_dependencies(
     base: &Table,
     head: &Table,
-    inherited: &BTreeSet<String>,
+    view: &WorkspaceView,
+    declarations: &Declarations,
     starts: &mut Starts,
 ) {
+    let inherited = view.inherited_keys();
     for key in changed_keys(base, head) {
         if !inherited.contains(key.as_str()) {
             continue;
         }
         let forwarding = feature_declaration_changed(base.get(key), head.get(key));
-        for table in [base, head] {
-            if let Some(value) = table.get(key) {
-                let name = dependency_name(key, value, &Table::new());
-                if forwarding {
-                    starts.forwarding.insert(name.clone());
-                }
-                starts.dependencies.insert(name);
+        let names = [base, head]
+            .into_iter()
+            .filter_map(|table| table.get(key))
+            .map(|value| dependency_name(key, value, &Table::new()))
+            .chain(std::iter::once(key.clone()));
+        for name in names {
+            if declarations.locked && view.surface_is_stable(&name, declarations) {
+                starts.declaring.extend(view.inheriting_dependents(key));
+                starts.stable.insert(name);
+                continue;
             }
+            if forwarding {
+                starts.forwarding.insert(name.clone());
+            }
+            starts.dependencies.insert(name);
         }
-        if forwarding {
-            starts.forwarding.insert(key.clone());
-        }
-        starts.dependencies.insert(key.clone());
     }
 }
 
@@ -664,6 +732,29 @@ struct WorkspaceView<'a> {
 }
 
 impl WorkspaceView<'_> {
+    fn surface(&self, name: &str, side: Side, workspace_dependencies: &Table) -> FeatureSurface {
+        let mut surface = FeatureSurface::default();
+        for dir in self.member_dirs {
+            let Ok(relative) = dir.strip_prefix(&self.ctx.root) else {
+                continue;
+            };
+            let path = relative.join("Cargo.toml");
+            let text = match side {
+                Side::Base => self.ctx.base(&path),
+                Side::Head => self.ctx.head(&path),
+            };
+            if let Some(manifest) = text.and_then(|text| text.parse::<Table>().ok()) {
+                add_declaration_surface(&manifest, workspace_dependencies, name, &mut surface);
+            }
+        }
+        surface
+    }
+
+    fn surface_is_stable(&self, name: &str, declarations: &Declarations) -> bool {
+        self.surface(name, Side::Base, declarations.base_workspace_dependencies)
+            == self.surface(name, Side::Head, declarations.head_workspace_dependencies)
+    }
+
     fn inherited_keys(&self) -> BTreeSet<String> {
         let mut keys = BTreeSet::new();
         for dir in self.member_dirs {
@@ -691,6 +782,32 @@ impl WorkspaceView<'_> {
             }
         }
         keys
+    }
+
+    fn inheriting_dependents(&self, key: &str) -> BTreeSet<String> {
+        let mut names = BTreeSet::new();
+        for dir in self.member_dirs {
+            let Ok(relative) = dir.strip_prefix(&self.ctx.root) else {
+                continue;
+            };
+            let Some(manifest) = self
+                .ctx
+                .head(&relative.join("Cargo.toml"))
+                .and_then(|text| text.parse::<Table>().ok())
+            else {
+                continue;
+            };
+            let inherits = dependency_tables(&manifest).into_iter().any(|(_, table)| {
+                table
+                    .get(key)
+                    .and_then(|value| value.get("workspace")?.as_bool())
+                    == Some(true)
+            });
+            if inherits {
+                names.extend(package_name(&manifest));
+            }
+        }
+        names
     }
 
     fn inheriting_members(&self, key: &str) -> BTreeSet<String> {
@@ -792,7 +909,7 @@ fn diff_manifest(
             }
             "dependencies" | "dev-dependencies" | "build-dependencies" | "dev_dependencies"
             | "build_dependencies" | "target" => {
-                diff_dependency_declarations(base, head, declarations_context, starts);
+                diff_dependency_declarations(base, head, view, declarations_context, starts);
                 starts.declarations_changed = true;
             }
             "patch" | "replace" => diff_patches(base, head, starts),
@@ -801,6 +918,7 @@ fn diff_manifest(
                 &sub_table(base, "workspace"),
                 &sub_table(head, "workspace"),
                 view,
+                declarations_context,
                 starts,
             ),
             "profile" => starts.all.push("a profile changed".to_string()),
@@ -818,13 +936,20 @@ fn diff_manifest(
     }
 }
 
-fn diff_workspace(base: &Table, head: &Table, view: &WorkspaceView, starts: &mut Starts) {
+fn diff_workspace(
+    base: &Table,
+    head: &Table,
+    view: &WorkspaceView,
+    declarations: &Declarations,
+    starts: &mut Starts,
+) {
     for key in changed_keys(base, head) {
         match key.as_str() {
             "dependencies" => diff_workspace_dependencies(
                 &sub_table(base, "dependencies"),
                 &sub_table(head, "dependencies"),
-                &view.inherited_keys(),
+                view,
+                declarations,
                 starts,
             ),
             "package" => {
@@ -1109,14 +1234,14 @@ fn lock_findings(
             head_starts.push(new_index);
         }
     }
-    let mut dirs = graphs
-        .base
-        .member_dirs(&graphs.base.reach(&base_starts, &[]).selected, &workspace.names);
-    dirs.extend(
-        graphs
-            .head
-            .member_dirs(&graphs.head.reach(&head_starts, &[]).selected, &workspace.names),
+    let mut dirs = graphs.base.member_dirs(
+        &graphs.base.reach(&base_starts, &[]).selected,
+        &workspace.names,
     );
+    dirs.extend(graphs.head.member_dirs(
+        &graphs.head.reach(&head_starts, &[]).selected,
+        &workspace.names,
+    ));
     if changed.is_empty() {
         return None;
     }
@@ -1250,6 +1375,9 @@ fn manifest_findings(
     let declarations_context = Declarations {
         base_workspace_dependencies: &workspace.workspace_dependencies(Side::Base),
         head_workspace_dependencies: &workspace.workspace_dependencies(Side::Head),
+        locked: graphs
+            .as_ref()
+            .is_ok_and(|graphs| graphs.base.from_lock && graphs.head.from_lock),
     };
     for (table, side) in [(&base, Side::Base), (&head, Side::Head)] {
         if let Some(key) = unresolved_inheritance(table, &workspace.workspace_dependencies(side)) {
@@ -1288,7 +1416,12 @@ fn manifest_findings(
             return;
         }
     };
-    for name in starts.dependencies.iter().chain(&starts.patched) {
+    for name in starts
+        .dependencies
+        .iter()
+        .chain(&starts.stable)
+        .chain(&starts.patched)
+    {
         let found = !graphs.base.named(name).is_empty() || !graphs.head.named(name).is_empty();
         if !found {
             findings.push(select_all(
