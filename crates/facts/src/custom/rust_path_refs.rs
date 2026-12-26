@@ -315,9 +315,7 @@ impl Walker<'_> {
         {
             match node.kind() {
                 "use_declaration" => {
-                    if !top_level {
-                        self.record_use(node, depth, refs);
-                    }
+                    self.record_use(node, depth, top_level, refs);
                     continue;
                 }
                 "scoped_identifier" | "scoped_type_identifier" => {
@@ -392,12 +390,21 @@ impl Walker<'_> {
         Some(names.into_iter().map(str::to_owned).collect())
     }
 
-    fn record_use(&self, node: Node<'_>, depth: usize, refs: &mut HashMap<String, String>) {
+    fn record_use(
+        &self,
+        node: Node<'_>,
+        depth: usize,
+        top_level: bool,
+        refs: &mut HashMap<String, String>,
+    ) {
         if let Some(argument) = node.child_by_field_name("argument") {
             let mut leaves = Vec::new();
             self.use_leaves(argument, &mut leaves);
             for leaf in leaves {
-                record(leaf, depth, refs);
+                let is_root_item = leaf.len() == 2 && leaf[0] == "crate";
+                if !top_level || is_root_item {
+                    record(leaf, depth, refs);
+                }
             }
         }
     }
