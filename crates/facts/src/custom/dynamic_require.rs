@@ -5,9 +5,9 @@
 //! replaces the tree-sitter `DynamicRequire` built-in template.
 
 use oxc_ast::ast::{
-    Argument, Declaration, Expression, Statement, TSImportEqualsDeclaration, TSModuleReference,
+    Argument, CallExpression, Declaration, Expression, Statement, TSImportEqualsDeclaration,
+    TSModuleReference,
 };
-use oxc_ast::ast::CallExpression;
 use oxc_ast_visit::{walk, Visit};
 use oxc_span::GetSpan;
 use soll_core::{category::Language, DiagnosticBag, Interner, ModuleSpecifier, Span};
