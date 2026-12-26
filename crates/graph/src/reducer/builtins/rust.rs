@@ -597,7 +597,7 @@ impl RustReducer {
                     }
                 }
             }
-            if let Some(file_id) = self.path_loaded_parent_module(&request, ctx) {
+            if let Some(file_id) = self.path_loaded_parent_module(request, ctx) {
                 if !found.contains(&file_id) {
                     found.push(file_id);
                 }
