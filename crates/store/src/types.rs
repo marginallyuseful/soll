@@ -98,15 +98,17 @@ use serde::{Deserialize, Serialize};
 ///   `rootDirs` of its governing tsconfig or jsconfig. The edge to the repository-root file stays
 ///   until a file next to the importer takes the specifier. Resolutions and graphs of v39 are
 ///   discarded.
-/// - v41: A `require(...)` call with an argument that is not a string literal, or that spreads its
+/// - v41: An import through a relative alias replacement of a Vite or Vitest config has an edge to
+///   the file of the replacement. Graphs of v40 are discarded.
+/// - v42: A `require(...)` call with an argument that is not a string literal, or that spreads its
 ///   arguments, gives an unresolved-import diagnostic. So do `require.resolve(...)`,
 ///   `module.require(...)` and a call of `createRequire(...)(...)` with such an argument. A
 ///   `require` that a function parameter or a local declaration shadows gives no diagnostic. A
 ///   `require` of a template without parts or of a parenthesised literal has an edge. A Rust file
 ///   of a package outside a root Cargo workspace resolves the path dependencies of its own
 ///   manifest, also in a target table, in `[build-dependencies]` and through
-///   `workspace = true`. Facts and graphs of v40 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 41;
+///   `workspace = true`. Facts and graphs of v41 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 42;
 
 /// A single key-value annotation entry in the cached format.
 ///
