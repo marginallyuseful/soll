@@ -4,7 +4,9 @@
 //! specifier as an additional dependency edge via `ImportAction::Add`. This
 //! replaces the tree-sitter `DynamicRequire` built-in template.
 
-use oxc_ast::ast::{Argument, Expression, Statement};
+use oxc_ast::ast::{
+    Argument, Declaration, Expression, Statement, TSImportEqualsDeclaration, TSModuleReference,
+};
 use soll_core::{category::Language, DiagnosticBag, Interner, ModuleSpecifier, Span};
 
 use crate::custom::traits::{
@@ -183,16 +185,39 @@ fn collect_require_stmt(
                 collect_require_expr(e, interner, out);
             }
         }
-        Statement::ExportNamedDeclaration(exp) => {
-            if let Some(oxc_ast::ast::Declaration::VariableDeclaration(v)) = &exp.declaration {
+        Statement::ExportNamedDeclaration(exp) => match &exp.declaration {
+            Some(Declaration::VariableDeclaration(v)) => {
                 for declarator in &v.declarations {
                     if let Some(init) = &declarator.init {
                         collect_require_expr(init, interner, out);
                     }
                 }
             }
+            Some(Declaration::TSImportEqualsDeclaration(decl)) => {
+                collect_import_equals(decl, interner, out);
+            }
+            _ => {}
+        },
+        Statement::TSImportEqualsDeclaration(decl) => {
+            collect_import_equals(decl, interner, out);
         }
         _ => {}
+    }
+}
+
+fn collect_import_equals(
+    decl: &TSImportEqualsDeclaration<'_>,
+    interner: &mut Interner,
+    out: &mut Vec<(ModuleSpecifier, Span)>,
+) {
+    if let TSModuleReference::ExternalModuleReference(reference) = &decl.module_reference {
+        out.push((
+            ModuleSpecifier::new(interner.intern(reference.expression.value.as_str())),
+            Span {
+                start: reference.span.start,
+                end: reference.span.end,
+            },
+        ));
     }
 }
 

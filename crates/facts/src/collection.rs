@@ -310,6 +310,7 @@ pub fn collect_facts(
                     ctx.blob_cache,
                     &manifest_entries,
                 ) {
+                    let path_fp = path_fingerprint(&blob_fp, rp);
                     // Determine whether this file is eligible for tier-1:
                     // - exact hit (changed_set outer Option is Some, inner is None) → all files eligible
                     // - ancestor hit → eligible only if the file is NOT in changed_set
@@ -328,7 +329,7 @@ pub fn collect_facts(
                             cache_read_us += read_start.elapsed().as_micros() as u64;
 
                             if let Some(mut cached) =
-                                cached.filter(|c| c.collector_fingerprint == blob_fp)
+                                cached.filter(|c| c.collector_fingerprint == path_fp)
                             {
                                 // Override path — blob store is content-addressed,
                                 // so the stored path is meaningless.
@@ -405,11 +406,12 @@ pub fn collect_facts(
                 // it. Now check the blob cache by content hash.
                 if let (Some(ref fact), Some(ref rp), Some(bc)) = (&fact, &rel_path, ctx.blob_cache)
                 {
+                    let path_fp = path_fingerprint(&blob_fp, rp);
                     let read_start = Instant::now();
                     let cached = bc.get(&fact.content_hash.0);
                     cache_read_us += read_start.elapsed().as_micros() as u64;
 
-                    if let Some(mut cached) = cached.filter(|c| c.collector_fingerprint == blob_fp)
+                    if let Some(mut cached) = cached.filter(|c| c.collector_fingerprint == path_fp)
                     {
                         // Override path — blob store is content-addressed.
                         cached.path = rp.as_str().to_owned();
@@ -434,7 +436,8 @@ pub fn collect_facts(
                 // Buffer for blob cache when available.
                 let needs_cache_write = ctx.blob_cache.is_some();
                 if let (Some(ref fact), true) = (&fact, needs_cache_write) {
-                    let cf = to_cached(fact, &local_interner, &blob_fp);
+                    let path_fp = path_fingerprint(&blob_fp, &fact.path);
+                    let cf = to_cached(fact, &local_interner, &path_fp);
                     cached_for_write = Some(cf);
                     misses = 1;
                 }
@@ -549,6 +552,17 @@ fn blob_fingerprint(collector_fp: &[u8; 8]) -> [u8; 8] {
     let mut input = [0u8; 12];
     input[..8].copy_from_slice(collector_fp);
     input[8..].copy_from_slice(&FACTS_EXTRACTION_VERSION.to_le_bytes());
+    xxhash_rust::xxh3::xxh3_64(&input).to_le_bytes()
+}
+
+/// Mixes the root-relative path into the blob fingerprint.
+///
+/// The facts of a file depend on its name and folder, so a blob that another path
+/// wrote under the same content hash is a miss.
+fn path_fingerprint(blob_fp: &[u8; 8], path: &RootRelativePath) -> [u8; 8] {
+    let mut input = Vec::with_capacity(8 + path.as_str().len());
+    input.extend_from_slice(blob_fp);
+    input.extend_from_slice(path.as_str().as_bytes());
     xxhash_rust::xxh3::xxh3_64(&input).to_le_bytes()
 }
 
