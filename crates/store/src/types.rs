@@ -74,7 +74,8 @@ use serde::{Deserialize, Serialize};
 ///   v28 are discarded.
 /// - v30: A change of a JavaScript file that sits beside its declaration file selects the importers of the
 ///   declaration. Facts and graphs of v29 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 30;
+/// - v31: A Rust `mod r#name;` resolves to `name.rs`. Facts and graphs of v30 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 31;
 
 /// A single key-value annotation entry in the cached format.
 ///
