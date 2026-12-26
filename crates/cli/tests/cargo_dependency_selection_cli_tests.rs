@@ -1107,3 +1107,51 @@ fn rule4_control_an_edition_that_moves_to_a_workspace_package_with_another_value
     let all: BTreeSet<&str> = PACKAGES.into_iter().collect();
     assert_eq!(outcome.packages, all, "reasons: {:?}", outcome.reasons);
 }
+
+#[test]
+fn rule3_a_descriptive_package_key_of_a_member_selects_nothing() {
+    selects(
+        &[edit(
+            COREL,
+            "name = \"corelib\"\n",
+            "name = \"corelib\"\ndescription = \"core\"\nkeywords = [\"core\"]\nexclude = [\"/docs\"]\n",
+        )],
+        &[],
+    );
+}
+
+#[test]
+fn rule3_control_a_rust_version_of_a_member_selects_the_member_and_its_dependents() {
+    selects(
+        &[edit(
+            COREL,
+            "name = \"corelib\"\n",
+            "name = \"corelib\"\nrust-version = \"1.70\"\n",
+        )],
+        &["app", "corelib"],
+    );
+}
+
+#[test]
+fn rule3_a_documentation_key_of_a_library_target_selects_nothing() {
+    selects(
+        &[edit(
+            COREL,
+            "[dependencies]\next_b",
+            "[lib]\ndoc-scrape-examples = false\n\n[dependencies]\next_b",
+        )],
+        &[],
+    );
+}
+
+#[test]
+fn rule3_control_a_doctest_key_of_a_library_target_selects_the_member_and_its_dependents() {
+    selects(
+        &[edit(
+            COREL,
+            "[dependencies]\next_b",
+            "[lib]\ndoctest = false\n\n[dependencies]\next_b",
+        )],
+        &["app", "corelib"],
+    );
+}
