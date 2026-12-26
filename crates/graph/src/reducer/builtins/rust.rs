@@ -353,9 +353,6 @@ impl RustReducer {
         from_abs: &Path,
         ctx: &ReducerContext<'_>,
     ) -> Option<Arc<CrateInfo>> {
-        if crate_map.entries.is_empty() {
-            return None;
-        }
         let member = crate_map.find_owning_crate(from_rel.as_str());
         let package_dir = self.nearest_package_dir(from_abs, ctx.root, ctx.vfs);
         match (member, package_dir) {
