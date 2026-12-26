@@ -303,12 +303,10 @@ impl GraphReducer for VitestConfigReducer {
                 .or_default()
                 .push(i);
         }
+        let mut package_dir_index: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
         for (i, package_dir) in package_dirs.iter().enumerate() {
             if let Some(dir) = package_dir {
-                let entry = config_dir_index.entry(dir.as_str()).or_default();
-                if !entry.contains(&i) {
-                    entry.push(i);
-                }
+                package_dir_index.entry(dir.as_str()).or_default().push(i);
             }
         }
 
@@ -329,13 +327,15 @@ impl GraphReducer for VitestConfigReducer {
                 continue;
             }
 
-            let candidates: &[usize] = if single_config {
-                &all_config_indices
-            } else {
-                find_closest_configs(file_path, &config_dir_index).unwrap_or(&[])
-            };
+            let candidates = candidate_configs(
+                file_path,
+                single_config,
+                &all_config_indices,
+                &config_dir_index,
+                &package_dir_index,
+            );
 
-            for &idx in candidates {
+            for &idx in &candidates {
                 let cfg = &compiled_configs[idx];
                 let matches_test = matches_include_exclude(file_path, &cfg.include, &cfg.exclude);
                 let matches_benchmark = cfg.has_benchmark
@@ -367,13 +367,15 @@ impl GraphReducer for VitestConfigReducer {
                 continue;
             }
 
-            let candidates: &[usize] = if single_config {
-                &all_config_indices
-            } else {
-                find_closest_configs(file_path, &config_dir_index).unwrap_or(&[])
-            };
+            let candidates = candidate_configs(
+                file_path,
+                single_config,
+                &all_config_indices,
+                &config_dir_index,
+                &package_dir_index,
+            );
 
-            for &idx in candidates {
+            for &idx in &candidates {
                 let cfg = &compiled_configs[idx];
                 if cfg.has_include_source
                     && cfg.include_source.is_match(file_path)
@@ -417,11 +419,13 @@ impl GraphReducer for VitestConfigReducer {
                     continue;
                 }
 
-                let candidates: &[usize] = if single_config {
-                    &all_config_indices
-                } else {
-                    find_closest_configs(file_path, &config_dir_index).unwrap_or(&[])
-                };
+                let candidates = candidate_configs(
+                    file_path,
+                    single_config,
+                    &all_config_indices,
+                    &config_dir_index,
+                    &package_dir_index,
+                );
 
                 let with_aliases = candidates
                     .iter()
@@ -647,6 +651,27 @@ fn resolve_relative_path(config_dir: &str, specifier: &str) -> String {
 ///
 /// Uses a pre-built `config_dir_index` for O(1) directory lookups instead
 /// of scanning all configs per directory level.
+fn candidate_configs(
+    file_path: &str,
+    single_config: bool,
+    all_config_indices: &[usize],
+    config_dir_index: &FxHashMap<&str, Vec<usize>>,
+    package_dir_index: &FxHashMap<&str, Vec<usize>>,
+) -> Vec<usize> {
+    if single_config {
+        return all_config_indices.to_vec();
+    }
+    let mut candidates = find_closest_configs(file_path, config_dir_index)
+        .unwrap_or(&[])
+        .to_vec();
+    for &idx in find_closest_configs(file_path, package_dir_index).unwrap_or(&[]) {
+        if !candidates.contains(&idx) {
+            candidates.push(idx);
+        }
+    }
+    candidates
+}
+
 fn find_closest_configs<'a>(
     file_path: &str,
     config_dir_index: &'a FxHashMap<&str, Vec<usize>>,

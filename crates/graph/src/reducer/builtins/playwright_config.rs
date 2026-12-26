@@ -216,11 +216,16 @@ fn spec_edges(
         .iter()
         .filter_map(|&id| path_of(id).map(|p| (id, p)))
         .collect();
+    let specs: Vec<FileId> = ctx
+        .graph
+        .files_importing_external(PLAYWRIGHT_TEST_PACKAGE)
+        .iter()
+        .copied()
+        .filter(|id| !config_ids.contains(id) && !setup_ids.contains(id))
+        .collect();
+    let spec_paths: Vec<String> = specs.iter().filter_map(|&id| path_of(id)).collect();
     let mut edges = Vec::new();
-    for &spec in ctx.graph.files_importing_external(PLAYWRIGHT_TEST_PACKAGE) {
-        if config_ids.contains(&spec) || setup_ids.contains(&spec) {
-            continue;
-        }
+    for spec in specs {
         let Some(spec_path) = path_of(spec) else {
             continue;
         };
@@ -231,7 +236,11 @@ fn spec_edges(
             .or_else(|| {
                 configs
                     .iter()
-                    .filter(|(_, dir)| !dir.is_empty() && is_under(&spec_path, &directory_of(dir)))
+                    .filter(|(_, dir)| {
+                        !dir.is_empty()
+                            && is_under(&spec_path, &directory_of(dir))
+                            && !has_spec_below(&spec_paths, dir)
+                    })
                     .max_by_key(|(_, dir)| dir.len())
             })
         else {
@@ -245,6 +254,10 @@ fn spec_edges(
         }
     }
     edges
+}
+
+fn has_spec_below(spec_paths: &[String], dir: &str) -> bool {
+    spec_paths.iter().any(|path| is_under(path, dir))
 }
 
 fn directory_of(path: &str) -> String {

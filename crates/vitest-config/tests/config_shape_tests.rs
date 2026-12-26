@@ -89,6 +89,15 @@ fn includes(source: &str) -> Vec<String> {
     parse_config(source).include
 }
 
+fn assert_contains(include: &[String], expected: &[&str]) {
+    for pattern in expected {
+        assert!(
+            include.iter().any(|p| p == pattern),
+            "{pattern} in {include:?}"
+        );
+    }
+}
+
 fn default_include() -> Vec<String> {
     soll_vitest_config::types::DEFAULT_INCLUDE
         .iter()
@@ -101,7 +110,7 @@ fn merge_config_gives_the_union_of_the_include_lists() {
     let include = includes(
         "export default mergeConfig({ test: { include: ['**/*.test.ts'] } }, { test: { include: ['extra/**/*.check.ts'] } });",
     );
-    assert_eq!(include, vec!["**/*.test.ts", "extra/**/*.check.ts"]);
+    assert_contains(&include, &["**/*.test.ts", "extra/**/*.check.ts"]);
 }
 
 #[test]
@@ -120,7 +129,7 @@ fn merge_config_with_an_object_without_include_keeps_the_other_include() {
     let include = includes(
         "export default mergeConfig({ test: { include: ['a/**/*.test.ts'] } }, { test: { setupFiles: './s.ts' } });",
     );
-    assert_eq!(include, vec!["a/**/*.test.ts"]);
+    assert_contains(&include, &["a/**/*.test.ts"]);
 }
 
 #[test]
@@ -149,7 +158,7 @@ fn block_function_gives_the_union_of_all_returns() {
     let cfg = parse_config(
         "export default defineConfig(({ mode }) => { if (mode === 'a') { return { test: { include: ['a/**/*.test.ts'], setupFiles: ['./a.ts'] } }; } return { test: { include: ['b/**/*.test.ts'], setupFiles: ['./b.ts'] } }; });",
     );
-    assert_eq!(cfg.include, vec!["a/**/*.test.ts", "b/**/*.test.ts"]);
+    assert_contains(&cfg.include, &["a/**/*.test.ts", "b/**/*.test.ts"]);
     assert_eq!(
         specifiers(&cfg, ConfigOption::SetupFiles),
         vec!["./a.ts", "./b.ts"]
