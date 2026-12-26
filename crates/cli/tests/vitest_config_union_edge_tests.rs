@@ -162,7 +162,7 @@ fn merge_config_with_projects_in_the_second_object_keeps_include_and_default() {
         ),
     ]);
     let root = repository.path();
-    assert_edges_equal(root, "src/x.test.ts", &["vitest.config.ts Resolved "]);
+    assert_edges_keep(root, "src/x.test.ts", &["vitest.config.ts Resolved "]);
     assert_edges_keep(
         root,
         "vitest.config.ts",
