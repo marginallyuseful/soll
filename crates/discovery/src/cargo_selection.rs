@@ -209,21 +209,24 @@ impl Graph {
                 let source = parts
                     .next()
                     .map(|source| source.trim_matches(|c| c == '(' || c == ')'));
-                let candidates: Vec<usize> = by_name
-                    .get(target)
-                    .map(|found| {
-                        found
-                            .iter()
-                            .copied()
-                            .filter(|&index| {
-                                version.is_none_or(|version| nodes[index].version == version)
-                                    && source.is_none_or(|source| {
-                                        nodes[index].source.as_deref() == Some(source)
-                                    })
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let candidates: Vec<usize> =
+                    by_name
+                        .get(target)
+                        .map(|found| {
+                            found
+                                .iter()
+                                .copied()
+                                .filter(|&index| {
+                                    version.is_none_or(|version| nodes[index].version == version)
+                                        && source.is_none_or(|source| {
+                                            nodes[index].source.as_deref().map(|found| {
+                                                found.split('#').next().unwrap_or(found)
+                                            }) == Some(source)
+                                        })
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
                 match candidates.as_slice() {
                     [only] => {
                         deps.insert(*only);
