@@ -54,7 +54,10 @@ fn css_import_specifiers(source: &str) -> Vec<(String, Span)> {
                     .find(')')
                     .map_or(bytes.len(), |close| index + close + 1);
             }
-            b'@' if read_identifier(source, index + 1).0.eq_ignore_ascii_case("import") => {
+            b'@' if read_identifier(source, index + 1)
+                .0
+                .eq_ignore_ascii_case("import") =>
+            {
                 let start = index;
                 index = read_identifier(source, index + 1).1;
                 if let Some((specifier, end)) = import_target(source, index) {

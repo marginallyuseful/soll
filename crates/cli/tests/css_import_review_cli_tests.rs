@@ -89,9 +89,13 @@ fn lockfile(version: &str) -> String {
 }
 
 fn lockfile_bump_selects_the_test(stylesheet: &str, test_file: &str) {
-    let manifest = r#"{ "name": "demo", "private": true, "dependencies": { "animate.css": "^4" } }"#;
+    let manifest =
+        r#"{ "name": "demo", "private": true, "dependencies": { "animate.css": "^4" } }"#;
     let first_lock = lockfile("4.0.0");
-    let sibling = format!("{}/animate.css", stylesheet.rsplit_once('/').expect("a folder").0);
+    let sibling = format!(
+        "{}/animate.css",
+        stylesheet.rsplit_once('/').expect("a folder").0
+    );
     let repository = synthetic_repository(&[
         ("soll.toml", "[plugins]\nvitest = false\n"),
         ("package.json", manifest),
@@ -100,11 +104,21 @@ fn lockfile_bump_selects_the_test(stylesheet: &str, test_file: &str) {
         (stylesheet, "@import \"animate.css\";\n"),
         (&sibling, ".sibling {}\n"),
     ]);
-    commit_change(repository.path(), &[("package-lock.json", &lockfile("4.1.0"))]);
+    commit_change(
+        repository.path(),
+        &[("package-lock.json", &lockfile("4.1.0"))],
+    );
 
     let run = run_soll(
         repository.path(),
-        &["affected", "--base", "HEAD~1", "--task", "test", "--no-cache"],
+        &[
+            "affected",
+            "--base",
+            "HEAD~1",
+            "--task",
+            "test",
+            "--no-cache",
+        ],
     );
 
     assert!(
@@ -182,7 +196,10 @@ fn css_import_review_dot_specifier_links_the_sibling_beside_the_root_file() {
 #[test]
 fn css_import_review_forms_that_the_parser_misses_give_an_edge() {
     for (label, css) in [
-        ("comment before the target", "@import /* note */ \"x.css\";\n"),
+        (
+            "comment before the target",
+            "@import /* note */ \"x.css\";\n",
+        ),
         ("escaped target", "@import \"\\78.css\";\n"),
         ("escaped keyword", "@\\69mport \"x.css\";\n"),
         ("query", "@import \"x.css?v=1\";\n"),
