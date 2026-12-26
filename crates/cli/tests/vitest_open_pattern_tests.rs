@@ -364,3 +364,20 @@ fn unreadable_include_in_an_imported_layer_gives_the_diagnostic() {
         );
     }
 }
+
+#[test]
+fn unreadable_default_beside_an_alias_config_keeps_the_alias_edge() {
+    for open_config in [REEXPORT, IMPORTED_DEFAULT, IMPORTED_LISTED] {
+        let files = [
+            ("package.json", "{\"name\":\"r\"}\n"),
+            (
+                "packages/a/vitest.config.ts",
+                "export default { test: { alias: { \"@app\": \"packages/a/src\" } } };\n",
+            ),
+            ("packages/a/src/u.ts", SOURCE),
+            ("packages/b/vitest.config.ts", open_config),
+            ("tools/t.test.ts", IMPORTING_TEST),
+        ];
+        assert_selects(&files, "packages/a/src/u.ts", "tools/t.test.ts");
+    }
+}
