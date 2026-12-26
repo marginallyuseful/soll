@@ -1,0 +1,44 @@
+use soll_facts::custom::stylesheet_load_paths::stylesheet_load_paths;
+
+fn entries(source: &str) -> Vec<String> {
+    stylesheet_load_paths("vite.config.ts", source)
+}
+
+#[test]
+fn static_load_paths_of_each_form_are_recorded() {
+    let source = "import path from 'node:path';\n\
+        import { resolve, join } from 'node:path';\n\
+        import { fileURLToPath } from 'node:url';\n\
+        export default defineConfig({ css: { preprocessorOptions: {\n\
+          scss: { loadPaths: ['styles', './more/./shared', path.resolve(__dirname, 'a', 'b'), join(import.meta.dirname, 'c'), fileURLToPath(new URL('./d', import.meta.url))] },\n\
+          sass: { includePaths: [`legacy`] },\n\
+          less: { paths: ['lessdir'] },\n\
+        } } });\n";
+    assert_eq!(
+        entries(source),
+        [
+            "scss:styles",
+            "scss:more/shared",
+            "scss:a/b",
+            "scss:c",
+            "scss:d",
+            "scss:legacy",
+            "less:lessdir"
+        ]
+    );
+}
+
+#[test]
+fn a_computed_load_path_is_recorded_as_computed() {
+    let source = "const dir = compute();\n\
+        export default { css: { preprocessorOptions: { scss: { loadPaths: [dir, path.resolve(root, 'x'), ...more] } } } };\n";
+    assert_eq!(
+        entries(source),
+        ["!scss:dir", "!scss:path.resolve(root, 'x')", "!scss:..."]
+    );
+}
+
+#[test]
+fn a_config_without_load_paths_has_no_annotation() {
+    assert!(entries("export default { css: { modules: {} } };\n").is_empty());
+}

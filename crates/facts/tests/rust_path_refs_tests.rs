@@ -74,22 +74,29 @@ fn rust_path_refs_record_a_path_with_a_turbofish() {
 }
 
 #[test]
-fn rust_path_refs_skip_the_paths_in_macro_arguments() {
+fn rust_path_refs_record_the_paths_in_macro_arguments() {
     let found = path_refs(
         "fn t() {\n    assert_eq!(basec::util::f(), 1);\n    let v = vec![basec::util::g()];\n    \
          println!(\"{}\", basec::other::h());\n}",
     );
 
-    assert_eq!(found, refs(&[]));
+    assert_eq!(
+        found,
+        refs(&[
+            ("basec::util::f", "ExternCrate"),
+            ("basec::util::g", "ExternCrate"),
+            ("basec::other::h", "ExternCrate"),
+        ])
+    );
 }
 
 #[test]
-fn rust_path_refs_skip_the_paths_in_a_macro_rules_body() {
+fn rust_path_refs_record_the_paths_in_a_macro_rules_body_and_skip_a_dollar_crate_path() {
     let found = path_refs(
         "macro_rules! call_it {\n    () => { basec::util::f() };\n    (c) => { $crate::a::f() };\n}",
     );
 
-    assert_eq!(found, refs(&[]));
+    assert_eq!(found, refs(&[("basec::util::f", "ExternCrate")]));
 }
 
 #[test]
@@ -132,12 +139,18 @@ fn rust_path_refs_record_the_trait_of_a_qualified_path() {
 }
 
 #[test]
-fn rust_path_refs_record_the_path_of_an_attribute_and_skip_the_paths_in_a_derive() {
+fn rust_path_refs_record_the_path_of_an_attribute_and_the_paths_in_a_derive() {
     let found = path_refs(
         "#[basec::util::attr]\nfn marked() {}\n#[derive(Clone, basec::util::Derive)]\nstruct S;",
     );
 
-    assert_eq!(found, refs(&[("basec::util::attr", "ExternCrate")]));
+    assert_eq!(
+        found,
+        refs(&[
+            ("basec::util::attr", "ExternCrate"),
+            ("basec::util::Derive", "ExternCrate"),
+        ])
+    );
 }
 
 #[test]
@@ -150,8 +163,35 @@ fn rust_path_refs_skip_a_path_in_the_string_argument_of_an_attribute() {
 }
 
 #[test]
-fn rust_path_refs_skip_a_path_in_the_arguments_of_a_test_case_attribute() {
+fn rust_path_refs_record_a_path_in_the_arguments_of_a_test_case_attribute() {
     let found = path_refs("#[test_case(basec::util::f() => 1)]\nfn t(x: i32) -> i32 { x }");
+
+    assert_eq!(found, refs(&[("basec::util::f", "ExternCrate")]));
+}
+
+#[test]
+fn rust_path_refs_record_a_crate_name_path_in_a_nested_macro_argument() {
+    let found = path_refs(
+        "fn t() {\n    assert_eq!(vec![Some(basec::util::f())].len(), 1);\n    \
+         println!(\"{}\", Some(basec::other::h()).is_some());\n}",
+    );
+
+    assert_eq!(
+        found,
+        refs(&[
+            ("basec::util::f", "ExternCrate"),
+            ("basec::other::h", "ExternCrate"),
+        ])
+    );
+}
+
+#[test]
+fn rust_path_refs_skip_text_in_a_macro_that_only_looks_like_a_path() {
+    let found = path_refs(
+        "fn t(s: S) {\n    assert_eq!(\"basec::util::f\", s.basec);\n    let basec = 1;\n    assert_eq!(basec, 1);\n    \
+         assert_eq!(s.basec::util, 1);\n    assert_eq!(Vec::<u8>::new().len(), std::mem::size_of::<u8>());\n    \
+         assert_eq!($crate::a::f(), 1);\n    assert_eq!(Color::Red, Self::new());\n}",
+    );
 
     assert_eq!(found, refs(&[]));
 }
@@ -360,4 +400,112 @@ fn rust_tree_items_ignore_built_in_attributes_and_tool_attributes() {
     );
 
     assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn rust_path_refs_record_the_paths_in_each_form_of_a_repetition() {
+    let found = path_refs(
+        "macro_rules! m {\n    ($($x:expr),*) => {\n        $( a::one(); )*\n        $( b::two() ),+;\n        \
+         $( c::three(); )?\n        $( $( d::four(); )* )*\n        { $( e::five() ),* }\n        \
+         $( #[derive(g::Six)] struct S; )*\n    };\n}",
+    );
+
+    assert_eq!(
+        found,
+        refs(&[
+            ("a::one", "ExternCrate"),
+            ("b::two", "ExternCrate"),
+            ("c::three", "ExternCrate"),
+            ("d::four", "ExternCrate"),
+            ("e::five", "ExternCrate"),
+            ("g::Six", "ExternCrate"),
+        ])
+    );
+}
+
+#[test]
+fn rust_path_refs_record_a_path_with_a_leading_double_colon_in_a_macro() {
+    let found = path_refs(
+        "fn t() {\n    assert_eq!(::basec::util::f(), 1);\n}\nmacro_rules! c {\n    () => { ::basec::util::g() };\n}",
+    );
+
+    assert_eq!(
+        found,
+        refs(&[
+            ("basec::util::f", "ExternCrate"),
+            ("basec::util::g", "ExternCrate"),
+        ])
+    );
+}
+
+#[test]
+fn rust_path_refs_skip_a_crate_name_after_a_path_prefix_in_a_macro() {
+    let found = path_refs(
+        "fn t() {\n    assert_eq!(other::basec::util::f(), <S>::basec::util::f());\n}\n\
+         macro_rules! c {\n    ($name:ident) => { $crate::basec::util::f() + $name::basec::util::f() };\n}",
+    );
+
+    assert_eq!(found, refs(&[("other::basec::util::f", "ExternCrate")]));
+}
+
+#[test]
+fn rust_path_refs_record_a_path_with_a_comment_between_segments_in_a_macro() {
+    let found = path_refs(
+        "fn t() {\n    assert_eq!(basec /* c */ :: util :: f(), 1);\n    \
+         assert_eq!(basec::\n        // c\n        util::g(), 1);\n}",
+    );
+
+    assert_eq!(
+        found,
+        refs(&[
+            ("basec::util::f", "ExternCrate"),
+            ("basec::util::g", "ExternCrate"),
+        ])
+    );
+}
+
+fn collect_seconds(levels: usize) -> f64 {
+    let source = format!("{}{}\n", "mod a {".repeat(levels), "}".repeat(levels));
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .expect("tree-sitter-rust grammar must load");
+    let tree = parser.parse(&source, None).expect("tree");
+    let mut interner = Interner::new();
+    let mut diagnostics = DiagnosticBag::new();
+    let path = RootRelativePath::new("src/unit.rs".to_string());
+    let file_id = FileId::from_root_relative(&path, &mut interner);
+    let ctx = CollectorContext {
+        ast: AstContext::Rust { tree: &tree },
+        source: &source,
+        path: &path,
+        file_id,
+        imports: &[],
+    };
+    (0..3)
+        .map(|_| {
+            let start = std::time::Instant::now();
+            let output = collect_for_test(
+                &RustPathRefCollector::new(),
+                &ctx,
+                &mut interner,
+                &mut diagnostics,
+            );
+            let seconds = start.elapsed().as_secs_f64();
+            drop(output);
+            seconds
+        })
+        .fold(f64::MAX, f64::min)
+}
+
+#[test]
+fn rust_tree_items_grow_linearly_with_the_nesting_depth_of_modules() {
+    let small = collect_seconds(500);
+    let large = collect_seconds(4_000);
+
+    assert!(
+        large < small * 24.0,
+        "8 times the depth took {:.1} times as long ({small:.6} s, {large:.6} s)",
+        large / small
+    );
 }

@@ -1,11 +1,12 @@
 //! `ReadInputsCollector` records the files that a test or a source module reads without an import.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use oxc_ast::ast::{
     Argument, BindingPattern, CallExpression, ExportAllDeclaration, ExportNamedDeclaration,
     Expression, ImportDeclaration, ImportDeclarationSpecifier, ImportExpression, NewExpression,
-    Program, TSExternalModuleReference, TSImportType, TemplateLiteral, VariableDeclarator,
+    ObjectProperty, ObjectPropertyKind, Program, TSExternalModuleReference, TSImportType,
+    TemplateLiteral, VariableDeclarator,
 };
 use oxc_ast_visit::{walk, Visit};
 use oxc_span::{GetSpan, Span};
@@ -27,6 +28,48 @@ pub const TEST_INPUT_LITERALS: AnnotationKey<Vec<String>> =
 /// call.
 pub const TEST_PATH_ARGUMENT_LITERALS: AnnotationKey<Vec<String>> =
     AnnotationKey::new("test_path_argument_literals", TypeTag::VecString);
+
+/// Runtime behaviours of a test file that read files without a path literal.
+/// The values are [`UNNAMED_SNAPSHOT`], [`IMAGE_SNAPSHOT`],
+/// [`IMAGE_SNAPSHOT_ANY_NAME`] and [`TYPE_CHECKER`].
+pub const TEST_RUNTIME_KINDS: AnnotationKey<Vec<String>> =
+    AnnotationKey::new("test_runtime_kinds", TypeTag::VecString);
+
+/// Snapshot settings of a Playwright or vitest config file. Each entry is
+/// `template=<value>`, `snapshot_dir=<value>` or `test_dir=<value>` for a literal value,
+/// or `template_dynamic`, `snapshot_dir_dynamic` or `resolver` for a value that is not a literal.
+pub const SNAPSHOT_CONFIG: AnnotationKey<Vec<String>> =
+    AnnotationKey::new("snapshot_config", TypeTag::VecString);
+
+/// A `toHaveScreenshot`, `toMatchScreenshot` or `toMatchSnapshot` call with any argument.
+pub const SNAPSHOT_MATCHER: &str = "snapshot_matcher";
+
+/// A `toHaveScreenshot` or `toMatchScreenshot` call with any argument.
+pub const SCREENSHOT_MATCHER: &str = "screenshot_matcher";
+
+/// An import of a `@playwright/` package.
+pub const PLAYWRIGHT_IMPORT: &str = "playwright_import";
+
+/// Prefix of the entries that give the literal project argument of a type checker run.
+pub const TYPE_CHECKER_PROJECT_PREFIX: &str = "type_checker_project=";
+
+/// Prefix of the entries that give the literal `cwd` option of a type checker run.
+pub const TYPE_CHECKER_CWD_PREFIX: &str = "type_checker_cwd=";
+
+/// A `toHaveScreenshot`, `toMatchScreenshot` or `toMatchSnapshot` call without a literal name.
+pub const UNNAMED_SNAPSHOT: &str = "unnamed_snapshot";
+
+/// A `toMatchImageSnapshot` call.
+pub const IMAGE_SNAPSHOT: &str = "image_snapshot";
+
+/// A `toMatchImageSnapshot` call whose `customSnapshotIdentifier` is not a literal.
+pub const IMAGE_SNAPSHOT_ANY_NAME: &str = "image_snapshot_any_name";
+
+/// A process call that starts `tsc`, `tsgo` or `vue-tsc`.
+pub const TYPE_CHECKER: &str = "type_checker";
+
+/// A type checker call without a literal project, or with an argument or option that is not a literal.
+pub const TYPE_CHECKER_OPEN: &str = "type_checker_open";
 
 /// Path literals of a source module that start at the module itself, as in
 /// `join(import.meta.dirname, "..", "db")` or `new URL("../db", import.meta.url)`.
@@ -98,6 +141,31 @@ const PATH_MODULES: [&str; 2] = ["node:path", "path"];
 const MODULE_TEXT_MARKERS: [&str; 5] = ["join", "resolve", "URL", "Worker", "child_process"];
 
 const PROCESS_CALLS: [&str; 5] = ["fork", "spawn", "spawnSync", "execFile", "execFileSync"];
+
+const SNAPSHOT_MATCHERS: [&str; 3] = ["toHaveScreenshot", "toMatchScreenshot", "toMatchSnapshot"];
+
+const MATCHER_MARKERS: [&str; 4] = [
+    "toHaveScreenshot",
+    "toMatchScreenshot",
+    "toMatchSnapshot",
+    "toMatchImageSnapshot",
+];
+
+const COMMAND_CALLS: [&str; 7] = [
+    "exec",
+    "execSync",
+    "spawn",
+    "spawnSync",
+    "execFile",
+    "execFileSync",
+    "execa",
+];
+
+const TYPE_CHECKERS: [&str; 3] = ["tsc", "tsgo", "vue-tsc"];
+
+const PLAYWRIGHT_MARKER: &str = "playwright/";
+
+const UNKNOWN: char = '\u{0}';
 
 const WORKER_CONSTRUCTORS: [&str; 2] = ["Worker", "SharedWorker"];
 
@@ -189,8 +257,18 @@ impl FactCollector for ReadInputsCollector {
         let AstContext::TypeScript { program, .. } = &ctx.ast else {
             return output;
         };
+        if is_snapshot_config(ctx.path.as_str()) {
+            let mut visitor = SnapshotConfigVisitor::default();
+            visitor.visit_program(program);
+            visitor.entries.sort_unstable();
+            visitor.entries.dedup();
+            if !visitor.entries.is_empty() {
+                output.annotations.set(&SNAPSHOT_CONFIG, &visitor.entries);
+            }
+        }
         if !self.filter.matches(ctx.path) {
             collect_module(ctx.source, program, &mut output);
+            collect_helper_kinds(ctx.source, program, &mut output);
             return output;
         }
         let mut bindings = ImportBindings::default();
@@ -218,10 +296,78 @@ impl FactCollector for ReadInputsCollector {
                 .annotations
                 .set(&TEST_PATH_ARGUMENT_LITERALS, &path_arguments);
         }
+        if !visitor.kinds.is_empty() {
+            let kinds: Vec<String> = visitor.kinds.iter().cloned().collect();
+            output.annotations.set(&TEST_RUNTIME_KINDS, &kinds);
+        }
         if visitor.scans_package && self.entries.matches(ctx.path) {
             output.annotations.set(&TEST_SCANS_PACKAGE, &true);
         }
         output
+    }
+}
+
+const SNAPSHOT_CONFIG_PREFIXES: [&str; 4] = [
+    "playwright.config.",
+    "vitest.config.",
+    "vite.config.",
+    "vitest.workspace.",
+];
+
+fn is_snapshot_config(path: &str) -> bool {
+    let name = path.rsplit_once('/').map_or(path, |(_, name)| name);
+    SNAPSHOT_CONFIG_PREFIXES
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+}
+
+#[derive(Default)]
+struct SnapshotConfigVisitor {
+    entries: Vec<String>,
+}
+
+impl<'a> Visit<'a> for SnapshotConfigVisitor {
+    fn visit_object_property(&mut self, property: &ObjectProperty<'a>) {
+        if let Some(key) = property.key.static_name() {
+            let literal = string_value(&property.value);
+            let (name, dynamic) = match key.as_ref() {
+                "snapshotPathTemplate" => ("template", "template_dynamic"),
+                "snapshotDir" => ("snapshot_dir", "snapshot_dir_dynamic"),
+                "testDir" => ("test_dir", "test_dir_dynamic"),
+                "resolveScreenshotPath" => {
+                    self.entries.push("resolver".to_string());
+                    ("", "")
+                }
+                _ => ("", ""),
+            };
+            if !name.is_empty() {
+                self.entries.push(match literal {
+                    Some(value) => format!("{name}={value}"),
+                    None => dynamic.to_string(),
+                });
+            }
+        }
+        walk::walk_object_property(self, property);
+    }
+}
+
+fn collect_helper_kinds(source: &str, program: &Program<'_>, output: &mut CollectorOutput) {
+    if !MATCHER_MARKERS.iter().any(|marker| source.contains(marker))
+        && !source.contains(PLAYWRIGHT_MARKER)
+    {
+        return;
+    }
+    let mut visitor = InputVisitor::default();
+    visitor.visit_program(program);
+    visitor.kinds.retain(|kind| {
+        kind != TYPE_CHECKER
+            && kind != TYPE_CHECKER_OPEN
+            && !kind.starts_with(TYPE_CHECKER_PROJECT_PREFIX)
+            && !kind.starts_with(TYPE_CHECKER_CWD_PREFIX)
+    });
+    if !visitor.kinds.is_empty() {
+        let kinds: Vec<String> = visitor.kinds.into_iter().collect();
+        output.annotations.set(&TEST_RUNTIME_KINDS, &kinds);
     }
 }
 
@@ -261,6 +407,8 @@ enum Binding {
 struct ImportBindings {
     by_local: HashMap<String, Binding>,
     spawns_processes: bool,
+    process_names: HashMap<String, &'static str>,
+    regular_expressions: HashSet<String>,
 }
 
 #[derive(Default)]
@@ -270,6 +418,7 @@ struct InputVisitor {
     literals: Vec<String>,
     path_arguments: Vec<String>,
     scans_package: bool,
+    kinds: BTreeSet<String>,
 }
 
 impl InputVisitor {
@@ -282,6 +431,101 @@ impl InputVisitor {
             directory
         };
         self.path_arguments.push(path);
+    }
+
+    fn note_playwright(&mut self, module: &str) {
+        if module.starts_with("@playwright/")
+            || module == "playwright/test"
+            || module.starts_with("playwright/test/")
+        {
+            self.kinds.insert(PLAYWRIGHT_IMPORT.to_string());
+        }
+    }
+
+    fn record_runtime_kinds(&mut self, call: &CallExpression<'_>) {
+        let name = callee_name(call).unwrap_or_default();
+        let first = call.arguments.first().and_then(Argument::as_expression);
+        if SNAPSHOT_MATCHERS.contains(&name) {
+            self.kinds.insert(SNAPSHOT_MATCHER.to_string());
+            if name != "toMatchSnapshot" {
+                self.kinds.insert(SCREENSHOT_MATCHER.to_string());
+            }
+            let named = first.is_some_and(|argument| {
+                string_value(argument).is_some()
+                    || matches!(
+                        argument.get_inner_expression(),
+                        Expression::ArrayExpression(_)
+                    )
+            });
+            if !named {
+                self.kinds.insert(UNNAMED_SNAPSHOT.to_string());
+            }
+        }
+        if name == "toMatchImageSnapshot" {
+            self.kinds.insert(IMAGE_SNAPSHOT.to_string());
+            let identifier =
+                first.and_then(|options| object_property(options, "customSnapshotIdentifier"));
+            if identifier.is_some_and(|value| string_value(value).is_none()) {
+                self.kinds.insert(IMAGE_SNAPSHOT_ANY_NAME.to_string());
+            }
+        }
+        if let Some(tokens) = self
+            .bindings
+            .command_name(call)
+            .and_then(|_| command_tokens(call))
+        {
+            self.record_type_checker(call, &tokens);
+        }
+    }
+
+    fn record_type_checker(&mut self, call: &CallExpression<'_>, tokens: &[String]) {
+        let mut found = false;
+        for arguments in checker_arguments(tokens) {
+            found = true;
+            match segment_projects(&arguments) {
+                Some(projects) => {
+                    for project in projects {
+                        self.kinds
+                            .insert(format!("{TYPE_CHECKER_PROJECT_PREFIX}{project}"));
+                    }
+                }
+                None => {
+                    self.kinds.insert(TYPE_CHECKER_OPEN.to_string());
+                }
+            }
+        }
+        if !found {
+            return;
+        }
+        self.kinds.insert(TYPE_CHECKER.to_string());
+        for argument in call.arguments.iter().skip(1) {
+            let Some(option) = argument.as_expression() else {
+                self.kinds.insert(TYPE_CHECKER_OPEN.to_string());
+                continue;
+            };
+            if matches!(
+                option.get_inner_expression(),
+                Expression::Identifier(_)
+                    | Expression::StaticMemberExpression(_)
+                    | Expression::ComputedMemberExpression(_)
+                    | Expression::CallExpression(_)
+                    | Expression::ConditionalExpression(_)
+            ) {
+                self.kinds.insert(TYPE_CHECKER_OPEN.to_string());
+                continue;
+            }
+            let Some(value) = object_property(option, "cwd") else {
+                continue;
+            };
+            match working_folder(value) {
+                Some(cwd) => {
+                    self.kinds.insert(format!("{TYPE_CHECKER_CWD_PREFIX}{cwd}"));
+                }
+                None => {
+                    self.kinds.insert(TYPE_CHECKER_OPEN.to_string());
+                }
+            }
+        }
     }
 
     fn skip_specifier(&mut self, expression: &Expression<'_>) {
@@ -307,6 +551,70 @@ fn required_module(call: &CallExpression<'_>) -> Option<String> {
 }
 
 impl ImportBindings {
+    fn command_name(&self, call: &CallExpression<'_>) -> Option<&'static str> {
+        match call.callee.get_inner_expression() {
+            Expression::Identifier(identifier) => self
+                .process_names
+                .get(identifier.name.as_str())
+                .copied()
+                .or_else(|| command_call(identifier.name.as_str())),
+            Expression::StaticMemberExpression(member) => {
+                command_call(member.property.name.as_str())
+                    .filter(|_| !self.is_regular_expression(&member.object))
+            }
+            Expression::CallExpression(promised) if callee_name(promised) == Some("promisify") => {
+                self.promised_name(promised)
+            }
+            _ => None,
+        }
+    }
+
+    fn promised_name(&self, promised: &CallExpression<'_>) -> Option<&'static str> {
+        match promised
+            .arguments
+            .first()?
+            .as_expression()?
+            .get_inner_expression()
+        {
+            Expression::Identifier(identifier) => self
+                .process_names
+                .get(identifier.name.as_str())
+                .copied()
+                .or_else(|| command_call(identifier.name.as_str())),
+            Expression::StaticMemberExpression(member) => {
+                command_call(member.property.name.as_str())
+            }
+            _ => None,
+        }
+    }
+
+    fn is_regular_expression(&self, object: &Expression<'_>) -> bool {
+        match object.get_inner_expression() {
+            Expression::RegExpLiteral(_) => true,
+            Expression::Identifier(identifier) => {
+                self.regular_expressions.contains(identifier.name.as_str())
+            }
+            Expression::NewExpression(new) => is_regular_expression_constructor(new),
+            _ => false,
+        }
+    }
+
+    fn bind_process_names(&mut self, pattern: &BindingPattern<'_>) {
+        let BindingPattern::ObjectPattern(object) = pattern else {
+            return;
+        };
+        for property in &object.properties {
+            let (Some(key), BindingPattern::BindingIdentifier(local)) =
+                (property.key.static_name(), &property.value)
+            else {
+                continue;
+            };
+            if let Some(name) = command_call(&key) {
+                self.process_names.insert(local.name.to_string(), name);
+            }
+        }
+    }
+
     fn bind_required(&mut self, pattern: &BindingPattern<'_>) {
         match pattern {
             BindingPattern::BindingIdentifier(local) => {
@@ -364,6 +672,17 @@ impl<'a> Visit<'a> for ImportBindings {
         }
         if CHILD_PROCESS_MODULES.contains(&declaration.source.value.as_str()) {
             self.spawns_processes = true;
+            for specifier in declaration.specifiers.iter().flatten() {
+                if let ImportDeclarationSpecifier::ImportSpecifier(named) = specifier {
+                    if let (false, Some(name)) = (
+                        named.import_kind.is_type(),
+                        command_call(named.imported.name().as_str()),
+                    ) {
+                        self.process_names
+                            .insert(named.local.name.to_string(), name);
+                    }
+                }
+            }
         }
         if !INPUT_MODULES.contains(&declaration.source.value.as_str()) {
             return;
@@ -391,13 +710,35 @@ impl<'a> Visit<'a> for ImportBindings {
     }
 
     fn visit_variable_declarator(&mut self, declarator: &VariableDeclarator<'a>) {
-        if let Some(Expression::CallExpression(call)) = declarator
+        let init = declarator
             .init
             .as_ref()
-            .map(Expression::get_inner_expression)
-        {
+            .map(Expression::get_inner_expression);
+        if let Some(Expression::CallExpression(call)) = init {
             if required_module(call).is_some() {
                 self.bind_required(&declarator.id);
+            }
+            if required_source(call)
+                .is_some_and(|module| CHILD_PROCESS_MODULES.contains(&module.as_str()))
+            {
+                self.bind_process_names(&declarator.id);
+            }
+            if callee_name(call) == Some("promisify") {
+                if let (Some(name), BindingPattern::BindingIdentifier(local)) =
+                    (self.promised_name(call), &declarator.id)
+                {
+                    self.process_names.insert(local.name.to_string(), name);
+                }
+            }
+        }
+        if let BindingPattern::BindingIdentifier(local) = &declarator.id {
+            let is_expression = match init {
+                Some(Expression::RegExpLiteral(_)) => true,
+                Some(Expression::NewExpression(new)) => is_regular_expression_constructor(new),
+                _ => false,
+            };
+            if is_expression {
+                self.regular_expressions.insert(local.name.to_string());
             }
         }
         walk::walk_variable_declarator(self, declarator);
@@ -410,12 +751,171 @@ impl<'a> Visit<'a> for ImportBindings {
     }
 }
 
+fn command_call(name: &str) -> Option<&'static str> {
+    COMMAND_CALLS.iter().find(|call| **call == name).copied()
+}
+
+fn is_regular_expression_constructor(new: &NewExpression<'_>) -> bool {
+    matches!(
+        new.callee.get_inner_expression(),
+        Expression::Identifier(identifier) if identifier.name == "RegExp"
+    )
+}
+
 fn callee_name<'a>(call: &'a CallExpression<'_>) -> Option<&'a str> {
     match call.callee.get_inner_expression() {
         Expression::Identifier(identifier) => Some(identifier.name.as_str()),
         Expression::StaticMemberExpression(member) => Some(member.property.name.as_str()),
         _ => None,
     }
+}
+
+fn command_text(expression: &Expression<'_>) -> Option<String> {
+    match expression.get_inner_expression() {
+        Expression::StringLiteral(literal) => Some(literal.value.to_string()),
+        Expression::TemplateLiteral(template) => {
+            let mut text = String::new();
+            for (index, quasi) in template.quasis.iter().enumerate() {
+                if index > 0 {
+                    text.push(UNKNOWN);
+                }
+                text.push_str(quasi.value.cooked.as_ref()?.as_str());
+            }
+            Some(text)
+        }
+        Expression::BinaryExpression(binary) if binary.operator.is_arithmetic() => {
+            let mut text = command_text(&binary.left)?;
+            text.push_str(&command_text(&binary.right).unwrap_or_else(|| UNKNOWN.to_string()));
+            Some(text)
+        }
+        _ => None,
+    }
+}
+
+fn shell_tokens(text: &str, tokens: &mut Vec<String>) {
+    let separated = text
+        .replace("&&", " ; ")
+        .replace("||", " ; ")
+        .replace(['|', ';', '&', '\n'], " ; ");
+    tokens.extend(
+        separated
+            .split_whitespace()
+            .map(|token| token.trim_matches(['"', '\'']).to_string()),
+    );
+}
+
+fn command_tokens(call: &CallExpression<'_>) -> Option<Vec<String>> {
+    let text = command_text(call.arguments.first()?.as_expression()?)?;
+    let mut tokens = Vec::new();
+    shell_tokens(&text, &mut tokens);
+    if let Some(argument) = call.arguments.get(1) {
+        match argument
+            .as_expression()
+            .map(Expression::get_inner_expression)
+        {
+            Some(Expression::ArrayExpression(array)) => {
+                for element in &array.elements {
+                    match element.as_expression().and_then(command_text) {
+                        Some(text) => shell_tokens(&text, &mut tokens),
+                        None => tokens.push(UNKNOWN.to_string()),
+                    }
+                }
+            }
+            Some(Expression::ObjectExpression(_))
+            | Some(Expression::ArrowFunctionExpression(_))
+            | Some(Expression::FunctionExpression(_)) => {}
+            _ => tokens.push(UNKNOWN.to_string()),
+        }
+    }
+    Some(tokens)
+}
+
+fn is_checker_word(token: &str) -> bool {
+    TYPE_CHECKERS.contains(&token.rsplit('/').next().unwrap_or(token))
+}
+
+fn checker_arguments(tokens: &[String]) -> Vec<Vec<String>> {
+    tokens
+        .split(|token| token == ";")
+        .filter_map(|segment| {
+            let position = segment.iter().position(|token| is_checker_word(token))?;
+            Some(segment[position + 1..].to_vec())
+        })
+        .collect()
+}
+
+fn is_open_value(value: &str) -> bool {
+    value.is_empty()
+        || value.starts_with('-')
+        || value.contains(|character: char| matches!(character, UNKNOWN | '$' | '`' | '*' | '?'))
+}
+
+fn segment_projects(arguments: &[String]) -> Option<Vec<String>> {
+    if arguments.iter().any(|argument| argument.contains(UNKNOWN)) {
+        return None;
+    }
+    let mut projects = Vec::new();
+    let mut words = arguments.iter();
+    while let Some(word) = words.next() {
+        let value = if word == "-b" || word == "--build" {
+            return None;
+        } else if word == "-p" || word == "--project" {
+            words.next()?.as_str()
+        } else if let Some(value) = word.strip_prefix("--project=") {
+            value
+        } else {
+            continue;
+        };
+        if is_open_value(value) {
+            return None;
+        }
+        projects.push(value.to_string());
+    }
+    (!projects.is_empty()).then_some(projects)
+}
+
+fn working_folder(value: &Expression<'_>) -> Option<String> {
+    if let Some(folder) = string_value(value) {
+        return Some(folder);
+    }
+    match value.get_inner_expression() {
+        Expression::CallExpression(joined) => joined_literal(joined),
+        Expression::Identifier(identifier) if identifier.name == "__dirname" => {
+            Some(".".to_string())
+        }
+        member @ Expression::StaticMemberExpression(_) if is_import_meta_dirname(member) => {
+            Some(".".to_string())
+        }
+        _ => None,
+    }
+}
+
+fn is_import_meta_dirname(expression: &Expression<'_>) -> bool {
+    matches!(
+        expression,
+        Expression::StaticMemberExpression(member)
+            if member.property.name == "dirname" && is_import_meta(&member.object)
+    )
+}
+
+fn object_property<'a, 'b>(
+    expression: &'b Expression<'a>,
+    name: &str,
+) -> Option<&'b Expression<'a>> {
+    let Expression::ObjectExpression(object) = expression.get_inner_expression() else {
+        return None;
+    };
+    object
+        .properties
+        .iter()
+        .find_map(|property| match property {
+            ObjectPropertyKind::ObjectProperty(property)
+                if property.key.static_name().is_some_and(|key| key == name) =>
+            {
+                Some(&property.value)
+            }
+            _ => None,
+        })
 }
 
 fn plain_template(template: &TemplateLiteral<'_>) -> Option<String> {
@@ -709,18 +1209,21 @@ impl<'a> Visit<'a> for InputVisitor {
 
     fn visit_import_declaration(&mut self, declaration: &ImportDeclaration<'a>) {
         self.specifiers.insert(declaration.source.span);
+        self.note_playwright(declaration.source.value.as_str());
         walk::walk_import_declaration(self, declaration);
     }
 
     fn visit_export_named_declaration(&mut self, declaration: &ExportNamedDeclaration<'a>) {
         if let Some(source) = &declaration.source {
             self.specifiers.insert(source.span);
+            self.note_playwright(source.value.as_str());
         }
         walk::walk_export_named_declaration(self, declaration);
     }
 
     fn visit_export_all_declaration(&mut self, declaration: &ExportAllDeclaration<'a>) {
         self.specifiers.insert(declaration.source.span);
+        self.note_playwright(declaration.source.value.as_str());
         walk::walk_export_all_declaration(self, declaration);
     }
 
@@ -740,7 +1243,8 @@ impl<'a> Visit<'a> for InputVisitor {
     }
 
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
-        if required_source(call).is_some() {
+        if let Some(module) = required_source(call) {
+            self.note_playwright(&module);
             if let Some(argument) = call.arguments.first().and_then(Argument::as_expression) {
                 self.skip_specifier(argument);
             }
@@ -748,6 +1252,7 @@ impl<'a> Visit<'a> for InputVisitor {
         if let Some(joined) = joined_literal(call) {
             self.literals.push(joined);
         }
+        self.record_runtime_kinds(call);
         if self.bindings.is_input_call(call) {
             match call.arguments.first().and_then(literal_path) {
                 Some(path) => self.push_path_argument(path),
@@ -796,6 +1301,94 @@ mod tests {
                 .get(&TEST_SCANS_PACKAGE)
                 .unwrap_or_default(),
         )
+    }
+
+    fn kinds(path: &str, source: &str) -> Vec<String> {
+        collect_output(path, source)
+            .annotations
+            .get(&TEST_RUNTIME_KINDS)
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn read_inputs_collector_records_a_snapshot_call_without_a_name() {
+        for call in [
+            "expect(page).toHaveScreenshot()",
+            "expect(page).toHaveScreenshot({ fullPage: true })",
+            "expect(text).toMatchSnapshot()",
+            "expect(box).toMatchScreenshot(name)",
+        ] {
+            let found = kinds("pkg/test/a.test.ts", &format!("{call};\n"));
+            assert!(
+                found.contains(&UNNAMED_SNAPSHOT.to_string()),
+                "{call}: {found:?}"
+            );
+            assert!(
+                found.contains(&SNAPSHOT_MATCHER.to_string()),
+                "{call}: {found:?}"
+            );
+        }
+        for call in [
+            "expect(page).toHaveScreenshot(\"home.png\")",
+            "expect(page).toHaveScreenshot([\"dir\", \"home.png\"])",
+            "expect(box).toMatchScreenshot(`card`)",
+        ] {
+            let found = kinds("pkg/test/a.test.ts", &format!("{call};\n"));
+            assert!(
+                !found.contains(&UNNAMED_SNAPSHOT.to_string()),
+                "{call}: {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn read_inputs_collector_records_image_snapshots_and_type_checkers() {
+        let image = kinds(
+            "pkg/test/a.test.ts",
+            "expect(a).toMatchImageSnapshot({ customSnapshotIdentifier: () => id });\n",
+        );
+        assert!(image.contains(&IMAGE_SNAPSHOT.to_string()), "{image:?}");
+        assert!(
+            image.contains(&IMAGE_SNAPSHOT_ANY_NAME.to_string()),
+            "{image:?}"
+        );
+        let literal = kinds(
+            "pkg/test/a.test.ts",
+            "expect(a).toMatchImageSnapshot({ customSnapshotIdentifier: \"hero\" });\n",
+        );
+        assert!(
+            !literal.contains(&IMAGE_SNAPSHOT_ANY_NAME.to_string()),
+            "{literal:?}"
+        );
+        for command in [
+            "execSync(\"tsc --noEmit\")",
+            "spawn(\"node_modules/.bin/vue-tsc\", [])",
+            "execSync(`npx tsgo ${flags}`)",
+        ] {
+            let found = kinds("pkg/test/a.test.ts", &format!("{command};\n"));
+            assert!(
+                found.contains(&TYPE_CHECKER.to_string()),
+                "{command}: {found:?}"
+            );
+        }
+        let other = kinds("pkg/test/a.test.ts", "execSync(\"echo tscx\");\n");
+        assert!(!other.contains(&TYPE_CHECKER.to_string()), "{other:?}");
+    }
+
+    #[test]
+    fn read_inputs_collector_records_the_snapshot_settings_of_a_config() {
+        let output = collect_output(
+            "pkg/playwright.config.ts",
+            "export default { snapshotPathTemplate: \"{testDir}/{arg}{ext}\", snapshotDir: dir, resolveScreenshotPath: () => \"x\" };\n",
+        );
+        let entries = output.annotations.get(&SNAPSHOT_CONFIG).unwrap_or_default();
+        for expected in [
+            "template={testDir}/{arg}{ext}",
+            "snapshot_dir_dynamic",
+            "resolver",
+        ] {
+            assert!(entries.contains(&expected.to_string()), "{entries:?}");
+        }
     }
 
     #[test]

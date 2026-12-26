@@ -143,8 +143,37 @@ use serde::{Deserialize, Serialize};
 ///   string gives a module edge. Facts and graphs of v54 are discarded.
 /// - v56: A GitHub Actions step that runs a `./` path or names a file in its `run` command has an
 ///   edge to that file. Facts and graphs of v55 are discarded.
-/// - v57: The version-reader rules of the Cargo selection changed. Facts and graphs of v56 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 57;
+/// - v57: A `.scss` or `.less` file with an `@use`, `@forward`, `@import` or `@include meta.load-css`
+///   has a fact with its load specifiers, and a stylesheet has an edge to each file that the lookup
+///   rules of Sass and Less find. The reducer reads the Vite or Vitest config file itself for the
+///   load paths, so a config has no fact for them. Facts and graphs of v56 are discarded.
+/// - v59: A test has an edge to the snapshot baselines, the image snapshots, the input of a type
+///   checker and the declared bundle that it reads. Facts and graphs of v58 are discarded.
+/// - v60: The `rust.path_refs` fact also has a path that starts with a crate name in the argument
+///   of a macro, in a `macro_rules!` body and in a derive list. Facts and graphs of v59 are
+///   discarded.
+/// - v61: A Vitest config that returns from a loop body has the include, setup and config
+///   references of that return. A config with several returns keeps a typecheck or benchmark
+///   exclude pattern only when every return has it. The `vitest_config` fact changes, so
+///   FACTS_EXTRACTION_VERSION is 30. Facts and graphs of v60 are discarded.
+/// - v62: A Playwright spec has an edge to the config that names its test directory. Graphs of
+///   v61 are discarded.
+/// - v63: The Jest extension order also applies to a repository with a dependency on a package that
+///   runs Jest (`react-scripts`, `@craco/craco`, `@nx/jest`, `@swc/jest`, `@angular-builders/jest`,
+///   `@react-native/jest-preset`) and to a `package.json` that starts with a byte order mark. Each
+///   name that turned the order on before still turns it on. Graphs of v62 are discarded.
+/// - v64: A graph has an edge from an imported symlink to its target inside the repository.
+///   Graphs of v63 are discarded. Facts do not change, so FACTS_EXTRACTION_VERSION stays 30.
+/// - v65: A Rust `use crate::..` declaration that no file path resolves, for example a path through
+///   a `#[path]` module, has an edge to the file of the deepest module that the path reaches. The
+///   edge comes from the graph. No stored fact changes. Graphs of v64 are discarded.
+/// - v66: The changed set of a local run has the paths of one `git status` call. The file list of a
+///   working tree stays as in v65. Graphs of v65 are discarded.
+/// - v69: The facts of a tracked symlink come from the file that it points to, not from the link text.
+///   Graphs of v68 are discarded. A stored fact keeps its shape, so FACTS_EXTRACTION_VERSION does
+///   not change.
+/// - v77: The version-reader rules of the Cargo selection changed. Facts and graphs of v76 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 77;
 
 /// A single key-value annotation entry in the cached format.
 ///

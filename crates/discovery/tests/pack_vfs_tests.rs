@@ -285,3 +285,17 @@ fn paths_below_a_tracked_file_and_a_tracked_directory_are_not_files() {
     assert!(vfs.is_dir(&dir.path().join("src")));
     assert!(vfs.is_file(&dir.path().join("src/lib.ts")));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_tracked_symlink_reads_the_content_of_its_target_not_the_link_text() {
+    let dir = setup_repo();
+    std::os::unix::fs::symlink("hello.ts", dir.path().join("link.ts")).unwrap();
+    git(dir.path(), &["add", "."]);
+    git(dir.path(), &["commit", "-m", "link"]);
+    let vfs = GitPackVfs::from_head(dir.path()).unwrap();
+    let link = dir.path().join("link.ts");
+    assert_eq!(vfs.read_to_string(&link).unwrap(), "export const x = 1;\n");
+    assert_eq!(vfs.read(&link).unwrap(), b"export const x = 1;\n");
+    assert_eq!(vfs.file_size(&link).unwrap(), 20);
+}

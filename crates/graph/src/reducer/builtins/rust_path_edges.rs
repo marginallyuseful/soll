@@ -9,6 +9,7 @@ use soll_facts::custom::rust_includes::RUST_INCLUDES;
 use soll_facts::custom::rust_path_refs::{
     BIN_EXE_KIND, BIN_EXE_PREFIX, RUST_PATH_REFS, RUST_TREE_ITEMS,
 };
+use soll_facts::types::FileFact;
 use soll_resolver::cargo_targets::{cargo_targets, package_dir_of, TargetKind};
 use soll_resolver::rust::{DepScope, RustImportKind, RustResolver};
 use soll_resolver::types::ResolvedModule;
@@ -19,6 +20,8 @@ use crate::reducer::builtins::rust::{
 use crate::reducer::traits::GraphReducer;
 use crate::reducer::types::ReducerContext;
 use crate::types::{EdgeKind, FileEdge};
+
+const USE_KIND: &str = "CrateUse";
 
 #[derive(Debug, Default)]
 pub struct RustPathEdgeReducer;
@@ -51,9 +54,15 @@ impl GraphReducer for RustPathEdgeReducer {
             .iter()
             .filter(|(_, fact)| fact.category == FileCategory::Source(Language::Rust))
             .filter_map(|(_, fact)| {
-                let refs: HashMap<String, String> = fact.annotations.get(&RUST_PATH_REFS)?;
+                let refs: HashMap<String, String> =
+                    fact.annotations.get(&RUST_PATH_REFS).unwrap_or_default();
                 let mut refs: Vec<(String, String)> = refs.into_iter().collect();
+                refs.extend(unresolved_crate_uses(ctx, fact));
                 refs.sort();
+                refs.dedup();
+                if refs.is_empty() {
+                    return None;
+                }
                 Some(Pending {
                     from: fact.file_id,
                     from_rel: fact.path.as_str().to_owned(),
@@ -86,6 +95,23 @@ impl GraphReducer for RustPathEdgeReducer {
         }
         drop_annotations(ctx);
     }
+}
+
+fn unresolved_crate_uses(ctx: &ReducerContext<'_>, fact: &FileFact) -> Vec<(String, String)> {
+    let kinds: HashMap<String, String> = fact.annotations.get(&RUST_KIND).unwrap_or_default();
+    ctx.graph
+        .imports(fact.file_id)
+        .filter(|edge| edge.kind == EdgeKind::Unresolved)
+        .filter_map(|edge| ctx.interner.get(edge.raw_specifier?.0))
+        .filter_map(|specifier| {
+            let module = specifier.strip_suffix("::*").unwrap_or(specifier);
+            let crate_relative = kinds
+                .get(specifier)
+                .or_else(|| kinds.get(module))
+                .is_some_and(|kind| kind == "CrateRelative");
+            crate_relative.then(|| (format!("crate::{module}"), USE_KIND.to_owned()))
+        })
+        .collect()
 }
 
 struct Crates<'a> {
@@ -125,6 +151,8 @@ fn add_edges(
     for (path, kind) in &item.refs {
         let resolved: Vec<PathBuf> = if kind == BIN_EXE_KIND {
             bin_target_root(ctx, &from_abs, path).into_iter().collect()
+        } else if kind == USE_KIND {
+            used_module_files(ctx, crate_info, path, &from_abs, resolver, trees)
         } else {
             classify(path, kind, crates).map_or_else(Vec::new, |(kind, specifier)| {
                 match resolver.resolve_with_kind(
@@ -164,6 +192,72 @@ fn add_edges(
             raw_specifier: None,
         });
     }
+}
+
+fn used_module_files(
+    ctx: &ReducerContext<'_>,
+    crate_info: &CrateInfo,
+    path: &str,
+    from_abs: &Path,
+    resolver: &RustResolver,
+    trees: &mut HashMap<PathBuf, ModuleTree>,
+) -> Vec<PathBuf> {
+    let Some(specifier) = path.strip_prefix("crate::") else {
+        return Vec::new();
+    };
+    let segments: Vec<&str> = specifier.split("::").collect();
+    let kind = RustImportKind::CrateRelative;
+    item_owners(ctx, crate_info, specifier, from_abs, kind, resolver, trees)
+        .iter()
+        .filter_map(|root| module_file_of_path(ctx, root, &segments))
+        .collect()
+}
+
+fn module_file_of_path(
+    ctx: &ReducerContext<'_>,
+    root_file: &Path,
+    segments: &[&str],
+) -> Option<PathBuf> {
+    let root_rel = RootRelativePath::from_absolute(&normalize_path(root_file), ctx.root)?;
+    let mut current = ctx.interner.lookup(root_rel.as_str()).map(FileId::new)?;
+    let mut start = 0;
+    let mut hops = 0;
+    while start < segments.len() {
+        let kinds: HashMap<String, String> = ctx
+            .facts
+            .get(current)?
+            .annotations
+            .get(&RUST_KIND)
+            .unwrap_or_default();
+        let next = (start + 1..=segments.len()).rev().find_map(|end| {
+            let path = segments[start..end].join("::");
+            [path.clone(), format!("mod {path}")]
+                .into_iter()
+                .filter(|name| kinds.get(name).map(String::as_str) == Some("ModDeclaration"))
+                .find_map(|name| {
+                    ctx.graph
+                        .imports(current)
+                        .filter(|edge| edge.kind == EdgeKind::Resolved)
+                        .find(|edge| {
+                            edge.raw_specifier
+                                .and_then(|id| ctx.interner.get(id.0))
+                                .is_some_and(|raw| raw == name)
+                        })
+                        .map(|edge| (end, edge.to))
+                })
+        });
+        let Some((end, to)) = next else {
+            break;
+        };
+        current = to;
+        start = end;
+        hops += 1;
+    }
+    if hops == 0 {
+        return None;
+    }
+    let path = ctx.interner.get(current.0)?;
+    Some(ctx.root.join(path))
 }
 
 fn item_owners(
