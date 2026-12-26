@@ -426,7 +426,8 @@ fn extensionless_import_selects_on_change_of_the_file_that_jest_loads() {
 }
 
 #[test]
-fn extensionless_import_does_not_select_on_change_of_a_file_that_only_jest_loads_without_a_jest_signal() {
+fn extensionless_import_does_not_select_on_change_of_a_file_that_only_jest_loads_without_a_jest_signal(
+) {
     for (changed, reader) in JEST_CASES {
         assert_does_not_select(changed, reader);
     }
