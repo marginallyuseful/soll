@@ -57,7 +57,10 @@ use serde::{Deserialize, Serialize};
 /// - v23: A comment between a Rust attribute and its `mod` or `use` item keeps the attribute in
 ///   the `rust.path_override` and `rust.cfg` facts. The `rust.path_override` fact has one entry
 ///   for each `mod` declaration of a name. Facts and graphs of v22 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 23;
+/// - v24: The collector fingerprint stored with a fact covers the root-relative path of the file,
+///   because the facts of a file depend on its name and folder. Facts and graphs of v23 are
+///   discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 24;
 
 /// A single key-value annotation entry in the cached format.
 ///
