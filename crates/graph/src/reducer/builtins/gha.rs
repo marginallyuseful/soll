@@ -42,24 +42,40 @@ impl SpecifierReducer for GhaReducer {
     fn resolve_specifier(
         &self,
         specifier: &str,
-        _from_file: &Path,
+        from_file: &Path,
         ctx: &mut ReducerContext<'_>,
     ) -> SpecifierResolution {
-        // Only handle specifiers that look like GHA paths.
-        if !specifier.starts_with(".github/") {
+        if !specifier.starts_with(".github/") && !is_actions_yaml(from_file) {
             return SpecifierResolution::Skip;
         }
 
         // Intern the specifier and check if a node with that FileId exists.
         // This covers real file paths (action.yml, workflow.yml, dist/index.js)
         // that were added to the graph by BaseGraphBuilder.
-        let file_id = FileId::new(ctx.interner.intern(specifier));
+        let file_id = FileId::new(ctx.interner.intern(&specifier.replace("/./", "/")));
         if ctx.graph.node(file_id).is_some() {
             return SpecifierResolution::Resolved { file_id };
+        }
+
+        if is_run_script_specifier(specifier, from_file) {
+            return SpecifierResolution::Unresolved;
         }
 
         // Fall through to let other reducers try (e.g., the file might be
         // discovered but not yet in the graph as a node).
         SpecifierResolution::Skip
     }
+}
+
+pub(crate) fn is_run_script_specifier(specifier: &str, from_file: &Path) -> bool {
+    is_actions_yaml(from_file)
+        && !specifier.starts_with(".github/")
+        && !specifier.ends_with("/action.yml")
+}
+
+fn is_actions_yaml(file: &Path) -> bool {
+    file.starts_with(".github")
+        && file
+            .extension()
+            .is_some_and(|extension| extension == "yml" || extension == "yaml")
 }

@@ -46,6 +46,12 @@ pub const GHA_NEEDS_GRAPH: AnnotationKey<HashMap<String, Vec<String>>> =
 pub const GHA_JOB_USES: AnnotationKey<HashMap<String, Vec<String>>> =
     AnnotationKey::new("gha.job_uses", TypeTag::HashMapStringVecString);
 
+pub const GHA_RUN_TOKENS: AnnotationKey<Vec<String>> =
+    AnnotationKey::new("gha.run_tokens", TypeTag::VecString);
+
+pub const GHA_RUN_NAMED: AnnotationKey<Vec<String>> =
+    AnnotationKey::new("gha.run_named", TypeTag::VecString);
+
 /// Typed annotation key for all jobs metadata on workflow files.
 ///
 /// Value type: `Vec<GhaJobInfo>`, containing full metadata for every job
