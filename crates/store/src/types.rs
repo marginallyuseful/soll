@@ -65,7 +65,9 @@ use serde::{Deserialize, Serialize};
 /// - v26: A `tsconfig*.json` file has an edge to each file that its `extends` chain reads, also a
 ///   package name, an array entry or a file that is not named `tsconfig*.json`. Facts and graphs
 ///   of v25 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 26;
+/// - v27: A Rust `macro_rules!` body records each call of another macro, also in a macro_rules
+///   inside a macro call. Facts and graphs of v26 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 27;
 
 /// A single key-value annotation entry in the cached format.
 ///
