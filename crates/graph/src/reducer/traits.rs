@@ -41,6 +41,10 @@ pub trait SpecifierReducer: std::fmt::Debug {
         false
     }
 
+    fn adds_edges_beside_any_resolution(&self) -> bool {
+        false
+    }
+
     /// Attempt to resolve `specifier` imported from `from_file`.
     fn resolve_specifier(
         &self,
