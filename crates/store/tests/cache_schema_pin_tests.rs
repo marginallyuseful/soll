@@ -7,7 +7,7 @@ use soll_store::types::{
     CachedLanguage, GraphCacheFile, Manifest, CACHE_SCHEMA_VERSION,
 };
 
-const PINNED_SCHEMA_VERSION: u32 = 41;
+const PINNED_SCHEMA_VERSION: u32 = 43;
 
 const SHAPE_CHANGED: &str =
     "the stored shape changed: bump CACHE_SCHEMA_VERSION in crates/store/src/types.rs and update the golden";
