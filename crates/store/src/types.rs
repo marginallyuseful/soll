@@ -100,11 +100,11 @@ use serde::{Deserialize, Serialize};
 ///   discarded.
 /// - v41: An import through a relative alias replacement of a Vite or Vitest config has an edge to
 ///   the file of the replacement. Graphs of v40 are discarded.
-/// - v42: A Vitest config gives setupFiles as a string, globalSetup as an array, and the test options of a
+/// - v43: A Vitest config gives setupFiles as a string, globalSetup as an array, and the test options of a
 ///   function form or of mergeConfig. A Vitest config in a subdirectory resolves files against its package
 ///   root, a Jest config resolves <rootDir> and rootDir, and a Playwright spec has an edge to its config.
 ///   Facts and graphs of v41 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 42;
+pub const CACHE_SCHEMA_VERSION: u32 = 43;
 
 /// A single key-value annotation entry in the cached format.
 ///

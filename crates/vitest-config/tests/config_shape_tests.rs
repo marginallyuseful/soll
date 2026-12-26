@@ -186,3 +186,25 @@ fn return_without_include_adds_the_default_include_to_the_union() {
         assert!(include.contains(&pattern), "{include:?}");
     }
 }
+
+#[test]
+fn define_config_with_function_expression_gives_setup_files() {
+    let cfg = parse_config(
+        "export default defineConfig(function () { return { test: { setupFiles: ['./test/setup.ts'] } }; });",
+    );
+    assert_eq!(
+        specifiers(&cfg, ConfigOption::SetupFiles),
+        vec!["./test/setup.ts"]
+    );
+}
+
+#[test]
+fn merge_config_reads_test_options_of_the_first_argument_only() {
+    let cfg = parse_config(
+        "export default mergeConfig({ test: { setupFiles: ['./test/setup.ts'] } }, { plugins: [] });",
+    );
+    assert_eq!(
+        specifiers(&cfg, ConfigOption::SetupFiles),
+        vec!["./test/setup.ts"]
+    );
+}
