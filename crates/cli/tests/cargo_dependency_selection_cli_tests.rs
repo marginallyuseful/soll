@@ -714,3 +714,46 @@ fn rule2_control_a_requirement_of_a_dependency_does_not_select_the_members_that_
         &["app", "corelib"],
     );
 }
+
+fn other_uses_a_git_copy_of_ext_t() -> [Edit; 4] {
+    [
+        edit(
+            OTHER,
+            "helper = { path = \"../../vendor/helper\" }",
+            "helper = { path = \"../../vendor/helper\" }\next_t = { git = \"https://example.invalid/ext_t\", rev = \"abc\" }",
+        ),
+        edit(
+            LOCK,
+            "dependencies = [\n \"ext_c\",\n \"helper\",\n]",
+            "dependencies = [\n \"ext_c\",\n \"ext_t 1.0.0 (git+https://example.invalid/ext_t?rev=abc)\",\n \"helper\",\n]",
+        ),
+        edit(
+            LOCK,
+            "dependencies = [\n \"ext_t\",\n]",
+            "dependencies = [\n \"ext_t 1.0.0 (registry+https://github.com/rust-lang/crates.io-index)\",\n]",
+        ),
+        edit(
+            LOCK,
+            "[[package]]\nname = \"helper\"",
+            "[[package]]\nname = \"ext_t\"\nversion = \"1.0.0\"\nsource = \"git+https://example.invalid/ext_t?rev=abc#0123456789abcdef\"\n\n[[package]]\nname = \"helper\"",
+        ),
+    ]
+}
+
+#[test]
+fn rule1_a_registry_entry_next_to_a_git_entry_of_the_same_name_and_version_selects_its_members() {
+    selects_with_base(
+        &other_uses_a_git_copy_of_ext_t(),
+        &[edit(LOCK, "checksum = \"gggg\"", "checksum = \"g2g2\"")],
+        &["app", "corelib"],
+    );
+}
+
+#[test]
+fn rule1_a_git_entry_next_to_a_registry_entry_of_the_same_name_and_version_selects_its_members() {
+    selects_with_base(
+        &other_uses_a_git_copy_of_ext_t(),
+        &[edit(LOCK, "#0123456789abcdef", "#fedcba9876543210")],
+        &["other"],
+    );
+}
