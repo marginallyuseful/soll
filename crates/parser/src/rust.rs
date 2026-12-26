@@ -73,6 +73,9 @@ pub const RUST_KIND: AnnotationKey<HashMap<String, String>> =
 pub const RUST_CFG: AnnotationKey<HashMap<String, String>> =
     AnnotationKey::new("rust.cfg", TypeTag::HashMapStringString);
 
+pub const RUST_KIND_ALSO: AnnotationKey<HashMap<String, Vec<String>>> =
+    AnnotationKey::new("rust.kind_also", TypeTag::HashMapStringVecString);
+
 /// Typed annotation key for Rust path overrides.
 ///
 /// The value is a `HashMap<String, Vec<String>>` mapping each mod-specifier string
@@ -84,9 +87,6 @@ pub const RUST_CFG: AnnotationKey<HashMap<String, String>> =
 /// without any `#[path]` attribute does not appear. Only `mod_item` nodes can carry
 /// `#[path]`; `use_declaration` nodes do not. Exported so downstream crates can
 /// read this annotation from parsed file facts.
-pub const RUST_KIND_ALSO: AnnotationKey<HashMap<String, Vec<String>>> =
-    AnnotationKey::new("rust.kind_also", TypeTag::HashMapStringVecString);
-
 pub const RUST_PATH_OVERRIDE: AnnotationKey<HashMap<String, Vec<String>>> =
     AnnotationKey::new("rust.path_override", TypeTag::HashMapStringVecString);
 
