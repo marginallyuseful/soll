@@ -446,15 +446,19 @@ impl RustResolver {
         interner: &mut Interner,
         vfs: &dyn Vfs,
     ) -> Result<ResolvedModule, Diagnostic> {
+        self.resolve_crate_relative_from(&self.crate_src_dir, specifier, from_file, interner, vfs)
+    }
+
+    pub fn resolve_crate_relative_from(
+        &self,
+        base_dir: &Path,
+        specifier: &str,
+        from_file: &Path,
+        interner: &mut Interner,
+        vfs: &dyn Vfs,
+    ) -> Result<ResolvedModule, Diagnostic> {
         let segments: Vec<&str> = specifier.split("::").collect();
-        self.probe_segments(
-            &self.crate_src_dir,
-            &segments,
-            specifier,
-            from_file,
-            interner,
-            vfs,
-        )
+        self.probe_segments(base_dir, &segments, specifier, from_file, interner, vfs)
     }
 
     // ──────────────────────────────────────────────────────────────────────────

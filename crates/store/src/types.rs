@@ -172,7 +172,10 @@ use serde::{Deserialize, Serialize};
 /// - v69: The facts of a tracked symlink come from the file that it points to, not from the link text.
 ///   Graphs of v68 are discarded. A stored fact keeps its shape, so FACTS_EXTRACTION_VERSION does
 ///   not change.
-pub const CACHE_SCHEMA_VERSION: u32 = 69;
+/// - v74: A `crate::` path in a file of a test, bench or example target has an edge to the module
+///   file of that target, after the edges of the `src/` module. Graphs of v69 are discarded. No
+///   stored fact changes, so FACTS_EXTRACTION_VERSION stays 30.
+pub const CACHE_SCHEMA_VERSION: u32 = 74;
 
 /// A single key-value annotation entry in the cached format.
 ///
