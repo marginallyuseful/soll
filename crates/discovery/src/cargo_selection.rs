@@ -227,6 +227,14 @@ impl Graph {
                                 .collect()
                         })
                         .unwrap_or_default();
+                let candidates = if source.is_none() && candidates.len() > 1 {
+                    candidates
+                        .into_iter()
+                        .filter(|&index| nodes[index].source.is_none())
+                        .collect()
+                } else {
+                    candidates
+                };
                 match candidates.as_slice() {
                     [only] => {
                         deps.insert(*only);
