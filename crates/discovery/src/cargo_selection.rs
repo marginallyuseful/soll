@@ -860,6 +860,18 @@ fn package_without_metadata(package: &Table) -> Table {
     package
 }
 
+fn effective_package(manifest: &Table) -> Table {
+    let inherited = sub_table(&sub_table(manifest, "workspace"), "package");
+    let mut package = sub_table(manifest, "package");
+    for (key, value) in package.iter_mut() {
+        let inherits = value.get("workspace").and_then(Value::as_bool) == Some(true);
+        if let (true, Some(found)) = (inherits, inherited.get(key)) {
+            *value = found.clone();
+        }
+    }
+    package
+}
+
 fn package_name(manifest: &Table) -> Option<String> {
     manifest
         .get("package")?
@@ -879,7 +891,7 @@ fn diff_manifest(
     for key in changed_keys(base, head) {
         match key.as_str() {
             "package" if base.contains_key("workspace") || head.contains_key("workspace") => {
-                let (before, after) = (sub_table(base, "package"), sub_table(head, "package"));
+                let (before, after) = (effective_package(base), effective_package(head));
                 let resolver_may_change = changed_keys(&before, &after)
                     .into_iter()
                     .any(|field| field == "edition" || field == "resolver");
