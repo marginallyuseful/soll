@@ -14,7 +14,7 @@ use soll_resolver::extension_probing::{
 };
 use soll_resolver::typescript::strip_vite_query;
 
-use super::resolve_utils::is_relative_specifier;
+use super::resolve_utils::{is_relative_specifier, probe_script_target, resolve_relative_base};
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 
@@ -50,6 +50,26 @@ impl SpecifierReducer for ExtensionProbeReducer {
     }
 
     fn resolve_specifier(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        ctx: &mut ReducerContext<'_>,
+    ) -> SpecifierResolution {
+        let resolution = self.probe_typescript(specifier, from_file, ctx);
+        if !matches!(resolution, SpecifierResolution::Unresolved) {
+            return resolution;
+        }
+        let specifier = strip_vite_query(specifier);
+        resolve_relative_base(specifier, from_file)
+            .and_then(|base| probe_script_target(&base, ctx))
+            .map_or(SpecifierResolution::Unresolved, |file_id| {
+                SpecifierResolution::Resolved { file_id }
+            })
+    }
+}
+
+impl ExtensionProbeReducer {
+    fn probe_typescript(
         &self,
         specifier: &str,
         from_file: &Path,

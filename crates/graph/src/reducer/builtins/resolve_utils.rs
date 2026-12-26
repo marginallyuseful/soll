@@ -8,7 +8,11 @@
 
 use std::path::Path;
 
-use soll_core::path::normalize_path;
+use soll_core::path::{normalize_path, RootRelativePath};
+use soll_core::FileId;
+use soll_resolver::extension_probing::{probe_script_files, probe_script_files_with_set};
+
+use crate::reducer::types::ReducerContext;
 
 /// Returns `true` for specifiers starting with `./` or `../`, or equal to `.` or `..`.
 ///
@@ -20,6 +24,16 @@ pub fn is_relative_specifier(specifier: &str) -> bool {
         || specifier.starts_with("../")
         || specifier == "."
         || specifier == ".."
+}
+
+pub fn probe_script_target(base: &str, ctx: &mut ReducerContext<'_>) -> Option<FileId> {
+    if let Some(set) = ctx.file_set {
+        let found = probe_script_files_with_set(base, set)?;
+        return Some(FileId::new(ctx.interner.intern(&found)));
+    }
+    let found = probe_script_files(&ctx.root.join(base), ctx.vfs)?;
+    let relative = RootRelativePath::from_absolute(&normalize_path(&found), ctx.root)?;
+    Some(FileId::from_root_relative(&relative, ctx.interner))
 }
 
 /// Returns `true` when `path` has the extension of a script file: `ts`, `tsx`,

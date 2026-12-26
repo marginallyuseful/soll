@@ -292,6 +292,53 @@ pub fn probe_extensions_with_set_parts(
     None
 }
 
+pub const SCRIPT_FILE_EXTENSIONS: &[&str] = &[".js", ".jsx", ".mjs", ".cjs", ".json"];
+
+pub fn probe_script_files_with_set(base: &str, file_set: &FxHashSet<String>) -> Option<String> {
+    if file_set.contains(base) {
+        return Some(base.to_owned());
+    }
+    let mut buf = String::with_capacity(base.len() + 12);
+    for extension in SCRIPT_FILE_EXTENSIONS {
+        buf.clear();
+        buf.push_str(base);
+        buf.push_str(extension);
+        if file_set.contains(buf.as_str()) {
+            return Some(buf);
+        }
+    }
+    for extension in SCRIPT_FILE_EXTENSIONS {
+        buf.clear();
+        buf.push_str(base);
+        buf.push_str("/index");
+        buf.push_str(extension);
+        if file_set.contains(buf.as_str()) {
+            return Some(buf);
+        }
+    }
+    None
+}
+
+pub fn probe_script_files(base: &Path, vfs: &dyn Vfs) -> Option<PathBuf> {
+    if vfs.is_file(base) {
+        return Some(base.to_path_buf());
+    }
+    let base_str = base.as_os_str().to_string_lossy();
+    for extension in SCRIPT_FILE_EXTENSIONS {
+        let candidate = PathBuf::from(format!("{base_str}{extension}"));
+        if vfs.is_file(&candidate) {
+            return Some(candidate);
+        }
+    }
+    for extension in SCRIPT_FILE_EXTENSIONS {
+        let candidate = base.join(format!("index{extension}"));
+        if vfs.is_file(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 /// Builds an [`ExtensionIndex`] from a pre-existing file set.
 ///
 /// For each file in `file_set`, generates all specifier keys that would

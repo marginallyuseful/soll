@@ -18,6 +18,7 @@
 
 use std::path::Path;
 
+use super::resolve_utils::probe_script_target;
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 use soll_core::path::RootRelativePath;
@@ -205,7 +206,10 @@ impl SpecifierReducer for VitestAliasReducer {
             }
         }
 
-        // No resolution found — skip so other reducers can try.
+        if let Some(file_id) = probe_script_target(&rewritten, ctx) {
+            return SpecifierResolution::Resolved { file_id };
+        }
+
         SpecifierResolution::Skip
     }
 }

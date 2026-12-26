@@ -20,6 +20,7 @@ use soll_resolver::extension_probing::{
 };
 use soll_resolver::types::PackageJson;
 
+use super::resolve_utils::probe_script_target;
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 
@@ -242,6 +243,12 @@ impl PackageImportsReducer {
         } else if let Some(resolved_path) = probe_extensions(&candidate, ctx.vfs) {
             if let Some(rel) = RootRelativePath::from_absolute(&resolved_path, ctx.root) {
                 let file_id = FileId::from_root_relative(&rel, ctx.interner);
+                return SpecifierResolution::Resolved { file_id };
+            }
+        }
+
+        if let Some(rel) = RootRelativePath::from_absolute(&candidate, ctx.root) {
+            if let Some(file_id) = probe_script_target(rel.as_str(), ctx) {
                 return SpecifierResolution::Resolved { file_id };
             }
         }
