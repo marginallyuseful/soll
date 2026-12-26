@@ -1230,8 +1230,6 @@ fn vitest_js_parser_projects_unreadable_entries_keep_the_root_include() {
     }
 }
 
-// ── excludes of alternative returns ─────────────────────────────────────────
-
 fn strings(items: &[&str]) -> Vec<String> {
     items.iter().map(|item| item.to_string()).collect()
 }
