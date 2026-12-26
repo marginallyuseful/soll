@@ -30,7 +30,9 @@
 //! - **`rust.path_override`** — maps each mod specifier that has a `#[path = "..."]`
 //!   attribute to one entry for each `mod` declaration of that name, in source
 //!   order: the attribute value, or an empty string for a declaration without
-//!   the attribute.
+//!   the attribute. A `#[cfg_attr(<cfg>, path = "...")]` attribute gives an
+//!   empty string followed by its path values, because the parser does not
+//!   evaluate the cfg.
 //! - **`rust.visibility`** — maps each specifier to its visibility modifier text
 //!   (`"pub"`, `"pub(crate)"`, `"pub(super)"`, etc.).
 //!
@@ -316,7 +318,7 @@ impl LanguageParser for RustParser {
                                 rust_path_overrides
                                     .entry(nested.specifier.clone())
                                     .or_default()
-                                    .push(nested.path_override.unwrap_or_default());
+                                    .extend(nested.path_overrides);
                                 imports.push(ImportRecord {
                                     all_specifiers_type: false,
                                     specifier: ModuleSpecifier::new(
@@ -362,7 +364,7 @@ impl LanguageParser for RustParser {
                         rust_path_overrides
                             .entry(name.to_owned())
                             .or_default()
-                            .push(find_path_override(&attrs, source_bytes).unwrap_or_default());
+                            .extend(path_override_entries(&attrs, source_bytes));
 
                         let specifier = ModuleSpecifier::new(interner.intern(name));
                         imports.push(ImportRecord {
@@ -510,7 +512,7 @@ fn extract_visibility_text(node: &tree_sitter::Node<'_>, source: &[u8]) -> Optio
 
 struct NestedModDeclaration {
     specifier: String,
-    path_override: Option<String>,
+    path_overrides: Vec<String>,
     span: Span,
 }
 
@@ -537,15 +539,14 @@ fn inline_mod_declarations(
                 continue;
             };
             let attrs = outer_attributes(&items, idx);
-            let path_override = find_path_override(&attrs, source);
             match item.child_by_field_name("body") {
-                Some(inner) if path_override.is_none() => {
+                Some(inner) if find_path_override(&attrs, source).is_none() => {
                     pending.push((inner, format!("{block_prefix}::{name}")));
                 }
                 Some(_) => {}
                 None => found.push(NestedModDeclaration {
                     specifier: nested_mod_specifier(&block_prefix, name),
-                    path_override,
+                    path_overrides: path_override_entries(&attrs, source),
                     span: Span {
                         start: item.start_byte() as u32,
                         end: item.end_byte() as u32,
@@ -718,6 +719,70 @@ fn find_path_override(attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Option<
         }
     }
     None
+}
+
+fn path_override_entries(attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Vec<String> {
+    if let Some(path) = find_path_override(attrs, source) {
+        return vec![path];
+    }
+    let mut entries = vec![String::new()];
+    for path in cfg_attr_paths(attrs, source) {
+        if !entries.contains(&path) {
+            entries.push(path);
+        }
+    }
+    entries
+}
+
+fn cfg_attr_paths(attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Vec<String> {
+    let mut paths = Vec::new();
+    for attr_item in attrs {
+        let mut item_cursor = attr_item.walk();
+        let Some(attribute) = attr_item
+            .children(&mut item_cursor)
+            .find(|node| node.kind() == "attribute")
+        else {
+            continue;
+        };
+        let mut attribute_cursor = attribute.walk();
+        let children: Vec<tree_sitter::Node<'_>> =
+            attribute.children(&mut attribute_cursor).collect();
+        let is_cfg_attr = children
+            .first()
+            .is_some_and(|name| name.utf8_text(source).ok() == Some("cfg_attr"));
+        if !is_cfg_attr {
+            continue;
+        }
+        let Some(tree) = children.iter().find(|node| node.kind() == "token_tree") else {
+            continue;
+        };
+        let mut tree_cursor = tree.walk();
+        let tokens: Vec<tree_sitter::Node<'_>> = tree.children(&mut tree_cursor).collect();
+        let Some(comma) = tokens
+            .iter()
+            .position(|token| token.utf8_text(source).ok() == Some(","))
+        else {
+            continue;
+        };
+        for window in tokens[comma + 1..].windows(3) {
+            let [name, equals, value] = window else {
+                continue;
+            };
+            let is_path_key = name.utf8_text(source).ok() == Some("path")
+                && equals.utf8_text(source).ok() == Some("=")
+                && value.kind() == "string_literal";
+            if !is_path_key {
+                continue;
+            }
+            if let Ok(raw) = value.utf8_text(source) {
+                let path = raw.trim_matches('"');
+                if !path.is_empty() {
+                    paths.push(path.to_owned());
+                }
+            }
+        }
+    }
+    paths
 }
 
 /// If `macro_node` is a `macro_invocation` with macro name `"include"`, returns
