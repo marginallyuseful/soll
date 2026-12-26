@@ -565,13 +565,13 @@ fn vitest_text_snapshot_through_a_helper_without_playwright_keeps_no_image() {
             ("playwright.config.ts", SHOT_CONFIG),
             ("shots/home.png", "x"),
             (
-                "e2e/helper.ts",
+                "src/helper.ts",
                 "export { expect, test } from \"vitest\";\n",
             ),
-            ("e2e/a.spec.ts", source),
+            ("src/a.spec.ts", source),
         ],
         "shots/home.png",
-        "e2e/a.spec.ts",
+        "src/a.spec.ts",
     );
 }
 
