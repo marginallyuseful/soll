@@ -1273,6 +1273,7 @@ impl Workspace<'_> {
                 &self.member_dirs,
                 &manifest,
                 &self.workspace_dependencies(Side::Head),
+                &self.names.keys().cloned().collect(),
             ))
         });
         self.readers

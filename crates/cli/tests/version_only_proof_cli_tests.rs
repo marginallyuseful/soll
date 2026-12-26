@@ -942,10 +942,7 @@ fn a_call_of_a_registry_function_with_a_literal_path_does_not_keep_an_unrelated_
 
 #[test]
 fn a_member_without_a_registry_import_does_not_keep_an_unrelated_member() {
-    let files = registry_reader_workspace(
-        "#[test]\nfn r() {\n    assert_eq!(1, 1);\n}\n",
-        &[],
-    );
+    let files = registry_reader_workspace("#[test]\nfn r() {\n    assert_eq!(1, 1);\n}\n", &[]);
     assert_dropped_in_both_tasks(files, "c/src/lib.rs");
 }
 
@@ -1038,4 +1035,13 @@ fn a_registry_function_with_a_path_from_another_member_keeps_the_member() {
         ],
     );
     assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_registry_function_in_a_member_that_names_no_manifest_or_lock_path_does_not_keep_the_member() {
+    let files = registry_reader_workspace(
+        "use registry_dep::slurp;\n\n#[test]\nfn r() {\n    let names = [\"data.txt\"];\n    let _ = names.iter().map(slurp).count();\n}\n",
+        &[],
+    );
+    assert_dropped_in_both_tasks(files, "c/src/lib.rs");
 }

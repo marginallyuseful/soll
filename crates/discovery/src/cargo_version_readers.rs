@@ -735,6 +735,13 @@ fn reads_outside(
     false
 }
 
+struct WorkspaceNames<'a> {
+    members: &'a BTreeSet<String>,
+    dependencies: &'a BTreeSet<String>,
+    bound: &'a BTreeMap<String, String>,
+    names_path: bool,
+}
+
 struct SourceReaders {
     own: Option<String>,
     workspace: Option<String>,
@@ -1406,6 +1413,223 @@ fn module_candidates(file: &Path, name: &str) -> Vec<PathBuf> {
         .collect()
 }
 
+const NOT_EXTERNAL_ROOTS: &[&str] = &["std", "core", "alloc", "crate", "self", "super", "Self"];
+
+#[derive(Default)]
+struct ExternalImports {
+    bound: BTreeMap<String, Vec<String>>,
+    roots: BTreeSet<String>,
+    glob: bool,
+}
+
+fn local_names(tokens: &[Token]) -> BTreeSet<String> {
+    tokens
+        .windows(2)
+        .filter_map(|window| match window {
+            [Token::Ident(keyword), Token::Ident(name)]
+                if matches!(keyword.as_str(), "mod" | "enum") =>
+            {
+                Some(normalized(name))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn is_external_root(root: &str, members: &BTreeSet<String>, local: &BTreeSet<String>) -> bool {
+    let root = normalized(root);
+    !NOT_EXTERNAL_ROOTS.contains(&root.as_str())
+        && !members.contains(&root)
+        && !local.contains(&root)
+}
+
+fn is_proven_name(root: &str, name: &str, dependencies: &BTreeSet<String>) -> bool {
+    let root = normalized(root);
+    PROVEN_NOT_TO_READ_THE_PACKAGE_VERSION.iter().any(|entry| {
+        entry.names.contains(&name)
+            && entry.packages.iter().any(|package| {
+                normalized(package) == root && dependencies.contains(&normalized(package))
+            })
+    })
+}
+
+const PATH_NAMING_IDENTS: &[&str] = &[
+    "current_dir",
+    "current_exe",
+    "include_str",
+    "include_bytes",
+    "option_env",
+    "read_dir",
+];
+
+fn is_name_fragment(value: &str) -> bool {
+    value.len() >= 2 && ("Cargo".starts_with(value) || value.contains("argo"))
+}
+
+fn names_a_path(tokens: &[Token], members: &BTreeSet<String>, own: &str) -> bool {
+    let process = tokens
+        .iter()
+        .any(|token| matches!(token, Token::Ident(name) if name == "process"));
+    tokens.iter().enumerate().any(|(index, token)| {
+        let before = index.checked_sub(1).and_then(|before| tokens.get(before));
+        let next = tokens.get(index + 1);
+        match token {
+            Token::Str(value) => {
+                is_name_fragment(value)
+                    || value.contains("Cargo")
+                    || matches!(value.as_str(), "CARGO_MANIFEST_DIR" | "CARGO_WORKSPACE_DIR")
+                    || value.ends_with(".toml")
+                    || value.ends_with(".lock")
+            }
+            Token::Ident(name) => {
+                let cargo_name = matches!(tokens.get(index + 3), Some(Token::Str(value)) if value.starts_with("CARGO_PKG_"));
+                PATH_NAMING_IDENTS.contains(&name.as_str())
+                    || WALKERS.contains(&name.as_str())
+                    || (name == "Command" && process)
+                    || (matches!(name.as_str(), "args" | "args_os")
+                        && is_punct(before, "::")
+                        && is_punct(next, "("))
+                    || (name == "env" && is_punct(next, "!") && !cargo_name)
+                    || (name == "env" && is_punct(next, "::"))
+                    || (name == "file" && is_punct(next, "!"))
+                    || (matches!(name.as_str(), "var" | "var_os" | "vars" | "vars_os")
+                        && is_punct(next, "(")
+                        && !(is_punct(before, "::")
+                            && matches!(tokens.get(index + 2), Some(Token::Str(value)) if value.starts_with("CARGO_PKG_"))))
+                    || (members.contains(&normalized(name))
+                        && normalized(name) != own
+                        && is_punct(next, "::")
+                        && !is_punct(before, "::")
+                        && !is_punct(before, "."))
+            }
+            Token::Punct(_) => false,
+        }
+    })
+}
+
+fn external_imports(
+    tokens: &[Token],
+    members: &BTreeSet<String>,
+    local: &BTreeSet<String>,
+    dependencies: &BTreeSet<String>,
+) -> ExternalImports {
+    let mut found = ExternalImports::default();
+    for index in 0..tokens.len() {
+        if !is_use_start(tokens, index) {
+            continue;
+        }
+        let end = tokens[index..]
+            .iter()
+            .position(|token| is_punct(Some(token), ";"))
+            .map_or(tokens.len(), |offset| index + offset);
+        let mut leaves = Vec::new();
+        let mut cursor = index + 1;
+        if !parse_use_tree(tokens, &mut cursor, end, Vec::new(), &mut leaves) || cursor != end {
+            continue;
+        }
+        for mut leaf in leaves {
+            if leaf.path.len() > 1 && leaf.path.last().is_some_and(|last| last == "self") {
+                leaf.path.pop();
+            }
+            let Some(root) = leaf.path.first() else {
+                continue;
+            };
+            if !is_external_root(root, members, local) {
+                continue;
+            }
+            if leaf.glob {
+                found.glob = true;
+                continue;
+            }
+            let original = leaf.path.last().cloned().unwrap_or_default();
+            if leaf.path.len() > 1 && is_proven_name(root, &original, dependencies) {
+                continue;
+            }
+            let bound = leaf.alias.unwrap_or_else(|| original.clone());
+            if leaf.path.len() == 1 {
+                found.roots.insert(bound);
+            } else if bound == "_" {
+                let key = format!("_{}", found.bound.len());
+                found.bound.insert(key, leaf.path);
+            } else {
+                found.bound.insert(bound, leaf.path);
+            }
+        }
+    }
+    found
+}
+
+fn external_function_reference(
+    tokens: &[Token],
+    imports: &ExternalImports,
+    members: &BTreeSet<String>,
+    local: &BTreeSet<String>,
+    dependencies: &BTreeSet<String>,
+    names_path: bool,
+) -> Option<String> {
+    if imports.glob && names_path {
+        return Some("imports all names of a crate that is not part of the workspace".to_string());
+    }
+    for (bound, path) in &imports.bound {
+        let value = bound
+            .chars()
+            .next()
+            .is_some_and(|first| first.is_lowercase());
+        if !value && names_path {
+            return Some(format!(
+                "imports {} from a crate that is not part of the workspace",
+                path.join("::")
+            ));
+        }
+    }
+    for (index, token) in tokens.iter().enumerate() {
+        let Token::Ident(name) = token else {
+            continue;
+        };
+        let before = index.checked_sub(1).and_then(|before| tokens.get(before));
+        let declared = matches!(before, Some(Token::Ident(word)) if matches!(
+            word.as_str(),
+            "fn" | "let" | "mut" | "struct" | "enum" | "mod" | "trait" | "type" | "const" | "static" | "as" | "use"
+        ));
+        if is_punct(before, ".")
+            || is_punct(before, "::")
+            || declared
+            || is_inside_use(tokens, index)
+        {
+            continue;
+        }
+        let imported = imports.bound.contains_key(name);
+        let qualified = is_punct(tokens.get(index + 1), "::")
+            && (imports.roots.contains(name)
+                || (dependencies.contains(&normalized(name))
+                    && is_external_root(name, members, local)));
+        if !imported && !qualified {
+            continue;
+        }
+        let (segments, after) = path_at(tokens, index);
+        if is_punct(tokens.get(after), "!") {
+            continue;
+        }
+        if qualified {
+            let last = segments.last().map_or("", String::as_str);
+            if is_proven_name(name, last, dependencies) {
+                continue;
+            }
+        }
+        let literal_call =
+            is_punct(tokens.get(after), "(") && single_literal(tokens, after).is_some();
+        let without_argument =
+            is_punct(tokens.get(after), "(") && is_punct(tokens.get(after + 1), ")");
+        if !literal_call && (names_path || without_argument) {
+            return Some(format!(
+                "passes or calls {} of a crate that is not part of the workspace",
+                segments.join("::")
+            ));
+        }
+    }
+    None
+}
+
 fn unproven_reference(
     tokens: &[Token],
     file: &Path,
@@ -1413,8 +1637,9 @@ fn unproven_reference(
     member_dirs: &[PathBuf],
     scanned: &BTreeSet<PathBuf>,
     names: &UseNames,
-    bound: &BTreeMap<String, String>,
+    workspace: &WorkspaceNames,
 ) -> Option<String> {
+    let bound = workspace.bound;
     let shown = file.display();
     let parent = file.parent().unwrap_or(Path::new(""));
     let resolve = |literal: &str| normalize_path(&parent.join(literal));
@@ -1498,7 +1723,17 @@ fn unproven_reference(
             "{shown} mentions a file type or module other than in a call with a literal path or in the type of a parameter, a field or a return value"
         ));
     }
-    None
+    let local = local_names(tokens);
+    let imports = external_imports(tokens, workspace.members, &local, workspace.dependencies);
+    external_function_reference(
+        tokens,
+        &imports,
+        workspace.members,
+        &local,
+        workspace.dependencies,
+        workspace.names_path,
+    )
+    .map(|reason| format!("{shown} {reason}"))
 }
 
 fn unread_target(
@@ -1572,6 +1807,7 @@ pub fn version_readers(
     member_dirs: &[PathBuf],
     manifest: &Table,
     workspace_dependencies: &Table,
+    member_names: &BTreeSet<String>,
 ) -> VersionReaders {
     let mut readers = VersionReaders::default();
     let build = manifest
@@ -1587,6 +1823,7 @@ pub fn version_readers(
         readers.own = Some(reason);
     }
     let dependencies = dependency_packages(manifest, workspace_dependencies);
+    let members: BTreeSet<String> = member_names.iter().map(|name| normalized(name)).collect();
     let mut files = Vec::new();
     let mut skipped = Vec::new();
     member_files(vfs, member_dir, member_dirs, &mut files, &mut skipped);
@@ -1608,6 +1845,15 @@ pub fn version_readers(
                 .get_or_insert(format!("{} mentions CARGO_PKG_VERSION", file.display()));
         }
     }
+    let own = manifest
+        .get("package")
+        .and_then(|package| package.get("name"))
+        .and_then(Value::as_str)
+        .map(normalized)
+        .unwrap_or_default();
+    let names_path = lexed
+        .iter()
+        .any(|(_, lexed)| names_a_path(&lexed.tokens, &members, &own));
     let defined: BTreeSet<String> = lexed
         .iter()
         .flat_map(|(_, lexed)| defined_macros(&lexed.tokens))
@@ -1622,6 +1868,12 @@ pub fn version_readers(
         .collect();
     let bound: BTreeMap<String, String> =
         uses.iter().flat_map(|names| names.bound.clone()).collect();
+    let workspace = WorkspaceNames {
+        members: &members,
+        dependencies: &dependencies,
+        bound: &bound,
+        names_path,
+    };
     for ((file, lexed), names) in lexed.iter().zip(&uses) {
         let aliased = exports_file_type_alias(&lexed.tokens, &bound);
         if (names.exported || aliased) && readers.shared.is_none() {
@@ -1637,7 +1889,7 @@ pub fn version_readers(
                 member_dirs,
                 &scanned,
                 names,
-                &bound,
+                &workspace,
             );
         }
         let found = source_readers(
