@@ -64,19 +64,6 @@ fn affected(root: &Path, changed: &str, task: Option<&str>) -> Vec<String> {
 
 const TASKS: [Option<&str>; 2] = [None, Some("test")];
 
-fn assert_selects(root: &Path, changed: &str, expected: &[&str]) {
-    let mut missing = Vec::new();
-    for task in TASKS {
-        let selected = affected(root, changed, task);
-        for path in expected {
-            if !selected.iter().any(|file| file == path) {
-                missing.push(format!("task {task:?}: {path} missing from {selected:?}"));
-            }
-        }
-    }
-    assert!(missing.is_empty(), "{missing:#?}");
-}
-
 const TEST_FILE: &str = "import { it } from \"vitest\";\nit(\"a\", () => {});\n";
 const IMPORTING_TEST: &str =
     "import { it } from \"vitest\";\nimport { helper } from \"../lib/helper\";\nit(\"a\", () => helper());\n";
@@ -239,4 +226,32 @@ fn literal_include_selects_only_its_own_pattern() {
         vec![],
     );
     assert_nothing_lost(&planted);
+}
+
+#[test]
+fn alias_import_of_a_test_keeps_its_edge_next_to_the_config_edge() {
+    let mut planted = form("", "", vec![]);
+    planted.config = format!(
+        "{IMPORT_VITEST}const LIST = [\"scene/**/*.check.ts\"];\nexport default defineConfig({{ resolve: {{ alias: {{ \"@lib\": \"./lib\" }} }}, test: {{ include: LIST, {SETUP} }} }});\n"
+    );
+    planted.extra = vec![(
+        "scene/b.check.ts",
+        "import { helper } from \"@lib/helper\";\nhelper();\n".to_string(),
+    )];
+    let repository = plant(&planted);
+    let root = repository.path();
+    for task in TASKS {
+        let selected = affected(root, "lib/helper.ts", task);
+        assert!(
+            selected.iter().any(|file| file == "scene/b.check.ts"),
+            "task {task:?}: alias import edge lost: {selected:?}"
+        );
+        let selected = affected(root, "setup.ts", task);
+        for expected in ["scene/a.check.ts", "scene/b.check.ts"] {
+            assert!(
+                selected.iter().any(|file| file == expected),
+                "task {task:?}: {expected} missing from {selected:?}"
+            );
+        }
+    }
 }
