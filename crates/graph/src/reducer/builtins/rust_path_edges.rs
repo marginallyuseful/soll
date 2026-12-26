@@ -276,7 +276,16 @@ struct TargetDirs {
 
 type ProbeKey = (PathBuf, String);
 
-type Declarations = HashMap<FileId, HashMap<String, FileId>>;
+struct FileDecls {
+    by_first: HashMap<String, Vec<(Vec<String>, FileId)>>,
+    shape: usize,
+}
+
+#[derive(Default)]
+struct Declarations {
+    files: HashMap<FileId, FileDecls>,
+    shapes: HashMap<Vec<(String, FileId)>, usize>,
+}
 
 #[derive(Default)]
 struct TargetCache {
@@ -285,6 +294,7 @@ struct TargetCache {
     probes: HashMap<ProbeKey, Option<(PathBuf, FileId)>>,
     declared: HashMap<(usize, String), Option<PathBuf>>,
     module_files: HashMap<(usize, String), Vec<PathBuf>>,
+    walk_roots: HashMap<usize, Vec<usize>>,
     decls: Declarations,
 }
 
@@ -412,12 +422,16 @@ fn target_use_files(
     let segments: Vec<&str> = specifier.split("::").collect();
     let mut files: Vec<PathBuf> = Vec::new();
     for group in &targets.groups {
+        if !cache.walk_roots.contains_key(&group.id) {
+            let roots = walk_roots_of(ctx, &mut cache.decls, targets, group);
+            cache.walk_roots.insert(group.id, roots);
+        }
         let found = cache
             .module_files
             .entry((group.id, specifier.to_owned()))
             .or_insert_with(|| {
                 let mut found: Vec<PathBuf> = Vec::new();
-                for position in &group.roots {
+                for position in &cache.walk_roots[&group.id] {
                     let root = &targets.index.roots[*position];
                     let file = module_file_of_path(ctx, &mut cache.decls, root, &segments);
                     if let Some(file) = file.filter(|file| !found.contains(file)) {
@@ -433,6 +447,33 @@ fn target_use_files(
         }
     }
     files
+}
+
+fn walk_roots_of(
+    ctx: &ReducerContext<'_>,
+    decls: &mut Declarations,
+    targets: &TargetDirs,
+    group: &DirGroup,
+) -> Vec<usize> {
+    let mut seen: HashSet<usize> = HashSet::new();
+    let mut roots: Vec<usize> = Vec::new();
+    for &position in &group.roots {
+        let Some(file) = file_id_of(ctx, &targets.index.roots[position]) else {
+            continue;
+        };
+        let Some(decl) = declarations_of(ctx, decls, file) else {
+            continue;
+        };
+        if seen.insert(decl.shape) {
+            roots.push(position);
+        }
+    }
+    roots
+}
+
+fn file_id_of(ctx: &ReducerContext<'_>, path: &Path) -> Option<FileId> {
+    let rel = RootRelativePath::from_absolute(&normalize_path(path), ctx.root)?;
+    ctx.interner.lookup(rel.as_str()).map(FileId::new)
 }
 
 fn used_module_files(
@@ -459,8 +500,8 @@ fn declarations_of<'a>(
     ctx: &ReducerContext<'_>,
     decls: &'a mut Declarations,
     file: FileId,
-) -> Option<&'a HashMap<String, FileId>> {
-    if let Entry::Vacant(entry) = decls.entry(file) {
+) -> Option<&'a FileDecls> {
+    if let Entry::Vacant(entry) = decls.files.entry(file) {
         let kinds: HashMap<String, String> = ctx
             .facts
             .get(file)?
@@ -480,9 +521,31 @@ fn declarations_of<'a>(
                 names.entry(raw.to_owned()).or_insert(edge.to);
             }
         }
-        entry.insert(names);
+        let mut signature: Vec<(String, FileId)> = names.into_iter().collect();
+        signature.sort_by(|left, right| left.0.cmp(&right.0));
+        let mut ranked: Vec<(bool, &str, FileId)> = signature
+            .iter()
+            .map(|(raw, to)| match raw.strip_prefix("mod ") {
+                Some(name) => (true, name, *to),
+                None => (false, raw.as_str(), *to),
+            })
+            .collect();
+        ranked.sort_by_key(|(prefixed, name, _)| {
+            (std::cmp::Reverse(name.split("::").count()), *prefixed)
+        });
+        let mut by_first: HashMap<String, Vec<(Vec<String>, FileId)>> = HashMap::new();
+        for (_, name, to) in ranked {
+            let segments: Vec<String> = name.split("::").map(str::to_owned).collect();
+            by_first
+                .entry(segments[0].clone())
+                .or_default()
+                .push((segments, to));
+        }
+        let next = decls.shapes.len();
+        let shape = *decls.shapes.entry(signature).or_insert(next);
+        entry.insert(FileDecls { by_first, shape });
     }
-    decls.get(&file)
+    decls.files.get(&file)
 }
 
 fn module_file_of_path(
@@ -491,24 +554,23 @@ fn module_file_of_path(
     root_file: &Path,
     segments: &[&str],
 ) -> Option<PathBuf> {
-    let root_rel = RootRelativePath::from_absolute(&normalize_path(root_file), ctx.root)?;
-    let mut current = ctx.interner.lookup(root_rel.as_str()).map(FileId::new)?;
+    let mut current = file_id_of(ctx, root_file)?;
     let mut start = 0;
     let mut hops = 0;
     while start < segments.len() {
-        let names = declarations_of(ctx, decls, current)?;
-        let next = (start + 1..=segments.len()).rev().find_map(|end| {
-            let path = segments[start..end].join("::");
-            let to = names
-                .get(&path)
-                .or_else(|| names.get(&format!("mod {path}")))?;
-            Some((end, *to))
+        let decl = declarations_of(ctx, decls, current)?;
+        let rest = &segments[start..];
+        let next = decl.by_first.get(rest[0]).and_then(|candidates| {
+            candidates.iter().find(|(declared, _)| {
+                declared.len() <= rest.len()
+                    && declared.iter().zip(rest).all(|(left, right)| left == right)
+            })
         });
-        let Some((end, to)) = next else {
+        let Some((declared, to)) = next else {
             break;
         };
-        current = to;
-        start = end;
+        current = *to;
+        start += declared.len();
         hops += 1;
     }
     if hops == 0 {
