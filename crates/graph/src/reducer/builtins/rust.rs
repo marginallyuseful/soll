@@ -502,7 +502,7 @@ impl SpecifierReducer for RustReducer {
             }
         }
         if request.kind == RustImportKind::ModDeclaration
-            && request.path_overrides.iter().all(Option::is_none)
+            && request.path_overrides.iter().any(Option::is_none)
         {
             let main = self.main_candidate(&request, ctx);
             for candidate in main.iter().chain(&candidates) {
