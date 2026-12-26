@@ -1737,16 +1737,17 @@ fn rust_path_in_a_macro_keeps_the_edge_that_the_import_resolves_through_a_re_exp
 
 fn assert_selected_in_both_tasks(test_source: &str) {
     let repo = workspace(&[("appa/tests/t.rs", test_source)]);
-    let default_task = selection(repo.path(), "basec/src/util.rs");
-    let test_task = task_selection(repo.path(), "basec/src/util.rs");
-    assert!(
-        default_task.contains("appa/tests/t.rs"),
-        "default task: change of basec/src/util.rs must select appa/tests/t.rs, selected: {default_task:?}"
-    );
-    assert!(
-        test_task.contains("appa/tests/t.rs"),
-        "test task: change of basec/src/util.rs must select appa/tests/t.rs, selected: {test_task:?}"
-    );
+    let missing: Vec<String> = [
+        ("default task", selection(repo.path(), "basec/src/util.rs")),
+        ("test task", task_selection(repo.path(), "basec/src/util.rs")),
+    ]
+    .into_iter()
+    .filter(|(_, selected)| !selected.contains("appa/tests/t.rs"))
+    .map(|(task, selected)| {
+        format!("{task}: change of basec/src/util.rs must select appa/tests/t.rs, selected: {selected:?}")
+    })
+    .collect();
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
 }
 
 fn assert_not_selected_in_both_tasks(test_source: &str) {
