@@ -502,4 +502,17 @@ pub mod bar;
         assert_eq!(kinds["serde"], "ExternCrateDecl");
         assert_eq!(kinds["bar"], "ModDeclaration");
     }
+
+    #[test]
+    fn file_module_in_inline_path_module_has_the_path_in_its_specifier() {
+        let source =
+            "#[path = \"custom\"]\nmod inline {\n    mod leaf;\n}\nmod plain {\n    mod other;\n}";
+        let (parsed, interner, _) = parse_rust(source);
+        let specs: Vec<&str> = parsed
+            .imports
+            .iter()
+            .map(|imp| imp.specifier.resolve(&interner))
+            .collect();
+        assert_eq!(specs, vec!["mod inline@custom::leaf", "mod plain::other"]);
+    }
 }
