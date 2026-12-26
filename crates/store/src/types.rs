@@ -162,7 +162,9 @@ use serde::{Deserialize, Serialize};
 ///   runs Jest (`react-scripts`, `@craco/craco`, `@nx/jest`, `@swc/jest`, `@angular-builders/jest`,
 ///   `@react-native/jest-preset`) and to a `package.json` that starts with a byte order mark. Each
 ///   name that turned the order on before still turns it on. Graphs of v62 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 63;
+/// - v64: A graph has an edge from an imported symlink to its target inside the repository.
+///   Graphs of v63 are discarded. Facts do not change, so FACTS_EXTRACTION_VERSION stays 30.
+pub const CACHE_SCHEMA_VERSION: u32 = 64;
 
 /// A single key-value annotation entry in the cached format.
 ///
