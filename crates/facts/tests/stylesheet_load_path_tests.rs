@@ -299,3 +299,46 @@ fn only_a_comment_and_a_key_of_a_literal_value_are_proven_safe() {
         "// c\nexport default { [`preprocessorOptions`]: true };\n"
     ));
 }
+
+const CONTAINING_FORMS: [&str; 4] = [
+    "export default unflatten({ \"css.preprocessorOptions.scss.loadPaths.0\": \"./styles\" });\n",
+    "export default makeConfig({ preprocessorOptionsScssLoadPath: \"./styles\" });\n",
+    "const c: any = {};\nc[\"css.preprocessorOptions.scss.loadPaths\"] = \"./styles\";\nexport default unflatten(c);\n",
+    "export default { vitepreprocessorOptionsX: \"x\", css: shared };\n",
+];
+
+#[test]
+fn a_key_that_only_contains_the_name_names_preprocessor_options() {
+    for path in ["vite.unit.config.ts", "vitest.unit.config.ts"] {
+        let missed = CONTAINING_FORMS
+            .iter()
+            .filter(|source| !names_preprocessor_options(path, source))
+            .collect::<Vec<_>>();
+        assert!(missed.is_empty(), "{path} not named: {missed:?}");
+    }
+}
+
+#[test]
+fn only_the_exact_key_with_a_value_that_is_no_string_is_proven_safe() {
+    let named = |source: &str| names_preprocessor_options("vite.unit.config.ts", source);
+    for source in [
+        "export default { preprocessorOptions: false };\n",
+        "export default { 'preprocessorOptions': null };\n",
+        "export default { preprocessorOptions: 1 };\n",
+        "class K { static preprocessorOptions = 10n; }\nexport default {};\n",
+        "c.css.preprocessorOptions = true;\n",
+        "c.css['preprocessorOptions'] = 1;\n",
+    ] {
+        assert!(!named(source), "{source}");
+    }
+    for source in [
+        "export default { preprocessorOptions: './styles' };\n",
+        "export default { preprocessorOptions: 'x' };\n",
+        "c.css.preprocessorOptions = './styles';\n",
+        "c.css.preprocessorOptionsX = true;\n",
+        "c.css['preprocessorOptions.scss'] = 1;\n",
+        "export default { preprocessorOptionsX: false };\n",
+    ] {
+        assert!(named(source), "{source}");
+    }
+}

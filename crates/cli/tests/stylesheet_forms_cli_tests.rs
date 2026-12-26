@@ -903,3 +903,25 @@ fn a_longer_name_and_a_comment_with_literal_keys_give_no_warning() {
         }
     }
 }
+
+#[test]
+fn a_key_that_only_contains_the_name_gives_a_warning() {
+    let configs = [
+        "export default unflatten({ \"css.preprocessorOptions.scss.loadPaths.0\": \"./styles\" });\n",
+        "export default makeConfig({ preprocessorOptionsScssLoadPath: \"./styles\" });\n",
+        "const c: any = {};\nc[\"css.preprocessorOptions.scss.loadPaths\"] = \"./styles\";\nexport default unflatten(c);\n",
+        "export default { vitepreprocessorOptionsX: \"x\", css: shared };\n",
+        "export default { preprocessorOptions: \"./styles\" };\n",
+    ];
+    let mut misses = Vec::new();
+    for source in configs {
+        let mut files = vec![("vite.unit.config.ts", source)];
+        files.extend(STYLE_FILES);
+        for (task, warnings) in warnings_of(&files, "styles/_colors.scss") {
+            if warnings.matches("cannot read the load paths").count() != 1 {
+                misses.push(format!("{task:?} {source}: {warnings}"));
+            }
+        }
+    }
+    assert!(misses.is_empty(), "no warning in:\n{}", misses.join("\n"));
+}
