@@ -19,7 +19,7 @@ fn fixture_files() -> Vec<(String, String)> {
         ),
         (
             "tsconfig.json".into(),
-            r#"{ "compilerOptions": { "baseUrl": ".", "paths": { "@paths/*": ["src/*"] } } }"#
+            r#"{ "compilerOptions": { "baseUrl": ".", "paths": { "@paths/*": ["src/*"], "@exact": ["src/exact.ts"], "@exactjs": ["src/exactjs.js"] } } }"#
                 .into(),
         ),
         (
@@ -66,6 +66,12 @@ fn fixture_files() -> Vec<(String, String)> {
         ("src/module.mjs".into(), SOURCE.into()),
         ("src/named.ts".into(), SOURCE.into()),
         ("src/named.js".into(), SOURCE.into()),
+        ("src/exact.ts".into(), SOURCE.into()),
+        ("src/exact.js".into(), SOURCE.into()),
+        ("src/exactjs.ts".into(), SOURCE.into()),
+        ("src/exactjs.js".into(), SOURCE.into()),
+        ("src/pinned.ts".into(), SOURCE.into()),
+        ("src/pinned.js".into(), SOURCE.into()),
     ];
     for (test, specifier) in [
         ("test/literal.test.ts", "../src/literal.js"),
@@ -83,6 +89,9 @@ fn fixture_files() -> Vec<(String, String)> {
         ("test/viaalias.test.ts", "@alias/viaalias"),
         ("test/entry.test.ts", "@acme/entry"),
         ("test/subpath.test.ts", "@acme/subpath/util"),
+        ("test/exact.test.ts", "@exact"),
+        ("test/exactjs.test.ts", "@exactjs"),
+        ("test/pinned.test.ts", "@paths/pinned.js"),
     ] {
         files.push((test.into(), importer(specifier)));
     }
@@ -247,4 +256,17 @@ fn alias_and_package_imports_keep_the_typescript_edge() {
     assert_selects("src/viaalias.ts", "test/viaalias.test.ts");
     assert_selects("packages/entry/src/index.ts", "test/entry.test.ts");
     assert_selects("packages/subpath/src/util.ts", "test/subpath.test.ts");
+}
+
+#[test]
+fn tsconfig_paths_import_keeps_the_edge_that_main_resolves() {
+    assert_selects("src/exact.ts", "test/exact.test.ts");
+    assert_selects("src/exactjs.ts", "test/exactjs.test.ts");
+    assert_selects("src/pinned.ts", "test/pinned.test.ts");
+}
+
+#[test]
+fn tsconfig_paths_import_selects_on_change_of_the_javascript_file_that_the_import_names() {
+    assert_selects("src/exactjs.js", "test/exactjs.test.ts");
+    assert_selects("src/pinned.js", "test/pinned.test.ts");
 }
