@@ -256,6 +256,34 @@ impl RustResolver {
         }
     }
 
+    pub fn included_mod_declaration_alternative(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        interner: &mut Interner,
+        vfs: &dyn Vfs,
+    ) -> Option<ResolvedModule> {
+        let (inline_modules, name) = split_mod_declaration_specifier(specifier);
+        if !inline_modules.is_empty() {
+            return None;
+        }
+        let file_dir = from_file.parent()?;
+        if self.has_parent_module_file(file_dir, vfs) {
+            return None;
+        }
+        let module_dir = self.module_dir_of(from_file);
+        included_module_candidate(name, from_file, &module_dir, vfs)
+            .map(|candidate| make_source(candidate, interner))
+    }
+
+    fn has_parent_module_file(&self, dir: &Path, vfs: &dyn Vfs) -> bool {
+        let is_root_dir = |root: &Path| root.parent() == Some(dir);
+        if is_root_dir(&self.crate_root) || self.target_roots.iter().any(|root| is_root_dir(root)) {
+            return true;
+        }
+        vfs.is_file(&dir.with_extension("rs")) || vfs.is_file(&dir.join("mod.rs"))
+    }
+
     // ──────────────────────────────────────────────────────────────────────────
     // ExternCrate / ExternCrateDecl
     // ──────────────────────────────────────────────────────────────────────────

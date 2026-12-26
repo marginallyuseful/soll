@@ -1155,3 +1155,66 @@ fn a_file_that_a_wrapped_macro_include_does_not_name_does_not_select_the_invoker
         "src/sub/mod.rs",
     );
 }
+
+const INCLUDED_MOD_WITH_MODULE_FOLDER_FIXTURE: [(&str, &str); 7] = [
+    MANIFEST,
+    ("src/lib.rs", "include!(\"gen/a.rs\");\npub mod other;\n"),
+    OTHER,
+    ("src/gen/a.rs", "mod child;\n"),
+    ("src/gen/child.rs", "pub fn f() {}\n"),
+    ("src/gen/a/child.rs", "pub fn f() {}\n"),
+    ("src/unrelated.rs", "pub fn f() {}\n"),
+];
+
+#[test]
+fn a_module_that_an_included_file_declares_selects_the_including_file_when_a_module_folder_also_has_it(
+) {
+    assert_selects(
+        &INCLUDED_MOD_WITH_MODULE_FOLDER_FIXTURE,
+        "src/gen/child.rs",
+        "src/lib.rs",
+    );
+}
+
+#[test]
+fn a_module_in_the_module_folder_of_an_included_file_still_selects_the_including_file() {
+    assert_selects(
+        &INCLUDED_MOD_WITH_MODULE_FOLDER_FIXTURE,
+        "src/gen/a/child.rs",
+        "src/lib.rs",
+    );
+}
+
+const NESTED_INCLUDED_MOD_WITH_MODULE_FOLDER_FIXTURE: [(&str, &str); 8] = [
+    MANIFEST,
+    ("src/lib.rs", "pub mod m;\npub mod other;\n"),
+    OTHER,
+    ("src/m.rs", "include!(\"deep/gen/a.rs\");\n"),
+    ("src/deep/gen/a.rs", "mod child;\n"),
+    ("src/deep/gen/child.rs", "pub fn f() {}\n"),
+    ("src/deep/gen/a/child.rs", "pub fn f() {}\n"),
+    ("src/m/child.rs", "pub fn f() {}\n"),
+];
+
+#[test]
+fn a_module_that_a_nested_included_file_declares_selects_the_including_module() {
+    assert_selects(
+        &NESTED_INCLUDED_MOD_WITH_MODULE_FOLDER_FIXTURE,
+        "src/deep/gen/child.rs",
+        "src/m.rs",
+    );
+}
+
+const PLAIN_MODULE_FIXTURE: [(&str, &str); 6] = [
+    MANIFEST,
+    ("src/lib.rs", "pub mod child;\npub mod m;\npub mod other;\n"),
+    OTHER,
+    ("src/m.rs", "mod child;\n"),
+    ("src/m/child.rs", "pub fn f() {}\n"),
+    ("src/child.rs", "pub fn f() {}\n"),
+];
+
+#[test]
+fn a_sibling_file_with_the_name_of_a_module_of_a_plain_module_does_not_select_it() {
+    assert_does_not_select(&PLAIN_MODULE_FIXTURE, "src/child.rs", "src/m.rs");
+}
