@@ -1,6 +1,8 @@
 use std::path::Path;
 use std::rc::Rc;
 
+use soll_core::FileId;
+
 use crate::reducer::builtins::resolve_utils::is_script_file;
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
@@ -75,5 +77,26 @@ impl SpecifierReducer for ForImporters {
             return SpecifierResolution::Skip;
         }
         self.inner.resolve_specifier(specifier, from_file, ctx)
+    }
+
+    fn adds_edges_beside_any_resolution(&self) -> bool {
+        self.inner.adds_edges_beside_any_resolution()
+    }
+
+    fn extra_resolutions(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        ctx: &mut ReducerContext<'_>,
+    ) -> Vec<FileId> {
+        let kind = if is_script_file(from_file) {
+            ImporterKind::Script
+        } else {
+            ImporterKind::Other
+        };
+        if kind != self.kind {
+            return Vec::new();
+        }
+        self.inner.extra_resolutions(specifier, from_file, ctx)
     }
 }
