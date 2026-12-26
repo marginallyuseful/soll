@@ -237,6 +237,7 @@ impl LanguageParser for RustParser {
         let mut rust_path_overrides: HashMap<String, Vec<String>> = HashMap::new();
         let mut rust_visibility: HashMap<String, String> = HashMap::new();
         let mut declared_modules: Vec<String> = Vec::new();
+        let mut mod_cfgs: HashMap<String, Vec<Option<String>>> = HashMap::new();
 
         // Collect top-level children into a Vec so we can look back at
         // preceding siblings when processing each annotated item.
@@ -252,10 +253,7 @@ impl LanguageParser for RustParser {
             };
             match child.kind() {
                 "use_declaration" => {
-                    // Collect all attribute_item nodes that immediately precede
-                    // this declaration (contiguous backward scan stops at the
-                    // first non-attribute sibling).
-                    let attrs = collect_preceding_attributes(&top_level, idx);
+                    let attrs = outer_attributes(&top_level, idx);
 
                     // Extract the visibility modifier text if present.
                     let visibility_text = extract_visibility_text(child, source_bytes);
@@ -304,7 +302,7 @@ impl LanguageParser for RustParser {
                 }
                 "mod_item" => {
                     if let Some(body) = child.child_by_field_name("body") {
-                        let attrs = collect_preceding_attributes(&top_level, idx);
+                        let attrs = outer_attributes(&top_level, idx);
                         let name = child
                             .child_by_field_name("name")
                             .and_then(|node| node.utf8_text(source_bytes).ok());
@@ -343,7 +341,7 @@ impl LanguageParser for RustParser {
                         };
 
                         // Inspect preceding attribute_item siblings.
-                        let attrs = collect_preceding_attributes(&top_level, idx);
+                        let attrs = outer_attributes(&top_level, idx);
                         let visibility_text = extract_visibility_text(child, source_bytes);
 
                         rust_kinds.insert(
@@ -356,9 +354,10 @@ impl LanguageParser for RustParser {
                             rust_visibility.insert(name.to_owned(), vis.clone());
                         }
 
-                        if let Some(cfg_cond) = find_cfg_condition(&attrs, source_bytes) {
-                            rust_cfg.insert(name.to_owned(), cfg_cond);
-                        }
+                        mod_cfgs
+                            .entry(name.to_owned())
+                            .or_default()
+                            .push(find_cfg_condition(&attrs, source_bytes));
 
                         rust_path_overrides
                             .entry(name.to_owned())
@@ -455,6 +454,12 @@ impl LanguageParser for RustParser {
                     }
                 }
                 _ => {}
+            }
+        }
+
+        for (name, conditions) in mod_cfgs {
+            if let Some(condition) = any_condition(conditions) {
+                rust_cfg.insert(name, condition);
             }
         }
 
@@ -897,7 +902,7 @@ fn inline_mod_declarations(
             else {
                 continue;
             };
-            let attrs = collect_preceding_attributes(&items, idx);
+            let attrs = outer_attributes(&items, idx);
             let path_override = find_path_override(&attrs, source);
             match item.child_by_field_name("body") {
                 Some(inner) if path_override.is_none() => {
@@ -918,19 +923,26 @@ fn inline_mod_declarations(
     found
 }
 
-/// Collects the consecutive `attribute_item` nodes that immediately precede the
-/// item at position `idx` in `top_level`.
+fn any_condition(conditions: Vec<Option<String>>) -> Option<String> {
+    let mut distinct: Vec<String> = Vec::new();
+    for condition in conditions {
+        let condition = condition?;
+        if !distinct.contains(&condition) {
+            distinct.push(condition);
+        }
+    }
+    match distinct.len() {
+        0 => None,
+        1 => distinct.pop(),
+        _ => Some(format!("any({})", distinct.join(", "))),
+    }
+}
+
+/// Returns the outer attributes of the item at `idx` in `siblings`, in source order.
 ///
-/// Walks backward from `idx - 1`, collecting each node whose kind is
-/// `"attribute_item"` and stepping over line, block and doc comments, which
-/// rustc ignores between an attribute and its item. Stops at the first other
-/// sibling. Returns the collected attribute nodes in source order (i.e.
-/// outermost first, same order they appear in the file).
-///
-/// This reflects how tree-sitter-rust represents outer attributes: they are
-/// separate sibling nodes before the item they annotate, not sub-nodes of the
-/// item itself.
-fn collect_preceding_attributes<'tree>(
+/// tree-sitter-rust puts outer attributes before their item as sibling nodes.
+/// Line, block and doc comments between them are skipped, as rustc does.
+pub fn outer_attributes<'tree>(
     siblings: &'tree [tree_sitter::Node<'tree>],
     idx: usize,
 ) -> Vec<tree_sitter::Node<'tree>> {
