@@ -14,6 +14,7 @@ pub mod bun_config;
 /// Bundler plugin graph reduction — materializes chunk nodes and chunk→source
 /// edges from the bundler plugin snapshot into the import graph.
 pub mod bundler;
+pub mod compiled_output;
 /// CSS pipeline graph reduction — wires chunk→postcss/tailwind config edges into
 /// the import graph so config changes propagate to all affected chunks.
 pub mod css_pipeline;
@@ -29,6 +30,7 @@ pub mod external_fallback;
 pub mod file_relative;
 /// GitHub Actions action file resolution for root-relative `.github/` specifiers.
 pub mod gha;
+pub mod import_patterns;
 /// Runs one plugin reducer for the imports of script files or for the imports of other files.
 pub mod importer_split;
 /// Jest configuration graph reduction — wires config files, presets, and test
