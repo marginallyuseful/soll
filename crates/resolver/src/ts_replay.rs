@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 
 use oxc_resolver::{
     FileMetadata, FileSystem, FileSystemOs, ResolveError, ResolveOptions, ResolverGeneric,
-    TsconfigDiscovery,
+    TsconfigDiscovery, TsconfigOptions, TsconfigReferences,
 };
 use rustc_hash::FxHashSet;
 use soll_core::workspace::WorkspaceTopology;
@@ -197,6 +197,7 @@ impl RepoSnapshot {
 /// configuration files.
 pub struct TsReplay {
     resolver: ResolverGeneric<WorkspaceOverlayFs>,
+    root_config_resolver: ResolverGeneric<WorkspaceOverlayFs>,
     root: PathBuf,
     links: HashMap<PathBuf, PathBuf>,
 }
@@ -433,10 +434,19 @@ impl TsReplay {
             symlinks: true,
             ..ResolveOptions::default()
         };
+        let root_config_options = ResolveOptions {
+            tsconfig: Some(TsconfigDiscovery::Manual(TsconfigOptions {
+                config_file: root.join("tsconfig.json"),
+                references: TsconfigReferences::Disabled,
+            })),
+            ..options.clone()
+        };
         let overlay = WorkspaceOverlayFs::new(&root, topology, snapshot);
         let links = overlay.links.clone();
+        let resolver = ResolverGeneric::new_with_file_system(overlay, options);
         Some(Self {
-            resolver: ResolverGeneric::new_with_file_system(overlay, options),
+            root_config_resolver: resolver.clone_with_options(root_config_options),
+            resolver,
             root,
             links,
         })
@@ -499,12 +509,28 @@ impl TsReplay {
     ///
     /// A relative `from_file` is taken relative to the repository root.
     pub fn resolve(&self, from_file: &Path, specifier: &str) -> ReplayOutcome {
+        self.resolve_with(&self.resolver, from_file, specifier)
+    }
+
+    pub fn resolve_with_root_config(&self, from_file: &Path, specifier: &str) -> Option<PathBuf> {
+        match self.resolve_with(&self.root_config_resolver, from_file, specifier) {
+            ReplayOutcome::File(path) => Some(path),
+            _ => None,
+        }
+    }
+
+    fn resolve_with(
+        &self,
+        resolver: &ResolverGeneric<WorkspaceOverlayFs>,
+        from_file: &Path,
+        specifier: &str,
+    ) -> ReplayOutcome {
         let from = if from_file.is_absolute() {
             from_file.to_path_buf()
         } else {
             self.root.join(from_file)
         };
-        let resolution = match self.resolver.resolve_dts(&from, specifier) {
+        let resolution = match resolver.resolve_dts(&from, specifier) {
             Ok(resolution) => resolution,
             Err(error) if is_nothing_found(&error) => return ReplayOutcome::NotFound,
             Err(error) => {
@@ -754,6 +780,41 @@ mod tests {
         assert_eq!(
             replay.resolve(Path::new("src/a.ts"), "@app/b"),
             ReplayOutcome::File(root.join("src/b.ts"))
+        );
+    }
+
+    #[test]
+    fn resolve_with_root_config_uses_the_paths_of_the_root_tsconfig() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let root_config = r#"{"compilerOptions":{"paths":{"@app/*":["./src/*"]}}}"#;
+        let snapshot = Arc::new(RepoSnapshot::new(
+            &root,
+            ["tsconfig.json", "app/tsconfig.json", "app/a.ts", "src/b.ts"],
+            |path| match path.strip_prefix(&root).ok().and_then(Path::to_str) {
+                Some("tsconfig.json") => Ok(root_config.to_owned()),
+                Some("app/tsconfig.json") => Ok("{}".to_owned()),
+                _ => Err(io::ErrorKind::NotFound.into()),
+            },
+        ));
+        let replay = TsReplay::new(
+            &root,
+            &WorkspaceTopology::new(root.clone(), Vec::new()),
+            snapshot,
+        )
+        .unwrap();
+
+        assert_eq!(
+            replay.resolve(Path::new("app/a.ts"), "@app/b"),
+            ReplayOutcome::NotFound
+        );
+        assert_eq!(
+            replay.resolve_with_root_config(Path::new("app/a.ts"), "@app/b"),
+            Some(root.join("src/b.ts"))
+        );
+        assert_eq!(
+            replay.resolve_with_root_config(Path::new("app/a.ts"), "@app/missing"),
+            None
         );
     }
 
