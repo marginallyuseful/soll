@@ -163,7 +163,7 @@ const COMMAND_CALLS: [&str; 7] = [
 
 const TYPE_CHECKERS: [&str; 3] = ["tsc", "tsgo", "vue-tsc"];
 
-const PLAYWRIGHT_PACKAGE_PREFIX: &str = "@playwright/";
+const PLAYWRIGHT_MARKER: &str = "playwright/";
 
 const UNKNOWN: char = '\u{0}';
 
@@ -353,7 +353,7 @@ impl<'a> Visit<'a> for SnapshotConfigVisitor {
 
 fn collect_helper_kinds(source: &str, program: &Program<'_>, output: &mut CollectorOutput) {
     if !MATCHER_MARKERS.iter().any(|marker| source.contains(marker))
-        && !source.contains(PLAYWRIGHT_PACKAGE_PREFIX)
+        && !source.contains(PLAYWRIGHT_MARKER)
     {
         return;
     }
@@ -434,7 +434,10 @@ impl InputVisitor {
     }
 
     fn note_playwright(&mut self, module: &str) {
-        if module.starts_with(PLAYWRIGHT_PACKAGE_PREFIX) {
+        if module.starts_with("@playwright/")
+            || module == "playwright/test"
+            || module.starts_with("playwright/test/")
+        {
             self.kinds.insert(PLAYWRIGHT_IMPORT.to_string());
         }
     }

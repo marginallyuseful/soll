@@ -819,3 +819,19 @@ fn regular_expression_in_a_variable_is_no_process_call() {
         );
     }
 }
+
+#[test]
+fn spec_that_imports_the_playwright_test_entry_keeps_the_images() {
+    for call in ["toMatchSnapshot()", "toMatchSnapshot(\"home.png\")"] {
+        let source = fixture_spec("playwright/test", call);
+        assert_selects(
+            &[
+                ("playwright.config.ts", SHOT_CONFIG),
+                ("e2e/a.spec.ts", &source),
+                ("shots/home.png", "x"),
+            ],
+            "shots/home.png",
+            "e2e/a.spec.ts",
+        );
+    }
+}
