@@ -251,7 +251,14 @@ fn a_changed_lib_path_takes_effect_on_the_next_run() {
 }
 
 fn reads_of_use_lines(prefix: &str, references: usize, lib_path: &str) -> (usize, Vec<String>) {
-    let mut inner = disk(lib_path);
+    reads_of_use_lines_on(disk(lib_path), prefix, references)
+}
+
+fn reads_of_use_lines_on(
+    mut inner: MemoryFs,
+    prefix: &str,
+    references: usize,
+) -> (usize, Vec<String>) {
     let mut interner = Interner::new();
     let mut facts = FactsMap::new();
     let mut calls: Vec<(String, String)> = Vec::new();
@@ -259,7 +266,12 @@ fn reads_of_use_lines(prefix: &str, references: usize, lib_path: &str) -> (usize
         let path = format!("app/tests/t{file}.rs");
         inner.add_file(&format!("/p/{path}"), "");
         let kinds: HashMap<String, String> = (0..PER_FILE)
-            .map(|line| (format!("{prefix}::f{file}_{line}"), "ExternCrate".to_string()))
+            .map(|line| {
+                (
+                    format!("{prefix}::f{file}_{line}"),
+                    "ExternCrate".to_string(),
+                )
+            })
             .collect();
         let rel = RootRelativePath::new(path.clone());
         let file_id = FileId::from_root_relative(&rel, &mut interner);
@@ -278,7 +290,11 @@ fn reads_of_use_lines(prefix: &str, references: usize, lib_path: &str) -> (usize
             },
             annotations,
         });
-        calls.extend(kinds.into_keys().map(|specifier| (specifier, format!("/p/{path}"))));
+        calls.extend(
+            kinds
+                .into_keys()
+                .map(|specifier| (specifier, format!("/p/{path}"))),
+        );
     }
     let vfs = CountingFs {
         inner,
@@ -361,4 +377,15 @@ fn a_changed_lib_path_takes_effect_for_the_use_lines_of_the_next_reducer() {
     assert!(first.iter().any(|path| path == "shared/lib/entry.rs"));
     assert!(second.iter().any(|path| path == "shared/other/entry.rs"));
     assert!(!second.iter().any(|path| path == "shared/lib/entry.rs"));
+}
+
+#[test]
+fn the_literal_entry_on_disk_comes_first_for_use_lines_and_needs_no_manifest_read() {
+    let mut inner = disk("lib/entry.rs");
+    inner.add_file("/p/shared/src/lib.rs", "");
+    let (reads, resolved) = reads_of_use_lines_on(inner, "shared", FEW);
+    assert!(resolved.iter().any(|path| path == "shared/src/lib.rs"));
+    assert!(!resolved.iter().any(|path| path == "shared/lib/entry.rs"));
+    let (all_reads, _) = reads_of_use_lines("shared", FEW, "lib/entry.rs");
+    assert!(reads < all_reads, "reads {reads} against {all_reads}");
 }

@@ -594,7 +594,9 @@ impl RustReducer {
         if request.kind == RustImportKind::SuperRelative {
             let main = self.main_candidate(request, ctx);
             if let Some(candidate) = main.as_ref().or(candidates.first()) {
-                if let Some(file_id) = super_target_of_main(request, &self.lib_entries, candidate, ctx) {
+                if let Some(file_id) =
+                    super_target_of_main(request, &self.lib_entries, candidate, ctx)
+                {
                     if !found.contains(&file_id) {
                         found.push(file_id);
                     }
@@ -611,7 +613,9 @@ impl RustReducer {
         {
             let main = self.main_candidate(request, ctx);
             for candidate in main.iter().chain(&candidates) {
-                if let Some(file_id) = included_mod_alternative(request, &self.lib_entries, candidate, ctx) {
+                if let Some(file_id) =
+                    included_mod_alternative(request, &self.lib_entries, candidate, ctx)
+                {
                     if !found.contains(&file_id) {
                         found.push(file_id);
                     }
