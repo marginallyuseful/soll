@@ -1211,6 +1211,206 @@ fn a_call_through_the_library_name_of_a_package_keeps_the_member() {
     assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
 }
 
+fn library_name_reader(head: &str, body: &str, extra: &[(&str, &str)]) -> Vec<(String, String)> {
+    let source =
+        format!("{head}\n\n#[test]\nfn r() {{\n    let paths = {LOCK_PATH};\n    {body}\n}}{TEST}");
+    let mut changes = vec![
+        (
+            "c/Cargo.toml",
+            package("c", "0.1.0", "[dependencies]\nrust-crypto = \"1\"\n"),
+        ),
+        (
+            "Cargo.lock",
+            lock(
+                &[
+                    ("a", "0.1.0", &[]),
+                    ("b", "0.1.0", &["a"]),
+                    ("c", "0.1.0", &["rust-crypto"]),
+                ],
+                &[("rust-crypto", "1.0.0", "1")],
+            ),
+        ),
+        ("c/src/lib.rs", source),
+    ];
+    changes.extend(extra.iter().map(|(path, text)| (*path, text.to_string())));
+    let borrowed: Vec<(&str, &str)> = changes
+        .iter()
+        .map(|(path, text)| (*path, text.as_str()))
+        .collect();
+    with(workspace(), &borrowed)
+}
+
+const LIBRARY_NAME_LOOP: &str = "for p in paths {\n        crypto::slurp(p);\n    }";
+const LEADING_LIBRARY_NAME_LOOP: &str = "for p in paths {\n        ::crypto::slurp(p);\n    }";
+
+#[test]
+fn a_leading_separator_call_of_a_library_name_keeps_the_member_when_a_module_has_the_name() {
+    let files = library_name_reader("mod crypto {}", LEADING_LIBRARY_NAME_LOOP, &[]);
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_leading_separator_call_of_a_library_name_keeps_the_member_when_another_file_has_the_module() {
+    let files = library_name_reader(
+        "mod m;",
+        LEADING_LIBRARY_NAME_LOOP,
+        &[("c/src/m.rs", "mod crypto {}\n")],
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_call_of_a_library_name_keeps_the_member_when_another_file_imports_another_item_of_that_name() {
+    let files = library_name_reader(
+        "mod m;",
+        LIBRARY_NAME_LOOP,
+        &[("c/src/m.rs", "use crate::n::crypto;\n")],
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_call_of_a_library_name_keeps_the_member_when_another_file_renames_an_import_to_that_name() {
+    let files = library_name_reader(
+        "mod m;",
+        LIBRARY_NAME_LOOP,
+        &[("c/src/m.rs", "use std::fmt::Write as crypto;\n")],
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_call_of_a_library_name_keeps_the_member_when_another_file_imports_the_crate() {
+    let files = library_name_reader(
+        "mod m;",
+        LIBRARY_NAME_LOOP,
+        &[("c/src/m.rs", "use crypto;\n")],
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_call_of_a_library_name_keeps_the_member_when_an_inner_module_renames_an_import_to_that_name() {
+    let files = library_name_reader(
+        "mod m {\n    use std::fmt::Write as crypto;\n}",
+        LIBRARY_NAME_LOOP,
+        &[],
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_call_of_a_library_name_does_not_keep_the_member_when_the_same_module_has_the_name() {
+    let files = library_name_reader(
+        "mod crypto {\n    pub fn slurp(_: &str) {}\n}",
+        LIBRARY_NAME_LOOP,
+        &[],
+    );
+    assert_dropped_in_both_tasks(files, "c/src/lib.rs");
+}
+
+#[test]
+fn a_call_of_a_library_name_does_not_keep_the_member_when_an_import_of_the_file_has_the_name() {
+    let files = library_name_reader(
+        "use std::fmt::Write as crypto;",
+        "for p in paths {\n        let _ = crypto::write_str;\n        let _ = p;\n    }",
+        &[],
+    );
+    assert_dropped_in_both_tasks(files, "c/src/lib.rs");
+}
+
+#[test]
+fn a_precise_capture_before_a_registry_call_keeps_the_member() {
+    let files = registry_reader(
+        "use registry_dep::slurp;\n\nfn f<'a>(p: &'a str) -> impl Sized + use<'a> {\n    slurp(p)\n}",
+        "for p in paths {\n        let _ = f(p);\n    }",
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_precise_capture_before_a_qualified_registry_call_keeps_the_member() {
+    let files = registry_reader(
+        "fn f<'a>(p: &'a str) -> impl Sized + use<'a> {\n    registry_dep::slurp(p)\n}",
+        "for p in paths {\n        let _ = f(p);\n    }",
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_precise_capture_before_a_std_read_keeps_the_member() {
+    assert_std_reader_kept(
+        "use std::fs::read_to_string;\n\nfn f<'a>(p: &'a str) -> impl Sized + use<'a> {\n    read_to_string(p)\n}",
+        "for p in paths {\n        let _ = f(p);\n    }",
+    );
+}
+
+#[test]
+fn a_precise_capture_without_a_read_does_not_keep_the_member() {
+    let files = registry_reader_workspace(
+        "use registry_dep::slurp;\n\nfn f<'a>(p: &'a str) -> impl Sized + use<'a> {\n    p.len()\n}\n\n#[test]\nfn r() {\n    assert!(slurp(\"data.txt\").is_empty());\n}\n",
+        &[],
+    );
+    assert_dropped_in_both_tasks(files, "c/src/lib.rs");
+}
+
+fn glob_reader(build: &str, lib: &str) -> Vec<(String, String)> {
+    let mut files = registry_reader_workspace(&format!("{lib}\n#[test]\nfn r() {{}}\n"), &[]);
+    files = with(
+        files,
+        &[(
+            "c/Cargo.toml",
+            &package("c", "0.1.0", "[build-dependencies]\nregistry_dep = \"1\"\n"),
+        )],
+    );
+    with(files, &[("c/build.rs", build)])
+}
+
+#[test]
+fn a_build_script_that_globs_the_manifests_of_the_parent_keeps_the_member() {
+    let files = glob_reader(
+        "fn main() {\n    registry_dep::glob(\"../Cargo.*\");\n}\n",
+        "",
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_build_script_that_globs_the_lock_files_of_the_parent_keeps_the_member() {
+    let files = glob_reader(
+        "fn main() {\n    registry_dep::glob(\"../*.lock\");\n}\n",
+        "",
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_build_script_that_globs_every_file_of_the_parent_keeps_the_member() {
+    let files = glob_reader(
+        "fn main() {\n    registry_dep::glob(\"../*\");\n}\n",
+        "",
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_test_that_globs_the_manifests_of_the_parent_keeps_the_member() {
+    let files = registry_reader_workspace(
+        "#[test]\nfn r() {\n    registry_dep::glob(\"../Cargo.*\");\n}\n",
+        &[],
+    );
+    assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
+}
+
+#[test]
+fn a_build_script_that_globs_source_files_does_not_keep_the_member() {
+    let files = glob_reader(
+        "fn main() {\n    registry_dep::glob(\"src/*.rs\");\n    registry_dep::glob(\"*\");\n}\n",
+        "",
+    );
+    assert_dropped_in_both_tasks(files, "c/src/lib.rs");
+}
+
 #[test]
 fn an_imported_read_after_a_slice_range_operator_keeps_the_member() {
     assert_std_reader_kept(
