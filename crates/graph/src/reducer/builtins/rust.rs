@@ -58,7 +58,7 @@ const RUST_PATH_OVERRIDE: AnnotationKey<HashMap<String, Vec<String>>> =
 #[derive(Debug)]
 pub(super) struct CrateInfo {
     /// Absolute path to the crate's directory.
-    crate_dir: PathBuf,
+    pub(super) crate_dir: PathBuf,
 
     /// `true` for a package that is not a workspace member.
     ///
@@ -264,7 +264,7 @@ impl MainLookup {
     }
 }
 
-fn topology_with_member_packages(
+pub(super) fn topology_with_member_packages(
     root: &Path,
     topology: &WorkspaceTopology,
     vfs: &dyn soll_core::Vfs,

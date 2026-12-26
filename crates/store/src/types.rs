@@ -111,13 +111,17 @@ use serde::{Deserialize, Serialize};
 ///   of a package outside a root Cargo workspace resolves the path dependencies of its own
 ///   manifest, also in a target table, in `[build-dependencies]` and through
 ///   `workspace = true`. Facts and graphs of v46 are discarded.
-/// - v49: A Rust path to an item of the crate root, of the root of a `main.rs` tree or of the parent
+/// - v49: A Rust file of a root package that a workspace table does not list as `.` in its
+///   members gets path edges. Graphs of v48 are discarded.
+/// - v50: A Rust path to an item of the crate root, of the root of a `main.rs` tree or of the parent
 ///   module has an edge to the file that declares the item, after the probe of the module file
 ///   finds no file. A top-level `use super::item` has the same edge. The edge to a crate root is
-///   left out only when the module tree of that root is readable and lacks the file. A
-///   `rust.tree_items` fact has the file modules, the nested modules and the item macro calls of a
-///   Rust file. Facts and graphs of v48 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 49;
+///   left out only when the module tree of that root is readable and one tree has the file. A
+///   tree is unreadable when it has an item macro call, an `include!`, a `mod x;` in a block or an
+///   inline module, or an attribute that is not built in. A `rust.tree_items` fact has these
+///   items of a Rust file. A `#[path]` or `#[cfg_attr(.., path = ..)]` attribute with a raw
+///   string gives a module edge. Facts and graphs of v49 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 50;
 
 /// A single key-value annotation entry in the cached format.
 ///
