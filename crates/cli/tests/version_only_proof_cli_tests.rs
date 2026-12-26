@@ -1386,10 +1386,7 @@ fn a_build_script_that_globs_the_lock_files_of_the_parent_keeps_the_member() {
 
 #[test]
 fn a_build_script_that_globs_every_file_of_the_parent_keeps_the_member() {
-    let files = glob_reader(
-        "fn main() {\n    registry_dep::glob(\"../*\");\n}\n",
-        "",
-    );
+    let files = glob_reader("fn main() {\n    registry_dep::glob(\"../*\");\n}\n", "");
     assert_kept_in_both_tasks(files, &["c/src/lib.rs"]);
 }
 

@@ -224,6 +224,14 @@ const WALKERS: &[&str] = &[
     "WalkBuilder",
 ];
 
+const KEYWORDS: &[&str] = &[
+    "as", "async", "await", "break", "const", "continue", "dyn", "else", "enum", "extern", "false",
+    "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref",
+    "return", "static", "struct", "trait", "true", "type", "unsafe", "use", "where", "while",
+    "abstract", "become", "box", "do", "final", "gen", "macro", "override", "priv", "try",
+    "typeof", "unsized", "virtual", "yield",
+];
+
 const SKIPPED_DIRECTORIES: &[&str] = &["target", "node_modules"];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -269,7 +277,9 @@ impl Tokens {
                 Token::Punct(text) if matches!(text.as_str(), ")" | "]" | "}") => {
                     stack.pop();
                 }
-                Token::Ident(word) if word == "use" => in_use = true,
+                Token::Ident(word) if word == "use" => {
+                    in_use = !is_punct(items.get(index + 1), "<");
+                }
                 _ => {}
             }
         }
@@ -345,7 +355,12 @@ fn lex(text: &str) -> Lexed {
                     end += 1;
                 }
                 index = end;
-                chars[raw_start..end].iter().collect()
+                let raw: String = chars[raw_start..end].iter().collect();
+                if KEYWORDS.contains(&raw.as_str()) {
+                    format!("r#{raw}")
+                } else {
+                    raw
+                }
             } else {
                 word
             };
@@ -696,18 +711,87 @@ fn is_proven(usage: &Use, dependencies: &BTreeSet<String>) -> bool {
     })
 }
 
+fn wildcard_pattern(base: &str) -> Vec<char> {
+    let chars: Vec<char> = base.chars().collect();
+    let mut pattern = Vec::new();
+    let mut index = 0;
+    while index < chars.len() {
+        let close = match chars[index] {
+            '[' => Some((']', '?', false)),
+            '{' => Some(('}', '*', true)),
+            _ => None,
+        };
+        let group = close.and_then(|(end, stands_for, needs_comma)| {
+            let offset = chars[index..].iter().position(|c| *c == end)?;
+            let inner = &chars[index + 1..index + offset];
+            (!needs_comma || inner.contains(&',')).then_some((index + offset, stands_for))
+        });
+        match group {
+            Some((end, stands_for)) => {
+                pattern.push(stands_for);
+                index = end + 1;
+            }
+            None => {
+                pattern.push(chars[index]);
+                index += 1;
+            }
+        }
+    }
+    pattern
+}
+
+fn matches_pattern(pattern: &[char], name: &str) -> bool {
+    let name: Vec<char> = name.chars().collect();
+    let mut reached = vec![false; name.len() + 1];
+    reached[0] = true;
+    for symbol in pattern {
+        let mut next = vec![false; name.len() + 1];
+        if *symbol == '*' {
+            let mut open = false;
+            for (at, slot) in next.iter_mut().enumerate() {
+                open |= reached[at];
+                *slot = open;
+            }
+        } else {
+            for at in 0..name.len() {
+                next[at + 1] = reached[at] && (*symbol == '?' || *symbol == name[at]);
+            }
+        }
+        reached = next;
+    }
+    reached[name.len()]
+}
+
+fn names_by_pattern(value: &str, base: &str) -> Option<(bool, bool)> {
+    if !base.contains(['*', '?', '[', '{']) {
+        return None;
+    }
+    let pattern = wildcard_pattern(base);
+    let literal = pattern.iter().any(|c| !matches!(c, '*' | '?'));
+    if !pattern.iter().any(|c| matches!(c, '*' | '?')) || (!literal && !value.contains("..")) {
+        return None;
+    }
+    Some((
+        matches_pattern(&pattern, "Cargo.lock"),
+        matches_pattern(&pattern, "Cargo.toml"),
+    ))
+}
+
 fn string_reader(value: &str) -> Option<(&'static str, bool)> {
     if value.starts_with("CARGO_PKG_VERSION") || value.ends_with("CARGO_PKG_") {
         return Some(("a CARGO_PKG_VERSION variable name", false));
     }
     let base = value.rsplit('/').next().unwrap_or(value);
-    if base == "Cargo.lock" || (base == "Cargo.toml" && value.contains("..")) {
+    let pattern = names_by_pattern(value, base);
+    let lock = base == "Cargo.lock" || pattern.is_some_and(|names| names.0);
+    let manifest = base == "Cargo.toml" || pattern.is_some_and(|names| names.1);
+    if lock || (manifest && value.contains("..")) {
         return Some((
             "a path of the lock file or of a manifest outside the member",
             true,
         ));
     }
-    if base == "Cargo.toml" {
+    if manifest {
         return Some(("a path that ends in Cargo.toml", false));
     }
     if value == "CARGO" {
@@ -994,6 +1078,13 @@ fn is_item_keyword(word: &str) -> bool {
     )
 }
 
+fn is_raw_const(tokens: &[Token], index: usize) -> bool {
+    index >= 3
+        && ident(tokens.get(index - 1)) == Some("const")
+        && ident(tokens.get(index - 2)) == Some("raw")
+        && is_punct(tokens.get(index - 3), "&")
+}
+
 fn is_method_dot(tokens: &[Token], index: usize) -> bool {
     index >= 1
         && is_punct(tokens.get(index - 1), ".")
@@ -1133,10 +1224,47 @@ fn cannot_read_a_file(path: &[String]) -> bool {
 }
 
 #[derive(Default)]
+struct Scopes {
+    names: BTreeMap<String, Vec<Option<usize>>>,
+    glob: bool,
+}
+
+impl Scopes {
+    fn hides(&self, tokens: &Tokens, index: usize, name: &str) -> bool {
+        let Some(places) = self.names.get(name) else {
+            return false;
+        };
+        places.iter().any(|place| {
+            let mut cursor = enclosing_open(tokens, index);
+            loop {
+                if cursor == *place {
+                    return true;
+                }
+                let Some(open) = cursor else {
+                    return false;
+                };
+                if is_module_open(tokens, open) {
+                    return false;
+                }
+                cursor = enclosing_open(tokens, open);
+            }
+        })
+    }
+}
+
+fn is_module_open(tokens: &[Token], open: usize) -> bool {
+    open >= 2
+        && is_punct(tokens.get(open), "{")
+        && ident(tokens.get(open - 1)).is_some()
+        && ident(tokens.get(open - 2)) == Some("mod")
+}
+
+#[derive(Default)]
 struct UseNames {
     bound: BTreeMap<String, String>,
     unresolved: bool,
     exported: bool,
+    scopes: Scopes,
 }
 
 fn is_public_use(tokens: &[Token], index: usize) -> bool {
@@ -1153,7 +1281,7 @@ fn is_public_use(tokens: &[Token], index: usize) -> bool {
 }
 
 fn is_use_start(tokens: &[Token], index: usize) -> bool {
-    if ident(tokens.get(index)) != Some("use") {
+    if ident(tokens.get(index)) != Some("use") || is_punct(tokens.get(index + 1), "<") {
         return false;
     }
     match index.checked_sub(1).and_then(|before| tokens.get(before)) {
@@ -1164,8 +1292,20 @@ fn is_use_start(tokens: &[Token], index: usize) -> bool {
     }
 }
 
-fn use_names(tokens: &[Token]) -> UseNames {
+fn use_names(tokens: &Tokens) -> UseNames {
     let mut names = UseNames::default();
+    for (index, window) in tokens.windows(2).enumerate() {
+        if let [Token::Ident(keyword), Token::Ident(name)] = window {
+            if matches!(keyword.as_str(), "mod" | "enum") {
+                names
+                    .scopes
+                    .names
+                    .entry(normalized(name))
+                    .or_default()
+                    .push(enclosing_open(tokens, index));
+            }
+        }
+    }
     for index in 0..tokens.len() {
         if !is_use_start(tokens, index) {
             continue;
@@ -1184,6 +1324,16 @@ fn use_names(tokens: &[Token]) -> UseNames {
         for mut leaf in leaves {
             if leaf.path.len() > 1 && leaf.path.last().is_some_and(|last| last == "self") {
                 leaf.path.pop();
+            }
+            if leaf.glob {
+                names.scopes.glob = true;
+            } else if let Some(bound) = leaf.alias.clone().or_else(|| leaf.path.last().cloned()) {
+                names
+                    .scopes
+                    .names
+                    .entry(normalized(&bound))
+                    .or_default()
+                    .push(enclosing_open(tokens, index));
             }
             if leaf.glob {
                 let module = leaf
@@ -1235,10 +1385,10 @@ fn mentions_unresolved_file_name(tokens: &Tokens, bound: &BTreeMap<String, Strin
             continue;
         };
         let declared = is_method_dot(tokens, index)
-            || matches!(
+            || (matches!(
                 index.checked_sub(1).and_then(|before| tokens.get(before)),
                 Some(Token::Ident(word)) if is_item_keyword(word)
-            );
+            ) && !is_raw_const(tokens, index));
         if declared || is_inside_use(tokens, index) {
             continue;
         }
@@ -1291,7 +1441,8 @@ fn file_mention(
     if matches!(before, Some(Token::Ident(word)) if matches!(
         word.as_str(),
         "fn" | "let" | "mut" | "struct" | "enum" | "mod" | "trait" | "type" | "const" | "static" | "as"
-    )) {
+    )) && !is_raw_const(tokens, index)
+    {
         return None;
     }
     let (segments, after) = path_at(tokens, index);
@@ -1462,33 +1613,6 @@ fn local_names(tokens: &[Token]) -> BTreeSet<String> {
         .collect()
 }
 
-fn member_local_names(tokens: &Tokens) -> BTreeSet<String> {
-    let mut names = local_names(tokens);
-    for index in 0..tokens.len() {
-        if !is_use_start(tokens, index) {
-            continue;
-        }
-        let end = tokens[index..]
-            .iter()
-            .position(|token| is_punct(Some(token), ";"))
-            .map_or(tokens.len(), |offset| index + offset);
-        let mut leaves = Vec::new();
-        let mut cursor = index + 1;
-        if !parse_use_tree(tokens, &mut cursor, end, Vec::new(), &mut leaves) {
-            continue;
-        }
-        for mut leaf in leaves {
-            if leaf.path.len() > 1 && leaf.path.last().is_some_and(|last| last == "self") {
-                leaf.path.pop();
-            }
-            if let Some(bound) = leaf.alias.or_else(|| leaf.path.last().cloned()) {
-                names.insert(normalized(&bound));
-            }
-        }
-    }
-    names
-}
-
 fn is_external_root(root: &str, members: &BTreeSet<String>, local: &BTreeSet<String>) -> bool {
     let root = normalized(root);
     !NOT_EXTERNAL_ROOTS.contains(&root.as_str())
@@ -1653,7 +1777,7 @@ fn is_leading_separator(tokens: &[Token], index: usize) -> bool {
 fn external_function_reference(
     tokens: &Tokens,
     imports: &ExternalImports,
-    local: &BTreeSet<String>,
+    scopes: &Scopes,
     workspace: &WorkspaceNames,
 ) -> Option<String> {
     let WorkspaceNames {
@@ -1685,22 +1809,27 @@ fn external_function_reference(
             continue;
         };
         let before = index.checked_sub(1).and_then(|before| tokens.get(before));
-        let declared = matches!(before, Some(Token::Ident(word)) if is_item_keyword(word));
+        let declared = matches!(before, Some(Token::Ident(word)) if is_item_keyword(word))
+            && !is_raw_const(tokens, index);
         if is_method_dot(tokens, index) || declared || is_inside_use(tokens, index) {
             continue;
         }
         let imported = imports.bound.contains_key(name);
         let separated = is_punct(tokens.get(index + 1), "::");
         let leading = is_leading_separator(tokens, index);
-        let known_root = roots.contains(&normalized(name))
-            && (leading || is_external_root(name, members, local));
+        let root = normalized(name);
+        let hidden =
+            || scopes.hides(tokens, index, &root) || (scopes.glob && locals.contains(&root));
+        let known_root = roots.contains(&root)
+            && (leading || is_external_root(name, members, &BTreeSet::new()) && !hidden());
         let unknown_root = lib_unknown
             && separated
             && is_path_start(tokens, index)
             && name.chars().next().is_some_and(char::is_lowercase)
             && !is_primitive_root(name)
-            && is_external_root(name, members, locals)
-            && !roots.contains(&normalized(name));
+            && is_external_root(name, members, &BTreeSet::new())
+            && (leading || !hidden())
+            && !roots.contains(&root);
         let qualified = separated && (imports.roots.contains(name) || known_root || unknown_root);
         if !imported && !qualified {
             continue;
@@ -1824,7 +1953,7 @@ fn unproven_reference(
     }
     let local = local_names(tokens);
     let imports = external_imports(tokens, workspace.members, &local, workspace.dependencies);
-    external_function_reference(tokens, &imports, &local, workspace)
+    external_function_reference(tokens, &imports, &names.scopes, workspace)
         .map(|reason| format!("{shown} {reason}"))
 }
 
@@ -1980,9 +2109,9 @@ pub fn version_readers(
         .collect();
     let bound: BTreeMap<String, String> =
         uses.iter().flat_map(|names| names.bound.clone()).collect();
-    let locals: BTreeSet<String> = lexed
+    let locals: BTreeSet<String> = uses
         .iter()
-        .flat_map(|(_, lexed)| member_local_names(&lexed.tokens))
+        .flat_map(|names| names.scopes.names.keys().cloned())
         .collect();
     let workspace = WorkspaceNames {
         members: &members,
