@@ -134,7 +134,7 @@ fn dependency_targets(
 }
 
 #[allow(deprecated)]
-fn override_targets(
+pub(crate) fn override_targets(
     root_manifest: &Manifest,
     root: &Path,
     vfs: &dyn Vfs,

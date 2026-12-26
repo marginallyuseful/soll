@@ -4,7 +4,11 @@ use std::process;
 
 use soll_core::path::normalize_path;
 use soll_core::vfs::OsFs;
+use soll_discovery::cargo::cargo_member_dirs;
 use soll_discovery::cargo_dependents::cargo_dependents;
+use soll_discovery::cargo_selection::{
+    cargo_findings, is_cargo_dependency_file, CargoFinding, CargoSelection,
+};
 use soll_lockfile::manifest::{Deopt, DeoptScope, ManifestKind};
 
 /// Resolves the set of changed external packages by auto-detecting
@@ -37,13 +41,73 @@ pub fn resolve_changed_packages(
             // The input `p` is root-relative; join with root to read from disk.
             std::fs::read_to_string(root.join(p)).ok()
         };
-        let resolution =
-            soll_lockfile::manifest::resolve_manifest_changes(changed, &read_base, &read_current);
+        let (cargo_paths, other_paths): (Vec<PathBuf>, Vec<PathBuf>) = changed
+            .iter()
+            .cloned()
+            .partition(|path| is_cargo_dependency_file(path));
+        let resolution = soll_lockfile::manifest::resolve_manifest_changes(
+            &other_paths,
+            &read_base,
+            &read_current,
+        );
         changed_packages.extend(resolution.changed_packages);
         deopts.extend(widen_to_cargo_dependents(resolution.deopts, root));
+        if !cargo_paths.is_empty() {
+            let findings = cargo_findings(root, &OsFs, &cargo_paths, &read_base);
+            deopts.extend(deopts_of_findings(findings, root));
+        }
     }
 
     (changed_packages, deopts)
+}
+
+fn deopts_of_findings(findings: Vec<CargoFinding>, root: &Path) -> Vec<Deopt> {
+    let root = normalize_path(root);
+    let other_members = || -> Vec<String> {
+        cargo_member_dirs(&root, &OsFs)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|dir| dir.strip_prefix(&root).ok())
+            .filter(|relative| !relative.as_os_str().is_empty())
+            .map(|relative| relative.display().to_string())
+            .collect()
+    };
+    let mut deopts = Vec::new();
+    for finding in findings {
+        let kind = if finding
+            .path
+            .file_name()
+            .is_some_and(|name| name == "Cargo.lock")
+        {
+            ManifestKind::CargoLock
+        } else {
+            ManifestKind::CargoToml
+        };
+        let make = |scope: DeoptScope| Deopt {
+            reason: finding.reason.clone(),
+            path: finding.path.display().to_string(),
+            scope,
+            kind,
+            precise: false,
+        };
+        match &finding.selection {
+            CargoSelection::All => deopts.push(make(DeoptScope::Workspace)),
+            CargoSelection::Dirs(dirs) => {
+                for dir in dirs {
+                    match dir.strip_prefix(&root) {
+                        Ok(relative) if relative.as_os_str().is_empty() => {
+                            deopts.push(make(DeoptScope::RootPackage(other_members())));
+                        }
+                        Ok(relative) => {
+                            deopts.push(make(DeoptScope::Package(relative.display().to_string())));
+                        }
+                        Err(_) => deopts.push(make(DeoptScope::Workspace)),
+                    }
+                }
+            }
+        }
+    }
+    deopts
 }
 
 fn widen_to_cargo_dependents(deopts: Vec<Deopt>, root: &Path) -> Vec<Deopt> {

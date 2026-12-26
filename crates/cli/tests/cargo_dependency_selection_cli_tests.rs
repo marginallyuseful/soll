@@ -4,7 +4,7 @@ mod fixture;
 use std::collections::BTreeSet;
 use std::process::Command;
 
-use fixture::{changed_paths, edit, repository, test_file, Edit, PACKAGES};
+use fixture::{changed_paths, edit, repository_without, test_file, Edit, PACKAGES};
 
 struct Outcome {
     packages: BTreeSet<&'static str>,
@@ -12,7 +12,11 @@ struct Outcome {
 }
 
 fn run(edits: &[Edit]) -> Outcome {
-    let repository = repository(None, edits);
+    run_without(&[], edits)
+}
+
+fn run_without(omit: &[&str], edits: &[Edit]) -> Outcome {
+    let repository = repository_without(None, omit, edits);
     let mut command = Command::new(env!("CARGO_BIN_EXE_soll"));
     command.args(["affected", "--task", "test"]);
     for path in changed_paths(edits) {
@@ -507,4 +511,47 @@ fn rule4_control_a_package_table_change_of_a_member_selects_the_member_and_its_d
         &[edit(COREL, "edition = \"2021\"", "edition = \"2024\"")],
         &["app", "corelib"],
     );
+}
+
+fn selects_without_lock(edits: &[Edit], expected: &[&str]) {
+    let outcome = run_without(&["Cargo.lock"], edits);
+    let expected: BTreeSet<&str> = expected.iter().copied().collect();
+    assert_eq!(outcome.packages, expected, "reasons: {:?}", outcome.reasons);
+}
+
+#[test]
+fn rule2_without_a_lock_a_requirement_selects_the_members_that_declare_it_or_depend_on_one() {
+    selects_without_lock(
+        &[edit(COREL, "ext_b = \"1\"", "ext_b = \"2\"")],
+        &["app", "corelib"],
+    );
+}
+
+#[test]
+fn rule2_without_a_lock_a_requirement_of_one_member_leaves_the_others_out() {
+    selects_without_lock(
+        &[edit(
+            OTHER,
+            "ext_c = { version = \"1\", optional = true }",
+            "ext_c = { version = \"2\", optional = true }",
+        )],
+        &["other"],
+    );
+}
+
+#[test]
+fn rule3_without_a_lock_a_version_of_a_member_selects_the_member_and_its_dependents() {
+    selects_without_lock(
+        &[edit(COREL, "version = \"0.1.0\"", "version = \"0.1.1\"")],
+        &["app", "corelib"],
+    );
+}
+
+#[test]
+fn rule4_a_dependency_that_the_lock_does_not_list_selects_all_with_a_reason() {
+    selects_all(&[edit(
+        COREL,
+        "ext_b = \"1\"",
+        "ext_b = \"1\"\nbrand_new = \"1\"",
+    )]);
 }

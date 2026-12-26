@@ -281,6 +281,9 @@ pub enum DeoptScope {
     /// Only files whose repo-relative path starts with this prefix (the
     /// manifest's parent directory) are covered.
     Package(String),
+    /// Files that are not below any of these directory prefixes: the files of
+    /// the package at the repository root, which are not in another package.
+    RootPackage(Vec<String>),
     /// Files of the Bazel package rooted at this directory: the directory
     /// and its subdirectories, excluding subdirectories that have their own
     /// `BUILD` or `BUILD.bazel`. The empty string is the repository root.

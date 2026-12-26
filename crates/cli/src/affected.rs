@@ -78,7 +78,7 @@ pub struct DeoptInfo {
     pub reason: String,
     /// The repo-relative path of the manifest that triggered the deopt.
     pub path: String,
-    /// `"workspace"` or `"package:<prefix>"`.
+    /// `"workspace"`, `"root-package"` or `"package:<prefix>"`.
     pub scope: String,
     /// `true` iff the change was still handled precisely (always `false` for
     /// records constructed from a [`Deopt`](soll_lockfile::manifest::Deopt)).
@@ -90,6 +90,7 @@ impl From<&soll_lockfile::manifest::Deopt> for DeoptInfo {
         let scope = match &deopt.scope {
             soll_lockfile::manifest::DeoptScope::Workspace => "workspace".to_string(),
             soll_lockfile::manifest::DeoptScope::Package(prefix) => format!("package:{prefix}"),
+            soll_lockfile::manifest::DeoptScope::RootPackage(_) => "root-package".to_string(),
             soll_lockfile::manifest::DeoptScope::BazelPackage(dir) => {
                 format!("bazel-package:{dir}")
             }

@@ -62,7 +62,7 @@ fn fixture() -> Vec<(String, String)> {
     ));
     files.push((
         "Cargo.lock".to_string(),
-        "version = 3\n\n[[package]]\nname = \"helper\"\nversion = \"1.0.0\"\n".to_string(),
+        "version = 3\n\n[[package]]\nname = \"alpha\"\nversion = \"0.1.0\"\ndependencies = [\n \"helper\",\n]\n\n[[package]]\nname = \"beta\"\nversion = \"0.1.0\"\ndependencies = [\n \"rootpkg\",\n]\n\n[[package]]\nname = \"helper\"\nversion = \"1.0.0\"\n\n[[package]]\nname = \"rootpkg\"\nversion = \"0.1.0\"\n".to_string(),
     ));
     files.push((
         ".cargo/config.toml".to_string(),
@@ -144,6 +144,16 @@ const EVERY_TEST_FILE: [&str; 3] = [
     "crates/beta/tests/beta_it.rs",
 ];
 
+fn assert_selects_only(selected: &BTreeSet<String>, expected: &[&str]) {
+    for file in EVERY_TEST_FILE {
+        assert_eq!(
+            selected.contains(file),
+            expected.contains(&file),
+            "{file} in {selected:?}"
+        );
+    }
+}
+
 fn assert_selects_every_test_file(selected: &BTreeSet<String>) {
     for file in EVERY_TEST_FILE {
         assert!(selected.contains(file), "{file} is missing in {selected:?}");
@@ -151,21 +161,21 @@ fn assert_selects_every_test_file(selected: &BTreeSet<String>) {
 }
 
 #[test]
-fn a_value_change_in_workspace_package_selects_every_test_file() {
+fn a_value_change_in_the_workspace_version_selects_the_member_that_inherits_it() {
     let selected = selection(
         "Cargo.toml",
         "[workspace.package]\nversion = \"0.1.0\"",
         "[workspace.package]\nversion = \"0.2.0\"",
     );
 
-    assert_selects_every_test_file(&selected);
+    assert_selects_only(&selected, &["crates/alpha/tests/alpha_it.rs"]);
 }
 
 #[test]
-fn a_value_change_in_workspace_dependencies_selects_every_test_file() {
+fn a_value_change_in_workspace_dependencies_selects_the_packages_that_reach_the_dependency() {
     let selected = selection("Cargo.toml", "features = [\"a\"]", "features = [\"b\"]");
 
-    assert_selects_every_test_file(&selected);
+    assert_selects_only(&selected, &["crates/alpha/tests/alpha_it.rs"]);
 }
 
 #[test]
@@ -180,24 +190,27 @@ fn a_value_change_in_profile_selects_every_test_file() {
 }
 
 #[test]
-fn a_value_change_in_patch_selects_every_test_file() {
+fn a_value_change_in_patch_selects_the_packages_that_reach_the_replaced_dependency() {
     let selected = selection("Cargo.toml", "vendor/helper-a", "vendor/helper-b");
 
-    assert_selects_every_test_file(&selected);
+    assert_selects_only(&selected, &["crates/alpha/tests/alpha_it.rs"]);
 }
 
 #[test]
-fn a_value_change_in_features_selects_every_test_file() {
+fn a_value_change_in_features_selects_the_package_and_its_dependents() {
     let selected = selection("Cargo.toml", "default = [\"gate\"]", "default = []");
 
-    assert_selects_every_test_file(&selected);
+    assert_selects_only(
+        &selected,
+        &["tests/rootpkg_it.rs", "crates/beta/tests/beta_it.rs"],
+    );
 }
 
 #[test]
-fn a_change_of_cargo_lock_selects_every_test_file() {
+fn a_change_of_cargo_lock_selects_the_packages_that_reach_the_entry() {
     let selected = selection("Cargo.lock", "version = \"1.0.0\"", "version = \"1.0.1\"");
 
-    assert_selects_every_test_file(&selected);
+    assert_selects_only(&selected, &["crates/alpha/tests/alpha_it.rs"]);
 }
 
 #[test]
@@ -215,14 +228,14 @@ fn a_change_of_the_toolchain_file_selects_every_test_file() {
 }
 
 #[test]
-fn a_change_of_the_dependencies_of_a_member_selects_every_test_file() {
+fn a_change_of_the_dependencies_of_a_member_selects_the_packages_that_reach_the_dependency() {
     let selected = selection(
         "crates/alpha/Cargo.toml",
         "helper = { workspace = true }",
         "helper = { workspace = true, features = [\"b\"] }",
     );
 
-    assert_selects_every_test_file(&selected);
+    assert_selects_only(&selected, &["crates/alpha/tests/alpha_it.rs"]);
 }
 
 #[test]

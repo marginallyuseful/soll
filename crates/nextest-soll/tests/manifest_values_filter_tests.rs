@@ -64,7 +64,7 @@ fn fixture() -> Vec<(String, String)> {
     ));
     files.push((
         "Cargo.lock".to_string(),
-        "version = 3\n\n[[package]]\nname = \"helper\"\nversion = \"1.0.0\"\n".to_string(),
+        "version = 3\n\n[[package]]\nname = \"alpha\"\nversion = \"0.1.0\"\ndependencies = [\n \"helper\",\n]\n\n[[package]]\nname = \"beta\"\nversion = \"0.1.0\"\ndependencies = [\n \"rootpkg\",\n]\n\n[[package]]\nname = \"helper\"\nversion = \"1.0.0\"\n\n[[package]]\nname = \"rootpkg\"\nversion = \"0.1.0\"\n".to_string(),
     ));
     files.push((
         ".cargo/config.toml".to_string(),
@@ -153,6 +153,18 @@ const EVERY_BINARY: [&str; 3] = [
     "package(beta) & binary(beta_it)",
 ];
 
+fn assert_selects_only(output: &Output, expected: &[&str]) {
+    let line = stdout_of(output);
+    for term in EVERY_BINARY {
+        assert_eq!(
+            line.contains(term),
+            expected.contains(&term),
+            "{term} in {line:?}\n{}",
+            stderr_of(output)
+        );
+    }
+}
+
 fn assert_selects_every_test_binary(output: &Output) {
     let line = stdout_of(output);
     for term in EVERY_BINARY {
@@ -165,21 +177,21 @@ fn assert_selects_every_test_binary(output: &Output) {
 }
 
 #[test]
-fn a_value_change_in_workspace_package_selects_every_test_binary() {
+fn a_value_change_in_the_workspace_version_selects_the_member_that_inherits_it() {
     let output = run_after_edit(
         "Cargo.toml",
         "[workspace.package]\nversion = \"0.1.0\"",
         "[workspace.package]\nversion = \"0.2.0\"",
     );
 
-    assert_selects_every_test_binary(&output);
+    assert_selects_only(&output, &["package(alpha) & binary(alpha_it)"]);
 }
 
 #[test]
-fn a_value_change_in_workspace_dependencies_selects_every_test_binary() {
+fn a_value_change_in_workspace_dependencies_selects_the_packages_that_reach_the_dependency() {
     let output = run_after_edit("Cargo.toml", "features = [\"a\"]", "features = [\"b\"]");
 
-    assert_selects_every_test_binary(&output);
+    assert_selects_only(&output, &["package(alpha) & binary(alpha_it)"]);
 }
 
 #[test]
@@ -194,24 +206,30 @@ fn a_value_change_in_profile_selects_every_test_binary() {
 }
 
 #[test]
-fn a_value_change_in_patch_selects_every_test_binary() {
+fn a_value_change_in_patch_selects_the_packages_that_reach_the_replaced_dependency() {
     let output = run_after_edit("Cargo.toml", "vendor/helper-a", "vendor/helper-b");
 
-    assert_selects_every_test_binary(&output);
+    assert_selects_only(&output, &["package(alpha) & binary(alpha_it)"]);
 }
 
 #[test]
-fn a_value_change_in_features_selects_every_test_binary() {
+fn a_value_change_in_features_selects_the_package_and_its_dependents() {
     let output = run_after_edit("Cargo.toml", "default = [\"gate\"]", "default = []");
 
-    assert_selects_every_test_binary(&output);
+    assert_selects_only(
+        &output,
+        &[
+            "package(rootpkg) & binary(rootpkg_it)",
+            "package(beta) & binary(beta_it)",
+        ],
+    );
 }
 
 #[test]
-fn a_change_of_cargo_lock_selects_every_test_binary() {
+fn a_change_of_cargo_lock_selects_the_packages_that_reach_the_entry() {
     let output = run_after_edit("Cargo.lock", "version = \"1.0.0\"", "version = \"1.0.1\"");
 
-    assert_selects_every_test_binary(&output);
+    assert_selects_only(&output, &["package(alpha) & binary(alpha_it)"]);
 }
 
 #[test]
@@ -229,14 +247,14 @@ fn a_change_of_the_toolchain_file_selects_every_test_binary() {
 }
 
 #[test]
-fn a_change_of_the_dependencies_of_a_member_selects_every_test_binary() {
+fn a_change_of_the_dependencies_of_a_member_selects_the_packages_that_reach_the_dependency() {
     let output = run_after_edit(
         "crates/alpha/Cargo.toml",
         "helper = { workspace = true }",
         "helper = { workspace = true, features = [\"b\"] }",
     );
 
-    assert_selects_every_test_binary(&output);
+    assert_selects_only(&output, &["package(alpha) & binary(alpha_it)"]);
 }
 
 #[test]

@@ -1,0 +1,1121 @@
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use soll_core::{path::normalize_path, vfs::Vfs};
+use toml::{Table, Value};
+
+use crate::cargo::{cargo_member_dirs, read_manifest};
+use crate::cargo_dependents::override_targets;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CargoSelection {
+    All,
+    Dirs(BTreeSet<PathBuf>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CargoFinding {
+    pub path: PathBuf,
+    pub rule: u8,
+    pub reason: String,
+    pub selection: CargoSelection,
+}
+
+pub fn is_cargo_dependency_file(path: &Path) -> bool {
+    matches!(
+        path.file_name().and_then(|name| name.to_str()),
+        Some("Cargo.toml" | "Cargo.lock")
+    )
+}
+
+pub fn cargo_findings(
+    root: &Path,
+    vfs: &dyn Vfs,
+    changed: &[PathBuf],
+    read_base: &dyn Fn(&Path) -> Option<String>,
+) -> Vec<CargoFinding> {
+    let context = Context {
+        root: normalize_path(root),
+        vfs,
+        changed: changed.iter().cloned().collect(),
+        read_base,
+    };
+    let mut by_workspace: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
+    for path in changed.iter().filter(|path| is_cargo_dependency_file(path)) {
+        by_workspace
+            .entry(context.governing_workspace(path))
+            .or_default()
+            .push(path.clone());
+    }
+    let mut findings = Vec::new();
+    for (workspace, paths) in by_workspace {
+        analyze_workspace(&context, &workspace, &paths, &mut findings);
+    }
+    findings
+}
+
+struct Context<'a> {
+    root: PathBuf,
+    vfs: &'a dyn Vfs,
+    changed: BTreeSet<PathBuf>,
+    read_base: &'a dyn Fn(&Path) -> Option<String>,
+}
+
+impl Context<'_> {
+    fn head(&self, relative: &Path) -> Option<String> {
+        self.vfs.read_to_string(&self.root.join(relative)).ok()
+    }
+
+    fn base(&self, relative: &Path) -> Option<String> {
+        if self.changed.contains(relative) {
+            (self.read_base)(relative)
+        } else {
+            self.head(relative)
+        }
+    }
+
+    fn governing_workspace(&self, path: &Path) -> PathBuf {
+        let dir = path.parent().unwrap_or(Path::new("")).to_path_buf();
+        if path.file_name().is_some_and(|name| name == "Cargo.lock") {
+            return dir;
+        }
+        for ancestor in dir.ancestors() {
+            let manifest = ancestor.join("Cargo.toml");
+            let text = self.head(&manifest).or_else(|| self.base(&manifest));
+            let has_workspace = text
+                .and_then(|text| text.parse::<Table>().ok())
+                .is_some_and(|table| table.contains_key("workspace"));
+            if has_workspace {
+                return ancestor.to_path_buf();
+            }
+        }
+        dir
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Base,
+    Head,
+}
+
+struct Node {
+    name: String,
+    version: String,
+    source: Option<String>,
+    checksum: Option<String>,
+    key: String,
+    dir: Option<PathBuf>,
+    deps: BTreeSet<usize>,
+}
+
+struct Package {
+    name: String,
+    version: String,
+    dir: PathBuf,
+    manifest: Table,
+}
+
+struct Graph {
+    nodes: Vec<Node>,
+    reverse: Vec<Vec<usize>>,
+    from_lock: bool,
+}
+
+impl Graph {
+    fn finish(nodes: Vec<Node>, from_lock: bool) -> Graph {
+        let mut reverse = vec![Vec::new(); nodes.len()];
+        for (index, node) in nodes.iter().enumerate() {
+            for dep in &node.deps {
+                reverse[*dep].push(index);
+            }
+        }
+        Graph {
+            nodes,
+            reverse,
+            from_lock,
+        }
+    }
+
+    fn from_lock(text: &str) -> Result<Graph, String> {
+        let table: Table = text
+            .parse()
+            .map_err(|error| format!("Cargo.lock does not parse: {error}"))?;
+        let packages = match table.get("package") {
+            None => &Vec::new(),
+            Some(Value::Array(packages)) => packages,
+            Some(_) => return Err("Cargo.lock has a package entry that is not a list".to_string()),
+        };
+        let mut raw = Vec::new();
+        for package in packages {
+            let field = |name: &str| package.get(name).and_then(Value::as_str);
+            let (Some(name), Some(version)) = (field("name"), field("version")) else {
+                return Err("Cargo.lock has an entry without a name or a version".to_string());
+            };
+            let dependencies: Vec<String> = package
+                .get("dependencies")
+                .and_then(Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            raw.push((
+                name.to_string(),
+                version.to_string(),
+                field("source").map(str::to_string),
+                field("checksum").map(str::to_string),
+                dependencies,
+            ));
+        }
+        let mut path_names: HashMap<&str, usize> = HashMap::new();
+        for (name, _, source, _, _) in &raw {
+            if source.is_none() {
+                *path_names.entry(name).or_default() += 1;
+            }
+        }
+        let mut nodes: Vec<Node> = raw
+            .iter()
+            .map(|(name, version, source, checksum, _)| {
+                let key = match source {
+                    Some(source) => format!("{name} {version} {source}"),
+                    None if path_names[name.as_str()] > 1 => format!("{name} {version}"),
+                    None => name.clone(),
+                };
+                Node {
+                    name: name.clone(),
+                    version: version.clone(),
+                    source: source.clone(),
+                    checksum: checksum.clone(),
+                    key,
+                    dir: None,
+                    deps: BTreeSet::new(),
+                }
+            })
+            .collect();
+        let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (index, node) in nodes.iter().enumerate() {
+            by_name.entry(&node.name).or_default().push(index);
+        }
+        let mut resolved: Vec<BTreeSet<usize>> = Vec::new();
+        for (name, _, _, _, dependencies) in &raw {
+            let mut deps = BTreeSet::new();
+            for dependency in dependencies {
+                let mut parts = dependency.split_whitespace();
+                let target = parts.next().unwrap_or_default();
+                let version = parts.next();
+                let source = parts
+                    .next()
+                    .map(|source| source.trim_matches(|c| c == '(' || c == ')'));
+                let candidates: Vec<usize> = by_name
+                    .get(target)
+                    .map(|found| {
+                        found
+                            .iter()
+                            .copied()
+                            .filter(|&index| {
+                                version.is_none_or(|version| nodes[index].version == version)
+                                    && source.is_none_or(|source| {
+                                        nodes[index].source.as_deref() == Some(source)
+                                    })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                match candidates.as_slice() {
+                    [only] => {
+                        deps.insert(*only);
+                    }
+                    _ => {
+                        return Err(format!(
+                            "Cargo.lock dependency {dependency} of {name} does not resolve to one entry"
+                        ))
+                    }
+                }
+            }
+            resolved.push(deps);
+        }
+        for (node, deps) in nodes.iter_mut().zip(resolved) {
+            node.deps = deps;
+        }
+        Ok(Graph::finish(nodes, true))
+    }
+
+    fn from_manifests(packages: &[Package], workspace_dependencies: &Table) -> Graph {
+        let mut nodes: Vec<Node> = packages
+            .iter()
+            .map(|package| Node {
+                name: package.name.clone(),
+                version: package.version.clone(),
+                source: None,
+                checksum: None,
+                key: package.name.clone(),
+                dir: Some(package.dir.clone()),
+                deps: BTreeSet::new(),
+            })
+            .collect();
+        let mut index_of: HashMap<String, usize> = nodes
+            .iter()
+            .enumerate()
+            .map(|(index, node)| (node.name.clone(), index))
+            .collect();
+        for (position, package) in packages.iter().enumerate() {
+            for name in declared_dependency_names(&package.manifest, workspace_dependencies) {
+                let target = *index_of.entry(name.clone()).or_insert_with(|| {
+                    nodes.push(Node {
+                        name: name.clone(),
+                        version: String::new(),
+                        source: Some("manifest".to_string()),
+                        checksum: None,
+                        key: format!("{name} - manifest"),
+                        dir: None,
+                        deps: BTreeSet::new(),
+                    });
+                    nodes.len() - 1
+                });
+                nodes[position].deps.insert(target);
+            }
+        }
+        Graph::finish(nodes, false)
+    }
+
+    fn named(&self, name: &str) -> Vec<usize> {
+        (0..self.nodes.len())
+            .filter(|&index| self.nodes[index].name == name)
+            .collect()
+    }
+
+    fn reach(&self, starts: &[usize]) -> BTreeSet<usize> {
+        let mut seen: BTreeSet<usize> = starts.iter().copied().collect();
+        let mut frontier: Vec<usize> = starts.to_vec();
+        while let Some(index) = frontier.pop() {
+            for &parent in &self.reverse[index] {
+                if seen.insert(parent) {
+                    frontier.push(parent);
+                }
+            }
+        }
+        seen
+    }
+
+    fn member_dirs(
+        &self,
+        reached: &BTreeSet<usize>,
+        dirs: &HashMap<String, PathBuf>,
+    ) -> BTreeSet<PathBuf> {
+        reached
+            .iter()
+            .map(|&index| &self.nodes[index])
+            .filter(|node| node.source.is_none())
+            .filter_map(|node| dirs.get(&node.name).cloned())
+            .collect()
+    }
+}
+
+fn dependency_tables(manifest: &Table) -> Vec<(String, &Table)> {
+    let mut tables = Vec::new();
+    for key in [
+        "dependencies",
+        "dev-dependencies",
+        "build-dependencies",
+        "dev_dependencies",
+        "build_dependencies",
+    ] {
+        if let Some(table) = manifest.get(key).and_then(Value::as_table) {
+            tables.push((key.replace('_', "-"), table));
+        }
+    }
+    if let Some(targets) = manifest.get("target").and_then(Value::as_table) {
+        for (cfg, target) in targets {
+            let Some(target) = target.as_table() else {
+                continue;
+            };
+            for key in [
+                "dependencies",
+                "dev-dependencies",
+                "build-dependencies",
+                "dev_dependencies",
+                "build_dependencies",
+            ] {
+                if let Some(table) = target.get(key).and_then(Value::as_table) {
+                    tables.push((format!("target.{cfg}.{}", key.replace('_', "-")), table));
+                }
+            }
+        }
+    }
+    tables
+}
+
+fn dependency_name(key: &str, value: &Value, workspace_dependencies: &Table) -> String {
+    let renamed = |value: &Value| {
+        value
+            .get("package")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    if let Some(name) = renamed(value) {
+        return name;
+    }
+    let inherits = value.get("workspace").and_then(Value::as_bool) == Some(true);
+    if inherits {
+        if let Some(name) = workspace_dependencies.get(key).and_then(renamed) {
+            return name;
+        }
+    }
+    key.to_string()
+}
+
+fn declared_dependency_names(manifest: &Table, workspace_dependencies: &Table) -> BTreeSet<String> {
+    dependency_tables(manifest)
+        .into_iter()
+        .flat_map(|(_, table)| table.iter())
+        .map(|(key, value)| dependency_name(key, value, workspace_dependencies))
+        .collect()
+}
+
+fn unresolved_inheritance(manifest: &Table, workspace_dependencies: &Table) -> Option<String> {
+    dependency_tables(manifest)
+        .into_iter()
+        .flat_map(|(_, table)| table.iter())
+        .find(|(key, value)| {
+            value.get("workspace").and_then(Value::as_bool) == Some(true)
+                && !workspace_dependencies.contains_key(key.as_str())
+        })
+        .map(|(key, _)| key.clone())
+}
+
+fn declared_paths(manifest: &Table, workspace_dependencies: &Table) -> Vec<(bool, String)> {
+    dependency_tables(manifest)
+        .into_iter()
+        .flat_map(|(_, table)| table.iter())
+        .filter_map(|(key, value)| {
+            let inherited = value.get("workspace").and_then(Value::as_bool) == Some(true);
+            let source = if inherited {
+                workspace_dependencies.get(key)?
+            } else {
+                value
+            };
+            let path = source.get("path")?.as_str()?;
+            Some((inherited, path.to_string()))
+        })
+        .collect()
+}
+
+fn declarations(
+    manifest: &Table,
+    workspace_dependencies: &Table,
+) -> BTreeMap<String, (Value, String)> {
+    let mut found = BTreeMap::new();
+    for (table_name, table) in dependency_tables(manifest) {
+        for (key, value) in table {
+            found.insert(
+                format!("{table_name}.{key}"),
+                (
+                    value.clone(),
+                    dependency_name(key, value, workspace_dependencies),
+                ),
+            );
+        }
+    }
+    found
+}
+
+fn entry_dependency_names(entries: &[&Value]) -> BTreeSet<String> {
+    entries
+        .iter()
+        .filter_map(|entry| entry.as_array())
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter_map(|entry| {
+            if let Some(name) = entry.strip_prefix("dep:") {
+                return Some(name.to_string());
+            }
+            entry
+                .split_once('/')
+                .map(|(name, _)| name.trim_end_matches('?').to_string())
+        })
+        .collect()
+}
+
+#[derive(Default)]
+struct Starts {
+    dependencies: BTreeSet<String>,
+    declaring: BTreeSet<String>,
+    members: BTreeSet<String>,
+    patched: BTreeSet<String>,
+    own_dirs: BTreeSet<PathBuf>,
+    all: Vec<String>,
+}
+
+fn sub_table(table: &Table, key: &str) -> Table {
+    table
+        .get(key)
+        .and_then(Value::as_table)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn changed_keys<'a>(base: &'a Table, head: &'a Table) -> Vec<&'a String> {
+    let mut keys: BTreeSet<&String> = base.keys().chain(head.keys()).collect();
+    keys.retain(|key| base.get(*key) != head.get(*key));
+    keys.into_iter().collect()
+}
+
+const TOOL_LINTS: [&str; 2] = ["clippy", "rustdoc"];
+
+fn only_tool_lints(base: &Table, head: &Table) -> bool {
+    changed_keys(base, head)
+        .into_iter()
+        .all(|key| TOOL_LINTS.contains(&key.as_str()))
+}
+
+struct Declarations<'a> {
+    base_workspace_dependencies: &'a Table,
+    head_workspace_dependencies: &'a Table,
+}
+
+fn diff_dependency_declarations(
+    base: &Table,
+    head: &Table,
+    declarations_context: &Declarations,
+    starts: &mut Starts,
+) {
+    let before = declarations(base, declarations_context.base_workspace_dependencies);
+    let after = declarations(head, declarations_context.head_workspace_dependencies);
+    let keys: BTreeSet<&String> = before.keys().chain(after.keys()).collect();
+    for key in keys {
+        let (old, new) = (before.get(key), after.get(key));
+        if old.map(|(value, _)| value) == new.map(|(value, _)| value) {
+            continue;
+        }
+        for (_, name) in old.into_iter().chain(new) {
+            starts.dependencies.insert(name.clone());
+        }
+    }
+}
+
+fn diff_workspace_dependencies(base: &Table, head: &Table, starts: &mut Starts) {
+    for key in changed_keys(base, head) {
+        for table in [base, head] {
+            if let Some(value) = table.get(key) {
+                starts
+                    .dependencies
+                    .insert(dependency_name(key, value, &Table::new()));
+            }
+        }
+        starts.dependencies.insert(key.clone());
+    }
+}
+
+fn diff_patches(base: &Table, head: &Table, starts: &mut Starts) {
+    for key in ["patch", "replace"] {
+        let (before, after) = (sub_table(base, key), sub_table(head, key));
+        for entry in changed_keys(&before, &after) {
+            if key == "patch" {
+                let (old, new) = (sub_table(&before, entry), sub_table(&after, entry));
+                for name in changed_keys(&old, &new) {
+                    starts.patched.insert(name.clone());
+                }
+            } else {
+                let name = entry.rsplit(['/', '#']).next().unwrap_or(entry);
+                let name = name.split(':').next().unwrap_or(name);
+                starts.patched.insert(name.to_string());
+            }
+        }
+    }
+}
+
+fn diff_features(base: &Table, head: &Table, member: &str, starts: &mut Starts) {
+    let (before, after) = (sub_table(base, "features"), sub_table(head, "features"));
+    starts.members.insert(member.to_string());
+    for key in changed_keys(&before, &after) {
+        let entries: Vec<&Value> = [before.get(key), after.get(key)]
+            .into_iter()
+            .flatten()
+            .collect();
+        starts.dependencies.extend(entry_dependency_names(&entries));
+    }
+}
+
+struct WorkspaceView<'a> {
+    member_dirs: &'a [PathBuf],
+    ctx: &'a Context<'a>,
+}
+
+impl WorkspaceView<'_> {
+    fn inheriting_members(&self, key: &str) -> BTreeSet<String> {
+        let mut names = BTreeSet::new();
+        for dir in self.member_dirs {
+            let Ok(relative) = dir.strip_prefix(&self.ctx.root) else {
+                continue;
+            };
+            let Some(manifest) = self
+                .ctx
+                .head(&relative.join("Cargo.toml"))
+                .and_then(|text| text.parse::<Table>().ok())
+            else {
+                continue;
+            };
+            let package = sub_table(&manifest, "package");
+            let inherits = package
+                .get(key)
+                .and_then(|value| value.get("workspace"))
+                .and_then(Value::as_bool)
+                == Some(true);
+            if inherits {
+                if let Some(name) = package.get("name").and_then(Value::as_str) {
+                    names.insert(name.to_string());
+                }
+            }
+        }
+        names
+    }
+}
+
+fn package_name(manifest: &Table) -> Option<String> {
+    manifest
+        .get("package")?
+        .get("name")?
+        .as_str()
+        .map(str::to_string)
+}
+
+fn diff_manifest(
+    base: &Table,
+    head: &Table,
+    view: &WorkspaceView,
+    declarations_context: &Declarations,
+    starts: &mut Starts,
+) {
+    let member = package_name(head).or_else(|| package_name(base));
+    for key in changed_keys(base, head) {
+        match key.as_str() {
+            "package" | "lib" | "bin" | "test" | "bench" | "example" => {
+                starts.members.extend(member.clone());
+                starts.members.extend(package_name(base));
+            }
+            "lints" => {
+                let (before, after) = (sub_table(base, "lints"), sub_table(head, "lints"));
+                if !only_tool_lints(&before, &after) {
+                    starts.members.extend(member.clone());
+                }
+            }
+            "features" => {
+                if let Some(member) = &member {
+                    diff_features(base, head, member, starts);
+                }
+            }
+            "dependencies" | "dev-dependencies" | "build-dependencies" | "dev_dependencies"
+            | "build_dependencies" | "target" => {
+                diff_dependency_declarations(base, head, declarations_context, starts);
+                starts.declaring.extend(member.clone());
+            }
+            "patch" | "replace" => diff_patches(base, head, starts),
+            "badges" => {}
+            "workspace" => diff_workspace(
+                &sub_table(base, "workspace"),
+                &sub_table(head, "workspace"),
+                view,
+                starts,
+            ),
+            "profile" => starts.all.push("a profile changed".to_string()),
+            other => starts.all.push(format!("the table {other} changed")),
+        }
+    }
+}
+
+fn diff_workspace(base: &Table, head: &Table, view: &WorkspaceView, starts: &mut Starts) {
+    for key in changed_keys(base, head) {
+        match key.as_str() {
+            "dependencies" => diff_workspace_dependencies(
+                &sub_table(base, "dependencies"),
+                &sub_table(head, "dependencies"),
+                starts,
+            ),
+            "package" => {
+                let (before, after) = (sub_table(base, "package"), sub_table(head, "package"));
+                for field in changed_keys(&before, &after) {
+                    starts.members.extend(view.inheriting_members(field));
+                }
+            }
+            "lints" => {
+                let (before, after) = (sub_table(base, "lints"), sub_table(head, "lints"));
+                if !only_tool_lints(&before, &after) {
+                    starts
+                        .all
+                        .push("a workspace lint of a build tool changed".to_string());
+                }
+            }
+            other => starts
+                .all
+                .push(format!("the workspace key {other} changed")),
+        }
+    }
+}
+
+struct WorkspaceGraphs {
+    base: Graph,
+    head: Graph,
+}
+
+struct Workspace<'a> {
+    context: &'a Context<'a>,
+    relative: PathBuf,
+    member_dirs: Vec<PathBuf>,
+    names: HashMap<String, PathBuf>,
+    overrides: Option<HashSet<PathBuf>>,
+}
+
+impl Workspace<'_> {
+    fn manifest_text(&self, side: Side, dir: &Path) -> Option<String> {
+        let relative = dir
+            .strip_prefix(&self.context.root)
+            .unwrap_or(dir)
+            .join("Cargo.toml");
+        match side {
+            Side::Base => self.context.base(&relative),
+            Side::Head => self.context.head(&relative),
+        }
+    }
+
+    fn workspace_dependencies(&self, side: Side) -> Table {
+        let dir = self.context.root.join(&self.relative);
+        self.manifest_text(side, &dir)
+            .and_then(|text| text.parse::<Table>().ok())
+            .map(|manifest| sub_table(&sub_table(&manifest, "workspace"), "dependencies"))
+            .unwrap_or_default()
+    }
+
+    fn graph(&self, side: Side) -> Result<Graph, String> {
+        let lock = self.relative.join("Cargo.lock");
+        let text = match side {
+            Side::Base => self.context.base(&lock),
+            Side::Head => self.context.head(&lock),
+        };
+        if let Some(text) = text {
+            let graph = Graph::from_lock(&text)?;
+            if side == Side::Head {
+                for name in self.names.keys() {
+                    let listed = graph
+                        .named(name)
+                        .into_iter()
+                        .any(|index| graph.nodes[index].source.is_none());
+                    if !listed {
+                        return Err(format!("Cargo.lock does not list the member {name}"));
+                    }
+                }
+            }
+            return Ok(graph);
+        }
+        let workspace_dependencies = self.workspace_dependencies(side);
+        let mut queue: Vec<PathBuf> = self.member_dirs.clone();
+        queue.extend(self.overrides.iter().flatten().cloned());
+        let mut seen: HashSet<PathBuf> = HashSet::new();
+        let mut packages = Vec::new();
+        while let Some(dir) = queue.pop() {
+            if !seen.insert(dir.clone()) {
+                continue;
+            }
+            let text = self
+                .manifest_text(side, &dir)
+                .ok_or_else(|| format!("the manifest of {} cannot be read", dir.display()))?;
+            let manifest: Table = text
+                .parse()
+                .map_err(|error| format!("a manifest does not parse: {error}"))?;
+            let Some(name) = package_name(&manifest) else {
+                return Err(format!("{} has no package name", dir.display()));
+            };
+            if let Some(key) = unresolved_inheritance(&manifest, &workspace_dependencies) {
+                return Err(format!(
+                    "the dependency {key} of {name} inherits a workspace entry that does not exist"
+                ));
+            }
+            let workspace_dir = self.context.root.join(&self.relative);
+            for (inherited, path) in declared_paths(&manifest, &workspace_dependencies) {
+                let base = if inherited { &workspace_dir } else { &dir };
+                queue.push(normalize_path(&base.join(path)));
+            }
+            let version = manifest
+                .get("package")
+                .and_then(|package| package.get("version"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            packages.push(Package {
+                name,
+                version,
+                dir,
+                manifest,
+            });
+        }
+        Ok(Graph::from_manifests(&packages, &workspace_dependencies))
+    }
+
+    fn graphs(&self) -> Result<WorkspaceGraphs, String> {
+        Ok(WorkspaceGraphs {
+            base: self.graph(Side::Base)?,
+            head: self.graph(Side::Head)?,
+        })
+    }
+
+    fn dirs_reaching(
+        &self,
+        graphs: &WorkspaceGraphs,
+        names: &BTreeSet<String>,
+    ) -> Result<BTreeSet<PathBuf>, String> {
+        let mut dirs = BTreeSet::new();
+        for graph in [&graphs.base, &graphs.head] {
+            let starts: Vec<usize> = names.iter().flat_map(|name| graph.named(name)).collect();
+            let reached = graph.reach(&starts);
+            if !graph.from_lock {
+                let Some(overrides) = &self.overrides else {
+                    return Err(
+                        "the Cargo overrides cannot be read and the workspace has no Cargo.lock"
+                            .to_string(),
+                    );
+                };
+                let hits_override = reached.iter().any(|&index| {
+                    graph.nodes[index]
+                        .dir
+                        .as_ref()
+                        .is_some_and(|dir| overrides.contains(dir))
+                });
+                if hits_override {
+                    return Err(
+                        "the change reaches a Cargo override target and the workspace has no Cargo.lock"
+                            .to_string(),
+                    );
+                }
+            }
+            dirs.extend(graph.member_dirs(&reached, &self.names));
+        }
+        Ok(dirs)
+    }
+}
+
+fn summary(names: impl IntoIterator<Item = String>) -> String {
+    let names: Vec<String> = names.into_iter().collect();
+    let shown: Vec<&str> = names.iter().take(5).map(String::as_str).collect();
+    let more = names.len().saturating_sub(shown.len());
+    if more == 0 {
+        shown.join(", ")
+    } else {
+        format!("{} and {more} more", shown.join(", "))
+    }
+}
+
+fn lock_findings(
+    workspace: &Workspace,
+    path: &Path,
+    graphs: &WorkspaceGraphs,
+) -> Option<CargoFinding> {
+    let member_names: BTreeSet<&String> = workspace.names.keys().collect();
+    let base: HashMap<&str, usize> = graphs
+        .base
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| (node.key.as_str(), index))
+        .collect();
+    let head: HashMap<&str, usize> = graphs
+        .head
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| (node.key.as_str(), index))
+        .collect();
+    let dep_keys = |graph: &Graph, node: &Node| -> BTreeSet<String> {
+        node.deps
+            .iter()
+            .map(|&dep| graph.nodes[dep].key.clone())
+            .collect()
+    };
+    let mut changed: BTreeSet<String> = BTreeSet::new();
+    let (mut base_starts, mut head_starts) = (Vec::new(), Vec::new());
+    for (key, &old_index) in &base {
+        let old = &graphs.base.nodes[old_index];
+        match head.get(key) {
+            None => {
+                changed.insert(old.name.clone());
+                base_starts.push(old_index);
+            }
+            Some(&new_index) => {
+                let new = &graphs.head.nodes[new_index];
+                let member_version_only = old.source.is_none()
+                    && member_names.contains(&old.name)
+                    && old.version != new.version;
+                let version_differs = old.version != new.version && !member_version_only;
+                if old.checksum != new.checksum
+                    || version_differs
+                    || dep_keys(&graphs.base, old) != dep_keys(&graphs.head, new)
+                {
+                    changed.insert(old.name.clone());
+                    base_starts.push(old_index);
+                    head_starts.push(new_index);
+                }
+            }
+        }
+    }
+    for (key, &new_index) in &head {
+        if !base.contains_key(key) {
+            changed.insert(graphs.head.nodes[new_index].name.clone());
+            head_starts.push(new_index);
+        }
+    }
+    let mut dirs = graphs
+        .base
+        .member_dirs(&graphs.base.reach(&base_starts), &workspace.names);
+    dirs.extend(
+        graphs
+            .head
+            .member_dirs(&graphs.head.reach(&head_starts), &workspace.names),
+    );
+    if changed.is_empty() {
+        return None;
+    }
+    Some(CargoFinding {
+        path: path.to_path_buf(),
+        rule: 1,
+        reason: format!(
+            "rule 1: Cargo.lock entries changed: {}",
+            summary(changed.into_iter())
+        ),
+        selection: CargoSelection::Dirs(dirs),
+    })
+}
+
+fn select_all(path: &Path, rule: u8, reason: String) -> CargoFinding {
+    CargoFinding {
+        path: path.to_path_buf(),
+        rule,
+        reason: format!("rule {rule}: {reason}"),
+        selection: CargoSelection::All,
+    }
+}
+
+fn analyze_workspace(
+    context: &Context,
+    relative: &Path,
+    paths: &[PathBuf],
+    findings: &mut Vec<CargoFinding>,
+) {
+    let absolute = context.root.join(relative);
+    let Some(member_dirs) = cargo_member_dirs(&absolute, context.vfs) else {
+        for path in paths {
+            findings.push(select_all(
+                path,
+                4,
+                "the workspace members do not resolve".to_string(),
+            ));
+        }
+        return;
+    };
+    let mut names = HashMap::new();
+    for dir in &member_dirs {
+        let text = dir
+            .strip_prefix(&context.root)
+            .ok()
+            .and_then(|relative| context.head(&relative.join("Cargo.toml")));
+        let name = text
+            .and_then(|text| text.parse::<Table>().ok())
+            .and_then(|manifest| package_name(&manifest));
+        if let Some(name) = name {
+            names.insert(name, dir.clone());
+        }
+    }
+    let overrides = read_manifest(&absolute.join("Cargo.toml"), context.vfs)
+        .and_then(|manifest| override_targets(&manifest, &absolute, context.vfs));
+    let workspace = Workspace {
+        context,
+        relative: relative.to_path_buf(),
+        member_dirs,
+        names,
+        overrides,
+    };
+    let graphs = workspace.graphs();
+    for path in paths {
+        if context.base(path).is_none() {
+            findings.push(select_all(
+                path,
+                4,
+                "no base pre-image available".to_string(),
+            ));
+            continue;
+        }
+        let name = path.file_name().and_then(|name| name.to_str());
+        match (name, &graphs) {
+            (Some("Cargo.lock"), Ok(graphs)) => {
+                findings.extend(lock_findings(&workspace, path, graphs));
+            }
+            (Some("Cargo.lock"), Err(reason)) => {
+                findings.push(select_all(path, 1, reason.clone()));
+            }
+            _ => manifest_findings(&workspace, path, &graphs, findings),
+        }
+    }
+}
+
+fn manifest_findings(
+    workspace: &Workspace,
+    path: &Path,
+    graphs: &Result<WorkspaceGraphs, String>,
+    findings: &mut Vec<CargoFinding>,
+) {
+    let context = workspace.context;
+    let (base_text, head_text) = (context.base(path), context.head(path));
+    if base_text.is_none() && head_text.is_none() {
+        findings.push(select_all(
+            path,
+            4,
+            "no text of the manifest is available".to_string(),
+        ));
+        return;
+    }
+    if head_text.is_none() {
+        findings.push(select_all(path, 4, "a manifest was removed".to_string()));
+        return;
+    }
+    let parse = |text: Option<String>| -> Result<Table, String> {
+        match text {
+            None => Ok(Table::new()),
+            Some(text) => text
+                .parse::<Table>()
+                .map_err(|error| format!("a manifest does not parse: {error}")),
+        }
+    };
+    let (base, head) = match (parse(base_text), parse(head_text)) {
+        (Ok(base), Ok(head)) => (base, head),
+        (Err(reason), _) | (_, Err(reason)) => {
+            findings.push(select_all(path, 4, reason));
+            return;
+        }
+    };
+    if base == head {
+        return;
+    }
+    let dir = context.root.join(path.parent().unwrap_or(Path::new("")));
+    let dir = normalize_path(&dir);
+    let is_member = workspace.member_dirs.contains(&dir);
+    let view = WorkspaceView {
+        member_dirs: &workspace.member_dirs,
+        ctx: context,
+    };
+    let declarations_context = Declarations {
+        base_workspace_dependencies: &workspace.workspace_dependencies(Side::Base),
+        head_workspace_dependencies: &workspace.workspace_dependencies(Side::Head),
+    };
+    for (table, side) in [(&base, Side::Base), (&head, Side::Head)] {
+        if let Some(key) = unresolved_inheritance(table, &workspace.workspace_dependencies(side)) {
+            findings.push(select_all(
+                path,
+                4,
+                format!("the dependency {key} inherits a workspace entry that does not exist"),
+            ));
+            return;
+        }
+    }
+    let mut starts = Starts::default();
+    diff_manifest(&base, &head, &view, &declarations_context, &mut starts);
+    if !is_member && head.contains_key("package") {
+        starts.own_dirs.insert(dir);
+        starts.members.extend(package_name(&head));
+        starts.members.extend(package_name(&base));
+    }
+    if !starts.all.is_empty() {
+        findings.push(select_all(path, 4, starts.all.join("; ")));
+        return;
+    }
+    let nothing = starts.dependencies.is_empty()
+        && starts.declaring.is_empty()
+        && starts.members.is_empty()
+        && starts.patched.is_empty()
+        && starts.own_dirs.is_empty();
+    if nothing {
+        return;
+    }
+    let graphs = match graphs {
+        Ok(graphs) => graphs,
+        Err(reason) => {
+            findings.push(select_all(path, 4, reason.clone()));
+            return;
+        }
+    };
+    for name in starts.dependencies.iter().chain(&starts.patched) {
+        let found = !graphs.base.named(name).is_empty() || !graphs.head.named(name).is_empty();
+        if !found {
+            findings.push(select_all(
+                path,
+                if starts.patched.contains(name) { 4 } else { 2 },
+                format!("the dependency {name} is in no resolved graph"),
+            ));
+            return;
+        }
+    }
+    for name in &starts.patched {
+        if graphs.base.named(name).is_empty() || graphs.head.named(name).is_empty() {
+            findings.push(select_all(
+                path,
+                4,
+                format!("the replaced dependency {name} is not in both graphs"),
+            ));
+            return;
+        }
+    }
+    let mut push = |rule: u8, reason: String, names: BTreeSet<String>, extra: BTreeSet<PathBuf>| {
+        if names.is_empty() && extra.is_empty() {
+            return;
+        }
+        let mut dirs = match workspace.dirs_reaching(graphs, &names) {
+            Ok(dirs) => dirs,
+            Err(reason) => {
+                findings.push(select_all(path, rule, reason));
+                return;
+            }
+        };
+        dirs.extend(extra);
+        findings.push(CargoFinding {
+            path: path.to_path_buf(),
+            rule,
+            reason,
+            selection: CargoSelection::Dirs(dirs),
+        });
+    };
+    let dependency_starts: BTreeSet<String> = starts
+        .dependencies
+        .iter()
+        .chain(&starts.declaring)
+        .cloned()
+        .collect();
+    push(
+        2,
+        format!(
+            "rule 2: dependency changed in {}: {}",
+            path.display(),
+            summary(starts.dependencies.iter().cloned())
+        ),
+        dependency_starts,
+        BTreeSet::new(),
+    );
+    push(
+        3,
+        format!(
+            "rule 3: member changed in {}: {}",
+            path.display(),
+            summary(starts.members.iter().cloned())
+        ),
+        starts.members.clone(),
+        starts.own_dirs.clone(),
+    );
+    push(
+        4,
+        format!(
+            "rule 4: patch changed in {}: {}",
+            path.display(),
+            summary(starts.patched.iter().cloned())
+        ),
+        starts.patched.clone(),
+        BTreeSet::new(),
+    );
+}

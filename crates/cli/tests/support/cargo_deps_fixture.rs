@@ -255,7 +255,12 @@ fn write(root: &Path, path: &str, content: &str) {
 }
 
 pub fn repository(parent: Option<&str>, edits: &[Edit]) -> TempDir {
-    let files = files();
+    repository_without(parent, &[], edits)
+}
+
+pub fn repository_without(parent: Option<&str>, omit: &[&str], edits: &[Edit]) -> TempDir {
+    let mut files = files();
+    files.retain(|(file, _)| !omit.contains(&file.as_str()));
     let repository = match parent {
         Some(parent) => TempDir::new_in(parent),
         None => TempDir::new(),
