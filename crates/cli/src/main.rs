@@ -644,6 +644,11 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         Some(args.files.clone())
     };
 
+    let working_tree_used = args.changed.is_empty() && files_override.is_none();
+    if working_tree_used {
+        soll_discovery::GitSourceDiscovery::prefetch_working_tree(&cwd);
+    }
+
     // Build a fact collector registry override from the --collectors flag.
     // When --collectors is explicitly passed, it overrides the plugin-derived
     // fact registry for backwards compatibility.
@@ -719,6 +724,13 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         Some(pv) => pv,
         None => &OsFs,
     };
+    let uncommitted = (args.changed.is_empty()
+        && args.base.is_none()
+        && files_override.is_none()
+        && !soll_discovery::ci::is_ci())
+    .then(|| soll_discovery::GitSourceDiscovery::uncommitted_changes(&cwd))
+    .transpose()
+    .map_err(|e| e.to_string())?;
     let overlay_policy = if files_override.is_some() {
         OverlayPolicy::Disabled
     } else if plugin_registry.reads_other_files() {
@@ -751,6 +763,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
             candidates: args
                 .changed
                 .iter()
+                .chain(uncommitted.iter().flatten())
                 .filter_map(|path| {
                     soll_core::path::RootRelativePath::from_absolute(&cwd.join(path), &cwd)
                 })
@@ -768,9 +781,18 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     let timing = graph_input.timing;
     let changed_files_start = Instant::now();
 
+    for notice in soll_discovery::GitSourceDiscovery::working_tree_notices(
+        &graph_input.root,
+        working_tree_used,
+    ) {
+        eprintln!("{notice}");
+    }
+
     // Determine the changed files (seed set for affected-set BFS).
     let changed_file_paths: Vec<PathBuf> = if !args.changed.is_empty() {
         args.changed.clone()
+    } else if let Some(uncommitted) = uncommitted {
+        uncommitted
     } else {
         snapshot.changed_files.unwrap_or_default()
     };
@@ -813,6 +835,18 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         .into_iter()
         .map(cli_error_of_diagnostic)
         .collect();
+    warnings.extend(
+        soll_discovery::working_tree_warnings()
+            .into_iter()
+            .map(|warning| CliError {
+                code: warning.code.to_string(),
+                message: warning.message,
+                file: None,
+                line: None,
+                column: None,
+                help: None,
+            }),
+    );
     let mut errors: Vec<CliError> = soll_cli::unlinked_outputs::group_unlinked_outputs(
         error_diagnostics
             .into_iter()
