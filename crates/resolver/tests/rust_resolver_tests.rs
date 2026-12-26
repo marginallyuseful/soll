@@ -180,9 +180,10 @@ mod rust_resolver {
     // ──────────────────────────────────────────────────────
 
     #[test]
-    fn mod_decl_with_path_override_resolves_custom_file() {
+    fn mod_decl_with_path_override_in_a_non_mod_rs_file_resolves_from_the_folder_of_the_file() {
         let mut vfs = MemoryFs::new();
         vfs.add_file("/repo/src/foo.rs", "#[path = \"custom.rs\"]\nmod bar;");
+        vfs.add_file("/repo/src/custom.rs", "pub fn thing() {}");
         vfs.add_file("/repo/src/foo/custom.rs", "pub fn thing() {}");
 
         let resolver = make_resolver("/repo/src/lib.rs", "/repo/src");
@@ -199,10 +200,7 @@ mod rust_resolver {
             )
             .expect("should resolve with path override");
 
-        assert_eq!(
-            resolved_path(result),
-            PathBuf::from("/repo/src/foo/custom.rs")
-        );
+        assert_eq!(resolved_path(result), PathBuf::from("/repo/src/custom.rs"));
     }
 
     // ──────────────────────────────────────────────────────

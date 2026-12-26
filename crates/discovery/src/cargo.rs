@@ -229,6 +229,40 @@ pub fn cargo_member_dirs(root: &Path, vfs: &dyn Vfs) -> Option<Vec<PathBuf>> {
     Some(members)
 }
 
+pub fn cargo_default_member_packages(root: &Path, vfs: &dyn Vfs) -> Vec<WorkspacePackage> {
+    cargo_default_member_dirs(root, vfs)
+        .map(|dirs| packages_of_dirs(root, &dirs, vfs))
+        .unwrap_or_default()
+}
+
+fn cargo_default_member_dirs(root: &Path, vfs: &dyn Vfs) -> Option<Vec<PathBuf>> {
+    let manifest = read_manifest(&root.join("Cargo.toml"), vfs)?;
+    let normalized = normalize_path(root);
+    let patterns = manifest
+        .workspace
+        .as_ref()
+        .map(|workspace| workspace.default_members.as_slice())
+        .unwrap_or_default();
+    if !patterns.is_empty() {
+        return Some(
+            patterns
+                .iter()
+                .flat_map(|pattern| expand_member_pattern(&normalized, pattern, vfs))
+                .map(|dir| normalize_path(&dir))
+                .collect(),
+        );
+    }
+    match manifest.package {
+        Some(_) => Some(vec![normalized]),
+        None => cargo_member_dirs(root, vfs),
+    }
+}
+
+pub fn cargo_root_has_workspace(root: &Path, vfs: &dyn Vfs) -> bool {
+    read_manifest(&root.join("Cargo.toml"), vfs)
+        .is_some_and(|manifest| manifest.workspace.is_some())
+}
+
 pub fn cargo_filter_member_dirs(root: &Path, vfs: &dyn Vfs) -> Option<Vec<PathBuf>> {
     let own = cargo_member_dirs(root, vfs)?;
     let root_manifest = read_manifest(&root.join("Cargo.toml"), vfs)?;

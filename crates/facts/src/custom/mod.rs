@@ -60,6 +60,9 @@ pub mod rust_test;
 /// `RustMacroUseCollector` — detects `#[macro_use]` on mod and extern crate declarations.
 pub mod rust_macro_use;
 
+/// `RustIncludeCollector` records the files that a Rust file pulls in with `include!`, `include_str!` and `include_bytes!`.
+pub mod rust_includes;
+
 /// `RustVisibilityCollector` — extracts visibility modifiers from items inside inline mod bodies.
 pub mod rust_visibility;
 

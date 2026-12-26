@@ -174,3 +174,26 @@ fn a_change_of_a_module_of_an_integration_test_in_a_root_package_selects_that_te
         stderr_of(&output)
     );
 }
+
+const INCLUDE: [(&str, &str); 5] = [
+    MANIFEST,
+    ("src/lib.rs", "mod inc;\nmod other;\n"),
+    (
+        "src/inc.rs",
+        "include!(\"../shared.rs\");\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn works() {\n        assert_eq!(super::value(), 1);\n    }\n}\n",
+    ),
+    ("src/other.rs", "#[cfg(test)]\nmod tests {\n    #[test]\n    fn works() {}\n}\n"),
+    ("shared.rs", "pub fn value() -> u32 {\n    1\n}\n"),
+];
+
+#[test]
+fn a_change_of_a_file_pulled_in_with_include_selects_the_tests_of_the_including_module() {
+    let output = run_with_fake_cargo(&INCLUDE, "shared.rs");
+
+    assert_eq!(
+        stdout_of(&output),
+        "fake-cargo nextest run --no-tests=pass -E package(rootpkg) & test(/^inc::/)",
+        "{}",
+        stderr_of(&output)
+    );
+}

@@ -54,7 +54,12 @@ use serde::{Deserialize, Serialize};
 ///   annotations. Facts and graphs of v20 are discarded.
 /// - v22: The workspace packages are discovered on each run. A v21 graph can come from the
 ///   packages of an earlier commit. Facts and graphs of v21 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 22;
+/// - v23: A comment between a Rust attribute and its `mod` or `use` item keeps the attribute in
+///   the `rust.path_override` and `rust.cfg` facts. The `rust.path_override` fact has one entry
+///   for each `mod` declaration of a name. Facts and graphs of v22 are discarded.
+/// - v24: A Rust `mod b;` inside an inline `mod a { }` is an import with the specifier `mod a::b`.
+///   Facts and graphs of v23 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 24;
 
 /// A single key-value annotation entry in the cached format.
 ///

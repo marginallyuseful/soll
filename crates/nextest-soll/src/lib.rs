@@ -4,7 +4,8 @@
 //! The binary entry point in `main.rs` uses this to build the nextest
 //! filter expression from soll graph annotations.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
+use std::path::Path;
 
 /// The action nextest-soll should take based on filter composition results.
 ///
@@ -108,4 +109,66 @@ pub fn extract_package_name(filter: &str) -> Option<String> {
     let rest = filter.strip_prefix("package(")?;
     let end = rest.find(')')?;
     Some(rest[..end].to_owned())
+}
+
+pub fn filter_packages(filter: &str) -> BTreeSet<&str> {
+    filter
+        .split("package(")
+        .skip(1)
+        .filter_map(|rest| rest.split_once(')').map(|(name, _)| name))
+        .collect()
+}
+
+fn has_short_flag(arg: &str, flag: char) -> bool {
+    arg.strip_prefix('-')
+        .is_some_and(|flags| flags.trim_start_matches(['r', 'v']).starts_with(flag))
+}
+
+pub fn user_chose_packages(nextest_args: &[String], root: &Path) -> bool {
+    let mut args = nextest_args
+        .iter()
+        .map(String::as_str)
+        .take_while(|arg| *arg != "--");
+    while let Some(arg) = args.next() {
+        let chose = match arg {
+            "--manifest-path" => args
+                .next()
+                .is_some_and(|path| names_other_manifest(path, root)),
+            _ => match arg.strip_prefix("--manifest-path=") {
+                Some(path) => names_other_manifest(path, root),
+                None => {
+                    has_short_flag(arg, 'p')
+                        || matches!(arg, "--package" | "--workspace" | "--all")
+                        || arg.starts_with("--package=")
+                }
+            },
+        };
+        if chose {
+            return true;
+        }
+    }
+    false
+}
+
+fn names_other_manifest(path: &str, root: &Path) -> bool {
+    let own = root.join("Cargo.toml");
+    match (root.join(path).canonicalize(), own.canonicalize()) {
+        (Ok(named), Ok(own)) => named != own,
+        _ => true,
+    }
+}
+
+#[cfg(test)]
+mod package_tests {
+    use super::*;
+
+    #[test]
+    fn every_package_of_a_filter_is_in_the_package_list() {
+        let filter = "package(a) & test(/^x::/) | package(b-c) | package(a) & binary(it)";
+
+        assert_eq!(
+            filter_packages(filter).into_iter().collect::<Vec<_>>(),
+            ["a", "b-c"]
+        );
+    }
 }

@@ -767,10 +767,11 @@ mod rust_glob_specifier {
         let mut annotations = Annotations::new();
         annotations.set_map(&soll_parser::rust::RUST_KIND, &to_map(kinds));
         if !path_overrides.is_empty() {
-            annotations.set_map(
-                &soll_parser::rust::RUST_PATH_OVERRIDE,
-                &to_map(path_overrides),
-            );
+            let declarations: HashMap<String, Vec<String>> = path_overrides
+                .iter()
+                .map(|(key, value)| (key.to_string(), vec![value.to_string()]))
+                .collect();
+            annotations.set_map(&soll_parser::rust::RUST_PATH_OVERRIDE, &declarations);
         }
         let mut facts = FactsMap::new();
         facts.insert(FileFact {

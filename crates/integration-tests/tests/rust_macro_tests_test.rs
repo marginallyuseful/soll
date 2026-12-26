@@ -741,8 +741,8 @@ fn rust_deep_file_path_override_edge_selects_the_declaring_file() {
     assert_router_selected_for_both_depths(
         "#[path = \"custom/body.rs\"]\nmod body;",
         "mod router;\n",
-        &[("src/router/custom/body.rs", "pub fn helper() {}\n")],
-        "crates/alpha/src/router/custom/body.rs",
+        &[("src/custom/body.rs", "pub fn helper() {}\n")],
+        "crates/alpha/src/custom/body.rs",
     );
 }
 

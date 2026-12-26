@@ -155,9 +155,9 @@ mod collector_registry {
     }
 
     #[test]
-    fn with_defaults_registers_eighteen_collectors() {
+    fn with_defaults_registers_nineteen_collectors() {
         let registry = FactCollectorRegistry::new().with_defaults();
-        assert_eq!(registry.collectors().len(), 18);
+        assert_eq!(registry.collectors().len(), 19);
 
         let names: Vec<&str> = registry.collectors().iter().map(|c| c.name()).collect();
         assert!(names.contains(&"JestMock"));

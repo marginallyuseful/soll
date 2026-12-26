@@ -19,6 +19,7 @@ use crate::custom::{
     react_lazy::ReactLazyCollector,
     read_inputs::ReadInputsCollector,
     rust_cfg::RustCfgCollector,
+    rust_includes::RustIncludeCollector,
     rust_macro_use::RustMacroUseCollector,
     rust_test::RustTestDetector,
     rust_visibility::RustVisibilityCollector,
@@ -104,6 +105,7 @@ impl FactCollectorRegistry {
     /// 16. [`RustMacroUseCollector`] — detects `#[macro_use]` on mod and extern crate items
     /// 17. [`RustVisibilityCollector`] — extracts visibility modifiers from nested module bodies
     /// 18. [`ReadInputsCollector`]: records the files that a test or a source module reads without an import
+    /// 19. [`RustIncludeCollector`]: records the files that a Rust file pulls in with `include!`, `include_str!` and `include_bytes!`
     ///
     /// This is the recommended setup for the CLI and full-featured adapters.
     pub fn with_defaults(self) -> Self {
@@ -125,6 +127,7 @@ impl FactCollectorRegistry {
             .add(RustMacroUseCollector::new())
             .add(RustVisibilityCollector::new())
             .add(ReadInputsCollector::new())
+            .add(RustIncludeCollector::new())
     }
 
     /// Returns a slice of all registered collectors.
