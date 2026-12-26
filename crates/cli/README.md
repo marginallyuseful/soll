@@ -131,6 +131,7 @@ Known limits:
 - A test that starts a program of another package at run time, for example with `cargo run -p other`, has no edge in the package graph. Soll does not select it when only a dependency of that package changes. The `CARGO_BIN_EXE_` variable and an artifact dependency name an edge, and soll selects the test.
 - A source file of a path package outside the workspaces that soll reads is not a manifest change. The import graph does not select the tests that depend on it.
 - `soll-napi` and `soll-jni` read the base with their own code. They keep the select-all result for a changed `Cargo.toml` or `Cargo.lock`.
+- A `Cargo.lock` change that adds an entry can enable features on a package below it, for example `syn`, through feature unification of a build of the whole workspace. Soll selects the members that reach the added entry, not the members that reach only the packages below it. The tests of the other members run with the same code, and the extra features only add items. A build with `-p` does not unify these features.
 - A lock checksum that changed with no version change selects the members that reach the entry. Cargo itself stops on a checksum that the registry does not confirm.
 
 The sole enable/disable mechanism is `soll.toml`:
