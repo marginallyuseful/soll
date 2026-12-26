@@ -214,3 +214,29 @@ fn rust_path_attribute_in_a_non_mod_rs_file_does_not_select_the_folder_of_the_mo
 
     assert_eq!(selected, paths(&["crates/fixture/src/foo/x.rs"]));
 }
+
+#[test]
+fn rust_cfg_pair_with_a_path_attribute_in_a_non_mod_rs_file_resolves_from_the_folder_of_the_file() {
+    let a = "#[cfg(unix)]\nmod imp;\n#[cfg(windows)]\n#[path = \"win.rs\"]\nmod imp;\n";
+    let repo = crate_with(&[
+        ("lib.rs", "pub mod a;\npub use a::*;\n"),
+        ("a.rs", a),
+        ("a/imp.rs", THING),
+        ("win.rs", THING),
+        ("a/win.rs", THING),
+    ]);
+
+    let path_file = selection(repo.path(), "crates/fixture/src/win.rs");
+    let plain_file = selection(repo.path(), "crates/fixture/src/a/imp.rs");
+    let control = selection(repo.path(), "crates/fixture/src/a/win.rs");
+
+    assert_eq!(
+        path_file,
+        selected_with_dependents(&["a.rs", "lib.rs", "win.rs"])
+    );
+    assert_eq!(
+        plain_file,
+        selected_with_dependents(&["a.rs", "lib.rs", "a/imp.rs"])
+    );
+    assert_eq!(control, paths(&["crates/fixture/src/a/win.rs"]));
+}
