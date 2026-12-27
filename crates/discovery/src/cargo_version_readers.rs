@@ -2111,7 +2111,7 @@ pub fn version_readers(
         .flat_map(|names| names.scopes.names.keys().cloned())
         .collect();
     let workspace = WorkspaceNames {
-        members: members,
+        members,
         dependencies: &dependencies,
         roots: &roots,
         locals: &locals,
