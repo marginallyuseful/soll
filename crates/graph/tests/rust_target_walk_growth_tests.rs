@@ -35,7 +35,7 @@ fn kinds_of(entries: &[(String, &str)]) -> Annotations {
     annotations
 }
 
-fn run_with_targets(targets: usize) -> Run {
+fn run_with_targets(targets: usize, unique: bool) -> Run {
     let mut interner = Interner::new();
     let mut vfs = MemoryFs::new();
     let mut graph = ImportGraph::default();
@@ -50,13 +50,19 @@ fn run_with_targets(targets: usize) -> Run {
     files.push(("crates/alpha/src/lib.rs".to_string(), Annotations::new()));
     for target in 0..targets {
         let path = format!("crates/alpha/tests/t{target}.rs");
-        let kinds = kinds_of(&[("common".to_string(), "ModDeclaration")]);
+        let mut entries = vec![("common".to_string(), "ModDeclaration")];
         declarations.push((
             path.clone(),
             "crates/alpha/tests/common/mod.rs".to_string(),
             "common".to_string(),
         ));
-        files.push((path, kinds));
+        if unique {
+            let own = format!("crates/alpha/tests/h{target}/mod.rs");
+            entries.push((format!("h{target}"), "ModDeclaration"));
+            declarations.push((path.clone(), own.clone(), format!("h{target}")));
+            files.push((own, Annotations::new()));
+        }
+        files.push((path, kinds_of(&entries)));
     }
     let names: Vec<(String, &str)> = (0..MODULES)
         .map(|module| (format!("m{module}"), "ModDeclaration"))
@@ -172,10 +178,10 @@ fn run_with_targets(targets: usize) -> Run {
     Run { time, edges }
 }
 
-fn best_of_three(targets: usize) -> Run {
-    let mut best = run_with_targets(targets);
+fn best_of_three(targets: usize, unique: bool) -> Run {
+    let mut best = run_with_targets(targets, unique);
     for _ in 0..2 {
-        let run = run_with_targets(targets);
+        let run = run_with_targets(targets, unique);
         if run.time < best.time {
             best.time = run.time;
         }
@@ -183,10 +189,9 @@ fn best_of_three(targets: usize) -> Run {
     best
 }
 
-#[test]
-fn the_walk_of_a_shared_module_does_not_grow_with_the_targets_that_share_it() {
-    let few = best_of_three(8);
-    let many = best_of_three(160);
+fn assert_flat_growth(unique: bool) {
+    let few = best_of_three(8, unique);
+    let many = best_of_three(160, unique);
 
     assert_eq!(
         few.edges, MODULES,
@@ -199,4 +204,14 @@ fn the_walk_of_a_shared_module_does_not_grow_with_the_targets_that_share_it() {
         many.time,
         few.time
     );
+}
+
+#[test]
+fn the_walk_of_a_shared_module_does_not_grow_with_the_targets_that_share_it() {
+    assert_flat_growth(false);
+}
+
+#[test]
+fn the_walk_of_a_shared_module_does_not_grow_with_targets_that_declare_other_modules() {
+    assert_flat_growth(true);
 }
