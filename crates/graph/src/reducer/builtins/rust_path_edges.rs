@@ -578,6 +578,8 @@ fn target_use_files(
     files
 }
 
+const MAX_CUT_DEPTH: usize = 8;
+
 struct Prefix {
     files: Rc<Vec<FileId>>,
     next_names: HashSet<String>,
@@ -612,11 +614,15 @@ fn shared_prefix_files(
     segments: &[&str],
 ) -> Option<Rc<Vec<FileId>>> {
     let mut cut = 0;
-    for (index, segment) in segments.iter().enumerate().take(segments.len() - 1) {
+    let last = segments.len() - 1;
+    for (index, segment) in segments.iter().enumerate().take(last) {
         if index > 0 {
             cut += 2;
         }
         cut += segment.len();
+        if index >= MAX_CUT_DEPTH && index + 1 != last {
+            continue;
+        }
         let key = (group, specifier[..cut].to_owned());
         if !cache.prefixes.contains_key(&key) {
             let mut tail = NextNames::default();
