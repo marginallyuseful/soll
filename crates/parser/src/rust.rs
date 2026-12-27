@@ -308,8 +308,9 @@ impl LanguageParser for RustParser {
                         let name = child
                             .child_by_field_name("name")
                             .and_then(|node| node.utf8_text(source_bytes).ok());
-                        if let Some(name) = name {
-                            let segment = inline_segment(name, &attrs, source_bytes);
+                        if let Some(segment) =
+                            name.and_then(|name| inline_segment(name, &attrs, source_bytes))
+                        {
                             for nested in inline_mod_declarations(body, &segment, source_bytes) {
                                 rust_kinds.insert(
                                     nested.specifier.clone(),
@@ -517,8 +518,9 @@ fn inline_mod_declarations(
             let attrs = outer_attributes(&items, idx);
             match item.child_by_field_name("body") {
                 Some(inner) => {
-                    let segment = inline_segment(name, &attrs, source);
-                    pending.push((inner, format!("{block_prefix}::{segment}")));
+                    if let Some(segment) = inline_segment(name, &attrs, source) {
+                        pending.push((inner, format!("{block_prefix}::{segment}")));
+                    }
                 }
                 None => found.push(NestedModDeclaration {
                     specifier: nested_mod_specifier(&block_prefix, name),
@@ -1091,10 +1093,12 @@ pub const NESTED_MOD_SPECIFIER_PREFIX: &str = "mod ";
 
 pub const INLINE_PATH_MARKER: char = '@';
 
-fn inline_segment(name: &str, attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> String {
+fn inline_segment(name: &str, attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Option<String> {
     match find_path_override(attrs, source, true) {
-        Some(path) if !path.contains("::") => format!("{name}{INLINE_PATH_MARKER}{path}"),
-        _ => name.to_owned(),
+        None => Some(name.to_owned()),
+        Some(path) if !path.contains("::") => Some(format!("{name}{INLINE_PATH_MARKER}{path}")),
+        Some(_) if find_path_override(attrs, source, false).is_some() => None,
+        Some(_) => Some(name.to_owned()),
     }
 }
 
