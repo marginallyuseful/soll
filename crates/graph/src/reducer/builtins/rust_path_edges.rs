@@ -96,7 +96,7 @@ impl GraphReducer for RustPathEdgeReducer {
             let member_topology = topology_with_member_packages(ctx.root, ctx.topology, ctx.vfs);
             let member_map =
                 CrateMap::build(ctx.root, &member_topology, &cargo_map, ctx.vfs, false);
-            let lib_entries = LibEntries::default();
+            let lib_entries = LibEntries::enabled();
             let package_dirs = RefCell::new(HashMap::new());
             let standalone = RefCell::new(HashMap::new());
             let bin_targets = RefCell::new(HashMap::new());
