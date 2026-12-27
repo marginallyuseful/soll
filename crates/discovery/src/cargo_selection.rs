@@ -2,6 +2,7 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use soll_core::{path::normalize_path, vfs::Vfs};
 use toml::{Table, Value};
@@ -37,9 +38,13 @@ pub fn cargo_findings(
     changed: &[PathBuf],
     read_base: &dyn Fn(&Path) -> Option<String>,
 ) -> Vec<CargoFinding> {
+    let cached = ManifestCache {
+        inner: vfs,
+        texts: Mutex::default(),
+    };
     let context = Context {
         root: normalize_path(root),
-        vfs,
+        vfs: &cached,
         changed: changed.iter().cloned().collect(),
         read_base,
         heads: RefCell::default(),
@@ -57,6 +62,45 @@ pub fn cargo_findings(
         analyze_workspace(&context, &workspace, &paths, &mut findings);
     }
     findings
+}
+
+struct ManifestCache<'a> {
+    inner: &'a dyn Vfs,
+    texts: Mutex<HashMap<PathBuf, Option<String>>>,
+}
+
+impl Vfs for ManifestCache<'_> {
+    fn read_to_string(&self, path: &Path) -> io::Result<String> {
+        if !path.ends_with("Cargo.toml") {
+            return self.inner.read_to_string(path);
+        }
+        let mut texts = self.texts.lock().unwrap_or_else(|error| error.into_inner());
+        let text = texts
+            .entry(path.to_path_buf())
+            .or_insert_with(|| self.inner.read_to_string(path).ok());
+        text.clone()
+            .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
+    }
+
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        self.inner.read(path)
+    }
+
+    fn is_file(&self, path: &Path) -> bool {
+        self.inner.is_file(path)
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        self.inner.is_dir(path)
+    }
+
+    fn read_dir(&self, dir: &Path) -> io::Result<Vec<PathBuf>> {
+        self.inner.read_dir(dir)
+    }
+
+    fn file_size(&self, path: &Path) -> io::Result<u64> {
+        self.inner.file_size(path)
+    }
 }
 
 struct Context<'a> {
