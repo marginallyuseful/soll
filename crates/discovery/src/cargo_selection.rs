@@ -825,12 +825,12 @@ fn diff_dependency_declarations(
             continue;
         }
         if let (Some(old), Some(new)) = (old, new) {
-            if only_version_differs(&old.value, &new.value) {
+            if only_version_differs(old.value, new.value) {
                 starts.requirement_versioned = true;
                 starts.declaration_skipped = true;
                 continue;
             }
-            if only_requirement_differs(&old.value, &new.value)
+            if only_requirement_differs(old.value, new.value)
                 && declarations_context.closure_unchanged(&new.name)
             {
                 starts.declaration_skipped = true;
