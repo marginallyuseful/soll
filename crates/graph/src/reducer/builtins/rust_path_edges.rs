@@ -216,7 +216,7 @@ fn add_edges(
     let mut targets: Vec<FileId> = Vec::new();
     let mut listed: HashSet<FileId> = HashSet::new();
     let mut pushed: HashSet<*const Vec<FileId>> = HashSet::new();
-    let target_dirs = target_dirs_of(ctx, crate_info, trees, cache, item, &from_abs);
+    let target_dirs = target_dirs_of(ctx, crate_info, cache, item, &from_abs);
     for (path, kind) in &item.refs {
         let mut in_targets: Vec<Rc<Vec<FileId>>> = Vec::new();
         let mut resolved: Vec<FileId> = if kind == BIN_EXE_KIND {
@@ -380,7 +380,6 @@ struct TargetCache {
 fn target_dirs_of(
     ctx: &ReducerContext<'_>,
     crate_info: &CrateInfo,
-    trees: &mut HashMap<PathBuf, ModuleTree>,
     cache: &mut TargetCache,
     item: &Pending,
     from_abs: &Path,
@@ -393,18 +392,16 @@ fn target_dirs_of(
         .entry(crate_info.crate_root.clone())
         .or_insert_with(|| {
             let mut index = TargetIndex::default();
+            let mut nodes = TreeNodes::new();
             for root in crate_info
                 .harness_roots
                 .iter()
                 .filter(|root| **root != crate_info.crate_root)
             {
-                let tree = trees
-                    .entry(root.clone())
-                    .or_insert_with(|| module_tree(ctx, root));
-                for file in &tree.files {
+                for file in target_tree_files(ctx, root, &mut nodes) {
                     index
                         .by_file
-                        .entry(*file)
+                        .entry(file)
                         .or_default()
                         .push(index.roots.len());
                 }
@@ -436,6 +433,40 @@ fn target_dirs_of(
         group.id = *cache.group_ids.entry(key).or_insert(next);
     }
     TargetDirs { index, groups }
+}
+
+type TreeNodes = HashMap<FileId, Vec<FileId>>;
+
+fn declared_children(ctx: &ReducerContext<'_>, file: FileId) -> Vec<FileId> {
+    let Some(fact) = ctx.facts.get(file) else {
+        return Vec::new();
+    };
+    let kinds: HashMap<String, String> = fact.annotations.get(&RUST_KIND).unwrap_or_default();
+    ctx.graph
+        .imports(file)
+        .filter(|edge| {
+            let specifier = edge.raw_specifier.and_then(|id| ctx.interner.get(id.0));
+            specifier.and_then(|raw| kinds.get(raw)).map(String::as_str) == Some("ModDeclaration")
+        })
+        .map(|edge| edge.to)
+        .collect()
+}
+
+fn target_tree_files(ctx: &ReducerContext<'_>, root: &Path, nodes: &mut TreeNodes) -> Vec<FileId> {
+    let mut found: Vec<FileId> = Vec::new();
+    let mut seen: HashSet<FileId> = HashSet::new();
+    let mut stack: Vec<FileId> = file_id_of(ctx, root).into_iter().collect();
+    while let Some(file) = stack.pop() {
+        if !seen.insert(file) {
+            continue;
+        }
+        found.push(file);
+        let children = nodes
+            .entry(file)
+            .or_insert_with(|| declared_children(ctx, file));
+        stack.extend(children.iter().copied());
+    }
+    found
 }
 
 fn target_module_files(
