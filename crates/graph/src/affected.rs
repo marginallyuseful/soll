@@ -450,9 +450,11 @@ fn cargo_package_seeds(
     package: &soll_lockfile::manifest::CargoPackageScope,
 ) -> Vec<FileId> {
     let prefix = format!("{}/", package.prefix);
+    let root_dependency = package.dependencies.iter().any(|dir| dir.is_empty());
     let dependencies: Vec<String> = package
         .dependencies
         .iter()
+        .filter(|dir| !dir.is_empty())
         .map(|dir| format!("{dir}/"))
         .collect();
     let owner_length = |path: &str| {
@@ -475,6 +477,7 @@ fn cargo_package_seeds(
             seeds.push(node.file_id);
         }
     }
+    let node_count = graph.nodes_by_path().count();
     let mut expanded: HashSet<String> = HashSet::new();
     let mut next = 0;
     while next < seeds.len() {
@@ -484,6 +487,9 @@ fn cargo_package_seeds(
             continue;
         };
         let from_path = from_node.path.as_str();
+        if !from_path.ends_with(".rs") {
+            continue;
+        }
         if !from_path.starts_with(&prefix) {
             let directory = from_path.rsplit_once('/').map_or("", |(dir, _)| dir);
             if expanded.insert(directory.to_string()) {
@@ -504,7 +510,11 @@ fn cargo_package_seeds(
                 }
             }
         }
-        for edge in graph.imports(from) {
+        let edges: Vec<&FileEdge> = graph.imports(from).collect();
+        if edges.len() + 1 >= node_count {
+            continue;
+        }
+        for edge in edges {
             let Some(target) = graph.node(edge.to) else {
                 continue;
             };
@@ -512,10 +522,11 @@ fn cargo_package_seeds(
             if dependencies
                 .iter()
                 .any(|dir| path.starts_with(dir.as_str()))
+                || (root_dependency && owner_length(path).is_none())
             {
                 continue;
             }
-            if seen.insert(edge.to) {
+            if path.ends_with(".rs") && seen.insert(edge.to) {
                 seeds.push(edge.to);
             }
         }
