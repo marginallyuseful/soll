@@ -2149,7 +2149,7 @@ fn manifest_findings(
             summary(starts.patched.iter().cloned())
         ),
         starts.patched.clone(),
-        &BTreeSet::new(),
+        &starts.patched,
         &BTreeSet::new(),
         BTreeSet::new(),
     );
