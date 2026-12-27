@@ -117,6 +117,15 @@ impl Outcome {
 }
 
 fn reduce(files: usize, dependency_dir: &str, existing: Option<(&str, &str)>) -> Outcome {
+    reduce_with(&RustPathEdgeReducer::new(), files, dependency_dir, existing)
+}
+
+fn reduce_with(
+    reducer: &RustPathEdgeReducer,
+    files: usize,
+    dependency_dir: &str,
+    existing: Option<(&str, &str)>,
+) -> Outcome {
     let mut inner = disk(dependency_dir);
     let mut interner = Interner::new();
     let mut graph = ImportGraph::default();
@@ -201,7 +210,7 @@ fn reduce(files: usize, dependency_dir: &str, existing: Option<(&str, &str)>) ->
             config: None,
             reducer_cache: &mut cache,
         };
-        RustPathEdgeReducer::new().reduce(&mut ctx);
+        reducer.reduce(&mut ctx);
     }
     Outcome {
         graph,
@@ -269,4 +278,21 @@ fn a_changed_dependency_takes_effect_in_the_next_run() {
         "{second_targets:?}"
     );
     assert!(!second_targets.contains(&"shared/src/lib.rs".to_string()));
+}
+
+#[test]
+fn one_reducer_instance_does_not_keep_the_package_between_runs() {
+    let reducer = RustPathEdgeReducer::new();
+    let mut first = reduce_with(&reducer, FEW, "shared", None);
+    let mut second = reduce_with(&reducer, FEW, "other", None);
+    assert!(first
+        .targets_of("fuzz/tests/t0.rs")
+        .contains(&"shared/src/lib.rs".to_string()));
+    let targets = second.targets_of("fuzz/tests/t0.rs");
+    assert!(
+        targets.contains(&"other/src/lib.rs".to_string()),
+        "{targets:?}"
+    );
+    assert!(!targets.contains(&"shared/src/lib.rs".to_string()));
+    assert_eq!(second.manifest_reads, first.manifest_reads);
 }
