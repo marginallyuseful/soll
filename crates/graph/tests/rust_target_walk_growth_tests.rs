@@ -44,6 +44,7 @@ enum Shape {
     InlineOne,
     SubModuleVariant,
     InlineOneVariant,
+    NoPrefix,
 }
 
 fn run_with_targets(targets: usize, shape: Shape, uses_per_module: usize) -> Run {
@@ -86,7 +87,26 @@ fn run_with_targets(targets: usize, shape: Shape, uses_per_module: usize) -> Run
             let own = format!("crates/alpha/tests/x/h{target}.rs");
             entries.push(("h".to_string(), "ModDeclaration"));
             declarations.push((path.clone(), own.clone(), "h".to_string()));
-            if sub_module {
+            if shape == Shape::NoPrefix && target == 0 {
+                let names: Vec<(String, &str)> = (0..MODULES)
+                    .map(|name| (format!("a{name}"), "ModDeclaration"))
+                    .collect();
+                for name in 0..MODULES {
+                    let middle = "crates/alpha/tests/x/y.rs".to_string();
+                    declarations.push((own.clone(), middle.clone(), format!("a{name}")));
+                    declarations.push((
+                        middle,
+                        format!("crates/alpha/tests/x/z{name}.rs"),
+                        format!("a{name}"),
+                    ));
+                    files.push((
+                        format!("crates/alpha/tests/x/z{name}.rs"),
+                        Annotations::new(),
+                    ));
+                }
+                files.push(("crates/alpha/tests/x/y.rs".to_string(), kinds_of(&names)));
+                files.push((own, kinds_of(&names)));
+            } else if sub_module {
                 let sub = format!("crates/alpha/tests/x/s{target}.rs");
                 declarations.push((own.clone(), sub.clone(), "sub".to_string()));
                 files.push((own, kinds_of(&[("sub".to_string(), "ModDeclaration")])));
@@ -114,7 +134,9 @@ fn run_with_targets(targets: usize, shape: Shape, uses_per_module: usize) -> Run
         let next = (module + 1) % MODULES;
         let uses: Vec<(String, &str)> = (0..uses_per_module)
             .map(|step| {
-                let specifier = if shape == Shape::SubModuleVariant {
+                let specifier = if shape == Shape::NoPrefix {
+                    format!("h::a{module}::a{step}")
+                } else if shape == Shape::SubModuleVariant {
                     format!("h::sub::E{module}_{step}::V{module}_{step}")
                 } else if shape == Shape::InlineOneVariant {
                     format!("h::E{module}_{step}::V{module}_{step}")
@@ -319,4 +341,19 @@ fn the_walk_of_variant_paths_below_one_nested_module_does_not_grow_with_the_spec
 fn the_walk_of_variant_paths_below_one_name_with_an_inline_target_does_not_grow_with_the_specifiers(
 ) {
     assert_flat_in_specifiers(Shape::InlineOneVariant, MODULES * 159);
+}
+
+#[test]
+fn the_walk_of_paths_with_no_usable_prefix_stays_near_the_walk_of_paths_with_one() {
+    let shared = best_with_uses(160, Shape::SubModuleVariant, 40);
+    let open = best_with_uses(160, Shape::NoPrefix, 40);
+
+    assert_eq!(shared.edges, MODULES * 160);
+    assert_eq!(open.edges, MODULES * (159 + 40));
+    assert!(
+        open.time < shared.time * 3,
+        "paths with no usable prefix took {:?}, paths with one took {:?}",
+        open.time,
+        shared.time
+    );
 }
