@@ -1344,6 +1344,7 @@ struct Workspace<'a> {
     base_member_dirs: OnceCell<Vec<PathBuf>>,
     parsed: [OnceCell<Vec<Table>>; 2],
     declared: [OnceCell<HashMap<String, FeatureSurface>>; 2],
+    differing: OnceCell<BTreeSet<String>>,
 }
 
 impl Workspace<'_> {
@@ -1405,10 +1406,54 @@ impl Workspace<'_> {
         };
         slot.get_or_init(|| {
             let mut surfaces = HashMap::new();
-            for manifest in self.manifests(side) {
+            let patched = self.patch_manifests(side);
+            for manifest in self.manifests(side).iter().chain(&patched) {
                 add_declaration_surfaces(manifest, workspace_dependencies, &mut surfaces);
             }
             surfaces
+        })
+    }
+
+    fn patch_manifests(&self, side: Side) -> Vec<Table> {
+        let root = self.context.root.join(&self.relative);
+        let Some(manifest) = self
+            .manifest_text(side, &root)
+            .and_then(|text| text.parse::<Table>().ok())
+        else {
+            return Vec::new();
+        };
+        let mut paths = Vec::new();
+        let replaced = sub_table(&manifest, "replace");
+        let patched = sub_table(&manifest, "patch");
+        let sets = patched
+            .values()
+            .filter_map(Value::as_table)
+            .chain(std::iter::once(&replaced));
+        for set in sets {
+            paths.extend(
+                set.values()
+                    .filter_map(|entry| entry.get("path")?.as_str())
+                    .map(|path| normalize_path(&root.join(path))),
+            );
+        }
+        paths
+            .iter()
+            .filter_map(|dir| self.manifest_text(side, dir)?.parse::<Table>().ok())
+            .collect()
+    }
+
+    fn differing_surfaces(&self) -> &BTreeSet<String> {
+        self.differing.get_or_init(|| {
+            let base = self.surfaces(Side::Base, &self.workspace_dependencies(Side::Base));
+            let head = self.surfaces(Side::Head, &self.workspace_dependencies(Side::Head));
+            let empty = FeatureSurface::default();
+            base.keys()
+                .chain(head.keys())
+                .filter(|name| {
+                    base.get(*name).unwrap_or(&empty) != head.get(*name).unwrap_or(&empty)
+                })
+                .cloned()
+                .collect()
         })
     }
 
@@ -1816,6 +1861,7 @@ fn analyze_workspace(
         base_member_dirs: OnceCell::new(),
         parsed: [OnceCell::new(), OnceCell::new()],
         declared: [OnceCell::new(), OnceCell::new()],
+        differing: OnceCell::new(),
     };
     let graphs = workspace.graphs();
     let first = findings.len();
@@ -1959,6 +2005,13 @@ fn manifest_findings(
                 format!("the dependency {name} is in no resolved graph"),
             ));
             return;
+        }
+    }
+    for name in workspace.differing_surfaces() {
+        let found = !graphs.base.named(name).is_empty() || !graphs.head.named(name).is_empty();
+        if found {
+            starts.dependencies.insert(name.clone());
+            starts.forwarding.insert(name.clone());
         }
     }
     for name in &starts.patched {
