@@ -282,6 +282,11 @@ struct FileDecls {
 }
 
 #[derive(Default)]
+struct GroupHeads {
+    by_first: HashMap<String, Vec<Vec<(Vec<String>, FileId)>>>,
+}
+
+#[derive(Default)]
 struct Declarations {
     files: HashMap<FileId, FileDecls>,
     shapes: HashMap<Vec<(String, FileId)>, usize>,
@@ -294,7 +299,7 @@ struct TargetCache {
     probes: HashMap<ProbeKey, Option<(PathBuf, FileId)>>,
     declared: HashMap<(usize, String), Option<PathBuf>>,
     module_files: HashMap<(usize, String), Vec<PathBuf>>,
-    walk_roots: HashMap<usize, Vec<usize>>,
+    heads: HashMap<usize, GroupHeads>,
     decls: Declarations,
 }
 
@@ -422,18 +427,31 @@ fn target_use_files(
     let segments: Vec<&str> = specifier.split("::").collect();
     let mut files: Vec<PathBuf> = Vec::new();
     for group in &targets.groups {
-        if !cache.walk_roots.contains_key(&group.id) {
-            let roots = walk_roots_of(ctx, &mut cache.decls, targets, group);
-            cache.walk_roots.insert(group.id, roots);
+        if !cache.heads.contains_key(&group.id) {
+            let heads = heads_of(ctx, &mut cache.decls, targets, group);
+            cache.heads.insert(group.id, heads);
         }
         let found = cache
             .module_files
             .entry((group.id, specifier.to_owned()))
             .or_insert_with(|| {
+                let mut states: Vec<(FileId, usize)> = Vec::new();
+                for list in cache.heads[&group.id]
+                    .by_first
+                    .get(segments[0])
+                    .into_iter()
+                    .flatten()
+                {
+                    if let Some((declared, to)) = pick_declared(list, &segments) {
+                        let state = (*to, declared.len());
+                        if !states.contains(&state) {
+                            states.push(state);
+                        }
+                    }
+                }
                 let mut found: Vec<PathBuf> = Vec::new();
-                for position in &cache.walk_roots[&group.id] {
-                    let root = &targets.index.roots[*position];
-                    let file = module_file_of_path(ctx, &mut cache.decls, root, &segments);
+                for (file, start) in states {
+                    let file = walk_declared(ctx, &mut cache.decls, file, start, 1, &segments);
                     if let Some(file) = file.filter(|file| !found.contains(file)) {
                         found.push(file);
                     }
@@ -449,14 +467,15 @@ fn target_use_files(
     files
 }
 
-fn walk_roots_of(
+fn heads_of(
     ctx: &ReducerContext<'_>,
     decls: &mut Declarations,
     targets: &TargetDirs,
     group: &DirGroup,
-) -> Vec<usize> {
-    let mut seen: HashSet<usize> = HashSet::new();
-    let mut roots: Vec<usize> = Vec::new();
+) -> GroupHeads {
+    let mut shapes: HashSet<usize> = HashSet::new();
+    let mut seen: HashSet<(String, Vec<(Vec<String>, FileId)>)> = HashSet::new();
+    let mut heads = GroupHeads::default();
     for &position in &group.roots {
         let Some(file) = file_id_of(ctx, &targets.index.roots[position]) else {
             continue;
@@ -464,11 +483,20 @@ fn walk_roots_of(
         let Some(decl) = declarations_of(ctx, decls, file) else {
             continue;
         };
-        if seen.insert(decl.shape) {
-            roots.push(position);
+        if !shapes.insert(decl.shape) {
+            continue;
+        }
+        for (first, list) in &decl.by_first {
+            if seen.insert((first.clone(), list.clone())) {
+                heads
+                    .by_first
+                    .entry(first.clone())
+                    .or_default()
+                    .push(list.clone());
+            }
         }
     }
-    roots
+    heads
 }
 
 fn file_id_of(ctx: &ReducerContext<'_>, path: &Path) -> Option<FileId> {
@@ -548,24 +576,40 @@ fn declarations_of<'a>(
     decls.files.get(&file)
 }
 
+fn pick_declared<'a>(
+    candidates: &'a [(Vec<String>, FileId)],
+    rest: &[&str],
+) -> Option<&'a (Vec<String>, FileId)> {
+    candidates.iter().find(|(declared, _)| {
+        declared.len() <= rest.len() && declared.iter().zip(rest).all(|(left, right)| left == right)
+    })
+}
+
 fn module_file_of_path(
     ctx: &ReducerContext<'_>,
     decls: &mut Declarations,
     root_file: &Path,
     segments: &[&str],
 ) -> Option<PathBuf> {
-    let mut current = file_id_of(ctx, root_file)?;
-    let mut start = 0;
-    let mut hops = 0;
+    let current = file_id_of(ctx, root_file)?;
+    walk_declared(ctx, decls, current, 0, 0, segments)
+}
+
+fn walk_declared(
+    ctx: &ReducerContext<'_>,
+    decls: &mut Declarations,
+    mut current: FileId,
+    mut start: usize,
+    mut hops: usize,
+    segments: &[&str],
+) -> Option<PathBuf> {
     while start < segments.len() {
         let decl = declarations_of(ctx, decls, current)?;
         let rest = &segments[start..];
-        let next = decl.by_first.get(rest[0]).and_then(|candidates| {
-            candidates.iter().find(|(declared, _)| {
-                declared.len() <= rest.len()
-                    && declared.iter().zip(rest).all(|(left, right)| left == right)
-            })
-        });
+        let next = decl
+            .by_first
+            .get(rest[0])
+            .and_then(|candidates| pick_declared(candidates, rest));
         let Some((declared, to)) = next else {
             break;
         };
