@@ -153,7 +153,7 @@ fn crate_uses(
         .collect()
 }
 
-type Resolvers = HashMap<(PathBuf, PathBuf), (RustResolver, HashMap<String, PathBuf>)>;
+type Resolvers = HashMap<(PathBuf, PathBuf), (Id, RustResolver, HashMap<String, PathBuf>)>;
 type BinTargets = HashMap<PathBuf, Rc<Vec<(String, PathBuf)>>>;
 
 struct Crates<'a> {
@@ -274,9 +274,14 @@ fn add_edges_of(
     } = caches;
     let from_abs = ctx.root.join(&item.from_rel);
     let from_abs = from_abs.as_path();
-    let (resolver, crates) = resolvers
+    let next_scope = resolvers.len() as Id;
+    let (scope, resolver, crates) = resolvers
         .entry((crate_info.crate_dir.clone(), crate_info.crate_root.clone()))
-        .or_insert_with(|| resolver_of(ctx, owners, crate_info));
+        .or_insert_with(|| {
+            let (resolver, crates) = resolver_of(ctx, owners, crate_info);
+            (next_scope, resolver, crates)
+        });
+    let scope = *scope;
     let mut targets: Vec<FileId> = Vec::new();
     let mut listed: HashSet<FileId> = HashSet::new();
     for (path, kind) in &item.refs {
@@ -293,7 +298,7 @@ fn add_edges_of(
         } else if let Some(plain) = kind.strip_prefix(MACRO_KIND_PREFIX) {
             let mut located: Vec<PathBuf> = classify(path, plain, crates)
                 .map(|(kind, specifier)| {
-                    locate_item(ctx, resolver, items, from_abs, kind, specifier)
+                    locate_item(ctx, resolver, scope, items, from_abs, kind, specifier)
                 })
                 .unwrap_or_default();
             if plain == "CrateRelative" && path.matches("::").count() == 1 {
@@ -829,7 +834,7 @@ struct ItemIndex {
     modules: Vec<ModuleEntry>,
     name_ids: HashMap<String, Id>,
     names: Vec<String>,
-    found: IdMap<(Id, Id), Option<Id>>,
+    found: IdMap<(Id, Id, Id), Option<Id>>,
     visited: Visited,
     stack: Vec<Frame>,
     decls: ModDecls,
@@ -845,7 +850,7 @@ struct Prepared {
     defined: IdSet<Id>,
     reexports: IdMap<Id, Vec<usize>>,
     globs: Vec<usize>,
-    targets: RefCell<IdMap<usize, Rc<Vec<Step>>>>,
+    targets: RefCell<StepCache>,
 }
 
 #[derive(Clone, Copy)]
@@ -855,6 +860,7 @@ struct Step {
 }
 
 type Visited = IdSet<(Id, Id)>;
+type StepCache = IdMap<(Id, Id), Rc<Vec<Step>>>;
 
 impl ItemIndex {
     fn module_id(&mut self, path: &Path) -> Id {
@@ -883,6 +889,7 @@ impl ItemIndex {
 
 struct Locator<'a> {
     resolver: &'a RustResolver,
+    scope: Id,
     index: &'a mut ItemIndex,
 }
 
@@ -894,12 +901,17 @@ struct Target {
 fn locate_item(
     ctx: &mut ReducerContext<'_>,
     resolver: &RustResolver,
+    scope: Id,
     index: &mut ItemIndex,
     from: &Path,
     kind: RustImportKind,
     specifier: &str,
 ) -> Vec<PathBuf> {
-    let mut locator = Locator { resolver, index };
+    let mut locator = Locator {
+        resolver,
+        scope,
+        index,
+    };
     let crate_root = if kind == RustImportKind::CrateRelative {
         locator.base_module(ctx, from, kind, 0)
     } else {
@@ -1090,11 +1102,11 @@ impl Locator<'_> {
     ) -> Option<PathBuf> {
         let module = self.index.module_id(module_file);
         let name = self.index.name_id(name);
-        if let Some(known) = self.index.found.get(&(module, name)) {
+        if let Some(known) = self.index.found.get(&(self.scope, module, name)) {
             return known.map(|id| self.index.modules[id as usize].path.clone());
         }
         let found = self.find_in(ctx, module, name);
-        self.index.found.insert((module, name), found);
+        self.index.found.insert((self.scope, module, name), found);
         found.map(|id| self.index.modules[id as usize].path.clone())
     }
 
@@ -1105,7 +1117,7 @@ impl Locator<'_> {
         name: Id,
         visited: &mut Visited,
     ) -> Entered {
-        if let Some(Some(known)) = self.index.found.get(&(module, name)) {
+        if let Some(Some(known)) = self.index.found.get(&(self.scope, module, name)) {
             return Entered::Done(Some(*known));
         }
         let Some(prepared) = self.prepared(ctx, module) else {
@@ -1248,7 +1260,7 @@ impl Locator<'_> {
         prepared: &Prepared,
         item: usize,
     ) -> Rc<Vec<Step>> {
-        if let Some(known) = prepared.targets.borrow().get(&item) {
+        if let Some(known) = prepared.targets.borrow().get(&(self.scope, item as Id)) {
             return known.clone();
         }
         let path: &[String] = match &prepared.items[item] {
@@ -1275,7 +1287,10 @@ impl Locator<'_> {
             }
         };
         let steps = Rc::new(steps);
-        prepared.targets.borrow_mut().insert(item, steps.clone());
+        prepared
+            .targets
+            .borrow_mut()
+            .insert((self.scope, item as Id), steps.clone());
         steps
     }
 }
