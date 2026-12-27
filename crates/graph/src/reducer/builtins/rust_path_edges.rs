@@ -597,12 +597,29 @@ struct FinalSet {
 
 type Finals = Rc<FinalSet>;
 
+struct Plain {
+    usable: bool,
+    reactive: HashMap<String, Vec<usize>>,
+    finals: Vec<(usize, usize, FileId)>,
+    unreadable: Vec<(usize, usize, FileId)>,
+    child: Option<usize>,
+}
+
 struct WalkNode {
     live: Vec<Walker>,
     finals: Finals,
     unreadable: Vec<(usize, FileId)>,
     children: HashMap<String, usize>,
+    plain: Option<Plain>,
 }
+
+struct Settled {
+    live: Vec<Walker>,
+    finals: Vec<(usize, usize, FileId)>,
+    unreadable: Vec<(usize, usize, FileId)>,
+}
+
+const PLAIN_SEGMENT: &str = "\u{0}";
 
 #[derive(Default)]
 struct WalkTrie {
@@ -625,16 +642,33 @@ enum Decision {
     Move(FileId, usize),
 }
 
+fn note_names(
+    candidates: &Candidates,
+    rest: &[&str],
+    probe: Option<&mut Vec<String>>,
+) -> Option<()> {
+    let probe = probe?;
+    let last = rest.len().checked_sub(1)?;
+    for (declared, _) in candidates {
+        if declared.len() > last && declared[..last].iter().zip(rest).all(|(l, r)| l == r) {
+            probe.push(declared[last].clone());
+        }
+    }
+    Some(())
+}
+
 fn decide(
     candidates: Option<&Candidates>,
     segments: &[&str],
     start: usize,
     complete: bool,
+    probe: Option<&mut Vec<String>>,
 ) -> Decision {
     let Some(candidates) = candidates else {
         return Decision::Stop;
     };
     let rest = &segments[start..];
+    note_names(candidates, rest, probe);
     let matches =
         |declared: &[String]| declared.iter().zip(rest).all(|(left, right)| left == right);
     if !complete
@@ -660,11 +694,19 @@ fn move_walker(
     mut walker: Walker,
     segments: &[&str],
     complete: bool,
+    mut probe: Option<&mut Vec<String>>,
 ) -> Moved {
     loop {
         let file = match walker.source {
             Source::Head(index) => {
-                match decide(Some(&lists[index]), segments, walker.start, complete) {
+                let decision = decide(
+                    Some(&lists[index]),
+                    segments,
+                    walker.start,
+                    complete,
+                    probe.as_deref_mut(),
+                );
+                match decision {
                     Decision::Stay => return Moved::Live(walker),
                     Decision::Stop => return Moved::Dropped,
                     Decision::Move(to, start) => {
@@ -690,11 +732,17 @@ fn move_walker(
                 Moved::Live(walker)
             };
         }
+        if walker.start + 1 == segments.len() {
+            if let Some(names) = probe.as_deref_mut() {
+                names.extend(decl.by_first.keys().cloned());
+            }
+        }
         match decide(
             decl.by_first.get(segments[walker.start]),
             segments,
             walker.start,
             complete,
+            probe.as_deref_mut(),
         ) {
             Decision::Stay => return Moved::Live(walker),
             Decision::Stop => return Moved::Final(file),
@@ -743,50 +791,200 @@ fn extend_finals(trie: &mut WalkTrie, base: &Finals, mut added: Vec<(usize, File
     set
 }
 
-fn settle(
+fn settle_walkers(
     ctx: &ReducerContext<'_>,
     decls: &mut Declarations,
-    trie: &mut WalkTrie,
     lists: &[Candidates],
-    walkers: impl IntoIterator<Item = Walker>,
-    base: &Finals,
+    walkers: &[Walker],
     segments: &[&str],
-) -> WalkNode {
-    let mut finals: Vec<(usize, FileId)> = Vec::new();
-    let mut unreadable: Vec<(usize, FileId)> = Vec::new();
-    let mut live: Vec<Walker> = Vec::new();
+    mut probes: Option<&mut Vec<Vec<String>>>,
+) -> Settled {
+    let mut settled = Settled {
+        live: Vec::new(),
+        finals: Vec::new(),
+        unreadable: Vec::new(),
+    };
     let mut known: HashSet<(usize, usize)> = HashSet::new();
     let mut by_state: HashMap<(FileId, usize), usize> = HashMap::new();
-    for walker in walkers {
-        match move_walker(ctx, decls, lists, walker, segments, false) {
-            Moved::Final(file) => finals.push((walker.order, file)),
-            Moved::Unreadable(file) => unreadable.push((walker.order, file)),
+    for (position, walker) in walkers.iter().enumerate() {
+        let mut names: Vec<String> = Vec::new();
+        let probe = probes.is_some().then_some(&mut names);
+        let moved = move_walker(ctx, decls, lists, *walker, segments, false, probe);
+        if let Some(all) = probes.as_deref_mut() {
+            all.push(names);
+        }
+        match moved {
+            Moved::Final(file) => settled.finals.push((position, walker.order, file)),
+            Moved::Unreadable(file) => settled.unreadable.push((position, walker.order, file)),
             Moved::Live(next) => match next.source {
                 Source::File(file) => match by_state.entry((file, next.start)) {
                     Entry::Vacant(slot) => {
-                        slot.insert(live.len());
-                        live.push(next);
+                        slot.insert(settled.live.len());
+                        settled.live.push(next);
                     }
                     Entry::Occupied(slot) => {
-                        let kept = &mut live[*slot.get()];
+                        let kept = &mut settled.live[*slot.get()];
                         kept.order = kept.order.min(next.order);
                     }
                 },
                 Source::Head(index) => {
                     if known.insert((index, next.start)) {
-                        live.push(next);
+                        settled.live.push(next);
                     }
                 }
             },
             Moved::Dropped => {}
         }
     }
+    settled
+}
+
+fn orders(pairs: &[(usize, usize, FileId)]) -> Vec<(usize, FileId)> {
+    pairs
+        .iter()
+        .map(|&(_, order, file)| (order, file))
+        .collect()
+}
+
+fn settle(
+    ctx: &ReducerContext<'_>,
+    decls: &mut Declarations,
+    trie: &mut WalkTrie,
+    lists: &[Candidates],
+    walkers: &[Walker],
+    base: &Finals,
+    segments: &[&str],
+) -> WalkNode {
+    let settled = settle_walkers(ctx, decls, lists, walkers, segments, None);
     WalkNode {
-        live,
-        finals: extend_finals(trie, base, finals),
-        unreadable,
+        live: settled.live,
+        finals: extend_finals(trie, base, orders(&settled.finals)),
+        unreadable: orders(&settled.unreadable),
         children: HashMap::new(),
+        plain: None,
     }
+}
+
+fn plain_of(
+    ctx: &ReducerContext<'_>,
+    decls: &mut Declarations,
+    lists: &[Candidates],
+    walkers: &[Walker],
+    prefix: &[&str],
+) -> Plain {
+    let mut segments: Vec<&str> = prefix.to_vec();
+    segments.push(PLAIN_SEGMENT);
+    let mut probes: Vec<Vec<String>> = Vec::with_capacity(walkers.len());
+    let settled = settle_walkers(ctx, decls, lists, walkers, &segments, Some(&mut probes));
+    let mut reactive: HashMap<String, Vec<usize>> = HashMap::new();
+    for (position, names) in probes.into_iter().enumerate() {
+        for name in names {
+            let positions = reactive.entry(name).or_default();
+            if positions.last() != Some(&position) {
+                positions.push(position);
+            }
+        }
+    }
+    Plain {
+        usable: settled.live.is_empty(),
+        reactive,
+        finals: settled.finals,
+        unreadable: settled.unreadable,
+        child: None,
+    }
+}
+
+fn push_node(trie: &mut WalkTrie, node: WalkNode) -> usize {
+    trie.nodes.push(node);
+    trie.nodes.len() - 1
+}
+
+fn child_of(
+    ctx: &ReducerContext<'_>,
+    decls: &mut Declarations,
+    trie: &mut WalkTrie,
+    lists: &[Candidates],
+    at: usize,
+    segments: &[&str],
+) -> usize {
+    let (prefix, last) = segments.split_at(segments.len() - 1);
+    let name = last[0];
+    if let Some(&child) = trie.nodes[at].children.get(name) {
+        return child;
+    }
+    let live = trie.nodes[at].live.clone();
+    let base = Rc::clone(&trie.nodes[at].finals);
+    if trie.nodes[at].plain.is_none() {
+        let plain = plain_of(ctx, decls, lists, &live, prefix);
+        trie.nodes[at].plain = Some(plain);
+    }
+    let route = match &trie.nodes[at].plain {
+        None => Route::Full,
+        Some(plain) if !plain.usable => Route::Full,
+        Some(plain) => match (plain.reactive.get(name), plain.child) {
+            (Some(positions), _) => Route::Reacting(positions.clone()),
+            (None, Some(child)) => return child,
+            (None, None) => Route::Plain,
+        },
+    };
+    let node = match route {
+        Route::Full => settle(ctx, decls, trie, lists, &live, &base, segments),
+        Route::Plain => {
+            let (finals, unreadable) = plain_pairs(&trie.nodes[at], &HashSet::new());
+            let node = WalkNode {
+                live: Vec::new(),
+                finals: extend_finals(trie, &base, finals),
+                unreadable,
+                children: HashMap::new(),
+                plain: None,
+            };
+            let child = push_node(trie, node);
+            if let Some(plain) = &mut trie.nodes[at].plain {
+                plain.child = Some(child);
+            }
+            return child;
+        }
+        Route::Reacting(positions) => {
+            let skip: HashSet<usize> = positions.iter().copied().collect();
+            let (mut finals, mut unreadable) = plain_pairs(&trie.nodes[at], &skip);
+            let reacting: Vec<Walker> = positions.iter().map(|&position| live[position]).collect();
+            let settled = settle_walkers(ctx, decls, lists, &reacting, segments, None);
+            finals.extend(orders(&settled.finals));
+            unreadable.extend(orders(&settled.unreadable));
+            WalkNode {
+                live: settled.live,
+                finals: extend_finals(trie, &base, finals),
+                unreadable,
+                children: HashMap::new(),
+                plain: None,
+            }
+        }
+    };
+    let child = push_node(trie, node);
+    trie.nodes[at].children.insert(name.to_owned(), child);
+    child
+}
+
+enum Route {
+    Full,
+    Plain,
+    Reacting(Vec<usize>),
+}
+
+type Pairs = Vec<(usize, FileId)>;
+
+fn plain_pairs(node: &WalkNode, skip: &HashSet<usize>) -> (Pairs, Pairs) {
+    let Some(plain) = &node.plain else {
+        return (Vec::new(), Vec::new());
+    };
+    let keep = |pairs: &[(usize, usize, FileId)]| -> Pairs {
+        pairs
+            .iter()
+            .filter(|(position, _, _)| !skip.contains(position))
+            .map(|&(_, order, file)| (order, file))
+            .collect()
+    };
+    (keep(&plain.finals), keep(&plain.unreadable))
 }
 
 fn walk_trie(
@@ -805,17 +1003,19 @@ fn walk_trie(
     let mut at = match trie.roots.get(&root_key) {
         Some(&node) => node,
         None => {
-            let walkers = (0..lists.len()).map(|index| Walker {
-                order: index,
-                source: Source::Head(index),
-                start: 0,
-            });
+            let walkers: Vec<Walker> = (0..lists.len())
+                .map(|index| Walker {
+                    order: index,
+                    source: Source::Head(index),
+                    start: 0,
+                })
+                .collect();
             let empty: Finals = Rc::new(FinalSet {
                 id: 0,
                 pairs: Vec::new(),
                 files: Rc::new(Vec::new()),
             });
-            let node = settle(ctx, decls, trie, lists, walkers, &empty, &segments[..1]);
+            let node = settle(ctx, decls, trie, lists, &walkers, &empty, &segments[..1]);
             trie.nodes.push(node);
             trie.roots.insert(root_key, trie.nodes.len() - 1);
             trie.nodes.len() - 1
@@ -825,26 +1025,13 @@ fn walk_trie(
         if trie.nodes[at].live.is_empty() {
             return Rc::clone(&trie.nodes[at].finals.files);
         }
-        at = match trie.nodes[at].children.get(segments[depth]) {
-            Some(&child) => child,
-            None => {
-                let live = trie.nodes[at].live.clone();
-                let base = Rc::clone(&trie.nodes[at].finals);
-                let node = settle(ctx, decls, trie, lists, live, &base, &segments[..=depth]);
-                trie.nodes.push(node);
-                let child = trie.nodes.len() - 1;
-                trie.nodes[at]
-                    .children
-                    .insert(segments[depth].to_owned(), child);
-                child
-            }
-        };
+        at = child_of(ctx, decls, trie, lists, at, &segments[..=depth]);
     }
     let live = trie.nodes[at].live.clone();
     let base = Rc::clone(&trie.nodes[at].finals);
     let mut finals: Vec<(usize, FileId)> = trie.nodes[at].unreadable.clone();
     for walker in &live {
-        match move_walker(ctx, decls, lists, *walker, segments, true) {
+        match move_walker(ctx, decls, lists, *walker, segments, true, None) {
             Moved::Final(file) | Moved::Unreadable(file) => finals.push((walker.order, file)),
             Moved::Live(_) | Moved::Dropped => {}
         }
