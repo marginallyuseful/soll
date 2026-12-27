@@ -1,5 +1,6 @@
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use soll_core::{path::normalize_path, vfs::Vfs};
@@ -585,18 +586,14 @@ fn is_build_table(table_name: &str) -> bool {
     table_name == "build-dependencies" || table_name.ends_with(".build-dependencies")
 }
 
-fn add_declaration_surface(
+fn add_declaration_surfaces(
     manifest: &Table,
     workspace_dependencies: &Table,
-    name: &str,
-    surface: &mut FeatureSurface,
+    surfaces: &mut HashMap<String, FeatureSurface>,
 ) {
     let flag = |value: Option<&Value>, key: &str| value.and_then(|v| v.get(key)?.as_bool());
     for (table_name, table) in dependency_tables(manifest) {
         for (key, value) in table {
-            if dependency_name(key, value, workspace_dependencies) != name {
-                continue;
-            }
             let inherits = flag(Some(value), "workspace") == Some(true);
             let shared = if inherits {
                 workspace_dependencies.get(key)
@@ -606,6 +603,8 @@ fn add_declaration_surface(
             if flag(Some(value), "optional") == Some(true) {
                 continue;
             }
+            let name = dependency_name(key, value, workspace_dependencies);
+            let surface = surfaces.entry(name).or_default();
             let default_source = if inherits { shared } else { Some(value) };
             let default = ["default-features", "default_features"]
                 .into_iter()
@@ -807,7 +806,7 @@ fn diff_features(base: &Table, head: &Table, member: &str, starts: &mut Starts) 
 }
 
 struct WorkspaceView<'a> {
-    member_dirs: &'a [PathBuf],
+    workspace: &'a Workspace<'a>,
     manifest_dir: PathBuf,
     ctx: &'a Context<'a>,
 }
@@ -827,44 +826,22 @@ impl WorkspaceView<'_> {
         text?.parse::<Table>().ok()
     }
 
-    fn surface(&self, name: &str, side: Side, workspace_dependencies: &Table) -> FeatureSurface {
-        let mut surface = FeatureSurface::default();
-        for dir in self.member_dirs {
-            let Ok(relative) = dir.strip_prefix(&self.ctx.root) else {
-                continue;
-            };
-            let path = relative.join("Cargo.toml");
-            let text = match side {
-                Side::Base => self.ctx.base(&path),
-                Side::Head => self.ctx.head(&path),
-            };
-            if let Some(manifest) = text.and_then(|text| text.parse::<Table>().ok()) {
-                add_declaration_surface(&manifest, workspace_dependencies, name, &mut surface);
-            }
-        }
-        surface
-    }
-
     fn surface_is_stable(&self, name: &str, declarations: &Declarations) -> bool {
-        self.surface(name, Side::Base, declarations.base_workspace_dependencies)
-            == self.surface(name, Side::Head, declarations.head_workspace_dependencies)
+        let empty = FeatureSurface::default();
+        let base = self
+            .workspace
+            .surfaces(Side::Base, declarations.base_workspace_dependencies);
+        let head = self
+            .workspace
+            .surfaces(Side::Head, declarations.head_workspace_dependencies);
+        base.get(name).unwrap_or(&empty) == head.get(name).unwrap_or(&empty)
     }
 
     fn inherited_keys(&self) -> BTreeSet<String> {
         let mut keys = BTreeSet::new();
-        for dir in self.member_dirs {
-            let Ok(relative) = dir.strip_prefix(&self.ctx.root) else {
-                continue;
-            };
-            let manifest_path = relative.join("Cargo.toml");
-            for text in [self.ctx.head(&manifest_path), self.ctx.base(&manifest_path)]
-                .into_iter()
-                .flatten()
-            {
-                let Ok(manifest) = text.parse::<Table>() else {
-                    continue;
-                };
-                for (_, table) in dependency_tables(&manifest) {
+        for side in [Side::Head, Side::Base] {
+            for manifest in self.workspace.manifests(side) {
+                for (_, table) in dependency_tables(manifest) {
                     keys.extend(
                         table
                             .iter()
@@ -881,25 +858,15 @@ impl WorkspaceView<'_> {
 
     fn inheriting_dependents(&self, key: &str) -> BTreeSet<String> {
         let mut names = BTreeSet::new();
-        for dir in self.member_dirs {
-            let Ok(relative) = dir.strip_prefix(&self.ctx.root) else {
-                continue;
-            };
-            let Some(manifest) = self
-                .ctx
-                .head(&relative.join("Cargo.toml"))
-                .and_then(|text| text.parse::<Table>().ok())
-            else {
-                continue;
-            };
-            let inherits = dependency_tables(&manifest).into_iter().any(|(_, table)| {
+        for manifest in self.workspace.manifests(Side::Head) {
+            let inherits = dependency_tables(manifest).into_iter().any(|(_, table)| {
                 table
                     .get(key)
                     .and_then(|value| value.get("workspace")?.as_bool())
                     == Some(true)
             });
             if inherits {
-                names.extend(package_name(&manifest));
+                names.extend(package_name(manifest));
             }
         }
         names
@@ -907,18 +874,8 @@ impl WorkspaceView<'_> {
 
     fn inheriting_members(&self, key: &str) -> BTreeSet<String> {
         let mut names = BTreeSet::new();
-        for dir in self.member_dirs {
-            let Ok(relative) = dir.strip_prefix(&self.ctx.root) else {
-                continue;
-            };
-            let Some(manifest) = self
-                .ctx
-                .head(&relative.join("Cargo.toml"))
-                .and_then(|text| text.parse::<Table>().ok())
-            else {
-                continue;
-            };
-            let package = sub_table(&manifest, "package");
+        for manifest in self.workspace.manifests(Side::Head) {
+            let package = sub_table(manifest, "package");
             let inherits = package
                 .get(key)
                 .and_then(|value| value.get("workspace"))
@@ -931,6 +888,69 @@ impl WorkspaceView<'_> {
             }
         }
         names
+    }
+}
+
+struct BaseVfs<'a> {
+    head: &'a dyn Vfs,
+    changed: HashMap<PathBuf, Option<String>>,
+}
+
+impl BaseVfs<'_> {
+    fn children_of(&self, dir: &Path) -> BTreeSet<PathBuf> {
+        self.changed
+            .iter()
+            .filter(|(_, text)| text.is_some())
+            .filter_map(|(path, _)| {
+                let below = path.strip_prefix(dir).ok()?;
+                let first = below.components().next()?;
+                Some(dir.join(first))
+            })
+            .collect()
+    }
+}
+
+impl Vfs for BaseVfs<'_> {
+    fn read_to_string(&self, path: &Path) -> io::Result<String> {
+        match self.changed.get(path) {
+            Some(Some(text)) => Ok(text.clone()),
+            Some(None) => Err(io::ErrorKind::NotFound.into()),
+            None => self.head.read_to_string(path),
+        }
+    }
+
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        self.read_to_string(path).map(String::into_bytes)
+    }
+
+    fn is_file(&self, path: &Path) -> bool {
+        match self.changed.get(path) {
+            Some(text) => text.is_some(),
+            None => self.head.is_file(path),
+        }
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        self.head.is_dir(path) || !self.children_of(path).is_empty()
+    }
+
+    fn read_dir(&self, dir: &Path) -> io::Result<Vec<PathBuf>> {
+        let listed = self.head.read_dir(dir);
+        let mut entries: BTreeSet<PathBuf> = self.children_of(dir);
+        match listed {
+            Ok(found) => entries.extend(found),
+            Err(error) if entries.is_empty() => return Err(error),
+            Err(_) => {}
+        }
+        Ok(entries.into_iter().collect())
+    }
+
+    fn file_size(&self, path: &Path) -> io::Result<u64> {
+        match self.changed.get(path) {
+            Some(Some(text)) => Ok(text.len() as u64),
+            Some(None) => Err(io::ErrorKind::NotFound.into()),
+            None => self.head.file_size(path),
+        }
     }
 }
 
@@ -1186,7 +1206,7 @@ fn diff_workspace(
                         .push("a workspace lint of a build tool changed".to_string());
                 }
             }
-            "members" => diff_members(base, head, view, starts),
+            "members" => diff_members(base, head, view, declarations, starts),
             other => starts
                 .all
                 .push(format!("the workspace key {other} changed")),
@@ -1205,7 +1225,13 @@ fn member_entries(table: &Table) -> Vec<String> {
         .collect()
 }
 
-fn diff_members(base: &Table, head: &Table, view: &WorkspaceView, starts: &mut Starts) {
+fn diff_members(
+    base: &Table,
+    head: &Table,
+    view: &WorkspaceView,
+    declarations: &Declarations,
+    starts: &mut Starts,
+) {
     let (before, after) = (member_entries(base), member_entries(head));
     let changed: Vec<&String> = before
         .iter()
@@ -1226,6 +1252,15 @@ fn diff_members(base: &Table, head: &Table, view: &WorkspaceView, starts: &mut S
         match manifest.as_ref().and_then(package_name) {
             Some(name) => {
                 starts.members.insert(name);
+                if let Some(manifest) = &manifest {
+                    let empty = Table::new();
+                    let (old, new) = if added {
+                        (&empty, manifest)
+                    } else {
+                        (manifest, &empty)
+                    };
+                    diff_dependency_declarations(old, new, view, declarations, starts);
+                }
                 if added {
                     starts.own_dirs.insert(view.member_dir(entry));
                 }
@@ -1262,9 +1297,77 @@ struct Workspace<'a> {
     names: HashMap<String, PathBuf>,
     overrides: Option<HashSet<PathBuf>>,
     readers: RefCell<BTreeMap<String, Option<VersionReaders>>>,
+    base_member_dirs: OnceCell<Vec<PathBuf>>,
+    parsed: [OnceCell<Vec<Table>>; 2],
+    declared: [OnceCell<HashMap<String, FeatureSurface>>; 2],
 }
 
 impl Workspace<'_> {
+    fn base_dirs(&self) -> &[PathBuf] {
+        self.base_member_dirs.get_or_init(|| {
+            let absolute = self.context.root.join(&self.relative);
+            let vfs = BaseVfs {
+                head: self.context.vfs,
+                changed: self
+                    .context
+                    .changed
+                    .iter()
+                    .map(|path| (self.context.root.join(path), self.context.base(path)))
+                    .collect(),
+            };
+            cargo_member_dirs(&absolute, &vfs).unwrap_or_else(|| self.member_dirs.clone())
+        })
+    }
+
+    fn dirs_of(&self, side: Side) -> &[PathBuf] {
+        match side {
+            Side::Base => self.base_dirs(),
+            Side::Head => &self.member_dirs,
+        }
+    }
+
+    fn manifests(&self, side: Side) -> &[Table] {
+        let slot = match side {
+            Side::Base => &self.parsed[0],
+            Side::Head => &self.parsed[1],
+        };
+        slot.get_or_init(|| {
+            let mut found = Vec::new();
+            for dir in self.dirs_of(side) {
+                let Ok(relative) = dir.strip_prefix(&self.context.root) else {
+                    continue;
+                };
+                let path = relative.join("Cargo.toml");
+                let text = match side {
+                    Side::Base => self.context.base(&path),
+                    Side::Head => self.context.head(&path),
+                };
+                if let Some(manifest) = text.and_then(|text| text.parse::<Table>().ok()) {
+                    found.push(manifest);
+                }
+            }
+            found
+        })
+    }
+
+    fn surfaces(
+        &self,
+        side: Side,
+        workspace_dependencies: &Table,
+    ) -> &HashMap<String, FeatureSurface> {
+        let slot = match side {
+            Side::Base => &self.declared[0],
+            Side::Head => &self.declared[1],
+        };
+        slot.get_or_init(|| {
+            let mut surfaces = HashMap::new();
+            for manifest in self.manifests(side) {
+                add_declaration_surfaces(manifest, workspace_dependencies, &mut surfaces);
+            }
+            surfaces
+        })
+    }
+
     fn members_with_path_dependents(&self) -> Option<BTreeSet<PathBuf>> {
         let mut dirs = BTreeSet::new();
         for dir in &self.member_dirs {
@@ -1666,6 +1769,9 @@ fn analyze_workspace(
         names,
         overrides,
         readers: RefCell::default(),
+        base_member_dirs: OnceCell::new(),
+        parsed: [OnceCell::new(), OnceCell::new()],
+        declared: [OnceCell::new(), OnceCell::new()],
     };
     let graphs = workspace.graphs();
     let first = findings.len();
@@ -1745,7 +1851,7 @@ fn manifest_findings(
     let dir = normalize_path(&dir);
     let is_member = workspace.member_dirs.contains(&dir);
     let view = WorkspaceView {
-        member_dirs: &workspace.member_dirs,
+        workspace,
         manifest_dir: path.parent().unwrap_or(Path::new("")).to_path_buf(),
         ctx: context,
     };
