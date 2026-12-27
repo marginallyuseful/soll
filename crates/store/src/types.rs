@@ -210,10 +210,10 @@ use serde::{Deserialize, Serialize};
 ///   FACTS_EXTRACTION_VERSION is 42. Such a path also has an edge to each cfg variant of a `#[path]`
 ///   module and to each file below the first `#[path]` module. Facts and graphs of v97 are
 ///   discarded.
-/// - v103: Two packages with one crate root file get their own resolver in the reducer. Numbers 100
-///   to 102 belong to other pull requests. FACTS_EXTRACTION_VERSION is 43. Facts and graphs of v98
+/// - v107: Two packages with one crate root file get their own resolver in the reducer. Numbers 100
+///   to 106 are reserved for other builds. FACTS_EXTRACTION_VERSION is 43. Facts and graphs of v106
 ///   are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 103;
+pub const CACHE_SCHEMA_VERSION: u32 = 107;
 
 /// A single key-value annotation entry in the cached format.
 ///
