@@ -42,11 +42,15 @@ enum Shape {
     SameName,
     SubModule,
     InlineOne,
+    SubModuleVariant,
+    InlineOneVariant,
 }
 
 fn run_with_targets(targets: usize, shape: Shape, uses_per_module: usize) -> Run {
     let unique = shape == Shape::Unique;
-    let same_name = matches!(shape, Shape::SameName | Shape::SubModule | Shape::InlineOne);
+    let same_name = !matches!(shape, Shape::Shared | Shape::Unique);
+    let sub_module = matches!(shape, Shape::SubModule | Shape::SubModuleVariant);
+    let inline_one = matches!(shape, Shape::InlineOne | Shape::InlineOneVariant);
     let mut interner = Interner::new();
     let mut vfs = MemoryFs::new();
     let mut graph = ImportGraph::default();
@@ -73,7 +77,7 @@ fn run_with_targets(targets: usize, shape: Shape, uses_per_module: usize) -> Run
             declarations.push((path.clone(), own.clone(), format!("h{target}")));
             files.push((own, Annotations::new()));
         }
-        if shape == Shape::InlineOne && target == 0 {
+        if inline_one && target == 0 {
             let own = "crates/alpha/tests/h/z.rs".to_string();
             entries.push(("mod h::z".to_string(), "ModDeclaration"));
             declarations.push((path.clone(), own.clone(), "mod h::z".to_string()));
@@ -82,7 +86,7 @@ fn run_with_targets(targets: usize, shape: Shape, uses_per_module: usize) -> Run
             let own = format!("crates/alpha/tests/x/h{target}.rs");
             entries.push(("h".to_string(), "ModDeclaration"));
             declarations.push((path.clone(), own.clone(), "h".to_string()));
-            if shape == Shape::SubModule {
+            if sub_module {
                 let sub = format!("crates/alpha/tests/x/s{target}.rs");
                 declarations.push((own.clone(), sub.clone(), "sub".to_string()));
                 files.push((own, kinds_of(&[("sub".to_string(), "ModDeclaration")])));
@@ -110,7 +114,11 @@ fn run_with_targets(targets: usize, shape: Shape, uses_per_module: usize) -> Run
         let next = (module + 1) % MODULES;
         let uses: Vec<(String, &str)> = (0..uses_per_module)
             .map(|step| {
-                let specifier = if shape == Shape::SubModule {
+                let specifier = if shape == Shape::SubModuleVariant {
+                    format!("h::sub::E{module}_{step}::V{module}_{step}")
+                } else if shape == Shape::InlineOneVariant {
+                    format!("h::E{module}_{step}::V{module}_{step}")
+                } else if shape == Shape::SubModule {
                     format!("h::sub::f{module}_{step}")
                 } else if same_name {
                     format!("h::f{module}_{step}")
@@ -300,4 +308,15 @@ fn the_walk_of_specifiers_below_one_nested_module_does_not_grow_with_the_specifi
 #[test]
 fn the_walk_of_specifiers_below_one_name_with_an_inline_target_does_not_grow_with_the_specifiers() {
     assert_flat_in_specifiers(Shape::InlineOne, MODULES * 159);
+}
+
+#[test]
+fn the_walk_of_variant_paths_below_one_nested_module_does_not_grow_with_the_specifiers() {
+    assert_flat_in_specifiers(Shape::SubModuleVariant, MODULES * 160);
+}
+
+#[test]
+fn the_walk_of_variant_paths_below_one_name_with_an_inline_target_does_not_grow_with_the_specifiers(
+) {
+    assert_flat_in_specifiers(Shape::InlineOneVariant, MODULES * 159);
 }
