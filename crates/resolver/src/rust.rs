@@ -58,7 +58,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use soll_core::vfs::Vfs;
 use soll_core::{Diagnostic, ErrorCode, FileId, Interner};
-use soll_parser::rust::split_mod_declaration_specifier;
+use soll_parser::rust::{inline_segment_parts, split_mod_declaration_specifier};
 
 use crate::cargo_targets::{cargo_targets, TargetKind};
 use crate::types::{Resolve, ResolvedModule};
@@ -401,12 +401,7 @@ impl RustResolver {
         vfs: &dyn Vfs,
     ) -> Result<ResolvedModule, Diagnostic> {
         let (inline_modules, name) = split_mod_declaration_specifier(name);
-        let module_dir = inline_modules
-            .split("::")
-            .filter(|segment| !segment.is_empty())
-            .fold(self.module_dir_of(from_file), |dir, segment| {
-                dir.join(without_raw_prefix(segment))
-            });
+        let module_dir = self.inline_module_dir(inline_modules, from_file);
 
         if let Some(override_path) = path_override {
             let base = if inline_modules.is_empty() {
@@ -454,6 +449,21 @@ impl RustResolver {
                 )),
             },
         }
+    }
+
+    fn inline_module_dir(&self, inline_modules: &str, from_file: &Path) -> PathBuf {
+        let mut dir: Option<PathBuf> = None;
+        for segment in inline_modules.split("::").filter(|part| !part.is_empty()) {
+            let (name, path) = inline_segment_parts(segment);
+            dir = Some(match (path, dir) {
+                (Some(path), Some(dir)) => dir.join(path),
+                (Some(path), None) => from_file.parent().unwrap_or(Path::new(".")).join(path),
+                (None, dir) => dir
+                    .unwrap_or_else(|| self.module_dir_of(from_file))
+                    .join(without_raw_prefix(name)),
+            });
+        }
+        dir.unwrap_or_else(|| self.module_dir_of(from_file))
     }
 
     // ──────────────────────────────────────────────────────────────────────────
