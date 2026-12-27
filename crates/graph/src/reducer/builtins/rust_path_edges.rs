@@ -86,8 +86,7 @@ impl GraphReducer for RustPathEdgeReducer {
             let package_dirs = RefCell::new(HashMap::new());
             let standalone = RefCell::new(HashMap::new());
             let bin_targets = RefCell::new(HashMap::new());
-            let mut resolvers: HashMap<PathBuf, (RustResolver, HashMap<String, PathBuf>)> =
-                HashMap::new();
+            let mut resolvers: Resolvers = HashMap::new();
             let mut trees: HashMap<PathBuf, ModuleTree> = HashMap::new();
             let mut items = ItemIndex::default();
             for item in &pending {
@@ -129,6 +128,7 @@ fn unresolved_crate_uses(ctx: &ReducerContext<'_>, fact: &FileFact) -> Vec<(Stri
         .collect()
 }
 
+type Resolvers = HashMap<(PathBuf, PathBuf), (RustResolver, HashMap<String, PathBuf>)>;
 type BinTargets = HashMap<PathBuf, Rc<Vec<(String, PathBuf)>>>;
 
 struct Crates<'a> {
@@ -216,7 +216,7 @@ fn owning_crates(
 fn add_edges(
     ctx: &mut ReducerContext<'_>,
     owners: &Crates<'_>,
-    resolvers: &mut HashMap<PathBuf, (RustResolver, HashMap<String, PathBuf>)>,
+    resolvers: &mut Resolvers,
     trees: &mut HashMap<PathBuf, ModuleTree>,
     items: &mut ItemIndex,
     item: &Pending,
@@ -230,7 +230,7 @@ fn add_edges(
 fn add_edges_of(
     ctx: &mut ReducerContext<'_>,
     owners: &Crates<'_>,
-    resolvers: &mut HashMap<PathBuf, (RustResolver, HashMap<String, PathBuf>)>,
+    resolvers: &mut Resolvers,
     trees: &mut HashMap<PathBuf, ModuleTree>,
     items: &mut ItemIndex,
     item: &Pending,
@@ -239,7 +239,7 @@ fn add_edges_of(
     let from_abs = ctx.root.join(&item.from_rel);
     let from_abs = from_abs.as_path();
     let (resolver, crates) = resolvers
-        .entry(crate_info.crate_root.clone())
+        .entry((crate_info.crate_dir.clone(), crate_info.crate_root.clone()))
         .or_insert_with(|| resolver_of(ctx, owners, crate_info));
     let mut targets: Vec<FileId> = Vec::new();
     for (path, kind) in &item.refs {

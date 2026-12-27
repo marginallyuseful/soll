@@ -203,7 +203,10 @@ use serde::{Deserialize, Serialize};
 ///   concat name that nests another concat or holds a comment. A crate that a dependency alias
 ///   renames has an edge to its entry file. FACTS_EXTRACTION_VERSION is 41. Facts and graphs of
 ///   v97 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 98;
+/// - v103: Two packages with one crate root file get their own resolver in the reducer. Numbers 99
+///   to 102 belong to other pull requests. FACTS_EXTRACTION_VERSION is 43. Facts and graphs of v98
+///   are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 103;
 
 /// A single key-value annotation entry in the cached format.
 ///
