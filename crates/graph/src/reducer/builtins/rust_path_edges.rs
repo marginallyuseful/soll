@@ -129,13 +129,15 @@ fn unresolved_crate_uses(ctx: &ReducerContext<'_>, fact: &FileFact) -> Vec<(Stri
         .collect()
 }
 
+type BinTargets = HashMap<PathBuf, Rc<Vec<(String, PathBuf)>>>;
+
 struct Crates<'a> {
     maps: [&'a CrateMap; 2],
     member_topology: &'a WorkspaceTopology,
     lib_entries: &'a LibEntries,
     package_dirs: &'a RefCell<HashMap<PathBuf, Option<PathBuf>>>,
     standalone: &'a RefCell<HashMap<PathBuf, Option<Arc<CrateInfo>>>>,
-    bin_targets: &'a RefCell<HashMap<PathBuf, Rc<Vec<(String, PathBuf)>>>>,
+    bin_targets: &'a RefCell<BinTargets>,
 }
 
 impl Crates<'_> {
@@ -221,16 +223,7 @@ fn add_edges(
 ) {
     let from_abs = ctx.root.join(&item.from_rel);
     for crate_info in owning_crates(ctx, owners, &from_abs, &item.from_rel) {
-        add_edges_of(
-            ctx,
-            owners,
-            resolvers,
-            trees,
-            items,
-            item,
-            &from_abs,
-            &crate_info,
-        );
+        add_edges_of(ctx, owners, resolvers, trees, items, item, &crate_info);
     }
 }
 
@@ -241,9 +234,10 @@ fn add_edges_of(
     trees: &mut HashMap<PathBuf, ModuleTree>,
     items: &mut ItemIndex,
     item: &Pending,
-    from_abs: &Path,
     crate_info: &CrateInfo,
 ) {
+    let from_abs = ctx.root.join(&item.from_rel);
+    let from_abs = from_abs.as_path();
     let (resolver, crates) = resolvers
         .entry(crate_info.crate_root.clone())
         .or_insert_with(|| resolver_of(ctx, owners, crate_info));
