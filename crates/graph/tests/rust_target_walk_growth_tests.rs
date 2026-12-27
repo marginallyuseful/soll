@@ -40,11 +40,16 @@ enum Shape {
     Shared,
     Unique,
     SameName,
+    SubModule,
+    InlineOne,
 }
 
-fn run_with_targets(targets: usize, shape: Shape) -> Run {
+fn run_with_targets(targets: usize, shape: Shape, uses_per_module: usize) -> Run {
     let unique = shape == Shape::Unique;
-    let same_name = shape == Shape::SameName;
+    let same_name = matches!(
+        shape,
+        Shape::SameName | Shape::SubModule | Shape::InlineOne
+    );
     let mut interner = Interner::new();
     let mut vfs = MemoryFs::new();
     let mut graph = ImportGraph::default();
@@ -71,11 +76,23 @@ fn run_with_targets(targets: usize, shape: Shape) -> Run {
             declarations.push((path.clone(), own.clone(), format!("h{target}")));
             files.push((own, Annotations::new()));
         }
-        if same_name {
+        if shape == Shape::InlineOne && target == 0 {
+            let own = "crates/alpha/tests/h/z.rs".to_string();
+            entries.push(("mod h::z".to_string(), "ModDeclaration"));
+            declarations.push((path.clone(), own.clone(), "mod h::z".to_string()));
+            files.push((own, Annotations::new()));
+        } else if same_name {
             let own = format!("crates/alpha/tests/x/h{target}.rs");
             entries.push(("h".to_string(), "ModDeclaration"));
             declarations.push((path.clone(), own.clone(), "h".to_string()));
-            files.push((own, Annotations::new()));
+            if shape == Shape::SubModule {
+                let sub = format!("crates/alpha/tests/x/s{target}.rs");
+                declarations.push((own.clone(), sub.clone(), "sub".to_string()));
+                files.push((own, kinds_of(&[("sub".to_string(), "ModDeclaration")])));
+                files.push((sub, Annotations::new()));
+            } else {
+                files.push((own, Annotations::new()));
+            }
         }
         files.push((path, kinds_of(&entries)));
     }
@@ -94,9 +111,11 @@ fn run_with_targets(targets: usize, shape: Shape) -> Run {
             format!("m{module}"),
         ));
         let next = (module + 1) % MODULES;
-        let uses: Vec<(String, &str)> = (0..USES)
+        let uses: Vec<(String, &str)> = (0..uses_per_module)
             .map(|step| {
-                let specifier = if same_name {
+                let specifier = if shape == Shape::SubModule {
+                    format!("h::sub::f{module}_{step}")
+                } else if same_name {
                     format!("h::f{module}_{step}")
                 } else {
                     format!("common::m{next}::f{next}_{step}")
@@ -201,9 +220,13 @@ fn run_with_targets(targets: usize, shape: Shape) -> Run {
 }
 
 fn best_of_three(targets: usize, shape: Shape) -> Run {
-    let mut best = run_with_targets(targets, shape);
+    best_with_uses(targets, shape, USES)
+}
+
+fn best_with_uses(targets: usize, shape: Shape, uses_per_module: usize) -> Run {
+    let mut best = run_with_targets(targets, shape, uses_per_module);
     for _ in 0..2 {
-        let run = run_with_targets(targets, shape);
+        let run = run_with_targets(targets, shape, uses_per_module);
         if run.time < best.time {
             best.time = run.time;
         }
@@ -256,4 +279,28 @@ fn the_walk_of_targets_that_declare_one_name_in_different_files_grows_linearly()
         many.time,
         few.time
     );
+}
+
+fn assert_flat_in_specifiers(shape: Shape, edges: usize) {
+    let one = best_with_uses(160, shape, 1);
+    let many = best_with_uses(160, shape, 40);
+
+    assert_eq!(one.edges, edges);
+    assert_eq!(many.edges, edges);
+    assert!(
+        many.time < one.time * 8,
+        "40 specifiers per module took {:?}, 1 specifier per module took {:?}",
+        many.time,
+        one.time
+    );
+}
+
+#[test]
+fn the_walk_of_specifiers_below_one_nested_module_does_not_grow_with_the_specifiers() {
+    assert_flat_in_specifiers(Shape::SubModule, MODULES * 160);
+}
+
+#[test]
+fn the_walk_of_specifiers_below_one_name_with_an_inline_target_does_not_grow_with_the_specifiers() {
+    assert_flat_in_specifiers(Shape::InlineOne, MODULES * 159);
 }
