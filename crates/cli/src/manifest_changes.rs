@@ -1,4 +1,5 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process;
 
@@ -50,8 +51,13 @@ pub fn resolve_changed_packages(
         changed_packages.extend(resolution.changed_packages);
         deopts.extend(widen_to_cargo_dependents(resolution.deopts, root));
         if !cargo_paths.is_empty() {
+            let prefetched = base.map(|base| git_show_many(base, &cargo_paths));
             let read_cargo_base = |p: &Path| {
-                read_base(p).or_else(|| added_file_base(base, root, &p.to_string_lossy()))
+                let known = prefetched.as_ref().and_then(|found| found.get(p));
+                match known {
+                    Some(Some(text)) => Some(text.clone()),
+                    _ => read_base(p).or_else(|| added_file_base(base, root, &p.to_string_lossy())),
+                }
             };
             let findings = cargo_findings(root, &OsFs, &cargo_paths, &read_cargo_base);
             deopts.extend(deopts_of_findings(findings, root));
@@ -258,4 +264,59 @@ pub fn git_show_base(base: &str, rel_path: &str) -> Option<String> {
     }
 
     String::from_utf8(output.stdout).ok()
+}
+
+fn git_show_many(base: &str, paths: &[PathBuf]) -> HashMap<PathBuf, Option<String>> {
+    let mut found = HashMap::new();
+    let Ok(mut child) = process::Command::new("git")
+        .args(["cat-file", "--batch"])
+        .stdin(process::Stdio::piped())
+        .stdout(process::Stdio::piped())
+        .stderr(process::Stdio::null())
+        .spawn()
+    else {
+        return found;
+    };
+    let Some(mut stdin) = child.stdin.take() else {
+        return found;
+    };
+    let requests: String = paths
+        .iter()
+        .map(|path| format!("{base}:{}\n", path.to_string_lossy()))
+        .collect();
+    let writer = std::thread::spawn(move || {
+        let _ = stdin.write_all(requests.as_bytes());
+    });
+    if let Some(stdout) = child.stdout.take() {
+        let mut reader = BufReader::new(stdout);
+        for path in paths {
+            let mut header = String::new();
+            if !matches!(reader.read_line(&mut header), Ok(read) if read > 0) {
+                break;
+            }
+            let mut fields = header.split_whitespace().rev();
+            let (Some(last), Some(kind)) = (fields.next(), fields.next()) else {
+                break;
+            };
+            if last == "missing" {
+                found.insert(path.clone(), None);
+                continue;
+            }
+            let Ok(size) = last.parse::<usize>() else {
+                break;
+            };
+            let mut content = vec![0; size + 1];
+            if reader.read_exact(&mut content).is_err() {
+                break;
+            }
+            content.truncate(size);
+            let text = (kind == "blob")
+                .then(|| String::from_utf8(content).ok())
+                .flatten();
+            found.insert(path.clone(), text);
+        }
+    }
+    let _ = writer.join();
+    let _ = child.wait();
+    found
 }
