@@ -182,6 +182,7 @@ fn add_edges(
         .or_insert_with(|| resolver_of(ctx, owners.member_topology, crate_info));
     let mut targets: Vec<FileId> = Vec::new();
     let mut seen: HashSet<FileId> = HashSet::new();
+    let mut pushed: HashSet<*const Vec<FileId>> = HashSet::new();
     let target_dirs = target_dirs_of(ctx, crate_info, trees, cache, item, &from_abs);
     for (path, kind) in &item.refs {
         let mut declared: Vec<Rc<Vec<FileId>>> = Vec::new();
@@ -235,6 +236,9 @@ fn add_edges(
         }
         push_targets(ctx, item, resolved, &mut targets, &mut seen);
         for found in declared {
+            if !pushed.insert(Rc::as_ptr(&found)) {
+                continue;
+            }
             for &to in found.iter() {
                 push_target(ctx, item, to, &mut targets, &mut seen);
             }
@@ -244,8 +248,9 @@ fn add_edges(
         let files = target_module_files(ctx, resolver, cache, &target_dirs, specifier, &from_abs);
         push_targets(ctx, item, files, &mut targets, &mut seen);
     }
+    let mut existing: HashSet<FileId> = ctx.graph.imports(item.from).map(|edge| edge.to).collect();
     for to in targets {
-        if ctx.graph.imports(item.from).any(|edge| edge.to == to) {
+        if !existing.insert(to) {
             continue;
         }
         ctx.graph.add_edge(FileEdge {
@@ -333,6 +338,7 @@ struct TargetCache {
     declared: HashMap<(usize, String), Option<PathBuf>>,
     module_files: HashMap<(usize, String), Rc<Vec<FileId>>>,
     heads: HashMap<usize, GroupHeads>,
+    fast: HashMap<(usize, String), Option<FastSet>>,
     decls: Declarations,
 }
 
@@ -464,6 +470,25 @@ fn target_use_files(
             let heads = heads_of(ctx, &mut cache.decls, targets, group);
             cache.heads.insert(group.id, heads);
         }
+        let fast_key = (group.id, segments[0].to_owned());
+        if !cache.fast.contains_key(&fast_key) {
+            let fast = fast_set_of(ctx, &mut cache.decls, &cache.heads[&group.id], segments[0]);
+            cache.fast.insert(fast_key.clone(), fast);
+        }
+        if let Some(fast) = &cache.fast[&fast_key] {
+            let stops = segments.len() == 1 || !fast.advance.contains(segments[1]);
+            if stops {
+                let stopped = if segments.len() == 1 {
+                    &fast.all
+                } else {
+                    &fast.readable
+                };
+                if !files.iter().any(|known| Rc::ptr_eq(known, stopped)) {
+                    files.push(Rc::clone(stopped));
+                }
+                continue;
+            }
+        }
         let found = cache
             .module_files
             .entry((group.id, specifier.to_owned()))
@@ -498,6 +523,47 @@ fn target_use_files(
         }
     }
     files
+}
+
+struct FastSet {
+    all: Rc<Vec<FileId>>,
+    readable: Rc<Vec<FileId>>,
+    advance: HashSet<String>,
+}
+
+fn fast_set_of(
+    ctx: &ReducerContext<'_>,
+    decls: &mut Declarations,
+    heads: &GroupHeads,
+    first: &str,
+) -> Option<FastSet> {
+    let lists = heads.by_first.get(first)?;
+    if lists
+        .iter()
+        .flatten()
+        .any(|(declared, _)| declared.len() != 1)
+    {
+        return None;
+    }
+    let mut all: Vec<FileId> = Vec::new();
+    let mut readable: Vec<FileId> = Vec::new();
+    let mut known: HashSet<FileId> = HashSet::new();
+    let mut advance: HashSet<String> = HashSet::new();
+    for (_, to) in lists.iter().filter_map(|list| list.first()) {
+        if !known.insert(*to) {
+            continue;
+        }
+        all.push(*to);
+        if let Some(decl) = declarations_of(ctx, decls, *to) {
+            readable.push(*to);
+            advance.extend(decl.by_first.keys().cloned());
+        }
+    }
+    Some(FastSet {
+        all: Rc::new(all),
+        readable: Rc::new(readable),
+        advance,
+    })
 }
 
 fn heads_of(
