@@ -15,14 +15,17 @@
 //! [`compose_pipeline`]: crate::compose::compose_pipeline
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use rustc_hash::{FxHashMap, FxHashSet};
-use soll_core::{AnnotationKey, FileId, TypeTag};
+use soll_core::{AnnotationKey, Diagnostic, ErrorCode, FileId, TypeTag};
 use soll_facts::custom::vitest_config::{VITEST_ALIASES_NAME, VITEST_CONFIG, VITEST_WORKSPACE};
 use soll_facts::custom::vitest_in_source::{VITEST_ENVIRONMENT, VITEST_IN_SOURCE};
 use soll_resolver::alias::{AliasEntry as ResolverAliasEntry, AliasMap};
-use soll_vitest_config::types::{ConfigFileRef, ConfigOption, VitestConfig, VitestWorkspace};
+use soll_vitest_config::types::{
+    ConfigFileRef, ConfigOption, SkipReason, VitestConfig, VitestWorkspace, OPEN_INCLUDE,
+};
 
 use crate::reducer::traits::GraphReducer;
 use crate::reducer::types::ReducerContext;
@@ -175,11 +178,13 @@ impl GraphReducer for VitestConfigReducer {
             ctx.graph.add_edge(edge);
         }
 
-        let configs = expand_projects(configs);
+        let mut configs = expand_projects(configs);
 
         if configs.is_empty() {
             return;
         }
+
+        read_imported_layers(ctx, &mut configs, file_set);
 
         // Step 2: Process each config node — resolve file refs and environment edges.
         let mut edges_to_add: Vec<FileEdge> = Vec::new();
@@ -204,7 +209,9 @@ impl GraphReducer for VitestConfigReducer {
             }
             if let Some(package_dir) = package_root_above(&config_dir, file_set) {
                 for file_ref in &config.file_refs {
-                    if file_ref.option == ConfigOption::Environment {
+                    if file_ref.option == ConfigOption::Environment
+                        || matches!(file_ref.option, ConfigOption::ImportedConfig { .. })
+                    {
                         continue;
                     }
                     let candidate = resolve_relative_path(&package_dir, &file_ref.specifier);
@@ -232,6 +239,7 @@ impl GraphReducer for VitestConfigReducer {
         }
 
         // Step 3: Compile test matchers and assign tests to configs.
+        let mut glob_sets = GlobSetMemo::default();
         let compiled_configs: Vec<CompiledConfig> = configs
             .iter()
             .map(|(config_id, config_path, config)| {
@@ -243,15 +251,17 @@ impl GraphReducer for VitestConfigReducer {
                 CompiledConfig {
                     config_id: *config_id,
                     config_dir: parent_dir(config_path),
-                    include: build_glob_set(&config.include),
-                    exclude: build_glob_set(&config.exclude),
-                    include_source: build_glob_set(&config.include_source),
+                    include: glob_sets.get(&without_open(&config.include)),
+                    open_include: glob_sets.get(&only_open(&config.include)),
+                    open_only: is_open_only(config),
+                    exclude: glob_sets.get(&config.exclude),
+                    include_source: glob_sets.get(&config.include_source),
                     has_include_source: !config.include_source.is_empty(),
-                    benchmark_include: build_glob_set(&config.benchmark_include),
-                    benchmark_exclude: build_glob_set(&config.benchmark_exclude),
+                    benchmark_include: glob_sets.get(&config.benchmark_include),
+                    benchmark_exclude: glob_sets.get(&config.benchmark_exclude),
                     has_benchmark: !config.benchmark_include.is_empty(),
-                    typecheck_include: build_glob_set(&config.typecheck_include),
-                    typecheck_exclude: build_glob_set(&config.typecheck_exclude),
+                    typecheck_include: glob_sets.get(&config.typecheck_include),
+                    typecheck_exclude: glob_sets.get(&config.typecheck_exclude),
                     has_typecheck: !config.typecheck_include.is_empty(),
                     resolve_alias_map,
                     test_alias_map,
@@ -291,30 +301,50 @@ impl GraphReducer for VitestConfigReducer {
             })
             .collect();
 
+        let plain_indices: Vec<usize> = (0..compiled_configs.len())
+            .filter(|&i| !compiled_configs[i].open_only)
+            .collect();
+        let mut open_dir_index: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
+        for i in (0..compiled_configs.len()).filter(|&i| compiled_configs[i].open_only) {
+            open_dir_index
+                .entry(compiled_configs[i].config_dir.as_str())
+                .or_default()
+                .push(i);
+        }
+
         // Pre-build directory → config indices for O(1) lookups.
         let mut config_dir_index: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
         let package_dirs: Vec<Option<String>> = compiled_configs
             .iter()
             .map(|c| package_root_above(&c.config_dir, file_set))
             .collect();
-        for (i, c) in compiled_configs.iter().enumerate() {
+        for &i in &plain_indices {
             config_dir_index
-                .entry(c.config_dir.as_str())
+                .entry(compiled_configs[i].config_dir.as_str())
                 .or_default()
                 .push(i);
         }
         let mut package_dir_index: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
-        for (i, package_dir) in package_dirs.iter().enumerate() {
-            if let Some(dir) = package_dir {
+        for &i in &plain_indices {
+            if let Some(dir) = &package_dirs[i] {
                 package_dir_index.entry(dir.as_str()).or_default().push(i);
             }
         }
 
         // Pre-build config ID set for O(1) skip check.
         let config_ids: FxHashSet<FileId> = compiled_configs.iter().map(|c| c.config_id).collect();
+        let plain_ids: FxHashSet<FileId> = plain_indices
+            .iter()
+            .map(|&i| compiled_configs[i].config_id)
+            .collect();
 
-        let single_config = config_ids.len() == 1;
-        let all_config_indices: Vec<usize> = (0..compiled_configs.len()).collect();
+        let candidates_of = Candidates {
+            single_config: plain_ids.len() == 1,
+            all_config_indices: &plain_indices,
+            config_dir_index: &config_dir_index,
+            package_dir_index: &package_dir_index,
+            open_dir_index: &open_dir_index,
+        };
 
         let mut linked: FxHashSet<(FileId, FileId)> = FxHashSet::default();
         let mut test_edges: Vec<FileEdge> = Vec::new();
@@ -327,26 +357,22 @@ impl GraphReducer for VitestConfigReducer {
                 continue;
             }
 
-            let candidates = candidate_configs(
-                file_path,
-                single_config,
-                &all_config_indices,
-                &config_dir_index,
-                &package_dir_index,
-            );
+            let candidates = candidates_of.for_file(file_path);
 
             for &idx in &candidates {
                 let cfg = &compiled_configs[idx];
-                let matches_test = matches_include_exclude(file_path, &cfg.include, &cfg.exclude);
+                let matches_test = cfg.matches_test(file_path);
                 let matches_benchmark = cfg.has_benchmark
-                    && matches_include_exclude(
+                    && matches_in_config(
                         file_path,
+                        &cfg.config_dir,
                         &cfg.benchmark_include,
                         &cfg.benchmark_exclude,
                     );
                 let matches_typecheck = cfg.has_typecheck
-                    && matches_include_exclude(
+                    && matches_in_config(
                         file_path,
+                        &cfg.config_dir,
                         &cfg.typecheck_include,
                         &cfg.typecheck_exclude,
                     );
@@ -367,13 +393,7 @@ impl GraphReducer for VitestConfigReducer {
                 continue;
             }
 
-            let candidates = candidate_configs(
-                file_path,
-                single_config,
-                &all_config_indices,
-                &config_dir_index,
-                &package_dir_index,
-            );
+            let candidates = candidates_of.for_file(file_path);
 
             for &idx in &candidates {
                 let cfg = &compiled_configs[idx];
@@ -419,13 +439,7 @@ impl GraphReducer for VitestConfigReducer {
                     continue;
                 }
 
-                let candidates = candidate_configs(
-                    file_path,
-                    single_config,
-                    &all_config_indices,
-                    &config_dir_index,
-                    &package_dir_index,
-                );
+                let candidates = candidates_of.for_file(file_path);
 
                 let with_aliases = candidates
                     .iter()
@@ -434,6 +448,7 @@ impl GraphReducer for VitestConfigReducer {
                 let including = with_aliases.clone().find(|&idx| {
                     let cfg = &compiled_configs[idx];
                     matches_include_exclude(file_path, &cfg.include, &cfg.exclude)
+                        || cfg.matches_open(file_path)
                 });
                 if let Some(idx) = including.or_else(|| with_aliases.clone().next()) {
                     let is_test = test_file_ids.contains(file_id);
@@ -478,23 +493,25 @@ struct CompiledConfig {
     /// Parent directory of the config file (root-relative, no trailing slash).
     config_dir: String,
     /// Pre-compiled glob set built from `include` patterns.
-    include: GlobSet,
+    include: Arc<GlobSet>,
+    open_include: Arc<GlobSet>,
+    open_only: bool,
     /// Pre-compiled glob set built from `exclude` patterns.
-    exclude: GlobSet,
+    exclude: Arc<GlobSet>,
     /// Pre-compiled glob set built from `includeSource` patterns.
-    include_source: GlobSet,
+    include_source: Arc<GlobSet>,
     /// Whether the config has any includeSource patterns.
     has_include_source: bool,
     /// Pre-compiled glob set built from `benchmark.include` patterns.
-    benchmark_include: GlobSet,
+    benchmark_include: Arc<GlobSet>,
     /// Pre-compiled glob set built from `benchmark.exclude` patterns.
-    benchmark_exclude: GlobSet,
+    benchmark_exclude: Arc<GlobSet>,
     /// Whether the config has any benchmark include patterns.
     has_benchmark: bool,
     /// Pre-compiled glob set built from `typecheck.include` patterns.
-    typecheck_include: GlobSet,
+    typecheck_include: Arc<GlobSet>,
     /// Pre-compiled glob set built from `typecheck.exclude` patterns.
-    typecheck_exclude: GlobSet,
+    typecheck_exclude: Arc<GlobSet>,
     /// Whether the config has any typecheck include patterns.
     has_typecheck: bool,
     /// Pre-built `AliasMap` for resolve.alias entries only (used for non-test files).
@@ -505,6 +522,24 @@ struct CompiledConfig {
     test_alias_map: AliasMap,
     /// Whether this config has any alias entries (either resolve or test).
     has_aliases: bool,
+}
+
+impl CompiledConfig {
+    fn matches_test(&self, file_path: &str) -> bool {
+        matches_in_config(file_path, &self.config_dir, &self.include, &self.exclude)
+            || self.matches_open(file_path)
+    }
+
+    fn matches_open(&self, file_path: &str) -> bool {
+        if self.open_include.is_empty() || !is_below(file_path, &self.config_dir) {
+            return false;
+        }
+        let relative = file_path
+            .strip_prefix(self.config_dir.as_str())
+            .map_or(file_path, |rest| rest.trim_start_matches('/'));
+        matches_include_exclude(relative, &self.open_include, &self.exclude)
+            && !self.exclude.is_match(file_path)
+    }
 }
 
 /// Resolve a single file reference from a Vitest config.
@@ -521,6 +556,10 @@ fn resolve_file_ref(
     external_edges: &mut Vec<(FileId, String)>,
 ) {
     let specifier = &file_ref.specifier;
+
+    if matches!(file_ref.option, ConfigOption::ImportedConfig { .. }) {
+        return;
+    }
 
     // Handle environment specifiers with special mapping.
     if file_ref.option == ConfigOption::Environment {
@@ -556,6 +595,107 @@ fn resolve_file_ref(
         // Bare specifier -> external edge.
         external_edges.push((config_id, specifier.to_owned()));
     }
+}
+
+const IMPORTED_CONFIG_DEPTH: usize = 4;
+
+fn read_imported_layers(
+    ctx: &mut ReducerContext<'_>,
+    configs: &mut [(FileId, String, VitestConfig)],
+    file_set: &FxHashSet<String>,
+) {
+    let mut linked: FxHashSet<(FileId, String)> = FxHashSet::default();
+    let mut reported: FxHashSet<(String, String)> = FxHashSet::default();
+    for (config_id, config_path, config) in configs.iter_mut() {
+        let mut pending: Vec<(FileId, ConfigFileRef, usize)> = config
+            .file_refs
+            .iter()
+            .filter(|file_ref| matches!(file_ref.option, ConfigOption::ImportedConfig { .. }))
+            .map(|file_ref| (*config_id, file_ref.clone(), 0))
+            .collect();
+        while let Some((from, layer_ref, depth)) = pending.pop() {
+            let ConfigOption::ImportedConfig { export } = &layer_ref.option else {
+                continue;
+            };
+            let Some(target) = imported_module(ctx, from, &layer_ref.specifier) else {
+                continue;
+            };
+            let Some(path) = ctx.graph.node(target).map(|n| n.path.as_str().to_owned()) else {
+                continue;
+            };
+            let Ok(text) = ctx.vfs.read_to_string(&ctx.root.join(&path)) else {
+                continue;
+            };
+            let Some(layer) = soll_vitest_config::parse_imported_module(&text, &path, export)
+            else {
+                continue;
+            };
+            for skipped in &layer.skipped {
+                if reported.insert((path.clone(), skipped.option.clone())) {
+                    ctx.diagnostics.push(
+                        Diagnostic::new(
+                            ErrorCode::ParseError,
+                            format!(
+                                "vitest config key '{}' could not be statically analyzed: {:?}",
+                                skipped.option, skipped.reason
+                            ),
+                        )
+                        .with_file(path.clone()),
+                    );
+                }
+            }
+            for pattern in layer.include {
+                if !config.include.contains(&pattern) {
+                    config.include.push(pattern);
+                }
+            }
+            let module_dir = parent_dir(&path);
+            let config_dir = parent_dir(config_path);
+            for file_ref in layer.file_refs {
+                if matches!(file_ref.option, ConfigOption::ImportedConfig { .. }) {
+                    if depth + 1 < IMPORTED_CONFIG_DEPTH {
+                        pending.push((target, file_ref, depth + 1));
+                    }
+                    continue;
+                }
+                if file_ref.option == ConfigOption::Environment {
+                    if let Some(pkg) = map_environment(&file_ref.specifier) {
+                        ctx.graph.add_file_to_external_edge(*config_id, &pkg);
+                    }
+                } else if is_relative(&file_ref.specifier) {
+                    for base in [&module_dir, &config_dir] {
+                        let candidate = resolve_relative_path(base, &file_ref.specifier);
+                        if file_set.contains(&candidate)
+                            && linked.insert((*config_id, candidate.clone()))
+                        {
+                            let to = FileId::new(ctx.interner.intern(&candidate));
+                            if ctx.graph.node(to).is_none() {
+                                ctx.graph.add_node(FileNode {
+                                    file_id: to,
+                                    path: soll_core::path::RootRelativePath::new(candidate),
+                                    annotations: soll_core::annotations::Annotations::new(),
+                                });
+                            }
+                            ctx.graph.add_edge(resolved_edge(*config_id, to));
+                        }
+                    }
+                } else {
+                    ctx.graph
+                        .add_file_to_external_edge(*config_id, &file_ref.specifier);
+                }
+            }
+        }
+    }
+}
+
+fn imported_module(ctx: &ReducerContext<'_>, from: FileId, specifier: &str) -> Option<FileId> {
+    ctx.graph
+        .imports(from)
+        .find(|edge| {
+            edge.raw_specifier
+                .is_some_and(|raw| raw.resolve(ctx.interner) == specifier)
+        })
+        .map(|edge| edge.to)
 }
 
 /// Maps a Vitest environment name to its external package name.
@@ -645,6 +785,78 @@ fn resolve_relative_path(config_dir: &str, specifier: &str) -> String {
     }
 
     segments.join("/")
+}
+
+struct Candidates<'a> {
+    single_config: bool,
+    all_config_indices: &'a [usize],
+    config_dir_index: &'a FxHashMap<&'a str, Vec<usize>>,
+    package_dir_index: &'a FxHashMap<&'a str, Vec<usize>>,
+    open_dir_index: &'a FxHashMap<&'a str, Vec<usize>>,
+}
+
+impl Candidates<'_> {
+    fn for_file(&self, file_path: &str) -> Vec<usize> {
+        let mut candidates = candidate_configs(
+            file_path,
+            self.single_config,
+            self.all_config_indices,
+            self.config_dir_index,
+            self.package_dir_index,
+        );
+        let mut open = self.open_above(file_path);
+        open.sort_unstable();
+        for idx in open {
+            if !candidates.contains(&idx) {
+                candidates.push(idx);
+            }
+        }
+        candidates
+    }
+
+    fn open_above(&self, file_path: &str) -> Vec<usize> {
+        let mut found: Vec<usize> = Vec::new();
+        let mut dir = file_path.rfind('/').map_or("", |end| &file_path[..end]);
+        loop {
+            if let Some(indices) = self.open_dir_index.get(dir) {
+                found.extend_from_slice(indices);
+            }
+            if dir.is_empty() {
+                return found;
+            }
+            dir = dir.rfind('/').map_or("", |end| &dir[..end]);
+        }
+    }
+}
+
+fn is_below(file_path: &str, dir: &str) -> bool {
+    dir.is_empty()
+        || file_path
+            .strip_prefix(dir)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn without_open(patterns: &[String]) -> Vec<String> {
+    patterns
+        .iter()
+        .filter(|pattern| pattern.as_str() != OPEN_INCLUDE)
+        .cloned()
+        .collect()
+}
+
+fn only_open(patterns: &[String]) -> Vec<String> {
+    patterns
+        .iter()
+        .filter(|pattern| pattern.as_str() == OPEN_INCLUDE)
+        .cloned()
+        .collect()
+}
+
+fn is_open_only(config: &VitestConfig) -> bool {
+    config
+        .skipped
+        .iter()
+        .any(|key| key.option == "default" && key.reason == SkipReason::OpenPattern)
 }
 
 /// Find the closest configs to a file by walking up directory segments.
@@ -785,6 +997,22 @@ fn split_top_level_alternatives(group: &str) -> Vec<&str> {
     alternatives
 }
 
+#[derive(Default)]
+struct GlobSetMemo {
+    sets: FxHashMap<Vec<String>, Arc<GlobSet>>,
+}
+
+impl GlobSetMemo {
+    fn get(&mut self, patterns: &[String]) -> Arc<GlobSet> {
+        if let Some(set) = self.sets.get(patterns) {
+            return Arc::clone(set);
+        }
+        let set = Arc::new(build_glob_set(patterns));
+        self.sets.insert(patterns.to_vec(), Arc::clone(&set));
+        set
+    }
+}
+
 /// Build a `GlobSet` from a slice of glob pattern strings.
 ///
 /// Compiles each pattern into a `globset::Glob` and combines them into a
@@ -820,6 +1048,21 @@ fn matches_include_exclude(file_path: &str, include: &GlobSet, exclude: &GlobSet
         return false;
     }
     include.is_match(file_path)
+}
+
+fn matches_in_config(
+    file_path: &str,
+    config_dir: &str,
+    include: &GlobSet,
+    exclude: &GlobSet,
+) -> bool {
+    if matches_include_exclude(file_path, include, exclude) {
+        return true;
+    }
+    file_path
+        .strip_prefix(config_dir)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .is_some_and(|relative| matches_include_exclude(relative, include, exclude))
 }
 
 /// Expand workspace project globs against the known file set.
@@ -911,4 +1154,121 @@ fn find_config_in_dir(dir: &str, file_set: &FxHashSet<String>) -> Option<String>
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    fn open_dirs(count: usize) -> Vec<String> {
+        (0..count).map(|k| format!("packages/p{k}")).collect()
+    }
+
+    fn candidates_for(dirs: &[String], files: &[String]) -> Vec<Vec<usize>> {
+        let mut open_dir_index: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
+        for (index, dir) in dirs.iter().enumerate() {
+            open_dir_index.entry(dir.as_str()).or_default().push(index);
+        }
+        let config_dir_index = FxHashMap::default();
+        let package_dir_index = FxHashMap::default();
+        let candidates = Candidates {
+            single_config: false,
+            all_config_indices: &[],
+            config_dir_index: &config_dir_index,
+            package_dir_index: &package_dir_index,
+            open_dir_index: &open_dir_index,
+        };
+        files.iter().map(|file| candidates.for_file(file)).collect()
+    }
+
+    fn files_of(dirs: &[String]) -> Vec<String> {
+        dirs.iter()
+            .flat_map(|dir| (0..5).map(move |f| format!("{dir}/a{f}.test.mjs")))
+            .collect()
+    }
+
+    fn best_of_five(dirs: &[String]) -> Duration {
+        let files = files_of(dirs);
+        (0..5)
+            .map(|_| {
+                let start = Instant::now();
+                let found = candidates_for(dirs, &files);
+                let elapsed = start.elapsed();
+                assert_eq!(found.len(), files.len());
+                elapsed
+            })
+            .min()
+            .expect("five runs")
+    }
+
+    #[test]
+    fn open_config_lookup_grows_linearly_with_the_config_count() {
+        let small = best_of_five(&open_dirs(800));
+        let large = best_of_five(&open_dirs(3200));
+        let ratio = large.as_secs_f64() / small.as_secs_f64();
+        assert!(
+            ratio < 8.0,
+            "4 times the configs took {ratio:.1} times as long ({small:?} to {large:?})"
+        );
+    }
+
+    #[test]
+    fn open_config_in_a_parent_folder_is_a_candidate() {
+        let dirs = vec!["packages".to_owned()];
+        let found = candidates_for(&dirs, &["packages/p0/src/a.test.ts".to_owned()]);
+        assert_eq!(found, vec![vec![0]]);
+    }
+
+    #[test]
+    fn open_config_in_the_same_folder_is_a_candidate() {
+        let dirs = vec!["packages/p0".to_owned()];
+        let found = candidates_for(&dirs, &["packages/p0/a.test.ts".to_owned()]);
+        assert_eq!(found, vec![vec![0]]);
+    }
+
+    #[test]
+    fn open_config_in_a_sibling_folder_is_not_a_candidate() {
+        let dirs = vec!["packages/p0".to_owned(), "packages/p01".to_owned()];
+        let found = candidates_for(
+            &dirs,
+            &[
+                "packages/p1/a.test.ts".to_owned(),
+                "packages/p01/a.test.ts".to_owned(),
+            ],
+        );
+        assert_eq!(found, vec![vec![], vec![1]]);
+    }
+
+    #[test]
+    fn open_config_of_the_root_folder_is_a_candidate_for_every_file() {
+        let dirs = vec![String::new()];
+        let found = candidates_for(&dirs, &["a.test.ts".to_owned(), "x/y/b.test.ts".to_owned()]);
+        assert_eq!(found, vec![vec![0], vec![0]]);
+    }
+
+    #[test]
+    fn open_configs_keep_the_order_of_their_index() {
+        let dirs = vec![
+            "packages/p0".to_owned(),
+            String::new(),
+            "packages".to_owned(),
+        ];
+        let found = candidates_for(&dirs, &["packages/p0/a.test.ts".to_owned()]);
+        assert_eq!(found, vec![vec![0, 1, 2]]);
+    }
+
+    #[test]
+    fn equal_pattern_lists_share_one_glob_set() {
+        let mut memo = GlobSetMemo::default();
+        let patterns = vec!["**/*.test.ts".to_owned()];
+        let first = memo.get(&patterns);
+        let second = memo.get(&patterns);
+        let other = memo.get(&["**/*.spec.ts".to_owned()]);
+        assert!(Arc::ptr_eq(&first, &second));
+        assert!(!Arc::ptr_eq(&first, &other));
+        assert!(first.is_match("a/b.test.ts"));
+        assert!(!other.is_match("a/b.test.ts"));
+    }
 }

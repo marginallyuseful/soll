@@ -31,16 +31,18 @@ use nextest_soll::{
     compose_nextest_filter, extract_package_name, filter_packages, user_chose_packages,
     FilterFragment, RunDecision,
 };
-use soll_cli::graph_builder::{build_graph_with_mode, GraphBuildOptions};
+use soll_cli::graph_builder::{build_graph_with_overlay, GraphBuildOptions, RestoreRequest};
 use soll_core::config::SollConfig;
 use soll_core::vfs::OsFs;
 use soll_core::FileId;
 use soll_discovery::cargo::{
-    cargo_default_member_packages, cargo_member_dirs, cargo_root_has_workspace,
+    cargo_default_member_packages, cargo_filter_member_names, cargo_member_dirs,
+    cargo_root_has_workspace,
 };
 use soll_facts::custom::rust_test::RUST_OVERSIZED;
 use soll_facts::extract::{MAX_RUST_SYNTAX_DEPTH, MAX_TYPESCRIPT_PARSE_SIZE};
 use soll_graph::affected::AffectedSet;
+use soll_graph::dirty_overlay::OverlayPolicy;
 use soll_graph::reducer::builtins::rust_test_filter::NEXTEST_FILTER;
 use soll_graph::ImportGraph;
 use soll_plugin::registry::PluginRegistry;
@@ -176,12 +178,18 @@ fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
         None
     };
 
+    let uncommitted =
+        (args.changed.is_empty() && args.base.is_none() && !soll_discovery::ci::is_ci())
+            .then(|| soll_discovery::GitSourceDiscovery::uncommitted_changes(&cwd))
+            .transpose()
+            .map_err(|e| e.to_string())?;
+
     // Build the plugin registry with defaults and config-driven overrides.
     let plugin_registry = PluginRegistry::new()
         .with_defaults()
         .with_config(&config.plugins)?;
 
-    let graph_input = build_graph_with_mode(
+    let graph_input = build_graph_with_overlay(
         &cwd,
         None,
         base_ref,
@@ -193,6 +201,20 @@ fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
             git_cache: None,
             config,
         },
+        OverlayPolicy::Disabled,
+        Some(RestoreRequest {
+            candidates: args
+                .changed
+                .iter()
+                .map(PathBuf::from)
+                .chain(uncommitted.iter().flatten().cloned())
+                .filter_map(|path| {
+                    soll_core::path::RootRelativePath::from_absolute(&cwd.join(path), &cwd)
+                })
+                .map(|relative| relative.as_str().to_owned())
+                .collect(),
+            revision: args.base.clone(),
+        }),
     )?;
 
     let snapshot = &graph_input.snapshot;
@@ -210,9 +232,8 @@ fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
     // Determine changed files from --changed flag or discovery snapshot.
     let changed_file_paths: Vec<PathBuf> = if !args.changed.is_empty() {
         args.changed.iter().map(PathBuf::from).collect()
-    } else if args.base.is_none() && !soll_discovery::ci::is_ci() {
-        soll_discovery::GitSourceDiscovery::uncommitted_changes(&graph_input.root)
-            .map_err(|e| e.to_string())?
+    } else if let Some(uncommitted) = uncommitted {
+        uncommitted
     } else {
         snapshot.changed_files.clone().unwrap_or_default()
     };
@@ -236,11 +257,24 @@ fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
     // Compute the affected set.
     let affected = AffectedSet::compute_for_tests(&changed_ids, graph);
 
+    let existing_packages = cargo_filter_member_names(&graph_input.root, &OsFs);
+    let restored_ids: HashSet<FileId> = graph_input
+        .restored
+        .iter()
+        .filter_map(|restored| interner.lookup(&restored.path))
+        .map(FileId::new)
+        .collect();
+
     // Count total test targets in the graph (nodes with nextest_filter annotations).
-    let total_test_targets = count_test_targets(graph);
+    let total_test_targets = count_test_targets(graph, &restored_ids, existing_packages.as_ref());
 
     // Extract nextest filter fragments from affected nodes.
-    let fragments = extract_filter_fragments(affected.all_files(), graph);
+    let fragments = extract_filter_fragments(
+        affected.all_files(),
+        graph,
+        &restored_ids,
+        existing_packages.as_ref(),
+    );
     let affected_test_targets = fragments.len();
     let oversized_warnings = oversized_source_warnings(affected.all_files(), graph);
 
@@ -269,11 +303,27 @@ fn members_outside_root(root: &Path) -> Vec<PathBuf> {
 /// This gives the total number of test targets in the project, used to
 /// report how many targets were skipped vs affected.
 #[allow(clippy::disallowed_methods)]
-fn count_test_targets(graph: &ImportGraph) -> usize {
+fn count_test_targets(
+    graph: &ImportGraph,
+    restored: &HashSet<FileId>,
+    existing_packages: Option<&HashSet<String>>,
+) -> usize {
     graph
         .nodes()
-        .filter(|node| node.annotations.has(&NEXTEST_FILTER))
+        .filter(|node| {
+            let Some(filter) = node.annotations.get(&NEXTEST_FILTER) else {
+                return false;
+            };
+            !(restored.contains(&node.file_id) && names_missing_target(&filter, existing_packages))
+        })
         .count()
+}
+
+fn names_missing_target(filter: &str, existing_packages: Option<&HashSet<String>>) -> bool {
+    filter.contains(" & binary(")
+        || extract_package_name(filter).is_some_and(|package| {
+            existing_packages.is_some_and(|packages| !packages.contains(&package))
+        })
 }
 
 /// Extracts nextest filter fragments from all affected graph nodes.
@@ -284,6 +334,8 @@ fn count_test_targets(graph: &ImportGraph) -> usize {
 fn extract_filter_fragments(
     affected_files: &HashSet<FileId>,
     graph: &ImportGraph,
+    restored: &HashSet<FileId>,
+    existing_packages: Option<&HashSet<String>>,
 ) -> Vec<FilterFragment> {
     let mut fragments = Vec::new();
     for &file_id in affected_files {
@@ -294,6 +346,9 @@ fn extract_filter_fragments(
             continue;
         };
         if let Some(pkg) = extract_package_name(&filter) {
+            if restored.contains(&file_id) && names_missing_target(&filter, existing_packages) {
+                continue;
+            }
             fragments.push(FilterFragment {
                 package: pkg,
                 filter,

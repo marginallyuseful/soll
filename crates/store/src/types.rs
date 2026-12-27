@@ -183,12 +183,23 @@ use serde::{Deserialize, Serialize};
 ///   `gha.run_unknown_directory` names a step with a working directory that has an expression.
 ///   The `gha.run_node` fact changes, so FACTS_EXTRACTION_VERSION is 32. Facts and graphs of v81 are
 ///   discarded.
-/// - v87: The `rust.path_refs` fact has a `crate::`, `self::` or `super::` path of a `use`, `mod`,
+/// - v88: The `include` of a Vitest config that names a constant, spreads an array, is a
+///   ternary or has an element that cannot be read gives the test an edge to the config. A
+///   config that exports an imported value or re-exports the default of a module gives the
+///   same edge. A merged config that imports a layer, and a config that exports an imported
+///   value, read the include and the setup files of the imported module. An include with a
+///   relative prefix matches the path below the config folder. An include that cannot be read
+///   adds an open pattern note to `skipped`. The `vitest_config` fact changes, so
+///   FACTS_EXTRACTION_VERSION is 36. The numbers v83 to v87 are reserved for open pull
+///   requests. Facts and graphs of v82 are discarded.
+/// - v96: A Sass file with `meta.load-css($url: ...)` or `meta.load_css(...)` has the load
+///   specifier in `stylesheet.loads`. FACTS_EXTRACTION_VERSION is 39. Facts and graphs of v95 are
+///   discarded.
+/// - v97: The `rust.path_refs` fact has a `crate::`, `self::` or `super::` path of a `use`, `mod`,
 ///   `fn` or `impl` item in the argument of a macro. A `use` in such an argument has an edge to
 ///   the file that defines the imported item, next to the edge of main. FACTS_EXTRACTION_VERSION
-///   is 35. The numbers v83 to v86 are reserved for open pull requests. Facts and graphs of v82
-///   are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 87;
+///   is 40. Facts and graphs of v96 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 97;
 
 /// A single key-value annotation entry in the cached format.
 ///
