@@ -19,12 +19,12 @@ use soll_parser::rust::{
     inline_segment_parts, GLOB_SPECIFIER_SUFFIX, INLINE_PATH_MARKER, NESTED_MOD_SPECIFIER_PREFIX,
 };
 use soll_resolver::cargo_targets::{cargo_targets, package_dir_of, TargetKind};
-use soll_resolver::rust::{DepScope, RustImportKind, RustResolver};
+use soll_resolver::rust::{DepScope, LibEntries, RustImportKind, RustResolver};
 use soll_resolver::types::ResolvedModule;
 
 use crate::reducer::builtins::rust::{
-    topology_with_member_packages, workspace_crates_of, CrateInfo, CrateMap, RUST_KIND,
-    RUST_PATH_OVERRIDE,
+    standalone_crate_info, topology_with_member_packages, workspace_crates_of, CrateInfo, CrateMap,
+    RUST_KIND, RUST_PATH_OVERRIDE,
 };
 use crate::reducer::traits::GraphReducer;
 use crate::reducer::types::ReducerContext;
@@ -105,25 +105,24 @@ impl GraphReducer for RustPathEdgeReducer {
             let member_topology = topology_with_member_packages(ctx.root, ctx.topology, ctx.vfs);
             let member_map =
                 CrateMap::build(ctx.root, &member_topology, &cargo_map, ctx.vfs, false);
-            let mut resolvers: HashMap<PathBuf, (RustResolver, HashMap<String, PathBuf>)> =
-                HashMap::new();
-            let mut trees: HashMap<PathBuf, ModuleTree> = HashMap::new();
-            let mut declared = DeclaredModules::default();
-            let mut cache = TargetCache::default();
-            let mut items = ItemIndex::default();
+            let lib_entries = LibEntries::enabled();
+            let package_dirs = RefCell::new(HashMap::new());
+            let standalone = RefCell::new(HashMap::new());
+            let bin_targets = RefCell::new(HashMap::new());
+            let mut caches = Caches::default();
             for item in &pending {
                 add_edges(
                     ctx,
                     &Crates {
                         maps: [&crate_map, &member_map],
                         member_topology: &member_topology,
+                        lib_entries: &lib_entries,
+                        package_dirs: &package_dirs,
+                        standalone: &standalone,
+                        bin_targets: &bin_targets,
                         has_path_modules,
                     },
-                    &mut resolvers,
-                    &mut trees,
-                    &mut declared,
-                    &mut cache,
-                    &mut items,
+                    &mut caches,
                     item,
                 );
             }
@@ -175,91 +174,200 @@ fn crate_uses(
         .collect()
 }
 
+type Resolvers = HashMap<(PathBuf, PathBuf), (Id, RustResolver, HashMap<String, PathBuf>)>;
+type BinTargets = HashMap<PathBuf, Rc<Vec<(String, PathBuf)>>>;
+
 struct Crates<'a> {
     maps: [&'a CrateMap; 2],
     member_topology: &'a WorkspaceTopology,
+    lib_entries: &'a LibEntries,
+    package_dirs: &'a RefCell<HashMap<PathBuf, Option<PathBuf>>>,
+    standalone: &'a RefCell<HashMap<PathBuf, Option<Arc<CrateInfo>>>>,
+    bin_targets: &'a RefCell<BinTargets>,
     has_path_modules: bool,
 }
 
-fn owning_crate<'a>(
+impl Crates<'_> {
+    fn nearest_package_dir(&self, ctx: &ReducerContext<'_>, file: &Path) -> Option<PathBuf> {
+        let parent = file.parent()?.to_path_buf();
+        self.package_dirs
+            .borrow_mut()
+            .entry(parent)
+            .or_insert_with(|| {
+                package_dir_of(file, ctx.root, ctx.vfs).map(|dir| normalize_path(&dir))
+            })
+            .clone()
+    }
+
+    fn standalone_crate(&self, ctx: &ReducerContext<'_>, dir: &Path) -> Option<Arc<CrateInfo>> {
+        self.standalone
+            .borrow_mut()
+            .entry(dir.to_path_buf())
+            .or_insert_with(|| standalone_crate_info(dir, ctx.root, ctx.vfs).map(Arc::new))
+            .clone()
+    }
+
+    fn bin_target_root(
+        &self,
+        ctx: &ReducerContext<'_>,
+        from_abs: &Path,
+        reference: &str,
+    ) -> Option<PathBuf> {
+        let name = reference.strip_prefix(BIN_EXE_PREFIX)?;
+        let package_dir = self.nearest_package_dir(ctx, from_abs)?;
+        let targets = Rc::clone(
+            self.bin_targets
+                .borrow_mut()
+                .entry(package_dir.clone())
+                .or_insert_with(|| {
+                    Rc::new(
+                        cargo_targets(&package_dir, ctx.vfs)
+                            .into_iter()
+                            .filter(|target| target.kind == TargetKind::Bin)
+                            .map(|target| (target.name, target.root))
+                            .collect(),
+                    )
+                }),
+        );
+        targets
+            .iter()
+            .find(|(bin, _)| bin == name)
+            .map(|(_, root)| root.clone())
+    }
+}
+
+fn owning_crates(
     ctx: &ReducerContext<'_>,
-    crates: &'a Crates<'_>,
+    crates: &Crates<'_>,
     from_abs: &Path,
     from_rel: &str,
-) -> Option<&'a Arc<CrateInfo>> {
+) -> Vec<Arc<CrateInfo>> {
+    let nearest = crates.nearest_package_dir(ctx, from_abs);
+    let mut owners: Vec<Arc<CrateInfo>> = Vec::new();
     if let Some(info) = crates.maps[0].find_owning_crate(from_rel) {
-        return Some(info);
+        owners.push(Arc::clone(info));
+    } else if let Some(info) = crates.maps[1].find_owning_crate(from_rel) {
+        if nearest.as_deref() == Some(normalize_path(&info.crate_dir).as_path()) {
+            owners.push(Arc::clone(info));
+        }
     }
-    let info = crates.maps[1].find_owning_crate(from_rel)?;
-    let nearest = package_dir_of(from_abs, ctx.root, ctx.vfs)?;
-    (normalize_path(&nearest) == normalize_path(&info.crate_dir)).then_some(info)
+    let nearest_is_owner = owners
+        .iter()
+        .any(|info| nearest.as_deref() == Some(normalize_path(&info.crate_dir).as_path()));
+    if !nearest_is_owner {
+        owners.extend(nearest.and_then(|dir| crates.standalone_crate(ctx, &dir)));
+    }
+    owners
+}
+
+#[derive(Default)]
+struct Caches {
+    resolvers: Resolvers,
+    trees: HashMap<PathBuf, ModuleTree>,
+    declared: DeclaredModules,
+    items: ItemIndex,
+    cache: TargetCache,
 }
 
 #[allow(clippy::too_many_arguments)]
 fn add_edges(
     ctx: &mut ReducerContext<'_>,
     owners: &Crates<'_>,
-    resolvers: &mut HashMap<PathBuf, (RustResolver, HashMap<String, PathBuf>)>,
-    trees: &mut HashMap<PathBuf, ModuleTree>,
-    declared: &mut DeclaredModules,
-    cache: &mut TargetCache,
-    items: &mut ItemIndex,
+    caches: &mut Caches,
     item: &Pending,
 ) {
     let from_abs = ctx.root.join(&item.from_rel);
-    let Some(crate_info) = owning_crate(ctx, owners, &from_abs, &item.from_rel) else {
-        return;
-    };
-    let (resolver, crates) = resolvers
-        .entry(crate_info.crate_root.clone())
-        .or_insert_with(|| resolver_of(ctx, owners.member_topology, crate_info));
+    for crate_info in owning_crates(ctx, owners, &from_abs, &item.from_rel) {
+        add_edges_of(ctx, owners, caches, item, &crate_info);
+    }
+}
+
+fn add_edges_of(
+    ctx: &mut ReducerContext<'_>,
+    owners: &Crates<'_>,
+    caches: &mut Caches,
+    item: &Pending,
+    crate_info: &CrateInfo,
+) {
+    let Caches {
+        resolvers,
+        trees,
+        declared,
+        items,
+        cache,
+    } = caches;
+    let from_abs = ctx.root.join(&item.from_rel);
+    let from_abs = from_abs.as_path();
+    let next_scope = resolvers.len() as Id;
+    let (scope, resolver, crates) = resolvers
+        .entry((crate_info.crate_dir.clone(), crate_info.crate_root.clone()))
+        .or_insert_with(|| {
+            let (resolver, crates) = resolver_of(ctx, owners, crate_info);
+            (next_scope, resolver, crates)
+        });
+    let scope = *scope;
     let mut targets: Vec<FileId> = Vec::new();
     let mut listed: HashSet<FileId> = HashSet::new();
     let mut pushed: HashSet<*const Vec<FileId>> = HashSet::new();
-    let target_dirs = target_dirs_of(ctx, crate_info, cache, item, &from_abs);
+    let target_dirs = target_dirs_of(ctx, crate_info, cache, item, from_abs);
     for (path, kind) in &item.refs {
         let mut in_targets: Vec<Rc<Vec<FileId>>> = Vec::new();
         let mut resolved: Vec<FileId> = if kind == BIN_EXE_KIND {
-            let root = bin_target_root(ctx, &from_abs, path);
+            let root: Vec<PathBuf> = owners
+                .bin_target_root(ctx, from_abs, path)
+                .into_iter()
+                .collect();
             files_of(ctx, root)
         } else if kind == USE_KIND || kind == RESOLVED_USE_KIND {
             let narrow = kind == RESOLVED_USE_KIND;
             let used = UsedPath { path, narrow };
             let files =
-                used_module_files(ctx, crate_info, used, &from_abs, resolver, trees, declared);
+                used_module_files(ctx, crate_info, used, from_abs, resolver, trees, declared);
             if kind == USE_KIND {
                 in_targets = target_use_files(ctx, cache, &target_dirs, path);
             }
             files
         } else if let Some(plain) = kind.strip_prefix(MACRO_KIND_PREFIX) {
-            let located: Vec<PathBuf> = classify(path, plain, crates)
+            let mut located: Vec<PathBuf> = classify(path, plain, crates)
                 .map(|(kind, specifier)| {
-                    locate_item(ctx, resolver, items, &from_abs, kind, specifier)
+                    locate_item(ctx, resolver, scope, items, from_abs, kind, specifier)
                 })
                 .unwrap_or_default();
+            if plain == "CrateRelative" && path.matches("::").count() == 1 {
+                let root_item = plain_reference(
+                    ctx,
+                    crate_info,
+                    resolver,
+                    trees,
+                    crates,
+                    from_abs,
+                    (path, plain),
+                );
+                for file in root_item {
+                    if !located.contains(&file) {
+                        located.push(file);
+                    }
+                }
+            }
             files_of(ctx, located)
         } else {
-            let found: Vec<PathBuf> =
-                classify(path, kind, crates).map_or_else(Vec::new, |(kind, specifier)| {
-                    match resolver.resolve_with_kind(
-                        specifier,
-                        &from_abs,
-                        kind,
-                        None,
-                        ctx.interner,
-                        ctx.vfs,
-                    ) {
-                        Ok(ResolvedModule::Source { path, .. }) => vec![path],
-                        _ => item_owners(
-                            ctx, crate_info, specifier, &from_abs, kind, resolver, trees,
-                        ),
-                    }
-                });
+            let mut found = plain_reference(
+                ctx,
+                crate_info,
+                resolver,
+                trees,
+                crates,
+                from_abs,
+                (path, kind),
+            );
+            if kind == "ExternCrate" {
+                found.extend(aliased_crate_entry(ctx, owners, crate_info, path, from_abs));
+            }
             let mut found = files_of(ctx, found);
             if owners.has_path_modules && kind == "CrateRelative" {
                 let used = UsedPath { path, narrow: true };
                 found.extend(used_module_files(
-                    ctx, crate_info, used, &from_abs, resolver, trees, declared,
+                    ctx, crate_info, used, from_abs, resolver, trees, declared,
                 ));
             }
             found
@@ -267,7 +375,7 @@ fn add_edges(
         if kind == "CrateRelative" {
             if let Some(specifier) = path.strip_prefix("crate::") {
                 let files =
-                    target_module_files(ctx, resolver, cache, &target_dirs, specifier, &from_abs);
+                    target_module_files(ctx, resolver, cache, &target_dirs, specifier, from_abs);
                 resolved.extend(files_of(ctx, files));
             }
         }
@@ -284,7 +392,7 @@ fn add_edges(
         }
     }
     for specifier in &item.crate_uses {
-        let files = target_module_files(ctx, resolver, cache, &target_dirs, specifier, &from_abs);
+        let files = target_module_files(ctx, resolver, cache, &target_dirs, specifier, from_abs);
         for to in files_of(ctx, files) {
             push_target(ctx, item, to, &mut targets, &mut listed);
         }
@@ -302,6 +410,56 @@ fn add_edges(
             symbol_flow: None,
             raw_specifier: None,
         });
+    }
+}
+
+fn plain_reference(
+    ctx: &mut ReducerContext<'_>,
+    crate_info: &CrateInfo,
+    resolver: &RustResolver,
+    trees: &mut HashMap<PathBuf, ModuleTree>,
+    crates: &HashMap<String, PathBuf>,
+    from_abs: &Path,
+    (path, kind): (&str, &str),
+) -> Vec<PathBuf> {
+    classify(path, kind, crates).map_or_else(Vec::new, |(kind, specifier)| {
+        match resolver.resolve_with_kind(specifier, from_abs, kind, None, ctx.interner, ctx.vfs) {
+            Ok(ResolvedModule::Source { path, .. }) => vec![path],
+            _ => item_owners(ctx, crate_info, specifier, from_abs, kind, resolver, trees),
+        }
+    })
+}
+
+fn aliased_crate_entry(
+    ctx: &mut ReducerContext<'_>,
+    owners: &Crates<'_>,
+    crate_info: &CrateInfo,
+    path: &str,
+    from_abs: &Path,
+) -> Option<PathBuf> {
+    let name = path.split("::").next()?;
+    let alias_dir = crate_info
+        .prod_deps
+        .get(name)
+        .or_else(|| crate_info.dev_deps.get(name))?;
+    let alias_only = HashMap::from([(name.to_owned(), alias_dir.clone())]);
+    let alias_resolver = RustResolver::new(
+        crate_info.crate_root.clone(),
+        crate_info.crate_src_dir.clone(),
+        alias_only,
+        DepScope::Prod,
+    )
+    .with_lib_entries(owners.lib_entries.clone());
+    match alias_resolver.resolve_with_kind(
+        path,
+        from_abs,
+        RustImportKind::ExternCrate,
+        None,
+        ctx.interner,
+        ctx.vfs,
+    ) {
+        Ok(ResolvedModule::Source { path, .. }) => Some(path),
+        _ => None,
     }
 }
 
@@ -1581,7 +1739,7 @@ struct ItemIndex {
     modules: Vec<ModuleEntry>,
     name_ids: HashMap<String, Id>,
     names: Vec<String>,
-    found: IdMap<(Id, Id), Option<Id>>,
+    found: IdMap<(Id, Id, Id), Option<Id>>,
     visited: Visited,
     stack: Vec<Frame>,
     decls: ModDecls,
@@ -1597,7 +1755,7 @@ struct Prepared {
     defined: IdSet<Id>,
     reexports: IdMap<Id, Vec<usize>>,
     globs: Vec<usize>,
-    targets: RefCell<IdMap<usize, Rc<Vec<Step>>>>,
+    targets: RefCell<StepCache>,
 }
 
 #[derive(Clone, Copy)]
@@ -1607,6 +1765,7 @@ struct Step {
 }
 
 type Visited = IdSet<(Id, Id)>;
+type StepCache = IdMap<(Id, Id), Rc<Vec<Step>>>;
 
 impl ItemIndex {
     fn module_id(&mut self, path: &Path) -> Id {
@@ -1635,6 +1794,7 @@ impl ItemIndex {
 
 struct Locator<'a> {
     resolver: &'a RustResolver,
+    scope: Id,
     index: &'a mut ItemIndex,
 }
 
@@ -1646,12 +1806,17 @@ struct Target {
 fn locate_item(
     ctx: &mut ReducerContext<'_>,
     resolver: &RustResolver,
+    scope: Id,
     index: &mut ItemIndex,
     from: &Path,
     kind: RustImportKind,
     specifier: &str,
 ) -> Vec<PathBuf> {
-    let mut locator = Locator { resolver, index };
+    let mut locator = Locator {
+        resolver,
+        scope,
+        index,
+    };
     let crate_root = if kind == RustImportKind::CrateRelative {
         locator.base_module(ctx, from, kind, 0)
     } else {
@@ -1842,11 +2007,11 @@ impl Locator<'_> {
     ) -> Option<PathBuf> {
         let module = self.index.module_id(module_file);
         let name = self.index.name_id(name);
-        if let Some(known) = self.index.found.get(&(module, name)) {
+        if let Some(known) = self.index.found.get(&(self.scope, module, name)) {
             return known.map(|id| self.index.modules[id as usize].path.clone());
         }
         let found = self.find_in(ctx, module, name);
-        self.index.found.insert((module, name), found);
+        self.index.found.insert((self.scope, module, name), found);
         found.map(|id| self.index.modules[id as usize].path.clone())
     }
 
@@ -1857,7 +2022,7 @@ impl Locator<'_> {
         name: Id,
         visited: &mut Visited,
     ) -> Entered {
-        if let Some(Some(known)) = self.index.found.get(&(module, name)) {
+        if let Some(Some(known)) = self.index.found.get(&(self.scope, module, name)) {
             return Entered::Done(Some(*known));
         }
         let Some(prepared) = self.prepared(ctx, module) else {
@@ -2000,7 +2165,7 @@ impl Locator<'_> {
         prepared: &Prepared,
         item: usize,
     ) -> Rc<Vec<Step>> {
-        if let Some(known) = prepared.targets.borrow().get(&item) {
+        if let Some(known) = prepared.targets.borrow().get(&(self.scope, item as Id)) {
             return known.clone();
         }
         let path: &[String] = match &prepared.items[item] {
@@ -2027,7 +2192,10 @@ impl Locator<'_> {
             }
         };
         let steps = Rc::new(steps);
-        prepared.targets.borrow_mut().insert(item, steps.clone());
+        prepared
+            .targets
+            .borrow_mut()
+            .insert((self.scope, item as Id), steps.clone());
         steps
     }
 }
@@ -2119,22 +2287,13 @@ fn tree_walk(
     Some((ctx.root.join(path), consumed))
 }
 
-fn bin_target_root(ctx: &ReducerContext<'_>, from_abs: &Path, reference: &str) -> Option<PathBuf> {
-    let name = reference.strip_prefix(BIN_EXE_PREFIX)?;
-    let package_dir = package_dir_of(from_abs, ctx.root, ctx.vfs)?;
-    cargo_targets(&package_dir, ctx.vfs)
-        .into_iter()
-        .find(|target| target.kind == TargetKind::Bin && target.name == name)
-        .map(|target| target.root)
-}
-
 fn resolver_of(
     ctx: &ReducerContext<'_>,
-    member_topology: &WorkspaceTopology,
+    owners: &Crates<'_>,
     crate_info: &CrateInfo,
 ) -> (RustResolver, HashMap<String, PathBuf>) {
     let mut crates = workspace_crates_of(ctx.topology, ctx.root, crate_info);
-    for (name, dir) in workspace_crates_of(member_topology, ctx.root, crate_info) {
+    for (name, dir) in workspace_crates_of(owners.member_topology, ctx.root, crate_info) {
         crates.entry(name).or_insert(dir);
     }
     let resolver = RustResolver::new(
@@ -2143,7 +2302,8 @@ fn resolver_of(
         crates.clone(),
         DepScope::Prod,
     )
-    .with_target_roots(crate_info.target_roots.clone());
+    .with_target_roots(crate_info.target_roots.clone())
+    .with_lib_entries(owners.lib_entries.clone());
     (resolver, crates)
 }
 

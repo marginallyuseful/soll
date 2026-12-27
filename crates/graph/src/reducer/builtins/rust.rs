@@ -31,7 +31,7 @@ use soll_parser::rust::{GLOB_SPECIFIER_SUFFIX, NESTED_MOD_SPECIFIER_PREFIX};
 use soll_resolver::cargo_targets::{
     cargo_targets, package_dir_of, package_name, CargoTarget, TargetKind,
 };
-use soll_resolver::rust::{DepScope, RustImportKind, RustResolver};
+use soll_resolver::rust::{DepScope, LibEntries, RustImportKind, RustResolver};
 
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{ReducerContext, SpecifierResolution};
@@ -229,7 +229,7 @@ fn harness_roots_of(targets: &[CargoTarget]) -> Vec<PathBuf> {
         .collect()
 }
 
-fn standalone_crate_info(
+pub(super) fn standalone_crate_info(
     crate_dir: &Path,
     root: &Path,
     vfs: &dyn soll_core::Vfs,
@@ -380,6 +380,8 @@ pub struct RustReducer {
 
     /// Crate info per package directory that is not a workspace member.
     standalone_crates: Mutex<HashMap<PathBuf, Option<Arc<CrateInfo>>>>,
+
+    lib_entries: LibEntries,
 }
 
 impl RustReducer {
@@ -394,6 +396,7 @@ impl RustReducer {
             package_dirs: Mutex::new(HashMap::new()),
             candidates: Mutex::new(HashMap::new()),
             standalone_crates: Mutex::new(HashMap::new()),
+            lib_entries: LibEntries::enabled(),
         }
     }
 
@@ -496,6 +499,28 @@ impl SpecifierReducer for RustReducer {
         self.resolve_request(&request, ctx)
     }
 
+    fn added_resolutions(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        ctx: &mut ReducerContext<'_>,
+    ) -> Vec<FileId> {
+        let Ok(mut request) = self.request(specifier, from_file, ctx) else {
+            return Vec::new();
+        };
+        request.with_lib_entries = true;
+        let mut found = Vec::new();
+        if let SpecifierResolution::Resolved { file_id } = self.resolve_request(&request, ctx) {
+            found.push(file_id);
+        }
+        for file_id in self.all_extras(specifier, &request, ctx) {
+            if !found.contains(&file_id) {
+                found.push(file_id);
+            }
+        }
+        found
+    }
+
     fn extra_resolutions(
         &self,
         specifier: &str,
@@ -505,8 +530,19 @@ impl SpecifierReducer for RustReducer {
         let Ok(request) = self.request(specifier, from_file, ctx) else {
             return Vec::new();
         };
-        let mut found = self.extras_of_request(&request, ctx);
-        for kind in self.also_kinds(specifier, &request, ctx) {
+        self.all_extras(specifier, &request, ctx)
+    }
+}
+
+impl RustReducer {
+    fn all_extras(
+        &self,
+        specifier: &str,
+        request: &Request,
+        ctx: &mut ReducerContext<'_>,
+    ) -> Vec<FileId> {
+        let mut found = self.extras_of_request(request, ctx);
+        for kind in self.also_kinds(specifier, request, ctx) {
             let variant = Request {
                 kind,
                 ..request.clone()
@@ -524,9 +560,15 @@ impl SpecifierReducer for RustReducer {
         }
         found
     }
-}
 
-impl RustReducer {
+    fn lib_entries_of(&self, request: &Request) -> LibEntries {
+        if request.with_lib_entries {
+            self.lib_entries.clone()
+        } else {
+            LibEntries::default()
+        }
+    }
+
     fn resolve_request(
         &self,
         request: &Request,
@@ -609,7 +651,9 @@ impl RustReducer {
         if request.kind == RustImportKind::SuperRelative {
             let main = self.main_candidate(request, ctx);
             if let Some(candidate) = main.as_ref().or(candidates.first()) {
-                if let Some(file_id) = super_target_of_main(request, candidate, ctx) {
+                if let Some(file_id) =
+                    super_target_of_main(request, &self.lib_entries_of(request), candidate, ctx)
+                {
                     if !found.contains(&file_id) {
                         found.push(file_id);
                     }
@@ -626,7 +670,9 @@ impl RustReducer {
         {
             let main = self.main_candidate(request, ctx);
             for candidate in main.iter().chain(&candidates) {
-                if let Some(file_id) = included_mod_alternative(request, candidate, ctx) {
+                if let Some(file_id) =
+                    included_mod_alternative(request, &self.lib_entries_of(request), candidate, ctx)
+                {
                     if !found.contains(&file_id) {
                         found.push(file_id);
                     }
@@ -647,6 +693,7 @@ struct Request {
     module_path: String,
     kind: RustImportKind,
     path_overrides: Vec<Option<String>>,
+    with_lib_entries: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -737,6 +784,7 @@ impl RustReducer {
             module_path,
             kind,
             path_overrides,
+            with_lib_entries: false,
         })
     }
 
@@ -769,7 +817,8 @@ impl RustReducer {
             Arc::clone(&candidate.workspace_crates),
             DepScope::Prod,
         )
-        .with_target_roots(candidate.info.target_roots.clone());
+        .with_target_roots(candidate.info.target_roots.clone())
+        .with_lib_entries(self.lib_entries_of(request));
         let path = resolver.module_file_of_item(
             &request.module_path,
             &request.from_abs,
@@ -927,14 +976,15 @@ impl RustReducer {
             ModuleFolder::OfDeclaringFile => Arc::default(),
             ModuleFolder::OfLoadingFile => Arc::clone(self.path_loaded_files(ctx)),
         };
-        match candidate_resolver(candidate, path_loaded_files).resolve_with_kind(
-            &request.module_path,
-            &request.from_abs,
-            request.kind,
-            path_override,
-            ctx.interner,
-            ctx.vfs,
-        ) {
+        match candidate_resolver(candidate, path_loaded_files, &self.lib_entries_of(request))
+            .resolve_with_kind(
+                &request.module_path,
+                &request.from_abs,
+                request.kind,
+                path_override,
+                ctx.interner,
+                ctx.vfs,
+            ) {
             Ok(resolved) => source_resolution(resolved, ctx),
             Err(_) => SpecifierResolution::Unresolved,
         }
@@ -943,10 +993,11 @@ impl RustReducer {
 
 fn included_mod_alternative(
     request: &Request,
+    lib_entries: &LibEntries,
     candidate: &Candidate,
     ctx: &mut ReducerContext<'_>,
 ) -> Option<FileId> {
-    let resolved = candidate_resolver(candidate, Arc::default())
+    let resolved = candidate_resolver(candidate, Arc::default(), lib_entries)
         .included_mod_declaration_alternative(
             &request.module_path,
             &request.from_abs,
@@ -961,10 +1012,11 @@ fn included_mod_alternative(
 
 fn super_target_of_main(
     request: &Request,
+    lib_entries: &LibEntries,
     candidate: &Candidate,
     ctx: &mut ReducerContext<'_>,
 ) -> Option<FileId> {
-    let resolved = candidate_resolver(candidate, Arc::default())
+    let resolved = candidate_resolver(candidate, Arc::default(), lib_entries)
         .resolve_super_relative_from_grandparent_dir(
             &request.module_path,
             &request.from_abs,
@@ -980,6 +1032,7 @@ fn super_target_of_main(
 fn candidate_resolver(
     candidate: &Candidate,
     path_loaded_files: Arc<HashSet<PathBuf>>,
+    lib_entries: &LibEntries,
 ) -> RustResolver {
     RustResolver::new(
         candidate.info.crate_root.clone(),
@@ -989,6 +1042,7 @@ fn candidate_resolver(
     )
     .with_target_roots(candidate.info.target_roots.clone())
     .with_path_loaded_files(path_loaded_files)
+    .with_lib_entries(lib_entries.clone())
 }
 
 fn source_resolution(

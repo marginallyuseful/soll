@@ -61,6 +61,15 @@ pub trait SpecifierReducer: std::fmt::Debug {
     ) -> Vec<FileId> {
         Vec::new()
     }
+
+    fn added_resolutions(
+        &self,
+        _specifier: &str,
+        _from_file: &Path,
+        _ctx: &mut ReducerContext<'_>,
+    ) -> Vec<FileId> {
+        Vec::new()
+    }
 }
 
 /// Transforms the graph as a whole (e.g. cycle breaking, barrel collapsing).
