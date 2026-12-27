@@ -30,7 +30,7 @@
 //! - `src/lib.rs` — sets `source_entry` when present.
 //! - `src/main.rs` — sets `main_entry` when `src/lib.rs` is absent.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::cargo_legacy::legacy_cargo_topology;
@@ -302,6 +302,16 @@ pub fn cargo_filter_member_dirs(root: &Path, vfs: &dyn Vfs) -> Option<Vec<PathBu
             .and_then(|dir| cargo_member_dirs(dir, vfs))
             .filter(|dirs| dirs.contains(&root))
             .unwrap_or(own),
+    )
+}
+
+pub fn cargo_filter_member_names(root: &Path, vfs: &dyn Vfs) -> Option<HashSet<String>> {
+    let dirs = cargo_filter_member_dirs(root, vfs)?;
+    Some(
+        dirs.iter()
+            .filter_map(|dir| read_manifest(&dir.join("Cargo.toml"), vfs)?.package)
+            .map(|package| package.name().to_owned())
+            .collect(),
     )
 }
 

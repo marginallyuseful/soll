@@ -1,7 +1,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use soll_core::vfs::Vfs;
 
 /// A file system view in which deleted paths exist again.
@@ -12,29 +12,28 @@ pub struct RestoredPathsVfs<'a> {
     inner: &'a dyn Vfs,
     root: PathBuf,
     contents: FxHashMap<String, Vec<u8>>,
-    children: FxHashMap<String, Vec<String>>,
+    children: FxHashMap<String, FxHashSet<String>>,
 }
 
 impl<'a> RestoredPathsVfs<'a> {
     /// Wraps `inner`. `files` are the root-relative restored paths with their content.
     pub fn new(inner: &'a dyn Vfs, root: PathBuf, files: Vec<(String, Vec<u8>)>) -> Self {
-        let mut children: FxHashMap<String, Vec<String>> = FxHashMap::default();
+        let mut children: FxHashMap<String, FxHashSet<String>> = FxHashMap::default();
         let mut contents = FxHashMap::default();
         for (path, content) in files {
             let mut child = path.clone();
             while let Some((parent, _)) = child.rsplit_once('/') {
-                let siblings = children.entry(parent.to_owned()).or_default();
-                if siblings.contains(&child) {
+                if !children
+                    .entry(parent.to_owned())
+                    .or_default()
+                    .insert(child.clone())
+                {
                     break;
                 }
-                siblings.push(child.clone());
                 child = parent.to_owned();
             }
             if !child.contains('/') {
-                let siblings = children.entry(String::new()).or_default();
-                if !siblings.contains(&child) {
-                    siblings.push(child);
-                }
+                children.entry(String::new()).or_default().insert(child);
             }
             contents.insert(path, content);
         }
@@ -90,12 +89,14 @@ impl Vfs for RestoredPathsVfs<'_> {
             return self.inner.read_dir(dir);
         };
         let mut listing = self.inner.read_dir(dir).unwrap_or_default();
-        for child in restored {
-            let path = self.root.join(child);
-            if !listing.contains(&path) {
-                listing.push(path);
-            }
-        }
+        let present: FxHashSet<PathBuf> = listing.iter().cloned().collect();
+        let mut added: Vec<PathBuf> = restored
+            .iter()
+            .map(|child| self.root.join(child))
+            .filter(|path| !present.contains(path))
+            .collect();
+        added.sort();
+        listing.extend(added);
         Ok(listing)
     }
 
@@ -191,5 +192,15 @@ mod tests {
             .read_dir(&root)
             .unwrap()
             .contains(&root.join("top.json")));
+    }
+
+    #[test]
+    fn a_listing_has_each_child_one_time() {
+        let root = PathBuf::from("/repo");
+        let mut inner = MemoryFs::new();
+        inner.add(&root.join("src/gone/a.ts"), "export const a = 2;\n");
+        let vfs = RestoredPathsVfs::new(&inner, root.clone(), deleted_files());
+        let gone = vfs.read_dir(&root.join("src/gone")).unwrap();
+        assert_eq!(gone.len(), 2, "{gone:?}");
     }
 }
