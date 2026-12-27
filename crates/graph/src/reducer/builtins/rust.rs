@@ -50,7 +50,7 @@ const RUST_KIND_ALSO: AnnotationKey<HashMap<String, Vec<String>>> =
 ///
 /// Defined locally because the parser crate's `RUST_PATH_OVERRIDE` constant is
 /// private. The key name and tag must match the parser's definition exactly.
-const RUST_PATH_OVERRIDE: AnnotationKey<HashMap<String, Vec<String>>> =
+pub(crate) const RUST_PATH_OVERRIDE: AnnotationKey<HashMap<String, Vec<String>>> =
     AnnotationKey::new("rust.path_override", TypeTag::HashMapStringVecString);
 
 // ── CrateMap ─────────────────────────────────────────────────────────────────

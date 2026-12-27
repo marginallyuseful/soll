@@ -308,10 +308,10 @@ impl LanguageParser for RustParser {
                         let name = child
                             .child_by_field_name("name")
                             .and_then(|node| node.utf8_text(source_bytes).ok());
-                        if let (Some(name), None) =
-                            (name, find_path_override(&attrs, source_bytes, false))
+                        if let Some(segment) =
+                            name.and_then(|name| inline_segment(name, &attrs, source_bytes))
                         {
-                            for nested in inline_mod_declarations(body, name, source_bytes) {
+                            for nested in inline_mod_declarations(body, &segment, source_bytes) {
                                 rust_kinds.insert(
                                     nested.specifier.clone(),
                                     RustKind::ModDeclaration.as_str().to_owned(),
@@ -517,10 +517,11 @@ fn inline_mod_declarations(
             };
             let attrs = outer_attributes(&items, idx);
             match item.child_by_field_name("body") {
-                Some(inner) if find_path_override(&attrs, source, false).is_none() => {
-                    pending.push((inner, format!("{block_prefix}::{name}")));
+                Some(inner) => {
+                    if let Some(segment) = inline_segment(name, &attrs, source) {
+                        pending.push((inner, format!("{block_prefix}::{segment}")));
+                    }
                 }
-                Some(_) => {}
                 None => found.push(NestedModDeclaration {
                     specifier: nested_mod_specifier(&block_prefix, name),
                     path_overrides: path_override_entries(&attrs, source),
@@ -1089,6 +1090,24 @@ fn build_prefix(prefix: &str, segment: &str) -> String {
 pub const GLOB_SPECIFIER_SUFFIX: &str = "::*";
 
 pub const NESTED_MOD_SPECIFIER_PREFIX: &str = "mod ";
+
+pub const INLINE_PATH_MARKER: char = '@';
+
+fn inline_segment(name: &str, attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Option<String> {
+    match find_path_override(attrs, source, true) {
+        None => Some(name.to_owned()),
+        Some(path) if !path.contains("::") => Some(format!("{name}{INLINE_PATH_MARKER}{path}")),
+        Some(_) if find_path_override(attrs, source, false).is_some() => None,
+        Some(_) => Some(name.to_owned()),
+    }
+}
+
+pub fn inline_segment_parts(segment: &str) -> (&str, Option<&str>) {
+    match segment.split_once(INLINE_PATH_MARKER) {
+        Some((name, path)) => (name, Some(path)),
+        None => (segment, None),
+    }
+}
 
 fn nested_mod_specifier(inline_modules: &str, name: &str) -> String {
     format!("{NESTED_MOD_SPECIFIER_PREFIX}{inline_modules}::{name}")
