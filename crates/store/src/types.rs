@@ -192,7 +192,10 @@ use serde::{Deserialize, Serialize};
 ///   adds an open pattern note to `skipped`. The `vitest_config` fact changes, so
 ///   FACTS_EXTRACTION_VERSION is 36. The numbers v83 to v87 are reserved for open pull
 ///   requests. Facts and graphs of v82 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 88;
+/// - v96: A Sass file with `meta.load-css($url: ...)` or `meta.load_css(...)` has the load
+///   specifier in `stylesheet.loads`. FACTS_EXTRACTION_VERSION is 39. Facts and graphs of v95 are
+///   discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 96;
 
 /// A single key-value annotation entry in the cached format.
 ///
