@@ -267,3 +267,85 @@ fn excluded_lib_after_member_keeps_the_edge_of_the_member_reexport() {
     let edges = edges_from(&shared_module_files("zz"), "zm/src/user.rs");
     assert!(edges.contains("zm/src/real.rs"), "edges: {edges:?}");
 }
+
+fn lib_path_files() -> Vec<(String, String)> {
+    vec![
+        (
+            "Cargo.toml".to_owned(),
+            "[workspace]\nresolver = \"2\"\nmembers = [\"app\", \"other\"]\n".to_owned(),
+        ),
+        (
+            "other/Cargo.toml".to_owned(),
+            manifest("other", "\n[lib]\npath = \"src2/x.rs\"\n"),
+        ),
+        ("other/src2/x.rs".to_owned(), "pub fn f() {}\n".to_owned()),
+        (
+            "app/Cargo.toml".to_owned(),
+            manifest("app", "\n[dependencies]\nother = { path = \"../other\" }\n"),
+        ),
+        ("app/src/lib.rs".to_owned(), String::new()),
+        (
+            "app/tests/f.rs".to_owned(),
+            "use ::other::f;\n\n#[test]\nfn t() {\n    f();\n}\n".to_owned(),
+        ),
+        ("other::f".to_owned(), "text\n".to_owned()),
+    ]
+}
+
+fn edge_triples(files: &[(String, String)], file: &str) -> Vec<(String, String, String)> {
+    let borrowed: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(p, c)| (p.as_str(), c.as_str()))
+        .collect();
+    let repo = repo_of(&borrowed);
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(["inspect", file, "--no-cache"])
+        .current_dir(repo.path())
+        .output()
+        .expect("spawn soll binary");
+    let envelope: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("inspect output is JSON");
+    let text =
+        |edge: &serde_json::Value, key: &str| edge[key].as_str().unwrap_or_default().to_owned();
+    envelope["data"]["edges"]
+        .as_array()
+        .expect("edges must be an array")
+        .iter()
+        .filter(|edge| edge["from"] == file)
+        .map(|edge| {
+            (
+                text(edge, "to"),
+                text(edge, "kind"),
+                text(edge, "rawSpecifier"),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn lib_path_crate_keeps_the_edge_of_main_next_to_the_file_edge() {
+    let edges = edge_triples(&lib_path_files(), "app/tests/f.rs");
+    let unresolved = (
+        "other::f".to_owned(),
+        "Unresolved".to_owned(),
+        "other::f".to_owned(),
+    );
+    assert!(
+        edges.contains(&unresolved),
+        "edge of main is gone: {edges:?}"
+    );
+    assert!(
+        edges.iter().any(|edge| edge.0 == "other/src2/x.rs"),
+        "file edge is missing: {edges:?}"
+    );
+}
+
+#[test]
+fn lib_path_crate_keeps_the_selection_of_main_for_the_specifier_path() {
+    assert_selected(&lib_path_files(), "other::f", "app/tests/f.rs");
+}
+
+#[test]
+fn lib_path_crate_selects_the_importer_of_the_entry_file() {
+    assert_selected(&lib_path_files(), "other/src2/x.rs", "app/tests/f.rs");
+}
