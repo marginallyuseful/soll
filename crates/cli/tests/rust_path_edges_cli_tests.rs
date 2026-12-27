@@ -1936,6 +1936,20 @@ fn rust_local_module_named_like_a_crate_gives_an_edge_to_the_crate_in_a_macro() 
     );
 }
 
+fn assert_change_selects_neither_task(overrides: &[(&str, &str)], changed: &str, file: &str) {
+    let repo = workspace(overrides);
+    let default_task = selection(repo.path(), changed);
+    let test_task = task_selection(repo.path(), changed);
+    assert!(
+        !default_task.contains(file),
+        "default task: change of {changed} must not select {file}, selected: {default_task:?}"
+    );
+    assert!(
+        !test_task.contains(file),
+        "test task: change of {changed} must not select {file}, selected: {test_task:?}"
+    );
+}
+
 fn assert_change_selects_both_tasks(overrides: &[(&str, &str)], changed: &str, file: &str) {
     let repo = workspace(overrides);
     let default_task = selection(repo.path(), changed);
@@ -1975,16 +1989,6 @@ fn rust_path_in_a_macro_keeps_the_edge_of_main_when_another_reducer_resolves_the
             );
         }
     }
-}
-
-fn assert_change_selects_both_tasks(overrides: &[(&str, &str)], changed: &str, file: &str) {
-    let repo = workspace(overrides);
-    let default_task = selection(repo.path(), changed);
-    let test_task = task_selection(repo.path(), changed);
-    assert!(
-        default_task.contains(file) && test_task.contains(file),
-        "change of {changed} must select {file} in both tasks, default task: {default_task:?}, test task: {test_task:?}"
-    );
 }
 
 const SUITE_USER_WITH_USE: &str = "use crate::helper::h;\n\n#[test]\nfn t() {\n    h();\n}\n";
