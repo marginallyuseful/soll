@@ -1362,7 +1362,7 @@ fn diff_members(
         let manifest = view.member_manifest(entry, added);
         match manifest.as_ref().and_then(package_name) {
             Some(name) => {
-                starts.members.insert(name);
+                starts.members.insert(name.clone());
                 if let Some(manifest) = &manifest {
                     let empty = Table::new();
                     let (old, new) = if added {
@@ -1371,6 +1371,7 @@ fn diff_members(
                         (manifest, &empty)
                     };
                     diff_dependency_declarations(old, new, view, declarations, starts);
+                    diff_features(old, new, &name, starts);
                 }
                 if added {
                     starts.own_dirs.insert(view.member_dir(entry));
@@ -1397,7 +1398,7 @@ impl WorkspaceGraphs {
         if base.is_empty() || head.is_empty() {
             return false;
         }
-        self.base.closure_entries(&base) == self.head.closure_entries(&head)
+        self.base.closure_entries(base) == self.head.closure_entries(head)
     }
 }
 
@@ -1945,7 +1946,10 @@ fn analyze_workspace(
     }
     if !relative.as_os_str().is_empty() {
         if let Some(dirs) = workspace.members_with_path_dependents() {
-            for finding in &mut findings[first..] {
+            for finding in findings[first..]
+                .iter_mut()
+                .filter(|finding| finding.rule != 5)
+            {
                 match &mut finding.selection {
                     CargoSelection::All => finding.selection = CargoSelection::Dirs(dirs.clone()),
                     CargoSelection::Dirs(selected) => selected.extend(dirs.iter().cloned()),
@@ -2068,6 +2072,16 @@ fn manifest_findings(
             ));
             return;
         }
+    }
+    if !workspace.relative.as_os_str().is_empty() && !starts.dependencies.is_empty() {
+        findings.push(select_all(
+            path,
+            5,
+            format!(
+                "dependency changed in a nested workspace: {}",
+                summary(starts.dependencies.iter().cloned())
+            ),
+        ));
     }
     let mut push = |rule: u8,
                     reason: String,
