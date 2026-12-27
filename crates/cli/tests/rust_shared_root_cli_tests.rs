@@ -179,3 +179,91 @@ fn root_package_with_an_alternate_lib_keeps_the_use_in_a_body() {
     let files = shared_root_package("alt", BODY_USE);
     assert_selected(&files, "src/lib.rs", "tests/t.rs");
 }
+
+fn shared_module_files(other: &str) -> Vec<(String, String)> {
+    vec![
+        (
+            "Cargo.toml".to_owned(),
+            format!("[workspace]\nresolver = \"2\"\nmembers = [\"zm\"]\nexclude = [\"{other}\"]\n"),
+        ),
+        ("zm/Cargo.toml".to_owned(), manifest("zm", "")),
+        (
+            "zm/src/lib.rs".to_owned(),
+            "pub mod real;\npub mod sub;\npub mod user;\n".to_owned(),
+        ),
+        ("zm/src/real.rs".to_owned(), "pub fn f() {}\n".to_owned()),
+        (
+            "zm/src/sub/mod.rs".to_owned(),
+            "pub mod facade;\npub mod real;\n".to_owned(),
+        ),
+        (
+            "zm/src/sub/lib.rs".to_owned(),
+            "pub mod facade;\npub mod real;\n".to_owned(),
+        ),
+        ("zm/src/sub/real.rs".to_owned(), "pub fn f() {}\n".to_owned()),
+        (
+            "zm/src/sub/facade.rs".to_owned(),
+            "pub use crate::real::f;\n".to_owned(),
+        ),
+        (
+            "zm/src/user.rs".to_owned(),
+            "#[cfg(test)]\nmod tests {\n    items! { #[test] fn t() { crate::sub::facade::f(); } }\n}\n"
+                .to_owned(),
+        ),
+        (
+            format!("{other}/Cargo.toml"),
+            manifest("aa", "\n[lib]\npath = \"../zm/src/sub/lib.rs\"\n"),
+        ),
+        (
+            format!("{other}/tests/u.rs"),
+            "items! { #[test] fn u() { crate::facade::f(); } }\n".to_owned(),
+        ),
+    ]
+}
+
+fn edges_from(files: &[(String, String)], file: &str) -> BTreeSet<String> {
+    let borrowed: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(p, c)| (p.as_str(), c.as_str()))
+        .collect();
+    let repo = repo_of(&borrowed);
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args(["inspect", file, "--no-cache"])
+        .current_dir(repo.path())
+        .output()
+        .expect("spawn soll binary");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let envelope: serde_json::Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("soll output was not valid JSON: {error}\n{stdout}"));
+    envelope["data"]["edges"]
+        .as_array()
+        .expect("edges must be an array")
+        .iter()
+        .filter(|edge| edge["from"] == file)
+        .map(|edge| edge["to"].as_str().expect("to is a string").to_owned())
+        .collect()
+}
+
+#[test]
+fn excluded_lib_before_member_keeps_the_reexport_of_the_member_in_an_item_macro() {
+    let files = shared_module_files("aa");
+    assert_selected(&files, "zm/src/real.rs", "zm/src/user.rs");
+}
+
+#[test]
+fn excluded_lib_after_member_keeps_the_reexport_of_the_member_in_an_item_macro() {
+    let files = shared_module_files("zz");
+    assert_selected(&files, "zm/src/real.rs", "zm/src/user.rs");
+}
+
+#[test]
+fn excluded_lib_before_member_keeps_the_edge_of_the_member_reexport() {
+    let edges = edges_from(&shared_module_files("aa"), "zm/src/user.rs");
+    assert!(edges.contains("zm/src/real.rs"), "edges: {edges:?}");
+}
+
+#[test]
+fn excluded_lib_after_member_keeps_the_edge_of_the_member_reexport() {
+    let edges = edges_from(&shared_module_files("zz"), "zm/src/user.rs");
+    assert!(edges.contains("zm/src/real.rs"), "edges: {edges:?}");
+}
