@@ -206,11 +206,11 @@ use serde::{Deserialize, Serialize};
 ///   FACTS_EXTRACTION_VERSION is 42. Such a path also has an edge to each cfg variant of a `#[path]`
 ///   module and to each file below the first `#[path]` module. Facts and graphs of v97 are
 ///   discarded.
-/// - v100: A `crate::` path in a file of a test, bench or example target has an edge to the module
+/// - v108: A `crate::` path in a file of a test, bench or example target has an edge to the module
 ///   file of that target, after the edges of the `src/` module. No stored fact changes, so
 ///   FACTS_EXTRACTION_VERSION is the value of v99. The number v98 is reserved for an open pull
-///   request. Graphs of v99 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 100;
+///   request. Graphs of v107 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 108;
 
 /// A single key-value annotation entry in the cached format.
 ///
