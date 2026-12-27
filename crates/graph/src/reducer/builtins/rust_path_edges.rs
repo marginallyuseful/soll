@@ -372,7 +372,7 @@ struct TargetCache {
     probes: HashMap<ProbeKey, Option<(PathBuf, FileId)>>,
     declared: HashMap<(usize, String), Option<PathBuf>>,
     module_files: HashMap<(usize, String), Rc<Vec<FileId>>>,
-    prefixes: HashMap<(usize, String), Prefix>,
+    prefixes: HashMap<(usize, String, usize), Prefix>,
     heads: HashMap<usize, GroupHeads>,
     fast: HashMap<(usize, String), Option<FastSet>>,
     decls: Declarations,
@@ -588,12 +588,14 @@ struct Prefix {
 #[derive(Default)]
 struct NextNames {
     names: HashSet<String>,
+    remaining: usize,
 }
 
 impl NextNames {
     fn candidates(&mut self, candidates: &[(Vec<String>, FileId)], rest: &[&str]) {
         for (declared, _) in candidates {
             if declared.len() > rest.len()
+                && declared.len() <= rest.len() + self.remaining
                 && declared.iter().zip(rest).all(|(left, right)| left == right)
             {
                 self.names.insert(declared[rest.len()].clone());
@@ -623,9 +625,12 @@ fn shared_prefix_files(
         if index >= MAX_CUT_DEPTH && index + 1 != last {
             continue;
         }
-        let key = (group, specifier[..cut].to_owned());
+        let key = (group, specifier[..cut].to_owned(), last - index);
         if !cache.prefixes.contains_key(&key) {
-            let mut tail = NextNames::default();
+            let mut tail = NextNames {
+                remaining: last - index,
+                ..NextNames::default()
+            };
             let files = walk_group(
                 ctx,
                 &mut cache.decls,
