@@ -1450,13 +1450,25 @@ fn hash_feature_view(value: &Value, hasher: &mut DefaultHasher) {
     }
 }
 
-fn requests_by_name(manifest: &Table, shared: &Table) -> HashMap<String, Vec<u64>> {
+#[derive(Clone, Copy)]
+struct Request {
+    plain: u64,
+    strict: u64,
+}
+
+fn requirement_text(value: &Value) -> Option<&str> {
+    value
+        .as_str()
+        .or_else(|| value.get("version").and_then(Value::as_str))
+}
+
+fn requests_by_name(manifest: &Table, shared: &Table) -> HashMap<String, Vec<Request>> {
     let proc_macro = manifest
         .get("lib")
         .and_then(|lib| lib.get("proc-macro").or_else(|| lib.get("proc_macro")))
         .and_then(Value::as_bool)
         == Some(true);
-    let mut found: HashMap<String, Vec<u64>> = HashMap::new();
+    let mut found: HashMap<String, Vec<Request>> = HashMap::new();
     let mut names_of_key: HashMap<&str, String> = HashMap::new();
     for (table_name, table) in dependency_tables(manifest) {
         for (key, value) in table {
@@ -1480,7 +1492,19 @@ fn requests_by_name(manifest: &Table, shared: &Table) -> HashMap<String, Vec<u64
                 &mut hasher,
             );
             proc_macro.hash(&mut hasher);
-            found.entry(name.clone()).or_default().push(hasher.finish());
+            let plain = hasher.finish();
+            let mut strict = DefaultHasher::new();
+            (
+                plain,
+                key,
+                requirement_text(value),
+                inherited.and_then(requirement_text),
+            )
+                .hash(&mut strict);
+            found.entry(name.clone()).or_default().push(Request {
+                plain,
+                strict: strict.finish(),
+            });
             names_of_key.insert(key, name);
         }
     }
@@ -1502,7 +1526,11 @@ fn requests_by_name(manifest: &Table, shared: &Table) -> HashMap<String, Vec<u64
                 if let Some(name) = names_of_key.get(key) {
                     let mut hasher = DefaultHasher::new();
                     ("feature", feature, item).hash(&mut hasher);
-                    found.entry(name.clone()).or_default().push(hasher.finish());
+                    let hash = hasher.finish();
+                    found.entry(name.clone()).or_default().push(Request {
+                        plain: hash,
+                        strict: hash,
+                    });
                 }
             }
         }
@@ -1826,7 +1854,7 @@ impl Workspace<'_> {
         }
         let sides = [(Side::Base, &graphs.base), (Side::Head, &graphs.head)];
         let index = [graphs.base.key_index()?, graphs.head.key_index()?];
-        type Requests = HashMap<String, Vec<u64>>;
+        type Requests = HashMap<String, Vec<Request>>;
         let members: Vec<HashMap<String, (&Table, OnceCell<Requests>)>> = sides
             .iter()
             .map(|(side, _)| {
@@ -1858,11 +1886,20 @@ impl Workspace<'_> {
                 entry.key.hash(&mut hasher);
                 if is_member(side, graph, requester) {
                     found.push(hasher.finish());
-                    for signature in member_requests(side, &entry.name)
-                        .get(name)
-                        .into_iter()
-                        .flatten()
-                    {
+                    let declared = member_requests(side, &entry.name).get(name);
+                    let several = declared.is_some()
+                        && entry
+                            .deps
+                            .iter()
+                            .filter(|dep| graph.nodes[**dep].name == *name)
+                            .nth(1)
+                            .is_some();
+                    for request in declared.into_iter().flatten() {
+                        let signature = if several {
+                            request.strict
+                        } else {
+                            request.plain
+                        };
                         let mut hasher = DefaultHasher::new();
                         (&entry.key, signature).hash(&mut hasher);
                         found.push(hasher.finish());

@@ -278,6 +278,20 @@ fn nearest_package_dir(start: &str, is_package_dir: &dyn Fn(&str) -> bool) -> St
     }
 }
 
+/// The data of [`DeoptScope::CargoPackage`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CargoPackageScope {
+    /// The package folder, relative to the repository root.
+    pub prefix: String,
+    /// Target root files that lie outside the folder, relative to the repository root.
+    pub roots: Vec<String>,
+    /// Folders of the path dependencies of the package. Edges into them are crate uses.
+    pub dependencies: Vec<String>,
+    /// Folders of every Cargo package of the workspace. The files of a folder
+    /// outside the package belong to the nearest of these folders.
+    pub packages: std::sync::Arc<Vec<String>>,
+}
+
 /// The scope of files a conservative deopt covers.
 ///
 /// A root-level manifest (e.g. `pnpm-lock.yaml` at the workspace root) can
@@ -294,6 +308,10 @@ pub enum DeoptScope {
     /// Files that are not below any of these directory prefixes: the files of
     /// the package at the repository root, which are not in another package.
     RootPackage(Vec<String>),
+    /// A Cargo package: the files of its folder, its target root files outside
+    /// the folder, and the files outside the folder that these reach by module
+    /// and include edges.
+    CargoPackage(CargoPackageScope),
     /// Files of the Bazel package rooted at this directory: the directory
     /// and its subdirectories, excluding subdirectories that have their own
     /// `BUILD` or `BUILD.bazel`. The empty string is the repository root.

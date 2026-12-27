@@ -52,6 +52,20 @@ pub fn cargo_dependents(root: &Path, vfs: &dyn Vfs, package_dir: &Path) -> Optio
     })
 }
 
+pub fn cargo_path_dependencies(
+    root: &Path,
+    vfs: &dyn Vfs,
+) -> Option<HashMap<PathBuf, Vec<PathBuf>>> {
+    let root = normalize_path(root);
+    let mut graph = HashMap::new();
+    for workspace in workspace_dirs(&root, vfs, &root)? {
+        let manifest = read_manifest(&workspace.join("Cargo.toml"), vfs)?;
+        let targets = override_targets(&manifest, &workspace, vfs)?;
+        graph.extend(package_graph(&workspace, vfs, &manifest, &targets)?);
+    }
+    Some(graph)
+}
+
 fn workspace_dirs(root: &Path, vfs: &dyn Vfs, package: &Path) -> Option<Vec<PathBuf>> {
     let mut dirs = Vec::new();
     if vfs.is_file(&root.join("Cargo.toml")) {

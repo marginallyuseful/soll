@@ -425,6 +425,9 @@ impl AffectedSet {
                         .map(|n| n.file_id)
                         .collect()
                 }
+                soll_lockfile::manifest::DeoptScope::CargoPackage(package) => {
+                    cargo_package_seeds(graph, package)
+                }
                 soll_lockfile::manifest::DeoptScope::Package(prefix) => {
                     let prefix_with_slash = format!("{prefix}/");
                     graph
@@ -440,4 +443,82 @@ impl AffectedSet {
         self.union_extend(closure.all_files().iter().copied());
         applied
     }
+}
+
+fn cargo_package_seeds(
+    graph: &ImportGraph,
+    package: &soll_lockfile::manifest::CargoPackageScope,
+) -> Vec<FileId> {
+    let prefix = format!("{}/", package.prefix);
+    let dependencies: Vec<String> = package
+        .dependencies
+        .iter()
+        .map(|dir| format!("{dir}/"))
+        .collect();
+    let owner_length = |path: &str| {
+        package
+            .packages
+            .iter()
+            .filter(|dir| {
+                path.strip_prefix(dir.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+            })
+            .map(|dir| dir.len())
+            .max()
+    };
+    let mut seen: HashSet<FileId> = HashSet::new();
+    let mut seeds: Vec<FileId> = Vec::new();
+    for node in graph.nodes_by_path() {
+        let path = node.path.as_str();
+        if path.starts_with(&prefix) || package.roots.iter().any(|root| root == path) {
+            seen.insert(node.file_id);
+            seeds.push(node.file_id);
+        }
+    }
+    let mut expanded: HashSet<String> = HashSet::new();
+    let mut next = 0;
+    while next < seeds.len() {
+        let from = seeds[next];
+        next += 1;
+        let Some(from_node) = graph.node(from) else {
+            continue;
+        };
+        let from_path = from_node.path.as_str();
+        if !from_path.starts_with(&prefix) {
+            let directory = from_path.rsplit_once('/').map_or("", |(dir, _)| dir);
+            if expanded.insert(directory.to_string()) {
+                let owner = owner_length(from_path);
+                let directory_prefix = if directory.is_empty() {
+                    String::new()
+                } else {
+                    format!("{directory}/")
+                };
+                for node in graph.nodes_by_path() {
+                    let path = node.path.as_str();
+                    if path.starts_with(&directory_prefix)
+                        && owner_length(path) == owner
+                        && seen.insert(node.file_id)
+                    {
+                        seeds.push(node.file_id);
+                    }
+                }
+            }
+        }
+        for edge in graph.imports(from) {
+            let Some(target) = graph.node(edge.to) else {
+                continue;
+            };
+            let path = target.path.as_str();
+            if dependencies
+                .iter()
+                .any(|dir| path.starts_with(dir.as_str()))
+            {
+                continue;
+            }
+            if seen.insert(edge.to) {
+                seeds.push(edge.to);
+            }
+        }
+    }
+    seeds
 }

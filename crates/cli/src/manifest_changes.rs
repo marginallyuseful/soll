@@ -6,11 +6,12 @@ use std::process;
 use soll_core::path::normalize_path;
 use soll_core::vfs::OsFs;
 use soll_discovery::cargo::cargo_member_dirs;
-use soll_discovery::cargo_dependents::cargo_dependents;
+use soll_discovery::cargo_dependents::{cargo_dependents, cargo_path_dependencies};
 use soll_discovery::cargo_selection::{
     cargo_findings, is_cargo_dependency_file, CargoFinding, CargoSelection,
 };
-use soll_lockfile::manifest::{Deopt, DeoptScope, ManifestKind};
+use soll_lockfile::manifest::{CargoPackageScope, Deopt, DeoptScope, ManifestKind};
+use soll_resolver::cargo_targets::cargo_targets;
 
 /// Resolves the set of changed external packages by auto-detecting
 /// dependency-manifest changes among the root-relative `changed` paths.
@@ -64,7 +65,84 @@ pub fn resolve_changed_packages(
         }
     }
 
-    (changed_packages, deopts)
+    (changed_packages, with_package_targets(deopts, root))
+}
+
+fn with_package_targets(deopts: Vec<Deopt>, root: &Path) -> Vec<Deopt> {
+    let root = normalize_path(root);
+    let is_cargo = |deopt: &Deopt| {
+        matches!(
+            deopt.kind,
+            ManifestKind::CargoToml | ManifestKind::CargoLock | ManifestKind::BuildScript
+        ) && matches!(deopt.scope, DeoptScope::Package(_))
+    };
+    if !deopts.iter().any(is_cargo) {
+        return deopts;
+    }
+    let links = cargo_path_dependencies(&root, &OsFs);
+    let packages: std::sync::Arc<Vec<String>> = std::sync::Arc::new(
+        links
+            .iter()
+            .flat_map(|links| links.keys())
+            .filter_map(|dir| {
+                dir.strip_prefix(&root)
+                    .ok()
+                    .map(|path| path.display().to_string())
+            })
+            .filter(|path| !path.is_empty())
+            .collect(),
+    );
+    let relative = |path: &Path| {
+        normalize_path(path)
+            .strip_prefix(&root)
+            .ok()
+            .map(|path| path.display().to_string())
+    };
+    deopts
+        .into_iter()
+        .map(|deopt| {
+            let DeoptScope::Package(prefix) = &deopt.scope else {
+                return deopt;
+            };
+            if !is_cargo(&deopt) {
+                return deopt;
+            }
+            let dir = normalize_path(&root.join(prefix));
+            let mut roots = Vec::new();
+            for target in cargo_targets(&dir, &OsFs) {
+                let target_root = normalize_path(&target.root);
+                if target_root.starts_with(&dir) {
+                    continue;
+                }
+                match relative(&target_root) {
+                    Some(path) => roots.push(path),
+                    None => {
+                        return Deopt {
+                            reason: "a Cargo target file is outside the repository".to_string(),
+                            scope: DeoptScope::Workspace,
+                            ..deopt
+                        }
+                    }
+                }
+            }
+            roots.sort();
+            roots.dedup();
+            let dependencies = links
+                .as_ref()
+                .and_then(|links| links.get(&dir))
+                .into_iter()
+                .flatten()
+                .filter_map(|dependency| relative(dependency))
+                .collect();
+            let scope = DeoptScope::CargoPackage(CargoPackageScope {
+                prefix: prefix.clone(),
+                roots,
+                dependencies,
+                packages: packages.clone(),
+            });
+            Deopt { scope, ..deopt }
+        })
+        .collect()
 }
 
 fn is_deleted_lock(path: &Path, root: &Path) -> bool {
