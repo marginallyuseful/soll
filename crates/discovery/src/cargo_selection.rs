@@ -214,6 +214,73 @@ struct LockEntry {
     dependencies: Vec<String>,
 }
 
+fn plain_string(value: &str) -> Option<String> {
+    let inner = value.strip_prefix('"')?.strip_suffix('"')?;
+    (!inner.contains(['"', '\\'])).then(|| inner.to_string())
+}
+
+fn plain_lock_entries(text: &str) -> Option<Vec<LockEntry>> {
+    let mut packages: Vec<LockEntry> = Vec::new();
+    let mut in_dependencies = false;
+    for line in text.lines() {
+        if in_dependencies {
+            if line == "]" {
+                in_dependencies = false;
+            } else {
+                let item = line.strip_prefix(' ')?;
+                let item = item.strip_suffix(',').unwrap_or(item);
+                packages.last_mut()?.dependencies.push(plain_string(item)?);
+            }
+            continue;
+        }
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line == "[[package]]" {
+            packages.push(LockEntry {
+                name: None,
+                version: None,
+                source: None,
+                checksum: None,
+                dependencies: Vec::new(),
+            });
+            continue;
+        }
+        let (key, value) = line.split_once(" = ")?;
+        let Some(package) = packages.last_mut() else {
+            if key == "version" && value.bytes().all(|byte| byte.is_ascii_digit()) {
+                continue;
+            }
+            return None;
+        };
+        let slot = match key {
+            "name" => &mut package.name,
+            "version" => &mut package.version,
+            "source" => &mut package.source,
+            "checksum" => &mut package.checksum,
+            "dependencies" => match value {
+                "[" => {
+                    in_dependencies = true;
+                    continue;
+                }
+                _ => {
+                    let list = value.strip_prefix('[')?.strip_suffix(']')?;
+                    for item in list.split(", ").filter(|item| !item.is_empty()) {
+                        package.dependencies.push(plain_string(item)?);
+                    }
+                    continue;
+                }
+            },
+            _ => return None,
+        };
+        if slot.is_some() {
+            return None;
+        }
+        *slot = Some(plain_string(value)?);
+    }
+    (!in_dependencies).then_some(packages)
+}
+
 struct Graph {
     shape: Rc<Shape>,
     from_lock: bool,
@@ -263,11 +330,17 @@ impl Graph {
     }
 
     fn from_lock(text: &str) -> Result<Graph, String> {
-        let file: LockFile =
-            toml::from_str(text).map_err(|error| format!("Cargo.lock does not parse: {error}"))?;
-        let mut entries = Vec::with_capacity(file.package.len());
+        let packages = match plain_lock_entries(text) {
+            Some(packages) => packages,
+            None => {
+                let file: LockFile = toml::from_str(text)
+                    .map_err(|error| format!("Cargo.lock does not parse: {error}"))?;
+                file.package
+            }
+        };
+        let mut entries = Vec::with_capacity(packages.len());
         let mut path_names: HashMap<String, usize> = HashMap::new();
-        for package in file.package {
+        for package in packages {
             let (Some(name), Some(version)) = (package.name, package.version) else {
                 return Err("Cargo.lock has an entry without a name or a version".to_string());
             };
@@ -2268,4 +2341,81 @@ fn manifest_findings(workspace: &Workspace, path: &Path, findings: &mut Vec<Carg
         &BTreeSet::new(),
         BTreeSet::new(),
     );
+}
+
+#[cfg(test)]
+mod lock_parse_tests {
+    use super::*;
+
+    fn through_toml(
+        text: &str,
+    ) -> Vec<(
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Vec<String>,
+    )> {
+        let file: LockFile = toml::from_str(text).unwrap();
+        file.package
+            .into_iter()
+            .map(|p| (p.name, p.version, p.source, p.checksum, p.dependencies))
+            .collect()
+    }
+
+    fn plain(
+        text: &str,
+    ) -> Option<
+        Vec<(
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Vec<String>,
+        )>,
+    > {
+        plain_lock_entries(text).map(|packages| {
+            packages
+                .into_iter()
+                .map(|p| (p.name, p.version, p.source, p.checksum, p.dependencies))
+                .collect()
+        })
+    }
+
+    #[test]
+    fn plain_reader_matches_toml_on_a_real_lock() {
+        let text = include_str!("../../../Cargo.lock");
+        let entries = plain(text).expect("the plain reader accepts a lock written by cargo");
+        assert!(entries.len() > 100);
+        assert_eq!(entries, through_toml(text));
+    }
+
+    #[test]
+    fn plain_reader_matches_toml_on_each_form() {
+        let text = "# comment\nversion = 4\n\n[[package]]\nname = \"a\"\nversion = \"0.1.0\"\ndependencies = [\n \"b 1.0.0\",\n]\n\n[[package]]\nname = \"b\"\nversion = \"1.0.0\"\nsource = \"registry+https://example.invalid/index\"\nchecksum = \"abc\"\ndependencies = []\n";
+        assert_eq!(plain(text).unwrap(), through_toml(text));
+        let inline =
+            "[[package]]\nname = \"a\"\nversion = \"0.1.0\"\ndependencies = [\"b\", \"c 1.0.0\"]\n";
+        assert_eq!(plain(inline).unwrap(), through_toml(inline));
+    }
+
+    #[test]
+    fn plain_reader_declines_what_it_does_not_know() {
+        let head = "version = 4\n\n[[package]]\nname = \"a\"\nversion = \"0.1.0\"\n";
+        for tail in [
+            "name = \"b\"\n",
+            "extra = \"x\"\n",
+            "source = \"a\\\"b\"\n",
+            "dependencies = [b]\n",
+            "\n[metadata]\nk = \"v\"\n",
+            "\n[[patch.unused]]\nname = \"p\"\n",
+        ] {
+            assert!(plain(&format!("{head}{tail}")).is_none(), "{tail}");
+        }
+        assert!(plain(
+            "[[package]]\nname = \"a\"\nversion = \"0.1.0\"\ndependencies = [\n \"b\",\n"
+        )
+        .is_none());
+        assert!(plain("name = \"a\"\n").is_none());
+    }
 }
