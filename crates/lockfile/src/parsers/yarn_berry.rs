@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use serde_yaml::Value;
 
-use super::key_by_instance;
+use super::{key_packages, Keying};
 use crate::error::LockfileError;
 use crate::parser::LockfileParser;
 use crate::types::{LockfileFormat, PackageSnapshot, ParsedLockfile};
@@ -20,12 +20,22 @@ use crate::types::{LockfileFormat, PackageSnapshot, ParsedLockfile};
 pub struct YarnBerryParser;
 
 impl LockfileParser for YarnBerryParser {
+    fn parse(&self, content: &str) -> Result<ParsedLockfile, LockfileError> {
+        self.parse_keyed(content, Keying::Instance)
+    }
+
+    fn parse_by_name(&self, content: &str) -> Result<ParsedLockfile, LockfileError> {
+        self.parse_keyed(content, Keying::NameFirst)
+    }
+}
+
+impl YarnBerryParser {
     /// Parses Yarn berry `yarn.lock` content.
     ///
     /// Parses the YAML structure, skips `__metadata`, and extracts package
     /// entries. `checksum` is captured as `integrity`. Dependencies and
     /// peer dependencies are merged into `resolved_deps`.
-    fn parse(&self, content: &str) -> Result<ParsedLockfile, LockfileError> {
+    fn parse_keyed(&self, content: &str, keying: Keying) -> Result<ParsedLockfile, LockfileError> {
         let mapping: serde_yaml::Mapping =
             serde_yaml::from_str(content).map_err(|e| LockfileError::Parse(e.to_string()))?;
 
@@ -78,7 +88,7 @@ impl LockfileParser for YarnBerryParser {
             ));
         }
 
-        let packages = key_by_instance(instances);
+        let packages = key_packages(instances, keying);
 
         Ok(ParsedLockfile {
             format: LockfileFormat::YarnBerry,

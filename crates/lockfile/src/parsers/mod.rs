@@ -41,3 +41,30 @@ pub(crate) fn key_by_instance(
         })
         .collect()
 }
+
+#[derive(Clone, Copy)]
+pub(crate) enum Keying {
+    Instance,
+    NameFirst,
+    NameLast,
+}
+
+pub(crate) fn key_packages(
+    instances: Vec<(String, PackageSnapshot)>,
+    keying: Keying,
+) -> HashMap<String, PackageSnapshot> {
+    match keying {
+        Keying::Instance => key_by_instance(instances),
+        Keying::NameFirst => {
+            let mut packages = HashMap::new();
+            for (_, snapshot) in instances {
+                packages.entry(snapshot.name.clone()).or_insert(snapshot);
+            }
+            packages
+        }
+        Keying::NameLast => instances
+            .into_iter()
+            .map(|(_, snapshot)| (snapshot.name.clone(), snapshot))
+            .collect(),
+    }
+}

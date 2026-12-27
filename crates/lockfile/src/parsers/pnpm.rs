@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_yaml::Value;
 
-use super::key_by_instance;
+use super::{key_packages, Keying};
 use crate::error::LockfileError;
 use crate::parser::LockfileParser;
 use crate::types::{LockfileFormat, PackageSnapshot, ParsedLockfile};
@@ -33,11 +33,21 @@ struct RawPnpmLockfile {
 }
 
 impl LockfileParser for PnpmLockfileParser {
+    fn parse(&self, content: &str) -> Result<ParsedLockfile, LockfileError> {
+        self.parse_keyed(content, Keying::Instance)
+    }
+
+    fn parse_by_name(&self, content: &str) -> Result<ParsedLockfile, LockfileError> {
+        self.parse_keyed(content, Keying::NameLast)
+    }
+}
+
+impl PnpmLockfileParser {
     /// Parses `pnpm-lock.yaml` content.
     ///
     /// Handles both v6 (leading-slash keys) and v9 (`name@version` keys).
     /// Workspace packages are filtered by checking for directory/link resolution types.
-    fn parse(&self, content: &str) -> Result<ParsedLockfile, LockfileError> {
+    fn parse_keyed(&self, content: &str, keying: Keying) -> Result<ParsedLockfile, LockfileError> {
         let raw: RawPnpmLockfile =
             serde_yaml::from_str(content).map_err(|e| LockfileError::Parse(e.to_string()))?;
 
@@ -70,7 +80,7 @@ impl LockfileParser for PnpmLockfileParser {
             ));
         }
 
-        let packages = key_by_instance(instances);
+        let packages = key_packages(instances, keying);
 
         Ok(ParsedLockfile {
             format: LockfileFormat::Pnpm,

@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use soll_core::json::sorted_entries;
 
-use super::key_by_instance;
+use super::{key_packages, Keying};
 use crate::error::LockfileError;
 use crate::parser::LockfileParser;
 use crate::types::{LockfileFormat, PackageSnapshot, ParsedLockfile};
@@ -39,18 +39,28 @@ struct RawNpmLockfile {
 }
 
 impl LockfileParser for NpmLockfileParser {
+    fn parse(&self, content: &str) -> Result<ParsedLockfile, LockfileError> {
+        self.parse_keyed(content, Keying::Instance)
+    }
+
+    fn parse_by_name(&self, content: &str) -> Result<ParsedLockfile, LockfileError> {
+        self.parse_keyed(content, Keying::NameLast)
+    }
+}
+
+impl NpmLockfileParser {
     /// Parses `package-lock.json` content.
     ///
     /// Detects v1 vs v2/v3 from `lockfileVersion`, then delegates to the
     /// appropriate extraction logic. Workspace link entries are filtered.
-    fn parse(&self, content: &str) -> Result<ParsedLockfile, LockfileError> {
+    fn parse_keyed(&self, content: &str, keying: Keying) -> Result<ParsedLockfile, LockfileError> {
         let raw: RawNpmLockfile =
             serde_json::from_str(content).map_err(|e| LockfileError::Parse(e.to_string()))?;
 
         let packages = if raw.lockfile_version >= 2 || !raw.packages.is_empty() {
-            parse_v2_packages(&raw.packages)
+            parse_v2_packages(&raw.packages, keying)
         } else {
-            parse_v1_dependencies(&raw.dependencies)
+            parse_v1_dependencies(&raw.dependencies, keying)
         };
 
         Ok(ParsedLockfile {
@@ -67,6 +77,7 @@ impl LockfileParser for NpmLockfileParser {
 /// symlinks and are excluded.
 fn parse_v2_packages(
     packages: &serde_json::Map<String, Value>,
+    keying: Keying,
 ) -> std::collections::HashMap<String, PackageSnapshot> {
     let mut result = Vec::new();
 
@@ -115,7 +126,7 @@ fn parse_v2_packages(
         ));
     }
 
-    key_by_instance(result)
+    key_packages(result, keying)
 }
 
 /// Extracts packages from the v1 `dependencies` map.
@@ -123,10 +134,11 @@ fn parse_v2_packages(
 /// Keys are package names directly. Nested `requires` map serves as resolved deps.
 fn parse_v1_dependencies(
     dependencies: &serde_json::Map<String, Value>,
+    keying: Keying,
 ) -> std::collections::HashMap<String, PackageSnapshot> {
     let mut result = Vec::new();
     collect_v1_recursive(dependencies, "", &mut result);
-    key_by_instance(result)
+    key_packages(result, keying)
 }
 
 /// Recursively processes v1 `dependencies` entries, including nested packages.

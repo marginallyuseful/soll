@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use super::key_by_instance;
+use super::{key_packages, Keying};
 use crate::error::LockfileError;
 use crate::parser::LockfileParser;
 use crate::types::{LockfileFormat, PackageSnapshot, ParsedLockfile};
@@ -18,13 +18,23 @@ use crate::types::{LockfileFormat, PackageSnapshot, ParsedLockfile};
 pub struct YarnClassicParser;
 
 impl LockfileParser for YarnClassicParser {
+    fn parse(&self, content: &str) -> Result<ParsedLockfile, LockfileError> {
+        self.parse_keyed(content, Keying::Instance)
+    }
+
+    fn parse_by_name(&self, content: &str) -> Result<ParsedLockfile, LockfileError> {
+        self.parse_keyed(content, Keying::NameFirst)
+    }
+}
+
+impl YarnClassicParser {
     /// Parses Yarn v1 `yarn.lock` content.
     ///
     /// The format uses `name@range:` keys with indented `version`, `resolved`,
     /// `integrity`, and `dependencies` fields. Multi-range keys produce one
     /// entry per key variant (or one per resolved version after deduplication).
-    fn parse(&self, content: &str) -> Result<ParsedLockfile, LockfileError> {
-        let packages = parse_yarn_v1(content)?;
+    fn parse_keyed(&self, content: &str, keying: Keying) -> Result<ParsedLockfile, LockfileError> {
+        let packages = parse_yarn_v1(content, keying)?;
         Ok(ParsedLockfile {
             format: LockfileFormat::YarnClassic,
             packages,
@@ -47,6 +57,7 @@ impl LockfileParser for YarnClassicParser {
 /// ```
 fn parse_yarn_v1(
     content: &str,
+    keying: Keying,
 ) -> Result<std::collections::HashMap<String, PackageSnapshot>, LockfileError> {
     let mut result = Vec::new();
     let lines: Vec<&str> = content.lines().collect();
@@ -136,7 +147,7 @@ fn parse_yarn_v1(
         i += 1;
     }
 
-    Ok(key_by_instance(result))
+    Ok(key_packages(result, keying))
 }
 
 /// Extracts the package name (without range) from a yarn key like `name@^1.0.0`.
