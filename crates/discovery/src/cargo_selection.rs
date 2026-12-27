@@ -509,13 +509,12 @@ fn dependency_tables(manifest: &Table) -> Vec<(String, &Table)> {
     tables
 }
 
-fn dependency_name(key: &str, value: &Value, workspace_dependencies: &Table) -> String {
-    let renamed = |value: &Value| {
-        value
-            .get("package")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-    };
+fn dependency_name_ref<'a>(
+    key: &'a str,
+    value: &'a Value,
+    workspace_dependencies: &'a Table,
+) -> &'a str {
+    let renamed = |value: &'a Value| value.get("package").and_then(Value::as_str);
     if let Some(name) = renamed(value) {
         return name;
     }
@@ -525,7 +524,11 @@ fn dependency_name(key: &str, value: &Value, workspace_dependencies: &Table) -> 
             return name;
         }
     }
-    key.to_string()
+    key
+}
+
+fn dependency_name(key: &str, value: &Value, workspace_dependencies: &Table) -> String {
+    dependency_name_ref(key, value, workspace_dependencies).to_string()
 }
 
 fn declared_dependency_names(manifest: &Table, workspace_dependencies: &Table) -> BTreeSet<String> {
@@ -1532,7 +1535,7 @@ impl Workspace<'_> {
                 let member = package_name(manifest).unwrap_or_default();
                 for (table_name, table) in dependency_tables(manifest) {
                     for (key, value) in table {
-                        if dependency_name(key, value, shared) != name {
+                        if dependency_name_ref(key, value, shared) != name {
                             continue;
                         }
                         let declared = declare(&table_name, key, value, shared);
@@ -2021,22 +2024,20 @@ fn analyze_workspace(
             ));
             continue;
         }
-        let name = path.file_name().and_then(|name| name.to_str());
-        match (name, workspace.graphs()) {
-            (Some("Cargo.lock"), Ok(_)) if lock_metadata_changed(context, path) => {
+        if path.file_name().and_then(|name| name.to_str()) != Some("Cargo.lock") {
+            manifest_findings(&workspace, path, findings);
+            continue;
+        }
+        match workspace.graphs() {
+            Ok(_) if lock_metadata_changed(context, path) => {
                 findings.push(select_all(
                     path,
                     1,
                     "the [metadata] table of the lock changed".to_string(),
                 ));
             }
-            (Some("Cargo.lock"), Ok(graphs)) => {
-                findings.extend(lock_findings(&workspace, path, graphs));
-            }
-            (Some("Cargo.lock"), Err(reason)) => {
-                findings.push(select_all(path, 1, reason.clone()));
-            }
-            _ => manifest_findings(&workspace, path, findings),
+            Ok(graphs) => findings.extend(lock_findings(&workspace, path, graphs)),
+            Err(reason) => findings.push(select_all(path, 1, reason.clone())),
         }
     }
     if !relative.as_os_str().is_empty() {
