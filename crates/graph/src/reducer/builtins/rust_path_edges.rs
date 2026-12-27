@@ -276,14 +276,16 @@ struct TargetDirs {
 
 type ProbeKey = (PathBuf, String);
 
+type Candidates = Vec<(Vec<String>, FileId)>;
+
 struct FileDecls {
-    by_first: HashMap<String, Vec<(Vec<String>, FileId)>>,
+    by_first: HashMap<String, Candidates>,
     shape: usize,
 }
 
 #[derive(Default)]
 struct GroupHeads {
-    by_first: HashMap<String, Vec<Vec<(Vec<String>, FileId)>>>,
+    by_first: HashMap<String, Vec<Candidates>>,
 }
 
 #[derive(Default)]
@@ -474,7 +476,7 @@ fn heads_of(
     group: &DirGroup,
 ) -> GroupHeads {
     let mut shapes: HashSet<usize> = HashSet::new();
-    let mut seen: HashSet<(String, Vec<(Vec<String>, FileId)>)> = HashSet::new();
+    let mut seen: HashSet<(String, Candidates)> = HashSet::new();
     let mut heads = GroupHeads::default();
     for &position in &group.roots {
         let Some(file) = file_id_of(ctx, &targets.index.roots[position]) else {
@@ -561,7 +563,7 @@ fn declarations_of<'a>(
         ranked.sort_by_key(|(prefixed, name, _)| {
             (std::cmp::Reverse(name.split("::").count()), *prefixed)
         });
-        let mut by_first: HashMap<String, Vec<(Vec<String>, FileId)>> = HashMap::new();
+        let mut by_first: HashMap<String, Candidates> = HashMap::new();
         for (_, name, to) in ranked {
             let segments: Vec<String> = name.split("::").map(str::to_owned).collect();
             by_first
