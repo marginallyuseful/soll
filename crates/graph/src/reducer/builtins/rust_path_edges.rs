@@ -85,6 +85,7 @@ impl GraphReducer for RustPathEdgeReducer {
             let lib_entries = LibEntries::default();
             let package_dirs = RefCell::new(HashMap::new());
             let standalone = RefCell::new(HashMap::new());
+            let bin_targets = RefCell::new(HashMap::new());
             let mut resolvers: HashMap<PathBuf, (RustResolver, HashMap<String, PathBuf>)> =
                 HashMap::new();
             let mut trees: HashMap<PathBuf, ModuleTree> = HashMap::new();
@@ -98,6 +99,7 @@ impl GraphReducer for RustPathEdgeReducer {
                         lib_entries: &lib_entries,
                         package_dirs: &package_dirs,
                         standalone: &standalone,
+                        bin_targets: &bin_targets,
                     },
                     &mut resolvers,
                     &mut trees,
@@ -133,6 +135,7 @@ struct Crates<'a> {
     lib_entries: &'a LibEntries,
     package_dirs: &'a RefCell<HashMap<PathBuf, Option<PathBuf>>>,
     standalone: &'a RefCell<HashMap<PathBuf, Option<Arc<CrateInfo>>>>,
+    bin_targets: &'a RefCell<HashMap<PathBuf, Rc<Vec<(String, PathBuf)>>>>,
 }
 
 impl Crates<'_> {
@@ -153,6 +156,34 @@ impl Crates<'_> {
             .entry(dir.to_path_buf())
             .or_insert_with(|| standalone_crate_info(dir, ctx.root, ctx.vfs).map(Arc::new))
             .clone()
+    }
+
+    fn bin_target_root(
+        &self,
+        ctx: &ReducerContext<'_>,
+        from_abs: &Path,
+        reference: &str,
+    ) -> Option<PathBuf> {
+        let name = reference.strip_prefix(BIN_EXE_PREFIX)?;
+        let package_dir = self.nearest_package_dir(ctx, from_abs)?;
+        let targets = Rc::clone(
+            self.bin_targets
+                .borrow_mut()
+                .entry(package_dir.clone())
+                .or_insert_with(|| {
+                    Rc::new(
+                        cargo_targets(&package_dir, ctx.vfs)
+                            .into_iter()
+                            .filter(|target| target.kind == TargetKind::Bin)
+                            .map(|target| (target.name, target.root))
+                            .collect(),
+                    )
+                }),
+        );
+        targets
+            .iter()
+            .find(|(bin, _)| bin == name)
+            .map(|(_, root)| root.clone())
     }
 }
 
@@ -219,29 +250,45 @@ fn add_edges_of(
     let mut targets: Vec<FileId> = Vec::new();
     for (path, kind) in &item.refs {
         let mut resolved: Vec<PathBuf> = if kind == BIN_EXE_KIND {
-            bin_target_root(ctx, from_abs, path).into_iter().collect()
+            owners
+                .bin_target_root(ctx, from_abs, path)
+                .into_iter()
+                .collect()
         } else if kind == USE_KIND {
             used_module_files(ctx, crate_info, path, from_abs, resolver, trees)
         } else if let Some(plain) = kind.strip_prefix(MACRO_KIND_PREFIX) {
-            classify(path, plain, crates)
+            let mut found = classify(path, plain, crates)
                 .map(|(kind, specifier)| {
                     locate_item(ctx, resolver, items, from_abs, kind, specifier)
                 })
-                .unwrap_or_default()
-        } else {
-            classify(path, kind, crates).map_or_else(Vec::new, |(kind, specifier)| {
-                match resolver.resolve_with_kind(
-                    specifier,
+                .unwrap_or_default();
+            if plain == "CrateRelative" && path.matches("::").count() == 1 {
+                let root_item = plain_reference(
+                    ctx,
+                    crate_info,
+                    resolver,
+                    trees,
+                    crates,
                     from_abs,
-                    kind,
-                    None,
-                    ctx.interner,
-                    ctx.vfs,
-                ) {
-                    Ok(ResolvedModule::Source { path, .. }) => vec![path],
-                    _ => item_owners(ctx, crate_info, specifier, from_abs, kind, resolver, trees),
+                    (path, plain),
+                );
+                for file in root_item {
+                    if !found.contains(&file) {
+                        found.push(file);
+                    }
                 }
-            })
+            }
+            found
+        } else {
+            plain_reference(
+                ctx,
+                crate_info,
+                resolver,
+                trees,
+                crates,
+                from_abs,
+                (path, kind),
+            )
         };
         if kind == "ExternCrate" {
             resolved.extend(aliased_crate_entry(ctx, owners, crate_info, path, from_abs));
@@ -270,6 +317,23 @@ fn add_edges_of(
             raw_specifier: None,
         });
     }
+}
+
+fn plain_reference(
+    ctx: &mut ReducerContext<'_>,
+    crate_info: &CrateInfo,
+    resolver: &RustResolver,
+    trees: &mut HashMap<PathBuf, ModuleTree>,
+    crates: &HashMap<String, PathBuf>,
+    from_abs: &Path,
+    (path, kind): (&str, &str),
+) -> Vec<PathBuf> {
+    classify(path, kind, crates).map_or_else(Vec::new, |(kind, specifier)| {
+        match resolver.resolve_with_kind(specifier, from_abs, kind, None, ctx.interner, ctx.vfs) {
+            Ok(ResolvedModule::Source { path, .. }) => vec![path],
+            _ => item_owners(ctx, crate_info, specifier, from_abs, kind, resolver, trees),
+        }
+    })
 }
 
 fn aliased_crate_entry(
@@ -1016,15 +1080,6 @@ fn tree_walk(
     }
     let path = ctx.interner.get(current.0)?;
     Some((ctx.root.join(path), consumed))
-}
-
-fn bin_target_root(ctx: &ReducerContext<'_>, from_abs: &Path, reference: &str) -> Option<PathBuf> {
-    let name = reference.strip_prefix(BIN_EXE_PREFIX)?;
-    let package_dir = package_dir_of(from_abs, ctx.root, ctx.vfs)?;
-    cargo_targets(&package_dir, ctx.vfs)
-        .into_iter()
-        .find(|target| target.kind == TargetKind::Bin && target.name == name)
-        .map(|target| target.root)
 }
 
 fn resolver_of(
