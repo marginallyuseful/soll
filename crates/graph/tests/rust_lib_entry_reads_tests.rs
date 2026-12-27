@@ -339,6 +339,9 @@ fn reads_of_use_lines_on(
                 resolved.push(file_id.resolve(ctx.interner).to_string());
             }
             reducer.extra_resolutions(specifier, from, &mut ctx);
+            for file_id in reducer.added_resolutions(specifier, from, &mut ctx) {
+                resolved.push(file_id.resolve(ctx.interner).to_string());
+            }
         }
     }
     (vfs.manifest_reads.load(Ordering::SeqCst), resolved)
