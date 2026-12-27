@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -79,6 +80,8 @@ impl GraphReducer for RustPathEdgeReducer {
             let member_map =
                 CrateMap::build(ctx.root, &member_topology, &cargo_map, ctx.vfs, false);
             let lib_entries = LibEntries::default();
+            let package_dirs = RefCell::new(HashMap::new());
+            let standalone = RefCell::new(HashMap::new());
             let mut resolvers: HashMap<PathBuf, (RustResolver, HashMap<String, PathBuf>)> =
                 HashMap::new();
             let mut trees: HashMap<PathBuf, ModuleTree> = HashMap::new();
@@ -89,6 +92,8 @@ impl GraphReducer for RustPathEdgeReducer {
                         maps: [&crate_map, &member_map],
                         member_topology: &member_topology,
                         lib_entries: &lib_entries,
+                        package_dirs: &package_dirs,
+                        standalone: &standalone,
                     },
                     &mut resolvers,
                     &mut trees,
@@ -121,6 +126,29 @@ struct Crates<'a> {
     maps: [&'a CrateMap; 2],
     member_topology: &'a WorkspaceTopology,
     lib_entries: &'a LibEntries,
+    package_dirs: &'a RefCell<HashMap<PathBuf, Option<PathBuf>>>,
+    standalone: &'a RefCell<HashMap<PathBuf, Option<Arc<CrateInfo>>>>,
+}
+
+impl Crates<'_> {
+    fn nearest_package_dir(&self, ctx: &ReducerContext<'_>, file: &Path) -> Option<PathBuf> {
+        let parent = file.parent()?.to_path_buf();
+        self.package_dirs
+            .borrow_mut()
+            .entry(parent)
+            .or_insert_with(|| {
+                package_dir_of(file, ctx.root, ctx.vfs).map(|dir| normalize_path(&dir))
+            })
+            .clone()
+    }
+
+    fn standalone_crate(&self, ctx: &ReducerContext<'_>, dir: &Path) -> Option<Arc<CrateInfo>> {
+        self.standalone
+            .borrow_mut()
+            .entry(dir.to_path_buf())
+            .or_insert_with(|| standalone_crate_info(dir, ctx.root, ctx.vfs).map(Arc::new))
+            .clone()
+    }
 }
 
 fn owning_crates(
@@ -129,7 +157,7 @@ fn owning_crates(
     from_abs: &Path,
     from_rel: &str,
 ) -> Vec<Arc<CrateInfo>> {
-    let nearest = package_dir_of(from_abs, ctx.root, ctx.vfs).map(|dir| normalize_path(&dir));
+    let nearest = crates.nearest_package_dir(ctx, from_abs);
     let mut owners: Vec<Arc<CrateInfo>> = Vec::new();
     if let Some(info) = crates.maps[0].find_owning_crate(from_rel) {
         owners.push(Arc::clone(info));
@@ -142,8 +170,7 @@ fn owning_crates(
         .iter()
         .any(|info| nearest.as_deref() == Some(normalize_path(&info.crate_dir).as_path()));
     if !nearest_is_owner {
-        let standalone = nearest.and_then(|dir| standalone_crate_info(&dir, ctx.root, ctx.vfs));
-        owners.extend(standalone.map(Arc::new));
+        owners.extend(nearest.and_then(|dir| crates.standalone_crate(ctx, &dir)));
     }
     owners
 }
