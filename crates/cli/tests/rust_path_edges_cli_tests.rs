@@ -2457,9 +2457,9 @@ const BOTH_RULES_OVERRIDES: [(&str, &str); 7] = [
     ("appa/src/uses.rs", "use crate::sys::x;\npub fn u() {\n    x();\n}\n"),
     (
         "appa/tests/suite/main.rs",
-        "mod outer {\n    #[path = \"inner.rs\"]\n    pub mod b;\n}\nmod uses;\n",
+        "#[path = \"ext\"]\nmod outer {\n    pub mod b;\n}\nmod uses;\n",
     ),
-    ("appa/tests/suite/outer/inner.rs", "pub fn x() {}\n"),
+    ("appa/tests/suite/ext/b.rs", "pub fn x() {}\n"),
     (
         "appa/tests/suite/uses.rs",
         "use crate::outer::b::x;\n#[test]\nfn t() {\n    x();\n}\n",
@@ -2467,8 +2467,8 @@ const BOTH_RULES_OVERRIDES: [(&str, &str); 7] = [
 ];
 
 #[test]
-fn rust_cfg_variants_of_the_library_and_an_inline_path_module_of_a_target_both_select_their_users()
-{
+fn rust_cfg_variants_of_the_library_and_an_inline_module_with_a_path_in_a_target_select_their_users(
+) {
     assert_change_selects_both_tasks(
         &BOTH_RULES_OVERRIDES,
         "appa/src/sys_u.rs",
@@ -2481,12 +2481,12 @@ fn rust_cfg_variants_of_the_library_and_an_inline_path_module_of_a_target_both_s
     );
     assert_change_selects_both_tasks(
         &BOTH_RULES_OVERRIDES,
-        "appa/tests/suite/outer/inner.rs",
+        "appa/tests/suite/ext/b.rs",
         "appa/tests/suite/uses.rs",
     );
     assert_change_selects_neither_task(
         &BOTH_RULES_OVERRIDES,
-        "appa/tests/suite/outer/inner.rs",
+        "appa/tests/suite/ext/b.rs",
         "appa/src/uses.rs",
     );
 }

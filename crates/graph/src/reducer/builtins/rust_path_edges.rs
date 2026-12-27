@@ -195,6 +195,7 @@ fn owning_crate<'a>(
     (normalize_path(&nearest) == normalize_path(&info.crate_dir)).then_some(info)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn add_edges(
     ctx: &mut ReducerContext<'_>,
     owners: &Crates<'_>,
