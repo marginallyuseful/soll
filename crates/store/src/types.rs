@@ -195,10 +195,14 @@ use serde::{Deserialize, Serialize};
 /// - v96: A Sass file with `meta.load-css($url: ...)` or `meta.load_css(...)` has the load
 ///   specifier in `stylesheet.loads`. FACTS_EXTRACTION_VERSION is 39. Facts and graphs of v95 are
 ///   discarded.
+/// - v97: The `rust.path_refs` fact has a `crate::`, `self::` or `super::` path of a `use`, `mod`,
+///   `fn` or `impl` item in the argument of a macro. A `use` in such an argument has an edge to
+///   the file that defines the imported item, next to the edge of main. FACTS_EXTRACTION_VERSION
+///   is 40. Facts and graphs of v96 are discarded.
 /// - v100: A `crate::` path in a file of a test, bench or example target has an edge to the module
 ///   file of that target, after the edges of the `src/` module. No stored fact changes, so
-///   FACTS_EXTRACTION_VERSION stays 39. The numbers v97 to v99 are reserved for open pull
-///   requests. Graphs of v96 are discarded.
+///   FACTS_EXTRACTION_VERSION stays 40. The numbers v98 and v99 are reserved for open pull
+///   requests. Graphs of v97 are discarded.
 pub const CACHE_SCHEMA_VERSION: u32 = 100;
 
 /// A single key-value annotation entry in the cached format.
