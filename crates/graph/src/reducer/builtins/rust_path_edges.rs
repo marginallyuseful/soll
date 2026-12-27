@@ -580,20 +580,18 @@ fn target_use_files(
 
 struct Prefix {
     files: Rc<Vec<FileId>>,
-    last_names: HashSet<String>,
-    shared: bool,
+    next_names: HashSet<String>,
 }
 
 #[derive(Default)]
-struct LastNames {
+struct NextNames {
     names: HashSet<String>,
-    unshared: bool,
 }
 
-impl LastNames {
+impl NextNames {
     fn candidates(&mut self, candidates: &[(Vec<String>, FileId)], rest: &[&str]) {
         for (declared, _) in candidates {
-            if declared.len() == rest.len() + 1
+            if declared.len() > rest.len()
                 && declared.iter().zip(rest).all(|(left, right)| left == right)
             {
                 self.names.insert(declared[rest.len()].clone());
@@ -602,11 +600,7 @@ impl LastNames {
     }
 
     fn end(&mut self, decl: &FileDecls) {
-        for (first, candidates) in &decl.by_first {
-            if candidates.iter().any(|(declared, _)| declared.len() == 1) {
-                self.names.insert(first.clone());
-            }
-        }
+        self.names.extend(decl.by_first.keys().cloned());
     }
 }
 
@@ -617,29 +611,36 @@ fn shared_prefix_files(
     specifier: &str,
     segments: &[&str],
 ) -> Option<Rc<Vec<FileId>>> {
-    let last = segments.len().checked_sub(1).filter(|last| *last > 0)?;
-    let prefix = &specifier[..specifier.len() - segments[last].len() - 2];
-    let key = (group, prefix.to_owned());
-    if !cache.prefixes.contains_key(&key) {
-        let mut tail = LastNames::default();
-        let files = walk_group(
-            ctx,
-            &mut cache.decls,
-            &cache.heads[&group],
-            &segments[..last],
-            Some(&mut tail),
-        );
-        cache.prefixes.insert(
-            key.clone(),
-            Prefix {
-                files,
-                last_names: tail.names,
-                shared: !tail.unshared,
-            },
-        );
+    let mut cut = 0;
+    for (index, segment) in segments.iter().enumerate().take(segments.len() - 1) {
+        if index > 0 {
+            cut += 2;
+        }
+        cut += segment.len();
+        let key = (group, specifier[..cut].to_owned());
+        if !cache.prefixes.contains_key(&key) {
+            let mut tail = NextNames::default();
+            let files = walk_group(
+                ctx,
+                &mut cache.decls,
+                &cache.heads[&group],
+                &segments[..=index],
+                Some(&mut tail),
+            );
+            cache.prefixes.insert(
+                key.clone(),
+                Prefix {
+                    files,
+                    next_names: tail.names,
+                },
+            );
+        }
+        let prefix = &cache.prefixes[&key];
+        if !prefix.next_names.contains(segments[index + 1]) {
+            return Some(Rc::clone(&prefix.files));
+        }
     }
-    let prefix = &cache.prefixes[&key];
-    (prefix.shared && !prefix.last_names.contains(segments[last])).then(|| Rc::clone(&prefix.files))
+    None
 }
 
 fn walk_group(
@@ -647,7 +648,7 @@ fn walk_group(
     decls: &mut Declarations,
     heads: &GroupHeads,
     segments: &[&str],
-    mut tail: Option<&mut LastNames>,
+    mut tail: Option<&mut NextNames>,
 ) -> Rc<Vec<FileId>> {
     let mut states: Vec<(FileId, usize)> = Vec::new();
     let mut state_set: HashSet<(FileId, usize)> = HashSet::new();
@@ -1007,7 +1008,7 @@ fn walk_declared_id(
     mut current: FileId,
     mut start: usize,
     segments: &[&str],
-    mut tail: Option<&mut LastNames>,
+    mut tail: Option<&mut NextNames>,
 ) -> Option<FileId> {
     while start < segments.len() {
         let decl = declarations_of(ctx, decls, current)?;
@@ -1024,10 +1025,7 @@ fn walk_declared_id(
         start += declared.len();
     }
     if let Some(tail) = tail {
-        match declarations_of(ctx, decls, current) {
-            Some(decl) => tail.end(decl),
-            None => tail.unshared = true,
-        }
+        tail.end(declarations_of(ctx, decls, current)?);
     }
     Some(current)
 }
