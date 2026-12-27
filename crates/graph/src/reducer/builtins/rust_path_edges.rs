@@ -372,6 +372,7 @@ struct TargetCache {
     probes: HashMap<ProbeKey, Option<(PathBuf, FileId)>>,
     declared: HashMap<(usize, String), Option<PathBuf>>,
     module_files: HashMap<(usize, String), Rc<Vec<FileId>>>,
+    prefixes: HashMap<(usize, String), Prefix>,
     heads: HashMap<usize, GroupHeads>,
     fast: HashMap<(usize, String), Option<FastSet>>,
     decls: Declarations,
@@ -554,40 +555,122 @@ fn target_use_files(
                 continue;
             }
         }
-        let found = cache
-            .module_files
-            .entry((group.id, specifier.to_owned()))
-            .or_insert_with(|| {
-                let mut states: Vec<(FileId, usize)> = Vec::new();
-                let mut state_set: HashSet<(FileId, usize)> = HashSet::new();
-                for list in cache.heads[&group.id]
-                    .by_first
-                    .get(segments[0])
-                    .into_iter()
-                    .flatten()
-                {
-                    if let Some((declared, to)) = pick_declared(list, &segments) {
-                        let state = (*to, declared.len());
-                        if state_set.insert(state) {
-                            states.push(state);
-                        }
-                    }
+        let found =
+            shared_prefix_files(ctx, cache, group.id, specifier, &segments).unwrap_or_else(|| {
+                let key = (group.id, specifier.to_owned());
+                if !cache.module_files.contains_key(&key) {
+                    let walked = walk_group(
+                        ctx,
+                        &mut cache.decls,
+                        &cache.heads[&group.id],
+                        &segments,
+                        None,
+                    );
+                    cache.module_files.insert(key.clone(), walked);
                 }
-                let mut found: Vec<FileId> = Vec::new();
-                let mut found_set: HashSet<FileId> = HashSet::new();
-                for (file, start) in states {
-                    let file = walk_declared_id(ctx, &mut cache.decls, file, start, 1, &segments);
-                    if let Some(file) = file.filter(|file| found_set.insert(*file)) {
-                        found.push(file);
-                    }
-                }
-                Rc::new(found)
+                Rc::clone(&cache.module_files[&key])
             });
+        let found = &found;
         if !files.iter().any(|known| Rc::ptr_eq(known, found)) {
             files.push(Rc::clone(found));
         }
     }
     files
+}
+
+struct Prefix {
+    files: Rc<Vec<FileId>>,
+    last_names: HashSet<String>,
+    shared: bool,
+}
+
+#[derive(Default)]
+struct LastNames {
+    names: HashSet<String>,
+    unshared: bool,
+}
+
+impl LastNames {
+    fn candidates(&mut self, candidates: &[(Vec<String>, FileId)], rest: &[&str]) {
+        for (declared, _) in candidates {
+            if declared.len() == rest.len() + 1
+                && declared.iter().zip(rest).all(|(left, right)| left == right)
+            {
+                self.names.insert(declared[rest.len()].clone());
+            }
+        }
+    }
+
+    fn end(&mut self, decl: &FileDecls) {
+        for (first, candidates) in &decl.by_first {
+            if candidates.iter().any(|(declared, _)| declared.len() == 1) {
+                self.names.insert(first.clone());
+            }
+        }
+    }
+}
+
+fn shared_prefix_files(
+    ctx: &ReducerContext<'_>,
+    cache: &mut TargetCache,
+    group: usize,
+    specifier: &str,
+    segments: &[&str],
+) -> Option<Rc<Vec<FileId>>> {
+    let last = segments.len().checked_sub(1).filter(|last| *last > 0)?;
+    let prefix = &specifier[..specifier.len() - segments[last].len() - 2];
+    let key = (group, prefix.to_owned());
+    if !cache.prefixes.contains_key(&key) {
+        let mut tail = LastNames::default();
+        let files = walk_group(
+            ctx,
+            &mut cache.decls,
+            &cache.heads[&group],
+            &segments[..last],
+            Some(&mut tail),
+        );
+        cache.prefixes.insert(
+            key.clone(),
+            Prefix {
+                files,
+                last_names: tail.names,
+                shared: !tail.unshared,
+            },
+        );
+    }
+    let prefix = &cache.prefixes[&key];
+    (prefix.shared && !prefix.last_names.contains(segments[last])).then(|| Rc::clone(&prefix.files))
+}
+
+fn walk_group(
+    ctx: &ReducerContext<'_>,
+    decls: &mut Declarations,
+    heads: &GroupHeads,
+    segments: &[&str],
+    mut tail: Option<&mut LastNames>,
+) -> Rc<Vec<FileId>> {
+    let mut states: Vec<(FileId, usize)> = Vec::new();
+    let mut state_set: HashSet<(FileId, usize)> = HashSet::new();
+    for list in heads.by_first.get(segments[0]).into_iter().flatten() {
+        if let Some(tail) = tail.as_deref_mut() {
+            tail.candidates(list, segments);
+        }
+        if let Some((declared, to)) = pick_declared(list, segments) {
+            let state = (*to, declared.len());
+            if state_set.insert(state) {
+                states.push(state);
+            }
+        }
+    }
+    let mut found: Vec<FileId> = Vec::new();
+    let mut found_set: HashSet<FileId> = HashSet::new();
+    for (file, start) in states {
+        let file = walk_declared_id(ctx, decls, file, start, segments, tail.as_deref_mut());
+        if let Some(file) = file.filter(|file| found_set.insert(*file)) {
+            found.push(file);
+        }
+    }
+    Rc::new(found)
 }
 
 struct FastSet {
@@ -923,24 +1006,30 @@ fn walk_declared_id(
     decls: &mut Declarations,
     mut current: FileId,
     mut start: usize,
-    mut hops: usize,
     segments: &[&str],
+    mut tail: Option<&mut LastNames>,
 ) -> Option<FileId> {
     while start < segments.len() {
         let decl = declarations_of(ctx, decls, current)?;
         let rest = &segments[start..];
-        let next = decl
-            .by_first
-            .get(rest[0])
-            .and_then(|candidates| pick_declared(candidates, rest));
+        let candidates = decl.by_first.get(rest[0]);
+        if let (Some(tail), Some(candidates)) = (tail.as_deref_mut(), candidates) {
+            tail.candidates(candidates, rest);
+        }
+        let next = candidates.and_then(|candidates| pick_declared(candidates, rest));
         let Some((declared, to)) = next else {
-            break;
+            return Some(current);
         };
         current = *to;
         start += declared.len();
-        hops += 1;
     }
-    (hops > 0).then_some(current)
+    if let Some(tail) = tail {
+        match declarations_of(ctx, decls, current) {
+            Some(decl) => tail.end(decl),
+            None => tail.unshared = true,
+        }
+    }
+    Some(current)
 }
 
 fn item_owners(

@@ -46,10 +46,7 @@ enum Shape {
 
 fn run_with_targets(targets: usize, shape: Shape, uses_per_module: usize) -> Run {
     let unique = shape == Shape::Unique;
-    let same_name = matches!(
-        shape,
-        Shape::SameName | Shape::SubModule | Shape::InlineOne
-    );
+    let same_name = matches!(shape, Shape::SameName | Shape::SubModule | Shape::InlineOne);
     let mut interner = Interner::new();
     let mut vfs = MemoryFs::new();
     let mut graph = ImportGraph::default();
