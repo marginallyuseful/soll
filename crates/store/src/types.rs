@@ -199,6 +199,10 @@ use serde::{Deserialize, Serialize};
 ///   `fn` or `impl` item in the argument of a macro. A `use` in such an argument has an edge to
 ///   the file that defines the imported item, next to the edge of main. FACTS_EXTRACTION_VERSION
 ///   is 40. Facts and graphs of v96 are discarded.
+/// - v98: The `rust.path_refs` fact also has a rooted use path, a use of a crate root item and a
+///   concat name that nests another concat or holds a comment. A crate that a dependency alias
+///   renames has an edge to its entry file. FACTS_EXTRACTION_VERSION is 41. Facts and graphs of
+///   v97 are discarded.
 /// - v99: A Rust file module in an inline module that has a `#[path]` attribute has an edge to its
 ///   file, and a crate path through a `#[path]` module also has an edge to the file of that
 ///   module when a file at the default place exists. The `rust.kind` and `rust.path_override`
@@ -206,7 +210,10 @@ use serde::{Deserialize, Serialize};
 ///   FACTS_EXTRACTION_VERSION is 42. Such a path also has an edge to each cfg variant of a `#[path]`
 ///   module and to each file below the first `#[path]` module. Facts and graphs of v97 are
 ///   discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 99;
+/// - v111: Two packages with one crate root file get their own resolver in the reducer. Numbers 100
+///   to 110 are reserved for other builds. FACTS_EXTRACTION_VERSION is 43. Facts and graphs of v110
+///   are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 111;
 
 /// A single key-value annotation entry in the cached format.
 ///
