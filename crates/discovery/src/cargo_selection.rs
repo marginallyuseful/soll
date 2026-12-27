@@ -1,5 +1,7 @@
 use std::cell::{OnceCell, RefCell};
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::io;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
@@ -486,7 +488,7 @@ impl Graph {
         Some(found)
     }
 
-    fn fingerprint(&self, index: usize, member: bool) -> String {
+    fn fingerprint(&self, index: usize, member: bool) -> u64 {
         let node = &self.nodes[index];
         let mut deps: Vec<&str> = node
             .deps
@@ -494,13 +496,14 @@ impl Graph {
             .map(|&dep| self.nodes[dep].key.as_str())
             .collect();
         deps.sort_unstable();
-        let version = if member { "" } else { node.version.as_str() };
-        format!(
-            "{version}|{:?}|{:?}|{}",
-            node.source,
-            node.checksum,
-            deps.join(",")
-        )
+        let mut hasher = DefaultHasher::new();
+        if !member {
+            node.version.hash(&mut hasher);
+        }
+        node.source.hash(&mut hasher);
+        node.checksum.hash(&mut hasher);
+        deps.hash(&mut hasher);
+        hasher.finish()
     }
 
     fn below(&self, starts: &[usize]) -> BTreeSet<usize> {
@@ -1406,13 +1409,54 @@ struct Stability {
     affected: BTreeSet<String>,
 }
 
-fn requests_by_name(manifest: &Table, shared: &Table) -> HashMap<String, BTreeSet<String>> {
+fn hash_value(value: &Value, hasher: &mut DefaultHasher) {
+    match value {
+        Value::String(text) => (0u8, text).hash(hasher),
+        Value::Integer(number) => (1u8, number).hash(hasher),
+        Value::Float(number) => (2u8, number.to_bits()).hash(hasher),
+        Value::Boolean(flag) => (3u8, flag).hash(hasher),
+        Value::Datetime(stamp) => (4u8, stamp.to_string()).hash(hasher),
+        Value::Array(items) => {
+            (5u8, items.len()).hash(hasher);
+            items.iter().for_each(|item| hash_value(item, hasher));
+        }
+        Value::Table(table) => {
+            (6u8, table.len()).hash(hasher);
+            for (key, item) in table {
+                key.hash(hasher);
+                hash_value(item, hasher);
+            }
+        }
+    }
+}
+
+fn hash_option(value: Option<&Value>, hasher: &mut DefaultHasher) {
+    match value {
+        Some(value) => {
+            1u8.hash(hasher);
+            hash_value(value, hasher);
+        }
+        None => 0u8.hash(hasher),
+    }
+}
+
+fn hash_feature_view(value: &Value, hasher: &mut DefaultHasher) {
+    let table = value.as_table();
+    for key in ["features", "default-features", "default_features"]
+        .into_iter()
+        .chain(SOURCE_KEYS)
+    {
+        hash_option(table.and_then(|table| table.get(key)), hasher);
+    }
+}
+
+fn requests_by_name(manifest: &Table, shared: &Table) -> HashMap<String, Vec<u64>> {
     let proc_macro = manifest
         .get("lib")
         .and_then(|lib| lib.get("proc-macro").or_else(|| lib.get("proc_macro")))
         .and_then(Value::as_bool)
         == Some(true);
-    let mut found: HashMap<String, BTreeSet<String>> = HashMap::new();
+    let mut found: HashMap<String, Vec<u64>> = HashMap::new();
     let mut names_of_key: HashMap<&str, String> = HashMap::new();
     for (table_name, table) in dependency_tables(manifest) {
         for (key, value) in table {
@@ -1420,14 +1464,23 @@ fn requests_by_name(manifest: &Table, shared: &Table) -> HashMap<String, BTreeSe
             let inherited = (value.get("workspace").and_then(Value::as_bool) == Some(true))
                 .then(|| shared.get(key))
                 .flatten();
-            let signature = format!(
-                "{table_name}|{:?}|{:?}|{:?}|{:?}|{proc_macro}",
-                feature_view(value),
-                inherited.map(feature_view),
-                value.get("optional"),
+            let mut hasher = DefaultHasher::new();
+            table_name.hash(&mut hasher);
+            hash_feature_view(value, &mut hasher);
+            match inherited {
+                Some(inherited) => {
+                    1u8.hash(&mut hasher);
+                    hash_feature_view(inherited, &mut hasher);
+                }
+                None => 0u8.hash(&mut hasher),
+            }
+            hash_option(value.get("optional"), &mut hasher);
+            hash_option(
                 inherited.and_then(|value| value.get("optional")),
+                &mut hasher,
             );
-            found.entry(name.clone()).or_default().insert(signature);
+            proc_macro.hash(&mut hasher);
+            found.entry(name.clone()).or_default().push(hasher.finish());
             names_of_key.insert(key, name);
         }
     }
@@ -1447,10 +1500,9 @@ fn requests_by_name(manifest: &Table, shared: &Table) -> HashMap<String, BTreeSe
                     })
                     .unwrap_or(item);
                 if let Some(name) = names_of_key.get(key) {
-                    found
-                        .entry(name.clone())
-                        .or_default()
-                        .insert(format!("feature {feature} {item}"));
+                    let mut hasher = DefaultHasher::new();
+                    ("feature", feature, item).hash(&mut hasher);
+                    found.entry(name.clone()).or_default().push(hasher.finish());
                 }
             }
         }
@@ -1774,41 +1826,54 @@ impl Workspace<'_> {
         }
         let sides = [(Side::Base, &graphs.base), (Side::Head, &graphs.head)];
         let index = [graphs.base.key_index()?, graphs.head.key_index()?];
-        let requests: Vec<HashMap<String, HashMap<String, BTreeSet<String>>>> = sides
+        type Requests = HashMap<String, Vec<u64>>;
+        let members: Vec<HashMap<String, (&Table, OnceCell<Requests>)>> = sides
             .iter()
             .map(|(side, _)| {
-                let shared = self.workspace_dependencies(*side);
                 self.manifests(*side)
                     .iter()
                     .filter_map(|table| {
-                        Some((package_name(table)?, requests_by_name(table, shared)))
+                        let table: &Table = table;
+                        Some((package_name(table)?, (table, OnceCell::new())))
                     })
                     .collect()
             })
             .collect();
         let is_member = |side: usize, graph: &Graph, node: usize| {
             let node = &graph.nodes[node];
-            node.source.is_none() && requests[side].contains_key(&node.name)
+            node.source.is_none() && members[side].contains_key(&node.name)
         };
-        let requested = |side: usize, node: usize| -> BTreeSet<String> {
+        let member_requests = |side: usize, name: &str| -> &Requests {
+            let (table, requests) = &members[side][name];
+            requests
+                .get_or_init(|| requests_by_name(table, self.workspace_dependencies(sides[side].0)))
+        };
+        let requested = |side: usize, node: usize| -> Vec<u64> {
             let graph = sides[side].1;
             let name = &graph.nodes[node].name;
-            let mut found = BTreeSet::new();
+            let mut found = Vec::new();
             for &requester in &graph.reverse[node] {
                 let entry = &graph.nodes[requester];
+                let mut hasher = DefaultHasher::new();
+                entry.key.hash(&mut hasher);
                 if is_member(side, graph, requester) {
-                    found.insert(entry.key.clone());
-                    for signature in requests[side][&entry.name].get(name).into_iter().flatten() {
-                        found.insert(format!("{}|{signature}", entry.key));
+                    found.push(hasher.finish());
+                    for signature in member_requests(side, &entry.name)
+                        .get(name)
+                        .into_iter()
+                        .flatten()
+                    {
+                        let mut hasher = DefaultHasher::new();
+                        (&entry.key, signature).hash(&mut hasher);
+                        found.push(hasher.finish());
                     }
                 } else {
-                    found.insert(format!(
-                        "{}|{}",
-                        entry.key,
-                        graph.fingerprint(requester, false)
-                    ));
+                    graph.fingerprint(requester, false).hash(&mut hasher);
+                    found.push(hasher.finish());
                 }
             }
+            found.sort_unstable();
+            found.dedup();
             found
         };
         let keys: BTreeSet<&str> = index[0].keys().chain(index[1].keys()).copied().collect();
@@ -1822,6 +1887,11 @@ impl Workspace<'_> {
             let member = is_member(0, sides[0].1, old) && is_member(1, sides[1].1, new);
             if sides[0].1.fingerprint(old, member) != sides[1].1.fingerprint(new, member) {
                 affected.insert(key.to_string());
+            }
+            let leaf =
+                sides[0].1.nodes[old].deps.is_empty() && sides[1].1.nodes[new].deps.is_empty();
+            if leaf && affected.contains(key) {
+                continue;
             }
             if requested(0, old) != requested(1, new) {
                 tainted[0].push(old);
