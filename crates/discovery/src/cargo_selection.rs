@@ -1946,8 +1946,9 @@ fn analyze_workspace(
     if !relative.as_os_str().is_empty() {
         if let Some(dirs) = workspace.members_with_path_dependents() {
             for finding in &mut findings[first..] {
-                if finding.selection == CargoSelection::All {
-                    finding.selection = CargoSelection::Dirs(dirs.clone());
+                match &mut finding.selection {
+                    CargoSelection::All => finding.selection = CargoSelection::Dirs(dirs.clone()),
+                    CargoSelection::Dirs(selected) => selected.extend(dirs.iter().cloned()),
                 }
             }
         }
