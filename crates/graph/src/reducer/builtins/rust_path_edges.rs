@@ -43,6 +43,13 @@ struct ModuleTree {
     files: HashSet<FileId>,
     readable: bool,
     path_modules: bool,
+    without_inline: Option<Box<ModuleTree>>,
+}
+
+impl ModuleTree {
+    fn of_main(&self) -> &ModuleTree {
+        self.without_inline.as_deref().unwrap_or(self)
+    }
 }
 
 struct Pending {
@@ -315,7 +322,10 @@ fn module_files_of_path(
         if start < segments.len() {
             let modules = declared_modules(ctx, declared, current);
             for inline in [false, true] {
-                let longest = (start + 1..=segments.len()).rev().find_map(|end| {
+                let reach = segments
+                    .len()
+                    .min(start + modules.longest[usize::from(inline)]);
+                let longest = (start + 1..=reach).rev().find_map(|end| {
                     let hits = modules.named(inline, &segments[start..end].join("::"))?;
                     Some((end, hits))
                 });
@@ -370,6 +380,7 @@ struct DeclaredModule {
 struct FileModules {
     modules: Vec<DeclaredModule>,
     by_name: [HashMap<String, Vec<usize>>; 2],
+    longest: [usize; 2],
 }
 
 impl FileModules {
@@ -416,6 +427,8 @@ fn declared_modules<'a>(
             if !listed.insert((inline, name.clone(), edge.to)) {
                 continue;
             }
+            let longest = &mut found.longest[usize::from(inline)];
+            *longest = (*longest).max(name.split("::").count());
             found.by_name[usize::from(inline)]
                 .entry(name)
                 .or_default()
@@ -528,6 +541,7 @@ fn owners_declaring(
             trees
                 .entry(owner.clone())
                 .or_insert_with(|| module_tree(ctx, owner))
+                .of_main()
                 .files
                 .contains(&from)
         })
@@ -538,25 +552,46 @@ fn owners_declaring(
     owners
         .into_iter()
         .zip(has_file)
-        .filter(|(owner, has_file)| *has_file || !trees[owner].readable)
+        .filter(|(owner, has_file)| *has_file || !trees[owner].of_main().readable)
         .map(|(owner, _)| owner)
         .collect()
 }
 
 fn module_tree(ctx: &ReducerContext<'_>, root_file: &Path) -> ModuleTree {
+    let mut tree = walk_module_tree(ctx, root_file, false);
+    if tree.has_inline_declaration {
+        tree.tree.without_inline = Some(Box::new(walk_module_tree(ctx, root_file, true).tree));
+    }
+    tree.tree
+}
+
+struct Walked {
+    tree: ModuleTree,
+    has_inline_declaration: bool,
+}
+
+fn walk_module_tree(ctx: &ReducerContext<'_>, root_file: &Path, skip_inline: bool) -> Walked {
+    let mut has_inline_declaration = false;
     let mut tree = ModuleTree {
         files: HashSet::new(),
         readable: true,
         path_modules: false,
+        without_inline: None,
     };
     let Some(root_rel) = RootRelativePath::from_absolute(&normalize_path(root_file), ctx.root)
     else {
         tree.readable = false;
-        return tree;
+        return Walked {
+            tree,
+            has_inline_declaration,
+        };
     };
     let Some(root_id) = ctx.interner.lookup(root_rel.as_str()).map(FileId::new) else {
         tree.readable = false;
-        return tree;
+        return Walked {
+            tree,
+            has_inline_declaration,
+        };
     };
     let mut stack = vec![root_id];
     while let Some(file) = stack.pop() {
@@ -568,7 +603,7 @@ fn module_tree(ctx: &ReducerContext<'_>, root_file: &Path) -> ModuleTree {
             continue;
         };
         let kinds: HashMap<String, String> = fact.annotations.get(&RUST_KIND).unwrap_or_default();
-        let declared: Vec<(String, FileId)> = ctx
+        let mut declared: Vec<(String, FileId)> = ctx
             .graph
             .imports(file)
             .filter_map(|edge| {
@@ -577,12 +612,15 @@ fn module_tree(ctx: &ReducerContext<'_>, root_file: &Path) -> ModuleTree {
                     .then(|| (specifier.to_owned(), edge.to))
             })
             .collect();
-        if fact.annotations.has(&RUST_PATH_OVERRIDE)
-            || declared
-                .iter()
-                .any(|(specifier, _)| specifier.contains(INLINE_PATH_MARKER))
-        {
+        let inline_declared = declared
+            .iter()
+            .any(|(specifier, _)| specifier.contains(INLINE_PATH_MARKER));
+        has_inline_declaration |= inline_declared;
+        if fact.annotations.has(&RUST_PATH_OVERRIDE) || inline_declared {
             tree.path_modules = true;
+        }
+        if skip_inline {
+            declared.retain(|(specifier, _)| !specifier.contains(INLINE_PATH_MARKER));
         }
         let items: HashMap<String, String> =
             fact.annotations.get(&RUST_TREE_ITEMS).unwrap_or_default();
@@ -601,7 +639,10 @@ fn module_tree(ctx: &ReducerContext<'_>, root_file: &Path) -> ModuleTree {
         }
         stack.extend(declared.into_iter().map(|(_, to)| to));
     }
-    tree
+    Walked {
+        tree,
+        has_inline_declaration,
+    }
 }
 
 type Id = u32;
