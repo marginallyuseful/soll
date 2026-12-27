@@ -20,7 +20,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use soll_core::path::{normalize_path, RootRelativePath};
 use soll_core::{AnnotationKey, FileId, TypeTag, WorkspaceTopology};
@@ -364,6 +364,8 @@ pub struct RustReducer {
     standalone_crates: Mutex<HashMap<PathBuf, Option<Arc<CrateInfo>>>>,
 
     lib_entries: LibEntries,
+
+    by_lib_entry: Mutex<HashSet<(String, PathBuf)>>,
 }
 
 impl RustReducer {
@@ -379,6 +381,7 @@ impl RustReducer {
             candidates: Mutex::new(HashMap::new()),
             standalone_crates: Mutex::new(HashMap::new()),
             lib_entries: LibEntries::default(),
+            by_lib_entry: Mutex::new(HashSet::new()),
         }
     }
 
@@ -479,6 +482,29 @@ impl SpecifierReducer for RustReducer {
             Err(resolution) => return resolution,
         };
         self.resolve_request(&request, ctx)
+    }
+
+    fn keeps_unresolved_edge(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        ctx: &mut ReducerContext<'_>,
+    ) -> bool {
+        let by_lib_entry = self
+            .by_lib_entry
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if by_lib_entry.is_empty() {
+            return false;
+        }
+        drop(by_lib_entry);
+        let Ok(request) = self.request(specifier, from_file, ctx) else {
+            return false;
+        };
+        self.by_lib_entry
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&(request.module_path, request.from_abs))
     }
 
     fn extra_resolutions(
@@ -917,6 +943,7 @@ impl RustReducer {
             ModuleFolder::OfDeclaringFile => Arc::default(),
             ModuleFolder::OfLoadingFile => Arc::clone(self.path_loaded_files(ctx)),
         };
+        let uses = self.lib_entries.uses();
         match candidate_resolver(candidate, path_loaded_files, &self.lib_entries).resolve_with_kind(
             &request.module_path,
             &request.from_abs,
@@ -925,7 +952,15 @@ impl RustReducer {
             ctx.interner,
             ctx.vfs,
         ) {
-            Ok(resolved) => source_resolution(resolved, ctx),
+            Ok(resolved) => {
+                if self.lib_entries.uses() != uses {
+                    self.by_lib_entry
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert((request.module_path.clone(), request.from_abs.clone()));
+                }
+                source_resolution(resolved, ctx)
+            }
             Err(_) => SpecifierResolution::Unresolved,
         }
     }

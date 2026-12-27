@@ -83,6 +83,15 @@ impl SpecifierReducer for ForImporters {
         self.inner.adds_edges_beside_any_resolution()
     }
 
+    fn keeps_unresolved_edge(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        ctx: &mut ReducerContext<'_>,
+    ) -> bool {
+        self.inner.keeps_unresolved_edge(specifier, from_file, ctx)
+    }
+
     fn extra_resolutions(
         &self,
         specifier: &str,

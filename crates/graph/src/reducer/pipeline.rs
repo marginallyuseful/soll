@@ -614,6 +614,12 @@ impl Pipeline {
                     .topology
                     .find_by_name(bare_package_name(&specifier))
                     .is_some();
+            let keeps_specifier_edge = matches!(resolution, SpecifierResolution::Resolved { .. })
+                && !is_run_token
+                && self.specifier_reducers.iter().any(|reducer| {
+                    winner_name.as_deref() == Some(reducer.name())
+                        && reducer.keeps_unresolved_edge(&specifier, &from_path, ctx)
+                });
             let resolution = match resolution {
                 SpecifierResolution::Unresolved if !extra_targets.is_empty() => {
                     SpecifierResolution::Resolved {
@@ -823,6 +829,17 @@ impl Pipeline {
                             .push(UnresolvedImport::at_site(&site, source, reason).to_diagnostic());
                     }
                 }
+            }
+
+            if keeps_specifier_edge {
+                ctx.graph.add_edge(FileEdge {
+                    from: from_file_id,
+                    to: FileId::new(ctx.interner.intern(&specifier)),
+                    is_type_only: erased_by_compiler,
+                    kind: EdgeKind::Unresolved,
+                    symbol_flow: symbol_flow.clone(),
+                    raw_specifier: Some(spec_id),
+                });
             }
 
             if keeps_package_link {

@@ -61,6 +61,17 @@ pub trait SpecifierReducer: std::fmt::Debug {
     ) -> Vec<FileId> {
         Vec::new()
     }
+
+    /// Whether the edge for a resolved specifier also needs the unresolved
+    /// edge that an earlier release gave it.
+    fn keeps_unresolved_edge(
+        &self,
+        _specifier: &str,
+        _from_file: &Path,
+        _ctx: &mut ReducerContext<'_>,
+    ) -> bool {
+        false
+    }
 }
 
 /// Transforms the graph as a whole (e.g. cycle breaking, barrel collapsing).
