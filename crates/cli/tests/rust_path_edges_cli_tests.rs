@@ -2469,6 +2469,76 @@ fn rust_crate_paths_below_one_module_name_in_two_targets_keep_the_edge_to_each_n
     );
 }
 
+const VARIANT_TARGETS: [(&str, &str); 6] = [
+    (
+        "appa/tests/one.rs",
+        "mod common;\n#[path = \"a/h.rs\"]\nmod h;\n",
+    ),
+    (
+        "appa/tests/two.rs",
+        "mod common;\n#[path = \"b/h.rs\"]\nmod h;\n",
+    ),
+    ("appa/tests/a/h.rs", "#[path = \"sa.rs\"]\npub mod sub;\n"),
+    ("appa/tests/a/sa.rs", "#[path = \"e.rs\"]\npub mod E;\n"),
+    ("appa/tests/a/e.rs", ""),
+    ("appa/tests/b/h.rs", ""),
+];
+
+fn variant_targets(user: &'static str, extra: &[(&'static str, &'static str)]) -> Vec<String> {
+    let mut overrides: Vec<(&str, &str)> = VARIANT_TARGETS.to_vec();
+    overrides.push(("appa/tests/common/mod.rs", "pub mod u;\n"));
+    overrides.push(("appa/tests/common/u.rs", user));
+    overrides.extend_from_slice(extra);
+    let repo = workspace(&overrides);
+    let mut targets = edge_targets(repo.path(), "appa/tests/common/u.rs");
+    targets.retain(|target| target.ends_with(".rs"));
+    targets
+}
+
+#[test]
+fn rust_enum_variant_paths_below_a_nested_module_in_two_targets_keep_the_edge_to_each_module() {
+    let user = "use crate::h::sub::Other::V;\nuse crate::h::sub::Third::W;\n";
+    let mut targets = variant_targets(user, &[]);
+    targets.sort();
+    assert_eq!(
+        targets,
+        ["appa/tests/a/sa.rs", "appa/tests/b/h.rs"],
+        "edges of appa/tests/common/u.rs"
+    );
+}
+
+#[test]
+fn rust_enum_variant_paths_through_a_name_that_one_target_declares_keep_the_edge_to_its_file() {
+    let user = "use crate::h::sub::E::V;\nuse crate::h::sub::Other::V;\n";
+    let mut targets = variant_targets(user, &[]);
+    targets.sort();
+    assert_eq!(
+        targets,
+        [
+            "appa/tests/a/e.rs",
+            "appa/tests/a/sa.rs",
+            "appa/tests/b/h.rs"
+        ],
+        "edges of appa/tests/common/u.rs"
+    );
+}
+
+#[test]
+fn rust_enum_variant_path_that_the_library_resolves_keeps_the_edge_of_main() {
+    let user = "use crate::h::sub::Other::V;\n";
+    let extra = [
+        ("appa/src/lib.rs", "pub mod h;\npub mod helper;\n"),
+        ("appa/src/h.rs", "pub mod sub;\n"),
+        ("appa/src/h/sub.rs", "pub enum Other {\n    V,\n}\n"),
+    ];
+    let targets = variant_targets(user, &extra);
+    assert_eq!(
+        targets,
+        ["appa/src/h/sub.rs"],
+        "edges of appa/tests/common/u.rs"
+    );
+}
+
 #[test]
 fn rust_crate_path_in_a_test_target_lists_the_edge_of_main_before_the_edge_of_the_target() {
     let files = suite("appa/tests/suite", SUITE_USER_WITH_USE);
