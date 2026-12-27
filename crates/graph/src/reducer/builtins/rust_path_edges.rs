@@ -372,7 +372,7 @@ struct TargetCache {
     probes: HashMap<ProbeKey, Option<(PathBuf, FileId)>>,
     declared: HashMap<(usize, String), Option<PathBuf>>,
     module_files: HashMap<(usize, String), Rc<Vec<FileId>>>,
-    prefixes: HashMap<(usize, String, usize), Prefix>,
+    walks: WalkTrie,
     heads: HashMap<usize, GroupHeads>,
     fast: HashMap<(usize, String), Option<FastSet>>,
     decls: Declarations,
@@ -555,21 +555,19 @@ fn target_use_files(
                 continue;
             }
         }
-        let found =
-            shared_prefix_files(ctx, cache, group.id, specifier, &segments).unwrap_or_else(|| {
-                let key = (group.id, specifier.to_owned());
-                if !cache.module_files.contains_key(&key) {
-                    let walked = walk_group(
-                        ctx,
-                        &mut cache.decls,
-                        &cache.heads[&group.id],
-                        &segments,
-                        None,
-                    );
-                    cache.module_files.insert(key.clone(), walked);
-                }
-                Rc::clone(&cache.module_files[&key])
-            });
+        let key = (group.id, specifier.to_owned());
+        if !cache.module_files.contains_key(&key) {
+            let walked = walk_trie(
+                ctx,
+                &mut cache.decls,
+                &mut cache.walks,
+                &cache.heads[&group.id],
+                group.id,
+                &segments,
+            );
+            cache.module_files.insert(key.clone(), walked);
+        }
+        let found = Rc::clone(&cache.module_files[&key]);
         let found = &found;
         if !files.iter().any(|known| Rc::ptr_eq(known, found)) {
             files.push(Rc::clone(found));
@@ -578,111 +576,280 @@ fn target_use_files(
     files
 }
 
-const MAX_CUT_DEPTH: usize = 8;
+#[derive(Clone, Copy)]
+enum Source {
+    Head(usize),
+    File(FileId),
+}
 
-struct Prefix {
+#[derive(Clone, Copy)]
+struct Walker {
+    order: usize,
+    source: Source,
+    start: usize,
+}
+
+struct FinalSet {
+    id: usize,
+    pairs: Vec<(usize, FileId)>,
     files: Rc<Vec<FileId>>,
-    next_names: HashSet<String>,
+}
+
+type Finals = Rc<FinalSet>;
+
+struct WalkNode {
+    live: Vec<Walker>,
+    finals: Finals,
+    unreadable: Vec<(usize, FileId)>,
+    children: HashMap<String, usize>,
 }
 
 #[derive(Default)]
-struct NextNames {
-    names: HashSet<String>,
-    remaining: usize,
+struct WalkTrie {
+    nodes: Vec<WalkNode>,
+    roots: HashMap<(usize, String), usize>,
+    sets: HashMap<(usize, Vec<(usize, FileId)>), Finals>,
+    count: usize,
 }
 
-impl NextNames {
-    fn candidates(&mut self, candidates: &[(Vec<String>, FileId)], rest: &[&str]) {
-        for (declared, _) in candidates {
-            if declared.len() > rest.len()
-                && declared.len() <= rest.len() + self.remaining
-                && declared.iter().zip(rest).all(|(left, right)| left == right)
-            {
-                self.names.insert(declared[rest.len()].clone());
-            }
-        }
-    }
-
-    fn end(&mut self, decl: &FileDecls) {
-        self.names.extend(decl.by_first.keys().cloned());
-    }
+enum Moved {
+    Final(FileId),
+    Live(Walker),
+    Unreadable(FileId),
+    Dropped,
 }
 
-fn shared_prefix_files(
-    ctx: &ReducerContext<'_>,
-    cache: &mut TargetCache,
-    group: usize,
-    specifier: &str,
+enum Decision {
+    Stay,
+    Stop,
+    Move(FileId, usize),
+}
+
+fn decide(
+    candidates: Option<&Candidates>,
     segments: &[&str],
-) -> Option<Rc<Vec<FileId>>> {
-    let mut cut = 0;
-    let last = segments.len() - 1;
-    for (index, segment) in segments.iter().enumerate().take(last) {
-        if index > 0 {
-            cut += 2;
-        }
-        cut += segment.len();
-        if index >= MAX_CUT_DEPTH && index + 1 != last {
-            continue;
-        }
-        let key = (group, specifier[..cut].to_owned(), last - index);
-        if !cache.prefixes.contains_key(&key) {
-            let mut tail = NextNames {
-                remaining: last - index,
-                ..NextNames::default()
-            };
-            let files = walk_group(
-                ctx,
-                &mut cache.decls,
-                &cache.heads[&group],
-                &segments[..=index],
-                Some(&mut tail),
-            );
-            cache.prefixes.insert(
-                key.clone(),
-                Prefix {
-                    files,
-                    next_names: tail.names,
-                },
-            );
-        }
-        let prefix = &cache.prefixes[&key];
-        if !prefix.next_names.contains(segments[index + 1]) {
-            return Some(Rc::clone(&prefix.files));
-        }
+    start: usize,
+    complete: bool,
+) -> Decision {
+    let Some(candidates) = candidates else {
+        return Decision::Stop;
+    };
+    let rest = &segments[start..];
+    let matches =
+        |declared: &[String]| declared.iter().zip(rest).all(|(left, right)| left == right);
+    if !complete
+        && candidates
+            .iter()
+            .any(|(declared, _)| declared.len() > rest.len() && matches(declared))
+    {
+        return Decision::Stay;
     }
-    None
+    match candidates
+        .iter()
+        .find(|(declared, _)| declared.len() <= rest.len() && matches(declared))
+    {
+        Some((declared, to)) => Decision::Move(*to, start + declared.len()),
+        None => Decision::Stop,
+    }
 }
 
-fn walk_group(
+fn move_walker(
     ctx: &ReducerContext<'_>,
     decls: &mut Declarations,
-    heads: &GroupHeads,
+    lists: &[Candidates],
+    mut walker: Walker,
     segments: &[&str],
-    mut tail: Option<&mut NextNames>,
-) -> Rc<Vec<FileId>> {
-    let mut states: Vec<(FileId, usize)> = Vec::new();
-    let mut state_set: HashSet<(FileId, usize)> = HashSet::new();
-    for list in heads.by_first.get(segments[0]).into_iter().flatten() {
-        if let Some(tail) = tail.as_deref_mut() {
-            tail.candidates(list, segments);
+    complete: bool,
+) -> Moved {
+    loop {
+        let file = match walker.source {
+            Source::Head(index) => {
+                match decide(Some(&lists[index]), segments, walker.start, complete) {
+                    Decision::Stay => return Moved::Live(walker),
+                    Decision::Stop => return Moved::Dropped,
+                    Decision::Move(to, start) => {
+                        walker.source = Source::File(to);
+                        walker.start = start;
+                        continue;
+                    }
+                }
+            }
+            Source::File(file) => file,
+        };
+        let Some(decl) = declarations_of(ctx, decls, file) else {
+            return if walker.start == segments.len() {
+                Moved::Unreadable(file)
+            } else {
+                Moved::Dropped
+            };
+        };
+        if walker.start == segments.len() {
+            return if decl.by_first.is_empty() || complete {
+                Moved::Final(file)
+            } else {
+                Moved::Live(walker)
+            };
         }
-        if let Some((declared, to)) = pick_declared(list, segments) {
-            let state = (*to, declared.len());
-            if state_set.insert(state) {
-                states.push(state);
+        match decide(
+            decl.by_first.get(segments[walker.start]),
+            segments,
+            walker.start,
+            complete,
+        ) {
+            Decision::Stay => return Moved::Live(walker),
+            Decision::Stop => return Moved::Final(file),
+            Decision::Move(to, start) => {
+                walker.source = Source::File(to);
+                walker.start = start;
             }
         }
     }
-    let mut found: Vec<FileId> = Vec::new();
-    let mut found_set: HashSet<FileId> = HashSet::new();
-    for (file, start) in states {
-        let file = walk_declared_id(ctx, decls, file, start, segments, tail.as_deref_mut());
-        if let Some(file) = file.filter(|file| found_set.insert(*file)) {
-            found.push(file);
+}
+
+fn extend_finals(trie: &mut WalkTrie, base: &Finals, mut added: Vec<(usize, FileId)>) -> Finals {
+    if added.is_empty() {
+        return Rc::clone(base);
+    }
+    added.sort_by_key(|(order, _)| *order);
+    let key = (base.id, added);
+    if let Some(known) = trie.sets.get(&key) {
+        return Rc::clone(known);
+    }
+    let mut pairs: Vec<(usize, FileId)> = Vec::with_capacity(base.pairs.len() + key.1.len());
+    let mut left = base.pairs.iter().peekable();
+    let mut right = key.1.iter().peekable();
+    loop {
+        let take_left = match (left.peek(), right.peek()) {
+            (Some(l), Some(r)) => l.0 <= r.0,
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+            (None, None) => break,
+        };
+        pairs.extend(if take_left { left.next() } else { right.next() }.copied());
+    }
+    let mut seen: HashSet<FileId> = HashSet::new();
+    let files = pairs
+        .iter()
+        .map(|(_, file)| *file)
+        .filter(|file| seen.insert(*file))
+        .collect();
+    trie.count += 1;
+    let set = Rc::new(FinalSet {
+        id: trie.count,
+        pairs,
+        files: Rc::new(files),
+    });
+    trie.sets.insert(key, Rc::clone(&set));
+    set
+}
+
+fn settle(
+    ctx: &ReducerContext<'_>,
+    decls: &mut Declarations,
+    trie: &mut WalkTrie,
+    lists: &[Candidates],
+    walkers: impl IntoIterator<Item = Walker>,
+    base: &Finals,
+    segments: &[&str],
+) -> WalkNode {
+    let mut finals: Vec<(usize, FileId)> = Vec::new();
+    let mut unreadable: Vec<(usize, FileId)> = Vec::new();
+    let mut live: Vec<Walker> = Vec::new();
+    let mut known: HashSet<(usize, usize)> = HashSet::new();
+    let mut by_state: HashMap<(FileId, usize), usize> = HashMap::new();
+    for walker in walkers {
+        match move_walker(ctx, decls, lists, walker, segments, false) {
+            Moved::Final(file) => finals.push((walker.order, file)),
+            Moved::Unreadable(file) => unreadable.push((walker.order, file)),
+            Moved::Live(next) => match next.source {
+                Source::File(file) => match by_state.entry((file, next.start)) {
+                    Entry::Vacant(slot) => {
+                        slot.insert(live.len());
+                        live.push(next);
+                    }
+                    Entry::Occupied(slot) => {
+                        let kept = &mut live[*slot.get()];
+                        kept.order = kept.order.min(next.order);
+                    }
+                },
+                Source::Head(index) => {
+                    if known.insert((index, next.start)) {
+                        live.push(next);
+                    }
+                }
+            },
+            Moved::Dropped => {}
         }
     }
-    Rc::new(found)
+    WalkNode {
+        live,
+        finals: extend_finals(trie, base, finals),
+        unreadable,
+        children: HashMap::new(),
+    }
+}
+
+fn walk_trie(
+    ctx: &ReducerContext<'_>,
+    decls: &mut Declarations,
+    trie: &mut WalkTrie,
+    heads: &GroupHeads,
+    group: usize,
+    segments: &[&str],
+) -> Rc<Vec<FileId>> {
+    let lists: &[Candidates] = heads
+        .by_first
+        .get(segments[0])
+        .map_or(&[], |lists| lists.as_slice());
+    let root_key = (group, segments[0].to_owned());
+    let mut at = match trie.roots.get(&root_key) {
+        Some(&node) => node,
+        None => {
+            let walkers = (0..lists.len()).map(|index| Walker {
+                order: index,
+                source: Source::Head(index),
+                start: 0,
+            });
+            let empty: Finals = Rc::new(FinalSet {
+                id: 0,
+                pairs: Vec::new(),
+                files: Rc::new(Vec::new()),
+            });
+            let node = settle(ctx, decls, trie, lists, walkers, &empty, &segments[..1]);
+            trie.nodes.push(node);
+            trie.roots.insert(root_key, trie.nodes.len() - 1);
+            trie.nodes.len() - 1
+        }
+    };
+    for depth in 1..segments.len() {
+        if trie.nodes[at].live.is_empty() {
+            return Rc::clone(&trie.nodes[at].finals.files);
+        }
+        at = match trie.nodes[at].children.get(segments[depth]) {
+            Some(&child) => child,
+            None => {
+                let live = trie.nodes[at].live.clone();
+                let base = Rc::clone(&trie.nodes[at].finals);
+                let node = settle(ctx, decls, trie, lists, live, &base, &segments[..=depth]);
+                trie.nodes.push(node);
+                let child = trie.nodes.len() - 1;
+                trie.nodes[at]
+                    .children
+                    .insert(segments[depth].to_owned(), child);
+                child
+            }
+        };
+    }
+    let live = trie.nodes[at].live.clone();
+    let base = Rc::clone(&trie.nodes[at].finals);
+    let mut finals: Vec<(usize, FileId)> = trie.nodes[at].unreadable.clone();
+    for walker in &live {
+        match move_walker(ctx, decls, lists, *walker, segments, true) {
+            Moved::Final(file) | Moved::Unreadable(file) => finals.push((walker.order, file)),
+            Moved::Live(_) | Moved::Dropped => {}
+        }
+    }
+    Rc::clone(&extend_finals(trie, &base, finals).files)
 }
 
 struct FastSet {
@@ -1002,43 +1169,6 @@ fn declarations_of<'a>(
         entry.insert(FileDecls { by_first, shape });
     }
     decls.files.get(&file)
-}
-
-fn pick_declared<'a>(
-    candidates: &'a [(Vec<String>, FileId)],
-    rest: &[&str],
-) -> Option<&'a (Vec<String>, FileId)> {
-    candidates.iter().find(|(declared, _)| {
-        declared.len() <= rest.len() && declared.iter().zip(rest).all(|(left, right)| left == right)
-    })
-}
-
-fn walk_declared_id(
-    ctx: &ReducerContext<'_>,
-    decls: &mut Declarations,
-    mut current: FileId,
-    mut start: usize,
-    segments: &[&str],
-    mut tail: Option<&mut NextNames>,
-) -> Option<FileId> {
-    while start < segments.len() {
-        let decl = declarations_of(ctx, decls, current)?;
-        let rest = &segments[start..];
-        let candidates = decl.by_first.get(rest[0]);
-        if let (Some(tail), Some(candidates)) = (tail.as_deref_mut(), candidates) {
-            tail.candidates(candidates, rest);
-        }
-        let next = candidates.and_then(|candidates| pick_declared(candidates, rest));
-        let Some((declared, to)) = next else {
-            return Some(current);
-        };
-        current = *to;
-        start += declared.len();
-    }
-    if let Some(tail) = tail {
-        tail.end(declarations_of(ctx, decls, current)?);
-    }
-    Some(current)
 }
 
 fn item_owners(
