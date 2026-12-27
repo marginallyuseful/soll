@@ -2551,6 +2551,33 @@ fn rust_crate_path_in_a_test_target_lists_the_edge_of_main_before_the_edge_of_th
     );
 }
 
+#[test]
+fn rust_crate_path_in_a_target_of_an_excluded_package_keeps_the_edge_of_main_and_adds_the_edge_of_the_target(
+) {
+    let mut files = suite("extra/tests/suite", SUITE_USER_WITH_USE);
+    files.push(("extra/Cargo.toml".to_string(), EXCLUDED_MANIFEST));
+    files.push(("extra/src/lib.rs".to_string(), "pub mod helper;\n"));
+    files.push((
+        "extra/src/helper.rs".to_string(),
+        "pub fn h() -> i32 {\n    2\n}\n",
+    ));
+    let mut overrides = with_files(&files);
+    overrides.push((
+        "Cargo.toml",
+        "[workspace]\nresolver = \"2\"\nmembers = [\"basec\", \"appa\"]\nexclude = [\"extra\"]\n",
+    ));
+    let repo = workspace(&overrides);
+    let targets = edge_targets(repo.path(), "extra/tests/suite/user.rs");
+    assert_eq!(
+        targets,
+        ["extra/src/helper.rs", "extra/tests/suite/helper.rs"],
+        "edges of extra/tests/suite/user.rs"
+    );
+}
+
+const EXCLUDED_MANIFEST: &str =
+    "[package]\nname = \"extra\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+
 const BOTH_RULES_OVERRIDES: [(&str, &str); 7] = [
     (
         "appa/src/lib.rs",
