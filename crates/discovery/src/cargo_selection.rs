@@ -1805,13 +1805,23 @@ fn lock_findings(
                     && member_names.contains(&old.name)
                     && old.version != new.version;
                 let version_differs = old.version != new.version && !member_version_only;
-                if old.checksum != new.checksum
-                    || version_differs
-                    || dep_keys(&graphs.base, old) != dep_keys(&graphs.head, new)
-                {
+                let (old_deps, new_deps) = (dep_keys(&graphs.base, old), dep_keys(&graphs.head, new));
+                if old.checksum != new.checksum || version_differs || old_deps != new_deps {
                     changed.insert(old.name.clone());
                     base_starts.push(old_index);
                     head_starts.push(new_index);
+                    if old.source.is_none() && !member_names.contains(&old.name) {
+                        base_starts.extend(
+                            old.deps
+                                .iter()
+                                .filter(|&&dep| !new_deps.contains(&graphs.base.nodes[dep].key)),
+                        );
+                        head_starts.extend(
+                            new.deps
+                                .iter()
+                                .filter(|&&dep| !old_deps.contains(&graphs.head.nodes[dep].key)),
+                        );
+                    }
                 }
             }
         }
