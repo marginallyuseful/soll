@@ -130,7 +130,7 @@ fn a_deleted_member_that_turned_the_default_features_on_selects_the_users() {
         lock(&[("other", "0.1.0", &["x"]), ("x", "0.1.0", &[])]),
     );
     head.remove("a/Cargo.toml");
-    assert_eq!(selected(&base, &head)["other"], true);
+    assert!(selected(&base, &head)["other"]);
 }
 
 #[test]
@@ -141,7 +141,7 @@ fn a_dropped_optional_dependency_that_a_default_feature_enabled_selects_the_user
             "[features]\ndefault = [\"x\"]\n{}",
             dependencies("x = { path = \"../x\", features = [\"f\"], optional = true }")
         ),
-        root.clone(),
+        root,
         lock(&[
             ("a", "0.1.0", &["x"]),
             ("other", "0.1.0", &["x"]),
@@ -158,7 +158,7 @@ fn a_dropped_optional_dependency_that_a_default_feature_enabled_selects_the_user
             ("x", "0.1.0", &[]),
         ]),
     );
-    assert_eq!(selected(&base, &head)["other"], true);
+    assert!(selected(&base, &head)["other"]);
 }
 
 #[test]
@@ -189,7 +189,7 @@ fn an_excluded_path_package_that_drops_its_line_selects_the_users() {
             ("x", "0.1.0", &[]),
         ]),
     );
-    assert_eq!(selected(&base, &head)["other"], true);
+    assert!(selected(&base, &head)["other"]);
 }
 
 #[test]
@@ -214,7 +214,7 @@ fn an_excluded_path_package_that_drops_only_a_feature_selects_the_users() {
         "mid/Cargo.toml".into(),
         package("mid", "0.1.0", &dependencies("x = { path = \"../x\" }")),
     );
-    assert_eq!(selected(&base, &head)["other"], true);
+    assert!(selected(&base, &head)["other"]);
 }
 
 #[test]
@@ -256,7 +256,7 @@ fn two_versions_of_the_crate_select_the_users_when_one_line_goes() {
             ("x", "2.0.0", &[]),
         ]),
     );
-    assert_eq!(selected(&base, &head)["other"], true);
+    assert!(selected(&base, &head)["other"]);
 }
 
 #[test]
@@ -282,6 +282,6 @@ fn a_dropped_line_stays_narrow_when_another_member_requests_the_same_features() 
         package("a", "0.1.0", &dependencies(X_LINE)),
     );
     let found = selected(&base, &head);
-    assert_eq!(found["a"], true);
-    assert_eq!(found["other"], false);
+    assert!(found["a"]);
+    assert!(!found["other"]);
 }
