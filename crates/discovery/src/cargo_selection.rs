@@ -539,10 +539,7 @@ struct Declared {
     plain: bool,
 }
 
-fn declarations(
-    manifest: &Table,
-    workspace_dependencies: &Table,
-) -> BTreeMap<String, Declared> {
+fn declarations(manifest: &Table, workspace_dependencies: &Table) -> BTreeMap<String, Declared> {
     let mut found = BTreeMap::new();
     for (table_name, table) in dependency_tables(manifest) {
         for (key, value) in table {
@@ -669,9 +666,7 @@ struct Request {
     source: Vec<Option<Value>>,
 }
 
-const SOURCE_KEYS: [&str; 7] = [
-    "path", "git", "branch", "tag", "rev", "registry", "package",
-];
+const SOURCE_KEYS: [&str; 7] = ["path", "git", "branch", "tag", "rev", "registry", "package"];
 
 impl Request {
     fn of(value: &Value, shared: Option<&Value>) -> Request {
@@ -691,9 +686,7 @@ impl Request {
             .collect();
         let own = flag(Some(value));
         let default = match shared {
-            Some(shared) => {
-                !flag(Some(shared)).contains(&Some(false)) || own.contains(&Some(true))
-            }
+            Some(shared) => !flag(Some(shared)).contains(&Some(false)) || own.contains(&Some(true)),
             None => !own.contains(&Some(false)),
         };
         let origin = shared.unwrap_or(value);
@@ -795,7 +788,12 @@ fn diff_dependency_declarations(
                 .map(|other| &other.request)
                 .collect();
             if declarations_context.locked
-                && view.is_covered(&declared.name, declared.class, &requests, declarations_context)
+                && view.is_covered(
+                    &declared.name,
+                    declared.class,
+                    &requests,
+                    declarations_context,
+                )
             {
                 starts.stable.insert(declared.name.clone());
                 continue;
@@ -932,7 +930,9 @@ impl WorkspaceView<'_> {
             return false;
         };
         declarations.unchanged_alone(name)
-            && requests.iter().all(|request| request.source == first.source)
+            && requests
+                .iter()
+                .all(|request| request.source == first.source)
             && self
                 .workspace
                 .kept(
@@ -1706,8 +1706,7 @@ impl Workspace<'_> {
                 .iter()
                 .flat_map(|name| graph.named(name).iter().copied())
                 .collect();
-            let local_starts: Vec<usize> =
-                local
+            let local_starts: Vec<usize> = local
                 .iter()
                 .flat_map(|name| graph.named(name).iter().copied())
                 .collect();
@@ -1805,7 +1804,8 @@ fn lock_findings(
                     && member_names.contains(&old.name)
                     && old.version != new.version;
                 let version_differs = old.version != new.version && !member_version_only;
-                let (old_deps, new_deps) = (dep_keys(&graphs.base, old), dep_keys(&graphs.head, new));
+                let (old_deps, new_deps) =
+                    (dep_keys(&graphs.base, old), dep_keys(&graphs.head, new));
                 if old.checksum != new.checksum || version_differs || old_deps != new_deps {
                     changed.insert(old.name.clone());
                     base_starts.push(old_index);
