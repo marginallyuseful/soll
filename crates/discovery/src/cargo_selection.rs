@@ -567,15 +567,20 @@ fn declared_paths(manifest: &Table, workspace_dependencies: &Table) -> Vec<(bool
         .collect()
 }
 
-struct Declared {
-    value: Value,
+struct Declared<'a> {
+    value: &'a Value,
     name: String,
     class: Class,
     request: Request,
     plain: bool,
 }
 
-fn declare(table_name: &str, key: &str, value: &Value, workspace_dependencies: &Table) -> Declared {
+fn declare<'a>(
+    table_name: &str,
+    key: &str,
+    value: &'a Value,
+    workspace_dependencies: &Table,
+) -> Declared<'a> {
     let inherits = value.get("workspace").and_then(Value::as_bool) == Some(true);
     let shared = if inherits {
         workspace_dependencies.get(key)
@@ -587,7 +592,7 @@ fn declare(table_name: &str, key: &str, value: &Value, workspace_dependencies: &
         .flatten()
         .any(|source| source.get("optional").and_then(Value::as_bool) == Some(true));
     Declared {
-        value: value.clone(),
+        value,
         name: dependency_name(key, value, workspace_dependencies),
         class: class_of(table_name),
         request: Request::of(value, shared),
@@ -599,7 +604,10 @@ fn declare(table_name: &str, key: &str, value: &Value, workspace_dependencies: &
     }
 }
 
-fn declarations(manifest: &Table, workspace_dependencies: &Table) -> BTreeMap<String, Declared> {
+fn declarations<'a>(
+    manifest: &'a Table,
+    workspace_dependencies: &Table,
+) -> BTreeMap<String, Declared<'a>> {
     let mut found = BTreeMap::new();
     for (table_name, table) in dependency_tables(manifest) {
         for (key, value) in table {
@@ -832,8 +840,8 @@ fn diff_dependency_declarations(
         starts.declaration_seen = true;
         starts.spreading_declaration |= !is_dev_declaration(key);
         let forwarding = feature_declaration_changed(
-            old.map(|declared| &declared.value),
-            new.map(|declared| &declared.value),
+            old.map(|declared| declared.value),
+            new.map(|declared| declared.value),
         );
         for declared in old.into_iter().chain(new) {
             let requests: Vec<&Request> = old
@@ -1451,6 +1459,14 @@ impl WorkspaceGraphs {
         let (base, head) = (self.base.named(name), self.head.named(name));
         if base.is_empty() || head.is_empty() {
             return false;
+        }
+        if let ([old], [new]) = (base, head) {
+            let (old, new) = (&self.base.nodes[*old], &self.head.nodes[*new]);
+            if (&old.version, &old.source, &old.checksum)
+                != (&new.version, &new.source, &new.checksum)
+            {
+                return false;
+            }
         }
         self.base.closure_entries(base) == self.head.closure_entries(head)
     }
