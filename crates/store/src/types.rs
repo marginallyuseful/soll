@@ -199,7 +199,14 @@ use serde::{Deserialize, Serialize};
 ///   `fn` or `impl` item in the argument of a macro. A `use` in such an argument has an edge to
 ///   the file that defines the imported item, next to the edge of main. FACTS_EXTRACTION_VERSION
 ///   is 40. Facts and graphs of v96 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 97;
+/// - v99: A Rust file module in an inline module that has a `#[path]` attribute has an edge to its
+///   file, and a crate path through a `#[path]` module also has an edge to the file of that
+///   module when a file at the default place exists. The `rust.kind` and `rust.path_override`
+///   keys of such a module carry the path in the segment of the inline module, so
+///   FACTS_EXTRACTION_VERSION is 42. Such a path also has an edge to each cfg variant of a `#[path]`
+///   module and to each file below the first `#[path]` module. Facts and graphs of v97 are
+///   discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 99;
 
 /// A single key-value annotation entry in the cached format.
 ///

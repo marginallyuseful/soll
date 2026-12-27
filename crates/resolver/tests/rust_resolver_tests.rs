@@ -234,6 +234,33 @@ mod rust_resolver {
         );
     }
 
+    #[test]
+    fn mod_decl_in_inline_path_module_of_regular_file_uses_the_path_from_the_file_folder() {
+        let mut vfs = MemoryFs::new();
+        vfs.add_file("/repo/src/foo.rs", "");
+        vfs.add_file("/repo/src/custom/leaf.rs", "pub fn helper() {}");
+        vfs.add_file("/repo/src/foo/inline/leaf.rs", "pub fn helper() {}");
+
+        let resolver = make_resolver("/repo/src/lib.rs", "/repo/src");
+        let mut interner = Interner::new();
+
+        let result = resolver
+            .resolve_with_kind(
+                "mod inline@custom::leaf",
+                Path::new("/repo/src/foo.rs"),
+                RustImportKind::ModDeclaration,
+                None,
+                &mut interner,
+                &vfs,
+            )
+            .expect("should resolve");
+
+        assert_eq!(
+            resolved_path(result),
+            PathBuf::from("/repo/src/custom/leaf.rs")
+        );
+    }
+
     // ──────────────────────────────────────────────────────
     // ModDeclaration — from mod.rs (module dir = parent dir)
     // ──────────────────────────────────────────────────────
