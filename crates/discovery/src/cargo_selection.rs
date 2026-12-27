@@ -476,26 +476,31 @@ impl Graph {
         self.by_name.get(name).map_or(&[], Vec::as_slice)
     }
 
-    fn closure_entries(&self, starts: &[usize]) -> BTreeSet<String> {
-        self.below(starts)
-            .into_iter()
-            .map(|index| {
-                let node = &self.nodes[index];
-                let edges: Vec<&str> = node
-                    .deps
-                    .iter()
-                    .map(|&dep| self.nodes[dep].key.as_str())
-                    .collect();
-                format!(
-                    "{}|{}|{:?}|{:?}|{}",
-                    node.name,
-                    node.version,
-                    node.source,
-                    node.checksum,
-                    edges.join(",")
-                )
-            })
-            .collect()
+    fn key_index(&self) -> Option<HashMap<&str, usize>> {
+        let mut found = HashMap::new();
+        for (index, node) in self.nodes.iter().enumerate() {
+            if found.insert(node.key.as_str(), index).is_some() {
+                return None;
+            }
+        }
+        Some(found)
+    }
+
+    fn fingerprint(&self, index: usize, member: bool) -> String {
+        let node = &self.nodes[index];
+        let mut deps: Vec<&str> = node
+            .deps
+            .iter()
+            .map(|&dep| self.nodes[dep].key.as_str())
+            .collect();
+        deps.sort_unstable();
+        let version = if member { "" } else { node.version.as_str() };
+        format!(
+            "{version}|{:?}|{:?}|{}",
+            node.source,
+            node.checksum,
+            deps.join(",")
+        )
     }
 
     fn below(&self, starts: &[usize]) -> BTreeSet<usize> {
@@ -642,37 +647,12 @@ fn declared_paths(manifest: &Table, workspace_dependencies: &Table) -> Vec<(bool
 struct Declared<'a> {
     value: &'a Value,
     name: String,
-    class: Class,
-    request: Request,
-    plain: bool,
 }
 
-fn declare<'a>(
-    table_name: &str,
-    key: &str,
-    value: &'a Value,
-    workspace_dependencies: &Table,
-) -> Declared<'a> {
-    let inherits = value.get("workspace").and_then(Value::as_bool) == Some(true);
-    let shared = if inherits {
-        workspace_dependencies.get(key)
-    } else {
-        None
-    };
-    let optional = [Some(value), shared]
-        .into_iter()
-        .flatten()
-        .any(|source| source.get("optional").and_then(Value::as_bool) == Some(true));
+fn declare<'a>(key: &str, value: &'a Value, workspace_dependencies: &Table) -> Declared<'a> {
     Declared {
         value,
         name: dependency_name(key, value, workspace_dependencies),
-        class: class_of(table_name),
-        request: Request::of(value, shared),
-        plain: !optional
-            && matches!(
-                table_name,
-                "dependencies" | "dev-dependencies" | "build-dependencies"
-            ),
     }
 }
 
@@ -685,7 +665,7 @@ fn declarations<'a>(
         for (key, value) in table {
             found.insert(
                 format!("{table_name}.{key}"),
-                declare(&table_name, key, value, workspace_dependencies),
+                declare(key, value, workspace_dependencies),
             );
         }
     }
@@ -712,7 +692,6 @@ fn entry_dependency_names(entries: &[&Value]) -> BTreeSet<String> {
 #[derive(Default)]
 struct Starts {
     dependencies: BTreeSet<String>,
-    stable: BTreeSet<String>,
     forwarding: BTreeSet<String>,
     declaring: BTreeSet<String>,
     local: BTreeSet<String>,
@@ -757,91 +736,12 @@ struct Declarations<'a> {
 }
 
 impl Declarations<'_> {
-    fn locked(&self) -> bool {
-        self.workspace
-            .graphs()
-            .as_ref()
-            .is_ok_and(|graphs| graphs.base.from_lock && graphs.head.from_lock)
+    fn no_effect(&self, name: &str) -> bool {
+        self.workspace.no_effect(name)
     }
-
-    fn closure_unchanged(&self, name: &str) -> bool {
-        self.workspace
-            .graphs()
-            .as_ref()
-            .is_ok_and(|graphs| graphs.closure_unchanged(name))
-    }
-
-    fn unchanged_alone(&self, name: &str) -> bool {
-        self.workspace.graphs().as_ref().is_ok_and(|graphs| {
-            graphs.base.named(name).len() == 1
-                && graphs.head.named(name).len() == 1
-                && graphs.closure_unchanged(name)
-        })
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Class {
-    Normal,
-    Dev,
-    Build,
-}
-
-#[derive(Clone, PartialEq)]
-struct Request {
-    features: BTreeSet<String>,
-    default: bool,
-    source: Vec<Option<Value>>,
 }
 
 const SOURCE_KEYS: [&str; 7] = ["path", "git", "branch", "tag", "rev", "registry", "package"];
-
-impl Request {
-    fn of(value: &Value, shared: Option<&Value>) -> Request {
-        let flag = |value: Option<&Value>| {
-            ["default-features", "default_features"]
-                .into_iter()
-                .map(|key| value.and_then(|v| v.get(key)?.as_bool()))
-                .collect::<Vec<_>>()
-        };
-        let features = [Some(value), shared]
-            .into_iter()
-            .flatten()
-            .filter_map(|source| source.get("features")?.as_array())
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_string)
-            .collect();
-        let own = flag(Some(value));
-        let default = match shared {
-            Some(shared) => !flag(Some(shared)).contains(&Some(false)) || own.contains(&Some(true)),
-            None => !own.contains(&Some(false)),
-        };
-        let origin = shared.unwrap_or(value);
-        Request {
-            features,
-            default,
-            source: SOURCE_KEYS
-                .iter()
-                .map(|key| origin.get(key).cloned())
-                .collect(),
-        }
-    }
-
-    fn covers(&self, other: &Request) -> bool {
-        other.features.is_subset(&self.features) && (self.default || !other.default)
-    }
-}
-
-fn class_of(table_name: &str) -> Class {
-    if table_name.ends_with("build-dependencies") {
-        Class::Build
-    } else if table_name.ends_with("dev-dependencies") {
-        Class::Dev
-    } else {
-        Class::Normal
-    }
-}
 
 fn feature_view(value: &Value) -> Vec<Option<&Value>> {
     let table = value.as_table();
@@ -884,7 +784,6 @@ fn dev_only_names(manifest: &Table, workspace_dependencies: &Table) -> BTreeSet<
 fn diff_dependency_declarations(
     base: &Table,
     head: &Table,
-    view: &WorkspaceView,
     declarations_context: &Declarations,
     starts: &mut Starts,
 ) {
@@ -903,7 +802,7 @@ fn diff_dependency_declarations(
                 continue;
             }
             if only_requirement_differs(old.value, new.value)
-                && declarations_context.closure_unchanged(&new.name)
+                && declarations_context.no_effect(&new.name)
             {
                 starts.declaration_skipped = true;
                 continue;
@@ -916,23 +815,6 @@ fn diff_dependency_declarations(
             new.map(|declared| declared.value),
         );
         for declared in old.into_iter().chain(new) {
-            let requests: Vec<&Request> = old
-                .into_iter()
-                .chain(new)
-                .filter(|other| other.name == declared.name)
-                .map(|other| &other.request)
-                .collect();
-            if declarations_context.locked()
-                && view.is_covered(
-                    &declared.name,
-                    declared.class,
-                    &requests,
-                    declarations_context,
-                )
-            {
-                starts.stable.insert(declared.name.clone());
-                continue;
-            }
             starts.dependencies.insert(declared.name.clone());
             if forwarding {
                 starts.forwarding.insert(declared.name.clone());
@@ -961,7 +843,7 @@ fn diff_workspace_dependencies(
         }
         if let (Some(old), Some(new)) = (base.get(key), head.get(key)) {
             if only_requirement_differs(old, new)
-                && declarations.closure_unchanged(&dependency_name(key, new, &Table::new()))
+                && declarations.no_effect(&dependency_name(key, new, &Table::new()))
             {
                 continue;
             }
@@ -1070,34 +952,6 @@ impl WorkspaceView<'_> {
             self.ctx.base(&path)
         };
         text?.parse::<Table>().ok()
-    }
-
-    fn is_covered(
-        &self,
-        name: &str,
-        class: Class,
-        requests: &[&Request],
-        declarations: &Declarations,
-    ) -> bool {
-        let Some(first) = requests.first() else {
-            return false;
-        };
-        declarations.unchanged_alone(name)
-            && requests
-                .iter()
-                .all(|request| request.source == first.source)
-            && self
-                .workspace
-                .kept(
-                    name,
-                    declarations.base_workspace_dependencies,
-                    declarations.head_workspace_dependencies,
-                )
-                .iter()
-                .any(|(kept_class, kept_request)| {
-                    *kept_class == class
-                        && requests.iter().all(|request| kept_request.covers(request))
-                })
     }
 
     fn inherited_keys(&self) -> BTreeSet<String> {
@@ -1407,7 +1261,7 @@ fn diff_manifest(
             }
             "dependencies" | "dev-dependencies" | "build-dependencies" | "dev_dependencies"
             | "build_dependencies" | "target" => {
-                diff_dependency_declarations(base, head, view, declarations_context, starts);
+                diff_dependency_declarations(base, head, declarations_context, starts);
                 starts.declarations_changed |=
                     starts.declaration_seen || !starts.declaration_skipped;
             }
@@ -1529,7 +1383,7 @@ fn diff_members(
                     } else {
                         (manifest, &empty)
                     };
-                    diff_dependency_declarations(old, new, view, declarations, starts);
+                    diff_dependency_declarations(old, new, declarations, starts);
                     diff_features(old, new, &name, starts);
                 }
                 if added {
@@ -1548,25 +1402,60 @@ struct WorkspaceGraphs {
     head: Graph,
 }
 
-impl WorkspaceGraphs {
-    fn closure_unchanged(&self, name: &str) -> bool {
-        if !self.base.from_lock || !self.head.from_lock {
-            return false;
+struct Stability {
+    affected: BTreeSet<String>,
+}
+
+fn requests_by_name(manifest: &Table, shared: &Table) -> HashMap<String, BTreeSet<String>> {
+    let proc_macro = manifest
+        .get("lib")
+        .and_then(|lib| lib.get("proc-macro").or_else(|| lib.get("proc_macro")))
+        .and_then(Value::as_bool)
+        == Some(true);
+    let mut found: HashMap<String, BTreeSet<String>> = HashMap::new();
+    let mut names_of_key: HashMap<&str, String> = HashMap::new();
+    for (table_name, table) in dependency_tables(manifest) {
+        for (key, value) in table {
+            let name = dependency_name(key, value, shared);
+            let inherited = (value.get("workspace").and_then(Value::as_bool) == Some(true))
+                .then(|| shared.get(key))
+                .flatten();
+            let signature = format!(
+                "{table_name}|{:?}|{:?}|{:?}|{:?}|{proc_macro}",
+                feature_view(value),
+                inherited.map(feature_view),
+                value.get("optional"),
+                inherited.and_then(|value| value.get("optional")),
+            );
+            found.entry(name.clone()).or_default().insert(signature);
+            names_of_key.insert(key, name);
         }
-        let (base, head) = (self.base.named(name), self.head.named(name));
-        if base.is_empty() || head.is_empty() {
-            return false;
-        }
-        if let ([old], [new]) = (base, head) {
-            let (old, new) = (&self.base.nodes[*old], &self.head.nodes[*new]);
-            if (&old.version, &old.source, &old.checksum)
-                != (&new.version, &new.source, &new.checksum)
+    }
+    if let Some(features) = manifest.get("features").and_then(Value::as_table) {
+        for (feature, list) in features {
+            for item in list
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
             {
-                return false;
+                let key = item
+                    .strip_prefix("dep:")
+                    .or_else(|| {
+                        item.split_once('/')
+                            .map(|(key, _)| key.trim_end_matches('?'))
+                    })
+                    .unwrap_or(item);
+                if let Some(name) = names_of_key.get(key) {
+                    found
+                        .entry(name.clone())
+                        .or_default()
+                        .insert(format!("feature {feature} {item}"));
+                }
             }
         }
-        self.base.closure_entries(base) == self.head.closure_entries(head)
     }
+    found
 }
 
 struct Workspace<'a> {
@@ -1583,6 +1472,7 @@ struct Workspace<'a> {
     member_names: OnceCell<BTreeSet<String>>,
     shared_readers: OnceCell<(BTreeSet<PathBuf>, BTreeSet<String>)>,
     lock_graphs: OnceCell<Result<WorkspaceGraphs, String>>,
+    stability: OnceCell<Option<Stability>>,
 }
 
 impl Workspace<'_> {
@@ -1635,41 +1525,6 @@ impl Workspace<'_> {
                 .filter_map(|dir| self.table_at(side, dir))
                 .collect()
         })
-    }
-
-    fn kept(
-        &self,
-        name: &str,
-        base_workspace_dependencies: &Table,
-        head_workspace_dependencies: &Table,
-    ) -> Vec<(Class, Request)> {
-        let plain = |side: Side, shared: &Table| {
-            let mut found = HashMap::new();
-            for manifest in self.manifests(side) {
-                let member = package_name(manifest).unwrap_or_default();
-                for (table_name, table) in dependency_tables(manifest) {
-                    for (key, value) in table {
-                        if dependency_name_ref(key, value, shared) != name {
-                            continue;
-                        }
-                        let declared = declare(&table_name, key, value, shared);
-                        if declared.plain {
-                            found.insert(
-                                (member.clone(), format!("{table_name}.{key}")),
-                                (declared.class, declared.request),
-                            );
-                        }
-                    }
-                }
-            }
-            found
-        };
-        let head = plain(Side::Head, head_workspace_dependencies);
-        plain(Side::Base, base_workspace_dependencies)
-            .into_iter()
-            .filter(|(id, entry)| head.get(id) == Some(entry))
-            .map(|(_, entry)| entry)
-            .collect()
     }
 
     fn members_with_path_dependents(&self) -> Option<BTreeSet<PathBuf>> {
@@ -1906,6 +1761,95 @@ impl Workspace<'_> {
         })
     }
 
+    fn stability(&self) -> Option<&Stability> {
+        self.stability
+            .get_or_init(|| self.compute_stability())
+            .as_ref()
+    }
+
+    fn compute_stability(&self) -> Option<Stability> {
+        let graphs = self.graphs().as_ref().ok()?;
+        if !graphs.base.from_lock || !graphs.head.from_lock {
+            return None;
+        }
+        let sides = [(Side::Base, &graphs.base), (Side::Head, &graphs.head)];
+        let index = [graphs.base.key_index()?, graphs.head.key_index()?];
+        let requests: Vec<HashMap<String, HashMap<String, BTreeSet<String>>>> = sides
+            .iter()
+            .map(|(side, _)| {
+                let shared = self.workspace_dependencies(*side);
+                self.manifests(*side)
+                    .iter()
+                    .filter_map(|table| {
+                        Some((package_name(table)?, requests_by_name(table, shared)))
+                    })
+                    .collect()
+            })
+            .collect();
+        let is_member = |side: usize, graph: &Graph, node: usize| {
+            let node = &graph.nodes[node];
+            node.source.is_none() && requests[side].contains_key(&node.name)
+        };
+        let requested = |side: usize, node: usize| -> BTreeSet<String> {
+            let graph = sides[side].1;
+            let name = &graph.nodes[node].name;
+            let mut found = BTreeSet::new();
+            for &requester in &graph.reverse[node] {
+                let entry = &graph.nodes[requester];
+                if is_member(side, graph, requester) {
+                    found.insert(entry.key.clone());
+                    for signature in requests[side][&entry.name].get(name).into_iter().flatten() {
+                        found.insert(format!("{}|{signature}", entry.key));
+                    }
+                } else {
+                    found.insert(format!(
+                        "{}|{}",
+                        entry.key,
+                        graph.fingerprint(requester, false)
+                    ));
+                }
+            }
+            found
+        };
+        let keys: BTreeSet<&str> = index[0].keys().chain(index[1].keys()).copied().collect();
+        let mut affected: BTreeSet<String> = BTreeSet::new();
+        let mut tainted: [Vec<usize>; 2] = [Vec::new(), Vec::new()];
+        for key in keys {
+            let (Some(&old), Some(&new)) = (index[0].get(key), index[1].get(key)) else {
+                affected.insert(key.to_string());
+                continue;
+            };
+            let member = is_member(0, sides[0].1, old) && is_member(1, sides[1].1, new);
+            if sides[0].1.fingerprint(old, member) != sides[1].1.fingerprint(new, member) {
+                affected.insert(key.to_string());
+            }
+            if requested(0, old) != requested(1, new) {
+                tainted[0].push(old);
+                tainted[1].push(new);
+            }
+        }
+        for (side, (_, graph)) in sides.iter().enumerate() {
+            for node in graph.below(&tainted[side]) {
+                affected.insert(graph.nodes[node].key.clone());
+            }
+        }
+        Some(Stability { affected })
+    }
+
+    fn no_effect(&self, name: &str) -> bool {
+        let (Some(stability), Ok(graphs)) = (self.stability(), self.graphs()) else {
+            return false;
+        };
+        let untouched = |graph: &Graph| {
+            let found = graph.named(name);
+            !found.is_empty()
+                && found
+                    .iter()
+                    .all(|&index| !stability.affected.contains(&graph.nodes[index].key))
+        };
+        untouched(&graphs.base) && untouched(&graphs.head)
+    }
+
     fn dirs_reaching(
         &self,
         graphs: &WorkspaceGraphs,
@@ -2045,6 +1989,19 @@ fn lock_findings(
             head_starts.push(new_index);
         }
     }
+    if let Some(stability) = workspace.stability() {
+        for (graph, starts) in [
+            (&graphs.base, &mut base_starts),
+            (&graphs.head, &mut head_starts),
+        ] {
+            for (index, node) in graph.nodes.iter().enumerate() {
+                if stability.affected.contains(&node.key) {
+                    starts.push(index);
+                    changed.insert(node.name.clone());
+                }
+            }
+        }
+    }
     let mut dirs = graphs.base.member_dirs(
         &graphs.base.reach(&base_starts, &[]).selected,
         &workspace.names,
@@ -2135,6 +2092,7 @@ fn analyze_workspace(
         member_names: OnceCell::new(),
         shared_readers: OnceCell::new(),
         lock_graphs: OnceCell::new(),
+        stability: OnceCell::new(),
     };
     let first = findings.len();
     for path in paths {
@@ -2257,12 +2215,7 @@ fn manifest_findings(workspace: &Workspace, path: &Path, findings: &mut Vec<Carg
             return;
         }
     };
-    for name in starts
-        .dependencies
-        .iter()
-        .chain(&starts.stable)
-        .chain(&starts.patched)
-    {
+    for name in starts.dependencies.iter().chain(&starts.patched) {
         let found = !graphs.base.named(name).is_empty() || !graphs.head.named(name).is_empty();
         if !found {
             findings.push(select_all(
