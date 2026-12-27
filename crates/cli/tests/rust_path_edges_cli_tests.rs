@@ -2435,6 +2435,41 @@ fn rust_use_through_a_path_attribute_module_and_a_target_with_the_same_module_na
 }
 
 #[test]
+fn rust_crate_paths_below_one_module_name_in_two_targets_keep_the_edge_to_each_nested_module() {
+    let overrides = [
+        (
+            "appa/tests/one.rs",
+            "mod common;\n#[path = \"a/h.rs\"]\nmod h;\n",
+        ),
+        (
+            "appa/tests/two.rs",
+            "mod common;\n#[path = \"b/h.rs\"]\nmod h;\n",
+        ),
+        ("appa/tests/a/h.rs", "#[path = \"sa.rs\"]\npub mod sub;\n"),
+        ("appa/tests/a/sa.rs", ""),
+        ("appa/tests/b/h.rs", ""),
+        ("appa/tests/common/mod.rs", "pub mod u;\n"),
+        (
+            "appa/tests/common/u.rs",
+            "use crate::h::sub;\nuse crate::h::other;\n",
+        ),
+    ];
+    let repo = workspace(&overrides);
+    let mut targets = edge_targets(repo.path(), "appa/tests/common/u.rs");
+    targets.retain(|target| target.ends_with(".rs"));
+    targets.sort();
+    assert_eq!(
+        targets,
+        [
+            "appa/tests/a/h.rs",
+            "appa/tests/a/sa.rs",
+            "appa/tests/b/h.rs"
+        ],
+        "edges of appa/tests/common/u.rs"
+    );
+}
+
+#[test]
 fn rust_crate_path_in_a_test_target_lists_the_edge_of_main_before_the_edge_of_the_target() {
     let files = suite("appa/tests/suite", SUITE_USER_WITH_USE);
     let repo = workspace(&with_files(&files));
