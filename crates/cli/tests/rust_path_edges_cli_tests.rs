@@ -2446,6 +2446,51 @@ fn rust_crate_path_in_a_test_target_lists_the_edge_of_main_before_the_edge_of_th
     );
 }
 
+const BOTH_RULES_OVERRIDES: [(&str, &str); 7] = [
+    (
+        "appa/src/lib.rs",
+        "#[cfg(unix)]\n#[path = \"sys_u.rs\"]\nmod sys;\n#[cfg(windows)]\n#[path = \"sys_w.rs\"]\nmod sys;\n\
+         mod uses;\npub mod a;\npub mod helper;\n",
+    ),
+    ("appa/src/sys_u.rs", "pub fn x() {}\n"),
+    ("appa/src/sys_w.rs", "pub fn x() {}\n"),
+    ("appa/src/uses.rs", "use crate::sys::x;\npub fn u() {\n    x();\n}\n"),
+    (
+        "appa/tests/suite/main.rs",
+        "mod outer {\n    #[path = \"inner.rs\"]\n    pub mod b;\n}\nmod uses;\n",
+    ),
+    ("appa/tests/suite/outer/inner.rs", "pub fn x() {}\n"),
+    (
+        "appa/tests/suite/uses.rs",
+        "use crate::outer::b::x;\n#[test]\nfn t() {\n    x();\n}\n",
+    ),
+];
+
+#[test]
+fn rust_cfg_variants_of_the_library_and_an_inline_path_module_of_a_target_both_select_their_users()
+{
+    assert_change_selects_both_tasks(
+        &BOTH_RULES_OVERRIDES,
+        "appa/src/sys_u.rs",
+        "appa/src/uses.rs",
+    );
+    assert_change_selects_both_tasks(
+        &BOTH_RULES_OVERRIDES,
+        "appa/src/sys_w.rs",
+        "appa/src/uses.rs",
+    );
+    assert_change_selects_both_tasks(
+        &BOTH_RULES_OVERRIDES,
+        "appa/tests/suite/outer/inner.rs",
+        "appa/tests/suite/uses.rs",
+    );
+    assert_change_selects_neither_task(
+        &BOTH_RULES_OVERRIDES,
+        "appa/tests/suite/outer/inner.rs",
+        "appa/src/uses.rs",
+    );
+}
+
 #[test]
 fn rust_globs_that_glob_each_other_in_an_item_macro_import_finish_and_select_the_defining_file() {
     let names: Vec<String> = (0..9).map(|i| format!("m{i}")).collect();
