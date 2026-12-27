@@ -10,7 +10,9 @@ use soll_discovery::cargo_dependents::{cargo_dependents, cargo_path_dependencies
 use soll_discovery::cargo_selection::{
     cargo_findings, is_cargo_dependency_file, CargoFinding, CargoSelection,
 };
-use soll_lockfile::manifest::{CargoPackageScope, Deopt, DeoptScope, ManifestKind};
+use soll_lockfile::manifest::{
+    CargoPackageLinks, CargoPackageScope, Deopt, DeoptScope, LazyCargoLinks, ManifestKind,
+};
 use soll_resolver::cargo_targets::cargo_targets;
 
 /// Resolves the set of changed external packages by auto-detecting
@@ -79,25 +81,8 @@ fn with_package_targets(deopts: Vec<Deopt>, root: &Path) -> Vec<Deopt> {
     if !deopts.iter().any(is_cargo) {
         return deopts;
     }
-    let links = cargo_path_dependencies(&root, &OsFs);
-    let packages: std::sync::Arc<Vec<String>> = std::sync::Arc::new(
-        links
-            .iter()
-            .flat_map(|links| links.keys())
-            .filter_map(|dir| {
-                dir.strip_prefix(&root)
-                    .ok()
-                    .map(|path| path.display().to_string())
-            })
-            .filter(|path| !path.is_empty())
-            .collect(),
-    );
-    let relative = |path: &Path| {
-        normalize_path(path)
-            .strip_prefix(&root)
-            .ok()
-            .map(|path| path.display().to_string())
-    };
+    let shared: std::sync::Arc<std::sync::OnceLock<WorkspaceLinks>> =
+        std::sync::Arc::new(std::sync::OnceLock::new());
     deopts
         .into_iter()
         .map(|deopt| {
@@ -109,12 +94,12 @@ fn with_package_targets(deopts: Vec<Deopt>, root: &Path) -> Vec<Deopt> {
             }
             let dir = normalize_path(&root.join(prefix));
             let mut roots = Vec::new();
-            for target in cargo_targets(&dir, &OsFs) {
+            for target in explicit_targets(&dir) {
                 let target_root = normalize_path(&target.root);
                 if target_root.starts_with(&dir) {
                     continue;
                 }
-                match relative(&target_root) {
+                match relative_to(&root, &target_root) {
                     Some(path) => roots.push(path),
                     None => {
                         return Deopt {
@@ -127,22 +112,91 @@ fn with_package_targets(deopts: Vec<Deopt>, root: &Path) -> Vec<Deopt> {
             }
             roots.sort();
             roots.dedup();
-            let dependencies = links
-                .as_ref()
-                .and_then(|links| links.get(&dir))
-                .into_iter()
-                .flatten()
-                .filter_map(|dependency| relative(dependency))
-                .collect();
             let scope = DeoptScope::CargoPackage(CargoPackageScope {
                 prefix: prefix.clone(),
                 roots,
-                dependencies,
-                packages: packages.clone(),
+                links: LazyCargoLinks::new({
+                    let shared = shared.clone();
+                    let root = root.clone();
+                    move || {
+                        package_links(shared.get_or_init(|| workspace_links(&root)), &root, &dir)
+                    }
+                }),
             });
             Deopt { scope, ..deopt }
         })
         .collect()
+}
+
+struct WorkspaceLinks {
+    links: Option<std::collections::HashMap<std::path::PathBuf, Vec<std::path::PathBuf>>>,
+    packages: std::sync::Arc<Vec<String>>,
+}
+
+fn explicit_targets(dir: &Path) -> Vec<soll_resolver::cargo_targets::CargoTarget> {
+    if names_target_path(dir) {
+        cargo_targets(dir, &OsFs)
+    } else {
+        Vec::new()
+    }
+}
+
+fn names_target_path(dir: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(dir.join("Cargo.toml")) else {
+        return true;
+    };
+    let Ok(manifest) = text.parse::<toml::Table>() else {
+        return true;
+    };
+    let has_path = |value: &toml::Value| value.get("path").is_some();
+    let build = manifest
+        .get("package")
+        .and_then(|package| package.get("build"))
+        .is_some_and(|build| build.is_str());
+    build
+        || ["lib", "bin", "test", "bench", "example"]
+            .iter()
+            .filter_map(|kind| manifest.get(*kind))
+            .any(|value| match value.as_array() {
+                Some(entries) => entries.iter().any(has_path),
+                None => has_path(value),
+            })
+}
+
+fn relative_to(root: &Path, path: &Path) -> Option<String> {
+    normalize_path(path)
+        .strip_prefix(root)
+        .ok()
+        .map(|path| path.display().to_string())
+}
+
+fn workspace_links(root: &Path) -> WorkspaceLinks {
+    let links = cargo_path_dependencies(root, &OsFs);
+    let packages = links
+        .iter()
+        .flat_map(|links| links.keys())
+        .filter_map(|dir| relative_to(root, dir))
+        .filter(|path| !path.is_empty())
+        .collect();
+    WorkspaceLinks {
+        links,
+        packages: std::sync::Arc::new(packages),
+    }
+}
+
+fn package_links(shared: &WorkspaceLinks, root: &Path, dir: &Path) -> CargoPackageLinks {
+    let dependencies = shared
+        .links
+        .as_ref()
+        .and_then(|links| links.get(dir))
+        .into_iter()
+        .flatten()
+        .filter_map(|dependency| relative_to(root, dependency))
+        .collect();
+    CargoPackageLinks {
+        dependencies,
+        packages: shared.packages.clone(),
+    }
 }
 
 fn is_deleted_lock(path: &Path, root: &Path) -> bool {

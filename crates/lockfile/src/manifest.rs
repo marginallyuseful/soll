@@ -278,6 +278,54 @@ fn nearest_package_dir(start: &str, is_package_dir: &dyn Fn(&str) -> bool) -> St
     }
 }
 
+/// The links of a Cargo package to the other packages of the workspace.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CargoPackageLinks {
+    /// Folders of the path dependencies of the package. Edges into them are crate uses.
+    pub dependencies: Vec<String>,
+    /// Folders of every Cargo package of the workspace. The files of a folder
+    /// outside the package belong to the nearest of these folders.
+    pub packages: std::sync::Arc<Vec<String>>,
+}
+
+type LinksLoader = Box<dyn Fn() -> CargoPackageLinks + Send + Sync>;
+
+struct LazyLinksInner {
+    cell: std::sync::OnceLock<CargoPackageLinks>,
+    load: LinksLoader,
+}
+
+/// Package links that are computed when the first file outside the folder needs them.
+#[derive(Clone)]
+pub struct LazyCargoLinks(std::sync::Arc<LazyLinksInner>);
+
+impl LazyCargoLinks {
+    pub fn new(load: impl Fn() -> CargoPackageLinks + Send + Sync + 'static) -> Self {
+        Self(std::sync::Arc::new(LazyLinksInner {
+            cell: std::sync::OnceLock::new(),
+            load: Box::new(load),
+        }))
+    }
+
+    pub fn get(&self) -> &CargoPackageLinks {
+        self.0.cell.get_or_init(|| (self.0.load)())
+    }
+}
+
+impl std::fmt::Debug for LazyCargoLinks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LazyCargoLinks")
+    }
+}
+
+impl PartialEq for LazyCargoLinks {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for LazyCargoLinks {}
+
 /// The data of [`DeoptScope::CargoPackage`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CargoPackageScope {
@@ -285,11 +333,7 @@ pub struct CargoPackageScope {
     pub prefix: String,
     /// Target root files that lie outside the folder, relative to the repository root.
     pub roots: Vec<String>,
-    /// Folders of the path dependencies of the package. Edges into them are crate uses.
-    pub dependencies: Vec<String>,
-    /// Folders of every Cargo package of the workspace. The files of a folder
-    /// outside the package belong to the nearest of these folders.
-    pub packages: std::sync::Arc<Vec<String>>,
+    pub links: LazyCargoLinks,
 }
 
 /// The scope of files a conservative deopt covers.

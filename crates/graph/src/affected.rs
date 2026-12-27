@@ -450,15 +450,8 @@ fn cargo_package_seeds(
     package: &soll_lockfile::manifest::CargoPackageScope,
 ) -> Vec<FileId> {
     let prefix = format!("{}/", package.prefix);
-    let root_dependency = package.dependencies.iter().any(|dir| dir.is_empty());
-    let dependencies: Vec<String> = package
-        .dependencies
-        .iter()
-        .filter(|dir| !dir.is_empty())
-        .map(|dir| format!("{dir}/"))
-        .collect();
-    let owner_length = |path: &str| {
-        package
+    let owner_length = |links: &soll_lockfile::manifest::CargoPackageLinks, path: &str| {
+        links
             .packages
             .iter()
             .filter(|dir| {
@@ -477,7 +470,7 @@ fn cargo_package_seeds(
             seeds.push(node.file_id);
         }
     }
-    let node_count = graph.nodes_by_path().count();
+    let node_count = graph.node_count();
     let mut expanded: HashSet<String> = HashSet::new();
     let mut next = 0;
     while next < seeds.len() {
@@ -493,7 +486,8 @@ fn cargo_package_seeds(
         if !from_path.starts_with(&prefix) {
             let directory = from_path.rsplit_once('/').map_or("", |(dir, _)| dir);
             if expanded.insert(directory.to_string()) {
-                let owner = owner_length(from_path);
+                let links = package.links.get();
+                let owner = owner_length(links, from_path);
                 let directory_prefix = if directory.is_empty() {
                     String::new()
                 } else {
@@ -502,7 +496,7 @@ fn cargo_package_seeds(
                 for node in graph.nodes_by_path() {
                     let path = node.path.as_str();
                     if path.starts_with(&directory_prefix)
-                        && owner_length(path) == owner
+                        && owner_length(links, path) == owner
                         && seen.insert(node.file_id)
                     {
                         seeds.push(node.file_id);
@@ -519,11 +513,7 @@ fn cargo_package_seeds(
                 continue;
             };
             let path = target.path.as_str();
-            if dependencies
-                .iter()
-                .any(|dir| path.starts_with(dir.as_str()))
-                || (root_dependency && owner_length(path).is_none())
-            {
+            if !path.starts_with(&prefix) && is_crate_use(package, path) {
                 continue;
             }
             if path.ends_with(".rs") && seen.insert(edge.to) {
@@ -532,4 +522,21 @@ fn cargo_package_seeds(
         }
     }
     seeds
+}
+
+fn is_crate_use(package: &soll_lockfile::manifest::CargoPackageScope, path: &str) -> bool {
+    let links = package.links.get();
+    let owned_by_dependency = links.dependencies.iter().any(|dir| {
+        !dir.is_empty()
+            && path
+                .strip_prefix(dir.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
+    });
+    let root_dependency = links.dependencies.iter().any(|dir| dir.is_empty());
+    owned_by_dependency
+        || (root_dependency
+            && !links.packages.iter().any(|dir| {
+                path.strip_prefix(dir.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+            }))
 }

@@ -1887,7 +1887,7 @@ impl Workspace<'_> {
                 if is_member(side, graph, requester) {
                     found.push(hasher.finish());
                     let declared = member_requests(side, &entry.name).get(name);
-                    let several = declared.is_some()
+                    let several = declared.is_some_and(|requests| requests.len() > 1)
                         && entry
                             .deps
                             .iter()
