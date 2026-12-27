@@ -2347,15 +2347,15 @@ fn manifest_findings(workspace: &Workspace, path: &Path, findings: &mut Vec<Carg
 mod lock_parse_tests {
     use super::*;
 
-    fn through_toml(
-        text: &str,
-    ) -> Vec<(
+    type Row = (
         Option<String>,
         Option<String>,
         Option<String>,
         Option<String>,
         Vec<String>,
-    )> {
+    );
+
+    fn through_toml(text: &str) -> Vec<Row> {
         let file: LockFile = toml::from_str(text).unwrap();
         file.package
             .into_iter()
@@ -2363,17 +2363,7 @@ mod lock_parse_tests {
             .collect()
     }
 
-    fn plain(
-        text: &str,
-    ) -> Option<
-        Vec<(
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            Vec<String>,
-        )>,
-    > {
+    fn plain(text: &str) -> Option<Vec<Row>> {
         plain_lock_entries(text).map(|packages| {
             packages
                 .into_iter()
