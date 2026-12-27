@@ -208,7 +208,10 @@ use serde::{Deserialize, Serialize};
 ///   discarded.
 /// - v101: The version-reader rules of the Cargo selection changed. The number v100 is
 ///   reserved for open pull requests. Graphs of v99 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 101;
+/// - v105: A changed dependency declaration selects all users of the crates with that name.
+///   The numbers v100, v103 and v104 are reserved for open pull requests. Graphs of v101
+///   are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 105;
 
 /// A single key-value annotation entry in the cached format.
 ///
