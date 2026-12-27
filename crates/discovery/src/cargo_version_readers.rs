@@ -682,7 +682,7 @@ fn is_data_literal(
     }
 }
 
-fn normalized(name: &str) -> String {
+pub(crate) fn normalized(name: &str) -> String {
     name.replace('-', "_")
 }
 
@@ -2042,7 +2042,7 @@ pub fn version_readers(
     member_dirs: &[PathBuf],
     manifest: &Table,
     workspace_dependencies: &Table,
-    member_names: &BTreeSet<String>,
+    members: &BTreeSet<String>,
 ) -> VersionReaders {
     let mut readers = VersionReaders::default();
     let build = manifest
@@ -2057,7 +2057,6 @@ pub fn version_readers(
         let reason = format!("{} is a build script", script.display());
         readers.own = Some(reason);
     }
-    let members: BTreeSet<String> = member_names.iter().map(|name| normalized(name)).collect();
     let DependencyNames {
         packages: dependencies,
         roots,

@@ -391,6 +391,7 @@ impl AffectedSet {
     ) -> Vec<&'a soll_lockfile::manifest::Deopt> {
         let mut package_root_cache: HashMap<String, bool> = HashMap::new();
         let mut applied = Vec::new();
+        let mut all_seeds: Vec<FileId> = Vec::new();
         for deopt in deopts {
             if task == SelectionTask::Test && deopt.kind.is_bazel() {
                 continue;
@@ -433,9 +434,10 @@ impl AffectedSet {
                         .collect()
                 }
             };
-            let closure = Self::compute(&seeds, graph, self.task);
-            self.union_extend(closure.all_files().iter().copied());
+            all_seeds.extend(seeds);
         }
+        let closure = Self::compute(&all_seeds, graph, self.task);
+        self.union_extend(closure.all_files().iter().copied());
         applied
     }
 }

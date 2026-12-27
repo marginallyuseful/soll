@@ -11,7 +11,7 @@ use toml::{Table, Value};
 
 use crate::cargo::{cargo_member_dirs, read_manifest};
 use crate::cargo_dependents::{cargo_dependents, override_targets};
-use crate::cargo_version_readers::{version_readers, VersionReaders};
+use crate::cargo_version_readers::{normalized, version_readers, VersionReaders};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CargoSelection {
@@ -1484,6 +1484,7 @@ struct Workspace<'a> {
     parsed: [OnceCell<Vec<Rc<Table>>>; 2],
     shared: [OnceCell<Table>; 2],
     member_names: OnceCell<BTreeSet<String>>,
+    shared_readers: OnceCell<(BTreeSet<PathBuf>, BTreeSet<String>)>,
     lock_graphs: OnceCell<Result<WorkspaceGraphs, String>>,
 }
 
@@ -1600,7 +1601,7 @@ impl Workspace<'_> {
                 &manifest,
                 self.workspace_dependencies(Side::Head),
                 self.member_names
-                    .get_or_init(|| self.names.keys().cloned().collect()),
+                    .get_or_init(|| self.names.keys().map(|name| normalized(name)).collect()),
             ))
         });
         self.readers
@@ -1638,17 +1639,24 @@ impl Workspace<'_> {
                 starts.members.insert(name);
             }
         }
-        for (name, dir) in &self.names {
-            let Some(readers) = self.readers_of(name) else {
-                continue;
-            };
-            if readers.workspace.is_some() {
-                starts.own_dirs.insert(dir.clone());
+        let (own_dirs, members) = self.shared_readers.get_or_init(|| {
+            let mut own_dirs = BTreeSet::new();
+            let mut members = BTreeSet::new();
+            for (name, dir) in &self.names {
+                let Some(readers) = self.readers_of(name) else {
+                    continue;
+                };
+                if readers.workspace.is_some() {
+                    own_dirs.insert(dir.clone());
+                }
+                if readers.shared.is_some() {
+                    members.insert(name.clone());
+                }
             }
-            if readers.shared.is_some() {
-                starts.members.insert(name.clone());
-            }
-        }
+            (own_dirs, members)
+        });
+        starts.own_dirs.extend(own_dirs.iter().cloned());
+        starts.members.extend(members.iter().cloned());
     }
 
     fn manifest_text(&self, side: Side, dir: &Path) -> Option<String> {
@@ -2028,6 +2036,7 @@ fn analyze_workspace(
         parsed: [OnceCell::new(), OnceCell::new()],
         shared: [OnceCell::new(), OnceCell::new()],
         member_names: OnceCell::new(),
+        shared_readers: OnceCell::new(),
         lock_graphs: OnceCell::new(),
     };
     let first = findings.len();
