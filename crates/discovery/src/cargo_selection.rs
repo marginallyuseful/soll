@@ -49,6 +49,7 @@ pub fn cargo_findings(
         read_base,
         heads: RefCell::default(),
         bases: RefCell::default(),
+        workspace_roots: RefCell::default(),
     };
     let mut by_workspace: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
     for path in changed.iter().filter(|path| is_cargo_dependency_file(path)) {
@@ -110,6 +111,7 @@ struct Context<'a> {
     read_base: &'a dyn Fn(&Path) -> Option<String>,
     heads: RefCell<HashMap<PathBuf, Option<String>>>,
     bases: RefCell<HashMap<PathBuf, Option<String>>>,
+    workspace_roots: RefCell<HashMap<PathBuf, bool>>,
 }
 
 impl Context<'_> {
@@ -144,11 +146,18 @@ impl Context<'_> {
             return dir;
         }
         for ancestor in dir.ancestors() {
-            let manifest = ancestor.join("Cargo.toml");
-            let text = self.head(&manifest).or_else(|| self.base(&manifest));
-            let has_workspace = text
-                .and_then(|text| text.parse::<Table>().ok())
-                .is_some_and(|table| table.contains_key("workspace"));
+            let known = self.workspace_roots.borrow().get(ancestor).copied();
+            let has_workspace = known.unwrap_or_else(|| {
+                let manifest = ancestor.join("Cargo.toml");
+                let text = self.head(&manifest).or_else(|| self.base(&manifest));
+                let found = text
+                    .and_then(|text| text.parse::<Table>().ok())
+                    .is_some_and(|table| table.contains_key("workspace"));
+                self.workspace_roots
+                    .borrow_mut()
+                    .insert(ancestor.to_path_buf(), found);
+                found
+            });
             if has_workspace {
                 return ancestor.to_path_buf();
             }
