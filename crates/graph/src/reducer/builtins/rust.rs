@@ -20,7 +20,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use soll_core::path::{normalize_path, RootRelativePath};
 use soll_core::{AnnotationKey, FileId, TypeTag, WorkspaceTopology};
@@ -364,8 +364,6 @@ pub struct RustReducer {
     standalone_crates: Mutex<HashMap<PathBuf, Option<Arc<CrateInfo>>>>,
 
     lib_entries: LibEntries,
-
-    by_lib_entry: Mutex<HashSet<(String, PathBuf)>>,
 }
 
 impl RustReducer {
@@ -380,8 +378,7 @@ impl RustReducer {
             package_dirs: Mutex::new(HashMap::new()),
             candidates: Mutex::new(HashMap::new()),
             standalone_crates: Mutex::new(HashMap::new()),
-            lib_entries: LibEntries::default(),
-            by_lib_entry: Mutex::new(HashSet::new()),
+            lib_entries: LibEntries::enabled(),
         }
     }
 
@@ -484,27 +481,26 @@ impl SpecifierReducer for RustReducer {
         self.resolve_request(&request, ctx)
     }
 
-    fn keeps_unresolved_edge(
+    fn added_resolutions(
         &self,
         specifier: &str,
         from_file: &Path,
         ctx: &mut ReducerContext<'_>,
-    ) -> bool {
-        let by_lib_entry = self
-            .by_lib_entry
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if by_lib_entry.is_empty() {
-            return false;
-        }
-        drop(by_lib_entry);
-        let Ok(request) = self.request(specifier, from_file, ctx) else {
-            return false;
+    ) -> Vec<FileId> {
+        let Ok(mut request) = self.request(specifier, from_file, ctx) else {
+            return Vec::new();
         };
-        self.by_lib_entry
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains(&(request.module_path, request.from_abs))
+        request.with_lib_entries = true;
+        let mut found = Vec::new();
+        if let SpecifierResolution::Resolved { file_id } = self.resolve_request(&request, ctx) {
+            found.push(file_id);
+        }
+        for file_id in self.all_extras(specifier, &request, ctx) {
+            if !found.contains(&file_id) {
+                found.push(file_id);
+            }
+        }
+        found
     }
 
     fn extra_resolutions(
@@ -516,8 +512,19 @@ impl SpecifierReducer for RustReducer {
         let Ok(request) = self.request(specifier, from_file, ctx) else {
             return Vec::new();
         };
-        let mut found = self.extras_of_request(&request, ctx);
-        for kind in self.also_kinds(specifier, &request, ctx) {
+        self.all_extras(specifier, &request, ctx)
+    }
+}
+
+impl RustReducer {
+    fn all_extras(
+        &self,
+        specifier: &str,
+        request: &Request,
+        ctx: &mut ReducerContext<'_>,
+    ) -> Vec<FileId> {
+        let mut found = self.extras_of_request(request, ctx);
+        for kind in self.also_kinds(specifier, request, ctx) {
             let variant = Request {
                 kind,
                 ..request.clone()
@@ -535,9 +542,15 @@ impl SpecifierReducer for RustReducer {
         }
         found
     }
-}
 
-impl RustReducer {
+    fn lib_entries_of(&self, request: &Request) -> LibEntries {
+        if request.with_lib_entries {
+            self.lib_entries.clone()
+        } else {
+            LibEntries::default()
+        }
+    }
+
     fn resolve_request(
         &self,
         request: &Request,
@@ -621,7 +634,7 @@ impl RustReducer {
             let main = self.main_candidate(request, ctx);
             if let Some(candidate) = main.as_ref().or(candidates.first()) {
                 if let Some(file_id) =
-                    super_target_of_main(request, &self.lib_entries, candidate, ctx)
+                    super_target_of_main(request, &self.lib_entries_of(request), candidate, ctx)
                 {
                     if !found.contains(&file_id) {
                         found.push(file_id);
@@ -640,7 +653,7 @@ impl RustReducer {
             let main = self.main_candidate(request, ctx);
             for candidate in main.iter().chain(&candidates) {
                 if let Some(file_id) =
-                    included_mod_alternative(request, &self.lib_entries, candidate, ctx)
+                    included_mod_alternative(request, &self.lib_entries_of(request), candidate, ctx)
                 {
                     if !found.contains(&file_id) {
                         found.push(file_id);
@@ -662,6 +675,7 @@ struct Request {
     module_path: String,
     kind: RustImportKind,
     path_overrides: Vec<Option<String>>,
+    with_lib_entries: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -752,6 +766,7 @@ impl RustReducer {
             module_path,
             kind,
             path_overrides,
+            with_lib_entries: false,
         })
     }
 
@@ -785,7 +800,7 @@ impl RustReducer {
             DepScope::Prod,
         )
         .with_target_roots(candidate.info.target_roots.clone())
-        .with_lib_entries(self.lib_entries.clone());
+        .with_lib_entries(self.lib_entries_of(request));
         let path = resolver.module_file_of_item(
             &request.module_path,
             &request.from_abs,
@@ -943,24 +958,16 @@ impl RustReducer {
             ModuleFolder::OfDeclaringFile => Arc::default(),
             ModuleFolder::OfLoadingFile => Arc::clone(self.path_loaded_files(ctx)),
         };
-        let uses = self.lib_entries.uses();
-        match candidate_resolver(candidate, path_loaded_files, &self.lib_entries).resolve_with_kind(
-            &request.module_path,
-            &request.from_abs,
-            request.kind,
-            path_override,
-            ctx.interner,
-            ctx.vfs,
-        ) {
-            Ok(resolved) => {
-                if self.lib_entries.uses() != uses {
-                    self.by_lib_entry
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .insert((request.module_path.clone(), request.from_abs.clone()));
-                }
-                source_resolution(resolved, ctx)
-            }
+        match candidate_resolver(candidate, path_loaded_files, &self.lib_entries_of(request))
+            .resolve_with_kind(
+                &request.module_path,
+                &request.from_abs,
+                request.kind,
+                path_override,
+                ctx.interner,
+                ctx.vfs,
+            ) {
+            Ok(resolved) => source_resolution(resolved, ctx),
             Err(_) => SpecifierResolution::Unresolved,
         }
     }

@@ -500,6 +500,7 @@ impl Pipeline {
         let mut winner_cache: FxHashMap<String, Option<String>> =
             FxHashMap::with_capacity_and_hasher(resolved_work.len(), Default::default());
         let mut extra_cache: FxHashMap<String, Vec<FileId>> = FxHashMap::default();
+        let mut added_cache: FxHashMap<String, Vec<FileId>> = FxHashMap::default();
 
         let mut importer_source = ImporterSource::default();
         let mut inline_type_imports = soll_resolver::tsconfig::InlineTypeImportCache::default();
@@ -589,6 +590,20 @@ impl Pipeline {
                 }
                 extra_cache.insert(key_buf.clone(), found);
             }
+            if !added_cache.contains_key(key_buf.as_str()) {
+                let mut found: Vec<FileId> = Vec::new();
+                for reducer in self.specifier_reducers.iter().filter(|reducer| {
+                    winner_name.as_deref() == Some(reducer.name())
+                        || reducer.adds_edges_beside_any_resolution()
+                }) {
+                    for target in reducer.added_resolutions(&specifier, &from_path, ctx) {
+                        if !found.contains(&target) {
+                            found.push(target);
+                        }
+                    }
+                }
+                added_cache.insert(key_buf.clone(), found);
+            }
             let marks = run_marks.get(&from_file_id);
             let is_run_token = marks.is_some_and(|marks| marks.tokens.contains(&specifier))
                 || is_run_script_specifier(&specifier, &from_path);
@@ -614,12 +629,6 @@ impl Pipeline {
                     .topology
                     .find_by_name(bare_package_name(&specifier))
                     .is_some();
-            let keeps_specifier_edge = matches!(resolution, SpecifierResolution::Resolved { .. })
-                && !is_run_token
-                && self.specifier_reducers.iter().any(|reducer| {
-                    winner_name.as_deref() == Some(reducer.name())
-                        && reducer.keeps_unresolved_edge(&specifier, &from_path, ctx)
-                });
             let resolution = match resolution {
                 SpecifierResolution::Unresolved if !extra_targets.is_empty() => {
                     SpecifierResolution::Resolved {
@@ -711,6 +720,17 @@ impl Pipeline {
                     }
                 }
             }
+            let added_targets: Vec<FileId> = if is_run_token {
+                Vec::new()
+            } else {
+                added_cache
+                    .get(key_buf.as_str())
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(|target| Some(*target) != primary && !extra_targets.contains(target))
+                    .collect()
+            };
             let kind = if is_dynamic {
                 EdgeKind::Dynamic
             } else if inline_kept {
@@ -831,17 +851,6 @@ impl Pipeline {
                 }
             }
 
-            if keeps_specifier_edge {
-                ctx.graph.add_edge(FileEdge {
-                    from: from_file_id,
-                    to: FileId::new(ctx.interner.intern(&specifier)),
-                    is_type_only: erased_by_compiler,
-                    kind: EdgeKind::Unresolved,
-                    symbol_flow: symbol_flow.clone(),
-                    raw_specifier: Some(spec_id),
-                });
-            }
-
             if keeps_package_link {
                 ctx.graph.add_edge(FileEdge {
                     from: from_file_id,
@@ -853,7 +862,7 @@ impl Pipeline {
                 });
             }
 
-            for target in extra_targets {
+            for target in extra_targets.into_iter().chain(added_targets) {
                 ctx.graph.add_edge(FileEdge {
                     from: from_file_id,
                     to: target,

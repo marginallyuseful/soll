@@ -54,7 +54,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use soll_core::vfs::Vfs;
@@ -183,25 +182,24 @@ pub struct RustResolver {
 
 #[derive(Debug, Clone, Default)]
 pub struct LibEntries {
-    entries: Arc<Mutex<HashMap<PathBuf, Option<PathBuf>>>>,
-    uses: Arc<AtomicUsize>,
+    entries: Option<Arc<Mutex<HashMap<PathBuf, Option<PathBuf>>>>>,
 }
 
 impl LibEntries {
-    fn entry_of(&self, crate_dir: &Path, vfs: &dyn Vfs) -> Option<PathBuf> {
-        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
-        let entry = entries
-            .entry(crate_dir.to_path_buf())
-            .or_insert_with(|| custom_lib_entry(crate_dir, vfs))
-            .clone();
-        if entry.is_some() {
-            self.uses.fetch_add(1, Ordering::Relaxed);
+    pub fn enabled() -> Self {
+        Self {
+            entries: Some(Arc::default()),
         }
-        entry
     }
 
-    pub fn uses(&self) -> usize {
-        self.uses.load(Ordering::Relaxed)
+    fn entry_of(&self, crate_dir: &Path, vfs: &dyn Vfs) -> Option<PathBuf> {
+        let entries = self.entries.as_ref()?;
+        entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(crate_dir.to_path_buf())
+            .or_insert_with(|| custom_lib_entry(crate_dir, vfs))
+            .clone()
     }
 }
 

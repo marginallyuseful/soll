@@ -83,13 +83,21 @@ impl SpecifierReducer for ForImporters {
         self.inner.adds_edges_beside_any_resolution()
     }
 
-    fn keeps_unresolved_edge(
+    fn added_resolutions(
         &self,
         specifier: &str,
         from_file: &Path,
         ctx: &mut ReducerContext<'_>,
-    ) -> bool {
-        self.inner.keeps_unresolved_edge(specifier, from_file, ctx)
+    ) -> Vec<FileId> {
+        let kind = if is_script_file(from_file) {
+            ImporterKind::Script
+        } else {
+            ImporterKind::Other
+        };
+        if kind != self.kind {
+            return Vec::new();
+        }
+        self.inner.added_resolutions(specifier, from_file, ctx)
     }
 
     fn extra_resolutions(

@@ -62,15 +62,13 @@ pub trait SpecifierReducer: std::fmt::Debug {
         Vec::new()
     }
 
-    /// Whether the edge for a resolved specifier also needs the unresolved
-    /// edge that an earlier release gave it.
-    fn keeps_unresolved_edge(
+    fn added_resolutions(
         &self,
         _specifier: &str,
         _from_file: &Path,
         _ctx: &mut ReducerContext<'_>,
-    ) -> bool {
-        false
+    ) -> Vec<FileId> {
+        Vec::new()
     }
 }
 
