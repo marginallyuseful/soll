@@ -20,44 +20,47 @@ use crate::types::{PackageCompositeHash, ParsedLockfile};
 /// 3. Walk SCCs in reverse topological order (leaves first).
 /// 4. Hash each package using its own fields plus the composite hashes of its deps.
 ///
+/// A name with several packages (pnpm) hashes each package on its own and
+/// reports one hash for the name, so a changed package changes the name.
+///
 /// Missing deps (packages listed in `resolved_deps` but absent from the lockfile)
 /// are silently skipped — the hash only covers known packages.
 pub fn compute_composite_hashes(
     lockfile: &ParsedLockfile,
 ) -> HashMap<String, PackageCompositeHash> {
     let names: Vec<&str> = lockfile.packages.keys().map(|s| s.as_str()).collect();
+    let key_to_id: HashMap<&str, usize> = names.iter().enumerate().map(|(i, &n)| (n, i)).collect();
 
-    // Build index: name → numeric id for Tarjan.
-    let name_to_id: HashMap<&str, usize> = names.iter().enumerate().map(|(i, &n)| (n, i)).collect();
+    let mut by_name: HashMap<&str, Vec<&str>> = HashMap::new();
+    for &key in &names {
+        by_name
+            .entry(lockfile.packages[key].name.as_str())
+            .or_default()
+            .push(key);
+    }
+    for list in by_name.values_mut() {
+        list.sort_unstable();
+    }
 
     let n = names.len();
-
-    // Adjacency list: edges from package i to its dep indices.
     let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for (i, &name) in names.iter().enumerate() {
-        let pkg = &lockfile.packages[name];
-        for dep_name in pkg.resolved_deps.keys() {
-            if let Some(&dep_id) = name_to_id.get(dep_name.as_str()) {
-                adj[i].push(dep_id);
+    for (i, &key) in names.iter().enumerate() {
+        let pkg = &lockfile.packages[key];
+        for (dep_name, dep_version) in &pkg.resolved_deps {
+            for dep_key in dep_instances(lockfile, &by_name, dep_name, dep_version) {
+                adj[i].push(key_to_id[dep_key]);
             }
         }
     }
 
-    // Tarjan's SCC algorithm.
     let sccs = tarjan_scc(n, &adj);
 
-    // `sccs` is in reverse topological order (leaves first / deepest SCCs first).
-    let mut hashes: HashMap<String, PackageCompositeHash> = HashMap::new();
+    let mut instance_hashes: HashMap<&str, PackageCompositeHash> = HashMap::new();
 
     for scc in &sccs {
-        // For a cycle (SCC with >1 member), hash all members together sorted by name
-        // for determinism, then assign the same hash to all.
         let mut sorted_scc: Vec<&str> = scc.iter().map(|&i| names[i]).collect();
         sorted_scc.sort_unstable();
 
-        // Build the composite input for this SCC.
-        // For each package in the SCC (sorted), feed: name, version, integrity,
-        // then sorted dep_name + dep_composite_hash pairs for deps outside the SCC.
         let mut hasher_input = Vec::new();
 
         for &pkg_name in &sorted_scc {
@@ -71,18 +74,17 @@ pub fn compute_composite_hashes(
             }
             hasher_input.push(b'\0');
 
-            // Deps outside this SCC (already hashed, in sorted order).
-            let mut dep_entries: Vec<(&str, &PackageCompositeHash)> = pkg
-                .resolved_deps
-                .keys()
-                .filter_map(|dep| {
-                    // Only include deps that are outside this SCC.
-                    if sorted_scc.contains(&dep.as_str()) {
-                        return None;
+            let mut dep_entries: Vec<(&str, &PackageCompositeHash)> = Vec::new();
+            for (dep_name, dep_version) in &pkg.resolved_deps {
+                for dep_key in dep_instances(lockfile, &by_name, dep_name, dep_version) {
+                    if sorted_scc.contains(&dep_key) {
+                        continue;
                     }
-                    hashes.get(dep.as_str()).map(|h| (dep.as_str(), h))
-                })
-                .collect();
+                    if let Some(h) = instance_hashes.get(dep_key) {
+                        dep_entries.push((dep_key, h));
+                    }
+                }
+            }
             dep_entries.sort_by_key(|(k, _)| *k);
 
             for (dep_name, dep_hash) in dep_entries {
@@ -94,25 +96,59 @@ pub fn compute_composite_hashes(
 
         let scc_hash = PackageCompositeHash::from_bytes(&hasher_input);
 
-        // All packages in the SCC share the same composite hash.
         for &pkg_name in &sorted_scc {
-            hashes.insert(pkg_name.to_string(), scc_hash.clone());
+            instance_hashes.insert(pkg_name, scc_hash.clone());
         }
+    }
+
+    let mut hashes: HashMap<String, PackageCompositeHash> = HashMap::new();
+    let mut groups: Vec<(&str, Vec<&str>)> = by_name.into_iter().collect();
+    groups.sort_unstable();
+    for (name, keys) in groups {
+        if keys.len() == 1 {
+            hashes.insert(keys[0].to_string(), instance_hashes[keys[0]].clone());
+            continue;
+        }
+        let mut input = Vec::new();
+        for key in &keys {
+            input.extend_from_slice(key.as_bytes());
+            input.push(b'\0');
+            input.extend_from_slice(&instance_hashes[key].0);
+        }
+        hashes.insert(name.to_string(), PackageCompositeHash::from_bytes(&input));
     }
 
     hashes
 }
 
-/// Enriches a lockfile's `resolved_deps` maps with peer dependency information
-/// read from `node_modules/<pkg>/package.json`.
-///
-/// Yarn v1 does not record peer dependencies in the lockfile itself. This
-/// function reads the installed package manifests and cross-references
-/// `peerDependencies` declarations with the lockfile to inject resolved
-/// peer dep versions into each snapshot's `resolved_deps`.
-///
-/// Silently skips packages whose `node_modules` entry doesn't exist (e.g. when
-/// `node_modules/` is absent in a bare clone).
+/// Keys of the packages that a dependency `dep_name` at `dep_version` can
+/// resolve to. A name with one package gives that package. A name with
+/// several packages gives those with the same version, else all of them.
+fn dep_instances<'a>(
+    lockfile: &'a ParsedLockfile,
+    by_name: &HashMap<&str, Vec<&'a str>>,
+    dep_name: &str,
+    dep_version: &str,
+) -> Vec<&'a str> {
+    let mut candidates: Vec<&'a str> = by_name.get(dep_name).cloned().unwrap_or_default();
+    if let Some((key, _)) = lockfile.packages.get_key_value(dep_name) {
+        if !candidates.contains(&key.as_str()) {
+            candidates.push(key.as_str());
+        }
+    }
+    if candidates.len() > 1 {
+        let exact: Vec<&'a str> = candidates
+            .iter()
+            .copied()
+            .filter(|k| lockfile.packages[*k].version == dep_version)
+            .collect();
+        if !exact.is_empty() {
+            return exact;
+        }
+    }
+    candidates
+}
+
 pub fn enrich_peer_deps(
     lockfile: &mut ParsedLockfile,
     node_modules_root: &std::path::Path,

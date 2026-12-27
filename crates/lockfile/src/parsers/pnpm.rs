@@ -15,6 +15,9 @@ use crate::types::{LockfileFormat, PackageSnapshot, ParsedLockfile};
 
 /// Parser adapter for pnpm `pnpm-lock.yaml` files.
 ///
+/// A name with one package is keyed by the name. A name with several
+/// packages is keyed by each full lockfile key, so no version is dropped.
+///
 /// Supports lockfileVersion 6 (keys like `/name@version`) and 9 (keys like
 /// `name@version`). Peer dependency suffixes are stripped from version strings.
 pub struct PnpmLockfileParser;
@@ -37,7 +40,7 @@ impl LockfileParser for PnpmLockfileParser {
         let raw: RawPnpmLockfile =
             serde_yaml::from_str(content).map_err(|e| LockfileError::Parse(e.to_string()))?;
 
-        let mut packages = std::collections::HashMap::new();
+        let mut instances: Vec<(String, PackageSnapshot)> = Vec::new();
 
         for (key, entry) in &raw.packages {
             let key_str = match key.as_str() {
@@ -55,15 +58,31 @@ impl LockfileParser for PnpmLockfileParser {
             let integrity = extract_integrity(entry);
             let resolved_deps = extract_deps(entry);
 
-            packages.insert(
-                name.to_string(),
+            instances.push((
+                key_str.strip_prefix('/').unwrap_or(key_str).to_string(),
                 PackageSnapshot {
                     name: name.to_string(),
                     version: version.to_string(),
                     integrity,
                     resolved_deps,
                 },
-            );
+            ));
+        }
+
+        let mut per_name: std::collections::HashMap<String, usize> =
+            std::collections::HashMap::new();
+        for (_, snapshot) in &instances {
+            *per_name.entry(snapshot.name.clone()).or_default() += 1;
+        }
+
+        let mut packages = std::collections::HashMap::new();
+        for (instance_key, snapshot) in instances {
+            let key = if per_name[&snapshot.name] > 1 {
+                instance_key
+            } else {
+                snapshot.name.clone()
+            };
+            packages.insert(key, snapshot);
         }
 
         Ok(ParsedLockfile {
