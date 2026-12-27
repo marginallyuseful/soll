@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Mutex;
 
+use serde::Deserialize;
 use soll_core::{path::normalize_path, vfs::Vfs};
 use toml::{Table, Value};
 
@@ -197,6 +198,22 @@ struct Shape {
     by_name: HashMap<String, Vec<usize>>,
 }
 
+#[derive(Deserialize)]
+struct LockFile {
+    #[serde(default)]
+    package: Vec<LockEntry>,
+}
+
+#[derive(Deserialize)]
+struct LockEntry {
+    name: Option<String>,
+    version: Option<String>,
+    source: Option<String>,
+    checksum: Option<String>,
+    #[serde(default)]
+    dependencies: Vec<String>,
+}
+
 struct Graph {
     shape: Rc<Shape>,
     from_lock: bool,
@@ -246,69 +263,51 @@ impl Graph {
     }
 
     fn from_lock(text: &str) -> Result<Graph, String> {
-        let table: Table = text
-            .parse()
-            .map_err(|error| format!("Cargo.lock does not parse: {error}"))?;
-        let packages = match table.get("package") {
-            None => &Vec::new(),
-            Some(Value::Array(packages)) => packages,
-            Some(_) => return Err("Cargo.lock has a package entry that is not a list".to_string()),
-        };
-        let mut raw = Vec::new();
-        for package in packages {
-            let field = |name: &str| package.get(name).and_then(Value::as_str);
-            let (Some(name), Some(version)) = (field("name"), field("version")) else {
+        let file: LockFile =
+            toml::from_str(text).map_err(|error| format!("Cargo.lock does not parse: {error}"))?;
+        let mut entries = Vec::with_capacity(file.package.len());
+        let mut path_names: HashMap<String, usize> = HashMap::new();
+        for package in file.package {
+            let (Some(name), Some(version)) = (package.name, package.version) else {
                 return Err("Cargo.lock has an entry without a name or a version".to_string());
             };
-            let dependencies: Vec<String> = package
-                .get("dependencies")
-                .and_then(Value::as_array)
-                .map(|list| {
-                    list.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect()
-                })
-                .unwrap_or_default();
-            raw.push((
-                name.to_string(),
-                version.to_string(),
-                field("source").map(str::to_string),
-                field("checksum").map(str::to_string),
-                dependencies,
+            if package.source.is_none() {
+                *path_names.entry(name.clone()).or_default() += 1;
+            }
+            entries.push((
+                name,
+                version,
+                package.source,
+                package.checksum,
+                package.dependencies,
             ));
         }
-        let mut path_names: HashMap<&str, usize> = HashMap::new();
-        for (name, _, source, _, _) in &raw {
-            if source.is_none() {
-                *path_names.entry(name).or_default() += 1;
-            }
+        let mut nodes = Vec::with_capacity(entries.len());
+        let mut raw_dependencies = Vec::with_capacity(entries.len());
+        for (name, version, source, checksum, dependencies) in entries {
+            let key = match &source {
+                Some(source) => format!("{name} {version} {source}"),
+                None if path_names[&name] > 1 => format!("{name} {version}"),
+                None => name.clone(),
+            };
+            nodes.push(Node {
+                name,
+                version,
+                source,
+                checksum,
+                key,
+                dir: None,
+                deps: BTreeSet::new(),
+            });
+            raw_dependencies.push(dependencies);
         }
-        let mut nodes: Vec<Node> = raw
-            .iter()
-            .map(|(name, version, source, checksum, _)| {
-                let key = match source {
-                    Some(source) => format!("{name} {version} {source}"),
-                    None if path_names[name.as_str()] > 1 => format!("{name} {version}"),
-                    None => name.clone(),
-                };
-                Node {
-                    name: name.clone(),
-                    version: version.clone(),
-                    source: source.clone(),
-                    checksum: checksum.clone(),
-                    key,
-                    dir: None,
-                    deps: BTreeSet::new(),
-                }
-            })
-            .collect();
         let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
         for (index, node) in nodes.iter().enumerate() {
             by_name.entry(&node.name).or_default().push(index);
         }
         let mut resolved: Vec<BTreeSet<usize>> = Vec::new();
-        for (name, _, _, _, dependencies) in &raw {
+        for (position, dependencies) in raw_dependencies.iter().enumerate() {
+            let name = &nodes[position].name;
             let mut deps = BTreeSet::new();
             for dependency in dependencies {
                 let mut parts = dependency.split_whitespace();
@@ -1218,30 +1217,37 @@ fn record_package_change(
     target.extend(names.into_iter().flatten());
 }
 
+fn same_without_version(old: &Table, new: &Table) -> bool {
+    let others = |table: &Table| table.keys().filter(|key| *key != "version").count();
+    others(old) == others(new)
+        && old
+            .iter()
+            .filter(|(key, _)| *key != "version")
+            .all(|(key, value)| new.get(key) == Some(value))
+}
+
 fn only_version_differs(old: &Value, new: &Value) -> bool {
     let (Some(old), Some(new)) = (old.as_table(), new.as_table()) else {
         return false;
     };
     let has_path = |table: &Table| table.get("path").is_some_and(Value::is_str);
-    has_path(old) && has_path(new) && without_version(old) == without_version(new)
+    has_path(old) && has_path(new) && same_without_version(old, new)
 }
 
 fn only_requirement_differs(old: &Value, new: &Value) -> bool {
-    let table = |value: &Value| match value {
-        Value::String(requirement) => Some(Table::from_iter([(
-            "version".to_string(),
-            Value::String(requirement.clone()),
-        )])),
-        Value::Table(table) => Some(table.clone()),
-        _ => None,
-    };
-    let (Some(old), Some(new)) = (table(old), table(new)) else {
-        return false;
-    };
     let registry = |table: &Table| {
         table.contains_key("version") && !table.contains_key("path") && !table.contains_key("git")
     };
-    registry(&old) && registry(&new) && without_version(&old) == without_version(&new)
+    match (old, new) {
+        (Value::String(_), Value::String(_)) => true,
+        (Value::String(_), Value::Table(table)) | (Value::Table(table), Value::String(_)) => {
+            registry(table) && table.keys().all(|key| key == "version")
+        }
+        (Value::Table(old), Value::Table(new)) => {
+            registry(old) && registry(new) && same_without_version(old, new)
+        }
+        _ => false,
+    }
 }
 
 fn diff_manifest(
