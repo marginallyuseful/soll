@@ -274,3 +274,58 @@ fn unrelated_path_module_keeps_the_run_time_at_depth_40() {
 fn unrelated_path_module_keeps_the_run_time_at_depth_100() {
     growth_within_twice(100, 60, 10);
 }
+
+fn colons_case() -> Vec<(String, String)> {
+    owned(&[
+        (
+            "src/lib.rs",
+            "#[path = \"lib_cli.rs\"]\nmod cli;\n#[path = \"a::b\"]\nmod i {\n    pub mod user;\n}\n",
+        ),
+        (
+            "src/main.rs",
+            "#[path = \"bin_cli.rs\"]\nmod cli;\nmod other;\nfn main() {}\n",
+        ),
+        ("src/other.rs", ""),
+        ("src/lib_cli.rs", FN_F),
+        ("src/bin_cli.rs", FN_F),
+        ("src/i/user.rs", USER_WITH_TEST),
+    ])
+}
+
+fn colons_path_selects_the_owner_of_main(task: &[&str]) {
+    let repo = committed(&colons_case());
+    let selected = selection(repo.path(), task, "src/bin_cli.rs");
+    assert!(
+        selected.contains(&full("src/i/user.rs")),
+        "a change of src/bin_cli.rs must select src/i/user.rs, got {selected:?}"
+    );
+    assert_eq!(selected.len(), 3, "got {selected:?}");
+}
+
+#[test]
+fn inline_path_with_colons_keeps_the_owner_of_main_default_task() {
+    colons_path_selects_the_owner_of_main(DEFAULT_TASK);
+}
+
+#[test]
+fn inline_path_with_colons_keeps_the_owner_of_main_test_task() {
+    colons_path_selects_the_owner_of_main(TEST_TASK);
+}
+
+#[test]
+fn inline_path_with_colons_keeps_the_edges_of_main_and_adds_no_inline_edge() {
+    let repo = committed(&colons_case());
+    let user = edges_of(repo.path(), "crates/fixture/src/i/user.rs");
+    for target in ["src/bin_cli.rs", "src/lib_cli.rs"] {
+        assert!(
+            user.iter()
+                .any(|edge| edge.0 == full(target) && edge.1 == "Resolved"),
+            "missing edge to {target}: {user:?}"
+        );
+    }
+    let lib = edges_of(repo.path(), "crates/fixture/src/lib.rs");
+    assert!(
+        !lib.iter().any(|edge| edge.0 == full("src/i/user.rs")),
+        "unexpected inline edge: {lib:?}"
+    );
+}
