@@ -128,7 +128,7 @@ fn rule1_a_dependency_list_of_an_entry_selects_the_members_that_reach_it() {
             "checksum = \"bbbb\"\ndependencies = [\n \"ext_t\",\n]",
             "checksum = \"bbbb\"\ndependencies = [\n \"ext_c\",\n \"ext_t\",\n]",
         )],
-        &["app", "corelib"],
+        &["app", "corelib", "other"],
     );
 }
 
@@ -959,9 +959,9 @@ fn corelib_depends_on_ext_r() -> [Edit; 2] {
 }
 
 #[test]
-fn rule2_a_dependency_that_adds_no_feature_to_a_locked_entry_leaves_out_the_other_members_of_the_entry(
+fn rule2_a_dependency_that_adds_no_feature_to_a_locked_entry_selects_the_other_members_of_the_entry(
 ) {
-    selects(&corelib_depends_on_ext_r(), &["app", "corelib"]);
+    selects(&corelib_depends_on_ext_r(), &["app", "corelib", "rootpkg"]);
 }
 
 #[test]

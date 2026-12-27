@@ -283,7 +283,7 @@ fn two_versions_of_the_crate_select_the_users_when_one_line_goes() {
 }
 
 #[test]
-fn a_dropped_line_stays_narrow_when_another_member_requests_the_same_features() {
+fn a_dropped_line_selects_the_users_when_another_member_requests_the_same_features() {
     let root = workspace("[\"other\", \"a\", \"b\"]", "");
     let mut base = base_with(
         &dependencies(X_F),
@@ -306,5 +306,5 @@ fn a_dropped_line_stays_narrow_when_another_member_requests_the_same_features() 
     );
     let found = selected(&base, &head);
     assert!(found["a"]);
-    assert!(!found["other"]);
+    assert!(found["other"]);
 }
