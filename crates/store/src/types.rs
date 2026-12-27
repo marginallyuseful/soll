@@ -195,6 +195,10 @@ use serde::{Deserialize, Serialize};
 /// - v96: A Sass file with `meta.load-css($url: ...)` or `meta.load_css(...)` has the load
 ///   specifier in `stylesheet.loads`. FACTS_EXTRACTION_VERSION is 39. Facts and graphs of v95 are
 ///   discarded.
+/// - v97: The `rust.path_refs` fact has a `crate::`, `self::` or `super::` path of a `use`, `mod`,
+///   `fn` or `impl` item in the argument of a macro. A `use` in such an argument has an edge to
+///   the file that defines the imported item, next to the edge of main. FACTS_EXTRACTION_VERSION
+///   is 40. Facts and graphs of v96 are discarded.
 /// - v98: The `rust.path_refs` fact also has a rooted use path, a use of a crate root item and a
 ///   concat name that nests another concat or holds a comment. A crate that a dependency alias
 ///   renames has an edge to its entry file. FACTS_EXTRACTION_VERSION is 41. Facts and graphs of
