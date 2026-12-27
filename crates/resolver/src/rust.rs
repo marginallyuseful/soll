@@ -180,9 +180,11 @@ pub struct RustResolver {
     lib_entries: LibEntries,
 }
 
+type EntryMap = HashMap<PathBuf, Option<PathBuf>>;
+
 #[derive(Debug, Clone, Default)]
 pub struct LibEntries {
-    entries: Option<Arc<Mutex<HashMap<PathBuf, Option<PathBuf>>>>>,
+    entries: Option<Arc<Mutex<EntryMap>>>,
 }
 
 impl LibEntries {
