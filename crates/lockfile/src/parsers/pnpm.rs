@@ -4,7 +4,7 @@
 //! v6: packages keyed by `/name@version` (leading slash).
 //! Workspace packages (resolution type: directory or link:) are filtered out.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::Deserialize;
 use serde_yaml::Value;
@@ -30,6 +30,8 @@ struct RawPnpmLockfile {
     lockfile_version: serde_yaml::Value,
     #[serde(default)]
     packages: serde_yaml::Mapping,
+    #[serde(default)]
+    snapshots: serde_yaml::Mapping,
 }
 
 impl LockfileParser for PnpmLockfileParser {
@@ -51,6 +53,11 @@ impl PnpmLockfileParser {
         let raw: RawPnpmLockfile =
             serde_yaml::from_str(content).map_err(|e| LockfileError::Parse(e.to_string()))?;
 
+        let snapshot_deps = match keying {
+            Keying::Instance => snapshot_dependencies(&raw.snapshots),
+            _ => HashMap::new(),
+        };
+
         let mut instances: Vec<(String, PackageSnapshot)> = Vec::new();
 
         for (key, entry) in &raw.packages {
@@ -67,10 +74,14 @@ impl PnpmLockfileParser {
             let (name, version) = parse_pnpm_key(key_str);
 
             let integrity = extract_integrity(entry);
-            let resolved_deps = extract_deps(entry);
+            let mut resolved_deps = extract_deps(entry);
+            let instance_key = key_str.strip_prefix('/').unwrap_or(key_str).to_string();
+            if let Some(deps) = snapshot_deps.get(&instance_key) {
+                resolved_deps.extend(deps.clone());
+            }
 
             instances.push((
-                key_str.strip_prefix('/').unwrap_or(key_str).to_string(),
+                instance_key,
                 PackageSnapshot {
                     name: name.to_string(),
                     version: version.to_string(),
@@ -171,6 +182,30 @@ fn extract_deps(entry: &Value) -> BTreeMap<String, String> {
     }
 
     map
+}
+
+fn snapshot_dependencies(
+    snapshots: &serde_yaml::Mapping,
+) -> HashMap<String, BTreeMap<String, String>> {
+    let mut merged: HashMap<String, BTreeMap<String, BTreeSet<String>>> = HashMap::new();
+    for (key, entry) in snapshots {
+        let Some(key) = key.as_str() else { continue };
+        let package_key = key.find('(').map(|pos| &key[..pos]).unwrap_or(key);
+        let slot = merged.entry(package_key.to_string()).or_default();
+        for (dep_name, dep_version) in extract_deps(entry) {
+            slot.entry(dep_name).or_default().insert(dep_version);
+        }
+    }
+    merged
+        .into_iter()
+        .map(|(key, deps)| {
+            let deps = deps
+                .into_iter()
+                .map(|(name, versions)| (name, versions.into_iter().collect::<Vec<_>>().join(",")))
+                .collect();
+            (key, deps)
+        })
+        .collect()
 }
 
 /// Needed for `RawPnpmLockfile::lockfile_version` which may be a string or float.
