@@ -715,9 +715,13 @@ fn class_of(table_name: &str) -> Class {
     }
 }
 
-fn feature_view(value: &Value) -> [Option<&Value>; 3] {
+fn feature_view(value: &Value) -> Vec<Option<&Value>> {
     let table = value.as_table();
-    ["features", "default-features", "default_features"].map(|key| table?.get(key))
+    ["features", "default-features", "default_features"]
+        .into_iter()
+        .chain(SOURCE_KEYS)
+        .map(|key| table?.get(key))
+        .collect()
 }
 
 fn feature_declaration_changed(old: Option<&Value>, new: Option<&Value>) -> bool {
