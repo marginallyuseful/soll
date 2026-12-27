@@ -266,8 +266,43 @@ pub fn git_show_base(base: &str, rel_path: &str) -> Option<String> {
     String::from_utf8(output.stdout).ok()
 }
 
+fn blob_ids(base: &str, paths: &[PathBuf]) -> HashMap<String, String> {
+    let mut ids = HashMap::new();
+    for chunk in paths.chunks(2000) {
+        let specs = chunk
+            .iter()
+            .map(|path| format!(":(top,literal){}", path.to_string_lossy()));
+        let Ok(output) = process::Command::new("git")
+            .args(["ls-tree", "-r", "-z", "--full-name", base, "--"])
+            .args(specs)
+            .stderr(process::Stdio::null())
+            .output()
+        else {
+            continue;
+        };
+        if !output.status.success() {
+            continue;
+        }
+        for entry in output.stdout.split(|byte| *byte == 0) {
+            let Ok(entry) = std::str::from_utf8(entry) else {
+                continue;
+            };
+            let Some((meta, path)) = entry.split_once('\t') else {
+                continue;
+            };
+            let mut fields = meta.split(' ');
+            if let (Some(_), Some("blob"), Some(id)) = (fields.next(), fields.next(), fields.next())
+            {
+                ids.insert(path.to_string(), id.to_string());
+            }
+        }
+    }
+    ids
+}
+
 fn git_show_many(base: &str, paths: &[PathBuf]) -> HashMap<PathBuf, Option<String>> {
     let mut found = HashMap::new();
+    let ids = blob_ids(base, paths);
     let Ok(mut child) = process::Command::new("git")
         .args(["cat-file", "--batch"])
         .stdin(process::Stdio::piped())
@@ -282,7 +317,10 @@ fn git_show_many(base: &str, paths: &[PathBuf]) -> HashMap<PathBuf, Option<Strin
     };
     let requests: String = paths
         .iter()
-        .map(|path| format!("{base}:{}\n", path.to_string_lossy()))
+        .map(|path| match ids.get(path.to_string_lossy().as_ref()) {
+            Some(id) => format!("{id}\n"),
+            None => format!("{base}:{}\n", path.to_string_lossy()),
+        })
         .collect();
     let writer = std::thread::spawn(move || {
         let _ = stdin.write_all(requests.as_bytes());
