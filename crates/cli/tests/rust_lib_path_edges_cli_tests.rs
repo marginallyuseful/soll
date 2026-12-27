@@ -11,6 +11,7 @@ struct Shape {
     dep: &'static str,
     specifier: &'static str,
     source: &'static str,
+    both: bool,
     main_edges: &'static [(&'static str, &'static str, &'static str)],
 }
 
@@ -60,6 +61,9 @@ fn files_of(shape: &Shape, with_specifier_file: bool, with_source: bool) -> Vec<
             format!("other/{}", shape.source),
             "pub fn f() {}\n".to_owned(),
         ));
+    }
+    if shape.both {
+        files.push(("other/src/lib.rs".to_owned(), "pub fn f() {}\n".to_owned()));
     }
     if with_specifier_file {
         files.push((shape.specifier.to_owned(), "text\n".to_owned()));
@@ -246,6 +250,27 @@ fn a_resolved_edge_of_main_stays_when_a_lib_path_adds_an_edge() {
     }
 }
 
+#[test]
+fn the_literal_lib_file_stays_the_target_when_a_lib_path_names_another_file() {
+    for name in [
+        "both_files_member",
+        "both_files_excluded_app",
+        "both_files_no_workspace",
+    ] {
+        let shape = shape_named(name);
+        let repo = repo_of(&files_of(shape, true, true));
+        let edges = edges_of(repo.path(), IMPORTER);
+        assert!(
+            edges.contains(&(
+                "other/src/lib.rs".to_owned(),
+                "Resolved".to_owned(),
+                "other::f".to_owned()
+            )),
+            "{name}: literal edge is gone: {edges:?}"
+        );
+    }
+}
+
 macro_rules! edit_tests {
     ($($test:ident: $shape:literal;)*) => {
         $(
@@ -331,6 +356,7 @@ static SHAPES: &[Shape] = &[
         dep: "other={path=\"../other\"}",
         specifier: "other::f",
         source: "src2/x.rs",
+        both: false,
         main_edges: &[("other::f", "Unresolved", "other::f")],
     },
     Shape {
@@ -340,6 +366,7 @@ static SHAPES: &[Shape] = &[
         dep: "other={path=\"../other\"}",
         specifier: "other::f",
         source: "src2/x.rs",
+        both: false,
         main_edges: &[("other::f", "Unresolved", "other::f")],
     },
     Shape {
@@ -349,6 +376,7 @@ static SHAPES: &[Shape] = &[
         dep: "other={path=\"../other\"}",
         specifier: "other::f",
         source: "src2/x.rs",
+        both: false,
         main_edges: &[("other::f", "Unresolved", "other::f")],
     },
     Shape {
@@ -358,6 +386,7 @@ static SHAPES: &[Shape] = &[
         dep: "other={path=\"../other\"}",
         specifier: "other::f",
         source: "src2/x.rs",
+        both: false,
         main_edges: &[("other::f", "Unresolved", "other::f")],
     },
     Shape {
@@ -367,6 +396,7 @@ static SHAPES: &[Shape] = &[
         dep: "other={path=\"../other\"}",
         specifier: "other::f",
         source: "src2/x.rs",
+        both: false,
         main_edges: &[("other::f", "Unresolved", "other::f")],
     },
     Shape {
@@ -376,6 +406,7 @@ static SHAPES: &[Shape] = &[
         dep: "other={path=\"../other\"}",
         specifier: "other::f",
         source: "src2/x.rs",
+        both: false,
         main_edges: &[("other::f", "Unresolved", "other::f")],
     },
     Shape {
@@ -385,6 +416,7 @@ static SHAPES: &[Shape] = &[
         dep: "al={path=\"../other\",package=\"other\"}",
         specifier: "al::f",
         source: "src2/x.rs",
+        both: false,
         main_edges: &[("al::f", "Unresolved", "al::f")],
     },
     Shape {
@@ -394,6 +426,7 @@ static SHAPES: &[Shape] = &[
         dep: "al={path=\"../other\",package=\"other\"}",
         specifier: "al::f",
         source: "src/lib.rs",
+        both: false,
         main_edges: &[("other/src/lib.rs", "Resolved", "al::f")],
     },
     Shape {
@@ -403,6 +436,7 @@ static SHAPES: &[Shape] = &[
         dep: "al={path=\"../other\",package=\"other\"}",
         specifier: "al::f",
         source: "src2/x.rs",
+        both: false,
         main_edges: &[("al::f", "Unresolved", "al::f")],
     },
     Shape {
@@ -412,6 +446,7 @@ static SHAPES: &[Shape] = &[
         dep: "al={path=\"../other\",package=\"other\"}",
         specifier: "al::f",
         source: "src/lib.rs",
+        both: false,
         main_edges: &[("other/src/lib.rs", "Resolved", "al::f")],
     },
     Shape {
@@ -421,6 +456,7 @@ static SHAPES: &[Shape] = &[
         dep: "al={path=\"../other\",package=\"other\"}",
         specifier: "al::f",
         source: "src2/x.rs",
+        both: false,
         main_edges: &[("al::f", "Unresolved", "al::f")],
     },
     Shape {
@@ -430,6 +466,7 @@ static SHAPES: &[Shape] = &[
         dep: "al={path=\"../other\",package=\"other\"}",
         specifier: "al::f",
         source: "src/lib.rs",
+        both: false,
         main_edges: &[("other/src/lib.rs", "Resolved", "al::f")],
     },
     Shape {
@@ -439,6 +476,7 @@ static SHAPES: &[Shape] = &[
         dep: "other={path=\"../other\"}",
         specifier: "ren::f",
         source: "src2/x.rs",
+        both: false,
         main_edges: &[],
     },
     Shape {
@@ -448,6 +486,7 @@ static SHAPES: &[Shape] = &[
         dep: "other={path=\"../other\"}",
         specifier: "ren::f",
         source: "src/lib.rs",
+        both: false,
         main_edges: &[],
     },
     Shape {
@@ -457,6 +496,7 @@ static SHAPES: &[Shape] = &[
         dep: "other={path=\"../other\"}",
         specifier: "ren::f",
         source: "src2/x.rs",
+        both: false,
         main_edges: &[("ren::f", "Unresolved", "ren::f")],
     },
     Shape {
@@ -466,6 +506,7 @@ static SHAPES: &[Shape] = &[
         dep: "other={path=\"../other\"}",
         specifier: "ren::f",
         source: "src/lib.rs",
+        both: false,
         main_edges: &[("ren::f", "Unresolved", "ren::f")],
     },
     Shape {
@@ -475,6 +516,7 @@ static SHAPES: &[Shape] = &[
         dep: "other={path=\"../other\"}",
         specifier: "ren::f",
         source: "src2/x.rs",
+        both: false,
         main_edges: &[("ren::f", "Unresolved", "ren::f")],
     },
     Shape {
@@ -484,7 +526,38 @@ static SHAPES: &[Shape] = &[
         dep: "other={path=\"../other\"}",
         specifier: "ren::f",
         source: "src/lib.rs",
+        both: false,
         main_edges: &[("ren::f", "Unresolved", "ren::f")],
+    },
+    Shape {
+        name: "both_files_member",
+        workspace: Some("[workspace]\nmembers=[\"app\", \"other\"]\nresolver=\"2\"\n"),
+        lib: "[lib]\npath=\"src2/x.rs\"\n",
+        dep: "other={path=\"../other\"}",
+        specifier: "other::f",
+        source: "src2/x.rs",
+        both: true,
+        main_edges: &[("other/src/lib.rs", "Resolved", "other::f")],
+    },
+    Shape {
+        name: "both_files_excluded_app",
+        workspace: Some("[workspace]\nmembers=[\"other\"]\nresolver=\"2\"\nexclude=[\"app\"]\n"),
+        lib: "[lib]\npath=\"src2/x.rs\"\n",
+        dep: "other={path=\"../other\"}",
+        specifier: "other::f",
+        source: "src2/x.rs",
+        both: true,
+        main_edges: &[("other/src/lib.rs", "Resolved", "other::f")],
+    },
+    Shape {
+        name: "both_files_no_workspace",
+        workspace: None,
+        lib: "[lib]\npath=\"src2/x.rs\"\n",
+        dep: "other={path=\"../other\"}",
+        specifier: "other::f",
+        source: "src2/x.rs",
+        both: true,
+        main_edges: &[("other/src/lib.rs", "Resolved", "other::f")],
     },
     Shape {
         name: "default_lib_excluded_app",
@@ -493,6 +566,7 @@ static SHAPES: &[Shape] = &[
         dep: "other={path=\"../other\"}",
         specifier: "other::f",
         source: "src/lib.rs",
+        both: false,
         main_edges: &[("other/src/lib.rs", "Resolved", "other::f")],
     },
     Shape {
@@ -502,6 +576,7 @@ static SHAPES: &[Shape] = &[
         dep: "other={path=\"../other\"}",
         specifier: "other::f",
         source: "src/lib.rs",
+        both: false,
         main_edges: &[("other/src/lib.rs", "Resolved", "other::f")],
     },
 ];
