@@ -1,13 +1,17 @@
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use soll_core::path::{normalize_path, RootRelativePath};
 use soll_core::{FileCategory, FileId, Language, WorkspaceTopology};
 use soll_discovery::cargo::build_cargo_crate_map;
 use soll_facts::custom::rust_includes::RUST_INCLUDES;
+use soll_facts::custom::rust_items::{declared_items, ItemDecl};
 use soll_facts::custom::rust_path_refs::{
-    BIN_EXE_KIND, BIN_EXE_PREFIX, RUST_PATH_REFS, RUST_TREE_ITEMS,
+    BIN_EXE_KIND, BIN_EXE_PREFIX, MACRO_KIND_PREFIX, RUST_PATH_REFS, RUST_TREE_ITEMS,
 };
 use soll_facts::types::FileFact;
 use soll_resolver::cargo_targets::{cargo_targets, package_dir_of, TargetKind};
@@ -80,6 +84,7 @@ impl GraphReducer for RustPathEdgeReducer {
             let mut resolvers: HashMap<PathBuf, (RustResolver, HashMap<String, PathBuf>)> =
                 HashMap::new();
             let mut trees: HashMap<PathBuf, ModuleTree> = HashMap::new();
+            let mut items = ItemIndex::default();
             for item in &pending {
                 add_edges(
                     ctx,
@@ -89,6 +94,7 @@ impl GraphReducer for RustPathEdgeReducer {
                     },
                     &mut resolvers,
                     &mut trees,
+                    &mut items,
                     item,
                 );
             }
@@ -138,6 +144,7 @@ fn add_edges(
     owners: &Crates<'_>,
     resolvers: &mut HashMap<PathBuf, (RustResolver, HashMap<String, PathBuf>)>,
     trees: &mut HashMap<PathBuf, ModuleTree>,
+    items: &mut ItemIndex,
     item: &Pending,
 ) {
     let from_abs = ctx.root.join(&item.from_rel);
@@ -153,6 +160,12 @@ fn add_edges(
             bin_target_root(ctx, &from_abs, path).into_iter().collect()
         } else if kind == USE_KIND {
             used_module_files(ctx, crate_info, path, &from_abs, resolver, trees)
+        } else if let Some(plain) = kind.strip_prefix(MACRO_KIND_PREFIX) {
+            classify(path, plain, crates)
+                .map(|(kind, specifier)| {
+                    locate_item(ctx, resolver, items, &from_abs, kind, specifier)
+                })
+                .unwrap_or_default()
         } else {
             classify(path, kind, crates).map_or_else(Vec::new, |(kind, specifier)| {
                 match resolver.resolve_with_kind(
@@ -218,46 +231,8 @@ fn module_file_of_path(
     root_file: &Path,
     segments: &[&str],
 ) -> Option<PathBuf> {
-    let root_rel = RootRelativePath::from_absolute(&normalize_path(root_file), ctx.root)?;
-    let mut current = ctx.interner.lookup(root_rel.as_str()).map(FileId::new)?;
-    let mut start = 0;
-    let mut hops = 0;
-    while start < segments.len() {
-        let kinds: HashMap<String, String> = ctx
-            .facts
-            .get(current)?
-            .annotations
-            .get(&RUST_KIND)
-            .unwrap_or_default();
-        let next = (start + 1..=segments.len()).rev().find_map(|end| {
-            let path = segments[start..end].join("::");
-            [path.clone(), format!("mod {path}")]
-                .into_iter()
-                .filter(|name| kinds.get(name).map(String::as_str) == Some("ModDeclaration"))
-                .find_map(|name| {
-                    ctx.graph
-                        .imports(current)
-                        .filter(|edge| edge.kind == EdgeKind::Resolved)
-                        .find(|edge| {
-                            edge.raw_specifier
-                                .and_then(|id| ctx.interner.get(id.0))
-                                .is_some_and(|raw| raw == name)
-                        })
-                        .map(|edge| (end, edge.to))
-                })
-        });
-        let Some((end, to)) = next else {
-            break;
-        };
-        current = to;
-        start = end;
-        hops += 1;
-    }
-    if hops == 0 {
-        return None;
-    }
-    let path = ctx.interner.get(current.0)?;
-    Some(ctx.root.join(path))
+    let (file, consumed) = tree_walk(ctx, &mut ModDecls::new(), root_file, segments)?;
+    (consumed > 0).then_some(file)
 }
 
 fn item_owners(
@@ -375,6 +350,574 @@ fn module_tree(ctx: &ReducerContext<'_>, root_file: &Path) -> ModuleTree {
         stack.extend(declared.into_iter().map(|(_, to)| to));
     }
     tree
+}
+
+type Id = u32;
+
+#[derive(Default)]
+struct IdHasher(u64);
+
+impl Hasher for IdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.0 = (self.0.rotate_left(5) ^ u64::from(*byte)).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+    }
+
+    fn write_u32(&mut self, value: u32) {
+        self.0 = (self.0.rotate_left(5) ^ u64::from(value)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+type IdMap<K, V> = HashMap<K, V, BuildHasherDefault<IdHasher>>;
+type IdSet<K> = HashSet<K, BuildHasherDefault<IdHasher>>;
+
+#[derive(Default)]
+struct ItemIndex {
+    module_ids: HashMap<PathBuf, Id>,
+    modules: Vec<ModuleEntry>,
+    name_ids: HashMap<String, Id>,
+    names: Vec<String>,
+    found: IdMap<(Id, Id), Option<Id>>,
+    visited: Visited,
+    stack: Vec<Frame>,
+    decls: ModDecls,
+}
+
+struct ModuleEntry {
+    path: PathBuf,
+    prepared: Option<Option<Rc<Prepared>>>,
+}
+
+struct Prepared {
+    items: Vec<ItemDecl>,
+    defined: IdSet<Id>,
+    reexports: IdMap<Id, Vec<usize>>,
+    globs: Vec<usize>,
+    targets: RefCell<IdMap<usize, Rc<Vec<Step>>>>,
+}
+
+#[derive(Clone, Copy)]
+struct Step {
+    module: Id,
+    name: Option<Id>,
+}
+
+type Visited = IdSet<(Id, Id)>;
+
+impl ItemIndex {
+    fn module_id(&mut self, path: &Path) -> Id {
+        if let Some(id) = self.module_ids.get(path) {
+            return *id;
+        }
+        let id = self.modules.len() as Id;
+        self.modules.push(ModuleEntry {
+            path: path.to_path_buf(),
+            prepared: None,
+        });
+        self.module_ids.insert(path.to_path_buf(), id);
+        id
+    }
+
+    fn name_id(&mut self, name: &str) -> Id {
+        if let Some(id) = self.name_ids.get(name) {
+            return *id;
+        }
+        let id = self.names.len() as Id;
+        self.names.push(name.to_owned());
+        self.name_ids.insert(name.to_owned(), id);
+        id
+    }
+}
+
+struct Locator<'a> {
+    resolver: &'a RustResolver,
+    index: &'a mut ItemIndex,
+}
+
+struct Target {
+    module: PathBuf,
+    name: Option<String>,
+}
+
+fn locate_item(
+    ctx: &mut ReducerContext<'_>,
+    resolver: &RustResolver,
+    index: &mut ItemIndex,
+    from: &Path,
+    kind: RustImportKind,
+    specifier: &str,
+) -> Vec<PathBuf> {
+    let mut locator = Locator { resolver, index };
+    let crate_root = if kind == RustImportKind::CrateRelative {
+        locator.base_module(ctx, from, kind, 0)
+    } else {
+        None
+    };
+    let mut found: Vec<PathBuf> = Vec::new();
+    for target in locator.targets(ctx, from, kind, specifier) {
+        let at_root = target.name.is_some() && Some(&target.module) == crate_root.as_ref();
+        let file = match target.name {
+            None => Some(target.module),
+            Some(name) => locator.find_name(ctx, &target.module, &name),
+        };
+        let Some(file) = file else {
+            continue;
+        };
+        if at_root && Some(&file) == crate_root.as_ref() {
+            continue;
+        }
+        if !found.contains(&file) {
+            found.push(file);
+        }
+    }
+    found
+}
+
+impl Locator<'_> {
+    fn resolve_source(
+        &self,
+        ctx: &mut ReducerContext<'_>,
+        from: &Path,
+        kind: RustImportKind,
+        specifier: &str,
+    ) -> Option<PathBuf> {
+        match self
+            .resolver
+            .resolve_with_kind(specifier, from, kind, None, ctx.interner, ctx.vfs)
+        {
+            Ok(ResolvedModule::Source { path, .. }) => Some(path),
+            _ => None,
+        }
+    }
+
+    fn base_module(
+        &self,
+        ctx: &mut ReducerContext<'_>,
+        from: &Path,
+        kind: RustImportKind,
+        lead: usize,
+    ) -> Option<PathBuf> {
+        match kind {
+            RustImportKind::SuperRelative => {
+                self.resolve_source(ctx, from, kind, &"super::".repeat(lead))
+            }
+            RustImportKind::SelfRelative => Some(from.to_path_buf()),
+            RustImportKind::CrateRelative => {
+                self.resolver.module_file_of_item("", from, kind, ctx.vfs)
+            }
+            _ => None,
+        }
+    }
+
+    fn literal_target(
+        &self,
+        ctx: &mut ReducerContext<'_>,
+        from: &Path,
+        kind: RustImportKind,
+        segments: &[&str],
+        lead: usize,
+    ) -> Option<Target> {
+        let full = segments.join("::");
+        let module = self.resolve_source(ctx, from, kind, &full)?;
+        let length = ((lead + 1)..segments.len())
+            .find(|end| {
+                let prefix = segments[..*end].join("::");
+                self.resolve_source(ctx, from, kind, &prefix).as_ref() == Some(&module)
+            })
+            .unwrap_or(segments.len());
+        Some(Target {
+            module,
+            name: segments.get(length).map(|name| (*name).to_owned()),
+        })
+    }
+
+    fn tree_target(
+        &mut self,
+        ctx: &mut ReducerContext<'_>,
+        from: &Path,
+        kind: RustImportKind,
+        segments: &[&str],
+        lead: usize,
+    ) -> Option<Target> {
+        let start = self.base_module(ctx, from, kind, lead)?;
+        let items = &segments[lead..];
+        let (module, consumed) = tree_walk(ctx, &mut self.index.decls, &start, items)?;
+        Some(Target {
+            module,
+            name: items.get(consumed).map(|name| (*name).to_owned()),
+        })
+    }
+
+    fn targets(
+        &mut self,
+        ctx: &mut ReducerContext<'_>,
+        from: &Path,
+        kind: RustImportKind,
+        specifier: &str,
+    ) -> Vec<Target> {
+        let segments: Vec<&str> = if specifier.is_empty() {
+            Vec::new()
+        } else {
+            specifier.split("::").collect()
+        };
+        let lead = if kind == RustImportKind::SuperRelative {
+            segments.iter().take_while(|s| **s == "super").count()
+        } else {
+            0
+        };
+        let mut targets: Vec<Target> = Vec::new();
+        let literal = if segments.len() > lead {
+            self.literal_target(ctx, from, kind, &segments, lead)
+        } else {
+            None
+        };
+        let has_literal = literal.is_some();
+        targets.extend(literal);
+        let walkable = matches!(
+            kind,
+            RustImportKind::CrateRelative
+                | RustImportKind::SuperRelative
+                | RustImportKind::SelfRelative
+        );
+        if walkable {
+            if let Some(tree) = self.tree_target(ctx, from, kind, &segments, lead) {
+                let differs = targets
+                    .iter()
+                    .all(|target| target.module != tree.module || target.name != tree.name);
+                let deeper = tree.name.as_deref() != segments.get(lead).copied();
+                if differs && (!has_literal || deeper) {
+                    targets.push(tree);
+                }
+            }
+        }
+        targets
+    }
+
+    fn prepared(&mut self, ctx: &ReducerContext<'_>, module: Id) -> Option<Rc<Prepared>> {
+        if let Some(known) = &self.index.modules[module as usize].prepared {
+            return known.clone();
+        }
+        let source = ctx
+            .vfs
+            .read_to_string(&self.index.modules[module as usize].path)
+            .ok();
+        let prepared = source.map(|source| {
+            let items = declared_items(&source);
+            let mut defined = IdSet::default();
+            let mut reexports: IdMap<Id, Vec<usize>> = IdMap::default();
+            let mut globs = Vec::new();
+            for (position, item) in items.iter().enumerate() {
+                match item {
+                    ItemDecl::Defined(name) => {
+                        defined.insert(self.index.name_id(name));
+                    }
+                    ItemDecl::Reexport { name, .. } => {
+                        let id = self.index.name_id(name);
+                        reexports.entry(id).or_default().push(position);
+                    }
+                    ItemDecl::Glob(_) => globs.push(position),
+                }
+            }
+            Rc::new(Prepared {
+                items,
+                defined,
+                reexports,
+                globs,
+                targets: RefCell::new(IdMap::default()),
+            })
+        });
+        self.index.modules[module as usize].prepared = Some(prepared.clone());
+        prepared
+    }
+
+    fn find_name(
+        &mut self,
+        ctx: &mut ReducerContext<'_>,
+        module_file: &Path,
+        name: &str,
+    ) -> Option<PathBuf> {
+        let module = self.index.module_id(module_file);
+        let name = self.index.name_id(name);
+        if let Some(known) = self.index.found.get(&(module, name)) {
+            return known.map(|id| self.index.modules[id as usize].path.clone());
+        }
+        let found = self.find_in(ctx, module, name);
+        self.index.found.insert((module, name), found);
+        found.map(|id| self.index.modules[id as usize].path.clone())
+    }
+
+    fn enter(
+        &mut self,
+        ctx: &ReducerContext<'_>,
+        module: Id,
+        name: Id,
+        visited: &mut Visited,
+    ) -> Entered {
+        if let Some(Some(known)) = self.index.found.get(&(module, name)) {
+            return Entered::Done(Some(*known));
+        }
+        let Some(prepared) = self.prepared(ctx, module) else {
+            return Entered::Done(None);
+        };
+        if prepared.defined.contains(&name) {
+            return Entered::Done(Some(module));
+        }
+        if prepared.globs.is_empty() && !prepared.reexports.contains_key(&name) {
+            return Entered::Done(None);
+        }
+        if !visited.insert((module, name)) {
+            return Entered::Done(None);
+        }
+        Entered::Frame(Frame {
+            module,
+            name,
+            prepared,
+            reexport_phase: true,
+            position: 0,
+            wait: Wait::Idle,
+        })
+    }
+
+    fn find_in(&mut self, ctx: &mut ReducerContext<'_>, module: Id, name: Id) -> Option<Id> {
+        let mut visited = std::mem::take(&mut self.index.visited);
+        let mut stack = std::mem::take(&mut self.index.stack);
+        visited.clear();
+        stack.clear();
+        match self.enter(ctx, module, name, &mut visited) {
+            Entered::Done(found) => {
+                self.index.visited = visited;
+                self.index.stack = stack;
+                return found;
+            }
+            Entered::Frame(frame) => stack.push(frame),
+        }
+        let mut delivered: Option<Option<Id>> = None;
+        while let Some(frame) = stack.last_mut() {
+            match self.advance(ctx, frame, delivered.take(), &visited) {
+                Advance::Done(found) => {
+                    stack.pop();
+                    delivered = Some(found);
+                }
+                Advance::Ask(module, name) => match self.enter(ctx, module, name, &mut visited) {
+                    Entered::Done(found) => delivered = Some(found),
+                    Entered::Frame(child) => stack.push(child),
+                },
+            }
+        }
+        self.index.visited = visited;
+        self.index.stack = stack;
+        delivered.flatten()
+    }
+
+    fn advance(
+        &mut self,
+        ctx: &mut ReducerContext<'_>,
+        frame: &mut Frame,
+        mut delivered: Option<Option<Id>>,
+        visited: &Visited,
+    ) -> Advance {
+        loop {
+            match std::mem::replace(&mut frame.wait, Wait::Idle) {
+                Wait::Follow { steps, at } => {
+                    let mut at = at;
+                    if let Some(result) = delivered.take() {
+                        if let Some(found) = result {
+                            if let Some(advance) = Self::followed(frame, found, visited) {
+                                return advance;
+                            }
+                            continue;
+                        }
+                        at += 1;
+                    }
+                    match steps.get(at).copied() {
+                        None => frame.position += 1,
+                        Some(Step { module, name: None }) => {
+                            if let Some(advance) = Self::followed(frame, module, visited) {
+                                return advance;
+                            }
+                        }
+                        Some(Step {
+                            module,
+                            name: Some(name),
+                        }) => {
+                            frame.wait = Wait::Follow { steps, at };
+                            return Advance::Ask(module, name);
+                        }
+                    }
+                }
+                Wait::Glob => {
+                    if let Some(Some(found)) = delivered.take() {
+                        return Advance::Done(Some(found));
+                    }
+                    frame.position += 1;
+                }
+                Wait::Idle => {
+                    let list: &[usize] = if frame.reexport_phase {
+                        frame
+                            .prepared
+                            .reexports
+                            .get(&frame.name)
+                            .map_or(&[][..], Vec::as_slice)
+                    } else {
+                        &frame.prepared.globs
+                    };
+                    match list.get(frame.position).copied() {
+                        Some(item) => {
+                            let steps = self.item_steps(ctx, frame.module, &frame.prepared, item);
+                            frame.wait = Wait::Follow { steps, at: 0 };
+                        }
+                        None if frame.reexport_phase => {
+                            frame.reexport_phase = false;
+                            frame.position = 0;
+                        }
+                        None => return Advance::Done(None),
+                    }
+                }
+            }
+        }
+    }
+
+    fn followed(frame: &mut Frame, found: Id, visited: &Visited) -> Option<Advance> {
+        if frame.reexport_phase {
+            return Some(Advance::Done(Some(found)));
+        }
+        if found == frame.module || visited.contains(&(found, frame.name)) {
+            frame.position += 1;
+            return None;
+        }
+        frame.wait = Wait::Glob;
+        Some(Advance::Ask(found, frame.name))
+    }
+
+    fn item_steps(
+        &mut self,
+        ctx: &mut ReducerContext<'_>,
+        module: Id,
+        prepared: &Prepared,
+        item: usize,
+    ) -> Rc<Vec<Step>> {
+        if let Some(known) = prepared.targets.borrow().get(&item) {
+            return known.clone();
+        }
+        let path: &[String] = match &prepared.items[item] {
+            ItemDecl::Reexport { path, .. } | ItemDecl::Glob(path) => path,
+            ItemDecl::Defined(_) => &[],
+        };
+        let from = self.index.modules[module as usize].path.clone();
+        let steps: Vec<Step> = match path.first().map(String::as_str) {
+            None => Vec::new(),
+            Some(first) => {
+                let (kind, specifier) = match first {
+                    "crate" => (RustImportKind::CrateRelative, path[1..].join("::")),
+                    "self" => (RustImportKind::SelfRelative, path[1..].join("::")),
+                    "super" => (RustImportKind::SuperRelative, path[1..].join("::")),
+                    _ => (RustImportKind::SelfRelative, path.join("::")),
+                };
+                self.targets(ctx, &from, kind, &specifier)
+                    .into_iter()
+                    .map(|target| Step {
+                        module: self.index.module_id(&target.module),
+                        name: target.name.map(|name| self.index.name_id(&name)),
+                    })
+                    .collect()
+            }
+        };
+        let steps = Rc::new(steps);
+        prepared.targets.borrow_mut().insert(item, steps.clone());
+        steps
+    }
+}
+
+enum Entered {
+    Done(Option<Id>),
+    Frame(Frame),
+}
+
+enum Advance {
+    Done(Option<Id>),
+    Ask(Id, Id),
+}
+
+enum Wait {
+    Idle,
+    Follow { steps: Rc<Vec<Step>>, at: usize },
+    Glob,
+}
+
+struct Frame {
+    module: Id,
+    name: Id,
+    prepared: Rc<Prepared>,
+    reexport_phase: bool,
+    position: usize,
+    wait: Wait,
+}
+
+type ModDecls = HashMap<FileId, Rc<HashMap<String, FileId>>>;
+
+fn mod_decls(
+    ctx: &ReducerContext<'_>,
+    cache: &mut ModDecls,
+    file: FileId,
+) -> Option<Rc<HashMap<String, FileId>>> {
+    if let Some(known) = cache.get(&file) {
+        return Some(known.clone());
+    }
+    let kinds: HashMap<String, String> = ctx
+        .facts
+        .get(file)?
+        .annotations
+        .get(&RUST_KIND)
+        .unwrap_or_default();
+    let mut decls: HashMap<String, FileId> = HashMap::new();
+    for edge in ctx
+        .graph
+        .imports(file)
+        .filter(|edge| edge.kind == EdgeKind::Resolved)
+    {
+        let Some(raw) = edge.raw_specifier.and_then(|id| ctx.interner.get(id.0)) else {
+            continue;
+        };
+        if kinds.get(raw).map(String::as_str) == Some("ModDeclaration") {
+            decls.entry(raw.to_owned()).or_insert(edge.to);
+        }
+    }
+    let decls = Rc::new(decls);
+    cache.insert(file, decls.clone());
+    Some(decls)
+}
+
+fn tree_walk(
+    ctx: &ReducerContext<'_>,
+    cache: &mut ModDecls,
+    start: &Path,
+    segments: &[&str],
+) -> Option<(PathBuf, usize)> {
+    let root_rel = RootRelativePath::from_absolute(&normalize_path(start), ctx.root)?;
+    let mut current = ctx.interner.lookup(root_rel.as_str()).map(FileId::new)?;
+    let mut consumed = 0;
+    while consumed < segments.len() {
+        let decls = mod_decls(ctx, cache, current)?;
+        let next = (consumed + 1..=segments.len()).rev().find_map(|end| {
+            let path = segments[consumed..end].join("::");
+            decls
+                .get(&path)
+                .or_else(|| decls.get(&format!("mod {path}")))
+                .map(|to| (end, *to))
+        });
+        let Some((end, to)) = next else {
+            break;
+        };
+        current = to;
+        consumed = end;
+    }
+    let path = ctx.interner.get(current.0)?;
+    Some((ctx.root.join(path), consumed))
 }
 
 fn bin_target_root(ctx: &ReducerContext<'_>, from_abs: &Path, reference: &str) -> Option<PathBuf> {
