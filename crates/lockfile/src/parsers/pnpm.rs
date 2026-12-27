@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_yaml::Value;
 
+use super::key_by_instance;
 use crate::error::LockfileError;
 use crate::parser::LockfileParser;
 use crate::types::{LockfileFormat, PackageSnapshot, ParsedLockfile};
@@ -69,21 +70,7 @@ impl LockfileParser for PnpmLockfileParser {
             ));
         }
 
-        let mut per_name: std::collections::HashMap<String, usize> =
-            std::collections::HashMap::new();
-        for (_, snapshot) in &instances {
-            *per_name.entry(snapshot.name.clone()).or_default() += 1;
-        }
-
-        let mut packages = std::collections::HashMap::new();
-        for (instance_key, snapshot) in instances {
-            let key = if per_name[&snapshot.name] > 1 {
-                instance_key
-            } else {
-                snapshot.name.clone()
-            };
-            packages.insert(key, snapshot);
-        }
+        let packages = key_by_instance(instances);
 
         Ok(ParsedLockfile {
             format: LockfileFormat::Pnpm,

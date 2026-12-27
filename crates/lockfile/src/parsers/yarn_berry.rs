@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use serde_yaml::Value;
 
+use super::key_by_instance;
 use crate::error::LockfileError;
 use crate::parser::LockfileParser;
 use crate::types::{LockfileFormat, PackageSnapshot, ParsedLockfile};
@@ -28,7 +29,7 @@ impl LockfileParser for YarnBerryParser {
         let mapping: serde_yaml::Mapping =
             serde_yaml::from_str(content).map_err(|e| LockfileError::Parse(e.to_string()))?;
 
-        let mut packages = std::collections::HashMap::new();
+        let mut instances = Vec::new();
 
         for (key, entry) in &mapping {
             let key_str = match key.as_str() {
@@ -66,15 +67,18 @@ impl LockfileParser for YarnBerryParser {
             let first_key = key_str.split(", ").next().unwrap_or(key_str);
             let name = extract_berry_package_name(first_key.trim().trim_matches('"'));
 
-            packages
-                .entry(name.to_string())
-                .or_insert_with(|| PackageSnapshot {
+            instances.push((
+                format!("{name}@{version}"),
+                PackageSnapshot {
                     name: name.to_string(),
                     version,
                     integrity,
                     resolved_deps,
-                });
+                },
+            ));
         }
+
+        let packages = key_by_instance(instances);
 
         Ok(ParsedLockfile {
             format: LockfileFormat::YarnBerry,

@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use soll_core::json::sorted_entries;
 
+use super::key_by_instance;
 use crate::error::LockfileError;
 use crate::parser::LockfileParser;
 use crate::types::{LockfileFormat, PackageSnapshot, ParsedLockfile};
@@ -43,7 +44,7 @@ impl LockfileParser for BunLockfileParser {
             }
         };
 
-        let mut packages = std::collections::HashMap::new();
+        let mut instances = Vec::new();
 
         for (pkg_key, entry) in sorted_entries(packages_map) {
             let arr = match entry.as_array() {
@@ -70,23 +71,24 @@ impl LockfileParser for BunLockfileParser {
             // position [2]: metadata object with dependencies and peerDependencies
             let resolved_deps = arr.get(2).map(extract_bun_deps).unwrap_or_default();
 
-            // Use the map key (pkg_key) as canonical name to handle scoped packages.
             let canonical = if pkg_key.is_empty() {
                 name
             } else {
-                pkg_key.as_str()
+                name_from_key(pkg_key)
             };
 
-            packages.insert(
-                canonical.to_string(),
+            instances.push((
+                pkg_key.clone(),
                 PackageSnapshot {
                     name: canonical.to_string(),
                     version: version.to_string(),
                     integrity,
                     resolved_deps,
                 },
-            );
+            ));
         }
+
+        let packages = key_by_instance(instances);
 
         Ok(ParsedLockfile {
             format: LockfileFormat::Bun,
@@ -194,4 +196,16 @@ fn strip_jsonc_comments(input: &str) -> String {
     }
 
     out
+}
+
+/// Returns the package name of a map key. A nested key such as `a/foo` or
+/// `a/@scope/foo` names the package after its last path part.
+fn name_from_key(key: &str) -> &str {
+    let mut parts = key.rsplitn(3, '/');
+    let last = parts.next().unwrap_or(key);
+    match parts.next() {
+        Some(scope) if scope.starts_with('@') => &key[key.len() - scope.len() - 1 - last.len()..],
+        Some(_) => last,
+        None => key,
+    }
 }

@@ -9,3 +9,35 @@ pub mod npm;
 pub mod pnpm;
 pub mod yarn_berry;
 pub mod yarn_classic;
+
+use std::collections::HashMap;
+
+use crate::types::PackageSnapshot;
+
+/// Keys packages by name when a name has one package and by instance key
+/// when it has several, so no version of a shared name is dropped.
+/// The first entry wins for a repeated instance key.
+pub(crate) fn key_by_instance(
+    instances: Vec<(String, PackageSnapshot)>,
+) -> HashMap<String, PackageSnapshot> {
+    let mut per_name: HashMap<String, usize> = HashMap::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut unique: Vec<(String, PackageSnapshot)> = Vec::new();
+    for (instance_key, snapshot) in instances {
+        if seen.insert(instance_key.clone()) {
+            *per_name.entry(snapshot.name.clone()).or_default() += 1;
+            unique.push((instance_key, snapshot));
+        }
+    }
+    unique
+        .into_iter()
+        .map(|(instance_key, snapshot)| {
+            let key = if per_name[&snapshot.name] > 1 {
+                instance_key
+            } else {
+                snapshot.name.clone()
+            };
+            (key, snapshot)
+        })
+        .collect()
+}

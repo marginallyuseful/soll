@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use super::key_by_instance;
 use crate::error::LockfileError;
 use crate::parser::LockfileParser;
 use crate::types::{LockfileFormat, PackageSnapshot, ParsedLockfile};
@@ -47,7 +48,7 @@ impl LockfileParser for YarnClassicParser {
 fn parse_yarn_v1(
     content: &str,
 ) -> Result<std::collections::HashMap<String, PackageSnapshot>, LockfileError> {
-    let mut result = std::collections::HashMap::new();
+    let mut result = Vec::new();
     let lines: Vec<&str> = content.lines().collect();
     let mut i = 0;
 
@@ -118,24 +119,15 @@ fn parse_yarn_v1(
                 let key = raw_key.trim().trim_matches('"');
                 let name = extract_package_name_from_key(key);
 
-                // Deduplicate: if same name@version already present, skip.
-                // This handles multi-range keys that resolve to the same version.
-                let entry_key = format!("{}@{}", name, version);
-                let canonical_key = if result.contains_key(&entry_key) {
-                    // Already have this name@version; use a unique key if needed.
-                    entry_key.clone()
-                } else {
-                    name.to_string()
-                };
-
-                result
-                    .entry(canonical_key)
-                    .or_insert_with(|| PackageSnapshot {
+                result.push((
+                    format!("{name}@{version}"),
+                    PackageSnapshot {
                         name: name.to_string(),
                         version: version.clone(),
                         integrity: integrity.clone(),
                         resolved_deps: resolved_deps.clone(),
-                    });
+                    },
+                ));
             }
 
             continue;
@@ -144,7 +136,7 @@ fn parse_yarn_v1(
         i += 1;
     }
 
-    Ok(result)
+    Ok(key_by_instance(result))
 }
 
 /// Extracts the package name (without range) from a yarn key like `name@^1.0.0`.

@@ -10,6 +10,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use soll_core::json::sorted_entries;
 
+use super::key_by_instance;
 use crate::error::LockfileError;
 use crate::parser::LockfileParser;
 use crate::types::{LockfileFormat, PackageSnapshot, ParsedLockfile};
@@ -67,7 +68,7 @@ impl LockfileParser for NpmLockfileParser {
 fn parse_v2_packages(
     packages: &serde_json::Map<String, Value>,
 ) -> std::collections::HashMap<String, PackageSnapshot> {
-    let mut result = std::collections::HashMap::new();
+    let mut result = Vec::new();
 
     for (key, entry) in sorted_entries(packages) {
         // Skip root entry.
@@ -103,18 +104,18 @@ fn parse_v2_packages(
 
         let resolved_deps = collect_deps_v2(entry);
 
-        result.insert(
-            name.to_string(),
+        result.push((
+            key.clone(),
             PackageSnapshot {
                 name: name.to_string(),
                 version,
                 integrity,
                 resolved_deps,
             },
-        );
+        ));
     }
 
-    result
+    key_by_instance(result)
 }
 
 /// Extracts packages from the v1 `dependencies` map.
@@ -123,15 +124,16 @@ fn parse_v2_packages(
 fn parse_v1_dependencies(
     dependencies: &serde_json::Map<String, Value>,
 ) -> std::collections::HashMap<String, PackageSnapshot> {
-    let mut result = std::collections::HashMap::new();
-    collect_v1_recursive(dependencies, &mut result);
-    result
+    let mut result = Vec::new();
+    collect_v1_recursive(dependencies, "", &mut result);
+    key_by_instance(result)
 }
 
 /// Recursively processes v1 `dependencies` entries, including nested packages.
 fn collect_v1_recursive(
     deps: &serde_json::Map<String, Value>,
-    result: &mut std::collections::HashMap<String, PackageSnapshot>,
+    parent: &str,
+    result: &mut Vec<(String, PackageSnapshot)>,
 ) {
     for (name, entry) in sorted_entries(deps) {
         let version = entry
@@ -148,19 +150,20 @@ fn collect_v1_recursive(
         // v1 uses "requires" for dependency versions.
         let resolved_deps = collect_string_map(entry.get("requires"));
 
-        result.insert(
-            name.clone(),
+        let path = format!("{parent}/{name}");
+        result.push((
+            path.clone(),
             PackageSnapshot {
                 name: name.clone(),
                 version,
                 integrity,
                 resolved_deps,
             },
-        );
+        ));
 
         // Recurse into nested dependencies (v1 nested hoisting).
         if let Some(nested) = entry.get("dependencies").and_then(Value::as_object) {
-            collect_v1_recursive(nested, result);
+            collect_v1_recursive(nested, &path, result);
         }
     }
 }
