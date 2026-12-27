@@ -108,3 +108,28 @@ fn pnpm_first_of_two_versions_changes_with_another_package_test_task() {
         "foo",
     );
 }
+
+const FIRST_VERSION_ONLY: &str = "lockfileVersion: '9.0'\npackages:\n  foo@1.0.0:\n    resolution: {integrity: sha512-foo1b==}\n  foo@2.0.0:\n    resolution: {integrity: sha512-foo2a==}\n  bar@1.0.0:\n    resolution: {integrity: sha512-bara==}\n";
+
+fn check_deopt(task: Option<&str>) {
+    let dir = repo();
+    let root = dir.path();
+    std::fs::write(root.join("pnpm-lock.yaml"), FIRST_VERSION_ONLY).unwrap();
+    let envelope = affected(root, task);
+    let got = paths(&envelope);
+    assert!(
+        got.iter().any(|p| p == "app-c/src/c.ts"),
+        "workspace deopt missing in {got:?}"
+    );
+    assert!(!envelope["data"]["deopts"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn pnpm_only_first_of_two_versions_keeps_workspace_deopt_default_task() {
+    check_deopt(None);
+}
+
+#[test]
+fn pnpm_only_first_of_two_versions_keeps_workspace_deopt_test_task() {
+    check_deopt(Some("test"));
+}
