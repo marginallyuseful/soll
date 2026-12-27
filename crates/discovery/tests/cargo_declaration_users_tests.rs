@@ -162,6 +162,29 @@ fn a_dropped_optional_dependency_that_a_default_feature_enabled_selects_the_user
 }
 
 #[test]
+fn a_dropped_feature_entry_that_enabled_an_optional_dependency_selects_the_users() {
+    let root = workspace("[\"other\", \"a\"]", "");
+    let a_line = |features: &str| {
+        format!(
+            "{features}{}",
+            dependencies("x = { path = \"../x\", features = [\"f\"], optional = true }")
+        )
+    };
+    let base = base_with(
+        &a_line("[features]\ndefault = [\"x\"]\n"),
+        root,
+        lock(&[
+            ("a", "0.1.0", &["x"]),
+            ("other", "0.1.0", &["x"]),
+            ("x", "0.1.0", &[]),
+        ]),
+    );
+    let mut head = base.clone();
+    head.insert("a/Cargo.toml".into(), package("a", "0.1.0", &a_line("")));
+    assert!(selected(&base, &head)["other"]);
+}
+
+#[test]
 fn an_excluded_path_package_that_drops_its_line_selects_the_users() {
     let root = workspace("[\"other\", \"a\"]", "");
     let mut base = base_with(

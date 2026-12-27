@@ -1025,9 +1025,27 @@ fn chained_entries<'a>(tables: &[&'a Table], key: &str) -> Vec<&'a Value> {
 fn diff_features(base: &Table, head: &Table, member: &str, starts: &mut Starts) {
     let (before, after) = (sub_table(base, "features"), sub_table(head, "features"));
     starts.members.insert(member.to_string());
+    let declared: BTreeMap<&str, &str> = [base, head]
+        .into_iter()
+        .flat_map(dependency_tables)
+        .flat_map(|(_, table)| table.iter())
+        .map(|(key, value)| {
+            let name = value.get("package").and_then(Value::as_str).unwrap_or(key);
+            (key.as_str(), name)
+        })
+        .collect();
     for key in changed_keys(&before, &after) {
         let entries = chained_entries(&[&before, &after], key);
-        let names = entry_dependency_names(&entries);
+        let mut names = entry_dependency_names(&entries);
+        names.extend(
+            entries
+                .iter()
+                .filter_map(|entry| entry.as_array())
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter_map(|entry| declared.get(entry))
+                .map(|name| name.to_string()),
+        );
         starts.forwarding.extend(names.iter().cloned());
         starts.dependencies.extend(names);
     }
