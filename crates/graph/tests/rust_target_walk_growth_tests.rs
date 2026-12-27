@@ -35,7 +35,16 @@ fn kinds_of(entries: &[(String, &str)]) -> Annotations {
     annotations
 }
 
-fn run_with_targets(targets: usize, unique: bool) -> Run {
+#[derive(Clone, Copy, PartialEq)]
+enum Shape {
+    Shared,
+    Unique,
+    SameName,
+}
+
+fn run_with_targets(targets: usize, shape: Shape) -> Run {
+    let unique = shape == Shape::Unique;
+    let same_name = shape == Shape::SameName;
     let mut interner = Interner::new();
     let mut vfs = MemoryFs::new();
     let mut graph = ImportGraph::default();
@@ -62,6 +71,12 @@ fn run_with_targets(targets: usize, unique: bool) -> Run {
             declarations.push((path.clone(), own.clone(), format!("h{target}")));
             files.push((own, Annotations::new()));
         }
+        if same_name {
+            let own = format!("crates/alpha/tests/x/h{target}.rs");
+            entries.push(("h".to_string(), "ModDeclaration"));
+            declarations.push((path.clone(), own.clone(), "h".to_string()));
+            files.push((own, Annotations::new()));
+        }
         files.push((path, kinds_of(&entries)));
     }
     let names: Vec<(String, &str)> = (0..MODULES)
@@ -80,7 +95,14 @@ fn run_with_targets(targets: usize, unique: bool) -> Run {
         ));
         let next = (module + 1) % MODULES;
         let uses: Vec<(String, &str)> = (0..USES)
-            .map(|step| (format!("common::m{next}::f{next}_{step}"), "CrateRelative"))
+            .map(|step| {
+                let specifier = if same_name {
+                    format!("h::f{module}_{step}")
+                } else {
+                    format!("common::m{next}::f{next}_{step}")
+                };
+                (specifier, "CrateRelative")
+            })
             .collect();
         for (specifier, _) in &uses {
             unresolved.push((path.clone(), specifier.clone()));
@@ -178,10 +200,10 @@ fn run_with_targets(targets: usize, unique: bool) -> Run {
     Run { time, edges }
 }
 
-fn best_of_three(targets: usize, unique: bool) -> Run {
-    let mut best = run_with_targets(targets, unique);
+fn best_of_three(targets: usize, shape: Shape) -> Run {
+    let mut best = run_with_targets(targets, shape);
     for _ in 0..2 {
-        let run = run_with_targets(targets, unique);
+        let run = run_with_targets(targets, shape);
         if run.time < best.time {
             best.time = run.time;
         }
@@ -190,8 +212,9 @@ fn best_of_three(targets: usize, unique: bool) -> Run {
 }
 
 fn assert_flat_growth(unique: bool) {
-    let few = best_of_three(8, unique);
-    let many = best_of_three(160, unique);
+    let shape = if unique { Shape::Unique } else { Shape::Shared };
+    let few = best_of_three(8, shape);
+    let many = best_of_three(160, shape);
 
     assert_eq!(
         few.edges, MODULES,
@@ -214,4 +237,23 @@ fn the_walk_of_a_shared_module_does_not_grow_with_the_targets_that_share_it() {
 #[test]
 fn the_walk_of_a_shared_module_does_not_grow_with_targets_that_declare_other_modules() {
     assert_flat_growth(true);
+}
+
+#[test]
+fn the_walk_of_targets_that_declare_one_name_in_different_files_grows_linearly() {
+    let few = best_of_three(8, Shape::SameName);
+    let many = best_of_three(160, Shape::SameName);
+
+    assert_eq!(
+        few.edges,
+        MODULES * 8,
+        "every module has an edge to the file of each target"
+    );
+    assert_eq!(many.edges, MODULES * 160);
+    assert!(
+        many.time < few.time * 60,
+        "160 targets took {:?}, 8 targets took {:?}",
+        many.time,
+        few.time
+    );
 }

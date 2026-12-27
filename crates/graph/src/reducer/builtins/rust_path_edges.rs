@@ -181,12 +181,14 @@ fn add_edges(
         .entry(crate_info.crate_root.clone())
         .or_insert_with(|| resolver_of(ctx, owners.member_topology, crate_info));
     let mut targets: Vec<FileId> = Vec::new();
+    let mut seen: HashSet<FileId> = HashSet::new();
     let target_dirs = target_dirs_of(ctx, crate_info, trees, cache, item, &from_abs);
     for (path, kind) in &item.refs {
+        let mut declared: Vec<Rc<Vec<FileId>>> = Vec::new();
         let resolved: Vec<PathBuf> = if kind == BIN_EXE_KIND {
             bin_target_root(ctx, &from_abs, path).into_iter().collect()
         } else if kind == USE_KIND {
-            let mut files = used_module_files(
+            let files = used_module_files(
                 ctx,
                 crate_info,
                 path,
@@ -195,7 +197,7 @@ fn add_edges(
                 trees,
                 &mut cache.decls,
             );
-            files.extend(target_use_files(ctx, cache, &target_dirs, path));
+            declared = target_use_files(ctx, cache, &target_dirs, path);
             files
         } else if let Some(plain) = kind.strip_prefix(MACRO_KIND_PREFIX) {
             classify(path, plain, crates)
@@ -231,11 +233,16 @@ fn add_edges(
                 ));
             }
         }
-        push_targets(ctx, item, resolved, &mut targets);
+        push_targets(ctx, item, resolved, &mut targets, &mut seen);
+        for found in declared {
+            for &to in found.iter() {
+                push_target(ctx, item, to, &mut targets, &mut seen);
+            }
+        }
     }
     for specifier in &item.crate_uses {
         let files = target_module_files(ctx, resolver, cache, &target_dirs, specifier, &from_abs);
-        push_targets(ctx, item, files, &mut targets);
+        push_targets(ctx, item, files, &mut targets, &mut seen);
     }
     for to in targets {
         if ctx.graph.imports(item.from).any(|edge| edge.to == to) {
@@ -257,15 +264,26 @@ fn push_targets(
     item: &Pending,
     paths: Vec<PathBuf>,
     targets: &mut Vec<FileId>,
+    seen: &mut HashSet<FileId>,
 ) {
     for path in paths {
         let Some(rel) = RootRelativePath::from_absolute(&normalize_path(&path), ctx.root) else {
             continue;
         };
         let to = FileId::from_root_relative(&rel, ctx.interner);
-        if to != item.from && ctx.graph.node(to).is_some() && !targets.contains(&to) {
-            targets.push(to);
-        }
+        push_target(ctx, item, to, targets, seen);
+    }
+}
+
+fn push_target(
+    ctx: &ReducerContext<'_>,
+    item: &Pending,
+    to: FileId,
+    targets: &mut Vec<FileId>,
+    seen: &mut HashSet<FileId>,
+) {
+    if to != item.from && ctx.graph.node(to).is_some() && seen.insert(to) {
+        targets.push(to);
     }
 }
 
@@ -313,7 +331,7 @@ struct TargetCache {
     group_ids: HashMap<(PathBuf, Vec<usize>), usize>,
     probes: HashMap<ProbeKey, Option<(PathBuf, FileId)>>,
     declared: HashMap<(usize, String), Option<PathBuf>>,
-    module_files: HashMap<(usize, String), Vec<PathBuf>>,
+    module_files: HashMap<(usize, String), Rc<Vec<FileId>>>,
     heads: HashMap<usize, GroupHeads>,
     decls: Declarations,
 }
@@ -435,12 +453,12 @@ fn target_use_files(
     cache: &mut TargetCache,
     targets: &TargetDirs,
     path: &str,
-) -> Vec<PathBuf> {
+) -> Vec<Rc<Vec<FileId>>> {
     let Some(specifier) = path.strip_prefix("crate::") else {
         return Vec::new();
     };
     let segments: Vec<&str> = specifier.split("::").collect();
-    let mut files: Vec<PathBuf> = Vec::new();
+    let mut files: Vec<Rc<Vec<FileId>>> = Vec::new();
     for group in &targets.groups {
         if !cache.heads.contains_key(&group.id) {
             let heads = heads_of(ctx, &mut cache.decls, targets, group);
@@ -451,6 +469,7 @@ fn target_use_files(
             .entry((group.id, specifier.to_owned()))
             .or_insert_with(|| {
                 let mut states: Vec<(FileId, usize)> = Vec::new();
+                let mut state_set: HashSet<(FileId, usize)> = HashSet::new();
                 for list in cache.heads[&group.id]
                     .by_first
                     .get(segments[0])
@@ -459,24 +478,23 @@ fn target_use_files(
                 {
                     if let Some((declared, to)) = pick_declared(list, &segments) {
                         let state = (*to, declared.len());
-                        if !states.contains(&state) {
+                        if state_set.insert(state) {
                             states.push(state);
                         }
                     }
                 }
-                let mut found: Vec<PathBuf> = Vec::new();
+                let mut found: Vec<FileId> = Vec::new();
+                let mut found_set: HashSet<FileId> = HashSet::new();
                 for (file, start) in states {
-                    let file = walk_declared(ctx, &mut cache.decls, file, start, 1, &segments);
-                    if let Some(file) = file.filter(|file| !found.contains(file)) {
+                    let file = walk_declared_id(ctx, &mut cache.decls, file, start, 1, &segments);
+                    if let Some(file) = file.filter(|file| found_set.insert(*file)) {
                         found.push(file);
                     }
                 }
-                found
+                Rc::new(found)
             });
-        for file in found.iter() {
-            if !files.contains(file) {
-                files.push(file.clone());
-            }
+        if !files.iter().any(|known| Rc::ptr_eq(known, found)) {
+            files.push(Rc::clone(found));
         }
     }
     files
@@ -613,11 +631,24 @@ fn module_file_of_path(
 fn walk_declared(
     ctx: &ReducerContext<'_>,
     decls: &mut Declarations,
+    current: FileId,
+    start: usize,
+    hops: usize,
+    segments: &[&str],
+) -> Option<PathBuf> {
+    let file = walk_declared_id(ctx, decls, current, start, hops, segments)?;
+    let path = ctx.interner.get(file.0)?;
+    Some(ctx.root.join(path))
+}
+
+fn walk_declared_id(
+    ctx: &ReducerContext<'_>,
+    decls: &mut Declarations,
     mut current: FileId,
     mut start: usize,
     mut hops: usize,
     segments: &[&str],
-) -> Option<PathBuf> {
+) -> Option<FileId> {
     while start < segments.len() {
         let decl = declarations_of(ctx, decls, current)?;
         let rest = &segments[start..];
@@ -632,11 +663,7 @@ fn walk_declared(
         start += declared.len();
         hops += 1;
     }
-    if hops == 0 {
-        return None;
-    }
-    let path = ctx.interner.get(current.0)?;
-    Some(ctx.root.join(path))
+    (hops > 0).then_some(current)
 }
 
 fn item_owners(
