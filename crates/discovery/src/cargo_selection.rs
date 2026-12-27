@@ -1,7 +1,9 @@
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Mutex;
 
 use soll_core::{path::normalize_path, vfs::Vfs};
@@ -189,12 +191,24 @@ struct Package {
     manifest: Table,
 }
 
-struct Graph {
+struct Shape {
     nodes: Vec<Node>,
     reverse: Vec<Vec<usize>>,
     by_name: HashMap<String, Vec<usize>>,
+}
+
+struct Graph {
+    shape: Rc<Shape>,
     from_lock: bool,
     dev_only: HashSet<(usize, usize)>,
+}
+
+impl Deref for Graph {
+    type Target = Shape;
+
+    fn deref(&self) -> &Shape {
+        &self.shape
+    }
 }
 
 struct Reach {
@@ -213,10 +227,20 @@ impl Graph {
             }
         }
         Graph {
-            nodes,
-            reverse,
-            by_name,
+            shape: Rc::new(Shape {
+                nodes,
+                reverse,
+                by_name,
+            }),
             from_lock,
+            dev_only: HashSet::new(),
+        }
+    }
+
+    fn shared(&self) -> Graph {
+        Graph {
+            shape: Rc::clone(&self.shape),
+            from_lock: self.from_lock,
             dev_only: HashSet::new(),
         }
     }
@@ -548,33 +572,37 @@ struct Declared {
     plain: bool,
 }
 
+fn declare(table_name: &str, key: &str, value: &Value, workspace_dependencies: &Table) -> Declared {
+    let inherits = value.get("workspace").and_then(Value::as_bool) == Some(true);
+    let shared = if inherits {
+        workspace_dependencies.get(key)
+    } else {
+        None
+    };
+    let optional = [Some(value), shared]
+        .into_iter()
+        .flatten()
+        .any(|source| source.get("optional").and_then(Value::as_bool) == Some(true));
+    Declared {
+        value: value.clone(),
+        name: dependency_name(key, value, workspace_dependencies),
+        class: class_of(table_name),
+        request: Request::of(value, shared),
+        plain: !optional
+            && matches!(
+                table_name,
+                "dependencies" | "dev-dependencies" | "build-dependencies"
+            ),
+    }
+}
+
 fn declarations(manifest: &Table, workspace_dependencies: &Table) -> BTreeMap<String, Declared> {
     let mut found = BTreeMap::new();
     for (table_name, table) in dependency_tables(manifest) {
         for (key, value) in table {
-            let inherits = value.get("workspace").and_then(Value::as_bool) == Some(true);
-            let shared = if inherits {
-                workspace_dependencies.get(key)
-            } else {
-                None
-            };
-            let optional = [Some(value), shared]
-                .into_iter()
-                .flatten()
-                .any(|source| source.get("optional").and_then(Value::as_bool) == Some(true));
             found.insert(
                 format!("{table_name}.{key}"),
-                Declared {
-                    value: value.clone(),
-                    name: dependency_name(key, value, workspace_dependencies),
-                    class: class_of(&table_name),
-                    request: Request::of(value, shared),
-                    plain: !optional
-                        && matches!(
-                            table_name.as_str(),
-                            "dependencies" | "dev-dependencies" | "build-dependencies"
-                        ),
-                },
+                declare(&table_name, key, value, workspace_dependencies),
             );
         }
     }
@@ -642,18 +670,26 @@ fn only_tool_lints(base: &Table, head: &Table) -> bool {
 struct Declarations<'a> {
     base_workspace_dependencies: &'a Table,
     head_workspace_dependencies: &'a Table,
-    locked: bool,
-    graphs: Option<&'a WorkspaceGraphs>,
+    workspace: &'a Workspace<'a>,
 }
 
 impl Declarations<'_> {
+    fn locked(&self) -> bool {
+        self.workspace
+            .graphs()
+            .as_ref()
+            .is_ok_and(|graphs| graphs.base.from_lock && graphs.head.from_lock)
+    }
+
     fn closure_unchanged(&self, name: &str) -> bool {
-        self.graphs
-            .is_some_and(|graphs| graphs.closure_unchanged(name))
+        self.workspace
+            .graphs()
+            .as_ref()
+            .is_ok_and(|graphs| graphs.closure_unchanged(name))
     }
 
     fn unchanged_alone(&self, name: &str) -> bool {
-        self.graphs.is_some_and(|graphs| {
+        self.workspace.graphs().as_ref().is_ok_and(|graphs| {
             graphs.base.named(name).len() == 1
                 && graphs.head.named(name).len() == 1
                 && graphs.closure_unchanged(name)
@@ -800,7 +836,7 @@ fn diff_dependency_declarations(
                 .filter(|other| other.name == declared.name)
                 .map(|other| &other.request)
                 .collect();
-            if declarations_context.locked
+            if declarations_context.locked()
                 && view.is_covered(
                     &declared.name,
                     declared.class,
@@ -949,15 +985,14 @@ impl WorkspaceView<'_> {
             && self
                 .workspace
                 .kept(
+                    name,
                     declarations.base_workspace_dependencies,
                     declarations.head_workspace_dependencies,
                 )
-                .get(name)
-                .is_some_and(|kept| {
-                    kept.iter().any(|(kept_class, kept_request)| {
-                        *kept_class == class
-                            && requests.iter().all(|request| kept_request.covers(request))
-                    })
+                .iter()
+                .any(|(kept_class, kept_request)| {
+                    *kept_class == class
+                        && requests.iter().all(|request| kept_request.covers(request))
                 })
     }
 
@@ -1423,10 +1458,11 @@ struct Workspace<'a> {
     overrides: Option<HashSet<PathBuf>>,
     readers: RefCell<BTreeMap<String, Option<VersionReaders>>>,
     base_member_dirs: OnceCell<Vec<PathBuf>>,
-    parsed: [OnceCell<Vec<Table>>; 2],
+    tables: [RefCell<HashMap<PathBuf, Option<Rc<Table>>>>; 2],
+    parsed: [OnceCell<Vec<Rc<Table>>>; 2],
     shared: [OnceCell<Table>; 2],
     member_names: OnceCell<BTreeSet<String>>,
-    kept: OnceCell<HashMap<String, Vec<(Class, Request)>>>,
+    lock_graphs: OnceCell<Result<WorkspaceGraphs, String>>,
 }
 
 impl Workspace<'_> {
@@ -1453,60 +1489,67 @@ impl Workspace<'_> {
         }
     }
 
-    fn manifests(&self, side: Side) -> &[Table] {
-        let slot = match side {
-            Side::Base => &self.parsed[0],
-            Side::Head => &self.parsed[1],
-        };
+    fn table_at(&self, side: Side, dir: &Path) -> Option<Rc<Table>> {
+        let relative = dir.strip_prefix(&self.context.root).unwrap_or(dir);
+        if side == Side::Base && !self.context.changed.contains(&relative.join("Cargo.toml")) {
+            return self.table_at(Side::Head, dir);
+        }
+        let slot = &self.tables[usize::from(side == Side::Head)];
+        if let Some(found) = slot.borrow().get(dir) {
+            return found.clone();
+        }
+        let found = self
+            .manifest_text(side, dir)
+            .and_then(|text| text.parse::<Table>().ok())
+            .map(Rc::new);
+        slot.borrow_mut().insert(dir.to_path_buf(), found.clone());
+        found
+    }
+
+    fn manifests(&self, side: Side) -> &[Rc<Table>] {
+        let slot = &self.parsed[usize::from(side == Side::Head)];
         slot.get_or_init(|| {
-            let mut found = Vec::new();
-            for dir in self.dirs_of(side) {
-                let Ok(relative) = dir.strip_prefix(&self.context.root) else {
-                    continue;
-                };
-                let path = relative.join("Cargo.toml");
-                let text = match side {
-                    Side::Base => self.context.base(&path),
-                    Side::Head => self.context.head(&path),
-                };
-                if let Some(manifest) = text.and_then(|text| text.parse::<Table>().ok()) {
-                    found.push(manifest);
-                }
-            }
-            found
+            self.dirs_of(side)
+                .iter()
+                .filter(|dir| dir.starts_with(&self.context.root))
+                .filter_map(|dir| self.table_at(side, dir))
+                .collect()
         })
     }
 
     fn kept(
         &self,
+        name: &str,
         base_workspace_dependencies: &Table,
         head_workspace_dependencies: &Table,
-    ) -> &HashMap<String, Vec<(Class, Request)>> {
-        self.kept.get_or_init(|| {
-            let plain = |side: Side, shared: &Table| {
-                let mut found = HashMap::new();
-                for manifest in self.manifests(side) {
-                    let member = package_name(manifest).unwrap_or_default();
-                    for (key, declared) in declarations(manifest, shared) {
+    ) -> Vec<(Class, Request)> {
+        let plain = |side: Side, shared: &Table| {
+            let mut found = HashMap::new();
+            for manifest in self.manifests(side) {
+                let member = package_name(manifest).unwrap_or_default();
+                for (table_name, table) in dependency_tables(manifest) {
+                    for (key, value) in table {
+                        if dependency_name(key, value, shared) != name {
+                            continue;
+                        }
+                        let declared = declare(&table_name, key, value, shared);
                         if declared.plain {
                             found.insert(
-                                (member.clone(), key),
-                                (declared.name, declared.class, declared.request),
+                                (member.clone(), format!("{table_name}.{key}")),
+                                (declared.class, declared.request),
                             );
                         }
                     }
                 }
-                found
-            };
-            let head = plain(Side::Head, head_workspace_dependencies);
-            let mut kept: HashMap<String, Vec<(Class, Request)>> = HashMap::new();
-            for (id, entry) in plain(Side::Base, base_workspace_dependencies) {
-                if head.get(&id) == Some(&entry) {
-                    kept.entry(entry.0).or_default().push((entry.1, entry.2));
-                }
             }
-            kept
-        })
+            found
+        };
+        let head = plain(Side::Head, head_workspace_dependencies);
+        plain(Side::Base, base_workspace_dependencies)
+            .into_iter()
+            .filter(|(id, entry)| head.get(id) == Some(entry))
+            .map(|(_, entry)| entry)
+            .collect()
     }
 
     fn members_with_path_dependents(&self) -> Option<BTreeSet<PathBuf>> {
@@ -1527,7 +1570,7 @@ impl Workspace<'_> {
             return found.clone();
         }
         let found = self.names.get(name).and_then(|dir| {
-            let manifest = self.manifest_text(Side::Head, dir)?.parse::<Table>().ok()?;
+            let manifest = self.table_at(Side::Head, dir)?;
             Some(version_readers(
                 self.context.vfs,
                 dir,
@@ -1619,19 +1662,27 @@ impl Workspace<'_> {
         };
         if let Some(text) = text {
             let graph = Graph::from_lock(&text)?;
-            if side == Side::Head {
-                for name in self.names.keys() {
-                    let listed = graph
-                        .named(name)
-                        .iter()
-                        .any(|&index| graph.nodes[index].source.is_none());
-                    if !listed {
-                        return Err(format!("Cargo.lock does not list the member {name}"));
-                    }
+            return self.checked(graph, side);
+        }
+        self.graph_from_manifests(side)
+    }
+
+    fn checked(&self, graph: Graph, side: Side) -> Result<Graph, String> {
+        if side == Side::Head {
+            for name in self.names.keys() {
+                let listed = graph
+                    .named(name)
+                    .iter()
+                    .any(|&index| graph.nodes[index].source.is_none());
+                if !listed {
+                    return Err(format!("Cargo.lock does not list the member {name}"));
                 }
             }
-            return Ok(self.with_dev_edges(graph, side));
         }
+        Ok(self.with_dev_edges(graph, side))
+    }
+
+    fn graph_from_manifests(&self, side: Side) -> Result<Graph, String> {
         let workspace_dependencies = self.workspace_dependencies(side);
         let mut queue: Vec<PathBuf> = self.member_dirs.clone();
         queue.extend(self.overrides.iter().flatten().cloned());
@@ -1684,23 +1735,21 @@ impl Workspace<'_> {
 
     fn with_dev_edges(&self, mut graph: Graph, side: Side) -> Graph {
         let workspace_dependencies = self.workspace_dependencies(side);
+        let shape = Rc::clone(&graph.shape);
         for (name, dir) in &self.names {
-            let Some(manifest) = self
-                .manifest_text(side, dir)
-                .and_then(|text| text.parse::<Table>().ok())
-            else {
+            let Some(manifest) = self.table_at(side, dir) else {
                 continue;
             };
             let dev_only = dev_only_names(&manifest, workspace_dependencies);
             if dev_only.is_empty() {
                 continue;
             }
-            for parent in graph.named(name).to_vec() {
-                if graph.nodes[parent].source.is_some() {
+            for &parent in shape.by_name.get(name).map_or(&[][..], Vec::as_slice) {
+                if shape.nodes[parent].source.is_some() {
                     continue;
                 }
-                for &child in &graph.nodes[parent].deps {
-                    if dev_only.contains(&graph.nodes[child].name) {
+                for &child in &shape.nodes[parent].deps {
+                    if dev_only.contains(&shape.nodes[child].name) {
                         graph.dev_only.insert((parent, child));
                     }
                 }
@@ -1709,10 +1758,24 @@ impl Workspace<'_> {
         graph
     }
 
-    fn graphs(&self) -> Result<WorkspaceGraphs, String> {
-        Ok(WorkspaceGraphs {
-            base: self.graph(Side::Base)?,
-            head: self.graph(Side::Head)?,
+    fn graphs(&self) -> &Result<WorkspaceGraphs, String> {
+        self.lock_graphs.get_or_init(|| {
+            let lock = self.relative.join("Cargo.lock");
+            let (base_text, head_text) = (self.context.base(&lock), self.context.head(&lock));
+            if let (Some(base), Some(head)) = (&base_text, &head_text) {
+                if base == head {
+                    let parsed = Graph::from_lock(base)?;
+                    let shared = parsed.shared();
+                    return Ok(WorkspaceGraphs {
+                        base: self.checked(parsed, Side::Base)?,
+                        head: self.checked(shared, Side::Head)?,
+                    });
+                }
+            }
+            Ok(WorkspaceGraphs {
+                base: self.graph(Side::Base)?,
+                head: self.graph(Side::Head)?,
+            })
         })
     }
 
@@ -1916,17 +1979,18 @@ fn analyze_workspace(
         return;
     };
     let mut names = HashMap::new();
+    let mut head_tables = HashMap::new();
     for dir in &member_dirs {
-        let text = dir
+        let table = dir
             .strip_prefix(&context.root)
             .ok()
-            .and_then(|relative| context.head(&relative.join("Cargo.toml")));
-        let name = text
+            .and_then(|relative| context.head(&relative.join("Cargo.toml")))
             .and_then(|text| text.parse::<Table>().ok())
-            .and_then(|manifest| package_name(&manifest));
-        if let Some(name) = name {
+            .map(Rc::new);
+        if let Some(name) = table.as_deref().and_then(package_name) {
             names.insert(name, dir.clone());
         }
+        head_tables.insert(dir.clone(), table);
     }
     let overrides = read_manifest(&absolute.join("Cargo.toml"), context.vfs)
         .and_then(|manifest| override_targets(&manifest, &absolute, context.vfs));
@@ -1938,12 +2002,12 @@ fn analyze_workspace(
         overrides,
         readers: RefCell::default(),
         base_member_dirs: OnceCell::new(),
+        tables: [RefCell::default(), RefCell::new(head_tables)],
         parsed: [OnceCell::new(), OnceCell::new()],
         shared: [OnceCell::new(), OnceCell::new()],
         member_names: OnceCell::new(),
-        kept: OnceCell::new(),
+        lock_graphs: OnceCell::new(),
     };
-    let graphs = workspace.graphs();
     let first = findings.len();
     for path in paths {
         if context.base(path).is_none() {
@@ -1955,7 +2019,7 @@ fn analyze_workspace(
             continue;
         }
         let name = path.file_name().and_then(|name| name.to_str());
-        match (name, &graphs) {
+        match (name, workspace.graphs()) {
             (Some("Cargo.lock"), Ok(_)) if lock_metadata_changed(context, path) => {
                 findings.push(select_all(
                     path,
@@ -1969,7 +2033,7 @@ fn analyze_workspace(
             (Some("Cargo.lock"), Err(reason)) => {
                 findings.push(select_all(path, 1, reason.clone()));
             }
-            _ => manifest_findings(&workspace, path, &graphs, findings),
+            _ => manifest_findings(&workspace, path, findings),
         }
     }
     if !relative.as_os_str().is_empty() {
@@ -1987,12 +2051,7 @@ fn analyze_workspace(
     }
 }
 
-fn manifest_findings(
-    workspace: &Workspace,
-    path: &Path,
-    graphs: &Result<WorkspaceGraphs, String>,
-    findings: &mut Vec<CargoFinding>,
-) {
+fn manifest_findings(workspace: &Workspace, path: &Path, findings: &mut Vec<CargoFinding>) {
     let context = workspace.context;
     let (base_text, head_text) = (context.base(path), context.head(path));
     if base_text.is_none() && head_text.is_none() {
@@ -2032,10 +2091,7 @@ fn manifest_findings(
     let declarations_context = Declarations {
         base_workspace_dependencies: workspace.workspace_dependencies(Side::Base),
         head_workspace_dependencies: workspace.workspace_dependencies(Side::Head),
-        locked: graphs
-            .as_ref()
-            .is_ok_and(|graphs| graphs.base.from_lock && graphs.head.from_lock),
-        graphs: graphs.as_ref().ok(),
+        workspace,
     };
     for (table, side) in [(&base, Side::Base), (&head, Side::Head)] {
         if let Some(key) = unresolved_inheritance(table, workspace.workspace_dependencies(side)) {
@@ -2068,7 +2124,7 @@ fn manifest_findings(
     if nothing {
         return;
     }
-    let graphs = match graphs {
+    let graphs = match workspace.graphs() {
         Ok(graphs) => graphs,
         Err(reason) => {
             findings.push(select_all(path, 4, reason.clone()));
