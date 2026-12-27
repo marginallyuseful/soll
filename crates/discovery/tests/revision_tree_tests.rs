@@ -70,3 +70,24 @@ fn an_unknown_revision_does_not_open() {
     let dir = repository_with_a_deleted_file();
     assert!(RevisionTree::open(dir.path(), "no-such-revision").is_none());
 }
+
+#[test]
+fn has_file_tells_a_file_from_a_directory_and_a_missing_path() {
+    let dir = repository_with_a_deleted_file();
+    let older = RevisionTree::open(dir.path(), "HEAD~1").unwrap();
+    let newer = RevisionTree::open(dir.path(), "HEAD").unwrap();
+    assert!(older.has_file("src/deep/gone.ts"));
+    assert!(!newer.has_file("src/deep/gone.ts"));
+    assert!(newer.has_file("src/kept.ts"));
+    assert!(!newer.has_file("src"));
+    assert!(!newer.has_file("src/kept.ts/inside"));
+}
+
+#[test]
+fn a_second_read_of_the_same_path_gives_the_same_content() {
+    let dir = repository_with_a_deleted_file();
+    let tree = RevisionTree::open(dir.path(), "HEAD~1").unwrap();
+    let first = tree.blob("src/deep/gone.ts");
+    assert_eq!(first, tree.blob("src/deep/gone.ts"));
+    assert!(first.is_some());
+}
