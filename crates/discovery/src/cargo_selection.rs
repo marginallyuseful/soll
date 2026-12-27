@@ -781,18 +781,21 @@ fn is_dev_declaration(key: &str) -> bool {
 }
 
 fn dev_only_names(manifest: &Table, workspace_dependencies: &Table) -> BTreeSet<String> {
-    let (mut dev, mut normal) = (BTreeSet::new(), BTreeSet::new());
-    for (table_name, table) in dependency_tables(manifest) {
-        let names = table
+    let is_dev = |name: &str| name == "dev-dependencies" || name.ends_with(".dev-dependencies");
+    let tables = dependency_tables(manifest);
+    let names = |dev: bool| -> BTreeSet<String> {
+        tables
             .iter()
-            .map(|(key, value)| dependency_name(key, value, workspace_dependencies));
-        if table_name == "dev-dependencies" || table_name.ends_with(".dev-dependencies") {
-            dev.extend(names);
-        } else {
-            normal.extend(names);
-        }
+            .filter(|(table_name, _)| is_dev(table_name) == dev)
+            .flat_map(|(_, table)| table.iter())
+            .map(|(key, value)| dependency_name(key, value, workspace_dependencies))
+            .collect()
+    };
+    let dev = names(true);
+    if dev.is_empty() {
+        return dev;
     }
-    dev.difference(&normal).cloned().collect()
+    dev.difference(&names(false)).cloned().collect()
 }
 
 fn diff_dependency_declarations(
