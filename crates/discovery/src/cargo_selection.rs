@@ -1415,6 +1415,8 @@ struct Workspace<'a> {
     readers: RefCell<BTreeMap<String, Option<VersionReaders>>>,
     base_member_dirs: OnceCell<Vec<PathBuf>>,
     parsed: [OnceCell<Vec<Table>>; 2],
+    shared: [OnceCell<Table>; 2],
+    member_names: OnceCell<BTreeSet<String>>,
     kept: OnceCell<HashMap<String, Vec<(Class, Request)>>>,
 }
 
@@ -1522,8 +1524,9 @@ impl Workspace<'_> {
                 dir,
                 &self.member_dirs,
                 &manifest,
-                &self.workspace_dependencies(Side::Head),
-                &self.names.keys().cloned().collect(),
+                self.workspace_dependencies(Side::Head),
+                self.member_names
+                    .get_or_init(|| self.names.keys().cloned().collect()),
             ))
         });
         self.readers
@@ -1585,12 +1588,18 @@ impl Workspace<'_> {
         }
     }
 
-    fn workspace_dependencies(&self, side: Side) -> Table {
-        let dir = self.context.root.join(&self.relative);
-        self.manifest_text(side, &dir)
-            .and_then(|text| text.parse::<Table>().ok())
-            .map(|manifest| sub_table(&sub_table(&manifest, "workspace"), "dependencies"))
-            .unwrap_or_default()
+    fn workspace_dependencies(&self, side: Side) -> &Table {
+        let slot = match side {
+            Side::Base => &self.shared[0],
+            Side::Head => &self.shared[1],
+        };
+        slot.get_or_init(|| {
+            let dir = self.context.root.join(&self.relative);
+            self.manifest_text(side, &dir)
+                .and_then(|text| text.parse::<Table>().ok())
+                .map(|manifest| sub_table(&sub_table(&manifest, "workspace"), "dependencies"))
+                .unwrap_or_default()
+        })
     }
 
     fn graph(&self, side: Side) -> Result<Graph, String> {
@@ -1635,13 +1644,13 @@ impl Workspace<'_> {
             let Some(name) = package_name(&manifest) else {
                 return Err(format!("{} has no package name", dir.display()));
             };
-            if let Some(key) = unresolved_inheritance(&manifest, &workspace_dependencies) {
+            if let Some(key) = unresolved_inheritance(&manifest, workspace_dependencies) {
                 return Err(format!(
                     "the dependency {key} of {name} inherits a workspace entry that does not exist"
                 ));
             }
             let workspace_dir = self.context.root.join(&self.relative);
-            for (inherited, path) in declared_paths(&manifest, &workspace_dependencies) {
+            for (inherited, path) in declared_paths(&manifest, workspace_dependencies) {
                 let base = if inherited { &workspace_dir } else { &dir };
                 queue.push(normalize_path(&base.join(path)));
             }
@@ -1659,7 +1668,7 @@ impl Workspace<'_> {
             });
         }
         Ok(self.with_dev_edges(
-            Graph::from_manifests(&packages, &workspace_dependencies),
+            Graph::from_manifests(&packages, workspace_dependencies),
             side,
         ))
     }
@@ -1673,7 +1682,7 @@ impl Workspace<'_> {
             else {
                 continue;
             };
-            let dev_only = dev_only_names(&manifest, &workspace_dependencies);
+            let dev_only = dev_only_names(&manifest, workspace_dependencies);
             if dev_only.is_empty() {
                 continue;
             }
@@ -1921,6 +1930,8 @@ fn analyze_workspace(
         readers: RefCell::default(),
         base_member_dirs: OnceCell::new(),
         parsed: [OnceCell::new(), OnceCell::new()],
+        shared: [OnceCell::new(), OnceCell::new()],
+        member_names: OnceCell::new(),
         kept: OnceCell::new(),
     };
     let graphs = workspace.graphs();
@@ -2010,15 +2021,15 @@ fn manifest_findings(
         ctx: context,
     };
     let declarations_context = Declarations {
-        base_workspace_dependencies: &workspace.workspace_dependencies(Side::Base),
-        head_workspace_dependencies: &workspace.workspace_dependencies(Side::Head),
+        base_workspace_dependencies: workspace.workspace_dependencies(Side::Base),
+        head_workspace_dependencies: workspace.workspace_dependencies(Side::Head),
         locked: graphs
             .as_ref()
             .is_ok_and(|graphs| graphs.base.from_lock && graphs.head.from_lock),
         graphs: graphs.as_ref().ok(),
     };
     for (table, side) in [(&base, Side::Base), (&head, Side::Head)] {
-        if let Some(key) = unresolved_inheritance(table, &workspace.workspace_dependencies(side)) {
+        if let Some(key) = unresolved_inheritance(table, workspace.workspace_dependencies(side)) {
             findings.push(select_all(
                 path,
                 4,
