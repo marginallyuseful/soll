@@ -100,10 +100,7 @@ impl GraphReducer for RustPathEdgeReducer {
             let package_dirs = RefCell::new(HashMap::new());
             let standalone = RefCell::new(HashMap::new());
             let bin_targets = RefCell::new(HashMap::new());
-            let mut resolvers: Resolvers = HashMap::new();
-            let mut trees: HashMap<PathBuf, ModuleTree> = HashMap::new();
-            let mut declared = DeclaredModules::default();
-            let mut items = ItemIndex::default();
+            let mut caches = Caches::default();
             for item in &pending {
                 add_edges(
                     ctx,
@@ -116,10 +113,7 @@ impl GraphReducer for RustPathEdgeReducer {
                         bin_targets: &bin_targets,
                         has_path_modules,
                     },
-                    &mut resolvers,
-                    &mut trees,
-                    &mut declared,
-                    &mut items,
+                    &mut caches,
                     item,
                 );
             }
@@ -245,40 +239,39 @@ fn owning_crates(
     owners
 }
 
+#[derive(Default)]
+struct Caches {
+    resolvers: Resolvers,
+    trees: HashMap<PathBuf, ModuleTree>,
+    declared: DeclaredModules,
+    items: ItemIndex,
+}
+
 fn add_edges(
     ctx: &mut ReducerContext<'_>,
     owners: &Crates<'_>,
-    resolvers: &mut Resolvers,
-    trees: &mut HashMap<PathBuf, ModuleTree>,
-    declared: &mut DeclaredModules,
-    items: &mut ItemIndex,
+    caches: &mut Caches,
     item: &Pending,
 ) {
     let from_abs = ctx.root.join(&item.from_rel);
     for crate_info in owning_crates(ctx, owners, &from_abs, &item.from_rel) {
-        add_edges_of(
-            ctx,
-            owners,
-            resolvers,
-            trees,
-            declared,
-            items,
-            item,
-            &crate_info,
-        );
+        add_edges_of(ctx, owners, caches, item, &crate_info);
     }
 }
 
 fn add_edges_of(
     ctx: &mut ReducerContext<'_>,
     owners: &Crates<'_>,
-    resolvers: &mut Resolvers,
-    trees: &mut HashMap<PathBuf, ModuleTree>,
-    declared: &mut DeclaredModules,
-    items: &mut ItemIndex,
+    caches: &mut Caches,
     item: &Pending,
     crate_info: &CrateInfo,
 ) {
+    let Caches {
+        resolvers,
+        trees,
+        declared,
+        items,
+    } = caches;
     let from_abs = ctx.root.join(&item.from_rel);
     let from_abs = from_abs.as_path();
     let (resolver, crates) = resolvers
