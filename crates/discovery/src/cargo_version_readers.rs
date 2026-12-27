@@ -2061,7 +2061,7 @@ pub fn version_readers(
         packages: dependencies,
         roots,
         lib_unknown,
-    } = dependency_names(manifest, workspace_dependencies, &members);
+    } = dependency_names(manifest, workspace_dependencies, members);
     let mut files = Vec::new();
     let mut skipped = Vec::new();
     member_files(vfs, member_dir, member_dirs, &mut files, &mut skipped);
@@ -2091,7 +2091,7 @@ pub fn version_readers(
         .unwrap_or_default();
     let names_path = lexed
         .iter()
-        .any(|(_, lexed)| names_a_path(&lexed.tokens, &members, &own));
+        .any(|(_, lexed)| names_a_path(&lexed.tokens, members, &own));
     let defined: BTreeSet<String> = lexed
         .iter()
         .flat_map(|(_, lexed)| defined_macros(&lexed.tokens))
@@ -2111,7 +2111,7 @@ pub fn version_readers(
         .flat_map(|names| names.scopes.names.keys().cloned())
         .collect();
     let workspace = WorkspaceNames {
-        members: &members,
+        members: members,
         dependencies: &dependencies,
         roots: &roots,
         locals: &locals,
