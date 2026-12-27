@@ -1860,6 +1860,10 @@ fn lock_findings(
 }
 
 fn lock_metadata_changed(context: &Context, path: &Path) -> bool {
+    let mentions = |text: Option<String>| text.is_some_and(|text| text.contains("metadata"));
+    if !mentions(context.base(path)) && !mentions(context.head(path)) {
+        return false;
+    }
     let metadata = |text: Option<String>| {
         text.and_then(|text| text.parse::<Table>().ok())
             .and_then(|table| table.get("metadata").cloned())
