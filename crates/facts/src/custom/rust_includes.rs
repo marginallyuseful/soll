@@ -12,7 +12,8 @@ use crate::custom::traits::{
 /// Annotation key of the include references of a file.
 ///
 /// Each key is `<kind>:<path>` and each value is the macro name. The kind is
-/// `Relative` (a path relative to the directory of the file), `Manifest` (a path
+/// `Relative` (a path relative to the directory of the file, also the literal
+/// of a `#[path = "..."]` in the tokens of a macro call or a `macro_rules!` body), `Manifest` (a path
 /// below `CARGO_MANIFEST_DIR`), `OutDir` (an argument that names `OUT_DIR`) or `Unresolved`
 /// (any other argument, kept as its source text). An include in a `macro_rules!`
 /// body has the key `Macro:<macro>:<kind>:<path>`, a call of another macro in a
@@ -191,6 +192,17 @@ fn collect_includes(
             "token_tree" => {
                 wrapped = wrapped_macro_bodies(&children, source);
                 for window in children.windows(3) {
+                    if text(window[0], source) == Some("path") && window[1].kind() == "=" {
+                        if let Some(path) = literal_value(window[2], source) {
+                            let key = match macro_body {
+                                Some(body) => format!("Macro:{body}:Relative:{path}"),
+                                None => format!("Relative:{path}"),
+                            };
+                            includes.insert(key, "path".to_owned());
+                        }
+                    }
+                }
+                for window in children.windows(3) {
                     if window[0].kind() == "identifier"
                         && window[1].kind() == "!"
                         && window[2].kind() == "token_tree"
@@ -235,6 +247,26 @@ fn wrapped_macro_bodies<'s>(children: &[Node<'_>], source: &'s [u8]) -> Vec<(usi
         })
         .filter_map(|(index, window)| Some((index + 3, text(window[2], source)?)))
         .collect()
+}
+
+/// The value of a plain or raw string literal, or `None` for any other token.
+fn literal_value(node: Node<'_>, source: &[u8]) -> Option<String> {
+    let raw = text(node, source)?;
+    match node.kind() {
+        "string_literal" => Some(raw.strip_prefix('"')?.strip_suffix('"')?.to_owned()),
+        "raw_string_literal" => {
+            let rest = raw.strip_prefix('r')?;
+            let hashes = rest.len() - rest.trim_start_matches('#').len();
+            let inner = rest[hashes..].strip_prefix('"')?;
+            Some(
+                inner
+                    .strip_suffix(&"#".repeat(hashes))?
+                    .strip_suffix('"')?
+                    .to_owned(),
+            )
+        }
+        _ => None,
+    }
 }
 
 fn text<'s>(node: Node<'_>, source: &'s [u8]) -> Option<&'s str> {

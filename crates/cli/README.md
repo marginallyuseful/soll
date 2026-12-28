@@ -139,6 +139,13 @@ The base is `--base`. Without `--base`, soll cannot know how many commits and ed
    A `[profile]`, `resolver` or other workspace-wide change in a nested workspace selects its members and their path dependents.
    A literal entry that `members` adds or removes selects that member and its dependents in the base graph and in the head graph. A pattern entry selects every test. A removed member manifest selects the members that reached it in the base graph.
 
+Files outside the package folder: the selection of a package also has the files that its Cargo targets, its `mod` declarations with `#[path]`, its `include!`, `include_str!` and `include_bytes!` calls, and its symbolic links name.
+A literal `#[path = "..."]` or include that sits in the tokens of a macro call or a `macro_rules!` body counts, as does a `cfg_attr(..., path = "...")`.
+A file that such a path names belongs to the package that names it, also in the folder of a path dependency or of the root package.
+A symbolic link to a folder adds the files below the target folder.
+An `include!` with an argument that soll cannot resolve (for example `include!(env!("NAME"))`) can name any file, so the selection of the lock bump covers the whole workspace, as it did before this Cargo selection.
+An `include!` below `OUT_DIR` depends on the build script and the manifest of the package.
+
 A `Cargo.toml` or `Cargo.lock` that the commit adds has an empty base text. All its entries count as added.
 `cargo nextest-soll` reads only Cargo files, `build.rs` and the Rust build configuration. A change of `package.json`, a JS lock file or a Bazel file selects no Rust test.
 

@@ -253,7 +253,11 @@ fn a_path_module_outside_a_macro_is_selected() {
         case(
             "path module in a nested module",
             "shared/s.rs",
-            vec![lib(inline), shared()],
+            vec![
+                lib(inline),
+                shared(),
+                ("a/src/outer/keep.rs", String::new()),
+            ],
         ),
         case(
             "cfg_attr path module",

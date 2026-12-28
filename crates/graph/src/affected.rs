@@ -17,7 +17,9 @@ use soll_core::symbol_flow::SymbolFlow;
 use soll_core::{FileId, SymbolId};
 
 use crate::reducer::builtins::barrel_classifier::BARREL;
-use crate::types::{FileEdge, ImportGraph};
+use crate::reducer::builtins::rust::RUST_PATH_OVERRIDE;
+use crate::reducer::builtins::rust_include_edges::RUST_REACHED;
+use crate::types::{FileEdge, FileNode, ImportGraph};
 
 /// The task that a selection is for. The task decides which edges the
 /// affected-set computation follows.
@@ -472,6 +474,7 @@ fn cargo_package_seeds(
     }
     let node_count = graph.node_count();
     let mut expanded: HashSet<String> = HashSet::new();
+    let mut reached: HashSet<FileId> = HashSet::new();
     let mut next = 0;
     while next < seeds.len() {
         let from = seeds[next];
@@ -481,6 +484,18 @@ fn cargo_package_seeds(
         };
         let from_path = from_node.path.as_str();
         if !from_path.ends_with(".rs") {
+            if from_path.starts_with(&prefix) {
+                for target in package.link_targets.target_of(from_path) {
+                    let below = format!("{target}/");
+                    for node in graph.nodes_by_path() {
+                        let path = node.path.as_str();
+                        let linked = path == target || path.starts_with(&below);
+                        if linked && path.ends_with(".rs") && seen.insert(node.file_id) {
+                            seeds.push(node.file_id);
+                        }
+                    }
+                }
+            }
             continue;
         }
         if !from_path.starts_with(&prefix) {
@@ -506,22 +521,51 @@ fn cargo_package_seeds(
         }
         let edges: Vec<&FileEdge> = graph.imports(from).collect();
         if edges.len() + 1 >= node_count {
-            continue;
+            // An include that the graph cannot resolve names every file: keep the selection of main.
+            return graph.nodes_by_path().map(|n| n.file_id).collect();
         }
+        let from_reached = reached.contains(&from);
         for edge in edges {
             let Some(target) = graph.node(edge.to) else {
                 continue;
             };
             let path = target.path.as_str();
-            if !path.starts_with(&prefix) && is_crate_use(package, path) {
+            let named = from_reached || names_target(from_node, path);
+            if !path.starts_with(&prefix) && !named && is_crate_use(package, path) {
                 continue;
             }
             if path.ends_with(".rs") && seen.insert(edge.to) {
                 seeds.push(edge.to);
+                if named && !path.starts_with(&prefix) {
+                    reached.insert(edge.to);
+                }
             }
         }
     }
     seeds
+}
+
+/// Whether `from` names `path` with a `#[path]` attribute, an include or a `#[path]` in a macro.
+///
+/// A file that a path names belongs to the crate that names it, whatever folder it is in.
+fn names_target(from: &FileNode, path: &str) -> bool {
+    let reached: Option<HashMap<String, String>> = from.annotations.get(&RUST_REACHED);
+    if reached.is_some_and(|paths| paths.contains_key(path)) {
+        return true;
+    }
+    let overrides: Option<HashMap<String, Vec<String>>> = from.annotations.get(&RUST_PATH_OVERRIDE);
+    overrides.is_some_and(|overrides| {
+        overrides.values().flatten().any(|written| {
+            let mut tail = written.as_str();
+            while let Some(rest) = tail.strip_prefix("../").or_else(|| tail.strip_prefix("./")) {
+                tail = rest;
+            }
+            !tail.is_empty()
+                && path
+                    .strip_suffix(tail)
+                    .is_some_and(|head| head.is_empty() || head.ends_with('/'))
+        })
+    })
 }
 
 fn is_crate_use(package: &soll_lockfile::manifest::CargoPackageScope, path: &str) -> bool {

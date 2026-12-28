@@ -1454,7 +1454,9 @@ fn rule3_control_a_dependent_with_a_macro_that_includes_the_lock_file_is_selecte
             ),
         ],
         &corelib_version_bump(),
-        &["app"],
+        // The include names a macro parameter, so the closure cannot resolve it
+        // and the selection stays the one of main.
+        &["app", "corelib", "other", "rootpkg"],
     );
 }
 

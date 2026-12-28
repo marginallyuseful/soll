@@ -11,7 +11,8 @@ use soll_discovery::cargo_selection::{
     cargo_findings, is_cargo_dependency_file, CargoFinding, CargoSelection,
 };
 use soll_lockfile::manifest::{
-    CargoPackageLinks, CargoPackageScope, Deopt, DeoptScope, LazyCargoLinks, ManifestKind,
+    CargoPackageLinks, CargoPackageScope, Deopt, DeoptScope, LazyCargoLinks, LinkResolver,
+    ManifestKind,
 };
 use soll_resolver::cargo_targets::cargo_targets;
 
@@ -115,6 +116,7 @@ fn with_package_targets(deopts: Vec<Deopt>, root: &Path) -> Vec<Deopt> {
             let scope = DeoptScope::CargoPackage(CargoPackageScope {
                 prefix: prefix.clone(),
                 roots,
+                link_targets: link_resolver(&root),
                 links: LazyCargoLinks::new({
                     let shared = shared.clone();
                     let root = root.clone();
@@ -126,6 +128,21 @@ fn with_package_targets(deopts: Vec<Deopt>, root: &Path) -> Vec<Deopt> {
             Deopt { scope, ..deopt }
         })
         .collect()
+}
+
+fn link_resolver(root: &Path) -> LinkResolver {
+    let root = root.to_path_buf();
+    LinkResolver::new(move |path| {
+        let absolute = root.join(path);
+        let is_link = std::fs::symlink_metadata(&absolute)
+            .is_ok_and(|metadata| metadata.file_type().is_symlink());
+        let real = std::fs::canonicalize(&absolute).ok().filter(|_| is_link);
+        let real_root = std::fs::canonicalize(&root).ok();
+        match (real, real_root) {
+            (Some(real), Some(real_root)) => relative_to(&real_root, &real).into_iter().collect(),
+            _ => Vec::new(),
+        }
+    })
 }
 
 struct WorkspaceLinks {

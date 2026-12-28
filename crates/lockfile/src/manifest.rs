@@ -326,6 +326,37 @@ impl PartialEq for LazyCargoLinks {
 
 impl Eq for LazyCargoLinks {}
 
+type LinkReader = Box<dyn Fn(&str) -> Vec<String> + Send + Sync>;
+
+/// Resolves a symbolic link of the package to its target in the repository.
+#[derive(Clone)]
+pub struct LinkResolver(std::sync::Arc<LinkReader>);
+
+impl LinkResolver {
+    pub fn new(resolve: impl Fn(&str) -> Vec<String> + Send + Sync + 'static) -> Self {
+        Self(std::sync::Arc::new(Box::new(resolve)))
+    }
+
+    /// The target of the link at the root-relative `path`, or none when the path is no link.
+    pub fn target_of(&self, path: &str) -> Vec<String> {
+        (self.0)(path)
+    }
+}
+
+impl std::fmt::Debug for LinkResolver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LinkResolver")
+    }
+}
+
+impl PartialEq for LinkResolver {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for LinkResolver {}
+
 /// The data of [`DeoptScope::CargoPackage`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CargoPackageScope {
@@ -334,6 +365,8 @@ pub struct CargoPackageScope {
     /// Target root files that lie outside the folder, relative to the repository root.
     pub roots: Vec<String>,
     pub links: LazyCargoLinks,
+    /// Reads a symbolic link of the package: the files below its target belong to the package.
+    pub link_targets: LinkResolver,
 }
 
 /// The scope of files a conservative deopt covers.
