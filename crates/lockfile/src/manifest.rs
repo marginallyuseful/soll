@@ -281,8 +281,13 @@ fn nearest_package_dir(start: &str, is_package_dir: &dyn Fn(&str) -> bool) -> St
 /// The links of a Cargo package to the other packages of the workspace.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CargoPackageLinks {
-    /// Folders of the path dependencies of the package. Edges into them are crate uses.
+    /// Folders of the path dependencies of the package, direct and indirect. Edges into them are
+    /// crate uses.
     pub dependencies: Vec<String>,
+    /// Target root files of those dependencies that lie outside their folders.
+    pub roots: Vec<String>,
+    /// Set when a target root of a dependency crosses a symbolic link or leaves the repository.
+    pub unsafe_root: Option<&'static str>,
     /// Folders of every Cargo package of the workspace. The files of a folder
     /// outside the package belong to the nearest of these folders.
     pub packages: std::sync::Arc<Vec<String>>,

@@ -313,3 +313,37 @@ fn a_path_attribute_in_macro_tokens_is_hidden() {
     let both = includes("macro_rules! m { ($p:literal) => { #[cfg(test)] #[path = $p] mod s; } }\nm!(\"../../shared/s.rs\");\n");
     assert!(both.contains_key("Hidden:path"), "{both:?}");
 }
+
+#[test]
+fn an_attribute_built_from_fragments_or_with_a_comment_is_hidden() {
+    let name = includes("macro_rules! m { ($a:ident, $p:literal) => { #[$a = $p] mod s; } }");
+    assert!(name.contains_key("Hidden:path"), "{name:?}");
+    let comment = includes("macro_rules! m { ($p:literal) => { #[path /* c */ = $p] mod s; } }");
+    assert!(comment.contains_key("Hidden:path"), "{comment:?}");
+    let line = includes("m! { #[path // c\n = \"x.rs\"] mod s; }");
+    assert!(line.contains_key("Hidden:path"), "{line:?}");
+}
+
+#[test]
+fn a_forwarded_attribute_or_an_assignment_is_not_hidden() {
+    let forward = "macro_rules! m { ($(#[$meta:meta])* $n:ident) => { $(#[$meta])* mod $n {} } }";
+    assert!(includes(forward).is_empty());
+    let assign = "macro_rules! m { ($x:ident) => { let mut $x = 1; $x = 2; } }";
+    assert!(includes(assign).is_empty());
+    let nested = "macro_rules! m { ($a:ident) => { #[cfg_attr(test, $a)] mod s; } }";
+    assert!(includes(nested).is_empty());
+}
+
+#[test]
+fn an_inline_module_with_a_path_is_hidden_when_a_walk_cannot_follow_it() {
+    let cfg_attr = includes("#[cfg_attr(all(), path = \"../x\")]\nmod x { mod s; }");
+    assert!(cfg_attr.contains_key("Hidden:path"), "{cfg_attr:?}");
+    let call = includes("#[path = \"../x\"]\nmod x { w! { mod s; } }");
+    assert!(call.contains_key("Hidden:path"), "{call:?}");
+    let nested = includes("#[path = \"../x\"]\nmod x { mod y { w! { mod s; } } }");
+    assert!(nested.contains_key("Hidden:path"), "{nested:?}");
+    assert!(includes("#[path = \"../x\"]\nmod x { mod s; }").is_empty());
+    assert!(includes("mod x { w! { mod s; } }").is_empty());
+    assert!(includes("#[path = \"x.rs\"]\nmod s;").is_empty());
+    assert!(includes("#[doc = \"the path\"]\nmod x { w! { mod s; } }").is_empty());
+}

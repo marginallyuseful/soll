@@ -98,18 +98,22 @@ fn with_package_targets(deopts: Vec<Deopt>, root: &Path) -> Vec<Deopt> {
             let mut roots = Vec::new();
             for target in explicit_targets(&dir) {
                 let target_root = normalize_path(&target.root);
-                if target_root.starts_with(&dir) {
-                    continue;
+                let Some(path) = relative_to(&root, &target_root) else {
+                    return Deopt {
+                        reason: "a Cargo target file is outside the repository".to_string(),
+                        scope: DeoptScope::Workspace,
+                        ..deopt
+                    };
+                };
+                if link_check.crosses(&path) {
+                    return Deopt {
+                        reason: "a Cargo target file crosses a symbolic link".to_string(),
+                        scope: DeoptScope::Workspace,
+                        ..deopt
+                    };
                 }
-                match relative_to(&root, &target_root) {
-                    Some(path) => roots.push(path),
-                    None => {
-                        return Deopt {
-                            reason: "a Cargo target file is outside the repository".to_string(),
-                            scope: DeoptScope::Workspace,
-                            ..deopt
-                        }
-                    }
+                if !target_root.starts_with(&dir) {
+                    roots.push(path);
                 }
             }
             roots.sort();
@@ -121,8 +125,10 @@ fn with_package_targets(deopts: Vec<Deopt>, root: &Path) -> Vec<Deopt> {
                 links: LazyCargoLinks::new({
                     let shared = shared.clone();
                     let root = root.clone();
+                    let link_check = link_check.clone();
                     move || {
-                        package_links(shared.get_or_init(|| workspace_links(&root)), &root, &dir)
+                        let shared = shared.get_or_init(|| workspace_links(&root));
+                        package_links(shared, &root, &dir, &link_check)
                     }
                 }),
             });
@@ -220,17 +226,61 @@ fn workspace_links(root: &Path) -> WorkspaceLinks {
     }
 }
 
-fn package_links(shared: &WorkspaceLinks, root: &Path, dir: &Path) -> CargoPackageLinks {
-    let dependencies = shared
+fn package_links(
+    shared: &WorkspaceLinks,
+    root: &Path,
+    dir: &Path,
+    link_check: &LinkCheck,
+) -> CargoPackageLinks {
+    let mut closure: Vec<&PathBuf> = Vec::new();
+    let mut seen: HashSet<&PathBuf> = HashSet::new();
+    let mut pending: Vec<&PathBuf> = shared
         .links
         .as_ref()
         .and_then(|links| links.get(dir))
         .into_iter()
         .flatten()
-        .filter_map(|dependency| relative_to(root, dependency))
         .collect();
+    while let Some(next) = pending.pop() {
+        if !seen.insert(next) {
+            continue;
+        }
+        closure.push(next);
+        pending.extend(
+            shared
+                .links
+                .as_ref()
+                .and_then(|links| links.get(next))
+                .into_iter()
+                .flatten(),
+        );
+    }
+    let mut dependencies = Vec::new();
+    let mut roots = Vec::new();
+    let mut unsafe_root = None;
+    for dependency in closure {
+        let Some(relative) = relative_to(root, dependency) else {
+            continue;
+        };
+        for target in explicit_targets(dependency) {
+            let target_root = normalize_path(&target.root);
+            match relative_to(root, &target_root) {
+                None => unsafe_root = Some("a Cargo target file is outside the repository"),
+                Some(path) if link_check.crosses(&path) => {
+                    unsafe_root = Some("a Cargo target file of a dependency crosses a link");
+                }
+                Some(path) if !target_root.starts_with(dependency) => roots.push(path),
+                Some(_) => {}
+            }
+        }
+        dependencies.push(relative);
+    }
+    roots.sort();
+    roots.dedup();
     CargoPackageLinks {
         dependencies,
+        roots,
+        unsafe_root,
         packages: shared.packages.clone(),
     }
 }

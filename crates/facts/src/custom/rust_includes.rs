@@ -15,7 +15,9 @@ use crate::custom::traits::{
 /// `Relative` (a path relative to the directory of the file), `Manifest` (a path
 /// below `CARGO_MANIFEST_DIR`), `OutDir` (an argument that names `OUT_DIR`) or `Unresolved`
 /// (any other argument, kept as its source text). The key `Hidden:path` marks a
-/// `path =` in the tokens of a macro call or a `macro_rules!` body, not in an attribute. An include in a `macro_rules!`
+/// `path =` that the module walk cannot follow: one in the tokens of a macro call or a
+/// `macro_rules!` body, an attribute built from fragments, a `cfg_attr` path on an inline
+/// module, or a `#[path]` inline module with a macro call in its body. An include in a `macro_rules!`
 /// body has the key `Macro:<macro>:<kind>:<path>`, a call of another macro in a
 /// `macro_rules!` body has the key `Macro:<macro>:Call:<called>`, and each other
 /// macro call of the file has the key `Call:<macro>`. A call of an include alias
@@ -191,10 +193,7 @@ fn collect_includes(
             }
             "token_tree" => {
                 wrapped = wrapped_macro_bodies(&children, source);
-                if children.windows(2).any(|window| {
-                    text(window[0], source) == Some("path") && window[1].kind() == "="
-                }) && !in_attribute(node)
-                {
+                if hides_path(node, &children, source) {
                     includes.insert("Hidden:path".to_owned(), "path".to_owned());
                 }
                 for window in children.windows(3) {
@@ -216,6 +215,11 @@ fn collect_includes(
                             }
                         }
                     }
+                }
+            }
+            "mod_item" => {
+                if hides_module_path(node, source) {
+                    includes.insert("Hidden:path".to_owned(), "path".to_owned());
                 }
             }
             _ => {}
@@ -242,6 +246,97 @@ fn wrapped_macro_bodies<'s>(children: &[Node<'_>], source: &'s [u8]) -> Vec<(usi
         })
         .filter_map(|(index, window)| Some((index + 3, text(window[2], source)?)))
         .collect()
+}
+
+/// Whether the tokens of a macro have a `path =` outside an attribute, a comment between the two
+/// tokens, or an attribute of the form `#[$name = $value]` whose name is a fragment.
+fn hides_path(node: Node<'_>, children: &[Node<'_>], source: &[u8]) -> bool {
+    let tokens: Vec<Node<'_>> = children
+        .iter()
+        .copied()
+        .filter(|child| !child.kind().ends_with("comment"))
+        .collect();
+    let named_path = tokens
+        .windows(2)
+        .any(|window| text(window[0], source) == Some("path") && window[1].kind() == "=");
+    if named_path && !in_attribute(node) {
+        return true;
+    }
+    in_attribute_tokens(node)
+        && tokens
+            .windows(2)
+            .any(|window| window[0].kind() == "metavariable" && window[1].kind() == "=")
+}
+
+/// Whether `node` is, or is below, the brackets of `#[...]` in the tokens of a macro.
+fn in_attribute_tokens(node: Node<'_>) -> bool {
+    std::iter::successors(Some(node), |parent| parent.parent())
+        .take_while(|parent| parent.kind() == "token_tree")
+        .any(|tree| {
+            let mut before = tree.prev_sibling();
+            if before.is_some_and(|b| b.kind() == "!") {
+                before = before.and_then(|b| b.prev_sibling());
+            }
+            tree.child(0).is_some_and(|open| open.kind() == "[")
+                && before.is_some_and(|b| b.kind() == "#")
+        })
+}
+
+/// Whether an inline module has a `#[path]` that the module walk cannot follow.
+///
+/// A `cfg_attr` path on an inline module is not followed. A `#[path]` is followed for
+/// `mod` items in the body, not for a `mod` that a macro call in the body declares.
+fn hides_module_path(module: Node<'_>, source: &[u8]) -> bool {
+    let Some(body) = module.child_by_field_name("body") else {
+        return false;
+    };
+    let mut cfg_attr_path = false;
+    let mut path = false;
+    let mut sibling = module.prev_sibling();
+    while let Some(node) = sibling {
+        match node.kind() {
+            "attribute_item" => {
+                let attribute = text(node, source).unwrap_or_default();
+                if names_path(attribute) {
+                    if attribute
+                        .trim_start_matches(['#', '[', ' '])
+                        .starts_with("cfg_attr")
+                    {
+                        cfg_attr_path = true;
+                    } else {
+                        path = true;
+                    }
+                }
+            }
+            kind if kind.ends_with("comment") => {}
+            _ => break,
+        }
+        sibling = node.prev_sibling();
+    }
+    cfg_attr_path || (path && has_macro_call(body))
+}
+
+/// Whether the attribute text has the word `path` followed by `=`.
+fn names_path(attribute: &str) -> bool {
+    attribute.match_indices("path").any(|(at, _)| {
+        let before = attribute[..at].chars().next_back();
+        let after = attribute[at + 4..].trim_start();
+        !before.is_some_and(|c| c.is_alphanumeric() || c == '_')
+            && after.starts_with('=')
+            && !after.starts_with("==")
+    })
+}
+
+fn has_macro_call(body: Node<'_>) -> bool {
+    let mut stack = vec![body];
+    while let Some(node) = stack.pop() {
+        if node.kind() == "macro_invocation" {
+            return true;
+        }
+        let mut cursor = node.walk();
+        stack.extend(node.children(&mut cursor));
+    }
+    false
 }
 
 /// Whether `node` is below an attribute, as in `#[cfg_attr(test, path = "x.rs")]`.

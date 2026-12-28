@@ -140,7 +140,8 @@ The base is `--base`. Without `--base`, soll cannot know how many commits and ed
    A literal entry that `members` adds or removes selects that member and its dependents in the base graph and in the head graph. A pattern entry selects every test. A removed member manifest selects the members that reached it in the base graph.
 
 Files outside the package folder: the selection of a package also has the files that its Cargo targets, its `mod` declarations with `#[path]`, its `include!`, `include_str!` and `include_bytes!` calls, and its symbolic links name.
-A literal `#[path = "..."]` or include that sits in the tokens of a macro call or a `macro_rules!` body counts, as does a `cfg_attr(..., path = "...")`.
+A literal `#[path = "..."]` or include that sits in the tokens of a macro call or a `macro_rules!` body counts, as does a `cfg_attr(..., path = "...")` on a `mod` item without a body.
+These forms keep the selection of main (every file) with a reason in `data.deopts`: a `path =` in the tokens of a macro, an attribute that a macro builds from fragments (`#[$name = $value]`), a comment between `path` and `=`, a `cfg_attr` path on an inline module, a `#[path]` inline module that has a macro call in its body, a Cargo target file that crosses a symbolic link, and any of these in a path dependency of the package, direct or indirect, or in a file that such a dependency reaches (also through a target file outside its folder).
 A file that such a path names belongs to the package that names it, also in the folder of a path dependency or of the root package.
 A symbolic link to a folder adds the files below the target folder.
 An `include!` with an argument that soll cannot resolve (for example `include!(env!("NAME"))`) can name any file, so the selection of the lock bump covers the whole workspace, as it did before this Cargo selection.

@@ -224,8 +224,9 @@ use serde::{Deserialize, Serialize};
 ///   Graphs of v111 are discarded.
 /// - v117: The Cargo selection compares the dependency closure of each changed request and each
 ///   changed lock entry. It also selects the Rust files of a package that lie outside its folder,
-///   with the `#[path]` literals in the tokens of a macro. FACTS_EXTRACTION_VERSION is 45: the
-///   include facts hold those literals. The number v112 is void. Numbers v114 to v116 are reserved
+///   with the `#[path]` literals in the tokens of a macro. FACTS_EXTRACTION_VERSION is 46: the
+///   include facts hold those literals and the inline modules and attributes that the walk cannot
+///   follow. The number v112 is void. Numbers v114 to v116 are reserved
 ///   for other changes. Graphs of v113 are discarded.
 pub const CACHE_SCHEMA_VERSION: u32 = 117;
 

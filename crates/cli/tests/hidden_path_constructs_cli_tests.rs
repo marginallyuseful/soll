@@ -694,14 +694,15 @@ fn a_target_root_through_a_link_keeps_the_selection_of_main() {
     lib_root.links = vec![("lnk", "real")];
     let mut dependency_root = case(
         "lib target of a dependency through a link folder",
-        "real/sub.rs",
+        "shared/s.rs",
         vec![
+            lib(MACRO_CALL),
             (
                 "b/Cargo.toml",
                 manifest("b", "[lib]\npath = \"../lnk/lib.rs\"\n"),
             ),
-            ("real/lib.rs", "mod sub;\n".to_string()),
-            ("real/sub.rs", PROBE.to_string()),
+            ("real/lib.rs", MACRO_DEFINITION.to_string()),
+            shared(),
         ],
     );
     dependency_root.links = vec![("lnk", "real")];

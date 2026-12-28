@@ -564,20 +564,20 @@ fn cargo_package_seeds(
     };
     let mut seen: HashSet<FileId> = HashSet::new();
     let mut seeds: Vec<FileId> = Vec::new();
-    let mut hidden_outside: Vec<&str> = Vec::new();
+    let mut hidden_outside: HashSet<FileId> = HashSet::new();
     for node in graph.nodes_by_path() {
         let path = node.path.as_str();
         if path.starts_with(&prefix) || package.roots.iter().any(|root| root == path) {
             seen.insert(node.file_id);
             seeds.push(node.file_id);
         } else if node.annotations.has(&RUST_HIDDEN) {
-            hidden_outside.push(path);
+            hidden_outside.insert(node.file_id);
         }
     }
-    if hidden_outside
-        .into_iter()
-        .any(|path| is_crate_use(package, path))
-    {
+    if let Some(why) = package.links.get().unsafe_root {
+        return Seeds::All(why);
+    }
+    if !hidden_outside.is_empty() && dependency_reaches(graph, package, &hidden_outside) {
         return Seeds::All(HIDDEN_PATH);
     }
     let node_count = graph.node_count();
@@ -655,10 +655,46 @@ fn cargo_package_seeds(
     Seeds::Files(seeds)
 }
 
-const HIDDEN_PATH: &str = "a `path =` in the tokens of a macro";
+const HIDDEN_PATH: &str = "a `path =` that the module walk cannot follow";
 const LEAVING_PATH: &str = "a `#[path]` that leaves the repository from the folder of its file";
 const SYMBOLIC_LINK: &str = "a path that crosses a symbolic link";
 const UNRESOLVED_INCLUDE: &str = "an include that names every file";
+
+/// Whether the files of the dependencies of the package, or the files that they reach, have a
+/// hidden path. The walk starts at each file in a dependency folder and at each dependency root.
+fn dependency_reaches(
+    graph: &ImportGraph,
+    package: &soll_lockfile::manifest::CargoPackageScope,
+    hidden: &HashSet<FileId>,
+) -> bool {
+    let roots = &package.links.get().roots;
+    let mut visited: HashSet<FileId> = HashSet::new();
+    let mut stack: Vec<FileId> = graph
+        .nodes_by_path()
+        .filter(|node| {
+            is_crate_use(package, node.path.as_str())
+                || roots.iter().any(|root| root == node.path.as_str())
+        })
+        .map(|node| node.file_id)
+        .collect();
+    visited.extend(stack.iter().copied());
+    let node_count = graph.node_count();
+    while let Some(from) = stack.pop() {
+        if hidden.contains(&from) {
+            return true;
+        }
+        let edges: Vec<&FileEdge> = graph.imports(from).collect();
+        if edges.len() + 1 >= node_count {
+            return true;
+        }
+        for edge in edges {
+            if visited.insert(edge.to) {
+                stack.push(edge.to);
+            }
+        }
+    }
+    false
+}
 
 fn is_crate_use(package: &soll_lockfile::manifest::CargoPackageScope, path: &str) -> bool {
     let links = package.links.get();
