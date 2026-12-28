@@ -504,6 +504,7 @@ struct TargetDirs {
 }
 
 type ProbeKey = (PathBuf, String);
+type PackageKey = (PathBuf, PathBuf);
 
 type Candidates = Vec<(Vec<String>, FileId)>;
 
@@ -525,8 +526,8 @@ struct Declarations {
 
 #[derive(Default)]
 struct TargetCache {
-    indexes: HashMap<PathBuf, Arc<TargetIndex>>,
-    group_ids: HashMap<(PathBuf, Vec<usize>), usize>,
+    indexes: HashMap<PackageKey, Arc<TargetIndex>>,
+    group_ids: HashMap<(PackageKey, Vec<usize>), usize>,
     probes: HashMap<ProbeKey, Option<(PathBuf, FileId)>>,
     declared: HashMap<(usize, String), Option<PathBuf>>,
     module_files: HashMap<(usize, String), Rc<Vec<FileId>>>,
@@ -546,9 +547,10 @@ fn target_dirs_of(
     if item.crate_uses.is_empty() && !item.refs.iter().any(|(_, kind)| kind == "CrateRelative") {
         return TargetDirs::default();
     }
+    let package = (crate_info.crate_dir.clone(), crate_info.crate_root.clone());
     let index = cache
         .indexes
-        .entry(crate_info.crate_root.clone())
+        .entry(package.clone())
         .or_insert_with(|| {
             let mut index = TargetIndex::default();
             let mut nodes = TreeNodes::new();
@@ -588,7 +590,7 @@ fn target_dirs_of(
     }
     for group in &mut groups {
         let next = cache.group_ids.len();
-        let key = (crate_info.crate_root.clone(), group.roots.clone());
+        let key = (package.clone(), group.roots.clone());
         group.id = *cache.group_ids.entry(key).or_insert(next);
     }
     TargetDirs { index, groups }
