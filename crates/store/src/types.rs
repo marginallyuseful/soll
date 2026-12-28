@@ -220,7 +220,10 @@ use serde::{Deserialize, Serialize};
 /// - v115: A lockfile hash keeps each package of a shared name. The name has one hash built from
 ///   all its packages. Numbers 112 and 114 are reserved for other builds. No stored fact changes,
 ///   so FACTS_EXTRACTION_VERSION stays 43. Cached hashes of v113 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 115;
+/// - v116: A lockfile hash covers the edges inside a dependency cycle and the peer instance that a
+///   pnpm edge targets. Number 114 is reserved for another build. No stored fact changes, so
+///   FACTS_EXTRACTION_VERSION stays 43. Cached hashes of v115 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 116;
 
 /// A single key-value annotation entry in the cached format.
 ///

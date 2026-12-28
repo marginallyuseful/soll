@@ -19,6 +19,7 @@ use crate::types::{PackageCompositeHash, ParsedLockfile};
 /// 2. Run Tarjan's SCC to find all strongly-connected components (handles cycles).
 /// 3. Walk SCCs in reverse topological order (leaves first).
 /// 4. Hash each package using its own fields plus the composite hashes of its deps.
+///    A cycle member also hashes its edges to the other members of the cycle.
 ///
 /// A name with several packages (pnpm) hashes each package on its own and
 /// reports one hash for the name, so a changed package changes the name.
@@ -27,6 +28,22 @@ use crate::types::{PackageCompositeHash, ParsedLockfile};
 /// are silently skipped — the hash only covers known packages.
 pub fn compute_composite_hashes(
     lockfile: &ParsedLockfile,
+) -> HashMap<String, PackageCompositeHash> {
+    hash_packages(lockfile, true)
+}
+
+/// The hashes of a lockfile keyed by name, without the "peer" and "scc"
+/// blocks. The comparison by name decides the workspace deopt, so it keeps
+/// the bytes of the first version of this crate.
+pub fn compute_composite_hashes_by_name(
+    lockfile: &ParsedLockfile,
+) -> HashMap<String, PackageCompositeHash> {
+    hash_packages(lockfile, false)
+}
+
+fn hash_packages(
+    lockfile: &ParsedLockfile,
+    instance_blocks: bool,
 ) -> HashMap<String, PackageCompositeHash> {
     let names: Vec<&str> = lockfile.packages.keys().map(|s| s.as_str()).collect();
     let key_to_id: HashMap<&str, usize> = names.iter().enumerate().map(|(i, &n)| (n, i)).collect();
@@ -92,6 +109,52 @@ pub fn compute_composite_hashes(
                 hasher_input.push(b'\0');
                 hasher_input.extend_from_slice(&dep_hash.0);
             }
+
+            // Edges between members change no member hash, so hash them.
+            let mut inner_edges: Vec<(&str, &str)> = Vec::new();
+            for (dep_name, dep_version) in &pkg.resolved_deps {
+                for dep_key in dep_instances(lockfile, &by_name, dep_name, dep_version) {
+                    if sorted_scc.contains(&dep_key) {
+                        inner_edges.push((dep_name.as_str(), dep_key));
+                    }
+                }
+            }
+            inner_edges.sort_unstable();
+
+            // The version match above takes every instance of that version.
+            // The key with the peer suffix names the one instance that the
+            // edge targets, so it enters the hash on its own.
+            let mut peer_edges: Vec<(&str, &str)> = Vec::new();
+            for (dep_name, dep_version) in pkg.resolved_deps.iter().chain(&pkg.pinned_deps) {
+                if let Some(key) = peer_instance(lockfile, dep_name, dep_version) {
+                    peer_edges.push((dep_name.as_str(), key));
+                }
+            }
+            if instance_blocks && !peer_edges.is_empty() {
+                peer_edges.sort_unstable();
+                peer_edges.dedup();
+                hasher_input.extend_from_slice(b"peer\0");
+                for (dep_name, key) in peer_edges {
+                    hasher_input.extend_from_slice(dep_name.as_bytes());
+                    hasher_input.push(b'\0');
+                    hasher_input.extend_from_slice(key.as_bytes());
+                    hasher_input.push(b'\0');
+                }
+            }
+
+            // A component of one member has no edge to another member, so
+            // its hash keeps the bytes of a package outside a cycle.
+            if instance_blocks && sorted_scc.len() > 1 {
+                hasher_input.extend_from_slice(b"scc\0");
+                hasher_input.extend_from_slice(pkg_name.as_bytes());
+                hasher_input.push(b'\0');
+                for (dep_name, dep_key) in inner_edges {
+                    hasher_input.extend_from_slice(dep_name.as_bytes());
+                    hasher_input.push(b'\0');
+                    hasher_input.extend_from_slice(dep_key.as_bytes());
+                    hasher_input.push(b'\0');
+                }
+            }
         }
 
         let scc_hash = PackageCompositeHash::from_bytes(&hasher_input);
@@ -140,13 +203,34 @@ fn dep_instances<'a>(
         let exact: Vec<&'a str> = candidates
             .iter()
             .copied()
-            .filter(|k| lockfile.packages[*k].version == dep_version)
+            .filter(|k| lockfile.packages[*k].version == without_peer(dep_version))
             .collect();
         if !exact.is_empty() {
             return exact;
         }
     }
     candidates
+}
+
+/// The version of a dependency without its peer suffix.
+fn without_peer(version: &str) -> &str {
+    version.find('(').map_or(version, |pos| &version[..pos])
+}
+
+/// Key of the peer instance that `dep_name` at `dep_version` names. A version
+/// with an unknown suffix names none, so the match by version applies.
+fn peer_instance<'a>(
+    lockfile: &'a ParsedLockfile,
+    dep_name: &str,
+    dep_version: &str,
+) -> Option<&'a str> {
+    if !dep_version.contains('(') {
+        return None;
+    }
+    let (key, _) = lockfile
+        .packages
+        .get_key_value(&format!("{dep_name}@{dep_version}"))?;
+    Some(key.as_str())
 }
 
 pub fn enrich_peer_deps(
