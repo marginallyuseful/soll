@@ -217,10 +217,10 @@ fn collect_includes(
                     }
                 }
             }
-            "mod_item" if hides_module_path(node, source) => {
-                includes.insert("Hidden:path".to_owned(), "path".to_owned());
-            }
             _ => {}
+        }
+        if (0..children.len()).any(|index| hides_module_path(&children, index, source)) {
+            includes.insert("Hidden:path".to_owned(), "path".to_owned());
         }
         stack.extend(children.into_iter().enumerate().map(|(index, child)| {
             let child_body = wrapped
@@ -283,19 +283,22 @@ fn in_attribute_tokens(node: Node<'_>) -> bool {
 
 /// Whether an inline module has a `#[path]` that the module walk cannot follow.
 ///
-/// A `cfg_attr` path on an inline module is not followed. A `#[path]` is followed for
+/// The attributes are the siblings before the module. A `cfg_attr` path on an inline module is not followed. A `#[path]` is followed for
 /// `mod` items in the body, not for a `mod` that a macro call in the body declares.
-fn hides_module_path(module: Node<'_>, source: &[u8]) -> bool {
-    let Some(body) = module.child_by_field_name("body") else {
+fn hides_module_path(siblings: &[Node<'_>], index: usize, source: &[u8]) -> bool {
+    let module = siblings[index];
+    let Some(body) = module
+        .child_by_field_name("body")
+        .filter(|_| module.kind() == "mod_item")
+    else {
         return false;
     };
     let mut cfg_attr_path = false;
     let mut path = false;
-    let mut sibling = module.prev_sibling();
-    while let Some(node) = sibling {
+    for node in siblings[..index].iter().rev() {
         match node.kind() {
             "attribute_item" => {
-                let attribute = text(node, source).unwrap_or_default();
+                let attribute = text(*node, source).unwrap_or_default();
                 if names_path(attribute) {
                     if attribute
                         .trim_start_matches(['#', '[', ' '])
@@ -310,7 +313,6 @@ fn hides_module_path(module: Node<'_>, source: &[u8]) -> bool {
             kind if kind.ends_with("comment") => {}
             _ => break,
         }
-        sibling = node.prev_sibling();
     }
     cfg_attr_path || (path && has_macro_call(body))
 }
