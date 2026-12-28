@@ -11,7 +11,8 @@ use serde_yaml::Value;
 
 use crate::error::LockfileError;
 use crate::parser::LockfileParser;
-use crate::types::{LockfileFormat, PackageSnapshot, ParsedLockfile};
+use crate::types::{LockfileFormat, PackageCompositeHash, PackageSnapshot, ParsedLockfile};
+use crate::yaml::read_documents;
 
 /// Parser adapter for pnpm `pnpm-lock.yaml` files.
 ///
@@ -26,6 +27,8 @@ struct RawPnpmLockfile {
     lockfile_version: serde_yaml::Value,
     #[serde(default)]
     packages: serde_yaml::Mapping,
+    #[serde(default)]
+    snapshots: serde_yaml::Mapping,
 }
 
 impl LockfileParser for PnpmLockfileParser {
@@ -33,9 +36,23 @@ impl LockfileParser for PnpmLockfileParser {
     ///
     /// Handles both v6 (leading-slash keys) and v9 (`name@version` keys).
     /// Workspace packages are filtered by checking for directory/link resolution types.
+    /// In a file with several documents, only the project document gives packages.
     fn parse(&self, content: &str) -> Result<ParsedLockfile, LockfileError> {
+        self.parse_with_environment(content)
+            .map(|(lockfile, _)| lockfile)
+    }
+
+    /// Parses `pnpm-lock.yaml` content and hashes the environment documents.
+    ///
+    /// The environment documents hold the package manager and the config
+    /// dependencies that pnpm 12 writes before the project document.
+    fn parse_with_environment(
+        &self,
+        content: &str,
+    ) -> Result<(ParsedLockfile, Option<PackageCompositeHash>), LockfileError> {
+        let (environment, project) = split_documents(read_documents(content)?);
         let raw: RawPnpmLockfile =
-            serde_yaml::from_str(content).map_err(|e| LockfileError::Parse(e.to_string()))?;
+            serde_yaml::from_value(project).map_err(|e| LockfileError::Parse(e.to_string()))?;
 
         let mut packages = std::collections::HashMap::new();
 
@@ -66,11 +83,73 @@ impl LockfileParser for PnpmLockfileParser {
             );
         }
 
-        Ok(ParsedLockfile {
-            format: LockfileFormat::Pnpm,
-            packages,
-        })
+        for (key, entry) in &raw.snapshots {
+            let Some(key_str) = key.as_str() else {
+                continue;
+            };
+            let (name, version) = parse_pnpm_key(key_str);
+            if let Some(package) = packages.get_mut(name) {
+                if package.version == version {
+                    package.resolved_deps.extend(extract_deps(entry));
+                }
+            }
+        }
+
+        let environment_hash = hash_environment(environment)?;
+
+        Ok((
+            ParsedLockfile {
+                format: LockfileFormat::Pnpm,
+                packages,
+            },
+            environment_hash,
+        ))
     }
+}
+
+/// Splits the documents of a lockfile into environment documents and the
+/// project document.
+///
+/// A lone document is the project document. Otherwise the project document is
+/// the first document that is not an environment document.
+fn split_documents(mut documents: Vec<Value>) -> (Vec<Value>, Value) {
+    let empty = || Value::Mapping(serde_yaml::Mapping::new());
+    if documents.len() <= 1 {
+        return (Vec::new(), documents.pop().unwrap_or_else(empty));
+    }
+    let (environment, project): (Vec<Value>, Vec<Value>) =
+        documents.into_iter().partition(is_environment_document);
+    (
+        environment,
+        project.into_iter().next().unwrap_or_else(empty),
+    )
+}
+
+/// Returns `true` for a document whose only importer is `.` and whose `.`
+/// entry has `configDependencies` or `packageManagerDependencies` and no
+/// project dependency group.
+fn is_environment_document(document: &Value) -> bool {
+    let Some(importers) = document.get("importers").and_then(Value::as_mapping) else {
+        return false;
+    };
+    let Some(root) = importers.get(".").filter(|_| importers.len() == 1) else {
+        return false;
+    };
+    let has = |key: &str| root.get(key).is_some();
+    (has("configDependencies") || has("packageManagerDependencies"))
+        && !(has("dependencies") || has("devDependencies") || has("optionalDependencies"))
+}
+
+/// Hashes the environment documents, or returns `None` when there are none.
+fn hash_environment(
+    environment: Vec<Value>,
+) -> Result<Option<PackageCompositeHash>, LockfileError> {
+    if environment.is_empty() {
+        return Ok(None);
+    }
+    let text = serde_yaml::to_string(&Value::Sequence(environment))
+        .map_err(|e| LockfileError::Parse(e.to_string()))?;
+    Ok(Some(PackageCompositeHash::from_bytes(text.as_bytes())))
 }
 
 /// Parses a pnpm package key into `(name, version)`.

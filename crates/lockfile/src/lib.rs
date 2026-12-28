@@ -19,6 +19,7 @@ pub mod manifest;
 pub mod parser;
 pub mod parsers;
 pub mod types;
+pub mod yaml;
 
 pub use error::LockfileError;
 pub use types::{LockfileFormat, PackageCompositeHash, PackageSnapshot, ParsedLockfile};

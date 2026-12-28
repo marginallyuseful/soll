@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use crate::error::LockfileError;
-use crate::types::{LockfileFormat, ParsedLockfile};
+use crate::types::{LockfileFormat, PackageCompositeHash, ParsedLockfile};
 
 /// Port: the lockfile parsing contract implemented by every format adapter.
 ///
@@ -23,6 +23,19 @@ pub trait LockfileParser {
     ///
     /// [`PackageSnapshot`]: crate::types::PackageSnapshot
     fn parse(&self, content: &str) -> Result<ParsedLockfile, LockfileError>;
+
+    /// Parses `content` and also returns the hash of the part of the file that
+    /// describes the install environment instead of a package.
+    ///
+    /// The pnpm package manager and config dependencies of a two-document
+    /// pnpm lockfile are such a part. The default implementation has no
+    /// environment part and returns `None` for the hash.
+    fn parse_with_environment(
+        &self,
+        content: &str,
+    ) -> Result<(ParsedLockfile, Option<PackageCompositeHash>), LockfileError> {
+        Ok((self.parse(content)?, None))
+    }
 }
 
 /// Detects the lockfile format from a file path and returns the matching parser.

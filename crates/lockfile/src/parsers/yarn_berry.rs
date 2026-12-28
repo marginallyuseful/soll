@@ -10,6 +10,7 @@ use serde_yaml::Value;
 use crate::error::LockfileError;
 use crate::parser::LockfileParser;
 use crate::types::{LockfileFormat, PackageSnapshot, ParsedLockfile};
+use crate::yaml::read_single_document;
 
 /// Parser adapter for Yarn berry (v2+) `yarn.lock` files.
 ///
@@ -25,8 +26,8 @@ impl LockfileParser for YarnBerryParser {
     /// entries. `checksum` is captured as `integrity`. Dependencies and
     /// peer dependencies are merged into `resolved_deps`.
     fn parse(&self, content: &str) -> Result<ParsedLockfile, LockfileError> {
-        let mapping: serde_yaml::Mapping =
-            serde_yaml::from_str(content).map_err(|e| LockfileError::Parse(e.to_string()))?;
+        let mapping: serde_yaml::Mapping = serde_yaml::from_value(read_single_document(content)?)
+            .map_err(|e| LockfileError::Parse(e.to_string()))?;
 
         let mut packages = std::collections::HashMap::new();
 
