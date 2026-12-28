@@ -213,7 +213,10 @@ use serde::{Deserialize, Serialize};
 /// - v111: Two packages with one crate root file get their own resolver in the reducer. Numbers 100
 ///   to 110 are reserved for other builds. FACTS_EXTRACTION_VERSION is 43. Facts and graphs of v110
 ///   are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 111;
+/// - v116: A lockfile hash covers the edges inside a dependency cycle and the peer instance that a
+///   pnpm edge targets. Numbers 112 to 115 are reserved for other builds. No stored fact changes,
+///   so FACTS_EXTRACTION_VERSION stays 43. Cached hashes of v111 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 116;
 
 /// A single key-value annotation entry in the cached format.
 ///
