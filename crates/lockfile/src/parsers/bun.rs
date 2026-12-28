@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use soll_core::json::sorted_entries;
 
+use super::{key_packages, Keying};
 use crate::error::LockfileError;
 use crate::parser::LockfileParser;
 use crate::types::{LockfileFormat, PackageSnapshot, ParsedLockfile};
@@ -23,12 +24,22 @@ use crate::types::{LockfileFormat, PackageSnapshot, ParsedLockfile};
 pub struct BunLockfileParser;
 
 impl LockfileParser for BunLockfileParser {
+    fn parse(&self, content: &str) -> Result<ParsedLockfile, LockfileError> {
+        self.parse_keyed(content, Keying::Instance)
+    }
+
+    fn parse_by_name(&self, content: &str) -> Result<ParsedLockfile, LockfileError> {
+        self.parse_keyed(content, Keying::NameLast)
+    }
+}
+
+impl BunLockfileParser {
     /// Parses Bun `bun.lock` JSONC content.
     ///
     /// Strips `//` and `/* */` comments before delegating to `serde_json`.
     /// Extracts name and version from the resolved string at array position `[0]`,
     /// and integrity from position `[3]`.
-    fn parse(&self, content: &str) -> Result<ParsedLockfile, LockfileError> {
+    fn parse_keyed(&self, content: &str, keying: Keying) -> Result<ParsedLockfile, LockfileError> {
         let stripped = strip_jsonc_comments(content);
         let root: Value =
             serde_json::from_str(&stripped).map_err(|e| LockfileError::Parse(e.to_string()))?;
@@ -43,7 +54,7 @@ impl LockfileParser for BunLockfileParser {
             }
         };
 
-        let mut packages = std::collections::HashMap::new();
+        let mut instances = Vec::new();
 
         for (pkg_key, entry) in sorted_entries(packages_map) {
             let arr = match entry.as_array() {
@@ -70,23 +81,24 @@ impl LockfileParser for BunLockfileParser {
             // position [2]: metadata object with dependencies and peerDependencies
             let resolved_deps = arr.get(2).map(extract_bun_deps).unwrap_or_default();
 
-            // Use the map key (pkg_key) as canonical name to handle scoped packages.
-            let canonical = if pkg_key.is_empty() {
-                name
-            } else {
-                pkg_key.as_str()
+            let canonical = match keying {
+                Keying::Instance if !pkg_key.is_empty() => name_from_key(pkg_key),
+                _ if !pkg_key.is_empty() => pkg_key.as_str(),
+                _ => name,
             };
 
-            packages.insert(
-                canonical.to_string(),
+            instances.push((
+                pkg_key.clone(),
                 PackageSnapshot {
                     name: canonical.to_string(),
                     version: version.to_string(),
                     integrity,
                     resolved_deps,
                 },
-            );
+            ));
         }
+
+        let packages = key_packages(instances, keying);
 
         Ok(ParsedLockfile {
             format: LockfileFormat::Bun,
@@ -194,4 +206,16 @@ fn strip_jsonc_comments(input: &str) -> String {
     }
 
     out
+}
+
+/// Returns the package name of a map key. A nested key such as `a/foo` or
+/// `a/@scope/foo` names the package after its last path part.
+fn name_from_key(key: &str) -> &str {
+    let mut parts = key.rsplitn(3, '/');
+    let last = parts.next().unwrap_or(key);
+    match parts.next() {
+        Some(scope) if scope.starts_with('@') => &key[key.len() - scope.len() - 1 - last.len()..],
+        Some(_) => last,
+        None => key,
+    }
 }
