@@ -218,9 +218,15 @@ use serde::{Deserialize, Serialize};
 /// - v111: Two packages with one crate root file get their own resolver in the reducer. Numbers 100
 ///   to 110 are reserved for other builds. FACTS_EXTRACTION_VERSION is 43. Facts and graphs of v110
 ///   are discarded.
-/// - v112: The Cargo selection compares the dependency closure of each changed request and each
-///   changed lock entry. FACTS_EXTRACTION_VERSION stays 43. Graphs of v111 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 112;
+/// - v113: A `crate::` path in a file of a test, bench or example target has an edge to the module
+///   file of that target, after the edges of the `src/` module. No stored fact changes, so
+///   FACTS_EXTRACTION_VERSION stays 43. The number v112 is reserved for an open pull request.
+///   Graphs of v111 are discarded.
+/// - v117: The Cargo selection compares the dependency closure of each changed request and each
+///   changed lock entry. It also selects the Rust files of a package that lie outside its folder.
+///   FACTS_EXTRACTION_VERSION stays 43. The number v112 is void. Numbers v114 to v116 are reserved
+///   for other changes. Graphs of v113 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 117;
 
 /// A single key-value annotation entry in the cached format.
 ///
