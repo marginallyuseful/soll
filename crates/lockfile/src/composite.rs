@@ -105,6 +105,26 @@ pub fn compute_composite_hashes(
             }
             inner_edges.sort_unstable();
 
+            // The version match above takes every instance of that version.
+            // The key with the peer suffix names the one instance that the
+            // edge targets, so it enters the hash on its own.
+            let mut peer_edges: Vec<(&str, &str)> = Vec::new();
+            for (dep_name, dep_version) in &pkg.resolved_deps {
+                if let Some(key) = peer_instance(lockfile, dep_name, dep_version) {
+                    peer_edges.push((dep_name.as_str(), key));
+                }
+            }
+            if !peer_edges.is_empty() {
+                peer_edges.sort_unstable();
+                hasher_input.extend_from_slice(b"peer\0");
+                for (dep_name, key) in peer_edges {
+                    hasher_input.extend_from_slice(dep_name.as_bytes());
+                    hasher_input.push(b'\0');
+                    hasher_input.extend_from_slice(key.as_bytes());
+                    hasher_input.push(b'\0');
+                }
+            }
+
             // A component of one member has no edge to another member, so
             // its hash keeps the bytes of a package outside a cycle.
             if sorted_scc.len() > 1 {
@@ -166,13 +186,34 @@ fn dep_instances<'a>(
         let exact: Vec<&'a str> = candidates
             .iter()
             .copied()
-            .filter(|k| lockfile.packages[*k].version == dep_version)
+            .filter(|k| lockfile.packages[*k].version == without_peer(dep_version))
             .collect();
         if !exact.is_empty() {
             return exact;
         }
     }
     candidates
+}
+
+/// The version of a dependency without its peer suffix.
+fn without_peer(version: &str) -> &str {
+    version.find('(').map_or(version, |pos| &version[..pos])
+}
+
+/// Key of the peer instance that `dep_name` at `dep_version` names. A version
+/// with an unknown suffix names none, so the match by version applies.
+fn peer_instance<'a>(
+    lockfile: &'a ParsedLockfile,
+    dep_name: &str,
+    dep_version: &str,
+) -> Option<&'a str> {
+    if !dep_version.contains('(') {
+        return None;
+    }
+    let (key, _) = lockfile
+        .packages
+        .get_key_value(&format!("{dep_name}@{dep_version}"))?;
+    Some(key.as_str())
 }
 
 pub fn enrich_peer_deps(
