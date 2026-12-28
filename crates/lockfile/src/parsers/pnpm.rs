@@ -9,11 +9,15 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_yaml::Value;
 
+use super::{key_packages, Keying};
 use crate::error::LockfileError;
 use crate::parser::LockfileParser;
 use crate::types::{LockfileFormat, PackageSnapshot, ParsedLockfile};
 
 /// Parser adapter for pnpm `pnpm-lock.yaml` files.
+///
+/// A name with one package is keyed by the name. A name with several
+/// packages is keyed by each full lockfile key, so no version is dropped.
 ///
 /// Supports lockfileVersion 6 (keys like `/name@version`) and 9 (keys like
 /// `name@version`). Peer dependency suffixes are stripped from version strings.
@@ -29,15 +33,25 @@ struct RawPnpmLockfile {
 }
 
 impl LockfileParser for PnpmLockfileParser {
+    fn parse(&self, content: &str) -> Result<ParsedLockfile, LockfileError> {
+        self.parse_keyed(content, Keying::Instance)
+    }
+
+    fn parse_by_name(&self, content: &str) -> Result<ParsedLockfile, LockfileError> {
+        self.parse_keyed(content, Keying::NameLast)
+    }
+}
+
+impl PnpmLockfileParser {
     /// Parses `pnpm-lock.yaml` content.
     ///
     /// Handles both v6 (leading-slash keys) and v9 (`name@version` keys).
     /// Workspace packages are filtered by checking for directory/link resolution types.
-    fn parse(&self, content: &str) -> Result<ParsedLockfile, LockfileError> {
+    fn parse_keyed(&self, content: &str, keying: Keying) -> Result<ParsedLockfile, LockfileError> {
         let raw: RawPnpmLockfile =
             serde_yaml::from_str(content).map_err(|e| LockfileError::Parse(e.to_string()))?;
 
-        let mut packages = std::collections::HashMap::new();
+        let mut instances: Vec<(String, PackageSnapshot)> = Vec::new();
 
         for (key, entry) in &raw.packages {
             let key_str = match key.as_str() {
@@ -55,16 +69,18 @@ impl LockfileParser for PnpmLockfileParser {
             let integrity = extract_integrity(entry);
             let resolved_deps = extract_deps(entry);
 
-            packages.insert(
-                name.to_string(),
+            instances.push((
+                key_str.strip_prefix('/').unwrap_or(key_str).to_string(),
                 PackageSnapshot {
                     name: name.to_string(),
                     version: version.to_string(),
                     integrity,
                     resolved_deps,
                 },
-            );
+            ));
         }
+
+        let packages = key_packages(instances, keying);
 
         Ok(ParsedLockfile {
             format: LockfileFormat::Pnpm,

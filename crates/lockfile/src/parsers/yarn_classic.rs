@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use super::{key_packages, Keying};
 use crate::error::LockfileError;
 use crate::parser::LockfileParser;
 use crate::types::{LockfileFormat, PackageSnapshot, ParsedLockfile};
@@ -17,13 +18,23 @@ use crate::types::{LockfileFormat, PackageSnapshot, ParsedLockfile};
 pub struct YarnClassicParser;
 
 impl LockfileParser for YarnClassicParser {
+    fn parse(&self, content: &str) -> Result<ParsedLockfile, LockfileError> {
+        self.parse_keyed(content, Keying::Instance)
+    }
+
+    fn parse_by_name(&self, content: &str) -> Result<ParsedLockfile, LockfileError> {
+        self.parse_keyed(content, Keying::NameFirst)
+    }
+}
+
+impl YarnClassicParser {
     /// Parses Yarn v1 `yarn.lock` content.
     ///
     /// The format uses `name@range:` keys with indented `version`, `resolved`,
     /// `integrity`, and `dependencies` fields. Multi-range keys produce one
     /// entry per key variant (or one per resolved version after deduplication).
-    fn parse(&self, content: &str) -> Result<ParsedLockfile, LockfileError> {
-        let packages = parse_yarn_v1(content)?;
+    fn parse_keyed(&self, content: &str, keying: Keying) -> Result<ParsedLockfile, LockfileError> {
+        let packages = parse_yarn_v1(content, keying)?;
         Ok(ParsedLockfile {
             format: LockfileFormat::YarnClassic,
             packages,
@@ -46,8 +57,9 @@ impl LockfileParser for YarnClassicParser {
 /// ```
 fn parse_yarn_v1(
     content: &str,
+    keying: Keying,
 ) -> Result<std::collections::HashMap<String, PackageSnapshot>, LockfileError> {
-    let mut result = std::collections::HashMap::new();
+    let mut result = Vec::new();
     let lines: Vec<&str> = content.lines().collect();
     let mut i = 0;
 
@@ -118,24 +130,15 @@ fn parse_yarn_v1(
                 let key = raw_key.trim().trim_matches('"');
                 let name = extract_package_name_from_key(key);
 
-                // Deduplicate: if same name@version already present, skip.
-                // This handles multi-range keys that resolve to the same version.
-                let entry_key = format!("{}@{}", name, version);
-                let canonical_key = if result.contains_key(&entry_key) {
-                    // Already have this name@version; use a unique key if needed.
-                    entry_key.clone()
-                } else {
-                    name.to_string()
-                };
-
-                result
-                    .entry(canonical_key)
-                    .or_insert_with(|| PackageSnapshot {
+                result.push((
+                    format!("{name}@{version}"),
+                    PackageSnapshot {
                         name: name.to_string(),
                         version: version.clone(),
                         integrity: integrity.clone(),
                         resolved_deps: resolved_deps.clone(),
-                    });
+                    },
+                ));
             }
 
             continue;
@@ -144,7 +147,7 @@ fn parse_yarn_v1(
         i += 1;
     }
 
-    Ok(result)
+    Ok(key_packages(result, keying))
 }
 
 /// Extracts the package name (without range) from a yarn key like `name@^1.0.0`.

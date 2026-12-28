@@ -305,6 +305,15 @@ fn hash_lockfile(
     Some(crate::composite::compute_composite_hashes(&lockfile))
 }
 
+fn hash_lockfile_by_name(
+    path: &Path,
+    content: &str,
+) -> Option<std::collections::HashMap<String, crate::types::PackageCompositeHash>> {
+    let parser = crate::parser::parser_for_path(path)?;
+    let lockfile = parser.parse_by_name(content).ok()?;
+    Some(crate::composite::compute_composite_hashes(&lockfile))
+}
+
 /// Resolves manifest handling for every changed path: for each path that
 /// classifies as a precisely-diffable lockfile, reads its base and current
 /// content via the injected closures and diffs their composite hashes into
@@ -386,13 +395,19 @@ pub fn resolve_manifest_changes(
             continue;
         };
 
-        let diff = diff_lockfiles(&old_hashes, &new_hashes);
+        let by_name_diff = match (
+            hash_lockfile_by_name(path, &base_content),
+            hash_lockfile_by_name(path, &current_content),
+        ) {
+            (Some(old_by_name), Some(new_by_name)) => diff_lockfiles(&old_by_name, &new_by_name),
+            _ => HashSet::new(),
+        };
 
         // Bug 2 fix: when lockfile content differs but produces no precise diff
         // (e.g., formatting-only change), emit a conservative deopt rather than
         // silently dropping the change. Only skip the deopt when content is
         // byte-identical (genuinely unchanged).
-        if diff.is_empty() && base_content != current_content {
+        if by_name_diff.is_empty() && base_content != current_content {
             resolution.deopts.push(Deopt {
                 reason: "lockfile changed but no package-level diff detected".to_string(),
                 path: path.display().to_string(),
@@ -401,6 +416,8 @@ pub fn resolve_manifest_changes(
                 precise: false,
             });
         } else {
+            let mut diff = diff_lockfiles(&old_hashes, &new_hashes);
+            diff.extend(by_name_diff);
             resolution.changed_packages.extend(diff);
         }
     }

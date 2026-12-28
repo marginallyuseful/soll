@@ -56,10 +56,7 @@ fn npm_v3_duplicate_package_name_resolves_the_same_in_any_key_order() {
         .parse(&v3_lockfile(&[nested, hoisted]))
         .unwrap();
 
-    assert_eq!(
-        from_hoisted_first.packages["shared"],
-        from_nested_first.packages["shared"]
-    );
+    assert_eq!(from_hoisted_first.packages, from_nested_first.packages);
 }
 
 #[test]
@@ -67,8 +64,5 @@ fn npm_v1_duplicate_package_name_resolves_the_same_in_any_key_order() {
     let from_top_level_first = NpmLockfileParser.parse(&v1_lockfile(true)).unwrap();
     let from_holder_first = NpmLockfileParser.parse(&v1_lockfile(false)).unwrap();
 
-    assert_eq!(
-        from_top_level_first.packages["shared"],
-        from_holder_first.packages["shared"]
-    );
+    assert_eq!(from_top_level_first.packages, from_holder_first.packages);
 }
