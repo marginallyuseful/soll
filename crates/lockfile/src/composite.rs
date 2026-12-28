@@ -105,14 +105,18 @@ pub fn compute_composite_hashes(
             }
             inner_edges.sort_unstable();
 
-            hasher_input.extend_from_slice(b"scc\0");
-            hasher_input.extend_from_slice(pkg_name.as_bytes());
-            hasher_input.push(b'\0');
-            for (dep_name, dep_key) in inner_edges {
-                hasher_input.extend_from_slice(dep_name.as_bytes());
+            // A component of one member has no edge to another member, so
+            // its hash keeps the bytes of a package outside a cycle.
+            if sorted_scc.len() > 1 {
+                hasher_input.extend_from_slice(b"scc\0");
+                hasher_input.extend_from_slice(pkg_name.as_bytes());
                 hasher_input.push(b'\0');
-                hasher_input.extend_from_slice(dep_key.as_bytes());
-                hasher_input.push(b'\0');
+                for (dep_name, dep_key) in inner_edges {
+                    hasher_input.extend_from_slice(dep_name.as_bytes());
+                    hasher_input.push(b'\0');
+                    hasher_input.extend_from_slice(dep_key.as_bytes());
+                    hasher_input.push(b'\0');
+                }
             }
         }
 
