@@ -234,7 +234,7 @@ fn names_path_dependency(text: &str) -> bool {
 /// A redirected registry dependency is a link edge of a package, so its manifest has no `path`.
 fn may_have_overrides(root: &Path, dir: &Path) -> bool {
     let top_level = |path: &Path, keys: &[&str]| {
-        std::fs::read_to_string(path).map_or(false, |text| {
+        std::fs::read_to_string(path).is_ok_and(|text| {
             text.parse::<toml::Table>().map_or(true, |table| {
                 keys.iter().any(|key| table.contains_key(*key))
             })
