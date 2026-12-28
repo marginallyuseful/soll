@@ -576,3 +576,24 @@ fn git_show_many(base: &str, paths: &[PathBuf]) -> HashMap<PathBuf, Option<Strin
     let _ = child.wait();
     found
 }
+
+#[cfg(test)]
+mod tests {
+    use super::names_path_dependency;
+
+    #[test]
+    fn a_manifest_with_only_registry_dependencies_names_no_path_dependency() {
+        let text = "[package]\nname = \"a\"\n[dependencies]\nserde = \"1\"\nb = { version = \"2\" }\n";
+        assert!(!names_path_dependency(text));
+    }
+
+    #[test]
+    fn a_path_or_an_inherited_dependency_is_named() {
+        let path = "[dependencies]\nb = { path = \"../b\" }\n";
+        let inherited = "[dependencies]\nb.workspace = true\n";
+        let unreadable = "[dependencies\n";
+        assert!(names_path_dependency(path));
+        assert!(names_path_dependency(inherited));
+        assert!(names_path_dependency(unreadable));
+    }
+}
