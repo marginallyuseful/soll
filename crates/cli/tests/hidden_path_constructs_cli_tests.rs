@@ -305,17 +305,20 @@ fn a_path_module_outside_a_macro_is_selected() {
     let inline =
         "#[cfg(test)]\nmod outer {\n    #[path = \"../../../shared/s.rs\"]\n    mod s;\n}\n";
     let attr = "#[cfg_attr(test, path = \"../../shared/s.rs\")]\nmod s;\n";
+    // The folder of an inline module is outside the proven forms.
+    let mut nested = case(
+        "path module in a nested module",
+        "shared/s.rs",
+        vec![
+            lib(inline),
+            shared(),
+            ("a/src/outer/keep.rs", String::new()),
+        ],
+    );
+    nested.expect = Expect::Workspace;
     assert_no_failures(&[
         case("path module", "shared/s.rs", vec![lib(PATH_MOD), shared()]),
-        case(
-            "path module in a nested module",
-            "shared/s.rs",
-            vec![
-                lib(inline),
-                shared(),
-                ("a/src/outer/keep.rs", String::new()),
-            ],
-        ),
+        nested,
         case(
             "cfg_attr path module",
             "shared/s.rs",
