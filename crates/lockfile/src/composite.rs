@@ -19,6 +19,7 @@ use crate::types::{PackageCompositeHash, ParsedLockfile};
 /// 2. Run Tarjan's SCC to find all strongly-connected components (handles cycles).
 /// 3. Walk SCCs in reverse topological order (leaves first).
 /// 4. Hash each package using its own fields plus the composite hashes of its deps.
+///    A cycle member also hashes its edges to the other members of the cycle.
 ///
 /// A name with several packages (pnpm) hashes each package on its own and
 /// reports one hash for the name, so a changed package changes the name.
@@ -91,6 +92,27 @@ pub fn compute_composite_hashes(
                 hasher_input.extend_from_slice(dep_name.as_bytes());
                 hasher_input.push(b'\0');
                 hasher_input.extend_from_slice(&dep_hash.0);
+            }
+
+            // Edges between members change no member hash, so hash them.
+            let mut inner_edges: Vec<(&str, &str)> = Vec::new();
+            for (dep_name, dep_version) in &pkg.resolved_deps {
+                for dep_key in dep_instances(lockfile, &by_name, dep_name, dep_version) {
+                    if sorted_scc.contains(&dep_key) {
+                        inner_edges.push((dep_name.as_str(), dep_key));
+                    }
+                }
+            }
+            inner_edges.sort_unstable();
+
+            hasher_input.extend_from_slice(b"scc\0");
+            hasher_input.extend_from_slice(pkg_name.as_bytes());
+            hasher_input.push(b'\0');
+            for (dep_name, dep_key) in inner_edges {
+                hasher_input.extend_from_slice(dep_name.as_bytes());
+                hasher_input.push(b'\0');
+                hasher_input.extend_from_slice(dep_key.as_bytes());
+                hasher_input.push(b'\0');
             }
         }
 
