@@ -507,7 +507,9 @@ fn hash_lockfile_by_name(
 ) -> Option<std::collections::HashMap<String, crate::types::PackageCompositeHash>> {
     let parser = crate::parser::parser_for_path(path)?;
     let lockfile = parser.parse_by_name(content).ok()?;
-    Some(crate::composite::compute_composite_hashes(&lockfile))
+    Some(crate::composite::compute_composite_hashes_by_name(
+        &lockfile,
+    ))
 }
 
 /// Resolves manifest handling for every changed path: for each path that

@@ -122,6 +122,7 @@ fn parse_v2_packages(
                 version,
                 integrity,
                 resolved_deps,
+                pinned_deps: Default::default(),
             },
         ));
     }
@@ -170,6 +171,7 @@ fn collect_v1_recursive(
                 version,
                 integrity,
                 resolved_deps,
+                pinned_deps: Default::default(),
             },
         ));
 

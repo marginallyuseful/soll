@@ -225,12 +225,15 @@ use serde::{Deserialize, Serialize};
 /// - v115: A lockfile hash keeps each package of a shared name. The name has one hash built from
 ///   all its packages. Numbers 112 and 114 are reserved for other builds. No stored fact changes,
 ///   so FACTS_EXTRACTION_VERSION stays 43. Cached hashes of v113 are discarded.
+/// - v116: A lockfile hash covers the edges inside a dependency cycle and the peer instance that a
+///   pnpm edge targets. Number 114 is reserved for another build. No stored fact changes, so
+///   FACTS_EXTRACTION_VERSION stays 43. Cached hashes of v115 are discarded.
 /// - v117: The Cargo selection compares the dependency closure of each changed request and each
 ///   changed lock entry. It also selects the Rust files of a package that lie outside its folder,
-///   with the `#[path]` literals in the tokens of a macro. FACTS_EXTRACTION_VERSION is 46: the
+///   with the `#[path]` literals in the tokens of a macro. FACTS_EXTRACTION_VERSION is 47: the
 ///   include facts hold those literals and the inline modules and attributes that the walk cannot
-///   follow. The number v112 is void. Numbers v114 and v116 are reserved
-///   for other changes. Graphs of v115 are discarded.
+///   follow. The number v112 is void. Number v114 is reserved
+///   for another change. Graphs of v116 are discarded.
 pub const CACHE_SCHEMA_VERSION: u32 = 117;
 
 /// A single key-value annotation entry in the cached format.

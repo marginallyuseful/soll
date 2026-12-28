@@ -137,6 +137,7 @@ fn parse_yarn_v1(
                         version: version.clone(),
                         integrity: integrity.clone(),
                         resolved_deps: resolved_deps.clone(),
+                        pinned_deps: Default::default(),
                     },
                 ));
             }
