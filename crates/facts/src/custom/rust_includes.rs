@@ -260,10 +260,11 @@ fn hides_path(node: Node<'_>, children: &[Node<'_>], source: &[u8]) -> bool {
     if named_path && !in_attribute(node) {
         return true;
     }
-    in_attribute_tokens(node)
-        && tokens
-            .windows(2)
-            .any(|window| window[0].kind() == "metavariable" && window[1].kind() == "=")
+    // The cheap token test comes first: the ancestor walk is linear in the nesting depth.
+    tokens
+        .windows(2)
+        .any(|window| window[0].kind() == "metavariable" && window[1].kind() == "=")
+        && in_attribute_tokens(node)
 }
 
 /// Whether `node` is, or is below, the brackets of `#[...]` in the tokens of a macro.
