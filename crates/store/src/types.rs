@@ -213,7 +213,11 @@ use serde::{Deserialize, Serialize};
 /// - v111: Two packages with one crate root file get their own resolver in the reducer. Numbers 100
 ///   to 110 are reserved for other builds. FACTS_EXTRACTION_VERSION is 43. Facts and graphs of v110
 ///   are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 111;
+/// - v113: A `crate::` path in a file of a test, bench or example target has an edge to the module
+///   file of that target, after the edges of the `src/` module. No stored fact changes, so
+///   FACTS_EXTRACTION_VERSION stays 43. The number v112 is reserved for an open pull request.
+///   Graphs of v111 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 113;
 
 /// A single key-value annotation entry in the cached format.
 ///
