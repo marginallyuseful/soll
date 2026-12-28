@@ -125,13 +125,14 @@ fn hash_packages(
             // The key with the peer suffix names the one instance that the
             // edge targets, so it enters the hash on its own.
             let mut peer_edges: Vec<(&str, &str)> = Vec::new();
-            for (dep_name, dep_version) in &pkg.resolved_deps {
+            for (dep_name, dep_version) in pkg.resolved_deps.iter().chain(&pkg.pinned_deps) {
                 if let Some(key) = peer_instance(lockfile, dep_name, dep_version) {
                     peer_edges.push((dep_name.as_str(), key));
                 }
             }
             if instance_blocks && !peer_edges.is_empty() {
                 peer_edges.sort_unstable();
+                peer_edges.dedup();
                 hasher_input.extend_from_slice(b"peer\0");
                 for (dep_name, key) in peer_edges {
                     hasher_input.extend_from_slice(dep_name.as_bytes());

@@ -76,6 +76,7 @@ impl PnpmLockfileParser {
 
             let integrity = extract_integrity(entry);
             let own_deps = extract_deps(entry);
+            let own_pins = extract_pins(entry);
             let instance_key = key_str.strip_prefix('/').unwrap_or(key_str).to_string();
             // Each peer instance in `snapshots:` is one instance. The bare
             // key stays an instance when it has a snapshot of its own.
@@ -99,6 +100,7 @@ impl PnpmLockfileParser {
                         version: version.to_string(),
                         integrity: integrity.clone(),
                         resolved_deps,
+                        pinned_deps: own_pins.clone(),
                     },
                 ));
             }
@@ -193,6 +195,24 @@ fn extract_deps(entry: &Value) -> BTreeMap<String, String> {
         }
     }
 
+    map
+}
+
+/// Versions with a peer suffix in `dependencies` and `optionalDependencies`.
+/// A range in `peerDependencies` replaces them in `extract_deps`.
+fn extract_pins(entry: &Value) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    for key in &["dependencies", "optionalDependencies"] {
+        if let Some(Value::Mapping(deps)) = entry.get(key) {
+            for (name, ver) in deps {
+                if let (Some(name), Some(ver)) = (name.as_str(), ver.as_str()) {
+                    if ver.contains('(') {
+                        map.insert(name.to_string(), ver.to_string());
+                    }
+                }
+            }
+        }
+    }
     map
 }
 

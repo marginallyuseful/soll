@@ -84,6 +84,7 @@ impl YarnBerryParser {
                     version,
                     integrity,
                     resolved_deps,
+                    pinned_deps: Default::default(),
                 },
             ));
         }

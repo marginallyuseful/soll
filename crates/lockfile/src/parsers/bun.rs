@@ -94,6 +94,7 @@ impl BunLockfileParser {
                     version: version.to_string(),
                     integrity,
                     resolved_deps,
+                    pinned_deps: Default::default(),
                 },
             ));
         }
