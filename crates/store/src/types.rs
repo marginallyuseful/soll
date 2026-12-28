@@ -217,7 +217,10 @@ use serde::{Deserialize, Serialize};
 ///   file of that target, after the edges of the `src/` module. No stored fact changes, so
 ///   FACTS_EXTRACTION_VERSION stays 43. The number v112 is reserved for an open pull request.
 ///   Graphs of v111 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 113;
+/// - v115: A lockfile hash keeps each package of a shared name. The name has one hash built from
+///   all its packages. Numbers 112 and 114 are reserved for other builds. No stored fact changes,
+///   so FACTS_EXTRACTION_VERSION stays 43. Cached hashes of v113 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 115;
 
 /// A single key-value annotation entry in the cached format.
 ///
