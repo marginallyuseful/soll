@@ -35,6 +35,8 @@ struct Case {
     with_c: bool,
     root_package: bool,
     links: Vec<(&'static str, &'static str)>,
+    members: &'static str,
+    root_extra: &'static str,
     probe: &'static str,
     expect: Expect,
 }
@@ -49,6 +51,8 @@ fn case(label: &'static str, probe: &'static str, files: Vec<(&'static str, Stri
         with_c: false,
         root_package: false,
         links: Vec::new(),
+        members: "[\"a\", \"b\", \"k\", \"u\"]",
+        root_extra: "",
         probe,
         expect: Expect::Narrow,
     }
@@ -115,13 +119,16 @@ fn build(case: &Case, bump: bool) -> TempDir {
     let repository = tempfile::tempdir().expect("a temporary directory");
     let root = repository.path();
     git(root, &["init", "-q"]);
+    let workspace = format!(
+        "[workspace]\nmembers = {}\nresolver = \"2\"\n{}",
+        case.members, case.root_extra
+    );
     let top = if case.root_package {
         format!(
-            "{}\n[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
-            "[workspace]\nmembers = [\"a\", \"b\", \"k\", \"u\"]\nresolver = \"2\"\n"
+            "{workspace}\n[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"
         )
     } else {
-        "[workspace]\nmembers = [\"a\", \"b\", \"k\", \"u\"]\nresolver = \"2\"\n".to_string()
+        workspace
     };
     write(root, "Cargo.toml", &top);
     if case.root_package {
@@ -816,4 +823,128 @@ fn a_forwarded_attribute_is_caught_by_its_call_site() {
         vec![lib(&without), shared()],
     );
     assert_no_failures(&[caught, narrow]);
+}
+
+/// Rows where main selects the probe. The unrelated package `b` is not part of the check.
+fn assert_probe_kept(mut cases: Vec<Case>) {
+    for case in &mut cases {
+        case.expect = Expect::Workspace;
+    }
+    let failures: Vec<String> = failures_of(&cases)
+        .into_iter()
+        .filter(|failure| !failure.contains("b/src/lib.rs selected is"))
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} rows failed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+// Round 30: the attribute is read from tokens, so a newline or a comment changes nothing.
+#[test]
+fn a_newline_or_a_comment_in_a_cfg_attr_path_keeps_the_selection_of_main() {
+    let body = "mod x { #[cfg(test)] mod s; }\n";
+    let newline = format!("#[\n    cfg_attr(all(), path = \"../../shared\")\n]\n{body}");
+    let comment = format!("#[cfg_attr(all(), path /* c */ = \"../../shared\")]\n{body}");
+    let out_of_line = "#[cfg(test)]\n#[cfg_attr(all(), path /* c */ = \"../../shared/s.rs\")]\nmod s;\n";
+    let mut inline_rows = vec![
+        case(
+            "N1 newline after the opening bracket",
+            "shared/s.rs",
+            vec![lib(&newline), shared()],
+        ),
+        case(
+            "N2 comment before equals, inline module",
+            "shared/s.rs",
+            vec![lib(&comment), shared()],
+        ),
+    ];
+    for row in &mut inline_rows {
+        row.expect = Expect::Workspace;
+    }
+    // The parsed path of an out-of-line module is followed, so the row stays narrow.
+    let narrow = case(
+        "N20 comment before equals, out-of-line module",
+        "shared/s.rs",
+        vec![lib(out_of_line), shared()],
+    );
+    inline_rows.push(narrow);
+    assert_no_failures(&inline_rows);
+}
+
+const PATCH: &str = "[patch.crates-io]\nb = { path = \"b\" }\n";
+
+// N11: a path from [patch] to a package that is not a member.
+#[test]
+fn a_patched_dependency_that_is_not_a_member_keeps_the_selection_of_main() {
+    let uses = "#[cfg(test)]\nuse b::m;\n#[cfg(test)]\nm!(\"../../shared/s.rs\");\n";
+    let extern_crate =
+        "#[macro_use]\nextern crate b;\n#[cfg(test)]\nm!(\"../../shared/s.rs\");\n";
+    let row = |label: &'static str, source: &str| {
+        let mut row = case(
+            label,
+            "shared/s.rs",
+            vec![
+                lib(source),
+                ("b/src/lib.rs", MACRO_DEFINITION.to_string()),
+                shared(),
+            ],
+        );
+        row.a_dependencies = "b = \"0.1.0\"\n";
+        row.a_lock = &["b", "r"];
+        row.members = "[\"a\", \"k\", \"u\"]";
+        row.root_extra = PATCH;
+        row
+    };
+    let mut replaced = row("N11 [replace]", MACRO_CALL);
+    replaced.root_extra = "[replace]\n\"b:0.1.0\" = { path = \"b\" }\n";
+    assert_probe_kept(vec![
+        row("N11 path call", MACRO_CALL),
+        row("N11 use", uses),
+        row("N11 macro_use", extern_crate),
+        replaced,
+    ]);
+}
+
+// N13, N14, N15: the library of `b` is reached through a link. Only the key forms differ.
+#[cfg(unix)]
+#[test]
+fn a_link_in_a_dependency_target_keeps_the_selection_of_main_for_each_key_form() {
+    let row = |label: &'static str, dependency: &'static str, extra: &'static str| {
+        let mut row = case(
+            label,
+            "shared/s.rs",
+            vec![
+                lib(MACRO_CALL),
+                (
+                    "b/Cargo.toml",
+                    manifest("b", "[lib]\npath = \"../lnk/lib.rs\"\n"),
+                ),
+                ("real/lib.rs", MACRO_DEFINITION.to_string()),
+                shared(),
+            ],
+        );
+        row.links = vec![("lnk", "real")];
+        row.a_dependencies = dependency;
+        row.a_lock = &["b", "r"];
+        row.root_extra = extra;
+        row
+    };
+    assert_probe_kept(vec![
+        row("control: plain path key", "b = { path = \"../b\" }\n", ""),
+        row("N13 escaped path key", "b = { \"p\\u0061th\" = \"../b\" }\n", ""),
+        row("N14 root patch", "b = \"0.1.0\"\n", PATCH),
+        row(
+            "N15 escaped workspace key",
+            "b = { \"\\u0077orkspace\" = true }\n",
+            "[workspace.dependencies]\nb = { path = \"b\" }\n",
+        ),
+        row(
+            "plain workspace key",
+            "b = { workspace = true }\n",
+            "[workspace.dependencies]\nb = { path = \"b\" }\n",
+        ),
+    ]);
 }
