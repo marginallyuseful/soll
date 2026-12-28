@@ -1197,7 +1197,10 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
 
     let changed_package_strings: Vec<String> = changed_packages.iter().cloned().collect();
 
-    let deopt_infos: Vec<DeoptInfo> = applied_deopts.into_iter().map(DeoptInfo::from).collect();
+    let deopt_infos: Vec<DeoptInfo> = applied_deopts
+        .iter()
+        .map(|deopt| DeoptInfo::from(&**deopt))
+        .collect();
 
     let data = AffectedData {
         files,

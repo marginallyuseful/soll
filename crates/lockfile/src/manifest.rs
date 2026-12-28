@@ -326,36 +326,36 @@ impl PartialEq for LazyCargoLinks {
 
 impl Eq for LazyCargoLinks {}
 
-type LinkReader = Box<dyn Fn(&str) -> Vec<String> + Send + Sync>;
+type LinkReader = Box<dyn Fn(&str) -> bool + Send + Sync>;
 
-/// Resolves a symbolic link of the package to its target in the repository.
+/// Tells whether a path crosses a symbolic link.
 #[derive(Clone)]
-pub struct LinkResolver(std::sync::Arc<LinkReader>);
+pub struct LinkCheck(std::sync::Arc<LinkReader>);
 
-impl LinkResolver {
-    pub fn new(resolve: impl Fn(&str) -> Vec<String> + Send + Sync + 'static) -> Self {
-        Self(std::sync::Arc::new(Box::new(resolve)))
+impl LinkCheck {
+    pub fn new(check: impl Fn(&str) -> bool + Send + Sync + 'static) -> Self {
+        Self(std::sync::Arc::new(Box::new(check)))
     }
 
-    /// The target of the link at the root-relative `path`, or none when the path is no link.
-    pub fn target_of(&self, path: &str) -> Vec<String> {
+    /// Whether the root-relative `path`, or a folder above it, is a symbolic link.
+    pub fn crosses(&self, path: &str) -> bool {
         (self.0)(path)
     }
 }
 
-impl std::fmt::Debug for LinkResolver {
+impl std::fmt::Debug for LinkCheck {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("LinkResolver")
+        f.write_str("LinkCheck")
     }
 }
 
-impl PartialEq for LinkResolver {
+impl PartialEq for LinkCheck {
     fn eq(&self, other: &Self) -> bool {
         std::sync::Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
-impl Eq for LinkResolver {}
+impl Eq for LinkCheck {}
 
 /// The data of [`DeoptScope::CargoPackage`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -365,8 +365,8 @@ pub struct CargoPackageScope {
     /// Target root files that lie outside the folder, relative to the repository root.
     pub roots: Vec<String>,
     pub links: LazyCargoLinks,
-    /// Reads a symbolic link of the package: the files below its target belong to the package.
-    pub link_targets: LinkResolver,
+    /// A path that crosses a symbolic link is outside the proven forms of the selection.
+    pub link_check: LinkCheck,
 }
 
 /// The scope of files a conservative deopt covers.

@@ -11,7 +11,7 @@ use soll_discovery::cargo_selection::{
     cargo_findings, is_cargo_dependency_file, CargoFinding, CargoSelection,
 };
 use soll_lockfile::manifest::{
-    CargoPackageLinks, CargoPackageScope, Deopt, DeoptScope, LazyCargoLinks, LinkResolver,
+    CargoPackageLinks, CargoPackageScope, Deopt, DeoptScope, LazyCargoLinks, LinkCheck,
     ManifestKind,
 };
 use soll_resolver::cargo_targets::cargo_targets;
@@ -84,6 +84,7 @@ fn with_package_targets(deopts: Vec<Deopt>, root: &Path) -> Vec<Deopt> {
     }
     let shared: std::sync::Arc<std::sync::OnceLock<WorkspaceLinks>> =
         std::sync::Arc::new(std::sync::OnceLock::new());
+    let link_check = link_checker(&root);
     deopts
         .into_iter()
         .map(|deopt| {
@@ -116,7 +117,7 @@ fn with_package_targets(deopts: Vec<Deopt>, root: &Path) -> Vec<Deopt> {
             let scope = DeoptScope::CargoPackage(CargoPackageScope {
                 prefix: prefix.clone(),
                 roots,
-                link_targets: link_resolver(&root),
+                link_check: link_check.clone(),
                 links: LazyCargoLinks::new({
                     let shared = shared.clone();
                     let root = root.clone();
@@ -130,18 +131,36 @@ fn with_package_targets(deopts: Vec<Deopt>, root: &Path) -> Vec<Deopt> {
         .collect()
 }
 
-fn link_resolver(root: &Path) -> LinkResolver {
+fn link_checker(root: &Path) -> LinkCheck {
     let root = root.to_path_buf();
-    LinkResolver::new(move |path| {
-        let absolute = root.join(path);
-        let is_link = std::fs::symlink_metadata(&absolute)
-            .is_ok_and(|metadata| metadata.file_type().is_symlink());
-        let real = std::fs::canonicalize(&absolute).ok().filter(|_| is_link);
-        let real_root = std::fs::canonicalize(&root).ok();
-        match (real, real_root) {
-            (Some(real), Some(real_root)) => relative_to(&real_root, &real).into_iter().collect(),
-            _ => Vec::new(),
+    let folders: std::sync::Mutex<std::collections::HashMap<String, bool>> = Default::default();
+    let is_link = move |path: &str| {
+        std::fs::symlink_metadata(root.join(path))
+            .is_ok_and(|metadata| metadata.file_type().is_symlink())
+    };
+    LinkCheck::new(move |path| {
+        if is_link(path) {
+            return true;
         }
+        let Some((folder, _)) = path.rsplit_once('/') else {
+            return false;
+        };
+        let known = folders.lock().ok().and_then(|map| map.get(folder).copied());
+        if let Some(known) = known {
+            return known;
+        }
+        let mut found = false;
+        let mut end = 0;
+        while let Some(at) = folder[end..].find('/') {
+            end += at;
+            found |= is_link(&folder[..end]);
+            end += 1;
+        }
+        found |= is_link(folder);
+        if let Ok(mut map) = folders.lock() {
+            map.insert(folder.to_string(), found);
+        }
+        found
     })
 }
 

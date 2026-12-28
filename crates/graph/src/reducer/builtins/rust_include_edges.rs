@@ -40,6 +40,15 @@ impl RustIncludeEdgeReducer {
 pub(crate) const RUST_REACHED: AnnotationKey<HashMap<String, String>> =
     AnnotationKey::new("rust.reached", TypeTag::HashMapStringString);
 
+/// Marks a file that has a `path =` in the tokens of a macro call or a `macro_rules!` body.
+///
+/// The Cargo selection cannot follow such a path. A package that reaches the file keeps the
+/// selection of `main`.
+pub(crate) const RUST_HIDDEN: AnnotationKey<HashMap<String, String>> =
+    AnnotationKey::new("rust.hidden", TypeTag::HashMapStringString);
+
+const HIDDEN_KEY: &str = "Hidden:path";
+
 const MAX_BODY_DEPTH: usize = 8;
 
 struct Pending {
@@ -75,6 +84,16 @@ impl GraphReducer for RustIncludeEdgeReducer {
                         .entry(name.to_owned())
                         .or_default()
                         .push(spec.to_owned());
+                }
+            }
+        }
+        for (from, _, includes) in &keys {
+            if includes.contains_key(HIDDEN_KEY) {
+                if let Some(node) = ctx.graph.node_mut(*from) {
+                    node.annotations.set_map(
+                        &RUST_HIDDEN,
+                        &HashMap::from([("path".to_owned(), String::new())]),
+                    );
                 }
             }
         }
@@ -135,7 +154,7 @@ fn own_pending(
     for (include, macro_name) in includes {
         if let Some(name) = include.strip_prefix("Call:") {
             own.extend(macro_includes.get(name).into_iter().flatten().cloned());
-        } else if !include.starts_with("Macro:") {
+        } else if !include.starts_with("Macro:") && include != HIDDEN_KEY {
             own.push(include.clone());
             if macro_name == "include" {
                 bodies.push(include.clone());

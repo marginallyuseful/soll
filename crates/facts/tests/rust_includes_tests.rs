@@ -301,3 +301,15 @@ fn a_call_of_an_include_alias_in_a_macro_body_is_also_a_call_of_that_name() {
         Some("load")
     );
 }
+
+#[test]
+fn a_path_attribute_in_macro_tokens_is_hidden() {
+    let call = includes("cfg_if::cfg_if! { if #[cfg(test)] { #[path = \"x.rs\"] mod s; } }");
+    assert_eq!(call.get("Hidden:path").map(String::as_str), Some("path"));
+    let body = includes("macro_rules! m { ($p:literal) => { #[path = $p] mod s; } }");
+    assert_eq!(body.get("Hidden:path").map(String::as_str), Some("path"));
+    assert!(includes("#[path = \"x.rs\"]\nmod s;").is_empty());
+    assert!(includes("#[cfg_attr(test, path = \"x.rs\")]\nmod s;").is_empty());
+    let both = includes("macro_rules! m { ($p:literal) => { #[cfg(test)] #[path = $p] mod s; } }\nm!(\"../../shared/s.rs\");\n");
+    assert!(both.contains_key("Hidden:path"), "{both:?}");
+}
