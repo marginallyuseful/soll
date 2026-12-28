@@ -1,8 +1,9 @@
 //! A lock bump selects the files that a construct hides from the import graph.
 //!
 //! Each case has a package `a` that reaches `probe` through one construct. The
-//! test runs both tasks. A construct that the closure cannot resolve keeps the
-//! selection of the whole workspace, which also holds the unrelated package `b`.
+//! test runs both tasks. A construct outside the closed list of proven forms
+//! keeps the selection of the whole workspace, which also holds the unrelated
+//! package `b`. The reason of the deopt names the fallback.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -126,6 +127,7 @@ fn build(case: &Case, bump: bool) -> TempDir {
     }
     #[cfg(unix)]
     for (link, target) in &case.links {
+        std::fs::create_dir_all(root.join(link).parent().expect("a parent")).expect("a folder");
         std::os::unix::fs::symlink(target, root.join(link)).expect("a link");
     }
     git(root, &["add", "-A"]);
@@ -210,7 +212,7 @@ fn a_path_module_inside_a_macro_is_selected() {
     let attr = "cfg_if::cfg_if! {\n    if #[cfg(test)] {\n        #[cfg_attr(test, path = \"../../shared/s.rs\")]\n        mod s;\n    }\n}\n";
     let nested = "cfg_if::cfg_if! {\n    if #[cfg(test)] {\n        #[path = \"../../shared/s.rs\"]\n        mod s;\n    }\n}\n";
     let child = ("shared/child.rs", PROBE.to_string());
-    assert_no_failures(&[
+    let mut cases = vec![
         case(
             "cfg_if path module",
             "shared/s.rs",
@@ -240,7 +242,62 @@ fn a_path_module_inside_a_macro_is_selected() {
                 child,
             ],
         ),
-    ]);
+    ];
+    for case in &mut cases {
+        case.expect = Expect::Workspace;
+    }
+    assert_no_failures(&cases);
+}
+
+#[test]
+fn a_path_in_a_macro_keeps_the_selection_of_main() {
+    let literal = "macro_rules! m { ($p:literal) => { #[cfg(test)] #[path = $p] mod s; } }\nm!(\"../../shared/s.rs\");\n";
+    let nested = "mod x {\n    cfg_if::cfg_if! {\n        if #[cfg(test)] {\n            #[path = \"../../../shared/s.rs\"]\n            mod s;\n        }\n    }\n}\n";
+    let inline = "cfg_if::cfg_if! {\n    if #[cfg(test)] {\n        #[path = \"../../shared\"]\n        mod x { mod s; }\n    }\n}\n";
+    let dependency = "#[cfg(test)]\nb::m!(\"../../shared/s.rs\");\n";
+    let defined = "#[macro_export]\nmacro_rules! m { ($p:literal) => { #[path = $p] mod s; } }\n";
+    let mut from_dependency = case(
+        "macro of a dependency with a path parameter",
+        "shared/s.rs",
+        vec![
+            lib(dependency),
+            ("b/src/lib.rs", defined.to_string()),
+            shared(),
+        ],
+    );
+    from_dependency.a_dependencies = "b = { path = \"../b\" }\n";
+    from_dependency.a_lock = &["b", "r"];
+    let mut cases = vec![
+        case(
+            "literal parameter as a path",
+            "shared/s.rs",
+            vec![lib(literal), shared()],
+        ),
+        case(
+            "path in a macro inside a module",
+            "shared/s.rs",
+            vec![lib(nested), shared(), ("a/src/x/keep.rs", String::new())],
+        ),
+        case(
+            "path module with a child in a macro",
+            "shared/s.rs",
+            vec![lib(inline), shared()],
+        ),
+        from_dependency,
+    ];
+    for case in &mut cases {
+        case.expect = Expect::Workspace;
+    }
+    let failures: Vec<String> = failures_of(&cases)
+        .into_iter()
+        .filter(|failure| !failure.contains("b/src/lib.rs selected is"))
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} rows failed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }
 
 #[test]
@@ -420,7 +477,7 @@ fn a_path_when_the_root_package_is_a_dependency_is_selected() {
 
 #[cfg(unix)]
 #[test]
-fn a_symlinked_folder_or_file_is_selected() {
+fn a_path_that_crosses_a_symlink_keeps_the_selection_of_main() {
     let itest = ("itests/i.rs", PROBE.to_string());
     let mut folder = case(
         "tests folder is a link",
@@ -440,5 +497,74 @@ fn a_symlinked_folder_or_file_is_selected() {
         vec![lib(""), ("a/real/i.rs", PROBE.to_string())],
     );
     inside.links = vec![("a/tests", "real")];
-    assert_no_failures(&[folder, file, inside]);
+    let mut chain = case(
+        "a chain of links",
+        "t2/y.rs",
+        vec![
+            lib(""),
+            ("t1/i.rs", "#[path = \"more/y.rs\"]\nmod y;\n".to_string()),
+            ("t2/y.rs", PROBE.to_string()),
+        ],
+    );
+    chain.links = vec![("a/tests", "../t1"), ("t1/more", "../t2")];
+    let mut target = case(
+        "a link below a target folder",
+        "common_real/mod.rs",
+        vec![
+            lib(""),
+            ("itests/i.rs", "mod common;\n".to_string()),
+            ("common_real/mod.rs", PROBE.to_string()),
+        ],
+    );
+    target.a_dependencies = "\n[[test]]\nname = \"i\"\npath = \"../itests/i.rs\"\n";
+    target.links = vec![("itests/common", "../common_real")];
+    let through = "#[cfg(test)]\n#[path = \"../../lnk/s.rs\"]\nmod s;\n";
+    let mut outside = case(
+        "a path through a link folder",
+        "real/s.rs",
+        vec![lib(through), ("real/s.rs", PROBE.to_string())],
+    );
+    outside.links = vec![("lnk", "real")];
+    let mut linked_file = case("a test file is a link", "itests/i.rs", vec![lib(""), itest]);
+    linked_file.links = vec![("a/tests/i.rs", "../../itests/i.rs")];
+    let mut cases = vec![folder, file, inside, chain, target, outside, linked_file];
+    for case in &mut cases {
+        case.expect = Expect::Workspace;
+    }
+    assert_no_failures(&cases);
+}
+
+#[test]
+fn the_reason_names_the_fallback() {
+    let literal =
+        "macro_rules! m { ($p:literal) => { #[path = $p] mod s; } }\nm!(\"../../shared/s.rs\");\n";
+    let repository = build(
+        &case("reason", "shared/s.rs", vec![lib(literal), shared()]),
+        true,
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .args([
+            "affected",
+            "--task",
+            "test",
+            "--base",
+            "HEAD~1",
+            "--no-cache",
+        ])
+        .current_dir(repository.path())
+        .output()
+        .expect("spawn soll binary");
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    let reasons: Vec<&str> = json["data"]["deopts"]
+        .as_array()
+        .expect("deopts")
+        .iter()
+        .filter_map(|deopt| deopt["reason"].as_str())
+        .collect();
+    assert!(
+        reasons
+            .iter()
+            .any(|reason| reason.contains("selection of main applies")),
+        "reasons: {reasons:?}"
+    );
 }
