@@ -29,6 +29,22 @@ use crate::types::{PackageCompositeHash, ParsedLockfile};
 pub fn compute_composite_hashes(
     lockfile: &ParsedLockfile,
 ) -> HashMap<String, PackageCompositeHash> {
+    hash_packages(lockfile, true)
+}
+
+/// The hashes of a lockfile keyed by name, without the "peer" and "scc"
+/// blocks. The comparison by name decides the workspace deopt, so it keeps
+/// the bytes of the first version of this crate.
+pub fn compute_composite_hashes_by_name(
+    lockfile: &ParsedLockfile,
+) -> HashMap<String, PackageCompositeHash> {
+    hash_packages(lockfile, false)
+}
+
+fn hash_packages(
+    lockfile: &ParsedLockfile,
+    instance_blocks: bool,
+) -> HashMap<String, PackageCompositeHash> {
     let names: Vec<&str> = lockfile.packages.keys().map(|s| s.as_str()).collect();
     let key_to_id: HashMap<&str, usize> = names.iter().enumerate().map(|(i, &n)| (n, i)).collect();
 
@@ -114,7 +130,7 @@ pub fn compute_composite_hashes(
                     peer_edges.push((dep_name.as_str(), key));
                 }
             }
-            if !peer_edges.is_empty() {
+            if instance_blocks && !peer_edges.is_empty() {
                 peer_edges.sort_unstable();
                 hasher_input.extend_from_slice(b"peer\0");
                 for (dep_name, key) in peer_edges {
@@ -127,7 +143,7 @@ pub fn compute_composite_hashes(
 
             // A component of one member has no edge to another member, so
             // its hash keeps the bytes of a package outside a cycle.
-            if sorted_scc.len() > 1 {
+            if instance_blocks && sorted_scc.len() > 1 {
                 hasher_input.extend_from_slice(b"scc\0");
                 hasher_input.extend_from_slice(pkg_name.as_bytes());
                 hasher_input.push(b'\0');
