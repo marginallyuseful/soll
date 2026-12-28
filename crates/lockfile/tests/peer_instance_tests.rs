@@ -86,3 +86,22 @@ fn non_string_version_still_parses() {
         assert!(got.contains("c") && got.contains("a"), "{form}: {got:?}");
     }
 }
+
+/// Real lockfileVersion 6 form: `d` lists `a` in `dependencies` with the peer
+/// suffix and in `peerDependencies` with a range.
+fn v6_declared_peer(target: &str, other: &str) -> String {
+    format!(
+        "lockfileVersion: '6.0'\npackages:\n  /a@1.0.0(b@1.0.0):\n    resolution: {{integrity: sha512-aba==}}\n    dependencies:\n      b: 1.0.0\n  /a@1.0.0(c@1.0.0):\n    resolution: {{integrity: sha512-aba==}}\n    dependencies:\n      c: 1.0.0\n  /b@1.0.0:\n    resolution: {{integrity: sha512-ba==}}\n  /c@1.0.0:\n    resolution: {{integrity: sha512-ca==}}\n  /d@1.0.0:\n    resolution: {{integrity: sha512-da==}}\n    dependencies:\n      a: {target}\n    peerDependencies:\n      a: ^1.0.0\n  /other@1.0.0:\n    resolution: {{integrity: sha512-{other}==}}\n"
+    )
+}
+
+#[test]
+fn peer_edge_move_with_declared_peer_reports_the_dependent_in_v6() {
+    for other in ["ob", "oa"] {
+        let got = diff(
+            &v6_declared_peer("1.0.0(b@1.0.0)", "oa"),
+            &v6_declared_peer("1.0.0(c@1.0.0)", other),
+        );
+        assert!(got.contains("d"), "other={other}: {got:?}");
+    }
+}
