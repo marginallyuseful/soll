@@ -604,11 +604,12 @@ fn cargo_package_seeds(
             return Seeds::All(HIDDEN_PATH);
         }
         let directory = from_path.rsplit_once('/').map_or("", |(dir, _)| dir);
-        if named.written.iter().any(|written| {
-            resolve_written(directory, written)
-                .is_some_and(|resolved| package.link_check.crosses(&resolved))
-        }) {
-            return Seeds::All(SYMBOLIC_LINK);
+        for written in &named.written {
+            match resolve_written(directory, written) {
+                Some(resolved) if !package.link_check.crosses(&resolved) => {}
+                Some(_) => return Seeds::All(SYMBOLIC_LINK),
+                None => return Seeds::All(LEAVING_PATH),
+            }
         }
         if !from_path.starts_with(&prefix) && expanded.insert(directory.to_string()) {
             let links = package.links.get();
@@ -655,6 +656,7 @@ fn cargo_package_seeds(
 }
 
 const HIDDEN_PATH: &str = "a `path =` in the tokens of a macro";
+const LEAVING_PATH: &str = "a `#[path]` that leaves the repository from the folder of its file";
 const SYMBOLIC_LINK: &str = "a path that crosses a symbolic link";
 const UNRESOLVED_INCLUDE: &str = "an include that names every file";
 
