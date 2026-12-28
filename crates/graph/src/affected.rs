@@ -574,8 +574,10 @@ fn cargo_package_seeds(
             hidden_outside.insert(node.file_id);
         }
     }
-    if let Some(why) = package.links.get().unsafe_root {
-        return Seeds::All(why);
+    if package.may_have_path_dependencies {
+        if let Some(why) = package.links.get().unsafe_root {
+            return Seeds::All(why);
+        }
     }
     if !hidden_outside.is_empty() && dependency_reaches(graph, package, &hidden_outside) {
         return Seeds::All(HIDDEN_PATH);

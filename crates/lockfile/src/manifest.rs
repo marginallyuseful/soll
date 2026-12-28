@@ -369,6 +369,9 @@ pub struct CargoPackageScope {
     pub prefix: String,
     /// Target root files that lie outside the folder, relative to the repository root.
     pub roots: Vec<String>,
+    /// False when the manifest text names no `path` and no workspace key. Then the links of the
+    /// package do not need the manifests of the workspace for the root check.
+    pub may_have_path_dependencies: bool,
     pub links: LazyCargoLinks,
     /// A path that crosses a symbolic link is outside the proven forms of the selection.
     pub link_check: LinkCheck,

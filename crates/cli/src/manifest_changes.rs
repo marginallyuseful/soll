@@ -121,6 +121,8 @@ fn with_package_targets(deopts: Vec<Deopt>, root: &Path) -> Vec<Deopt> {
             let scope = DeoptScope::CargoPackage(CargoPackageScope {
                 prefix: prefix.clone(),
                 roots,
+                may_have_path_dependencies: std::fs::read_to_string(dir.join("Cargo.toml"))
+                    .map_or(true, |text| names_path_dependency(&text)),
                 link_check: link_check.clone(),
                 links: LazyCargoLinks::new({
                     let shared = shared.clone();
@@ -203,6 +205,13 @@ fn names_target_path(dir: &Path) -> bool {
                 Some(entries) => entries.iter().any(has_path),
                 None => has_path(value),
             })
+}
+
+/// Whether a manifest text can name a path dependency, directly or from the workspace.
+///
+/// The test is on the text. It can say yes for a `path` in another key, never no for a real one.
+fn names_path_dependency(text: &str) -> bool {
+    text.contains("path") || text.contains("workspace") || text.parse::<toml::Table>().is_err()
 }
 
 fn relative_to(root: &Path, path: &Path) -> Option<String> {
@@ -583,7 +592,8 @@ mod tests {
 
     #[test]
     fn a_manifest_with_only_registry_dependencies_names_no_path_dependency() {
-        let text = "[package]\nname = \"a\"\n[dependencies]\nserde = \"1\"\nb = { version = \"2\" }\n";
+        let text =
+            "[package]\nname = \"a\"\n[dependencies]\nserde = \"1\"\nb = { version = \"2\" }\n";
         assert!(!names_path_dependency(text));
     }
 
