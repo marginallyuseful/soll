@@ -2268,7 +2268,7 @@ fn selection_within_task(
 fn owned_files(files: Vec<(String, String)>) -> TempDir {
     let borrowed: Vec<(&str, &str)> = files
         .iter()
-        .map(|(path, content)| (path.as_str(), content.as_str()))
+        .map(|(path, content)| (path.as_str(), content.as_ref()))
         .collect();
     workspace(&borrowed)
 }
@@ -2573,6 +2573,100 @@ fn rust_crate_path_in_a_target_of_an_excluded_package_keeps_the_edge_of_main_and
         ["extra/src/helper.rs", "extra/tests/suite/helper.rs"],
         "edges of extra/tests/suite/user.rs"
     );
+}
+
+const SHARED_ROOT_FORMS: [(&str, Option<&str>); 3] = [
+    (
+        "excluded",
+        Some("[workspace]\nresolver = \"2\"\nmembers = [\"m\"]\nexclude = [\"x\"]\n"),
+    ),
+    (
+        "not a member",
+        Some("[workspace]\nresolver = \"2\"\nmembers = [\"m\"]\n"),
+    ),
+    ("no workspace", None),
+];
+
+fn shared_root_repo(root_manifest: Option<&str>, inner: &str, outer_lib_path: bool) -> TempDir {
+    let mut files: Vec<(String, String)> = Vec::new();
+    for package in ["x".to_string(), format!("x/{inner}")] {
+        for (path, content) in suite(&format!("{package}/tests/suite"), SUITE_USER_WITH_USE) {
+            files.push((path, content.to_string()));
+        }
+    }
+    let outer_manifest = if outer_lib_path {
+        format!(
+            "[package]\nname = \"x\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"{inner}/src/lib.rs\"\n"
+        )
+    } else {
+        "[package]\nname = \"x\"\nversion = \"0.1.0\"\nedition = \"2021\"\n".to_string()
+    };
+    files.push(("x/Cargo.toml".to_string(), outer_manifest));
+    if !outer_lib_path {
+        files.push(("x/src/lib.rs".to_string(), "pub fn x() {}\n".to_string()));
+    }
+    files.push((
+        format!("x/{inner}/Cargo.toml"),
+        "[package]\nname = \"inner\"\nversion = \"0.1.0\"\nedition = \"2021\"\n".to_string(),
+    ));
+    files.push((
+        format!("x/{inner}/src/lib.rs"),
+        "pub fn inner() {}\n".to_string(),
+    ));
+    files.push((
+        "m/Cargo.toml".to_string(),
+        "[package]\nname = \"m\"\nversion = \"0.1.0\"\nedition = \"2021\"\n".to_string(),
+    ));
+    files.push(("m/src/lib.rs".to_string(), "pub fn m() {}\n".to_string()));
+    if let Some(manifest) = root_manifest {
+        files.push(("Cargo.toml".to_string(), manifest.to_string()));
+    }
+    let refs: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, content)| (path.as_str(), content.as_ref()))
+        .collect();
+    repo_of(&refs)
+}
+
+fn assert_shared_root_edges(inner: &str, outer_lib_path: bool) {
+    let mut failures: Vec<String> = Vec::new();
+    for (form, root_manifest) in SHARED_ROOT_FORMS {
+        let repo = shared_root_repo(root_manifest, inner, outer_lib_path);
+        for package in ["x".to_string(), format!("x/{inner}")] {
+            let user = format!("{package}/tests/suite/user.rs");
+            let helper = format!("{package}/tests/suite/helper.rs");
+            let targets = edge_targets(repo.path(), &user);
+            if !targets.contains(&helper) {
+                failures.push(format!("{form}: edges of {user}: {targets:?}"));
+            }
+            for task in [Some("test"), None] {
+                let selected = selection_for_task(repo.path(), &helper, task);
+                if !selected.contains(&user) {
+                    failures.push(format!(
+                        "{form}, task {task:?}: change of {helper} selects {selected:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn rust_crate_path_in_two_packages_with_one_crate_root_gets_the_target_edge_in_both_with_an_inner_folder_y(
+) {
+    assert_shared_root_edges("y", true);
+}
+
+#[test]
+fn rust_crate_path_in_two_packages_with_one_crate_root_gets_the_target_edge_in_both_with_an_inner_folder_a(
+) {
+    assert_shared_root_edges("a", true);
+}
+
+#[test]
+fn rust_crate_path_in_two_packages_with_own_crate_roots_gets_the_target_edge_in_both() {
+    assert_shared_root_edges("y", false);
 }
 
 const EXCLUDED_MANIFEST: &str =
