@@ -102,8 +102,9 @@ fn selected_apps(root: &Path, new_lock: &str) -> Vec<String> {
     apps
 }
 
-const FORMS: [(&str, fn(&str, &str, &str) -> String); 2] =
-    [("packages", in_packages), ("snapshots", in_snapshots)];
+type Form = fn(&str, &str, &str) -> String;
+
+const FORMS: [(&str, Form); 2] = [("packages", in_packages), ("snapshots", in_snapshots)];
 
 const APPS: [&str; 4] = ["a", "d", "other", "none"];
 
