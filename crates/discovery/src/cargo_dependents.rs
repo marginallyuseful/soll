@@ -91,6 +91,11 @@ fn package_graph(
 ) -> Option<HashMap<PathBuf, Vec<PathBuf>>> {
     let mut queue = cargo_member_dirs(root, vfs)?;
     queue.extend(overrides.iter().cloned());
+    let mut named = Vec::new();
+    for dir in overrides {
+        let manifest = read_manifest(&dir.join("Cargo.toml"), vfs)?;
+        named.extend(manifest.package.map(|package| (dir.clone(), package.name)));
+    }
     let mut graph = HashMap::new();
     while let Some(dir) = queue.pop() {
         if graph.contains_key(&dir) {
@@ -98,7 +103,7 @@ fn package_graph(
         }
         let manifest = read_manifest(&dir.join("Cargo.toml"), vfs)?;
         manifest.package.as_ref()?;
-        let targets = dependency_targets(&manifest, &dir, root, root_manifest)?;
+        let targets = dependency_targets(&manifest, &dir, root, root_manifest, &named)?;
         queue.extend(targets.iter().cloned());
         graph.insert(dir, targets);
     }
@@ -110,6 +115,7 @@ fn dependency_targets(
     dir: &Path,
     root: &Path,
     root_manifest: &Manifest,
+    overridden: &[(PathBuf, String)],
 ) -> Option<Vec<PathBuf>> {
     let mut sets: Vec<&DepsSet> = vec![
         &manifest.dependencies,
@@ -133,7 +139,7 @@ fn dependency_targets(
         };
         match dependency {
             Dependency::Inherited(_) => return None,
-            Dependency::Detailed(detail) => {
+            Dependency::Detailed(detail) if detail.path.is_some() => {
                 targets.extend(
                     detail
                         .path
@@ -141,7 +147,25 @@ fn dependency_targets(
                         .map(|p| normalize_path(&base.join(p))),
                 );
             }
-            Dependency::Simple(_) => {}
+            // A dependency from a registry or git that a `[patch]`, `[replace]` or config path
+            // redirects to a folder. The folder is a link target, also when it is no member.
+            Dependency::Detailed(detail) => {
+                let name = detail.package.as_deref().unwrap_or(key.as_str());
+                targets.extend(
+                    overridden
+                        .iter()
+                        .filter(|(_, n)| n == name)
+                        .map(|(d, _)| d.clone()),
+                );
+            }
+            Dependency::Simple(_) => {
+                targets.extend(
+                    overridden
+                        .iter()
+                        .filter(|(_, n)| n == key)
+                        .map(|(d, _)| d.clone()),
+                );
+            }
         }
     }
     Some(targets)

@@ -124,9 +124,7 @@ fn build(case: &Case, bump: bool) -> TempDir {
         case.members, case.root_extra
     );
     let top = if case.root_package {
-        format!(
-            "{workspace}\n[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"
-        )
+        format!("{workspace}\n[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
     } else {
         workspace
     };
@@ -848,7 +846,8 @@ fn a_newline_or_a_comment_in_a_cfg_attr_path_keeps_the_selection_of_main() {
     let body = "mod x { #[cfg(test)] mod s; }\n";
     let newline = format!("#[\n    cfg_attr(all(), path = \"../../shared\")\n]\n{body}");
     let comment = format!("#[cfg_attr(all(), path /* c */ = \"../../shared\")]\n{body}");
-    let out_of_line = "#[cfg(test)]\n#[cfg_attr(all(), path /* c */ = \"../../shared/s.rs\")]\nmod s;\n";
+    let out_of_line =
+        "#[cfg(test)]\n#[cfg_attr(all(), path /* c */ = \"../../shared/s.rs\")]\nmod s;\n";
     let mut inline_rows = vec![
         case(
             "N1 newline after the opening bracket",
@@ -880,8 +879,7 @@ const PATCH: &str = "[patch.crates-io]\nb = { path = \"b\" }\n";
 #[test]
 fn a_patched_dependency_that_is_not_a_member_keeps_the_selection_of_main() {
     let uses = "#[cfg(test)]\nuse b::m;\n#[cfg(test)]\nm!(\"../../shared/s.rs\");\n";
-    let extern_crate =
-        "#[macro_use]\nextern crate b;\n#[cfg(test)]\nm!(\"../../shared/s.rs\");\n";
+    let extern_crate = "#[macro_use]\nextern crate b;\n#[cfg(test)]\nm!(\"../../shared/s.rs\");\n";
     let row = |label: &'static str, source: &str| {
         let mut row = case(
             label,
@@ -934,7 +932,11 @@ fn a_link_in_a_dependency_target_keeps_the_selection_of_main_for_each_key_form()
     };
     assert_probe_kept(vec![
         row("control: plain path key", "b = { path = \"../b\" }\n", ""),
-        row("N13 escaped path key", "b = { \"p\\u0061th\" = \"../b\" }\n", ""),
+        row(
+            "N13 escaped path key",
+            "b = { \"p\\u0061th\" = \"../b\" }\n",
+            "",
+        ),
         row("N14 root patch", "b = \"0.1.0\"\n", PATCH),
         row(
             "N15 escaped workspace key",

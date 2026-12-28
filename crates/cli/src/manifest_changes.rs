@@ -122,7 +122,8 @@ fn with_package_targets(deopts: Vec<Deopt>, root: &Path) -> Vec<Deopt> {
                 prefix: prefix.clone(),
                 roots,
                 may_have_path_dependencies: std::fs::read_to_string(dir.join("Cargo.toml"))
-                    .map_or(true, |text| names_path_dependency(&text)),
+                    .map_or(true, |text| names_path_dependency(&text))
+                    || may_have_overrides(&root, &dir),
                 link_check: link_check.clone(),
                 links: LazyCargoLinks::new({
                     let shared = shared.clone();
@@ -207,11 +208,46 @@ fn names_target_path(dir: &Path) -> bool {
             })
 }
 
-/// Whether a manifest text can name a path dependency, directly or from the workspace.
+/// Whether a manifest can name a path dependency, directly or from the workspace.
 ///
-/// The test is on the text. It can say yes for a `path` in another key, never no for a real one.
+/// The test reads the parsed keys, so an escaped key such as `"p\u0061th"` counts. An unreadable
+/// manifest says yes. A `path` in another table also says yes, which only widens the selection.
 fn names_path_dependency(text: &str) -> bool {
-    text.contains("path") || text.contains("workspace") || text.parse::<toml::Table>().is_err()
+    fn names(value: &toml::Value) -> bool {
+        match value {
+            toml::Value::Table(table) => has_key(table),
+            toml::Value::Array(items) => items.iter().any(names),
+            _ => false,
+        }
+    }
+    fn has_key(table: &toml::Table) -> bool {
+        table
+            .iter()
+            .any(|(key, value)| matches!(key.as_str(), "path" | "workspace") || names(value))
+    }
+    text.parse::<toml::Table>()
+        .map_or(true, |table| has_key(&table))
+}
+
+/// Whether a `[patch]`, a `[replace]` or a Cargo config can redirect a dependency to a folder.
+///
+/// A redirected registry dependency is a link edge of a package, so its manifest has no `path`.
+fn may_have_overrides(root: &Path, dir: &Path) -> bool {
+    let top_level = |path: &Path, keys: &[&str]| {
+        std::fs::read_to_string(path).map_or(false, |text| {
+            text.parse::<toml::Table>().map_or(true, |table| {
+                keys.iter().any(|key| table.contains_key(*key))
+            })
+        })
+    };
+    let manifests = dir
+        .ancestors()
+        .take_while(|folder| folder.starts_with(root))
+        .any(|folder| top_level(&folder.join("Cargo.toml"), &["patch", "replace"]));
+    manifests
+        || [".cargo/config.toml", ".cargo/config"]
+            .iter()
+            .any(|name| top_level(&root.join(name), &["patch", "paths", "include"]))
 }
 
 fn relative_to(root: &Path, path: &Path) -> Option<String> {
@@ -605,5 +641,21 @@ mod tests {
         assert!(names_path_dependency(path));
         assert!(names_path_dependency(inherited));
         assert!(names_path_dependency(unreadable));
+    }
+
+    #[test]
+    fn an_escaped_key_is_named() {
+        let path = "[dependencies]\nb = { \"p\\u0061th\" = \"../b\" }\n";
+        let inherited = "[dependencies]\nb = { \"\\u0077orkspace\" = true }\n";
+        let quoted = "[dependencies.b]\n'path' = \"../b\"\n";
+        assert!(names_path_dependency(path));
+        assert!(names_path_dependency(inherited));
+        assert!(names_path_dependency(quoted));
+    }
+
+    #[test]
+    fn a_word_in_a_value_is_not_a_key() {
+        let text = "[package]\nname = \"a\"\ndescription = \"path workspace\"\n";
+        assert!(!names_path_dependency(text));
     }
 }

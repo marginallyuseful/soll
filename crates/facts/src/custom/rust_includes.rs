@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use soll_core::{category::Language, AnnotationKey, DiagnosticBag, Interner, TypeTag};
+use soll_parser::rust::{leaf_text as path_text, path_attribute, PathAttribute};
 use tree_sitter::Node;
 
 use crate::custom::traits::{
@@ -96,7 +97,7 @@ fn include_aliases(root: Node<'_>, source: &[u8]) -> HashMap<String, &'static st
             "use_as_clause" => {
                 if let (Some(path), Some(alias)) = (
                     node.child_by_field_name("path")
-                        .and_then(|n| text(n, source)),
+                        .and_then(|n| path_text(n, source)),
                     node.child_by_field_name("alias")
                         .and_then(|n| text(n, source)),
                 ) {
@@ -108,7 +109,7 @@ fn include_aliases(root: Node<'_>, source: &[u8]) -> HashMap<String, &'static st
             "scoped_use_list" => {
                 let path = node
                     .child_by_field_name("path")
-                    .and_then(|n| text(n, source))
+                    .and_then(|n| path_text(n, source))
                     .unwrap_or_default();
                 if let Some(list) = node.child_by_field_name("list") {
                     let nested = format!("{prefix}{path}::");
@@ -182,12 +183,12 @@ fn collect_includes(
             "macro_invocation" => {
                 if let (Some(name), Some(arguments)) = (
                     node.child_by_field_name("macro")
-                        .and_then(|n| text(n, source)),
+                        .and_then(|n| path_text(n, source)),
                     children.iter().find(|c| c.kind() == "token_tree"),
                 ) {
-                    record_call(name, *arguments, source, macro_body, aliases, includes);
+                    record_call(&name, *arguments, source, macro_body, aliases, includes);
                     if defined_body != macro_body {
-                        record_call(name, *arguments, source, defined_body, aliases, includes);
+                        record_call(&name, *arguments, source, defined_body, aliases, includes);
                     }
                 }
             }
@@ -196,7 +197,12 @@ fn collect_includes(
                 if hides_path(node, &children, source) {
                     includes.insert("Hidden:path".to_owned(), "path".to_owned());
                 }
-                for window in children.windows(3) {
+                let significant: Vec<Node<'_>> = children
+                    .iter()
+                    .copied()
+                    .filter(|child| !child.kind().ends_with("comment"))
+                    .collect();
+                for window in significant.windows(3) {
                     if window[0].kind() == "identifier"
                         && window[1].kind() == "!"
                         && window[2].kind() == "token_tree"
@@ -233,16 +239,21 @@ fn collect_includes(
 }
 
 fn wrapped_macro_bodies<'s>(children: &[Node<'_>], source: &'s [u8]) -> Vec<(usize, &'s str)> {
-    children
-        .windows(4)
+    let significant: Vec<(usize, Node<'_>)> = children
+        .iter()
+        .copied()
         .enumerate()
-        .filter(|(_, window)| {
-            text(window[0], source) == Some("macro_rules")
-                && window[1].kind() == "!"
-                && window[2].kind() == "identifier"
-                && window[3].kind() == "token_tree"
+        .filter(|(_, child)| !child.kind().ends_with("comment"))
+        .collect();
+    significant
+        .windows(4)
+        .filter(|window| {
+            text(window[0].1, source) == Some("macro_rules")
+                && window[1].1.kind() == "!"
+                && window[2].1.kind() == "identifier"
+                && window[3].1.kind() == "token_tree"
         })
-        .filter_map(|(index, window)| Some((index + 3, text(window[2], source)?)))
+        .filter_map(|window| Some((window[3].0, text(window[2].1, source)?)))
         .collect()
 }
 
@@ -256,7 +267,7 @@ fn hides_path(node: Node<'_>, children: &[Node<'_>], source: &[u8]) -> bool {
         .collect();
     let named_path = tokens
         .windows(2)
-        .any(|window| text(window[0], source) == Some("path") && window[1].kind() == "=");
+        .any(|window| is_path_name(window[0], source) && window[1].kind() == "=");
     if named_path && !in_attribute(node) {
         return true;
     }
@@ -272,18 +283,24 @@ fn in_attribute_tokens(node: Node<'_>) -> bool {
     std::iter::successors(Some(node), |parent| parent.parent())
         .take_while(|parent| parent.kind() == "token_tree")
         .any(|tree| {
-            let mut before = tree.prev_sibling();
+            let mut before = previous_token(tree);
             if before.is_some_and(|b| b.kind() == "!") {
-                before = before.and_then(|b| b.prev_sibling());
+                before = before.and_then(previous_token);
             }
             tree.child(0).is_some_and(|open| open.kind() == "[")
                 && before.is_some_and(|b| b.kind() == "#")
         })
 }
 
+/// The previous sibling that is not a comment.
+fn previous_token(node: Node<'_>) -> Option<Node<'_>> {
+    std::iter::successors(node.prev_sibling(), |before| before.prev_sibling())
+        .find(|before| !before.kind().ends_with("comment"))
+}
+
 /// Whether an inline module has a `#[path]` that the module walk cannot follow.
 ///
-/// The attributes are the siblings before the module. A `cfg_attr` path on an inline module is not followed. A `#[path]` is followed for
+/// The attributes are the siblings before the module, read from their tokens. A `cfg_attr` path on an inline module is not followed. A `#[path]` is followed for
 /// `mod` items in the body, not for a `mod` that a macro call in the body declares.
 fn hides_module_path(siblings: &[Node<'_>], index: usize, source: &[u8]) -> bool {
     let module = siblings[index];
@@ -297,35 +314,16 @@ fn hides_module_path(siblings: &[Node<'_>], index: usize, source: &[u8]) -> bool
     let mut path = false;
     for node in siblings[..index].iter().rev() {
         match node.kind() {
-            "attribute_item" => {
-                let attribute = text(*node, source).unwrap_or_default();
-                if names_path(attribute) {
-                    if attribute
-                        .trim_start_matches(['#', '[', ' '])
-                        .starts_with("cfg_attr")
-                    {
-                        cfg_attr_path = true;
-                    } else {
-                        path = true;
-                    }
-                }
-            }
+            "attribute_item" => match path_attribute(*node, source) {
+                PathAttribute::CfgAttrPath => cfg_attr_path = true,
+                PathAttribute::Path => path = true,
+                PathAttribute::None => {}
+            },
             kind if kind.ends_with("comment") => {}
             _ => break,
         }
     }
     cfg_attr_path || (path && has_macro_call(body))
-}
-
-/// Whether the attribute text has the word `path` followed by `=`.
-fn names_path(attribute: &str) -> bool {
-    attribute.match_indices("path").any(|(at, _)| {
-        let before = attribute[..at].chars().next_back();
-        let after = attribute[at + 4..].trim_start();
-        !before.is_some_and(|c| c.is_alphanumeric() || c == '_')
-            && after.starts_with('=')
-            && !after.starts_with("==")
-    })
 }
 
 fn has_macro_call(body: Node<'_>) -> bool {
@@ -351,6 +349,11 @@ fn in_attribute(node: Node<'_>) -> bool {
 
 fn text<'s>(node: Node<'_>, source: &'s [u8]) -> Option<&'s str> {
     node.utf8_text(source).ok()
+}
+
+/// Whether a leaf token is the identifier `path`, also as `r#path`.
+fn is_path_name(node: Node<'_>, source: &[u8]) -> bool {
+    text(node, source).map(|name| name.strip_prefix("r#").unwrap_or(name)) == Some("path")
 }
 
 fn record_call(
@@ -394,6 +397,7 @@ fn record_call(
 enum Part {
     Literal(String),
     ManifestDir,
+    OutDir,
     Unknown,
 }
 
@@ -402,13 +406,13 @@ fn classify(raw: &str) -> (&'static str, String) {
         .get(1..raw.len().saturating_sub(1))
         .unwrap_or_default()
         .trim();
-    if inner.contains("\"OUT_DIR\"") {
-        return ("OutDir", String::new());
-    }
     let mut tokens = Tokens::new(inner);
     let Some(parts) = tokens.expression_list(0).filter(|_| tokens.at_end()) else {
         return ("Unresolved", inner.to_owned());
     };
+    if parts.contains(&Part::OutDir) {
+        return ("OutDir", String::new());
+    }
     if parts.contains(&Part::Unknown) {
         return ("Unresolved", inner.to_owned());
     }
@@ -451,13 +455,44 @@ impl Tokens {
         self.chars.get(self.position) == Some(&expected)
     }
 
+    /// Skips white space and comments, which rustc ignores between tokens.
     fn skip_space(&mut self) {
-        while self
-            .chars
-            .get(self.position)
-            .is_some_and(|c| c.is_whitespace())
-        {
-            self.position += 1;
+        loop {
+            let here = self.chars.get(self.position).copied();
+            let next = self.chars.get(self.position + 1).copied();
+            match (here, next) {
+                (Some(c), _) if c.is_whitespace() => self.position += 1,
+                (Some('/'), Some('/')) => {
+                    while self.chars.get(self.position).is_some_and(|c| *c != '\n') {
+                        self.position += 1;
+                    }
+                }
+                (Some('/'), Some('*')) => {
+                    let mut depth = 0usize;
+                    loop {
+                        let pair = (
+                            self.chars.get(self.position).copied(),
+                            self.chars.get(self.position + 1).copied(),
+                        );
+                        match pair {
+                            (None, _) => break,
+                            (Some('/'), Some('*')) => {
+                                depth += 1;
+                                self.position += 2;
+                            }
+                            (Some('*'), Some('/')) => {
+                                depth -= 1;
+                                self.position += 2;
+                                if depth == 0 {
+                                    break;
+                                }
+                            }
+                            _ => self.position += 1,
+                        }
+                    }
+                }
+                _ => return,
+            }
         }
     }
 
@@ -557,6 +592,7 @@ impl Tokens {
                 }
                 vec![match variable.as_str() {
                     "CARGO_MANIFEST_DIR" => Part::ManifestDir,
+                    "OUT_DIR" => Part::OutDir,
                     _ => Part::Unknown,
                 }]
             }
