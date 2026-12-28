@@ -213,9 +213,16 @@ use serde::{Deserialize, Serialize};
 /// - v111: Two packages with one crate root file get their own resolver in the reducer. Numbers 100
 ///   to 110 are reserved for other builds. FACTS_EXTRACTION_VERSION is 43. Facts and graphs of v110
 ///   are discarded.
+/// - v113: A `crate::` path in a file of a test, bench or example target has an edge to the module
+///   file of that target, after the edges of the `src/` module. No stored fact changes, so
+///   FACTS_EXTRACTION_VERSION stays 43. The number v112 is reserved for an open pull request.
+///   Graphs of v111 are discarded.
+/// - v115: A lockfile hash keeps each package of a shared name. The name has one hash built from
+///   all its packages. Numbers 112 and 114 are reserved for other builds. No stored fact changes,
+///   so FACTS_EXTRACTION_VERSION stays 43. Cached hashes of v113 are discarded.
 /// - v116: A lockfile hash covers the edges inside a dependency cycle and the peer instance that a
-///   pnpm edge targets. Numbers 112 to 115 are reserved for other builds. No stored fact changes,
-///   so FACTS_EXTRACTION_VERSION stays 43. Cached hashes of v111 are discarded.
+///   pnpm edge targets. Number 114 is reserved for another build. No stored fact changes, so
+///   FACTS_EXTRACTION_VERSION stays 43. Cached hashes of v115 are discarded.
 pub const CACHE_SCHEMA_VERSION: u32 = 116;
 
 /// A single key-value annotation entry in the cached format.

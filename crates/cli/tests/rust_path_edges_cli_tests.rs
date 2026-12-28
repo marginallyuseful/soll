@@ -1936,6 +1936,20 @@ fn rust_local_module_named_like_a_crate_gives_an_edge_to_the_crate_in_a_macro() 
     );
 }
 
+fn assert_change_selects_neither_task(overrides: &[(&str, &str)], changed: &str, file: &str) {
+    let repo = workspace(overrides);
+    let default_task = selection(repo.path(), changed);
+    let test_task = task_selection(repo.path(), changed);
+    assert!(
+        !default_task.contains(file),
+        "default task: change of {changed} must not select {file}, selected: {default_task:?}"
+    );
+    assert!(
+        !test_task.contains(file),
+        "test task: change of {changed} must not select {file}, selected: {test_task:?}"
+    );
+}
+
 fn assert_change_selects_both_tasks(overrides: &[(&str, &str)], changed: &str, file: &str) {
     let repo = workspace(overrides);
     let default_task = selection(repo.path(), changed);
@@ -1975,6 +1989,25 @@ fn rust_path_in_a_macro_keeps_the_edge_of_main_when_another_reducer_resolves_the
             );
         }
     }
+}
+
+const SUITE_USER_WITH_USE: &str = "use crate::helper::h;\n\n#[test]\nfn t() {\n    h();\n}\n";
+const SUITE_USER_WITH_PATH: &str = "#[test]\nfn t() {\n    crate::helper::h();\n}\n";
+const SUITE_HELPER: &str = "pub fn h() {}\n";
+
+fn suite(dir: &str, user: &'static str) -> Vec<(String, &'static str)> {
+    vec![
+        (format!("{dir}/main.rs"), "mod helper;\nmod user;\n"),
+        (format!("{dir}/helper.rs"), SUITE_HELPER),
+        (format!("{dir}/user.rs"), user),
+    ]
+}
+
+fn with_files<'a>(files: &'a [(String, &'static str)]) -> Vec<(&'a str, &'a str)> {
+    files
+        .iter()
+        .map(|(path, content)| (path.as_str(), *content))
+        .collect()
 }
 
 const HUB_FILES: [(&str, &str); 5] = [
@@ -2235,7 +2268,7 @@ fn selection_within_task(
 fn owned_files(files: Vec<(String, String)>) -> TempDir {
     let borrowed: Vec<(&str, &str)> = files
         .iter()
-        .map(|(path, content)| (path.as_str(), content.as_str()))
+        .map(|(path, content)| (path.as_str(), content.as_ref()))
         .collect();
     workspace(&borrowed)
 }
@@ -2245,6 +2278,443 @@ fn module_lines(names: &[String]) -> String {
         .iter()
         .map(|name| format!("pub mod {name};\n"))
         .collect()
+}
+
+#[test]
+fn rust_use_of_a_crate_module_in_a_test_target_selects_the_module_file_user_for_a_change_of_the_module(
+) {
+    let files = suite("appa/tests/suite", SUITE_USER_WITH_USE);
+    assert_change_selects_both_tasks(
+        &with_files(&files),
+        "appa/tests/suite/helper.rs",
+        "appa/tests/suite/user.rs",
+    );
+}
+
+#[test]
+fn rust_crate_path_in_a_test_target_selects_the_module_file_user_for_a_change_of_the_module() {
+    let files = suite("appa/tests/suite", SUITE_USER_WITH_PATH);
+    assert_change_selects_both_tasks(
+        &with_files(&files),
+        "appa/tests/suite/helper.rs",
+        "appa/tests/suite/user.rs",
+    );
+}
+
+#[test]
+fn rust_crate_path_in_a_test_target_keeps_the_edge_of_main_to_the_module_of_src() {
+    for user in [SUITE_USER_WITH_USE, SUITE_USER_WITH_PATH] {
+        let files = suite("appa/tests/suite", user);
+        assert_change_selects_both_tasks(
+            &with_files(&files),
+            "appa/src/helper.rs",
+            "appa/tests/suite/user.rs",
+        );
+    }
+}
+
+#[test]
+fn rust_crate_path_in_a_test_target_selects_the_user_of_a_mod_rs_module() {
+    let overrides = [
+        ("appa/tests/suite/main.rs", "mod helper;\nmod user;\n"),
+        ("appa/tests/suite/helper/mod.rs", SUITE_HELPER),
+        ("appa/tests/suite/user.rs", SUITE_USER_WITH_USE),
+    ];
+    assert_change_selects_both_tasks(
+        &overrides,
+        "appa/tests/suite/helper/mod.rs",
+        "appa/tests/suite/user.rs",
+    );
+}
+
+#[test]
+fn rust_crate_path_in_a_test_target_selects_the_user_of_a_module_in_a_nested_folder() {
+    let overrides = [
+        ("appa/tests/suite/main.rs", "mod net;\nmod user;\n"),
+        ("appa/tests/suite/net/mod.rs", "pub mod helper;\n"),
+        ("appa/tests/suite/net/helper.rs", SUITE_HELPER),
+        (
+            "appa/tests/suite/user.rs",
+            "use crate::net::helper::h;\n\n#[test]\nfn t() {\n    h();\n}\n",
+        ),
+    ];
+    assert_change_selects_both_tasks(
+        &overrides,
+        "appa/tests/suite/net/helper.rs",
+        "appa/tests/suite/user.rs",
+    );
+}
+
+#[test]
+fn rust_crate_path_in_a_test_target_selects_only_the_user_in_the_target_of_the_module() {
+    let mut files = suite("appa/tests/one", SUITE_USER_WITH_USE);
+    files.extend(suite("appa/tests/two", SUITE_USER_WITH_PATH));
+    let overrides = with_files(&files);
+    assert_change_selects_both_tasks(
+        &overrides,
+        "appa/tests/one/helper.rs",
+        "appa/tests/one/user.rs",
+    );
+    assert_change_selects_neither_task(
+        &overrides,
+        "appa/tests/one/helper.rs",
+        "appa/tests/two/user.rs",
+    );
+    assert_change_selects_both_tasks(
+        &overrides,
+        "appa/tests/two/helper.rs",
+        "appa/tests/two/user.rs",
+    );
+    assert_change_selects_neither_task(
+        &overrides,
+        "appa/tests/two/helper.rs",
+        "appa/tests/one/user.rs",
+    );
+}
+
+#[test]
+fn rust_crate_path_in_an_example_or_a_bench_selects_the_user_for_a_change_of_the_module() {
+    for dir in ["appa/examples/demo", "appa/benches/speed"] {
+        let files = suite(dir, SUITE_USER_WITH_USE);
+        assert_change_selects_both_tasks(
+            &with_files(&files),
+            &format!("{dir}/helper.rs"),
+            &format!("{dir}/user.rs"),
+        );
+    }
+}
+
+#[test]
+fn rust_crate_path_in_a_test_file_selects_the_file_for_a_change_of_a_declared_module_file() {
+    let overrides = [
+        (
+            "appa/tests/feature.rs",
+            "mod helper;\nuse crate::helper::h;\n\n#[test]\nfn t() {\n    h();\n}\n",
+        ),
+        ("appa/tests/helper.rs", SUITE_HELPER),
+    ];
+    assert_change_selects_both_tasks(&overrides, "appa/tests/helper.rs", "appa/tests/feature.rs");
+}
+
+const GADGET_USER: &str = "use crate::gadget::g;\n\n#[test]\nfn t() {\n    g();\n}\n";
+const GADGET_FILE: &str = "pub fn g() {}\n";
+
+#[test]
+fn rust_use_through_a_path_attribute_module_and_a_target_with_the_same_module_name() {
+    let overrides = [
+        ("appa/tests/one/main.rs", "mod gadget;\nmod user;\n"),
+        ("appa/tests/one/gadget.rs", GADGET_FILE),
+        ("appa/tests/one/user.rs", GADGET_USER),
+        (
+            "appa/tests/two/main.rs",
+            "#[path = \"parts/gadget.rs\"]\nmod gadget;\nmod user;\n",
+        ),
+        ("appa/tests/two/parts/gadget.rs", GADGET_FILE),
+        ("appa/tests/two/user.rs", GADGET_USER),
+    ];
+    assert_change_selects_both_tasks(
+        &overrides,
+        "appa/tests/one/gadget.rs",
+        "appa/tests/one/user.rs",
+    );
+    assert_change_selects_neither_task(
+        &overrides,
+        "appa/tests/one/gadget.rs",
+        "appa/tests/two/user.rs",
+    );
+    assert_change_selects_both_tasks(
+        &overrides,
+        "appa/tests/two/parts/gadget.rs",
+        "appa/tests/two/user.rs",
+    );
+    assert_change_selects_neither_task(
+        &overrides,
+        "appa/tests/two/parts/gadget.rs",
+        "appa/tests/one/user.rs",
+    );
+}
+
+#[test]
+fn rust_crate_paths_below_one_module_name_in_two_targets_keep_the_edge_to_each_nested_module() {
+    let overrides = [
+        (
+            "appa/tests/one.rs",
+            "mod common;\n#[path = \"a/h.rs\"]\nmod h;\n",
+        ),
+        (
+            "appa/tests/two.rs",
+            "mod common;\n#[path = \"b/h.rs\"]\nmod h;\n",
+        ),
+        ("appa/tests/a/h.rs", "#[path = \"sa.rs\"]\npub mod sub;\n"),
+        ("appa/tests/a/sa.rs", ""),
+        ("appa/tests/b/h.rs", ""),
+        ("appa/tests/common/mod.rs", "pub mod u;\n"),
+        (
+            "appa/tests/common/u.rs",
+            "use crate::h::sub;\nuse crate::h::other;\n",
+        ),
+    ];
+    let repo = workspace(&overrides);
+    let mut targets = edge_targets(repo.path(), "appa/tests/common/u.rs");
+    targets.retain(|target| target.ends_with(".rs"));
+    targets.sort();
+    assert_eq!(
+        targets,
+        [
+            "appa/tests/a/h.rs",
+            "appa/tests/a/sa.rs",
+            "appa/tests/b/h.rs"
+        ],
+        "edges of appa/tests/common/u.rs"
+    );
+}
+
+const VARIANT_TARGETS: [(&str, &str); 6] = [
+    (
+        "appa/tests/one.rs",
+        "mod common;\n#[path = \"a/h.rs\"]\nmod h;\n",
+    ),
+    (
+        "appa/tests/two.rs",
+        "mod common;\n#[path = \"b/h.rs\"]\nmod h;\n",
+    ),
+    ("appa/tests/a/h.rs", "#[path = \"sa.rs\"]\npub mod sub;\n"),
+    ("appa/tests/a/sa.rs", "#[path = \"e.rs\"]\npub mod E;\n"),
+    ("appa/tests/a/e.rs", ""),
+    ("appa/tests/b/h.rs", ""),
+];
+
+fn variant_targets(user: &'static str, extra: &[(&'static str, &'static str)]) -> Vec<String> {
+    let mut overrides: Vec<(&str, &str)> = VARIANT_TARGETS.to_vec();
+    overrides.push(("appa/tests/common/mod.rs", "pub mod u;\n"));
+    overrides.push(("appa/tests/common/u.rs", user));
+    overrides.extend_from_slice(extra);
+    let repo = workspace(&overrides);
+    let mut targets = edge_targets(repo.path(), "appa/tests/common/u.rs");
+    targets.retain(|target| target.ends_with(".rs"));
+    targets
+}
+
+#[test]
+fn rust_enum_variant_paths_below_a_nested_module_in_two_targets_keep_the_edge_to_each_module() {
+    let user = "use crate::h::sub::Other::V;\nuse crate::h::sub::Third::W;\n";
+    let mut targets = variant_targets(user, &[]);
+    targets.sort();
+    assert_eq!(
+        targets,
+        ["appa/tests/a/sa.rs", "appa/tests/b/h.rs"],
+        "edges of appa/tests/common/u.rs"
+    );
+}
+
+#[test]
+fn rust_enum_variant_paths_through_a_name_that_one_target_declares_keep_the_edge_to_its_file() {
+    let user = "use crate::h::sub::E::V;\nuse crate::h::sub::Other::V;\n";
+    let mut targets = variant_targets(user, &[]);
+    targets.sort();
+    assert_eq!(
+        targets,
+        [
+            "appa/tests/a/e.rs",
+            "appa/tests/a/sa.rs",
+            "appa/tests/b/h.rs"
+        ],
+        "edges of appa/tests/common/u.rs"
+    );
+}
+
+#[test]
+fn rust_enum_variant_path_that_the_library_resolves_keeps_the_edge_of_main() {
+    let user = "use crate::h::sub::Other::V;\n";
+    let extra = [
+        ("appa/src/lib.rs", "pub mod h;\npub mod helper;\n"),
+        ("appa/src/h.rs", "pub mod sub;\n"),
+        ("appa/src/h/sub.rs", "pub enum Other {\n    V,\n}\n"),
+    ];
+    let targets = variant_targets(user, &extra);
+    assert_eq!(
+        targets,
+        ["appa/src/h/sub.rs"],
+        "edges of appa/tests/common/u.rs"
+    );
+}
+
+#[test]
+fn rust_crate_path_in_a_test_target_lists_the_edge_of_main_before_the_edge_of_the_target() {
+    let files = suite("appa/tests/suite", SUITE_USER_WITH_USE);
+    let repo = workspace(&with_files(&files));
+    let targets = edge_targets(repo.path(), "appa/tests/suite/user.rs");
+    assert_eq!(
+        targets,
+        ["appa/src/helper.rs", "appa/tests/suite/helper.rs"],
+        "edges of appa/tests/suite/user.rs"
+    );
+}
+
+#[test]
+fn rust_crate_path_in_a_target_of_an_excluded_package_keeps_the_edge_of_main_and_adds_the_edge_of_the_target(
+) {
+    let mut files = suite("extra/tests/suite", SUITE_USER_WITH_USE);
+    files.push(("extra/Cargo.toml".to_string(), EXCLUDED_MANIFEST));
+    files.push(("extra/src/lib.rs".to_string(), "pub mod helper;\n"));
+    files.push((
+        "extra/src/helper.rs".to_string(),
+        "pub fn h() -> i32 {\n    2\n}\n",
+    ));
+    let mut overrides = with_files(&files);
+    overrides.push((
+        "Cargo.toml",
+        "[workspace]\nresolver = \"2\"\nmembers = [\"basec\", \"appa\"]\nexclude = [\"extra\"]\n",
+    ));
+    let repo = workspace(&overrides);
+    let targets = edge_targets(repo.path(), "extra/tests/suite/user.rs");
+    assert_eq!(
+        targets,
+        ["extra/src/helper.rs", "extra/tests/suite/helper.rs"],
+        "edges of extra/tests/suite/user.rs"
+    );
+}
+
+const SHARED_ROOT_FORMS: [(&str, Option<&str>); 3] = [
+    (
+        "excluded",
+        Some("[workspace]\nresolver = \"2\"\nmembers = [\"m\"]\nexclude = [\"x\"]\n"),
+    ),
+    (
+        "not a member",
+        Some("[workspace]\nresolver = \"2\"\nmembers = [\"m\"]\n"),
+    ),
+    ("no workspace", None),
+];
+
+fn shared_root_repo(root_manifest: Option<&str>, inner: &str, outer_lib_path: bool) -> TempDir {
+    let mut files: Vec<(String, String)> = Vec::new();
+    for package in ["x".to_string(), format!("x/{inner}")] {
+        for (path, content) in suite(&format!("{package}/tests/suite"), SUITE_USER_WITH_USE) {
+            files.push((path, content.to_string()));
+        }
+    }
+    let outer_manifest = if outer_lib_path {
+        format!(
+            "[package]\nname = \"x\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"{inner}/src/lib.rs\"\n"
+        )
+    } else {
+        "[package]\nname = \"x\"\nversion = \"0.1.0\"\nedition = \"2021\"\n".to_string()
+    };
+    files.push(("x/Cargo.toml".to_string(), outer_manifest));
+    if !outer_lib_path {
+        files.push(("x/src/lib.rs".to_string(), "pub fn x() {}\n".to_string()));
+    }
+    files.push((
+        format!("x/{inner}/Cargo.toml"),
+        "[package]\nname = \"inner\"\nversion = \"0.1.0\"\nedition = \"2021\"\n".to_string(),
+    ));
+    files.push((
+        format!("x/{inner}/src/lib.rs"),
+        "pub fn inner() {}\n".to_string(),
+    ));
+    files.push((
+        "m/Cargo.toml".to_string(),
+        "[package]\nname = \"m\"\nversion = \"0.1.0\"\nedition = \"2021\"\n".to_string(),
+    ));
+    files.push(("m/src/lib.rs".to_string(), "pub fn m() {}\n".to_string()));
+    if let Some(manifest) = root_manifest {
+        files.push(("Cargo.toml".to_string(), manifest.to_string()));
+    }
+    let refs: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, content)| (path.as_str(), content.as_ref()))
+        .collect();
+    repo_of(&refs)
+}
+
+fn assert_shared_root_edges(inner: &str, outer_lib_path: bool) {
+    let mut failures: Vec<String> = Vec::new();
+    for (form, root_manifest) in SHARED_ROOT_FORMS {
+        let repo = shared_root_repo(root_manifest, inner, outer_lib_path);
+        for package in ["x".to_string(), format!("x/{inner}")] {
+            let user = format!("{package}/tests/suite/user.rs");
+            let helper = format!("{package}/tests/suite/helper.rs");
+            let targets = edge_targets(repo.path(), &user);
+            if !targets.contains(&helper) {
+                failures.push(format!("{form}: edges of {user}: {targets:?}"));
+            }
+            for task in [Some("test"), None] {
+                let selected = selection_for_task(repo.path(), &helper, task);
+                if !selected.contains(&user) {
+                    failures.push(format!(
+                        "{form}, task {task:?}: change of {helper} selects {selected:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn rust_crate_path_in_two_packages_with_one_crate_root_gets_the_target_edge_in_both_with_an_inner_folder_y(
+) {
+    assert_shared_root_edges("y", true);
+}
+
+#[test]
+fn rust_crate_path_in_two_packages_with_one_crate_root_gets_the_target_edge_in_both_with_an_inner_folder_a(
+) {
+    assert_shared_root_edges("a", true);
+}
+
+#[test]
+fn rust_crate_path_in_two_packages_with_own_crate_roots_gets_the_target_edge_in_both() {
+    assert_shared_root_edges("y", false);
+}
+
+const EXCLUDED_MANIFEST: &str =
+    "[package]\nname = \"extra\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+
+const BOTH_RULES_OVERRIDES: [(&str, &str); 7] = [
+    (
+        "appa/src/lib.rs",
+        "#[cfg(unix)]\n#[path = \"sys_u.rs\"]\nmod sys;\n#[cfg(windows)]\n#[path = \"sys_w.rs\"]\nmod sys;\n\
+         mod uses;\npub mod a;\npub mod helper;\n",
+    ),
+    ("appa/src/sys_u.rs", "pub fn x() {}\n"),
+    ("appa/src/sys_w.rs", "pub fn x() {}\n"),
+    ("appa/src/uses.rs", "use crate::sys::x;\npub fn u() {\n    x();\n}\n"),
+    (
+        "appa/tests/suite/main.rs",
+        "#[path = \"ext\"]\nmod outer {\n    pub mod b;\n}\nmod uses;\n",
+    ),
+    ("appa/tests/suite/ext/b.rs", "pub fn x() {}\n"),
+    (
+        "appa/tests/suite/uses.rs",
+        "use crate::outer::b::x;\n#[test]\nfn t() {\n    x();\n}\n",
+    ),
+];
+
+#[test]
+fn rust_cfg_variants_of_the_library_and_an_inline_module_with_a_path_in_a_target_select_their_users(
+) {
+    assert_change_selects_both_tasks(
+        &BOTH_RULES_OVERRIDES,
+        "appa/src/sys_u.rs",
+        "appa/src/uses.rs",
+    );
+    assert_change_selects_both_tasks(
+        &BOTH_RULES_OVERRIDES,
+        "appa/src/sys_w.rs",
+        "appa/src/uses.rs",
+    );
+    assert_change_selects_both_tasks(
+        &BOTH_RULES_OVERRIDES,
+        "appa/tests/suite/ext/b.rs",
+        "appa/tests/suite/uses.rs",
+    );
+    assert_change_selects_neither_task(
+        &BOTH_RULES_OVERRIDES,
+        "appa/tests/suite/ext/b.rs",
+        "appa/src/uses.rs",
+    );
 }
 
 #[test]
