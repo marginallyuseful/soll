@@ -31,6 +31,8 @@ struct Case {
     files: Vec<(&'static str, String)>,
     a_dependencies: &'static str,
     a_lock: &'static [&'static str],
+    b_lock: &'static [&'static str],
+    with_c: bool,
     root_package: bool,
     links: Vec<(&'static str, &'static str)>,
     probe: &'static str,
@@ -43,6 +45,8 @@ fn case(label: &'static str, probe: &'static str, files: Vec<(&'static str, Stri
         files,
         a_dependencies: "",
         a_lock: &["r"],
+        b_lock: &[],
+        with_c: false,
         root_package: false,
         links: Vec::new(),
         probe,
@@ -70,22 +74,35 @@ fn write(root: &Path, path: &str, text: &str) {
     std::fs::write(full, text).expect("a file");
 }
 
-fn lock(version: &str, a_lock: &[&str], root_package: bool) -> String {
+fn lock(version: &str, case: &Case) -> String {
     let list = |names: &[&str]| {
         let quoted: Vec<String> = names.iter().map(|n| format!("\"{n}\"")).collect();
-        format!("dependencies = [{}]\n", quoted.join(", "))
+        if quoted.is_empty() {
+            String::new()
+        } else {
+            format!("dependencies = [{}]\n", quoted.join(", "))
+        }
     };
-    let root = if root_package {
-        "\n[[package]]\nname = \"top\"\nversion = \"0.1.0\"\n"
-    } else {
-        ""
+    let package = |name: &str, dependencies: String| {
+        format!("\n[[package]]\nname = \"{name}\"\nversion = \"0.1.0\"\n{dependencies}")
     };
-    format!(
-        "version = 3\n\n[[package]]\nname = \"a\"\nversion = \"0.1.0\"\n{}\n[[package]]\nname = \"b\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"k\"\nversion = \"0.1.0\"\n{}\n[[package]]\nname = \"q\"\nversion = \"{version}\"\nsource = \"{REGISTRY}\"\nchecksum = \"q{version}\"\n\n[[package]]\nname = \"r\"\nversion = \"{version}\"\nsource = \"{REGISTRY}\"\nchecksum = \"r{version}\"\n\n[[package]]\nname = \"u\"\nversion = \"0.1.0\"\n{}{root}",
-        list(a_lock),
-        list(&["r"]),
-        list(&["q"]),
-    )
+    let registry = |name: &str| {
+        format!("\n[[package]]\nname = \"{name}\"\nversion = \"{version}\"\nsource = \"{REGISTRY}\"\nchecksum = \"{name}{version}\"\n")
+    };
+    let mut text = "version = 3\n".to_string();
+    text += &package("a", list(case.a_lock));
+    text += &package("b", list(case.b_lock));
+    if case.with_c {
+        text += &package("c", String::new());
+    }
+    text += &package("k", list(&["r"]));
+    text += &registry("q");
+    text += &registry("r");
+    text += &package("u", list(&["q"]));
+    if case.root_package {
+        text += &package("top", String::new());
+    }
+    text
 }
 
 fn manifest(name: &str, dependencies: &str) -> String {
@@ -110,11 +127,7 @@ fn build(case: &Case, bump: bool) -> TempDir {
     if case.root_package {
         write(root, "src/lib.rs", TESTS);
     }
-    write(
-        root,
-        "Cargo.lock",
-        &lock("1.0.0", case.a_lock, case.root_package),
-    );
+    write(root, "Cargo.lock", &lock("1.0.0", case));
     let dependencies = format!("[dependencies]\nr = \"1\"\n{}", case.a_dependencies);
     write(root, "a/Cargo.toml", &manifest("a", &dependencies));
     write(root, "b/Cargo.toml", &manifest("b", ""));
@@ -142,11 +155,7 @@ fn build(case: &Case, bump: bool) -> TempDir {
     git(root, &["add", "-A"]);
     git(root, &["commit", "-q", "-m", "base"]);
     if bump {
-        write(
-            root,
-            "Cargo.lock",
-            &lock("1.0.1", case.a_lock, case.root_package),
-        );
+        write(root, "Cargo.lock", &lock("1.0.1", case));
     }
     git(root, &["add", "-A"]);
     git(root, &["commit", "-q", "-m", "change", "--allow-empty"]);
@@ -582,4 +591,228 @@ fn the_reason_names_the_fallback() {
             .any(|reason| reason.contains("selection of main applies")),
         "reasons: {reasons:?}"
     );
+}
+
+const MACRO_DEFINITION: &str =
+    "#[macro_export]\nmacro_rules! m { ($p:literal) => { #[path = $p] mod s; } }\n";
+const MACRO_CALL: &str = "#[cfg(test)]\nb::m!(\"../../shared/s.rs\");\n";
+
+/// Cases where `a` uses a macro of a dependency. Main selects `b`, so only the probe counts.
+fn assert_dependency_cases(mut cases: Vec<Case>) {
+    for case in &mut cases {
+        case.a_dependencies = "b = { path = \"../b\" }\n";
+        case.a_lock = &["b", "r"];
+        case.expect = Expect::Workspace;
+    }
+    let failures: Vec<String> = failures_of(&cases)
+        .into_iter()
+        .filter(|failure| !failure.contains("b/src/lib.rs selected is"))
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} rows failed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+// Item 1: the macro is in a dependency of a dependency.
+#[test]
+fn a_macro_of_an_indirect_dependency_keeps_the_selection_of_main() {
+    let mut indirect = case(
+        "macro in c, re-exported by b",
+        "shared/s.rs",
+        vec![
+            lib(MACRO_CALL),
+            ("b/src/lib.rs", "pub use c::m;\n".to_string()),
+            (
+                "b/Cargo.toml",
+                manifest("b", "[dependencies]\nc = { path = \"../c\" }\n"),
+            ),
+            ("c/Cargo.toml", manifest("c", "")),
+            ("c/src/lib.rs", MACRO_DEFINITION.to_string()),
+            shared(),
+        ],
+    );
+    indirect.b_lock = &["c"];
+    indirect.with_c = true;
+    assert_dependency_cases(vec![indirect]);
+}
+
+// Item 2: the macro of a dependency is in a file outside the folder of the dependency.
+#[test]
+fn a_macro_outside_the_dependency_folder_keeps_the_selection_of_main() {
+    let library = case(
+        "lib path outside the dependency folder",
+        "shared/s.rs",
+        vec![
+            lib(MACRO_CALL),
+            (
+                "b/Cargo.toml",
+                manifest("b", "[lib]\npath = \"../blib/lib.rs\"\n"),
+            ),
+            ("blib/lib.rs", MACRO_DEFINITION.to_string()),
+            shared(),
+        ],
+    );
+    let module = case(
+        "macro module by a path outside the dependency folder",
+        "shared/s.rs",
+        vec![
+            lib(MACRO_CALL),
+            (
+                "b/src/lib.rs",
+                "#[macro_use]\n#[path = \"../../blib/mac.rs\"]\nmod mac;\n".to_string(),
+            ),
+            ("blib/mac.rs", MACRO_DEFINITION.to_string()),
+            shared(),
+        ],
+    );
+    assert_dependency_cases(vec![library, module]);
+}
+
+// Item 3: a Cargo target root crosses a link.
+#[cfg(unix)]
+#[test]
+fn a_target_root_through_a_link_keeps_the_selection_of_main() {
+    let mut test_root = case(
+        "test target through a link folder",
+        "real/i.rs",
+        vec![lib(""), ("real/i.rs", PROBE.to_string())],
+    );
+    test_root.a_dependencies = "\n[[test]]\nname = \"i\"\npath = \"../lnk/i.rs\"\n";
+    test_root.links = vec![("lnk", "real")];
+    let mut lib_root = case(
+        "lib target through a link folder",
+        "real/sub.rs",
+        vec![
+            ("real/lib.rs", "mod sub;\n".to_string()),
+            ("real/sub.rs", PROBE.to_string()),
+        ],
+    );
+    lib_root.a_dependencies = "\n[lib]\npath = \"../lnk/lib.rs\"\n";
+    lib_root.links = vec![("lnk", "real")];
+    let mut dependency_root = case(
+        "lib target of a dependency through a link folder",
+        "real/sub.rs",
+        vec![
+            (
+                "b/Cargo.toml",
+                manifest("b", "[lib]\npath = \"../lnk/lib.rs\"\n"),
+            ),
+            ("real/lib.rs", "mod sub;\n".to_string()),
+            ("real/sub.rs", PROBE.to_string()),
+        ],
+    );
+    dependency_root.links = vec![("lnk", "real")];
+    dependency_root.a_dependencies = "b = { path = \"../b\" }\n";
+    dependency_root.a_lock = &["b", "r"];
+    let mut cases = vec![test_root, lib_root, dependency_root];
+    for case in &mut cases {
+        case.expect = Expect::Workspace;
+    }
+    // Main selects `b` as a dependency of `a` in the last row.
+    let failures: Vec<String> = failures_of(&cases)
+        .into_iter()
+        .filter(|failure| !failure.contains("dependency through") || !failure.contains("b/src"))
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} rows failed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+// Item 4: an inline module with a path has a macro call in its body.
+#[test]
+fn a_macro_in_a_path_module_keeps_the_selection_of_main() {
+    let forward = "macro_rules! w { ($($i:item)*) => { $($i)* } }\n";
+    let wrapped =
+        format!("{forward}#[path = \"../../shared\"]\nmod x {{ w! {{ #[cfg(test)] mod s; }} }}\n");
+    let nested = format!(
+        "{forward}#[path = \"../../shared\"]\nmod x {{ mod y {{ w! {{ #[cfg(test)] mod s; }} }} }}\n"
+    );
+    let mut cases = vec![
+        case(
+            "macro in the body of a path module",
+            "shared/s.rs",
+            vec![lib(&wrapped), shared()],
+        ),
+        case(
+            "macro in a module below a path module",
+            "shared/s.rs",
+            vec![lib(&nested), ("shared/y/s.rs", PROBE.to_string())],
+        ),
+    ];
+    cases[1].probe = "shared/y/s.rs";
+    for case in &mut cases {
+        case.expect = Expect::Workspace;
+    }
+    let plain = "#[path = \"../../shared\"]\nmod x { #[cfg(test)] mod s; }\n";
+    cases.push(case(
+        "control without a macro",
+        "shared/s.rs",
+        vec![lib(plain), shared()],
+    ));
+    assert_no_failures(&cases);
+}
+
+// Item 5: a cfg_attr path on an inline module.
+#[test]
+fn a_cfg_attr_path_on_an_inline_module_keeps_the_selection_of_main() {
+    let inline = "#[cfg_attr(all(), path = \"../../shared\")]\nmod x { #[cfg(test)] mod s; }\n";
+    let mut cases = vec![case(
+        "cfg_attr path on an inline module",
+        "shared/s.rs",
+        vec![lib(inline), shared()],
+    )];
+    cases[0].expect = Expect::Workspace;
+    assert_no_failures(&cases);
+}
+
+// Item 6: an attribute that a macro builds from fragments.
+#[test]
+fn an_attribute_built_from_fragments_keeps_the_selection_of_main() {
+    let name = "macro_rules! m { ($a:ident, $p:literal) => { #[cfg(test)] #[$a = $p] mod s; } }\nm!(path, \"../../shared/s.rs\");\n";
+    let comment = "macro_rules! m { ($p:literal) => { #[cfg(test)] #[path /* c */ = $p] mod s; } }\nm!(\"../../shared/s.rs\");\n";
+    let mut cases = vec![
+        case(
+            "attribute name from a fragment",
+            "shared/s.rs",
+            vec![lib(name), shared()],
+        ),
+        case(
+            "comment between path and equals",
+            "shared/s.rs",
+            vec![lib(comment), shared()],
+        ),
+    ];
+    for case in &mut cases {
+        case.expect = Expect::Workspace;
+    }
+    assert_no_failures(&cases);
+}
+
+// The common forwarding of attributes is not a rule of its own. A literal path at
+// the call site is caught, and a call without a path stays narrow.
+#[test]
+fn a_forwarded_attribute_is_caught_by_its_call_site() {
+    let definition =
+        "macro_rules! m { ($(#[$meta:meta])* $name:ident) => { $(#[$meta])* mod $name { } } }\n";
+    let with_path =
+        format!("{definition}m! {{ #[cfg(test)] #[path = \"../../shared/s.rs\"] s }}\n");
+    let without = format!("{definition}m! {{ #[cfg(test)] #[allow(dead_code)] s }}\n");
+    let mut caught = case(
+        "forwarded attribute with a literal path",
+        "shared/s.rs",
+        vec![lib(&with_path), shared()],
+    );
+    caught.expect = Expect::Workspace;
+    let narrow = case(
+        "forwarded attribute without a path",
+        "a/src/lib.rs",
+        vec![lib(&without), shared()],
+    );
+    assert_no_failures(&[caught, narrow]);
 }
