@@ -217,10 +217,8 @@ fn collect_includes(
                     }
                 }
             }
-            "mod_item" => {
-                if hides_module_path(node, source) {
-                    includes.insert("Hidden:path".to_owned(), "path".to_owned());
-                }
+            "mod_item" if hides_module_path(node, source) => {
+                includes.insert("Hidden:path".to_owned(), "path".to_owned());
             }
             _ => {}
         }
