@@ -28,7 +28,9 @@ use soll_discovery::cargo::cargo_member_packages;
 use soll_discovery::cargo::{build_cargo_crate_map, cargo_package_metadata, CargoCrateMap};
 use soll_discovery::cargo_legacy::{legacy_cargo_crate_map, legacy_cargo_packages};
 use soll_parser::rust::{GLOB_SPECIFIER_SUFFIX, NESTED_MOD_SPECIFIER_PREFIX};
-use soll_resolver::cargo_targets::{cargo_targets, package_dir_of, package_name, TargetKind};
+use soll_resolver::cargo_targets::{
+    cargo_targets, package_dir_of, package_name, CargoTarget, TargetKind,
+};
 use soll_resolver::rust::{DepScope, LibEntries, RustImportKind, RustResolver};
 
 use crate::reducer::traits::SpecifierReducer;
@@ -86,6 +88,8 @@ pub(super) struct CrateInfo {
     /// Passed to [`RustResolver`] so that `mod` declarations in test, bench,
     /// example and extra binary targets resolve from the target's directory.
     pub(super) target_roots: Vec<PathBuf>,
+
+    pub(super) harness_roots: Vec<PathBuf>,
 
     /// Path-based production dependencies, keyed by normalised crate name.
     ///
@@ -154,10 +158,9 @@ impl CrateMap {
                 .unwrap_or("src/lib.rs");
             let crate_root = crate_dir.join(entry_rel);
             let crate_src_dir = crate_root.parent().unwrap_or(&crate_dir).to_path_buf();
-            let target_roots = cargo_targets(&crate_dir, vfs)
-                .into_iter()
-                .map(|t| t.root)
-                .collect();
+            let targets = cargo_targets(&crate_dir, vfs);
+            let harness_roots = harness_roots_of(&targets);
+            let target_roots = targets.into_iter().map(|t| t.root).collect();
 
             // Look up per-crate dependency metadata (hyphen-normalised crate name).
             let normalised_name = pkg.name.replace('-', "_");
@@ -184,6 +187,7 @@ impl CrateMap {
                     crate_root,
                     crate_src_dir,
                     target_roots,
+                    harness_roots,
                     prod_deps,
                     dev_deps,
                 }),
@@ -212,6 +216,19 @@ impl CrateMap {
     }
 }
 
+fn harness_roots_of(targets: &[CargoTarget]) -> Vec<PathBuf> {
+    targets
+        .iter()
+        .filter(|target| {
+            matches!(
+                target.kind,
+                TargetKind::Test | TargetKind::Bench | TargetKind::Example
+            )
+        })
+        .map(|target| target.root.clone())
+        .collect()
+}
+
 pub(super) fn standalone_crate_info(
     crate_dir: &Path,
     root: &Path,
@@ -230,6 +247,7 @@ pub(super) fn standalone_crate_info(
         own_name: package_name(crate_dir, vfs).map(|name| name.replace('-', "_")),
         crate_root,
         crate_src_dir,
+        harness_roots: harness_roots_of(&targets),
         target_roots: targets.into_iter().map(|t| t.root).collect(),
         prod_deps: meta.prod_deps,
         dev_deps: meta.dev_deps,
