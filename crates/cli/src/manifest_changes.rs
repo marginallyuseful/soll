@@ -85,6 +85,7 @@ fn with_package_targets(deopts: Vec<Deopt>, root: &Path) -> Vec<Deopt> {
     let shared: std::sync::Arc<std::sync::OnceLock<WorkspaceLinks>> =
         std::sync::Arc::new(std::sync::OnceLock::new());
     let link_check = link_checker(&root);
+    let mut override_files: HashMap<PathBuf, bool> = HashMap::new();
     deopts
         .into_iter()
         .map(|deopt| {
@@ -123,7 +124,7 @@ fn with_package_targets(deopts: Vec<Deopt>, root: &Path) -> Vec<Deopt> {
                 roots,
                 may_have_path_dependencies: std::fs::read_to_string(dir.join("Cargo.toml"))
                     .map_or(true, |text| names_path_dependency(&text))
-                    || may_have_overrides(&root, &dir),
+                    || may_have_overrides(&root, &dir, &mut override_files),
                 link_check: link_check.clone(),
                 links: LazyCargoLinks::new({
                     let shared = shared.clone();
@@ -212,6 +213,7 @@ fn names_target_path(dir: &Path) -> bool {
 ///
 /// The test reads the parsed keys, so an escaped key such as `"p\u0061th"` counts. An unreadable
 /// manifest says yes. A `path` in another table also says yes, which only widens the selection.
+/// A top-level `patch` or `replace` also says yes. The manifest is parsed once.
 fn names_path_dependency(text: &str) -> bool {
     fn names(value: &toml::Value) -> bool {
         match value {
@@ -225,29 +227,35 @@ fn names_path_dependency(text: &str) -> bool {
             .iter()
             .any(|(key, value)| matches!(key.as_str(), "path" | "workspace") || names(value))
     }
-    text.parse::<toml::Table>()
-        .map_or(true, |table| has_key(&table))
+    text.parse::<toml::Table>().map_or(true, |table| {
+        table.contains_key("patch") || table.contains_key("replace") || has_key(&table)
+    })
 }
 
 /// Whether a `[patch]`, a `[replace]` or a Cargo config can redirect a dependency to a folder.
 ///
 /// A redirected registry dependency is a link edge of a package, so its manifest has no `path`.
-fn may_have_overrides(root: &Path, dir: &Path) -> bool {
-    let top_level = |path: &Path, keys: &[&str]| {
-        std::fs::read_to_string(path).is_ok_and(|text| {
-            text.parse::<toml::Table>().map_or(true, |table| {
-                keys.iter().any(|key| table.contains_key(*key))
+fn may_have_overrides(root: &Path, dir: &Path, known: &mut HashMap<PathBuf, bool>) -> bool {
+    let mut top_level = |path: PathBuf, keys: &[&str]| {
+        *known.entry(path.clone()).or_insert_with(|| {
+            std::fs::read_to_string(&path).is_ok_and(|text| {
+                text.parse::<toml::Table>().map_or(true, |table| {
+                    keys.iter().any(|key| table.contains_key(*key))
+                })
             })
         })
     };
-    let manifests = dir
+    let folders: Vec<&Path> = dir
         .ancestors()
+        .skip(1)
         .take_while(|folder| folder.starts_with(root))
-        .any(|folder| top_level(&folder.join("Cargo.toml"), &["patch", "replace"]));
-    manifests
+        .collect();
+    folders
+        .into_iter()
+        .any(|folder| top_level(folder.join("Cargo.toml"), &["patch", "replace"]))
         || [".cargo/config.toml", ".cargo/config"]
             .iter()
-            .any(|name| top_level(&root.join(name), &["patch", "paths", "include"]))
+            .any(|name| top_level(root.join(name), &["patch", "paths", "include"]))
 }
 
 fn relative_to(root: &Path, path: &Path) -> Option<String> {
