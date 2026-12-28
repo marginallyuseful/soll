@@ -3,7 +3,9 @@
 //! Each case has a package `a` that reaches `probe` through one construct. The
 //! test runs both tasks. A construct outside the closed list of proven forms
 //! keeps the selection of the whole workspace, which also holds the unrelated
-//! package `b`. The reason of the deopt names the fallback.
+//! package `b`. The change of each case also bumps `q`, which only the unrelated
+//! member `u` requests, so a fallback of the whole workspace cannot hide a loss
+//! of the narrow rows. The reason of the deopt names the fallback.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -79,9 +81,10 @@ fn lock(version: &str, a_lock: &[&str], root_package: bool) -> String {
         ""
     };
     format!(
-        "version = 3\n\n[[package]]\nname = \"a\"\nversion = \"0.1.0\"\n{}\n[[package]]\nname = \"b\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"k\"\nversion = \"0.1.0\"\n{}\n[[package]]\nname = \"r\"\nversion = \"{version}\"\nsource = \"{REGISTRY}\"\nchecksum = \"r{version}\"\n{root}",
+        "version = 3\n\n[[package]]\nname = \"a\"\nversion = \"0.1.0\"\n{}\n[[package]]\nname = \"b\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"k\"\nversion = \"0.1.0\"\n{}\n[[package]]\nname = \"q\"\nversion = \"{version}\"\nsource = \"{REGISTRY}\"\nchecksum = \"q{version}\"\n\n[[package]]\nname = \"r\"\nversion = \"{version}\"\nsource = \"{REGISTRY}\"\nchecksum = \"r{version}\"\n\n[[package]]\nname = \"u\"\nversion = \"0.1.0\"\n{}{root}",
         list(a_lock),
         list(&["r"]),
+        list(&["q"]),
     )
 }
 
@@ -98,10 +101,10 @@ fn build(case: &Case, bump: bool) -> TempDir {
     let top = if case.root_package {
         format!(
             "{}\n[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
-            "[workspace]\nmembers = [\"a\", \"b\", \"k\"]\nresolver = \"2\"\n"
+            "[workspace]\nmembers = [\"a\", \"b\", \"k\", \"u\"]\nresolver = \"2\"\n"
         )
     } else {
-        "[workspace]\nmembers = [\"a\", \"b\", \"k\"]\nresolver = \"2\"\n".to_string()
+        "[workspace]\nmembers = [\"a\", \"b\", \"k\", \"u\"]\nresolver = \"2\"\n".to_string()
     };
     write(root, "Cargo.toml", &top);
     if case.root_package {
@@ -122,6 +125,12 @@ fn build(case: &Case, bump: bool) -> TempDir {
         &manifest("k", "[dependencies]\nr = \"1\"\n"),
     );
     write(root, "k/src/lib.rs", TESTS);
+    write(
+        root,
+        "u/Cargo.toml",
+        &manifest("u", "[dependencies]\nq = \"1\"\n"),
+    );
+    write(root, "u/src/lib.rs", TESTS);
     for (path, text) in &case.files {
         write(root, path, text);
     }
@@ -179,6 +188,9 @@ fn failures_of(cases: &[Case]) -> Vec<String> {
             let b = files.contains("b/src/lib.rs");
             if (case.expect == Expect::Narrow) == b {
                 failures.push(format!("{label}: b/src/lib.rs selected is {b}: {files:?}"));
+            }
+            if !files.contains("u/src/lib.rs") {
+                failures.push(format!("{label}: u/src/lib.rs not selected: {files:?}"));
             }
         }
     }
