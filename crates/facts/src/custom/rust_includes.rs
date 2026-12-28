@@ -191,10 +191,10 @@ fn collect_includes(
             }
             "token_tree" => {
                 wrapped = wrapped_macro_bodies(&children, source);
-                if !in_attribute(node)
-                    && children.windows(2).any(|window| {
-                        text(window[0], source) == Some("path") && window[1].kind() == "="
-                    })
+                if children
+                    .windows(2)
+                    .any(|window| text(window[0], source) == Some("path") && window[1].kind() == "=")
+                    && !in_attribute(node)
                 {
                     includes.insert("Hidden:path".to_owned(), "path".to_owned());
                 }
