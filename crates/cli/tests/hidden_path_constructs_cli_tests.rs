@@ -950,3 +950,143 @@ fn a_link_in_a_dependency_target_keeps_the_selection_of_main_for_each_key_form()
         ),
     ]);
 }
+
+// Round 32, class 1: an unreadable workspace keeps the selection of main. Each row also bumps `q`,
+// which only the unrelated member `u` requests.
+const CONFIG_INCLUDE: [(&str, &str); 2] = [
+    (".cargo/config.toml", "include = [\"x.toml\"]\n"),
+    (".cargo/x.toml", ""),
+];
+const CONFIG_PATHS: [(&str, &str); 3] = [
+    (".cargo/config.toml", "paths = [\"vendor\"]\n"),
+    (
+        "vendor/x/Cargo.toml",
+        "[package]\nname = \"x\"\nversion = \"0.1.0\"\n",
+    ),
+    ("vendor/x/src/lib.rs", ""),
+];
+
+fn with_config(mut row: Case, config: &[(&'static str, &str)]) -> Case {
+    row.files
+        .extend(config.iter().map(|(path, text)| (*path, text.to_string())));
+    row
+}
+
+#[cfg(unix)]
+fn linked_dependency_row(label: &'static str) -> Case {
+    let mut row = case(
+        label,
+        "shared/s.rs",
+        vec![
+            lib(MACRO_CALL),
+            (
+                "b/Cargo.toml",
+                manifest("b", "[lib]\npath = \"../lnk/lib.rs\"\n"),
+            ),
+            ("real/lib.rs", MACRO_DEFINITION.to_string()),
+            shared(),
+        ],
+    );
+    row.links = vec![("lnk", "real")];
+    row.a_dependencies = "b = { path = \"../b\" }\n";
+    row.a_lock = &["b", "r"];
+    row
+}
+
+fn patched_row(label: &'static str) -> Case {
+    let mut row = case(
+        label,
+        "shared/s.rs",
+        vec![
+            lib(MACRO_CALL),
+            ("b/src/lib.rs", MACRO_DEFINITION.to_string()),
+            shared(),
+        ],
+    );
+    row.a_dependencies = "b = \"0.1.0\"\n";
+    row.a_lock = &["b", "r"];
+    row.members = "[\"a\", \"k\", \"u\"]";
+    row.root_extra = PATCH;
+    row
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_workspace_keeps_the_selection_of_main_for_a_linked_dependency() {
+    assert_probe_kept(vec![
+        linked_dependency_row("C2 control: a readable workspace"),
+        with_config(
+            linked_dependency_row("U1 config paths without a vendor manifest"),
+            &CONFIG_PATHS,
+        ),
+        with_config(linked_dependency_row("U2 config include"), &CONFIG_INCLUDE),
+    ]);
+}
+
+#[test]
+fn an_unreadable_workspace_keeps_the_selection_of_main_for_a_patched_non_member() {
+    assert_probe_kept(vec![
+        patched_row("N11 control: a readable workspace"),
+        with_config(
+            patched_row("U3 config paths without a vendor manifest"),
+            &CONFIG_PATHS,
+        ),
+        with_config(patched_row("U4 config include"), &CONFIG_INCLUDE),
+    ]);
+}
+
+// Round 32, class 2: `r#` does not change the name of an attribute.
+#[test]
+fn a_raw_name_in_a_nested_cfg_attr_keeps_the_selection_of_main() {
+    let body = "mod x { #[cfg(test)] mod s; }\n";
+    let row = |label: &'static str, attribute: &str| {
+        case(
+            label,
+            "shared/s.rs",
+            vec![lib(&format!("{attribute}\n{body}")), shared()],
+        )
+    };
+    assert_probe_kept(vec![
+        row(
+            "plain nested cfg_attr",
+            "#[cfg_attr(all(), cfg_attr(all(), path = \"../../shared\"))]",
+        ),
+        row(
+            "raw outer cfg_attr",
+            "#[r#cfg_attr(all(), path = \"../../shared\")]",
+        ),
+        row(
+            "raw nested cfg_attr",
+            "#[cfg_attr(all(), r#cfg_attr(all(), path = \"../../shared\"))]",
+        ),
+        row(
+            "raw nested cfg_attr and raw path",
+            "#[r#cfg_attr(all(), r#cfg_attr(all(), r#path = \"../../shared\"))]",
+        ),
+    ]);
+}
+
+// Round 32, finding 3: a cfg_attr nested deeper than the limit is hidden, not dropped.
+#[test]
+fn a_deep_cfg_attr_path_on_an_out_of_line_module_keeps_the_selection_of_main() {
+    let deep = |levels: usize| {
+        let mut inner = "path = \"../../shared/s.rs\"".to_string();
+        for _ in 0..levels {
+            inner = format!("cfg_attr(all(), {inner})");
+        }
+        format!("#[cfg(test)]\n#[{inner}]\nmod s;\n")
+    };
+    let mut narrow = vec![
+        case("2 levels", "shared/s.rs", vec![lib(&deep(2)), shared()]),
+        case("9 levels", "shared/s.rs", vec![lib(&deep(9)), shared()]),
+    ];
+    let mut wide = vec![
+        case("11 levels", "shared/s.rs", vec![lib(&deep(11)), shared()]),
+        case("30 levels", "shared/s.rs", vec![lib(&deep(30)), shared()]),
+    ];
+    for row in &mut wide {
+        row.expect = Expect::Workspace;
+    }
+    narrow.extend(wide);
+    assert_no_failures(&narrow);
+}
