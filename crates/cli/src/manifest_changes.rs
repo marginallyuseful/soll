@@ -85,6 +85,7 @@ fn with_package_targets(deopts: Vec<Deopt>, root: &Path) -> Vec<Deopt> {
     let shared: std::sync::Arc<std::sync::OnceLock<WorkspaceLinks>> =
         std::sync::Arc::new(std::sync::OnceLock::new());
     let link_check = link_checker(&root);
+    let tables = ManifestTables::default();
     let mut override_files: HashMap<PathBuf, bool> = HashMap::new();
     deopts
         .into_iter()
@@ -97,7 +98,7 @@ fn with_package_targets(deopts: Vec<Deopt>, root: &Path) -> Vec<Deopt> {
             }
             let dir = normalize_path(&root.join(prefix));
             let mut roots = Vec::new();
-            let Some(targets) = explicit_targets(&dir) else {
+            let Some(targets) = explicit_targets(&dir, &tables) else {
                 return Deopt {
                     reason: UNREADABLE_TARGETS.to_string(),
                     scope: DeoptScope::Workspace,
@@ -129,17 +130,19 @@ fn with_package_targets(deopts: Vec<Deopt>, root: &Path) -> Vec<Deopt> {
             let scope = DeoptScope::CargoPackage(CargoPackageScope {
                 prefix: prefix.clone(),
                 roots,
-                may_have_path_dependencies: std::fs::read_to_string(dir.join("Cargo.toml"))
-                    .map_or(true, |text| names_path_dependency(&text))
+                may_have_path_dependencies: tables
+                    .get(&dir)
+                    .is_none_or(|table| table_names_path_dependency(&table))
                     || may_have_overrides(&root, &dir, &mut override_files),
                 link_check: link_check.clone(),
                 links: LazyCargoLinks::new({
                     let shared = shared.clone();
                     let root = root.clone();
                     let link_check = link_check.clone();
+                    let tables = tables.clone();
                     move || {
                         let shared = shared.get_or_init(|| workspace_links(&root));
-                        package_links(shared, &root, &dir, &link_check)
+                        package_links(shared, &root, &dir, &link_check, &tables)
                     }
                 }),
             });
@@ -189,21 +192,44 @@ struct WorkspaceLinks {
 const UNREADABLE_TARGETS: &str = "the Cargo targets of a package cannot be read";
 const UNREADABLE_LINKS: &str = "the path dependencies of the workspace cannot be read";
 
+/// The parsed manifests of one call. A manifest is read and parsed once, whoever asks.
+/// `None` stands for a manifest that is unreadable or does not parse.
+#[derive(Clone, Default)]
+struct ManifestTables(
+    std::sync::Arc<std::sync::Mutex<HashMap<PathBuf, Option<std::sync::Arc<toml::Table>>>>>,
+);
+
+impl ManifestTables {
+    fn get(&self, dir: &Path) -> Option<std::sync::Arc<toml::Table>> {
+        if let Some(known) = self.0.lock().ok().and_then(|map| map.get(dir).cloned()) {
+            return known;
+        }
+        let table = std::fs::read_to_string(dir.join("Cargo.toml"))
+            .ok()
+            .and_then(|text| text.parse::<toml::Table>().ok())
+            .map(std::sync::Arc::new);
+        if let Ok(mut map) = self.0.lock() {
+            map.insert(dir.to_path_buf(), table.clone());
+        }
+        table
+    }
+}
+
 /// The targets of a package that name a path. `None` means that the manifest names a path and
 /// yields no target, so it is unreadable and the caller keeps the wide selection.
-fn explicit_targets(dir: &Path) -> Option<Vec<soll_resolver::cargo_targets::CargoTarget>> {
+fn explicit_targets(
+    dir: &Path,
+    tables: &ManifestTables,
+) -> Option<Vec<soll_resolver::cargo_targets::CargoTarget>> {
     // A manifest that does not exist names no target.
-    if !dir.join("Cargo.toml").exists() || !names_target_path(dir) {
+    if !dir.join("Cargo.toml").exists() || !names_target_path(tables.get(dir).as_deref()) {
         return Some(Vec::new());
     }
     Some(cargo_targets(dir, &OsFs)).filter(|targets| !targets.is_empty())
 }
 
-fn names_target_path(dir: &Path) -> bool {
-    let Ok(text) = std::fs::read_to_string(dir.join("Cargo.toml")) else {
-        return true;
-    };
-    let Ok(manifest) = text.parse::<toml::Table>() else {
+fn names_target_path(manifest: Option<&toml::Table>) -> bool {
+    let Some(manifest) = manifest else {
         return true;
     };
     let has_path = |value: &toml::Value| value.get("path").is_some();
@@ -226,7 +252,7 @@ fn names_target_path(dir: &Path) -> bool {
 /// The test reads the parsed keys, so an escaped key such as `"p\u0061th"` counts. An unreadable
 /// manifest says yes. A `path` in another table also says yes, which only widens the selection.
 /// A top-level `patch` or `replace` also says yes. The manifest is parsed once.
-fn names_path_dependency(text: &str) -> bool {
+fn table_names_path_dependency(table: &toml::Table) -> bool {
     fn names(value: &toml::Value) -> bool {
         match value {
             toml::Value::Table(table) => has_key(table),
@@ -239,9 +265,7 @@ fn names_path_dependency(text: &str) -> bool {
             .iter()
             .any(|(key, value)| matches!(key.as_str(), "path" | "workspace") || names(value))
     }
-    text.parse::<toml::Table>().map_or(true, |table| {
-        table.contains_key("patch") || table.contains_key("replace") || has_key(&table)
-    })
+    table.contains_key("patch") || table.contains_key("replace") || has_key(table)
 }
 
 /// Whether a `[patch]`, a `[replace]` or a Cargo config can redirect a dependency to a folder.
@@ -298,6 +322,7 @@ fn package_links(
     root: &Path,
     dir: &Path,
     link_check: &LinkCheck,
+    tables: &ManifestTables,
 ) -> CargoPackageLinks {
     let mut closure: Vec<&PathBuf> = Vec::new();
     let mut seen: HashSet<&PathBuf> = HashSet::new();
@@ -329,7 +354,7 @@ fn package_links(
         let Some(relative) = relative_to(root, dependency) else {
             continue;
         };
-        let Some(targets) = explicit_targets(dependency) else {
+        let Some(targets) = explicit_targets(dependency, tables) else {
             unsafe_root = Some(UNREADABLE_TARGETS);
             continue;
         };
@@ -650,7 +675,12 @@ fn git_show_many(base: &str, paths: &[PathBuf]) -> HashMap<PathBuf, Option<Strin
 
 #[cfg(test)]
 mod tests {
-    use super::names_path_dependency;
+    use super::table_names_path_dependency;
+
+    fn names_path_dependency(text: &str) -> bool {
+        text.parse::<toml::Table>()
+            .map_or(true, |table| table_names_path_dependency(&table))
+    }
 
     #[test]
     fn a_manifest_with_only_registry_dependencies_names_no_path_dependency() {
