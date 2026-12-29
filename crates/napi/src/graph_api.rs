@@ -38,6 +38,7 @@ use soll_plugin::builtins::generated::comment_syntax::CommentSyntax;
 use soll_plugin::builtins::generated::config::GeneratedConfig;
 use soll_plugin::builtins::generated::header::{parse_header, replace_or_prepend_header};
 use soll_plugin::builtins::generated::input_hash::compute_input_hash;
+use soll_plugin::builtins::generated::GeneratedPlugin;
 use soll_plugin::registry::PluginRegistry;
 use soll_resolver::extension_probing::{build_extension_index, ExtensionIndex};
 use soll_store::git_cache::GitCache;
@@ -164,9 +165,14 @@ impl SollInner {
 
         let git_cache = GitCache::open(&root).map(Arc::new);
 
-        let plugin_registry = PluginRegistry::new()
+        let mut plugin_registry = PluginRegistry::new()
             .with_defaults()
             .with_config(&config.plugins)?;
+        let generated_config = Self::load_generated_config(&root);
+        if !generated_config.files.is_empty() {
+            plugin_registry =
+                plugin_registry.replace(GeneratedPlugin::new().with_config(generated_config));
+        }
 
         let mut builder =
             soll_graph::cached_builder::CachedGraphBuilder::new(&root, config.clone())
