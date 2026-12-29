@@ -56,8 +56,8 @@ use crate::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 /// 7. Core: WorkspaceReducer (if workspaces) — Skip-on-miss
 /// 8. Core: TsconfigDepReducer and PackageNodeReducer (always)
 /// 9. Core: ExternalFallbackReducer (always) — tail; classifies any remaining
-///    bare specifier as an unresolved workspace import or as external
-///     9b. Core: SymlinkFolderEdgeReducer (always), before the graph reducers
+///    bare specifier as an unresolved workspace import or as external.
+///    SymlinkFolderEdgeReducer (always) follows, before the graph reducers
 /// 10. Graph reducers (Jest/Vitest/Bun config wiring)
 ///     10b. Core: BundlerReducer (if bundler), BrowserTestReducer (if browser-test)
 ///     10c. Core: SymlinkTargetEdgeReducer (always)
@@ -112,8 +112,8 @@ impl PluginReducers {
 /// 8. Core: TsconfigDepReducer and PackageNodeReducer (always)
 /// 9. Core: ExternalFallbackReducer (always) — tail; any bare specifier still
 ///    unresolved at this point stays unresolved if it names a workspace
-///    package, and is classified as external otherwise
-///     9b. Core: SymlinkFolderEdgeReducer (always), before the plugin graph reducers
+///    package, and is classified as external otherwise. SymlinkFolderEdgeReducer
+///    (always) follows, before the plugin graph reducers
 /// 10. Plugin graph reducers (Jest/Vitest/Bun config wiring)
 ///     10b. Core: BundlerReducer (if bundler), BrowserTestReducer (if browser-test)
 ///     10c. Core: SymlinkTargetEdgeReducer (always)
