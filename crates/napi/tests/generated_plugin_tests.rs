@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use soll_core::config::SollConfig;
@@ -44,7 +44,11 @@ fn committed_repo(manifest: &str) -> TempDir {
     write(root, "soll.toml", manifest);
     write(root, SOURCE, "export const x = 1;\n");
     write(root, OUTPUT, OUTPUT_TEXT);
-    write(root, CONSUMER, "import { x } from \"./out.js\";\nconsole.log(x);\n");
+    write(
+        root,
+        CONSUMER,
+        "import { x } from \"./out.js\";\nconsole.log(x);\n",
+    );
     git(root, &["add", "--all"]);
     git(root, &["commit", "--quiet", "-m", "fixture"]);
     dir
@@ -99,7 +103,7 @@ fn napi_rebuild_selects_the_generated_file_of_a_changed_source() {
     let root = dir.path();
     let mut inner = build(root, Some(SollConfig::default()));
     write(root, SOURCE, "export const x = 2;\n");
-    inner.rebuild(vec![PathBuf::from(SOURCE)], &OsFs);
+    inner.rebuild(vec![root.join(SOURCE)], &OsFs);
     assert_selects_generated(&affected(&inner, SOURCE));
 }
 
