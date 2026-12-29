@@ -294,3 +294,41 @@ fn jni_affected_tests_bazel_changes_is_an_empty_list_without_a_bazel_file() {
         );
     }
 }
+
+// Round 32, class 1: a file that a Cargo config includes is a build config. The JNI path keeps
+// the wide selection of the CLI for it.
+#[test]
+fn jni_a_changed_file_that_a_cargo_config_includes_selects_the_graph() {
+    let dir = TempDir::new().expect("create temp dir");
+    let root = dir.path();
+    git(root, &["init", "--initial-branch=main"]);
+    git(root, &["config", "user.email", "test@test.com"]);
+    git(root, &["config", "user.name", "Test"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    fs::create_dir(root.join(".cargo")).unwrap();
+    fs::create_dir(root.join("conf")).unwrap();
+    fs::write(
+        root.join(".cargo/config.toml"),
+        "include = \"../conf/extra.toml\"\n",
+    )
+    .unwrap();
+    fs::write(root.join("conf/extra.toml"), "[build]\njobs = 1\n").unwrap();
+    fs::write(root.join("a.rs"), "pub fn a() {}\n").unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "init"]);
+    fs::write(root.join("conf/extra.toml"), "[build]\njobs = 2\n").unwrap();
+
+    let root_str = root.to_string_lossy().to_string();
+    let files = vec![root.join("a.rs").to_string_lossy().to_string()];
+    let (scope, _result) = SollJni::build(&root_str, &files, &OsFs).expect("the graph builds");
+    let result = scope.get_affected_files(
+        &["conf/extra.toml".to_string()],
+        soll_graph::SelectionTask::default(),
+    );
+    let paths: Vec<&str> = result
+        .affected_files
+        .iter()
+        .map(|f| f.path.as_str())
+        .collect();
+    assert!(paths.contains(&"a.rs"), "got: {paths:?}");
+}

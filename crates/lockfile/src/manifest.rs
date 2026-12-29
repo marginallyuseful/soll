@@ -120,7 +120,8 @@ fn is_cargo_config_name(name: &str) -> bool {
     name == "config" || name.ends_with(".toml")
 }
 
-fn cargo_config_includes(read: &dyn Fn(&Path) -> Option<String>) -> HashSet<PathBuf> {
+/// Files that the Cargo configs of the root include, resolved from the root.
+pub fn cargo_config_includes(read: &dyn Fn(&Path) -> Option<String>) -> HashSet<PathBuf> {
     let mut included = HashSet::new();
     let mut pending: Vec<PathBuf> = [".cargo/config.toml", ".cargo/config"]
         .map(PathBuf::from)

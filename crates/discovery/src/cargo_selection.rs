@@ -72,7 +72,7 @@ pub fn cargo_findings(
 
 struct ManifestCache<'a> {
     inner: &'a dyn Vfs,
-    texts: Mutex<HashMap<PathBuf, Option<String>>>,
+    texts: Mutex<HashMap<PathBuf, Result<String, io::ErrorKind>>>,
 }
 
 impl Vfs for ManifestCache<'_> {
@@ -81,11 +81,12 @@ impl Vfs for ManifestCache<'_> {
             return self.inner.read_to_string(path);
         }
         let mut texts = self.texts.lock().unwrap_or_else(|error| error.into_inner());
-        let text = texts
-            .entry(path.to_path_buf())
-            .or_insert_with(|| self.inner.read_to_string(path).ok());
-        text.clone()
-            .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
+        let text = texts.entry(path.to_path_buf()).or_insert_with(|| {
+            self.inner
+                .read_to_string(path)
+                .map_err(|error| error.kind())
+        });
+        text.clone().map_err(io::Error::from)
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
@@ -155,9 +156,13 @@ impl Context<'_> {
             let has_workspace = known.unwrap_or_else(|| {
                 let manifest = ancestor.join("Cargo.toml");
                 let text = self.head(&manifest).or_else(|| self.base(&manifest));
-                let found = text
-                    .and_then(|text| text.parse::<Table>().ok())
-                    .is_some_and(|table| table.contains_key("workspace"));
+                // An ancestor that does not parse may hold the workspace: assume it does.
+                let own = path.file_name().is_some_and(|name| name == "Cargo.toml")
+                    && ancestor == dir.as_path();
+                let found = text.is_some_and(|text| match text.parse::<Table>() {
+                    Ok(table) => table.contains_key("workspace"),
+                    Err(_) => !own,
+                });
                 self.workspace_roots
                     .borrow_mut()
                     .insert(ancestor.to_path_buf(), found);

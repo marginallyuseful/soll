@@ -1761,3 +1761,16 @@ fn rule3_a_member_of_a_nested_workspace_keeps_its_dependents_when_the_root_is_un
         outcome.reasons
     );
 }
+
+// Round 32, class 1: an ancestor manifest that does not parse may hold a workspace. The finding
+// of a nested member then selects all.
+#[test]
+fn rule4_a_member_below_a_manifest_that_does_not_parse_selects_all() {
+    let outcome = run_from(
+        &[],
+        &[edit("vendor/Cargo.toml", "", "[package")],
+        &[edit(HELPER, "edition = \"2021\"", "edition = \"2024\"")],
+    );
+    let all: BTreeSet<&str> = PACKAGES.into_iter().collect();
+    assert_eq!(outcome.packages, all, "reasons: {:?}", outcome.reasons);
+}

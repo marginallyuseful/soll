@@ -25,7 +25,9 @@ pub fn cargo_dependents(root: &Path, vfs: &dyn Vfs, package_dir: &Path) -> Optio
         overrides.extend(targets);
     }
     if !graph.contains_key(&package) {
-        return Some(CargoDependents::default());
+        // A removed package has no files. A package outside the scan has unknown dependents.
+        let has_manifest = vfs.is_file(&package.join("Cargo.toml"));
+        return (!has_manifest).then(CargoDependents::default);
     }
 
     let mut dependents: HashSet<PathBuf> = HashSet::new();
