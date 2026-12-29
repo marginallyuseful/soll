@@ -64,6 +64,8 @@ pub mod rust_macro_use;
 
 /// `RustIncludeCollector` records the files that a Rust file pulls in with `include!`, `include_str!` and `include_bytes!`.
 pub mod rust_includes;
+pub mod rust_items;
+pub mod rust_path_refs;
 
 /// `RustVisibilityCollector` — extracts visibility modifiers from items inside inline mod bodies.
 pub mod rust_visibility;
@@ -85,3 +87,6 @@ pub mod playwright_config;
 /// `TsconfigDepCollector` — marks `tsconfig.json` / `tsconfig.*.json` data files and records
 /// their `extends` target for out-of-band config dependency tracking.
 pub mod tsconfig_dep;
+
+/// Reads the Sass and Less load paths of a Vite or Vitest config.
+pub mod stylesheet_load_paths;

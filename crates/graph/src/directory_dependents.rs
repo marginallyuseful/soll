@@ -6,20 +6,27 @@ use soll_core::{FileId, Interner};
 
 use crate::affected::{AffectedSet, SelectionTask};
 use crate::reducer::builtins::python::PYTHON_DIRECTORY_DEPENDENCIES;
-use crate::reducer::builtins::read_inputs::READ_INPUT_DIRECTORY_DEPENDENCIES;
+use crate::reducer::builtins::read_inputs::{
+    READ_INPUT_CHECKER_DIRECTORIES, READ_INPUT_DIRECTORY_DEPENDENCIES,
+};
 use crate::types::ImportGraph;
+use soll_facts::custom::read_inputs::{TEST_RUNTIME_KINDS, TYPE_CHECKER};
 
 /// The files that read a directory as a whole, by directory.
 /// The Python reducer and the read-inputs reducer record such a directory as an annotation
 /// instead of one edge for each file below it.
 pub struct DirectoryDependents {
     readers_by_directory: HashMap<String, Vec<FileId>>,
+    scanners_by_directory: HashMap<String, Vec<FileId>>,
+    checkers: HashSet<FileId>,
 }
 
 impl DirectoryDependents {
     /// Collects the directory dependencies of each graph node once.
     pub fn of(graph: &ImportGraph) -> Self {
         let mut readers_by_directory: HashMap<String, Vec<FileId>> = HashMap::new();
+        let mut scanners_by_directory: HashMap<String, Vec<FileId>> = HashMap::new();
+        let mut checkers: HashSet<FileId> = HashSet::new();
         #[allow(clippy::disallowed_methods)]
         for node in graph.nodes() {
             let python = node
@@ -30,7 +37,28 @@ impl DirectoryDependents {
                 .annotations
                 .get(&READ_INPUT_DIRECTORY_DEPENDENCIES)
                 .unwrap_or_default();
+            let checker_directories = node
+                .annotations
+                .get(&READ_INPUT_CHECKER_DIRECTORIES)
+                .unwrap_or_default();
+            let runs_checker = node
+                .annotations
+                .get_strs(&TEST_RUNTIME_KINDS)
+                .is_some_and(|kinds| kinds.contains(&TYPE_CHECKER));
+            if runs_checker {
+                checkers.insert(node.file_id);
+            }
             for directory in python.into_iter().chain(read_inputs) {
+                scanners_by_directory
+                    .entry(directory.clone())
+                    .or_default()
+                    .push(node.file_id);
+                readers_by_directory
+                    .entry(directory)
+                    .or_default()
+                    .push(node.file_id);
+            }
+            for directory in checker_directories {
                 readers_by_directory
                     .entry(directory)
                     .or_default()
@@ -39,12 +67,25 @@ impl DirectoryDependents {
         }
         Self {
             readers_by_directory,
+            scanners_by_directory,
+            checkers,
         }
     }
 
     /// Returns true when a file reads a directory above `path`.
     pub fn covers(&self, path: &str) -> bool {
         self.readers_of(path).next().is_some()
+    }
+
+    /// Returns true when `file` starts a type checker.
+    pub fn is_checker(&self, file: FileId) -> bool {
+        self.checkers.contains(&file)
+    }
+
+    /// Returns true when a file that is no type checker run reads a directory above `path`.
+    /// A path that no file has and that no revision has gives an error only when this is false.
+    pub fn covers_outside_checkers(&self, path: &str) -> bool {
+        directories_above(path).any(|directory| self.scanners_by_directory.contains_key(directory))
     }
 
     /// Adds each file that reads a directory above an affected file or above one of `paths_without_node`,

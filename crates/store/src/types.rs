@@ -81,7 +81,164 @@ use serde::{Deserialize, Serialize};
 ///   Facts and graphs of v32 are discarded.
 /// - v34: An import of git-ignored build output of a workspace package has an edge to its source.
 ///   Facts and graphs of v33 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 34;
+/// - v35: The `rust.path_override` fact has the path of a `#[cfg_attr(<cfg>, path = "...")]`
+///   attribute. Facts and graphs of v34 are discarded.
+/// - v36: A Rust `macro_rules!` body records each call of another macro, also in a macro_rules
+///   inside a macro call, and an include in such a macro_rules is also an include of the file that
+///   holds the macro call. A call of an include alias is also a call of the macro with that name.
+///   Facts and graphs of v35 are discarded.
+/// - v37: The generated file of a SvelteKit route, a Nuxt ESLint config or a Prisma client has an edge to the
+///   files that generate it. Facts and graphs of v36 are discarded.
+/// - v38: A tsconfig has an edge to a deleted `extends` base that has no tsconfig name, or no
+///   extension. Graphs of v37 are discarded.
+/// - v39: A Rust item path resolves to the longest prefix that names a module file. The
+///   `rust.path_refs` fact has the paths and the `CARGO_BIN_EXE_<name>` names that a Rust file
+///   uses without a top-level `use`. Facts and graphs of v38 are discarded.
+/// - v40: A `./` specifier resolves from the folder of the importing file, then through the
+///   `rootDirs` of its governing tsconfig or jsconfig. The edge to the repository-root file stays
+///   until a file next to the importer takes the specifier. Resolutions and graphs of v39 are
+///   discarded.
+/// - v41: An import through a relative alias replacement of a Vite or Vitest config has an edge to
+///   the file of the replacement. Graphs of v40 are discarded.
+/// - v46: A `.css` file with an `@import` has a fact with one side-effect import per `@import`. A
+///   bare stylesheet target resolves next to the importer. The resolution of a stylesheet import
+///   does not depend on the scripts in its folder. Facts and graphs of v41 are discarded.
+/// - v48: A `require(...)` call with an argument that is not a string literal, or that spreads its
+///   arguments, gives an unresolved-import diagnostic. So do `require.resolve(...)`,
+///   `module.require(...)` and a call of `createRequire(...)(...)` with such an argument. A
+///   `require` that a function parameter or a local declaration shadows gives no diagnostic. A
+///   `require` of a template without parts or of a parenthesised literal has an edge. A Rust file
+///   of a package outside a root Cargo workspace resolves the path dependencies of its own
+///   manifest, also in a target table, in `[build-dependencies]` and through
+///   `workspace = true`. Facts and graphs of v46 are discarded.
+/// - v49: A Rust file of a root package that a workspace table does not list as `.` in its
+///   members gets path edges. Graphs of v48 are discarded.
+/// - v50: A Vitest config gives setupFiles as a string, globalSetup as an array, and the test options of a
+///   function form or of mergeConfig. These two forms read no alias and keep the default include next to
+///   a part with projects. A Vitest config in a subdirectory resolves files against its package
+///   root, a Jest config resolves <rootDir> and rootDir, and a Playwright spec has an edge to its config.
+///   Facts and graphs of v49 are discarded.
+/// - v51: A `workspace = true` dependency of a Cargo member names the crate at the `path` of its
+///   `[workspace.dependencies]` entry, also when that entry renames the package. Graphs of v50 are
+///   discarded.
+/// - v52: A `use super::…` in a child module of a file that a `#[path]` attribute loads has an
+///   edge to that file. Graphs of v51 are discarded.
+/// - v53: The `rust.path_refs` fact has the `CARGO_BIN_EXE_<name>` name that a `concat!` of string
+///   literals joins, next to the first literal. Facts and graphs of v52 are discarded.
+/// - v54: An import of `./x.js` has an edge to `x.js` on disk beside its TypeScript edge. An extensionless
+///   relative import has an edge to each script beside the resolved file with the same stem when the
+///   default Vite, Node or TypeScript order, or the Jest order in a repository with a Jest config or
+///   dependency, tries that extension before the extension of the
+///   resolved file. An import of a folder through `.`, `..` or a trailing slash has the same edges for
+///   `index`. An import of `x.d.ts` without a JavaScript extension has an edge to `x.jsx`. An import
+///   through tsconfig paths, an alias, also a relative one, or a workspace package has the same
+///   sibling edges. Graphs of v53 are discarded.
+/// - v55: A Rust path to an item of the crate root, of the root of a `main.rs` tree or of the parent
+///   module has an edge to the file that declares the item, after the probe of the module file
+///   finds no file. A top-level `use super::item` has the same edge. The edge to a crate root is
+///   left out only when the module tree of that root is readable and one tree has the file. A
+///   tree is unreadable when it has an item macro call, an `include!`, a `mod x;` in a block or an
+///   inline module, or an attribute that is not built in. A `rust.tree_items` fact has these
+///   items of a Rust file. A `#[path]` or `#[cfg_attr(.., path = ..)]` attribute with a raw
+///   string gives a module edge. Facts and graphs of v54 are discarded.
+/// - v56: A GitHub Actions step that runs a `./` path or names a file in its `run` command has an
+///   edge to that file. Facts and graphs of v55 are discarded.
+/// - v57: A `.scss` or `.less` file with an `@use`, `@forward`, `@import` or `@include meta.load-css`
+///   has a fact with its load specifiers, and a stylesheet has an edge to each file that the lookup
+///   rules of Sass and Less find. The reducer reads the Vite or Vitest config file itself for the
+///   load paths, so a config has no fact for them. Facts and graphs of v56 are discarded.
+/// - v59: A test has an edge to the snapshot baselines, the image snapshots, the input of a type
+///   checker and the declared bundle that it reads. Facts and graphs of v58 are discarded.
+/// - v60: The `rust.path_refs` fact also has a path that starts with a crate name in the argument
+///   of a macro, in a `macro_rules!` body and in a derive list. Facts and graphs of v59 are
+///   discarded.
+/// - v61: A Vitest config that returns from a loop body has the include, setup and config
+///   references of that return. A config with several returns keeps a typecheck or benchmark
+///   exclude pattern only when every return has it. The `vitest_config` fact changes, so
+///   FACTS_EXTRACTION_VERSION is 30. Facts and graphs of v60 are discarded.
+/// - v62: A Playwright spec has an edge to the config that names its test directory. Graphs of
+///   v61 are discarded.
+/// - v63: The Jest extension order also applies to a repository with a dependency on a package that
+///   runs Jest (`react-scripts`, `@craco/craco`, `@nx/jest`, `@swc/jest`, `@angular-builders/jest`,
+///   `@react-native/jest-preset`) and to a `package.json` that starts with a byte order mark. Each
+///   name that turned the order on before still turns it on. Graphs of v62 are discarded.
+/// - v64: A graph has an edge from an imported symlink to its target inside the repository.
+///   Graphs of v63 are discarded. Facts do not change, so FACTS_EXTRACTION_VERSION stays 30.
+/// - v65: A Rust `use crate::..` declaration that no file path resolves, for example a path through
+///   a `#[path]` module, has an edge to the file of the deepest module that the path reaches. The
+///   edge comes from the graph. No stored fact changes. Graphs of v64 are discarded.
+/// - v66: The changed set of a local run has the paths of one `git status` call. The file list of a
+///   working tree stays as in v65. Graphs of v65 are discarded.
+/// - v69: The facts of a tracked symlink come from the file that it points to, not from the link text.
+///   Graphs of v68 are discarded. A stored fact keeps its shape, so FACTS_EXTRACTION_VERSION does
+///   not change.
+/// - v81: A type checker project reads `${configDir}` in `include` and `files` as the folder of the
+///   project, a checker call with an options object that has a spread reads the named project and
+///   the whole package, and a `tsc -b` run also reads the files of the projects that it names and
+///   references.
+///   FACTS_EXTRACTION_VERSION is 31. Facts and graphs of v80 are discarded.
+/// - v82: A `node` command in a GitHub Actions step has an edge to the file that Node loads for the
+///   named path: the path with `.js`, `.json` or `.node`, the `main` file of the folder, or the
+///   folder index. The new annotation `gha.run_node` names these paths. The new annotation
+///   `gha.run_unknown_directory` names a step with a working directory that has an expression.
+///   The `gha.run_node` fact changes, so FACTS_EXTRACTION_VERSION is 32. Facts and graphs of v81 are
+///   discarded.
+/// - v88: The `include` of a Vitest config that names a constant, spreads an array, is a
+///   ternary or has an element that cannot be read gives the test an edge to the config. A
+///   config that exports an imported value or re-exports the default of a module gives the
+///   same edge. A merged config that imports a layer, and a config that exports an imported
+///   value, read the include and the setup files of the imported module. An include with a
+///   relative prefix matches the path below the config folder. An include that cannot be read
+///   adds an open pattern note to `skipped`. The `vitest_config` fact changes, so
+///   FACTS_EXTRACTION_VERSION is 36. The numbers v83 to v87 are reserved for open pull
+///   requests. Facts and graphs of v82 are discarded.
+/// - v96: A Sass file with `meta.load-css($url: ...)` or `meta.load_css(...)` has the load
+///   specifier in `stylesheet.loads`. FACTS_EXTRACTION_VERSION is 39. Facts and graphs of v95 are
+///   discarded.
+/// - v97: The `rust.path_refs` fact has a `crate::`, `self::` or `super::` path of a `use`, `mod`,
+///   `fn` or `impl` item in the argument of a macro. A `use` in such an argument has an edge to
+///   the file that defines the imported item, next to the edge of main. FACTS_EXTRACTION_VERSION
+///   is 40. Facts and graphs of v96 are discarded.
+/// - v98: The `rust.path_refs` fact also has a rooted use path, a use of a crate root item and a
+///   concat name that nests another concat or holds a comment. A crate that a dependency alias
+///   renames has an edge to its entry file. FACTS_EXTRACTION_VERSION is 41. Facts and graphs of
+///   v97 are discarded.
+/// - v99: A Rust file module in an inline module that has a `#[path]` attribute has an edge to its
+///   file, and a crate path through a `#[path]` module also has an edge to the file of that
+///   module when a file at the default place exists. The `rust.kind` and `rust.path_override`
+///   keys of such a module carry the path in the segment of the inline module, so
+///   FACTS_EXTRACTION_VERSION is 42. Such a path also has an edge to each cfg variant of a `#[path]`
+///   module and to each file below the first `#[path]` module. Facts and graphs of v97 are
+///   discarded.
+/// - v101: The version-reader rules of the Cargo selection changed. The number v100 is
+///   reserved for open pull requests. Graphs of v99 are discarded.
+/// - v109: A changed dependency declaration selects all users of the crates with that name.
+///   The numbers v100 and v103 to v108 are reserved for open pull requests. Graphs of v101
+///   are discarded.
+/// - v111: Two packages with one crate root file get their own resolver in the reducer. Numbers 100
+///   to 110 are reserved for other builds. FACTS_EXTRACTION_VERSION is 43. Facts and graphs of v110
+///   are discarded.
+/// - v113: A `crate::` path in a file of a test, bench or example target has an edge to the module
+///   file of that target, after the edges of the `src/` module. No stored fact changes, so
+///   FACTS_EXTRACTION_VERSION stays 43. The number v112 is reserved for an open pull request.
+///   Graphs of v111 are discarded.
+/// - v115: A lockfile hash keeps each package of a shared name. The name has one hash built from
+///   all its packages. Numbers 112 and 114 are reserved for other builds. No stored fact changes,
+///   so FACTS_EXTRACTION_VERSION stays 43. Cached hashes of v113 are discarded.
+/// - v116: A lockfile hash covers the edges inside a dependency cycle and the peer instance that a
+///   pnpm edge targets. Number 114 is reserved for another build. No stored fact changes, so
+///   FACTS_EXTRACTION_VERSION stays 43. Cached hashes of v115 are discarded.
+/// - v117: The Cargo selection compares the dependency closure of each changed request and each
+///   changed lock entry. It also selects the Rust files of a package that lie outside its folder,
+///   with the `#[path]` literals in the tokens of a macro. FACTS_EXTRACTION_VERSION is 48: the
+///   include facts hold those literals and the inline modules and attributes that the walk cannot
+///   follow. The facts also read a raw name such as `r#cfg`, `r#macro_use` or `r#include_str`
+///   like the plain name. The number v112 is void. Number v114 is reserved
+///   for another change. Graphs of v116 are discarded.
+/// - v118: A graph has an edge from a relative import or re-export through a symlinked folder to
+///   the file in the real folder, next to the edges of main. FACTS_EXTRACTION_VERSION is 49.
+///   Facts and graphs of v117 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 118;
 
 /// A single key-value annotation entry in the cached format.
 ///

@@ -155,6 +155,7 @@ fn declaration_without_runtime_sibling_adds_no_edge() {
 }
 
 #[test]
-fn plain_typescript_import_does_not_select_on_sibling_js_change() {
-    assert_does_not_select("src/plain.js", "test/plain.test.ts");
+fn plain_typescript_import_selects_on_sibling_js_change() {
+    assert_selects("src/plain.js", "test/plain.test.ts");
+    assert_selects("src/plain.ts", "test/plain.test.ts");
 }

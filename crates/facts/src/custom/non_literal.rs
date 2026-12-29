@@ -6,6 +6,9 @@ use soll_core::{Diagnostic, DiagnosticBag, ErrorCode, LineColumn, Span};
 pub const NON_LITERAL_IMPORTS: AnnotationKey<Vec<NonLiteralSpecifier>> =
     AnnotationKey::new("non_literal_imports", TypeTag::VecNonLiteralSpecifier);
 
+pub const NON_LITERAL_REQUIRES: AnnotationKey<Vec<NonLiteralSpecifier>> =
+    AnnotationKey::new("non_literal_requires", TypeTag::VecNonLiteralSpecifier);
+
 pub const NON_LITERAL_VITEST_MOCKS: AnnotationKey<Vec<NonLiteralSpecifier>> =
     AnnotationKey::new("non_literal_vitest_mocks", TypeTag::VecNonLiteralSpecifier);
 
@@ -109,10 +112,12 @@ pub fn report_non_literal_specifiers(
         .get(&NON_LITERAL_VITEST_MOCKS)
         .unwrap_or_default();
     let imports = annotations.get(&NON_LITERAL_IMPORTS).unwrap_or_default();
+    let requires = annotations.get(&NON_LITERAL_REQUIRES).unwrap_or_default();
     let mut sites: Vec<NonLiteralSpecifier> = imports
         .into_iter()
         .filter(|import| !mocks.iter().any(|mock| mock.has_as_path(import)))
         .chain(mocks.iter().cloned())
+        .chain(requires)
         .collect();
     sites.sort_unstable_by_key(|site| (site.start, site.end));
     sites.dedup();

@@ -5,12 +5,11 @@
 //! - `#[path = "..."]` overrides on mod items as `rust.path_override` annotation.
 //! - Visibility modifiers (`pub`, `pub(crate)`, `pub(super)`, `pub(in path)`) as
 //!   `rust.visibility` annotation.
-//! - `include!("...")` macro invocations as informational `ProvisionAvailable` diagnostics.
 
 use std::collections::HashMap;
 
 use soll_core::annotations::{AnnotationKey, TypeTag};
-use soll_core::{DiagnosticBag, ErrorCode, FileId, Interner, RootRelativePath};
+use soll_core::{DiagnosticBag, FileId, Interner, RootRelativePath};
 use soll_parser::traits::LanguageParser;
 use soll_parser::{ParsedFile, RustParser};
 
@@ -319,74 +318,15 @@ mod b;"#;
         assert_eq!(vis.get("foo::Baz").map(String::as_str), Some("pub"));
     }
 
-    // -----------------------------------------------------------------------
-    // include!(...) macro invocations — ProvisionAvailable diagnostics
-    // -----------------------------------------------------------------------
-
-    /// `include!("generated.rs")` at the top level emits a ProvisionAvailable
-    /// diagnostic whose message contains the path "generated.rs".
     #[test]
-    fn include_macro_emits_diagnostic() {
-        let source = r#"include!("generated.rs");"#;
+    fn a_top_level_include_reports_no_diagnostic_and_no_import() {
+        let source = "include!(\"a.rs\");\ninclude!(\"b.rs\");\n";
         let (parsed, _, diagnostics) = parse_rust(source);
-
-        // include! does not produce imports — it is handled via diagnostics.
-        assert_eq!(
-            parsed.imports.len(),
-            0,
-            "include! must not produce ImportRecords"
-        );
-
-        let diags = diagnostics.diagnostics();
-        assert_eq!(diags.len(), 1, "expected one diagnostic for include!");
-        assert_eq!(
-            diags[0].code,
-            ErrorCode::ProvisionAvailable,
-            "include! diagnostic must use ErrorCode::ProvisionAvailable"
-        );
+        assert!(parsed.imports.is_empty());
         assert!(
-            diags[0].message.contains("generated.rs"),
-            "diagnostic message must include the path: got {:?}",
-            diags[0].message
-        );
-    }
-
-    /// Multiple `include!(...)` invocations each produce their own diagnostic.
-    #[test]
-    fn multiple_include_macros_emit_multiple_diagnostics() {
-        let source = r#"include!("a.rs");
-include!("b.rs");"#;
-        let (_, _, diagnostics) = parse_rust(source);
-
-        let diags = diagnostics.diagnostics();
-        assert_eq!(
-            diags.len(),
-            2,
-            "each include! invocation must produce a diagnostic"
-        );
-        assert!(diags
-            .iter()
-            .all(|d| d.code == ErrorCode::ProvisionAvailable));
-
-        let messages: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
-        assert!(messages.iter().any(|m| m.contains("a.rs")));
-        assert!(messages.iter().any(|m| m.contains("b.rs")));
-    }
-
-    /// A file without `include!` has no ProvisionAvailable diagnostics.
-    #[test]
-    fn no_include_macro_no_diagnostic() {
-        let source = "use serde::Serialize;\nmod foo;";
-        let (_, _, diagnostics) = parse_rust(source);
-
-        let provision_diags: Vec<_> = diagnostics
-            .diagnostics()
-            .iter()
-            .filter(|d| d.code == ErrorCode::ProvisionAvailable)
-            .collect();
-        assert!(
-            provision_diags.is_empty(),
-            "no include! means no ProvisionAvailable diagnostics"
+            diagnostics.diagnostics().is_empty(),
+            "got {:?}",
+            diagnostics.diagnostics()
         );
     }
 

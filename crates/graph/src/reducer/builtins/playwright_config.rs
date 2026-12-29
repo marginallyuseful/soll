@@ -159,14 +159,17 @@ impl GraphReducer for PlaywrightConfigReducer {
             })
             .collect();
 
+        let mut edges_to_add: Vec<FileEdge> = spec_edges(ctx, &config_ids, &setup_ids);
+
         // Step 5: No-op when no browser-test nodes exist.
         if test_ids.is_empty() {
+            for edge in edges_to_add {
+                ctx.graph.add_edge(edge);
+            }
             return;
         }
 
         // Steps 6 & 7: Add test→config and test→setup edges for every pair.
-        let capacity = test_ids.len() * (config_ids.len() + setup_ids.len());
-        let mut edges_to_add: Vec<FileEdge> = Vec::with_capacity(capacity);
 
         for &test in &test_ids {
             for &config in &config_ids {
@@ -194,5 +197,208 @@ impl GraphReducer for PlaywrightConfigReducer {
         for edge in edges_to_add {
             ctx.graph.add_edge(edge);
         }
+    }
+}
+
+const PLAYWRIGHT_TEST_PACKAGE: &str = "@playwright/test";
+
+struct ConfigEntry {
+    id: FileId,
+    dir: String,
+    test_dir: Option<String>,
+    test_ignore: Vec<globset::GlobMatcher>,
+}
+
+impl ConfigEntry {
+    fn names_test_dir_of(&self, spec_path: &str) -> bool {
+        self.test_dir
+            .as_ref()
+            .is_some_and(|test_dir| is_under(spec_path, test_dir))
+            && !self.test_ignore.iter().any(|glob| glob.is_match(spec_path))
+    }
+}
+
+fn spec_edges(
+    ctx: &ReducerContext<'_>,
+    config_ids: &[FileId],
+    setup_ids: &[FileId],
+) -> Vec<FileEdge> {
+    let path_of = |id: FileId| ctx.graph.node(id).map(|n| n.path.as_str().to_owned());
+    let configs: Vec<ConfigEntry> = config_ids
+        .iter()
+        .filter_map(|&id| {
+            let path = path_of(id)?;
+            let dir = directory_of(&path);
+            let text = ctx.vfs.read_to_string(&ctx.root.join(&path)).ok();
+            let test_dir = text
+                .as_deref()
+                .and_then(|text| literal_option(text, "testDir"))
+                .and_then(|values| match values.as_slice() {
+                    [value] => resolve_dir(&dir, value),
+                    _ => None,
+                });
+            let test_ignore = text
+                .as_deref()
+                .and_then(|text| literal_option(text, "testIgnore"))
+                .map(|values| values.iter().filter_map(|v| ignore_glob(v)).collect())
+                .unwrap_or_default();
+            Some(ConfigEntry {
+                id,
+                dir,
+                test_dir,
+                test_ignore,
+            })
+        })
+        .collect();
+    let setups: Vec<(FileId, String)> = setup_ids
+        .iter()
+        .filter_map(|&id| path_of(id).map(|p| (id, p)))
+        .collect();
+    let specs: Vec<FileId> = ctx
+        .graph
+        .files_importing_external(PLAYWRIGHT_TEST_PACKAGE)
+        .iter()
+        .copied()
+        .filter(|id| !config_ids.contains(id) && !setup_ids.contains(id))
+        .collect();
+    let spec_paths: Vec<String> = specs.iter().filter_map(|&id| path_of(id)).collect();
+    let mut edges = Vec::new();
+    for spec in specs {
+        let Some(spec_path) = path_of(spec) else {
+            continue;
+        };
+        let candidates: Vec<&ConfigEntry> = configs.iter().collect();
+        let mut owners: Vec<&ConfigEntry> = candidates
+            .iter()
+            .copied()
+            .filter(|config| is_under(&spec_path, &config.dir))
+            .max_by_key(|config| config.dir.len())
+            .or_else(|| {
+                candidates
+                    .iter()
+                    .copied()
+                    .filter(|config| {
+                        !config.dir.is_empty()
+                            && is_under(&spec_path, &directory_of(&config.dir))
+                            && !has_spec_below(&spec_paths, &config.dir)
+                    })
+                    .max_by_key(|config| config.dir.len())
+            })
+            .into_iter()
+            .collect();
+        for config in &candidates {
+            if config.names_test_dir_of(&spec_path)
+                && !owners.iter().any(|owner| owner.id == config.id)
+            {
+                owners.push(config);
+            }
+        }
+        for owner in owners {
+            edges.push(spec_edge(spec, owner.id));
+            for (setup, setup_path) in &setups {
+                if is_under(setup_path, &owner.dir) {
+                    edges.push(spec_edge(spec, *setup));
+                }
+            }
+        }
+    }
+    edges
+}
+
+fn literal_option(text: &str, key: &str) -> Option<Vec<String>> {
+    if text.contains("projects") {
+        return None;
+    }
+    let mut found = text.match_indices(key).filter(|(at, _)| {
+        let before = text[..*at].chars().next_back();
+        let after = text[at + key.len()..].trim_start();
+        !before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '$')
+            && after.starts_with(':')
+    });
+    let (at, _) = found.next()?;
+    if found.next().is_some() {
+        return None;
+    }
+    let rest = text[at + key.len()..].trim_start()[1..].trim_start();
+    if let Some(list) = rest.strip_prefix('[') {
+        let (body, _) = list.split_once(']')?;
+        let mut values = Vec::new();
+        for element in body.split(',') {
+            let element = element.trim();
+            if element.is_empty() {
+                continue;
+            }
+            values.push(string_literal(element)?);
+        }
+        return Some(values);
+    }
+    let end = rest.find([',', '}', '\n']).unwrap_or(rest.len());
+    string_literal(rest[..end].trim()).map(|value| vec![value])
+}
+
+fn string_literal(text: &str) -> Option<String> {
+    let quote = text
+        .chars()
+        .next()
+        .filter(|c| matches!(c, '"' | '\'' | '`'))?;
+    let inner = text.strip_prefix(quote)?.strip_suffix(quote)?;
+    (!inner.contains(quote) && !inner.contains('\\') && !inner.contains("${"))
+        .then(|| inner.to_owned())
+}
+
+fn resolve_dir(base: &str, relative: &str) -> Option<String> {
+    let mut parts: Vec<&str> = base.split('/').filter(|part| !part.is_empty()).collect();
+    for part in relative.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            other => parts.push(other),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+fn ignore_glob(pattern: &str) -> Option<globset::GlobMatcher> {
+    pattern.starts_with("**/").then_some(())?;
+    globset::GlobBuilder::new(pattern)
+        .build()
+        .ok()
+        .map(|glob| glob.compile_matcher())
+}
+
+fn has_spec_below(spec_paths: &[String], dir: &str) -> bool {
+    spec_paths
+        .iter()
+        .any(|path| is_spec_file_name(path) && is_under(path, dir))
+}
+
+fn is_spec_file_name(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.contains(".spec.") || name.contains(".test.")
+}
+
+fn directory_of(path: &str) -> String {
+    path.rfind('/')
+        .map(|i| path[..i].to_owned())
+        .unwrap_or_default()
+}
+
+fn is_under(path: &str, dir: &str) -> bool {
+    dir.is_empty()
+        || path
+            .strip_prefix(dir)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn spec_edge(from: FileId, to: FileId) -> FileEdge {
+    FileEdge {
+        from,
+        to,
+        kind: EdgeKind::Resolved,
+        is_type_only: false,
+        symbol_flow: None,
+        raw_specifier: None,
     }
 }

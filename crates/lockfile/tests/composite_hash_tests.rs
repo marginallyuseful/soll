@@ -21,6 +21,7 @@ fn make_lockfile(pkgs: Vec<PackageSpec>) -> ParsedLockfile {
                 version: version.to_string(),
                 integrity: integrity.map(str::to_string),
                 resolved_deps,
+                pinned_deps: Default::default(),
             },
         );
     }

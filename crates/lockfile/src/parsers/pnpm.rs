@@ -4,19 +4,23 @@
 //! v6: packages keyed by `/name@version` (leading slash).
 //! Workspace packages (resolution type: directory or link:) are filtered out.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::Deserialize;
 use serde_yaml::Value;
 
+use super::{key_packages, Keying};
 use crate::error::LockfileError;
 use crate::parser::LockfileParser;
 use crate::types::{LockfileFormat, PackageSnapshot, ParsedLockfile};
 
 /// Parser adapter for pnpm `pnpm-lock.yaml` files.
 ///
+/// A name with one package is keyed by the name. A name with several
+/// packages is keyed by each full lockfile key, so no version is dropped.
+///
 /// Supports lockfileVersion 6 (keys like `/name@version`) and 9 (keys like
-/// `name@version`). Peer dependency suffixes are stripped from version strings.
+/// `name@version`). The peer suffix stays in the version of a dependency and in the key of an instance.
 pub struct PnpmLockfileParser;
 
 /// Top-level pnpm lockfile structure for serde_yaml deserialization.
@@ -26,18 +30,36 @@ struct RawPnpmLockfile {
     lockfile_version: serde_yaml::Value,
     #[serde(default)]
     packages: serde_yaml::Mapping,
+    #[serde(default)]
+    snapshots: serde_yaml::Mapping,
 }
 
 impl LockfileParser for PnpmLockfileParser {
+    fn parse(&self, content: &str) -> Result<ParsedLockfile, LockfileError> {
+        self.parse_keyed(content, Keying::Instance)
+    }
+
+    fn parse_by_name(&self, content: &str) -> Result<ParsedLockfile, LockfileError> {
+        self.parse_keyed(content, Keying::NameLast)
+    }
+}
+
+impl PnpmLockfileParser {
     /// Parses `pnpm-lock.yaml` content.
     ///
     /// Handles both v6 (leading-slash keys) and v9 (`name@version` keys).
     /// Workspace packages are filtered by checking for directory/link resolution types.
-    fn parse(&self, content: &str) -> Result<ParsedLockfile, LockfileError> {
+    fn parse_keyed(&self, content: &str, keying: Keying) -> Result<ParsedLockfile, LockfileError> {
         let raw: RawPnpmLockfile =
             serde_yaml::from_str(content).map_err(|e| LockfileError::Parse(e.to_string()))?;
 
-        let mut packages = std::collections::HashMap::new();
+        let snapshot_deps = match keying {
+            Keying::Instance => snapshot_dependencies(&raw.snapshots),
+            _ => HashMap::new(),
+        };
+        let peers = peer_instances(&snapshot_deps);
+
+        let mut instances: Vec<(String, PackageSnapshot)> = Vec::new();
 
         for (key, entry) in &raw.packages {
             let key_str = match key.as_str() {
@@ -53,18 +75,38 @@ impl LockfileParser for PnpmLockfileParser {
             let (name, version) = parse_pnpm_key(key_str);
 
             let integrity = extract_integrity(entry);
-            let resolved_deps = extract_deps(entry);
+            let own_deps = extract_deps(entry);
+            let own_pins = extract_pins(entry);
+            let instance_key = key_str.strip_prefix('/').unwrap_or(key_str).to_string();
+            // Each peer instance in `snapshots:` is one instance. The bare
+            // key stays an instance when it has a snapshot of its own.
+            let peer_keys = peers.get(instance_key.as_str());
+            let bare = snapshot_deps.get(&instance_key);
+            let mut keys: Vec<&str> = Vec::new();
+            if bare.is_some() || peer_keys.is_none() {
+                keys.push(&instance_key);
+            }
+            keys.extend(peer_keys.into_iter().flatten().copied());
 
-            packages.insert(
-                name.to_string(),
-                PackageSnapshot {
-                    name: name.to_string(),
-                    version: version.to_string(),
-                    integrity,
-                    resolved_deps,
-                },
-            );
+            for key in keys {
+                let mut resolved_deps = own_deps.clone();
+                if let Some(deps) = snapshot_deps.get(key) {
+                    resolved_deps.extend(deps.clone());
+                }
+                instances.push((
+                    key.to_string(),
+                    PackageSnapshot {
+                        name: name.to_string(),
+                        version: version.to_string(),
+                        integrity: integrity.clone(),
+                        resolved_deps,
+                        pinned_deps: own_pins.clone(),
+                    },
+                ));
+            }
         }
+
+        let packages = key_packages(instances, keying);
 
         Ok(ParsedLockfile {
             format: LockfileFormat::Pnpm,
@@ -146,8 +188,7 @@ fn extract_deps(entry: &Value) -> BTreeMap<String, String> {
         if let Some(Value::Mapping(deps)) = entry.get(key) {
             for (dep_name, dep_ver) in deps {
                 if let (Some(name), Some(ver)) = (dep_name.as_str(), dep_ver.as_str()) {
-                    // Strip peer suffix from version values too.
-                    let ver = ver.find('(').map(|p| &ver[..p]).unwrap_or(ver);
+                    // The peer suffix names the instance that the edge targets.
                     map.insert(name.to_string(), ver.to_string());
                 }
             }
@@ -155,6 +196,50 @@ fn extract_deps(entry: &Value) -> BTreeMap<String, String> {
     }
 
     map
+}
+
+/// Versions with a peer suffix in `dependencies` and `optionalDependencies`.
+/// A range in `peerDependencies` replaces them in `extract_deps`.
+fn extract_pins(entry: &Value) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    for key in &["dependencies", "optionalDependencies"] {
+        if let Some(Value::Mapping(deps)) = entry.get(key) {
+            for (name, ver) in deps {
+                if let (Some(name), Some(ver)) = (name.as_str(), ver.as_str()) {
+                    if ver.contains('(') {
+                        map.insert(name.to_string(), ver.to_string());
+                    }
+                }
+            }
+        }
+    }
+    map
+}
+
+/// Dependencies of each snapshot, keyed by the full snapshot key.
+fn snapshot_dependencies(
+    snapshots: &serde_yaml::Mapping,
+) -> HashMap<String, BTreeMap<String, String>> {
+    snapshots
+        .iter()
+        .filter_map(|(key, entry)| Some((key.as_str()?.to_string(), extract_deps(entry))))
+        .collect()
+}
+
+/// Snapshot keys of the peer instances of each package key, sorted.
+fn peer_instances(
+    snapshot_deps: &HashMap<String, BTreeMap<String, String>>,
+) -> HashMap<&str, Vec<&str>> {
+    let mut peers: HashMap<&str, Vec<&str>> = HashMap::new();
+    for key in snapshot_deps.keys() {
+        if let Some(pos) = key.find('(') {
+            peers.entry(&key[..pos]).or_default().push(key);
+        }
+    }
+    for list in peers.values_mut() {
+        list.sort_unstable();
+    }
+    peers
 }
 
 /// Needed for `RawPnpmLockfile::lockfile_version` which may be a string or float.

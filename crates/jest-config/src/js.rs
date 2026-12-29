@@ -156,6 +156,7 @@ fn extract_from_object(obj: &oxc_ast::ast::ObjectExpression<'_>) -> JestConfig {
     let mut skipped: Vec<SkippedConfigKey> = Vec::new();
     let mut test_match: Option<Vec<String>> = None;
     let mut test_path_ignore_patterns: Vec<String> = Vec::new();
+    let mut root_dir: Option<String> = None;
 
     for prop in &obj.properties {
         match prop {
@@ -276,6 +277,16 @@ fn extract_from_object(obj: &oxc_ast::ast::ObjectExpression<'_>) -> JestConfig {
                         &mut file_refs,
                         &mut skipped,
                     ),
+                    "setupFilesAfterEnv" => extract_string_array_valued(
+                        &p.value,
+                        "setupFilesAfterEnv",
+                        ConfigOption::SetupFilesAfterFramework,
+                        &mut file_refs,
+                        &mut skipped,
+                    ),
+                    "rootDir" => {
+                        root_dir = try_extract_static_string(&p.value);
+                    }
                     "snapshotSerializers" => extract_string_array_valued(
                         &p.value,
                         "snapshotSerializers",
@@ -312,6 +323,7 @@ fn extract_from_object(obj: &oxc_ast::ast::ObjectExpression<'_>) -> JestConfig {
         test_path_ignore_patterns,
         skipped,
     }
+    .with_root_dir(root_dir.as_deref())
 }
 
 // ── value extraction helpers ─────────────────────────────────────────────────

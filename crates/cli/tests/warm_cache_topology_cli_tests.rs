@@ -512,3 +512,55 @@ fn warm_cache_sees_an_edit_of_a_referenced_project_config() {
         APP_TEST_FILE,
     );
 }
+
+const OWN_FOLDER_FILES: [(&str, &str); 5] = [
+    ("package.json", r#"{"name":"root","private":true}"#),
+    (
+        "tsconfig.json",
+        r#"{"compilerOptions":{"rootDirs":["src","gen"],"noEmit":true}}"#,
+    ),
+    (".gitignore", "src/ignored.ts\n"),
+    ("gen/x.ts", "export const x = 'other';\n"),
+    (
+        "src/a.test.ts",
+        "import { x } from \"./x\";\ntest(\"x\", () => { expect(x).toBe(1); });\n",
+    ),
+];
+
+fn assert_own_file_that_appears_after_a_warm_run_is_seen(own: &str, ignored_import: bool) {
+    let mut files = OWN_FOLDER_FILES.to_vec();
+    if ignored_import {
+        files[4] = (
+            "src/a.test.ts",
+            "import { x } from \"./ignored\";\ntest(\"x\", () => { expect(x).toBe(1); });\n",
+        );
+        files.push(("gen/ignored.ts", "export const x = 'other';\n"));
+    }
+    let repo = repository(&files);
+    let home = TempDir::new().expect("create home directory");
+    let other = if ignored_import {
+        "gen/ignored.ts"
+    } else {
+        "gen/x.ts"
+    };
+    let before = affected_tests(repo.path(), home.path(), other, true);
+    assert!(before.contains("src/a.test.ts"), "warm run: {before:?}");
+
+    write(repo.path(), own, "export const x = 'own';\n");
+
+    let cold = affected_tests(repo.path(), home.path(), other, false);
+    assert!(!cold.contains("src/a.test.ts"), "cold run: {cold:?}");
+    let warm = affected_tests(repo.path(), home.path(), other, true);
+    assert_eq!(warm, cold, "warm run differs from the cold run");
+}
+
+#[test]
+fn warm_cache_sees_an_untracked_own_file_that_appears_between_two_runs() {
+    assert_own_file_that_appears_after_a_warm_run_is_seen("src/x.ts", false);
+}
+
+#[test]
+#[ignore = "known limit: the warm cache does not see a git-ignored file that appears between two runs, so a ./ import keeps its edge to the file in another rootDirs root; the edge is extra, not missing; workaround: --no-cache"]
+fn warm_cache_sees_a_git_ignored_own_file_that_appears_between_two_runs() {
+    assert_own_file_that_appears_after_a_warm_run_is_seen("src/ignored.ts", true);
+}

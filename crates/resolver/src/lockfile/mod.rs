@@ -102,10 +102,12 @@ pub fn lockfile_content_hash(root: &Path, vfs: &dyn Vfs) -> Option<[u8; 8]> {
 ///
 /// Iterates all package snapshots and inserts each as an [`ExternalDependency`].
 /// Duplicate package names (possible in some lockfile formats) are resolved
-/// by last-write-wins.
+/// by last-write-wins in sorted key order.
 pub fn parsed_lockfile_to_index(parsed: &soll_lockfile::ParsedLockfile) -> LockfileDependencyIndex {
     let mut index = LockfileDependencyIndex::new();
-    for snapshot in parsed.packages.values() {
+    let mut keys: Vec<&String> = parsed.packages.keys().collect();
+    keys.sort_unstable();
+    for snapshot in keys.into_iter().map(|key| &parsed.packages[key]) {
         index.insert(ExternalDependency {
             package_name: snapshot.name.clone(),
             version: snapshot.version.clone(),

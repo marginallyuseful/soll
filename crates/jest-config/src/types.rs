@@ -56,6 +56,44 @@ pub struct JestConfig {
 
 impl soll_core::annotations::OrderedPayload for JestConfig {}
 
+const ROOT_DIR_TOKEN: &str = "<rootDir>";
+
+impl JestConfig {
+    pub fn with_root_dir(mut self, root_dir: Option<&str>) -> Self {
+        let root = match root_dir {
+            None => Some(".".to_owned()),
+            Some(dir) if dir.starts_with('/') || dir.contains(ROOT_DIR_TOKEN) => None,
+            Some(dir) => Some(format!("./{}", dir.trim_end_matches('/'))),
+        };
+        let Some(root) = root else {
+            return self;
+        };
+        let mut added: Vec<ConfigFileRef> = Vec::new();
+        for file_ref in &self.file_refs {
+            let specifier = &file_ref.specifier;
+            let resolved = if let Some(rest) = specifier.strip_prefix(ROOT_DIR_TOKEN) {
+                format!("{root}{rest}")
+            } else if root != "." && (specifier.starts_with("./") || specifier.starts_with("../")) {
+                format!("{root}/{specifier}")
+            } else {
+                continue;
+            };
+            if !self
+                .file_refs
+                .iter()
+                .any(|r| r.option == file_ref.option && r.specifier == resolved)
+            {
+                added.push(ConfigFileRef {
+                    option: file_ref.option.clone(),
+                    specifier: resolved,
+                });
+            }
+        }
+        self.file_refs.extend(added);
+        self
+    }
+}
+
 /// A single static file or package reference found in a Jest config option.
 ///
 /// A `ConfigFileRef` pairs a config option kind (e.g. `Transform`) with the

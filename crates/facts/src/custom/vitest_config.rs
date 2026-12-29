@@ -31,6 +31,9 @@ use crate::custom::traits::{
 pub const VITEST_CONFIG: AnnotationKey<soll_vitest_config::VitestConfig> =
     AnnotationKey::new("vitest_config", TypeTag::VitestConfig);
 
+pub const VITE_CONFIG_ALIASES: AnnotationKey<soll_vitest_config::VitestConfig> =
+    AnnotationKey::new("vite_config_aliases", TypeTag::VitestConfig);
+
 /// Typed annotation key for Vitest workspace configuration extracted from `vitest.workspace.*` files.
 pub const VITEST_WORKSPACE: AnnotationKey<soll_vitest_config::VitestWorkspace> =
     AnnotationKey::new("vitest_workspace", TypeTag::VitestWorkspace);
@@ -87,6 +90,11 @@ impl VitestConfigCollector {
                 "**/vitest.workspace.mjs".to_owned(),
                 "**/vitest.workspace.cjs".to_owned(),
                 "**/vitest.workspace.mts".to_owned(),
+                "**/vite.config.ts".to_owned(),
+                "**/vite.config.js".to_owned(),
+                "**/vite.config.mjs".to_owned(),
+                "**/vite.config.cjs".to_owned(),
+                "**/vite.config.mts".to_owned(),
             ]),
             data_file_filter: FileFilter::Glob(vec!["**/vitest.workspace.json".to_owned()]),
         }
@@ -111,6 +119,13 @@ fn is_workspace_path(path: &soll_core::RootRelativePath) -> bool {
     s.rsplit('/')
         .next()
         .is_some_and(|f| f.contains("workspace"))
+}
+
+fn is_vite_config_path(path: &soll_core::RootRelativePath) -> bool {
+    path.as_str()
+        .rsplit('/')
+        .next()
+        .is_some_and(|f| f.starts_with("vite.config."))
 }
 
 impl FactCollector for VitestConfigCollector {
@@ -200,7 +215,15 @@ impl FactCollector for VitestConfigCollector {
 
         match &ctx.ast {
             AstContext::TypeScript { program, .. } => {
-                if is_workspace_path(ctx.path) {
+                if is_vite_config_path(ctx.path) {
+                    let mut output = CollectorOutput::default();
+                    if let Some(config) = parse_js(program) {
+                        if !config.test_aliases.is_empty() || !config.resolve_aliases.is_empty() {
+                            output.annotations.set(&VITE_CONFIG_ALIASES, &config);
+                        }
+                    }
+                    output
+                } else if is_workspace_path(ctx.path) {
                     let workspace = match parse_workspace_js(program) {
                         Some(w) => w,
                         None => return CollectorOutput::default(),

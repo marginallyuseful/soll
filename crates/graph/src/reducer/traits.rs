@@ -41,6 +41,10 @@ pub trait SpecifierReducer: std::fmt::Debug {
         false
     }
 
+    fn adds_edges_beside_any_resolution(&self) -> bool {
+        false
+    }
+
     /// Attempt to resolve `specifier` imported from `from_file`.
     fn resolve_specifier(
         &self,
@@ -50,6 +54,15 @@ pub trait SpecifierReducer: std::fmt::Debug {
     ) -> SpecifierResolution;
 
     fn extra_resolutions(
+        &self,
+        _specifier: &str,
+        _from_file: &Path,
+        _ctx: &mut ReducerContext<'_>,
+    ) -> Vec<FileId> {
+        Vec::new()
+    }
+
+    fn added_resolutions(
         &self,
         _specifier: &str,
         _from_file: &Path,

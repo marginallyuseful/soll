@@ -185,9 +185,10 @@ fn a_deep_file_keeps_its_macro_use_edges() {
 }
 
 #[test]
-fn a_deep_file_keeps_its_include_diagnostic() {
+fn a_deep_file_keeps_its_include_call_without_a_diagnostic() {
     let facts = assert_deep_equals_shallow("include!(\"generated.rs\");\n");
-    assert_eq!(facts.diagnostics.len(), 1, "{:?}", facts.diagnostics);
+    assert!(facts.diagnostics.is_empty(), "{:?}", facts.diagnostics);
+    assert!(has_key(&facts, "rust.item_macro_calls"));
 }
 
 #[test]

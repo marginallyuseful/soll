@@ -5,10 +5,16 @@
 //! replaces the tree-sitter `DynamicRequire` built-in template.
 
 use oxc_ast::ast::{
-    Argument, Declaration, Expression, Statement, TSImportEqualsDeclaration, TSModuleReference,
+    Argument, ArrowFunctionExpression, BindingIdentifier, BlockStatement, CallExpression,
+    CatchClause, Declaration, Expression, FormalParameters, Function, Statement,
+    TSImportEqualsDeclaration, TSModuleReference,
 };
+use oxc_ast_visit::{walk, Visit};
+use oxc_span::GetSpan;
+use oxc_syntax::scope::ScopeFlags;
 use soll_core::{category::Language, DiagnosticBag, Interner, ModuleSpecifier, Span};
 
+use crate::custom::non_literal::{literal_specifier, NonLiteralSpecifier, NON_LITERAL_REQUIRES};
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector, ImportAction,
 };
@@ -58,9 +64,10 @@ impl FactCollector for DynamicRequireCollector {
 
     /// Walks the entire AST looking for `require(specifier)` calls.
     ///
-    /// Only `require` calls whose first argument is a string literal are
-    /// captured; dynamic expressions such as `require(someVar)` are ignored
-    /// because they cannot be statically resolved.
+    /// A `require` call whose first argument is a string literal gives an
+    /// edge. Any other first argument, such as `require(someVar)`, is
+    /// recorded under [`NON_LITERAL_REQUIRES`], which gives an
+    /// unresolved-import diagnostic.
     ///
     /// Returns `CollectorOutput::default()` for non-TypeScript AST contexts.
     fn collect(
@@ -81,10 +88,22 @@ impl FactCollector for DynamicRequireCollector {
             .into_iter()
             .map(|(specifier, span)| (specifier, ImportAction::Add { span }))
             .collect();
-        CollectorOutput {
+        let mut output = CollectorOutput {
             import_actions,
             ..Default::default()
+        };
+        let mut non_literal = NonLiteralRequires {
+            source: ctx.source,
+            sites: Vec::new(),
+            shadowed: Vec::new(),
+        };
+        non_literal.visit_program(program);
+        if !non_literal.sites.is_empty() {
+            output
+                .annotations
+                .set(&NON_LITERAL_REQUIRES, &non_literal.sites);
         }
+        output
     }
 }
 
@@ -237,10 +256,14 @@ fn collect_require_expr(
             // Check whether the callee is the bare identifier `require`.
             if let Expression::Identifier(id) = &call.callee {
                 if id.name.as_str() == "require" {
-                    // Only capture the first argument when it is a string literal.
-                    if let Some(Argument::StringLiteral(lit)) = call.arguments.first() {
+                    let literal = call
+                        .arguments
+                        .first()
+                        .and_then(Argument::as_expression)
+                        .and_then(literal_specifier);
+                    if let Some(literal) = literal {
                         out.push((
-                            ModuleSpecifier::new(interner.intern(lit.value.as_str())),
+                            ModuleSpecifier::new(interner.intern(literal)),
                             Span {
                                 start: call.span.start,
                                 end: call.span.end,
@@ -367,5 +390,147 @@ fn collect_require_arg(
                 collect_require_expr(expr, interner, out);
             }
         }
+    }
+}
+
+const SHADOW_NAMES: [&str; 3] = ["require", "module", "createRequire"];
+
+#[derive(Default)]
+struct BindingNames(Vec<String>);
+
+impl<'a> Visit<'a> for BindingNames {
+    fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
+        self.0.push(it.name.to_string());
+    }
+}
+
+fn declared_names(statements: &[Statement<'_>]) -> Vec<String> {
+    let mut names = Vec::new();
+    for statement in statements {
+        match statement {
+            Statement::VariableDeclaration(declaration) => {
+                for declarator in &declaration.declarations {
+                    names.extend(
+                        declarator
+                            .id
+                            .get_binding_identifiers()
+                            .iter()
+                            .map(|id| id.name.to_string()),
+                    );
+                }
+            }
+            Statement::FunctionDeclaration(function) => {
+                names.extend(function.id.iter().map(|id| id.name.to_string()));
+            }
+            Statement::ClassDeclaration(class) => {
+                names.extend(class.id.iter().map(|id| id.name.to_string()));
+            }
+            _ => {}
+        }
+    }
+    names
+}
+
+fn parameter_names(parameters: &FormalParameters<'_>) -> Vec<String> {
+    let mut names = BindingNames::default();
+    names.visit_formal_parameters(parameters);
+    names.0
+}
+
+struct NonLiteralRequires<'s> {
+    source: &'s str,
+    sites: Vec<NonLiteralSpecifier>,
+    shadowed: Vec<String>,
+}
+
+impl NonLiteralRequires<'_> {
+    fn is_shadowed(&self, name: &str) -> bool {
+        self.shadowed.iter().any(|shadowed| shadowed == name)
+    }
+
+    fn is_global(&self, expression: &Expression<'_>, name: &str) -> bool {
+        matches!(
+            expression.get_inner_expression(),
+            Expression::Identifier(id) if id.name.as_str() == name && !self.is_shadowed(name)
+        )
+    }
+
+    fn loads_modules(&self, callee: &Expression<'_>) -> bool {
+        match callee.get_inner_expression() {
+            Expression::Identifier(_) => self.is_global(callee, "require"),
+            Expression::StaticMemberExpression(member) => {
+                let property = member.property.name.as_str();
+                (property == "resolve" && self.is_global(&member.object, "require"))
+                    || (property == "require" && self.is_global(&member.object, "module"))
+            }
+            Expression::CallExpression(factory) => self.is_global(&factory.callee, "createRequire"),
+            _ => false,
+        }
+    }
+
+    fn scoped<F: FnOnce(&mut Self)>(&mut self, names: Vec<String>, walk_scope: F) {
+        let mark = self.shadowed.len();
+        self.shadowed.extend(
+            names
+                .into_iter()
+                .filter(|name| SHADOW_NAMES.contains(&name.as_str())),
+        );
+        walk_scope(self);
+        self.shadowed.truncate(mark);
+    }
+}
+
+impl<'a> Visit<'a> for NonLiteralRequires<'_> {
+    fn visit_function(&mut self, function: &Function<'a>, flags: ScopeFlags) {
+        let mut names = parameter_names(&function.params);
+        if let Some(body) = &function.body {
+            names.extend(declared_names(&body.statements));
+        }
+        self.scoped(names, |this| walk::walk_function(this, function, flags));
+    }
+
+    fn visit_arrow_function_expression(&mut self, arrow: &ArrowFunctionExpression<'a>) {
+        let mut names = parameter_names(&arrow.params);
+        names.extend(declared_names(&arrow.body.statements));
+        self.scoped(names, |this| {
+            walk::walk_arrow_function_expression(this, arrow)
+        });
+    }
+
+    fn visit_block_statement(&mut self, block: &BlockStatement<'a>) {
+        let names = declared_names(&block.body);
+        self.scoped(names, |this| walk::walk_block_statement(this, block));
+    }
+
+    fn visit_catch_clause(&mut self, clause: &CatchClause<'a>) {
+        let mut names = BindingNames::default();
+        if let Some(parameter) = &clause.param {
+            names.visit_binding_pattern(&parameter.pattern);
+        }
+        self.scoped(names.0, |this| walk::walk_catch_clause(this, clause));
+    }
+
+    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        if let (true, Some(argument)) = (self.loads_modules(&call.callee), call.arguments.first()) {
+            let is_literal = argument
+                .as_expression()
+                .is_some_and(|expression| literal_specifier(expression).is_some());
+            if !is_literal {
+                let callee = self
+                    .source
+                    .get(call.callee.span().start as usize..call.callee.span().end as usize)
+                    .unwrap_or("require");
+                self.sites.push(NonLiteralSpecifier::at(
+                    self.source,
+                    Span {
+                        start: call.span.start,
+                        end: call.span.end,
+                    },
+                    callee,
+                    argument.span(),
+                ));
+            }
+        }
+        walk::walk_call_expression(self, call);
     }
 }

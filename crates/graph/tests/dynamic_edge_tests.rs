@@ -24,7 +24,7 @@ fn pipeline_creates_dynamic_edge_for_is_dynamic_import() {
     let b_path = "src/b.ts";
     let a_id = FileId::new(interner.intern(a_path));
     let b_id = FileId::new(interner.intern(b_path));
-    let b_spec = ModuleSpecifier::new(interner.intern("./src/b.ts"));
+    let b_spec = ModuleSpecifier::new(interner.intern("./b.ts"));
 
     let fact_a = FileFact {
         file_id: a_id,
@@ -129,7 +129,7 @@ fn pipeline_creates_resolved_edge_for_static_import() {
     let b_path = "src/b.ts";
     let a_id = FileId::new(interner.intern(a_path));
     let b_id = FileId::new(interner.intern(b_path));
-    let b_spec = ModuleSpecifier::new(interner.intern("./src/b.ts"));
+    let b_spec = ModuleSpecifier::new(interner.intern("./b.ts"));
 
     let fact_a = FileFact {
         file_id: a_id,

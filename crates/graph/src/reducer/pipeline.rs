@@ -14,10 +14,18 @@ use rustc_hash::FxHashMap;
 use super::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 use super::types::{CacheScope, ReducerContext, SpecifierResolution};
 use crate::reducer::builtins::barrel_classifier::mixes_local_exports_and_reexports;
-use crate::reducer::builtins::resolve_utils::{bare_package_name, is_relative_specifier};
+use crate::reducer::builtins::gha::is_run_script_specifier;
+use crate::reducer::builtins::resolve_utils::{
+    bare_package_name, is_relative_specifier, resolve_relative_base,
+};
+use crate::reducer::builtins::root_dirs::root_target_of_dot_specifier;
 use crate::types::{EdgeKind, FileEdge};
 use soll_core::category::{FileCategory, Language};
 use soll_core::error::{Diagnostic, ErrorCode};
+use soll_core::gha::{
+    node_extension_candidates, node_index_candidates, node_main_candidates, node_main_field,
+    GHA_RUN_NAMED, GHA_RUN_NODE, GHA_RUN_TOKENS, GHA_RUN_UNKNOWN_DIRECTORY,
+};
 use soll_core::symbol_flow::SymbolFlow;
 use soll_core::{FileId, SymbolId, Vfs, WorkspaceTopology};
 use soll_parser::types::{ExportKind, ImportRecord};
@@ -36,6 +44,16 @@ fn unresolved_reason(specifier: &str, topology: &WorkspaceTopology) -> Option<Un
     } else {
         UnresolvedReason::WorkspaceSubpathMissing { package }
     })
+}
+
+fn is_stylesheet(from_file: &Path) -> bool {
+    from_file
+        .extension()
+        .is_some_and(|extension| extension == "css")
+}
+
+fn is_stylesheet_package_import(from_file: &Path, specifier: &str) -> bool {
+    is_stylesheet(from_file) && !is_relative_specifier(specifier)
 }
 
 /// Tracks which reducer resolved each specifier during pipeline execution.
@@ -129,6 +147,61 @@ impl std::fmt::Debug for Pipeline {
             .field("graph_reducers", &self.graph_reducers)
             .field("enrichment_reducers", &self.enrichment_reducers)
             .finish()
+    }
+}
+
+pub const RUN_FILE_MISSING: &str = "a run step names a file that does not exist:";
+pub const RUN_DIRECTORY_UNKNOWN: &str =
+    "a run step has a working directory that is not known, so the files it names are not read:";
+
+struct RunMarks {
+    tokens: rustc_hash::FxHashSet<String>,
+    named: rustc_hash::FxHashSet<String>,
+    node: rustc_hash::FxHashSet<String>,
+    unknown_directory: rustc_hash::FxHashMap<String, Vec<(String, String)>>,
+}
+
+fn unknown_directories(
+    entries: Vec<String>,
+) -> rustc_hash::FxHashMap<String, Vec<(String, String)>> {
+    let mut by_specifier: rustc_hash::FxHashMap<String, Vec<(String, String)>> =
+        rustc_hash::FxHashMap::default();
+    for entry in entries {
+        let parts: Vec<&str> = entry.split('\u{1f}').collect();
+        if let [job, index, directory, specifier] = parts[..] {
+            by_specifier
+                .entry(specifier.to_owned())
+                .or_default()
+                .push((format!("{job}\u{1f}{index}"), directory.to_owned()));
+        }
+    }
+    by_specifier
+}
+
+impl RunMarks {
+    fn of(annotations: &soll_core::Annotations) -> Self {
+        Self {
+            tokens: annotations
+                .get(&GHA_RUN_TOKENS)
+                .unwrap_or_default()
+                .into_iter()
+                .collect(),
+            named: annotations
+                .get(&GHA_RUN_NAMED)
+                .unwrap_or_default()
+                .into_iter()
+                .collect(),
+            node: annotations
+                .get(&GHA_RUN_NODE)
+                .unwrap_or_default()
+                .into_iter()
+                .collect(),
+            unknown_directory: unknown_directories(
+                annotations
+                    .get(&GHA_RUN_UNKNOWN_DIRECTORY)
+                    .unwrap_or_default(),
+            ),
+        }
     }
 }
 
@@ -279,6 +352,24 @@ impl Pipeline {
         let default_symbol = SymbolId::new(ctx.interner.intern("default"));
 
         // Collect file-level imports from all facts.
+        let run_marks: FxHashMap<FileId, RunMarks> = ctx
+            .facts
+            .iter()
+            .filter(|(_fid, fact)| fact.annotations.has(&GHA_RUN_TOKENS))
+            .map(|(_fid, fact)| (fact.file_id, RunMarks::of(&fact.annotations)))
+            .collect();
+        let run_tokens_active = self
+            .specifier_reducers
+            .iter()
+            .any(|reducer| reducer.name() == "Gha")
+            && !ctx.config.is_some_and(|config| {
+                config
+                    .plugins
+                    .plugins
+                    .get("gha")
+                    .is_some_and(|entry| entry.is_switched_off())
+            });
+        let interner = &*ctx.interner;
         let import_work: Vec<_> = ctx
             .facts
             .iter()
@@ -288,9 +379,16 @@ impl Pipeline {
                 let from_path = std::path::PathBuf::from(fact.path.as_str());
                 let local_exports_depend_on_imports =
                     mixes_local_exports_and_reexports(&fact.parsed.exports);
+                let marks = run_marks.get(&from_file_id);
                 fact.parsed
                     .imports
                     .iter()
+                    .filter(move |imp| {
+                        run_tokens_active
+                            || !marks.is_some_and(|marks| {
+                                marks.tokens.contains(imp.specifier.resolve(interner))
+                            })
+                    })
                     .map(move |imp| {
                         (
                             from_file_id,
@@ -402,9 +500,15 @@ impl Pipeline {
         let mut winner_cache: FxHashMap<String, Option<String>> =
             FxHashMap::with_capacity_and_hasher(resolved_work.len(), Default::default());
         let mut extra_cache: FxHashMap<String, Vec<FileId>> = FxHashMap::default();
+        let mut added_cache: FxHashMap<String, Vec<FileId>> = FxHashMap::default();
 
         let mut importer_source = ImporterSource::default();
         let mut inline_type_imports = soll_resolver::tsconfig::InlineTypeImportCache::default();
+
+        let mut repository_directories: Option<rustc_hash::FxHashSet<String>> = None;
+        let mut warned_steps: rustc_hash::FxHashSet<(FileId, String)> =
+            rustc_hash::FxHashSet::default();
+        let uses_jest = repository_uses_jest(ctx);
 
         let resolve_loop_start = Instant::now();
         for (
@@ -425,10 +529,11 @@ impl Pipeline {
             key_buf.push_str(&from_str[..dir_end]);
             key_buf.push('\0');
             key_buf.push_str(&specifier);
-            if self
-                .specifier_reducers
-                .iter()
-                .any(|reducer| reducer.resolves_per_importing_file(&from_path))
+            if is_stylesheet(&from_path)
+                || self
+                    .specifier_reducers
+                    .iter()
+                    .any(|reducer| reducer.resolves_per_importing_file(&from_path))
             {
                 key_buf.push('\0');
                 key_buf.push_str(from_str[dir_end..].trim_start_matches('/'));
@@ -471,24 +576,52 @@ impl Pipeline {
                     .keeps_inline_type_imports(&ctx.root.join(&from_path), ctx.vfs);
             let erased_by_compiler = is_type_only || (all_specifiers_type && !inline_kept);
 
-            let mut extra_targets = match winner_name.as_deref() {
-                Some(winner) => {
-                    if !extra_cache.contains_key(key_buf.as_str()) {
-                        let found = self
-                            .specifier_reducers
-                            .iter()
-                            .find(|reducer| reducer.name() == winner)
-                            .map(|reducer| reducer.extra_resolutions(&specifier, &from_path, ctx))
-                            .unwrap_or_default();
-                        extra_cache.insert(key_buf.clone(), found);
+            if !extra_cache.contains_key(key_buf.as_str()) {
+                let mut found: Vec<FileId> = Vec::new();
+                for reducer in self.specifier_reducers.iter().filter(|reducer| {
+                    winner_name.as_deref() == Some(reducer.name())
+                        || reducer.adds_edges_beside_any_resolution()
+                }) {
+                    for target in reducer.extra_resolutions(&specifier, &from_path, ctx) {
+                        if !found.contains(&target) {
+                            found.push(target);
+                        }
                     }
-                    extra_cache
-                        .get(key_buf.as_str())
-                        .cloned()
-                        .unwrap_or_default()
                 }
-                None => Vec::new(),
+                extra_cache.insert(key_buf.clone(), found);
+            }
+            if !added_cache.contains_key(key_buf.as_str()) {
+                let mut found: Vec<FileId> = Vec::new();
+                for reducer in self.specifier_reducers.iter().filter(|reducer| {
+                    winner_name.as_deref() == Some(reducer.name())
+                        || reducer.adds_edges_beside_any_resolution()
+                }) {
+                    for target in reducer.added_resolutions(&specifier, &from_path, ctx) {
+                        if !found.contains(&target) {
+                            found.push(target);
+                        }
+                    }
+                }
+                added_cache.insert(key_buf.clone(), found);
+            }
+            let marks = run_marks.get(&from_file_id);
+            let is_run_token = marks.is_some_and(|marks| marks.tokens.contains(&specifier))
+                || is_run_script_specifier(&specifier, &from_path);
+            let mut extra_targets = if is_run_token {
+                Vec::new()
+            } else {
+                extra_cache
+                    .get(key_buf.as_str())
+                    .cloned()
+                    .unwrap_or_default()
             };
+            if let Some(root_target) =
+                root_target_of_dot_specifier(&specifier, &from_path, &resolution, ctx)
+            {
+                if !extra_targets.contains(&root_target) {
+                    extra_targets.push(root_target);
+                }
+            }
             let keeps_package_link = resolution == SpecifierResolution::Unresolved
                 && !extra_targets.is_empty()
                 && !is_relative_specifier(&specifier)
@@ -504,21 +637,100 @@ impl Pipeline {
                 }
                 other => other,
             };
-            if let SpecifierResolution::Resolved { file_id, .. } = &resolution {
-                extra_targets.retain(|target| target != file_id);
-                if let Some(runtime) = declaration_runtime_sibling(file_id.resolve(ctx.interner)) {
+            let resolution = match resolution {
+                unresolved @ (SpecifierResolution::Unresolved | SpecifierResolution::Skip)
+                    if is_run_token
+                        && marks.is_some_and(|marks| {
+                            marks.node.contains(&specifier)
+                                || marks.node.contains(&format!("{specifier}/"))
+                        }) =>
+                {
+                    let folder_only = !marks.is_some_and(|marks| marks.node.contains(&specifier));
+                    let path = specifier.replace("/./", "/");
+                    let path = if path == "." { "" } else { path.as_str() };
+                    let mut candidates = if folder_only {
+                        Vec::new()
+                    } else {
+                        node_extension_candidates(path)
+                    };
+                    let manifest = if path.is_empty() {
+                        "package.json".to_owned()
+                    } else {
+                        format!("{path}/package.json")
+                    };
+                    let main = ctx
+                        .vfs
+                        .read_to_string(&ctx.root.join(manifest))
+                        .ok()
+                        .and_then(|text| node_main_field(&text));
+                    if let Some(main) = main {
+                        candidates.extend(node_main_candidates(path, &main));
+                    }
+                    candidates.extend(node_index_candidates(path));
+                    candidates
+                        .iter()
+                        .map(|candidate| FileId::new(ctx.interner.intern(candidate)))
+                        .find(|candidate| ctx.graph.node(*candidate).is_some())
+                        .map_or(unresolved, |file_id| SpecifierResolution::Resolved {
+                            file_id,
+                        })
+                }
+                other => other,
+            };
+            let primary = match &resolution {
+                SpecifierResolution::Resolved { file_id, .. } => Some(*file_id),
+                _ => None,
+            };
+            if let Some(file_id) = primary {
+                extra_targets.retain(|target| *target != file_id);
+            }
+            if primary.is_some() || !extra_targets.is_empty() {
+                let loaded: Vec<String> = primary
+                    .into_iter()
+                    .chain(extra_targets.iter().copied())
+                    .map(|file_id| file_id.resolve(ctx.interner).to_owned())
+                    .collect();
+                let mut runtimes: Vec<String> = Vec::new();
+                for path in &loaded {
+                    runtimes.extend(declaration_runtime_sibling(path));
+                    if !names_javascript_extension(&specifier) {
+                        runtimes.extend(declaration_jsx_sibling(path));
+                    }
+                }
+                if primary.is_some() {
+                    runtimes.extend(loaded_javascript_files(
+                        &specifier, &from_path, &loaded[0], uses_jest,
+                    ));
+                }
+                if !is_relative_specifier(&specifier) {
+                    for path in loaded.iter().skip(usize::from(primary.is_some())) {
+                        runtimes.extend(siblings_of_resolved_file(path, uses_jest));
+                    }
+                }
+                for runtime in runtimes {
                     let exists = match ctx.file_set {
                         Some(set) => set.contains(&runtime),
                         None => ctx.vfs.is_file(&ctx.root.join(&runtime)),
                     };
                     if exists {
                         let runtime_id = FileId::new(ctx.interner.intern(&runtime));
-                        if !extra_targets.contains(&runtime_id) {
+                        if Some(runtime_id) != primary && !extra_targets.contains(&runtime_id) {
                             extra_targets.push(runtime_id);
                         }
                     }
                 }
             }
+            let added_targets: Vec<FileId> = if is_run_token {
+                Vec::new()
+            } else {
+                added_cache
+                    .get(key_buf.as_str())
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(|target| Some(*target) != primary && !extra_targets.contains(target))
+                    .collect()
+            };
             let kind = if is_dynamic {
                 EdgeKind::Dynamic
             } else if inline_kept {
@@ -542,15 +754,61 @@ impl Pipeline {
                         .add_file_to_external_edge(from_file_id, &package_name);
                 }
                 SpecifierResolution::Unresolved | SpecifierResolution::Skip => {
-                    let placeholder_id = FileId::new(ctx.interner.intern(&specifier));
-                    ctx.graph.add_edge(FileEdge {
-                        from: from_file_id,
-                        to: placeholder_id,
-                        is_type_only: erased_by_compiler,
-                        kind: EdgeKind::Unresolved,
-                        symbol_flow: symbol_flow.clone(),
-                        raw_specifier: Some(spec_id),
-                    });
+                    let named =
+                        is_run_token && marks.is_some_and(|marks| marks.named.contains(&specifier));
+                    let unknown_steps = marks
+                        .filter(|_| is_run_token)
+                        .and_then(|marks| marks.unknown_directory.get(&specifier));
+                    if named || unknown_steps.is_some() {
+                        let path = specifier.replace("/./", "/");
+                        let directories = repository_directories.get_or_insert_with(|| {
+                            ctx.graph
+                                .nodes_by_path()
+                                .flat_map(|node| {
+                                    let path = node.path.as_str();
+                                    path.match_indices('/')
+                                        .map(|(at, _)| path[..at].to_owned())
+                                        .collect::<Vec<_>>()
+                                })
+                                .collect()
+                        });
+                        let directory_exists = path
+                            .rsplit_once('/')
+                            .is_none_or(|(directory, _)| directories.contains(directory));
+                        if directory_exists && named {
+                            ctx.diagnostics.push(
+                                Diagnostic::new(
+                                    ErrorCode::MissingRunFile,
+                                    format!("{RUN_FILE_MISSING} {path}"),
+                                )
+                                .with_file(from_path.to_string_lossy().into_owned()),
+                            );
+                        }
+                        if directory_exists {
+                            for (step, directory) in unknown_steps.into_iter().flatten() {
+                                if warned_steps.insert((from_file_id, step.clone())) {
+                                    ctx.diagnostics.push(
+                                        Diagnostic::new(
+                                            ErrorCode::MissingRunFile,
+                                            format!("{RUN_DIRECTORY_UNKNOWN} {directory}"),
+                                        )
+                                        .with_file(from_path.to_string_lossy().into_owned()),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    if !is_run_token {
+                        let placeholder_id = FileId::new(ctx.interner.intern(&specifier));
+                        ctx.graph.add_edge(FileEdge {
+                            from: from_file_id,
+                            to: placeholder_id,
+                            is_type_only: erased_by_compiler,
+                            kind: EdgeKind::Unresolved,
+                            symbol_flow: symbol_flow.clone(),
+                            raw_specifier: Some(spec_id),
+                        });
+                    }
 
                     let provision_is_off = ctx.config.is_some_and(|config| {
                         is_relative_specifier(&specifier) && !config.resolve.file_relative
@@ -577,7 +835,10 @@ impl Pipeline {
                         }
 
                         ctx.diagnostics.push(diag);
-                    } else if let Some(reason) = unresolved_reason(&specifier, ctx.topology) {
+                    } else if let Some(reason) = unresolved_reason(&specifier, ctx.topology)
+                        .filter(|_| !is_run_token)
+                        .filter(|_| !is_stylesheet_package_import(&from_path, &specifier))
+                    {
                         let site = ImportSite {
                             file: &from_path,
                             specifier: &specifier,
@@ -601,7 +862,7 @@ impl Pipeline {
                 });
             }
 
-            for target in extra_targets {
+            for target in extra_targets.into_iter().chain(added_targets) {
                 ctx.graph.add_edge(FileEdge {
                     from: from_file_id,
                     to: target,
@@ -757,6 +1018,186 @@ fn declaration_runtime_sibling(path: &str) -> Option<String> {
             path.strip_suffix(declaration)
                 .map(|stem| format!("{stem}{runtime}"))
         })
+}
+
+fn declaration_jsx_sibling(path: &str) -> Option<String> {
+    path.strip_suffix(".d.ts").map(|stem| format!("{stem}.jsx"))
+}
+
+const JAVASCRIPT_EXTENSIONS: [&str; 4] = [".js", ".jsx", ".mjs", ".cjs"];
+
+fn names_javascript_extension(specifier: &str) -> bool {
+    let path = specifier
+        .find(['?', '#'])
+        .map_or(specifier, |at| &specifier[..at]);
+    JAVASCRIPT_EXTENSIONS
+        .iter()
+        .any(|extension| path.ends_with(extension))
+}
+
+const SCRIPT_EXTENSIONS: [&str; 9] = [
+    ".d.ts", ".mjs", ".js", ".cjs", ".mts", ".cts", ".ts", ".jsx", ".tsx",
+];
+
+const LOADER_SCRIPT_ORDERS: [&[&str]; 3] = [
+    &[".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx"],
+    &[".js"],
+    &[".ts", ".tsx", ".d.ts", ".js", ".jsx"],
+];
+
+const JEST_SCRIPT_ORDER: &[&str] = &[".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx"];
+
+fn script_orders(jest: bool) -> impl Iterator<Item = &'static [&'static str]> {
+    LOADER_SCRIPT_ORDERS
+        .into_iter()
+        .chain(jest.then_some(JEST_SCRIPT_ORDER))
+}
+
+const JEST_RUNNER_PACKAGES: [&str; 6] = [
+    "react-scripts",
+    "@craco/craco",
+    "@nx/jest",
+    "@swc/jest",
+    "@angular-builders/jest",
+    "@react-native/jest-preset",
+];
+
+fn names_jest(name: &str) -> bool {
+    JEST_RUNNER_PACKAGES.contains(&name)
+        || name == "jest"
+        || name.starts_with("jest-")
+        || name.starts_with("@jest/")
+        || name.ends_with("-jest")
+}
+
+fn manifest_uses_jest(text: &str) -> bool {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let Ok(serde_json::Value::Object(manifest)) = serde_json::from_str::<serde_json::Value>(text)
+    else {
+        return false;
+    };
+    manifest.contains_key("jest")
+        || [
+            "dependencies",
+            "devDependencies",
+            "peerDependencies",
+            "optionalDependencies",
+        ]
+        .iter()
+        .filter_map(|section| manifest.get(*section)?.as_object())
+        .any(|section| {
+            soll_core::json::sorted_entries(section)
+                .iter()
+                .any(|(name, _)| names_jest(name))
+        })
+}
+
+fn repository_uses_jest(ctx: &ReducerContext<'_>) -> bool {
+    let is_config = |path: &str| {
+        path.rsplit('/')
+            .next()
+            .is_some_and(|name| name.starts_with("jest.config."))
+    };
+    let reads_jest = |path: &str| {
+        ctx.vfs
+            .read_to_string(&ctx.root.join(path))
+            .is_ok_and(|text| manifest_uses_jest(&text))
+    };
+    match ctx.file_set {
+        Some(set) => {
+            let outside_packages = |path: &&String| {
+                !path.starts_with("node_modules/") && !path.contains("/node_modules/")
+            };
+            set.iter().filter(outside_packages).any(|path| {
+                is_config(path)
+                    || ((path == "package.json" || path.ends_with("/package.json"))
+                        && reads_jest(path))
+            })
+        }
+        None => {
+            reads_jest("package.json")
+                || ["js", "ts", "mjs", "cjs", "json"].iter().any(|extension| {
+                    ctx.vfs
+                        .is_file(&ctx.root.join(format!("jest.config.{extension}")))
+                })
+        }
+    }
+}
+
+fn loader_can_take_before(sibling: &str, resolved: &str, jest: bool) -> bool {
+    script_orders(jest).any(|order| {
+        let rank = |extension| order.iter().position(|e| *e == extension);
+        match (rank(sibling), rank(resolved)) {
+            (Some(sibling), Some(resolved)) => sibling < resolved,
+            (Some(_), None) => true,
+            _ => false,
+        }
+    })
+}
+
+fn loaded_javascript_files(
+    specifier: &str,
+    importer: &Path,
+    resolved: &str,
+    jest: bool,
+) -> Vec<String> {
+    let path = specifier
+        .find(['?', '#'])
+        .map_or(specifier, |at| &specifier[..at]);
+    let Some(base) = resolve_relative_base(path, importer) else {
+        return siblings_of_resolved_file(resolved, jest);
+    };
+    if JAVASCRIPT_EXTENSIONS
+        .iter()
+        .any(|extension| path.ends_with(extension))
+    {
+        return vec![base];
+    }
+    let folder = match base.trim_end_matches('/') {
+        "." => "",
+        folder => folder,
+    };
+    let index = if folder.is_empty() {
+        "index".to_owned()
+    } else {
+        format!("{folder}/index")
+    };
+    let candidates = if base.ends_with('/') || folder.is_empty() {
+        vec![index]
+    } else {
+        vec![base, index]
+    };
+    let Some((stem, extension)) = candidates.into_iter().find_map(|stem| {
+        let extension = resolved.strip_prefix(stem.as_str())?.to_owned();
+        script_orders(jest)
+            .any(|order| order.contains(&extension.as_str()))
+            .then_some((stem, extension))
+    }) else {
+        return Vec::new();
+    };
+    siblings_with_stem(&stem, &extension, jest)
+}
+
+fn siblings_with_stem(stem: &str, extension: &str, jest: bool) -> Vec<String> {
+    SCRIPT_EXTENSIONS
+        .into_iter()
+        .filter(|sibling| loader_can_take_before(sibling, extension, jest))
+        .map(|sibling| format!("{stem}{sibling}"))
+        .collect()
+}
+
+fn siblings_of_resolved_file(resolved: &str, jest: bool) -> Vec<String> {
+    if resolved.contains("node_modules/") {
+        return Vec::new();
+    }
+    SCRIPT_EXTENSIONS
+        .into_iter()
+        .find_map(|extension| {
+            resolved
+                .strip_suffix(extension)
+                .map(|stem| siblings_with_stem(stem, extension, jest))
+        })
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

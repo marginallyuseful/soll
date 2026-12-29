@@ -58,11 +58,17 @@ pub mod read_inputs;
 /// Shared file-relative resolution utilities used by multiple reducers.
 pub mod resolve_utils;
 /// Rust module-path import resolution.
+pub mod root_dirs;
 pub mod rust;
 /// Import edges for the files that a Rust file pulls in with an include macro.
 pub mod rust_include_edges;
+pub mod rust_path_edges;
 /// Nextest filter expression enrichment for Rust test files.
 pub mod rust_test_filter;
+/// Edges from a Sass or Less file to the files that its load rules name.
+pub mod stylesheet_loads;
+pub mod symlink_folders;
+pub mod symlink_targets;
 /// TypeScript module resolution, replayed with oxc_resolver.
 pub mod ts_replay;
 /// Tsconfig dependency graph wiring — adds source→tsconfig and

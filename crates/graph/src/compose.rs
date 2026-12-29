@@ -4,6 +4,8 @@
 //! [`PluginReducers`], conditionally including core reducers based on config
 //! flags and appending plugin-contributed reducers from the plugin collection.
 
+use std::sync::Arc;
+
 use soll_core::config::SollConfig;
 
 use crate::reducer::builtins::barrel_classifier::BarrelClassifierReducer;
@@ -21,7 +23,11 @@ use crate::reducer::builtins::package_imports::PackageImportsReducer;
 use crate::reducer::builtins::package_manager::PackageManagerReducer;
 use crate::reducer::builtins::package_node::PackageNodeReducer;
 use crate::reducer::builtins::playwright_config::PlaywrightConfigReducer;
-use crate::reducer::builtins::ts_replay::TsReplayReducer;
+use crate::reducer::builtins::root_dirs::RootDirsReducer;
+use crate::reducer::builtins::stylesheet_loads::StylesheetLoadEdgeReducer;
+use crate::reducer::builtins::symlink_folders::SymlinkFolderEdgeReducer;
+use crate::reducer::builtins::symlink_targets::SymlinkTargetEdgeReducer;
+use crate::reducer::builtins::ts_replay::{SharedReplay, TsReplayReducer};
 use crate::reducer::builtins::tsconfig_dep::TsconfigDepReducer;
 use crate::reducer::builtins::vite_config::ViteConfigReducer;
 use crate::reducer::builtins::workspace::WorkspaceReducer;
@@ -50,9 +56,11 @@ use crate::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 /// 7. Core: WorkspaceReducer (if workspaces) — Skip-on-miss
 /// 8. Core: TsconfigDepReducer and PackageNodeReducer (always)
 /// 9. Core: ExternalFallbackReducer (always) — tail; classifies any remaining
-///    bare specifier as an unresolved workspace import or as external
+///    bare specifier as an unresolved workspace import or as external.
+///    SymlinkFolderEdgeReducer (always) follows, before the graph reducers
 /// 10. Graph reducers (Jest/Vitest/Bun config wiring)
 ///     10b. Core: BundlerReducer (if bundler), BrowserTestReducer (if browser-test)
+///     10c. Core: SymlinkTargetEdgeReducer (always)
 /// 11. Core: BarrelClassifierReducer (if barrels)
 /// 12. Enrichment reducers (RustTestFilter)
 pub struct PluginReducers {
@@ -104,9 +112,11 @@ impl PluginReducers {
 /// 8. Core: TsconfigDepReducer and PackageNodeReducer (always)
 /// 9. Core: ExternalFallbackReducer (always) — tail; any bare specifier still
 ///    unresolved at this point stays unresolved if it names a workspace
-///    package, and is classified as external otherwise
+///    package, and is classified as external otherwise. SymlinkFolderEdgeReducer
+///    (always) follows, before the plugin graph reducers
 /// 10. Plugin graph reducers (Jest/Vitest/Bun config wiring)
 ///     10b. Core: BundlerReducer (if bundler), BrowserTestReducer (if browser-test)
+///     10c. Core: SymlinkTargetEdgeReducer (always)
 /// 11. Core: BarrelClassifierReducer (if barrels)
 /// 12. Plugin enrichment reducers (RustTestFilter)
 pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeline {
@@ -118,6 +128,7 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
     }
 
     // 2. Core: ExactMatchReducer (always present).
+    let replay = Arc::new(SharedReplay::default());
     p = p.add_specifier_reducer(ExactMatchReducer);
 
     let (late_for_scripts, late_for_others): (Vec<_>, Vec<_>) = reducers
@@ -128,7 +139,7 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
     for reducer in late_for_scripts {
         p = p.add_specifier_reducer(reducer);
     }
-    p = p.add_specifier_reducer(TsReplayReducer::new());
+    p = p.add_specifier_reducer(TsReplayReducer::sharing(Arc::clone(&replay)));
 
     // 4-5. Core: file-relative and package-manager reducers.
     if config.resolve.file_relative {
@@ -136,6 +147,7 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
     }
     p = p.add_specifier_reducer(CompiledOutputReducer::new());
     p = p.add_specifier_reducer(BuildOutputReducer::new());
+    p = p.add_specifier_reducer(RootDirsReducer::sharing(Arc::clone(&replay)));
     if config.resolve.file_relative {
         p = p.add_specifier_reducer(ExtensionProbeReducer::new());
     }
@@ -159,12 +171,15 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
     // changes propagate through the affected-set BFS.
     p = p.add_graph_reducer(TsconfigDepReducer::new());
     p = p.add_graph_reducer(PackageNodeReducer::new());
+    p = p.add_graph_reducer(StylesheetLoadEdgeReducer::new());
 
     // 9. Tail reducer that classifies any remaining bare specifier.
     // Always present so genuine third-party imports are still reported as
     // External even when WorkspaceReducer / PackageManagerReducer are off
     // (or skipped a particular specifier).
     p = p.add_specifier_reducer(ExternalFallbackReducer::new());
+
+    p = p.add_graph_reducer(SymlinkFolderEdgeReducer::sharing(Arc::clone(&replay)));
 
     // 10. Plugin graph reducers.
     for reducer in reducers.graph_reducers {
@@ -182,8 +197,9 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
     }
     if config.analysis.browser_test {
         p = p.add_graph_reducer(BrowserTestReducer::new());
-        p = p.add_graph_reducer(PlaywrightConfigReducer::new());
     }
+    p = p.add_graph_reducer(PlaywrightConfigReducer::new());
+    p = p.add_graph_reducer(SymlinkTargetEdgeReducer::new());
 
     // 11. Core: BarrelClassifierReducer (conditional).
     if config.analysis.barrels {

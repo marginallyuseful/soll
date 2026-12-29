@@ -439,4 +439,31 @@ mod rust_cross_crate {
             PathBuf::from("/repo/crates/test_helpers/src/lib.rs")
         );
     }
+
+    // A raw name is the same crate: `r#soll_core` resolves like `soll_core`.
+    #[test]
+    fn a_raw_crate_name_resolves_to_the_workspace_crate() {
+        let mut vfs = MemoryFs::new();
+        vfs.add_file("/repo/crates/core/src/lib.rs", "pub struct FileId;");
+        let mut workspace = HashMap::new();
+        workspace.insert("soll_core".to_string(), PathBuf::from("/repo/crates/core"));
+        let resolver = make_resolver_with_workspace(workspace, DepScope::Prod);
+        let mut interner = Interner::new();
+        for kind in [RustImportKind::ExternCrate, RustImportKind::ExternCrateDecl] {
+            let result = resolver
+                .resolve_with_kind(
+                    "r#soll_core::FileId",
+                    Path::new("/repo/crates/my_crate/src/lib.rs"),
+                    kind,
+                    None,
+                    &mut interner,
+                    &vfs,
+                )
+                .expect("should resolve to workspace source");
+            assert_eq!(
+                source_path(result),
+                PathBuf::from("/repo/crates/core/src/lib.rs")
+            );
+        }
+    }
 }

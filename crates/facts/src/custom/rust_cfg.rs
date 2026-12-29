@@ -172,7 +172,7 @@ fn has_cfg_test_attribute(nodes: &[tree_sitter::Node<'_>], idx: usize, source: &
 /// form triggers inheritance; compound conditions like `#[cfg(all(test, ...))]`
 /// are not handled.
 fn is_cfg_test(text: &str) -> bool {
-    text.trim() == "#[cfg(test)]"
+    text.trim().replace("r#", "") == "#[cfg(test)]"
 }
 
 /// Walks all `use_declaration` nodes inside a `declaration_list` (mod body)
