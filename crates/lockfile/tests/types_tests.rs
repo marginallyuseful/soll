@@ -34,6 +34,7 @@ fn lockfile_types_package_snapshot_construction() {
         version: "18.3.0".to_string(),
         integrity: Some("sha512-abc123".to_string()),
         resolved_deps: deps,
+        pinned_deps: Default::default(),
     };
 
     assert_eq!(snap.name, "react");
@@ -50,6 +51,7 @@ fn lockfile_types_package_snapshot_no_integrity() {
         version: "1.0.0".to_string(),
         integrity: None,
         resolved_deps: BTreeMap::new(),
+        pinned_deps: Default::default(),
     };
     assert!(snap.integrity.is_none());
 }
@@ -62,12 +64,14 @@ fn lockfile_types_package_snapshot_equality() {
         version: "1.0.0".to_string(),
         integrity: None,
         resolved_deps: BTreeMap::new(),
+        pinned_deps: Default::default(),
     };
     let b = PackageSnapshot {
         name: "a".to_string(),
         version: "1.0.0".to_string(),
         integrity: None,
         resolved_deps: BTreeMap::new(),
+        pinned_deps: Default::default(),
     };
     assert_eq!(a, b);
 }
@@ -83,6 +87,7 @@ fn lockfile_types_parsed_lockfile_construction() {
             version: "4.17.21".to_string(),
             integrity: None,
             resolved_deps: BTreeMap::new(),
+            pinned_deps: Default::default(),
         },
     );
 

@@ -38,7 +38,8 @@ pub const IMPORT_MARK: &str = "import:";
 ///
 /// Rules that load a file:
 /// - `@use`, `@forward` and `@include meta.load-css(...)` with a quoted literal (SCSS).
-///   The `meta` namespace can have any name. A computed argument gives no specifier.
+///   The `meta` namespace can have any name, and `load_css` is the same mixin.
+///   The literal can have the label `$url:`. A computed argument gives no specifier.
 /// - `@import` of one or more quoted strings (SCSS, with [`IMPORT_MARK`] before each),
 ///   or of one quoted string or `url(...)` (Less, with the options `reference`, `less`, `css`, `inline`).
 ///
@@ -127,12 +128,12 @@ impl<'s> Scanner<'s> {
         let mut at = self.trivia(from);
         let (name, end) = self.identifier(at);
         at = end;
-        if name != "load-css" {
+        if !is_load_css(name) {
             if self.at(at) != Some(b'.') {
                 return at;
             }
             let (member, end) = self.identifier(at + 1);
-            if member != "load-css" {
+            if !is_load_css(member) {
                 return end;
             }
             at = end;
@@ -142,6 +143,17 @@ impl<'s> Scanner<'s> {
             return at;
         }
         at = self.trivia(at + 1);
+        if self.at(at) == Some(b'$') {
+            let (label, end) = self.identifier(at + 1);
+            if label != "url" {
+                return end;
+            }
+            at = self.trivia(end);
+            if self.at(at) != Some(b':') {
+                return at;
+            }
+            at = self.trivia(at + 1);
+        }
         if !matches!(self.at(at), Some(b'"' | b'\'')) {
             return at;
         }
@@ -324,6 +336,10 @@ impl<'s> Scanner<'s> {
     }
 }
 
+fn is_load_css(name: &str) -> bool {
+    name.len() == "load-css".len() && name.replace('_', "-") == "load-css"
+}
+
 fn is_identifier_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'
 }
@@ -437,6 +453,22 @@ mod tests {
             .b { @include load-css('three'); @include meta.load-css($name); }\n\
             .c { @include meta.load-css('four' + $x); @include meta.load-css('#{$y}'); }\n";
         assert_eq!(loads(source, Dialect::Scss), ["one", "two", "three"]);
+    }
+
+    #[test]
+    fn a_load_css_with_a_url_label_or_an_underscore_gives_a_specifier() {
+        let source = "@include meta.load-css($url: 'one');\n\
+            @include meta.load_css('two');\n\
+            @include meta.load_css( $url /* c */ : /* c */ \"three\", $with: (a: 1));\n\
+            @include load_css($url: 'four');\n\
+            @include meta.load-css($with: (a: 1), $url: 'five');\n\
+            @include meta.load-css($other: 'six');\n\
+            @include meta.load-css($url: $name);\n\
+            @include meta.load-css($url 'seven');\n";
+        assert_eq!(
+            loads(source, Dialect::Scss),
+            ["one", "two", "three", "four"]
+        );
     }
 
     #[test]

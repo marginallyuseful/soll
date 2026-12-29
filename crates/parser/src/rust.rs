@@ -308,10 +308,10 @@ impl LanguageParser for RustParser {
                         let name = child
                             .child_by_field_name("name")
                             .and_then(|node| node.utf8_text(source_bytes).ok());
-                        if let (Some(name), None) =
-                            (name, find_path_override(&attrs, source_bytes, false))
+                        if let Some(segment) =
+                            name.and_then(|name| inline_segment(name, &attrs, source_bytes))
                         {
-                            for nested in inline_mod_declarations(body, name, source_bytes) {
+                            for nested in inline_mod_declarations(body, &segment, source_bytes) {
                                 rust_kinds.insert(
                                     nested.specifier.clone(),
                                     RustKind::ModDeclaration.as_str().to_owned(),
@@ -517,10 +517,11 @@ fn inline_mod_declarations(
             };
             let attrs = outer_attributes(&items, idx);
             match item.child_by_field_name("body") {
-                Some(inner) if find_path_override(&attrs, source, false).is_none() => {
-                    pending.push((inner, format!("{block_prefix}::{name}")));
+                Some(inner) => {
+                    if let Some(segment) = inline_segment(name, &attrs, source) {
+                        pending.push((inner, format!("{block_prefix}::{segment}")));
+                    }
                 }
-                Some(_) => {}
                 None => found.push(NestedModDeclaration {
                     specifier: nested_mod_specifier(&block_prefix, name),
                     path_overrides: path_override_entries(&attrs, source),
@@ -613,7 +614,7 @@ fn find_cfg_condition(attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Option<
             Ok(t) => t,
             Err(_) => continue,
         };
-        if name_text != "cfg" {
+        if unraw(name_text) != "cfg" {
             continue;
         }
 
@@ -664,16 +665,8 @@ fn find_path_override(
             attr_node.children(&mut cur).collect()
         };
 
-        // First child of attribute is the identifier ("path").
-        let name_node = match attr_children.first() {
-            Some(n) => n,
-            None => continue,
-        };
-        let name_text = match name_node.utf8_text(source) {
-            Ok(t) => t,
-            Err(_) => continue,
-        };
-        if name_text != "path" {
+        // The first token of the attribute is the identifier ("path").
+        if attribute_name(&attr_children, source) != Some("path") {
             continue;
         }
 
@@ -726,6 +719,137 @@ fn path_override_entries(attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Vec<
     entries
 }
 
+/// The text of a node from its leaf tokens, so that spaces, newlines and comments do not count.
+pub fn leaf_text(node: tree_sitter::Node<'_>, source: &[u8]) -> Option<String> {
+    let mut leaves = Vec::new();
+    let mut stack = vec![node];
+    while let Some(node) = stack.pop() {
+        if is_comment(&node) {
+            continue;
+        }
+        if node.child_count() == 0 {
+            leaves.push(node.utf8_text(source).ok()?);
+            continue;
+        }
+        let mut cursor = node.walk();
+        let children: Vec<tree_sitter::Node<'_>> = node.children(&mut cursor).collect();
+        stack.extend(children.into_iter().rev());
+    }
+    Some(leaves.concat())
+}
+
+/// An identifier without its raw prefix: `r#cfg_attr` and `cfg_attr` name the same thing.
+pub fn unraw(text: &str) -> &str {
+    text.strip_prefix("r#").unwrap_or(text)
+}
+
+/// The name of an attribute, read from its first token. Comments and `r#` do not count.
+fn attribute_name<'s>(children: &[tree_sitter::Node<'_>], source: &'s [u8]) -> Option<&'s str> {
+    let name = children.iter().find(|node| !is_comment(node))?;
+    Some(unraw(name.utf8_text(source).ok()?))
+}
+
+fn is_comment(node: &tree_sitter::Node<'_>) -> bool {
+    node.kind().ends_with("comment")
+}
+
+/// What an outer attribute says about the path of a module, read from its tokens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathAttribute {
+    /// The attribute does not set a path.
+    None,
+    /// `#[path = "..."]`.
+    Path,
+    /// `#[cfg_attr(<cfg>, path = "...")]`, also nested, or an attribute that did not parse.
+    CfgAttrPath,
+    /// A `cfg_attr` nested deeper than the reader follows. It can hold a path.
+    TooDeep,
+}
+
+const CFG_ATTR_DEPTH: usize = 8;
+
+/// Reads an `attribute_item` from its syntax nodes, so that spaces, newlines and comments
+/// between the tokens do not change the result. An attribute with a syntax error is a
+/// `CfgAttrPath`, the wide answer.
+pub fn path_attribute(attr_item: tree_sitter::Node<'_>, source: &[u8]) -> PathAttribute {
+    let mut item_cursor = attr_item.walk();
+    let attribute = attr_item
+        .children(&mut item_cursor)
+        .find(|node| node.kind() == "attribute");
+    let Some(attribute) = attribute else {
+        return if attr_item.has_error() {
+            PathAttribute::CfgAttrPath
+        } else {
+            PathAttribute::None
+        };
+    };
+    let mut attribute_cursor = attribute.walk();
+    let children: Vec<tree_sitter::Node<'_>> = attribute.children(&mut attribute_cursor).collect();
+    let fallback = if attr_item.has_error() {
+        PathAttribute::CfgAttrPath
+    } else {
+        PathAttribute::None
+    };
+    match attribute_name(&children, source) {
+        Some("path") if children.iter().any(|node| node.kind() == "=") => PathAttribute::Path,
+        Some("cfg_attr") => {
+            let tree = children.iter().find(|node| node.kind() == "token_tree");
+            match tree.map(|tree| cfg_attr_path_entries(*tree, source, 0)) {
+                Some(Some(entries)) if entries.is_empty() => fallback,
+                Some(Some(_)) => PathAttribute::CfgAttrPath,
+                Some(None) => PathAttribute::TooDeep,
+                None => fallback,
+            }
+        }
+        _ => fallback,
+    }
+}
+
+/// The paths of the `path = "..."` entries of a `cfg_attr` token tree, also of nested `cfg_attr`.
+///
+/// An entry that names `path` but not a string literal gives an empty string, which is not
+/// followed. `None` means that the nesting is too deep to read.
+fn cfg_attr_path_entries(
+    tree: tree_sitter::Node<'_>,
+    source: &[u8],
+    depth: usize,
+) -> Option<Vec<String>> {
+    if depth > CFG_ATTR_DEPTH {
+        return None;
+    }
+    let mut cursor = tree.walk();
+    let tokens: Vec<tree_sitter::Node<'_>> = tree
+        .children(&mut cursor)
+        .filter(|node| !is_comment(node))
+        .collect();
+    let text = |node: &tree_sitter::Node<'_>| node.utf8_text(source).ok();
+    let comma = tokens.iter().position(|token| text(token) == Some(","))?;
+    let mut paths = Vec::new();
+    for window in tokens[comma + 1..].windows(3) {
+        let [name, equals, value] = window else {
+            continue;
+        };
+        if is_path_name(name, source) && text(equals) == Some("=") {
+            let path = match value.kind() {
+                "raw_string_literal" => raw_string_value(*value, source),
+                "string_literal" => text(value).map(|raw| raw.trim_matches('"').to_owned()),
+                _ => Some(String::new()),
+            };
+            paths.extend(path);
+        }
+    }
+    for window in tokens[comma + 1..].windows(2) {
+        if text(&window[0]).map(unraw) == Some("cfg_attr") && window[1].kind() == "token_tree" {
+            paths.extend(cfg_attr_path_entries(window[1], source, depth + 1)?);
+        }
+    }
+    Some(paths)
+}
+
+fn is_path_name(node: &tree_sitter::Node<'_>, source: &[u8]) -> bool {
+    node.utf8_text(source).ok().map(unraw) == Some("path")
+}
+
 fn cfg_attr_paths(attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Vec<String> {
     let mut paths = Vec::new();
     for attr_item in attrs {
@@ -739,45 +863,14 @@ fn cfg_attr_paths(attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Vec<String>
         let mut attribute_cursor = attribute.walk();
         let children: Vec<tree_sitter::Node<'_>> =
             attribute.children(&mut attribute_cursor).collect();
-        let is_cfg_attr = children
-            .first()
-            .is_some_and(|name| name.utf8_text(source).ok() == Some("cfg_attr"));
-        if !is_cfg_attr {
+        if attribute_name(&children, source) != Some("cfg_attr") {
             continue;
         }
         let Some(tree) = children.iter().find(|node| node.kind() == "token_tree") else {
             continue;
         };
-        let mut tree_cursor = tree.walk();
-        let tokens: Vec<tree_sitter::Node<'_>> = tree.children(&mut tree_cursor).collect();
-        let Some(comma) = tokens
-            .iter()
-            .position(|token| token.utf8_text(source).ok() == Some(","))
-        else {
-            continue;
-        };
-        for window in tokens[comma + 1..].windows(3) {
-            let [name, equals, value] = window else {
-                continue;
-            };
-            let is_path_key = name.utf8_text(source).ok() == Some("path")
-                && equals.utf8_text(source).ok() == Some("=")
-                && matches!(value.kind(), "string_literal" | "raw_string_literal");
-            if !is_path_key {
-                continue;
-            }
-            let path = if value.kind() == "raw_string_literal" {
-                raw_string_value(*value, source)
-            } else {
-                value
-                    .utf8_text(source)
-                    .ok()
-                    .map(|raw| raw.trim_matches('"').to_owned())
-            };
-            if let Some(path) = path.filter(|path| !path.is_empty()) {
-                paths.push(path);
-            }
-        }
+        let entries = cfg_attr_path_entries(*tree, source, 0).unwrap_or_default();
+        paths.extend(entries.into_iter().filter(|path| !path.is_empty()));
     }
     paths
 }
@@ -869,11 +962,10 @@ fn extract_use_node<'tree>(
 
             // Build the new accumulated prefix by concatenating the parent
             // prefix with the text of the path node.
-            let path_text = match path_node.utf8_text(source) {
-                Ok(t) => t,
-                Err(_) => return Vec::new(),
+            let Some(path_text) = leaf_text(path_node, source) else {
+                return Vec::new();
             };
-            let new_prefix = build_prefix(prefix, path_text);
+            let new_prefix = build_prefix(prefix, &path_text);
 
             return vec![(list_node, new_prefix)];
         }
@@ -975,11 +1067,10 @@ fn extract_use_node<'tree>(
 
         "scoped_identifier" => {
             // Multi-segment path leaf (e.g. `utils::helper`, `collections::HashMap`).
-            let path_text = match node.utf8_text(source) {
-                Ok(t) => t,
-                Err(_) => return Vec::new(),
+            let Some(path_text) = leaf_text(*node, source) else {
+                return Vec::new();
             };
-            let full_path = build_prefix(prefix, path_text);
+            let full_path = build_prefix(prefix, &path_text);
             let (kind, specifier_str) = classify_and_strip(&full_path);
             record_use_kind(rust_kinds, specifier_str, kind);
             let specifier = ModuleSpecifier::new(interner.intern(specifier_str));
@@ -1012,15 +1103,14 @@ fn extract_use_node<'tree>(
                 Ok(t) => t,
                 Err(_) => return Vec::new(),
             };
-            let path_text = match path_node.utf8_text(source) {
-                Ok(t) => t,
-                Err(_) => return Vec::new(),
+            let Some(path_text) = leaf_text(path_node, source) else {
+                return Vec::new();
             };
 
             // The last segment of the path is the imported symbol name.
-            let imported_name = last_segment(path_text);
+            let imported_name = last_segment(&path_text);
 
-            let full_path = build_prefix(prefix, path_text);
+            let full_path = build_prefix(prefix, &path_text);
             let (kind, specifier_str) = classify_and_strip(&full_path);
 
             record_use_kind(rust_kinds, specifier_str, kind);
@@ -1064,9 +1154,10 @@ fn build_wildcard_path(node: &tree_sitter::Node<'_>, source: &[u8]) -> String {
     for child in node.children(&mut cursor) {
         match child.kind() {
             "::" | "*" => continue,
+            kind if kind.ends_with("comment") => continue,
             _ => {
-                if let Ok(text) = child.utf8_text(source) {
-                    return text.to_owned();
+                if let Some(text) = leaf_text(child, source) {
+                    return text;
                 }
             }
         }
@@ -1089,6 +1180,24 @@ fn build_prefix(prefix: &str, segment: &str) -> String {
 pub const GLOB_SPECIFIER_SUFFIX: &str = "::*";
 
 pub const NESTED_MOD_SPECIFIER_PREFIX: &str = "mod ";
+
+pub const INLINE_PATH_MARKER: char = '@';
+
+fn inline_segment(name: &str, attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Option<String> {
+    match find_path_override(attrs, source, true) {
+        None => Some(name.to_owned()),
+        Some(path) if !path.contains("::") => Some(format!("{name}{INLINE_PATH_MARKER}{path}")),
+        Some(_) if find_path_override(attrs, source, false).is_some() => None,
+        Some(_) => Some(name.to_owned()),
+    }
+}
+
+pub fn inline_segment_parts(segment: &str) -> (&str, Option<&str>) {
+    match segment.split_once(INLINE_PATH_MARKER) {
+        Some((name, path)) => (name, Some(path)),
+        None => (segment, None),
+    }
+}
 
 fn nested_mod_specifier(inline_modules: &str, name: &str) -> String {
     format!("{NESTED_MOD_SPECIFIER_PREFIX}{inline_modules}::{name}")

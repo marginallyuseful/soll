@@ -133,11 +133,14 @@ fn merge_config_with_an_object_without_include_keeps_the_other_include() {
 }
 
 #[test]
-fn include_that_is_not_static_gives_the_default_include() {
+fn include_ternary_gives_the_patterns_of_both_branches_and_the_default_include() {
     let include = includes(
-        "export default defineConfig(({ mode }) => ({ test: { include: mode === 'int' ? ['**/*.int.ts'] : ['**/*.test.ts'] } }));",
+        "export default defineConfig(({ mode }) => ({ test: { include: mode === 'int' ? ['**/*.int.ts'] : ['**/*.unit.ts'] } }));",
     );
-    assert_eq!(include, default_include());
+    assert_contains(&include, &["**/*.int.ts", "**/*.unit.ts"]);
+    for pattern in default_include() {
+        assert!(include.contains(&pattern), "{include:?}");
+    }
 }
 
 #[test]

@@ -1904,10 +1904,13 @@ fn rust_use_of_a_crate_path_in_an_item_macro_selects_the_test_for_a_change_of_th
 }
 
 #[test]
-fn rust_use_of_a_crate_relative_path_in_an_item_macro_does_not_select_the_unit_file() {
-    assert_change_selects_neither_task(
+fn rust_use_of_a_crate_relative_path_in_an_item_macro_selects_the_unit_file() {
+    assert_change_selects_both_tasks(
         &[
-            ("appa/src/lib.rs", "pub mod a;\npub mod helper;\nmod unit;\n"),
+            (
+                "appa/src/lib.rs",
+                "pub mod a;\npub mod helper;\nmod unit;\n",
+            ),
             (
                 "appa/src/unit.rs",
                 "cfg_x! {\n    use crate::a::f;\n}\n\n#[test]\nfn t() {\n    assert_eq!(f(), 3);\n}\n",
@@ -1947,6 +1950,20 @@ fn assert_change_selects_neither_task(overrides: &[(&str, &str)], changed: &str,
     );
 }
 
+fn assert_change_selects_both_tasks(overrides: &[(&str, &str)], changed: &str, file: &str) {
+    let repo = workspace(overrides);
+    let default_task = selection(repo.path(), changed);
+    let test_task = task_selection(repo.path(), changed);
+    assert!(
+        default_task.contains(file),
+        "default task: change of {changed} must select {file}, selected: {default_task:?}"
+    );
+    assert!(
+        test_task.contains(file),
+        "test task: change of {changed} must select {file}, selected: {test_task:?}"
+    );
+}
+
 #[test]
 fn rust_path_in_a_macro_keeps_the_edge_of_main_when_another_reducer_resolves_the_import() {
     let files = [
@@ -1972,4 +1989,1169 @@ fn rust_path_in_a_macro_keeps_the_edge_of_main_when_another_reducer_resolves_the
             );
         }
     }
+}
+
+const SUITE_USER_WITH_USE: &str = "use crate::helper::h;\n\n#[test]\nfn t() {\n    h();\n}\n";
+const SUITE_USER_WITH_PATH: &str = "#[test]\nfn t() {\n    crate::helper::h();\n}\n";
+const SUITE_HELPER: &str = "pub fn h() {}\n";
+
+fn suite(dir: &str, user: &'static str) -> Vec<(String, &'static str)> {
+    vec![
+        (format!("{dir}/main.rs"), "mod helper;\nmod user;\n"),
+        (format!("{dir}/helper.rs"), SUITE_HELPER),
+        (format!("{dir}/user.rs"), user),
+    ]
+}
+
+fn with_files<'a>(files: &'a [(String, &'static str)]) -> Vec<(&'a str, &'a str)> {
+    files
+        .iter()
+        .map(|(path, content)| (path.as_str(), *content))
+        .collect()
+}
+
+const HUB_FILES: [(&str, &str); 5] = [
+    (
+        "appa/src/lib.rs",
+        "pub mod a;\npub mod helper;\npub mod hub;\nmod unit;\n",
+    ),
+    (
+        "appa/src/hub/mod.rs",
+        "mod left;\nmod right;\npub use self::left::L;\npub use self::right::R;\npub struct D;\n",
+    ),
+    ("appa/src/hub/left.rs", "pub struct L;\n"),
+    ("appa/src/hub/right.rs", "pub struct R;\n"),
+    ("appa/src/unit.rs", ""),
+];
+
+const WRAPPED_USE: &str = "macro_rules! wrap {\n    ($($i:item)*) => { $($i)* };\n}\n\nwrap! {\n    use crate::hub::L;\n}\n\n#[test]\nfn t() {}\n";
+
+fn hub_selections(
+    unit_source: &str,
+    hub_mod_source: Option<&str>,
+    changed: &str,
+) -> [(&'static str, BTreeSet<String>); 2] {
+    let mut files: Vec<(&str, &str)> = HUB_FILES.to_vec();
+    for entry in &mut files {
+        if entry.0 == "appa/src/unit.rs" {
+            entry.1 = unit_source;
+        }
+        if let (Some(source), "appa/src/hub/mod.rs") = (hub_mod_source, entry.0) {
+            entry.1 = source;
+        }
+    }
+    let repo = workspace(&files);
+    [
+        ("default", selection(repo.path(), changed)),
+        ("test", task_selection(repo.path(), changed)),
+    ]
+}
+
+fn assert_hub_selection(
+    unit_source: &str,
+    hub_mod_source: Option<&str>,
+    changed: &str,
+    expected: bool,
+) {
+    let failures: Vec<String> = hub_selections(unit_source, hub_mod_source, changed)
+        .into_iter()
+        .filter(|(_, selected)| selected.contains("appa/src/unit.rs") != expected)
+        .map(|(task, selected)| format!("task {task}: selected {selected:?}"))
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "change of {changed}, expected unit.rs selected = {expected}: {failures:#?}"
+    );
+}
+
+#[test]
+fn rust_use_in_an_item_macro_selects_the_unit_for_a_change_of_the_file_that_names_the_item() {
+    assert_hub_selection(WRAPPED_USE, None, "appa/src/hub/left.rs", true);
+}
+
+#[test]
+fn rust_use_in_an_item_macro_does_not_select_the_unit_for_a_change_of_a_sibling_of_the_item() {
+    assert_hub_selection(WRAPPED_USE, None, "appa/src/hub/right.rs", false);
+}
+
+#[test]
+fn rust_use_in_an_item_macro_does_not_select_the_unit_for_a_change_of_the_hub_that_only_re_exports()
+{
+    assert_hub_selection(WRAPPED_USE, None, "appa/src/hub/mod.rs", false);
+}
+
+#[test]
+fn rust_use_in_an_item_macro_of_an_item_that_the_hub_defines_selects_the_unit_for_a_change_of_the_hub(
+) {
+    let unit = WRAPPED_USE.replace("crate::hub::L", "crate::hub::D");
+    assert_hub_selection(&unit, None, "appa/src/hub/mod.rs", true);
+}
+
+#[test]
+fn rust_use_in_an_item_macro_through_a_re_export_in_a_macro_selects_the_unit_for_a_change_of_the_source(
+) {
+    let hub = "wrap! {\n    mod left;\n    pub use self::left::L;\n}\nmod right;\npub use self::right::R;\n";
+    assert_hub_selection(WRAPPED_USE, Some(hub), "appa/src/hub/left.rs", true);
+}
+
+#[test]
+fn rust_use_in_an_item_macro_that_main_resolves_through_a_top_level_use_keeps_the_edge_to_the_hub()
+{
+    let unit = format!("use crate::hub::R;\n\n{WRAPPED_USE}");
+    assert_hub_selection(&unit, None, "appa/src/hub/mod.rs", true);
+}
+
+#[test]
+fn rust_use_in_an_item_macro_that_main_resolves_through_a_path_in_a_function_keeps_the_edge_to_the_hub(
+) {
+    let unit =
+        format!("fn f() -> usize {{\n    let _ = crate::hub::R;\n    0\n}}\n\n{WRAPPED_USE}");
+    assert_hub_selection(&unit, None, "appa/src/hub/mod.rs", true);
+}
+
+#[test]
+fn rust_path_in_a_macro_argument_that_is_not_an_item_list_adds_no_edge() {
+    let unit = "#[test]\nfn t() {\n    assert_eq!(crate::a::f(), 3);\n}\n";
+    assert_hub_selection(unit, None, "appa/src/a.rs", false);
+}
+
+#[test]
+fn rust_use_in_an_item_macro_of_a_missing_item_adds_no_edge() {
+    let unit = WRAPPED_USE.replace("crate::hub::L", "crate::hub::Missing");
+    assert_hub_selection(&unit, None, "appa/src/hub/left.rs", false);
+}
+
+fn unit_selection(files: &[(&str, &str)], changed: &str, file: &str, expected: bool) {
+    let repo = workspace(files);
+    let failures: Vec<String> = [
+        ("default", selection(repo.path(), changed)),
+        ("test", task_selection(repo.path(), changed)),
+    ]
+    .into_iter()
+    .filter(|(_, selected)| selected.contains(file) != expected)
+    .map(|(task, selected)| format!("task {task}: selected {selected:?}"))
+    .collect();
+    assert!(
+        failures.is_empty(),
+        "change of {changed}, expected {file} selected = {expected}: {failures:#?}"
+    );
+}
+
+const MACRO_UNIT: &str = "cfg_x! {\n    use crate::P;\n}\n\n#[test]\nfn t() {}\n";
+
+fn macro_unit(path: &str) -> String {
+    MACRO_UNIT.replace("crate::P", path)
+}
+
+#[test]
+fn rust_use_in_an_item_macro_of_a_path_attribute_module_selects_the_unit_for_a_change_of_its_file()
+{
+    let unit = macro_unit("crate::b::f");
+    let files = [
+        (
+            "appa/src/lib.rs",
+            "pub mod a;\npub mod helper;\n#[path = \"other/impl_b.rs\"]\npub mod b;\nmod unit;\n",
+        ),
+        (
+            "appa/src/other/impl_b.rs",
+            "pub fn f() -> i32 {\n    4\n}\n",
+        ),
+        ("appa/src/unit.rs", unit.as_str()),
+    ];
+    unit_selection(&files, "appa/src/other/impl_b.rs", "appa/src/unit.rs", true);
+}
+
+#[test]
+fn rust_use_in_an_item_macro_of_a_path_attribute_module_keeps_the_literal_file_first() {
+    let unit = macro_unit("crate::a::f");
+    let files = [
+        (
+            "appa/src/lib.rs",
+            "#[path = \"other/impl_a.rs\"]\npub mod a;\npub mod helper;\nmod unit;\n",
+        ),
+        (
+            "appa/src/other/impl_a.rs",
+            "pub fn f() -> i32 {\n    4\n}\n",
+        ),
+        ("appa/src/unit.rs", unit.as_str()),
+    ];
+    unit_selection(&files, "appa/src/a.rs", "appa/src/unit.rs", true);
+    unit_selection(&files, "appa/src/other/impl_a.rs", "appa/src/unit.rs", true);
+}
+
+#[test]
+fn rust_use_in_an_item_macro_of_an_item_that_the_parent_re_exports_selects_the_unit() {
+    let unit = macro_unit("super::Item");
+    let files = [
+        (
+            "appa/src/lib.rs",
+            "pub mod a;\npub mod helper;\npub mod p;\n",
+        ),
+        (
+            "appa/src/p/mod.rs",
+            "mod sib;\npub use sib::Item;\nmod unit;\n",
+        ),
+        ("appa/src/p/sib.rs", "pub struct Item;\n"),
+        ("appa/src/p/unit.rs", unit.as_str()),
+    ];
+    unit_selection(&files, "appa/src/p/sib.rs", "appa/src/p/unit.rs", true);
+}
+
+#[test]
+fn rust_use_in_an_item_macro_through_a_hub_with_a_glob_of_super_selects_the_unit() {
+    let unit = macro_unit("crate::p::hub::Item");
+    let files = [
+        (
+            "appa/src/lib.rs",
+            "pub mod a;\npub mod helper;\npub mod p;\nmod unit;\n",
+        ),
+        (
+            "appa/src/p/mod.rs",
+            "pub mod hub;\nmod sib;\npub use sib::Item;\n",
+        ),
+        ("appa/src/p/hub.rs", "pub use super::*;\n"),
+        ("appa/src/p/sib.rs", "pub struct Item;\n"),
+        ("appa/src/unit.rs", unit.as_str()),
+    ];
+    unit_selection(&files, "appa/src/p/sib.rs", "appa/src/unit.rs", true);
+}
+
+fn selection_within(root: &Path, changed: &str, seconds: u64) -> BTreeSet<String> {
+    selection_within_task(root, changed, seconds, &["--task", "test"])
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn selection_within_task(
+    root: &Path,
+    changed: &str,
+    seconds: u64,
+    task: &[&str],
+) -> Result<BTreeSet<String>, String> {
+    let out_path = root.join("selection.out");
+    let out = std::fs::File::create(&out_path).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_soll"))
+        .arg("affected")
+        .args(task)
+        .args(["--changed", changed])
+        .current_dir(root)
+        .stdout(out)
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn soll binary");
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            if !status.success() {
+                return Err(format!("soll exited with {status}"));
+            }
+            break;
+        }
+        if start.elapsed().as_secs() >= seconds {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "soll did not finish within {seconds} s for {changed}"
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let value: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&out_path).unwrap()).unwrap();
+    Ok(value["data"]["files"]
+        .as_array()
+        .expect("files must be an array")
+        .iter()
+        .map(|file| file["path"].as_str().expect("path").to_string())
+        .collect())
+}
+
+fn owned_files(files: Vec<(String, String)>) -> TempDir {
+    let borrowed: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, content)| (path.as_str(), content.as_ref()))
+        .collect();
+    workspace(&borrowed)
+}
+
+fn module_lines(names: &[String]) -> String {
+    names
+        .iter()
+        .map(|name| format!("pub mod {name};\n"))
+        .collect()
+}
+
+#[test]
+fn rust_use_of_a_crate_module_in_a_test_target_selects_the_module_file_user_for_a_change_of_the_module(
+) {
+    let files = suite("appa/tests/suite", SUITE_USER_WITH_USE);
+    assert_change_selects_both_tasks(
+        &with_files(&files),
+        "appa/tests/suite/helper.rs",
+        "appa/tests/suite/user.rs",
+    );
+}
+
+#[test]
+fn rust_crate_path_in_a_test_target_selects_the_module_file_user_for_a_change_of_the_module() {
+    let files = suite("appa/tests/suite", SUITE_USER_WITH_PATH);
+    assert_change_selects_both_tasks(
+        &with_files(&files),
+        "appa/tests/suite/helper.rs",
+        "appa/tests/suite/user.rs",
+    );
+}
+
+#[test]
+fn rust_crate_path_in_a_test_target_keeps_the_edge_of_main_to_the_module_of_src() {
+    for user in [SUITE_USER_WITH_USE, SUITE_USER_WITH_PATH] {
+        let files = suite("appa/tests/suite", user);
+        assert_change_selects_both_tasks(
+            &with_files(&files),
+            "appa/src/helper.rs",
+            "appa/tests/suite/user.rs",
+        );
+    }
+}
+
+#[test]
+fn rust_crate_path_in_a_test_target_selects_the_user_of_a_mod_rs_module() {
+    let overrides = [
+        ("appa/tests/suite/main.rs", "mod helper;\nmod user;\n"),
+        ("appa/tests/suite/helper/mod.rs", SUITE_HELPER),
+        ("appa/tests/suite/user.rs", SUITE_USER_WITH_USE),
+    ];
+    assert_change_selects_both_tasks(
+        &overrides,
+        "appa/tests/suite/helper/mod.rs",
+        "appa/tests/suite/user.rs",
+    );
+}
+
+#[test]
+fn rust_crate_path_in_a_test_target_selects_the_user_of_a_module_in_a_nested_folder() {
+    let overrides = [
+        ("appa/tests/suite/main.rs", "mod net;\nmod user;\n"),
+        ("appa/tests/suite/net/mod.rs", "pub mod helper;\n"),
+        ("appa/tests/suite/net/helper.rs", SUITE_HELPER),
+        (
+            "appa/tests/suite/user.rs",
+            "use crate::net::helper::h;\n\n#[test]\nfn t() {\n    h();\n}\n",
+        ),
+    ];
+    assert_change_selects_both_tasks(
+        &overrides,
+        "appa/tests/suite/net/helper.rs",
+        "appa/tests/suite/user.rs",
+    );
+}
+
+#[test]
+fn rust_crate_path_in_a_test_target_selects_only_the_user_in_the_target_of_the_module() {
+    let mut files = suite("appa/tests/one", SUITE_USER_WITH_USE);
+    files.extend(suite("appa/tests/two", SUITE_USER_WITH_PATH));
+    let overrides = with_files(&files);
+    assert_change_selects_both_tasks(
+        &overrides,
+        "appa/tests/one/helper.rs",
+        "appa/tests/one/user.rs",
+    );
+    assert_change_selects_neither_task(
+        &overrides,
+        "appa/tests/one/helper.rs",
+        "appa/tests/two/user.rs",
+    );
+    assert_change_selects_both_tasks(
+        &overrides,
+        "appa/tests/two/helper.rs",
+        "appa/tests/two/user.rs",
+    );
+    assert_change_selects_neither_task(
+        &overrides,
+        "appa/tests/two/helper.rs",
+        "appa/tests/one/user.rs",
+    );
+}
+
+#[test]
+fn rust_crate_path_in_an_example_or_a_bench_selects_the_user_for_a_change_of_the_module() {
+    for dir in ["appa/examples/demo", "appa/benches/speed"] {
+        let files = suite(dir, SUITE_USER_WITH_USE);
+        assert_change_selects_both_tasks(
+            &with_files(&files),
+            &format!("{dir}/helper.rs"),
+            &format!("{dir}/user.rs"),
+        );
+    }
+}
+
+#[test]
+fn rust_crate_path_in_a_test_file_selects_the_file_for_a_change_of_a_declared_module_file() {
+    let overrides = [
+        (
+            "appa/tests/feature.rs",
+            "mod helper;\nuse crate::helper::h;\n\n#[test]\nfn t() {\n    h();\n}\n",
+        ),
+        ("appa/tests/helper.rs", SUITE_HELPER),
+    ];
+    assert_change_selects_both_tasks(&overrides, "appa/tests/helper.rs", "appa/tests/feature.rs");
+}
+
+const GADGET_USER: &str = "use crate::gadget::g;\n\n#[test]\nfn t() {\n    g();\n}\n";
+const GADGET_FILE: &str = "pub fn g() {}\n";
+
+#[test]
+fn rust_use_through_a_path_attribute_module_and_a_target_with_the_same_module_name() {
+    let overrides = [
+        ("appa/tests/one/main.rs", "mod gadget;\nmod user;\n"),
+        ("appa/tests/one/gadget.rs", GADGET_FILE),
+        ("appa/tests/one/user.rs", GADGET_USER),
+        (
+            "appa/tests/two/main.rs",
+            "#[path = \"parts/gadget.rs\"]\nmod gadget;\nmod user;\n",
+        ),
+        ("appa/tests/two/parts/gadget.rs", GADGET_FILE),
+        ("appa/tests/two/user.rs", GADGET_USER),
+    ];
+    assert_change_selects_both_tasks(
+        &overrides,
+        "appa/tests/one/gadget.rs",
+        "appa/tests/one/user.rs",
+    );
+    assert_change_selects_neither_task(
+        &overrides,
+        "appa/tests/one/gadget.rs",
+        "appa/tests/two/user.rs",
+    );
+    assert_change_selects_both_tasks(
+        &overrides,
+        "appa/tests/two/parts/gadget.rs",
+        "appa/tests/two/user.rs",
+    );
+    assert_change_selects_neither_task(
+        &overrides,
+        "appa/tests/two/parts/gadget.rs",
+        "appa/tests/one/user.rs",
+    );
+}
+
+#[test]
+fn rust_crate_paths_below_one_module_name_in_two_targets_keep_the_edge_to_each_nested_module() {
+    let overrides = [
+        (
+            "appa/tests/one.rs",
+            "mod common;\n#[path = \"a/h.rs\"]\nmod h;\n",
+        ),
+        (
+            "appa/tests/two.rs",
+            "mod common;\n#[path = \"b/h.rs\"]\nmod h;\n",
+        ),
+        ("appa/tests/a/h.rs", "#[path = \"sa.rs\"]\npub mod sub;\n"),
+        ("appa/tests/a/sa.rs", ""),
+        ("appa/tests/b/h.rs", ""),
+        ("appa/tests/common/mod.rs", "pub mod u;\n"),
+        (
+            "appa/tests/common/u.rs",
+            "use crate::h::sub;\nuse crate::h::other;\n",
+        ),
+    ];
+    let repo = workspace(&overrides);
+    let mut targets = edge_targets(repo.path(), "appa/tests/common/u.rs");
+    targets.retain(|target| target.ends_with(".rs"));
+    targets.sort();
+    assert_eq!(
+        targets,
+        [
+            "appa/tests/a/h.rs",
+            "appa/tests/a/sa.rs",
+            "appa/tests/b/h.rs"
+        ],
+        "edges of appa/tests/common/u.rs"
+    );
+}
+
+const VARIANT_TARGETS: [(&str, &str); 6] = [
+    (
+        "appa/tests/one.rs",
+        "mod common;\n#[path = \"a/h.rs\"]\nmod h;\n",
+    ),
+    (
+        "appa/tests/two.rs",
+        "mod common;\n#[path = \"b/h.rs\"]\nmod h;\n",
+    ),
+    ("appa/tests/a/h.rs", "#[path = \"sa.rs\"]\npub mod sub;\n"),
+    ("appa/tests/a/sa.rs", "#[path = \"e.rs\"]\npub mod E;\n"),
+    ("appa/tests/a/e.rs", ""),
+    ("appa/tests/b/h.rs", ""),
+];
+
+fn variant_targets(user: &'static str, extra: &[(&'static str, &'static str)]) -> Vec<String> {
+    let mut overrides: Vec<(&str, &str)> = VARIANT_TARGETS.to_vec();
+    overrides.push(("appa/tests/common/mod.rs", "pub mod u;\n"));
+    overrides.push(("appa/tests/common/u.rs", user));
+    overrides.extend_from_slice(extra);
+    let repo = workspace(&overrides);
+    let mut targets = edge_targets(repo.path(), "appa/tests/common/u.rs");
+    targets.retain(|target| target.ends_with(".rs"));
+    targets
+}
+
+#[test]
+fn rust_enum_variant_paths_below_a_nested_module_in_two_targets_keep_the_edge_to_each_module() {
+    let user = "use crate::h::sub::Other::V;\nuse crate::h::sub::Third::W;\n";
+    let mut targets = variant_targets(user, &[]);
+    targets.sort();
+    assert_eq!(
+        targets,
+        ["appa/tests/a/sa.rs", "appa/tests/b/h.rs"],
+        "edges of appa/tests/common/u.rs"
+    );
+}
+
+#[test]
+fn rust_enum_variant_paths_through_a_name_that_one_target_declares_keep_the_edge_to_its_file() {
+    let user = "use crate::h::sub::E::V;\nuse crate::h::sub::Other::V;\n";
+    let mut targets = variant_targets(user, &[]);
+    targets.sort();
+    assert_eq!(
+        targets,
+        [
+            "appa/tests/a/e.rs",
+            "appa/tests/a/sa.rs",
+            "appa/tests/b/h.rs"
+        ],
+        "edges of appa/tests/common/u.rs"
+    );
+}
+
+#[test]
+fn rust_enum_variant_path_that_the_library_resolves_keeps_the_edge_of_main() {
+    let user = "use crate::h::sub::Other::V;\n";
+    let extra = [
+        ("appa/src/lib.rs", "pub mod h;\npub mod helper;\n"),
+        ("appa/src/h.rs", "pub mod sub;\n"),
+        ("appa/src/h/sub.rs", "pub enum Other {\n    V,\n}\n"),
+    ];
+    let targets = variant_targets(user, &extra);
+    assert_eq!(
+        targets,
+        ["appa/src/h/sub.rs"],
+        "edges of appa/tests/common/u.rs"
+    );
+}
+
+#[test]
+fn rust_crate_path_in_a_test_target_lists_the_edge_of_main_before_the_edge_of_the_target() {
+    let files = suite("appa/tests/suite", SUITE_USER_WITH_USE);
+    let repo = workspace(&with_files(&files));
+    let targets = edge_targets(repo.path(), "appa/tests/suite/user.rs");
+    assert_eq!(
+        targets,
+        ["appa/src/helper.rs", "appa/tests/suite/helper.rs"],
+        "edges of appa/tests/suite/user.rs"
+    );
+}
+
+#[test]
+fn rust_crate_path_in_a_target_of_an_excluded_package_keeps_the_edge_of_main_and_adds_the_edge_of_the_target(
+) {
+    let mut files = suite("extra/tests/suite", SUITE_USER_WITH_USE);
+    files.push(("extra/Cargo.toml".to_string(), EXCLUDED_MANIFEST));
+    files.push(("extra/src/lib.rs".to_string(), "pub mod helper;\n"));
+    files.push((
+        "extra/src/helper.rs".to_string(),
+        "pub fn h() -> i32 {\n    2\n}\n",
+    ));
+    let mut overrides = with_files(&files);
+    overrides.push((
+        "Cargo.toml",
+        "[workspace]\nresolver = \"2\"\nmembers = [\"basec\", \"appa\"]\nexclude = [\"extra\"]\n",
+    ));
+    let repo = workspace(&overrides);
+    let targets = edge_targets(repo.path(), "extra/tests/suite/user.rs");
+    assert_eq!(
+        targets,
+        ["extra/src/helper.rs", "extra/tests/suite/helper.rs"],
+        "edges of extra/tests/suite/user.rs"
+    );
+}
+
+const SHARED_ROOT_FORMS: [(&str, Option<&str>); 3] = [
+    (
+        "excluded",
+        Some("[workspace]\nresolver = \"2\"\nmembers = [\"m\"]\nexclude = [\"x\"]\n"),
+    ),
+    (
+        "not a member",
+        Some("[workspace]\nresolver = \"2\"\nmembers = [\"m\"]\n"),
+    ),
+    ("no workspace", None),
+];
+
+fn shared_root_repo(root_manifest: Option<&str>, inner: &str, outer_lib_path: bool) -> TempDir {
+    let mut files: Vec<(String, String)> = Vec::new();
+    for package in ["x".to_string(), format!("x/{inner}")] {
+        for (path, content) in suite(&format!("{package}/tests/suite"), SUITE_USER_WITH_USE) {
+            files.push((path, content.to_string()));
+        }
+    }
+    let outer_manifest = if outer_lib_path {
+        format!(
+            "[package]\nname = \"x\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"{inner}/src/lib.rs\"\n"
+        )
+    } else {
+        "[package]\nname = \"x\"\nversion = \"0.1.0\"\nedition = \"2021\"\n".to_string()
+    };
+    files.push(("x/Cargo.toml".to_string(), outer_manifest));
+    if !outer_lib_path {
+        files.push(("x/src/lib.rs".to_string(), "pub fn x() {}\n".to_string()));
+    }
+    files.push((
+        format!("x/{inner}/Cargo.toml"),
+        "[package]\nname = \"inner\"\nversion = \"0.1.0\"\nedition = \"2021\"\n".to_string(),
+    ));
+    files.push((
+        format!("x/{inner}/src/lib.rs"),
+        "pub fn inner() {}\n".to_string(),
+    ));
+    files.push((
+        "m/Cargo.toml".to_string(),
+        "[package]\nname = \"m\"\nversion = \"0.1.0\"\nedition = \"2021\"\n".to_string(),
+    ));
+    files.push(("m/src/lib.rs".to_string(), "pub fn m() {}\n".to_string()));
+    if let Some(manifest) = root_manifest {
+        files.push(("Cargo.toml".to_string(), manifest.to_string()));
+    }
+    let refs: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, content)| (path.as_str(), content.as_ref()))
+        .collect();
+    repo_of(&refs)
+}
+
+fn assert_shared_root_edges(inner: &str, outer_lib_path: bool) {
+    let mut failures: Vec<String> = Vec::new();
+    for (form, root_manifest) in SHARED_ROOT_FORMS {
+        let repo = shared_root_repo(root_manifest, inner, outer_lib_path);
+        for package in ["x".to_string(), format!("x/{inner}")] {
+            let user = format!("{package}/tests/suite/user.rs");
+            let helper = format!("{package}/tests/suite/helper.rs");
+            let targets = edge_targets(repo.path(), &user);
+            if !targets.contains(&helper) {
+                failures.push(format!("{form}: edges of {user}: {targets:?}"));
+            }
+            for task in [Some("test"), None] {
+                let selected = selection_for_task(repo.path(), &helper, task);
+                if !selected.contains(&user) {
+                    failures.push(format!(
+                        "{form}, task {task:?}: change of {helper} selects {selected:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn rust_crate_path_in_two_packages_with_one_crate_root_gets_the_target_edge_in_both_with_an_inner_folder_y(
+) {
+    assert_shared_root_edges("y", true);
+}
+
+#[test]
+fn rust_crate_path_in_two_packages_with_one_crate_root_gets_the_target_edge_in_both_with_an_inner_folder_a(
+) {
+    assert_shared_root_edges("a", true);
+}
+
+#[test]
+fn rust_crate_path_in_two_packages_with_own_crate_roots_gets_the_target_edge_in_both() {
+    assert_shared_root_edges("y", false);
+}
+
+const EXCLUDED_MANIFEST: &str =
+    "[package]\nname = \"extra\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+
+const BOTH_RULES_OVERRIDES: [(&str, &str); 7] = [
+    (
+        "appa/src/lib.rs",
+        "#[cfg(unix)]\n#[path = \"sys_u.rs\"]\nmod sys;\n#[cfg(windows)]\n#[path = \"sys_w.rs\"]\nmod sys;\n\
+         mod uses;\npub mod a;\npub mod helper;\n",
+    ),
+    ("appa/src/sys_u.rs", "pub fn x() {}\n"),
+    ("appa/src/sys_w.rs", "pub fn x() {}\n"),
+    ("appa/src/uses.rs", "use crate::sys::x;\npub fn u() {\n    x();\n}\n"),
+    (
+        "appa/tests/suite/main.rs",
+        "#[path = \"ext\"]\nmod outer {\n    pub mod b;\n}\nmod uses;\n",
+    ),
+    ("appa/tests/suite/ext/b.rs", "pub fn x() {}\n"),
+    (
+        "appa/tests/suite/uses.rs",
+        "use crate::outer::b::x;\n#[test]\nfn t() {\n    x();\n}\n",
+    ),
+];
+
+#[test]
+fn rust_cfg_variants_of_the_library_and_an_inline_module_with_a_path_in_a_target_select_their_users(
+) {
+    assert_change_selects_both_tasks(
+        &BOTH_RULES_OVERRIDES,
+        "appa/src/sys_u.rs",
+        "appa/src/uses.rs",
+    );
+    assert_change_selects_both_tasks(
+        &BOTH_RULES_OVERRIDES,
+        "appa/src/sys_w.rs",
+        "appa/src/uses.rs",
+    );
+    assert_change_selects_both_tasks(
+        &BOTH_RULES_OVERRIDES,
+        "appa/tests/suite/ext/b.rs",
+        "appa/tests/suite/uses.rs",
+    );
+    assert_change_selects_neither_task(
+        &BOTH_RULES_OVERRIDES,
+        "appa/tests/suite/ext/b.rs",
+        "appa/src/uses.rs",
+    );
+}
+
+#[test]
+fn rust_globs_that_glob_each_other_in_an_item_macro_import_finish_and_select_the_defining_file() {
+    let names: Vec<String> = (0..9).map(|i| format!("m{i}")).collect();
+    let mut files = vec![
+        (
+            "appa/src/lib.rs".to_string(),
+            format!(
+                "pub mod a;\npub mod helper;\nmod unit;\n{}",
+                module_lines(&names)
+            ),
+        ),
+        (
+            "appa/src/unit.rs".to_string(),
+            macro_unit("crate::m0::Found").replace(
+                "use crate::m0::Found;",
+                "use crate::m0::Found;\n    use crate::m0::Missing;",
+            ),
+        ),
+    ];
+    for name in &names {
+        let mut body: String = names
+            .iter()
+            .filter(|other| *other != name)
+            .map(|other| format!("pub use crate::{other}::*;\n"))
+            .collect();
+        if name == "m8" {
+            body.push_str("pub struct Found;\n");
+        }
+        files.push((format!("appa/src/{name}.rs"), body));
+    }
+    let repo = owned_files(files);
+    let selected = selection_within(repo.path(), "appa/src/m8.rs", 20);
+    assert!(
+        selected.contains("appa/src/unit.rs"),
+        "selected: {selected:?}"
+    );
+}
+
+#[test]
+fn rust_prelude_glob_that_every_module_uses_in_an_item_macro_import_finishes() {
+    let count = 30;
+    let names: Vec<String> = (0..count).map(|i| format!("m{i}")).collect();
+    let mut files = vec![
+        (
+            "appa/src/lib.rs".to_string(),
+            format!(
+                "pub mod a;\npub mod helper;\npub mod prelude;\nmod unit;\n{}",
+                module_lines(&names)
+            ),
+        ),
+        (
+            "appa/src/prelude.rs".to_string(),
+            names
+                .iter()
+                .map(|name| format!("pub use crate::{name}::*;\n"))
+                .collect(),
+        ),
+        (
+            "appa/src/unit.rs".to_string(),
+            macro_unit(&format!("crate::prelude::S{}", count - 1)).replace(
+                "}\n\n#[test]",
+                "    use crate::prelude::Missing;\n}\n\n#[test]",
+            ),
+        ),
+    ];
+    for (index, name) in names.iter().enumerate() {
+        files.push((
+            format!("appa/src/{name}.rs"),
+            format!("use crate::prelude::*;\npub struct S{index};\n"),
+        ));
+    }
+    let repo = owned_files(files);
+    let changed = format!("appa/src/m{}.rs", count - 1);
+    let selected = selection_within(repo.path(), &changed, 20);
+    assert!(
+        selected.contains("appa/src/unit.rs"),
+        "selected: {selected:?}"
+    );
+}
+
+#[test]
+fn rust_layers_of_globs_in_an_item_macro_import_finish_and_select_the_defining_file() {
+    let (layers, width) = (8, 5);
+    let mut names = Vec::new();
+    for layer in 0..layers {
+        for index in 0..width {
+            names.push(format!("l{layer}_{index}"));
+        }
+    }
+    let mut files = vec![
+        (
+            "appa/src/lib.rs".to_string(),
+            format!(
+                "pub mod a;\npub mod helper;\npub mod r;\nmod unit;\n{}",
+                module_lines(&names)
+            ),
+        ),
+        (
+            "appa/src/r.rs".to_string(),
+            (0..width)
+                .map(|i| format!("pub use crate::l0_{i}::*;\n"))
+                .collect(),
+        ),
+        ("appa/src/unit.rs".to_string(), macro_unit("crate::r::Z")),
+    ];
+    for layer in 0..layers {
+        for index in 0..width {
+            let body = if layer + 1 < layers {
+                (0..width)
+                    .map(|j| format!("pub use crate::l{}_{j}::*;\n", layer + 1))
+                    .collect()
+            } else if index == width - 1 {
+                "pub struct Z;\n".to_string()
+            } else {
+                String::new()
+            };
+            files.push((format!("appa/src/l{layer}_{index}.rs"), body));
+        }
+    }
+    let repo = owned_files(files);
+    let changed = format!("appa/src/l{}_{}.rs", layers - 1, width - 1);
+    let selected = selection_within(repo.path(), &changed, 20);
+    assert!(
+        selected.contains("appa/src/unit.rs"),
+        "selected: {selected:?}"
+    );
+}
+
+#[test]
+fn rust_many_files_with_item_macro_imports_of_one_module_finish() {
+    let count = 800;
+    let names: Vec<String> = (0..count).map(|i| format!("f{i}")).collect();
+    let uses: String = (0..20)
+        .map(|j| format!("    use crate::a::x{j};\n"))
+        .collect();
+    let mut files = vec![
+        (
+            "appa/src/lib.rs".to_string(),
+            "pub mod a;\npub mod helper;\npub mod u;\n".to_string(),
+        ),
+        ("appa/src/u/mod.rs".to_string(), module_lines(&names)),
+        (
+            "appa/src/a.rs".to_string(),
+            format!(
+                "{}{}",
+                (0..20)
+                    .map(|j| format!("pub fn x{j}() {{}}\n"))
+                    .collect::<String>(),
+                "pub fn pad() {}\n".repeat(500)
+            ),
+        ),
+    ];
+    for name in &names {
+        files.push((
+            format!("appa/src/u/{name}.rs"),
+            format!("cfg_x! {{\n{uses}}}\n"),
+        ));
+    }
+    let repo = owned_files(files);
+    let selected = selection_within(repo.path(), "appa/src/a.rs", 20);
+    assert!(
+        selected.contains("appa/src/u/f0.rs"),
+        "selected: {} files",
+        selected.len()
+    );
+}
+
+#[test]
+fn rust_use_list_that_nests_20000_levels_does_not_overflow_the_stack() {
+    let levels = 20_000;
+    let hub = format!(
+        "pub use a::{}C{};\n",
+        "{b::".repeat(levels),
+        "}".repeat(levels)
+    );
+    let unit = macro_unit("crate::hub::Missing");
+    let files = [
+        (
+            "appa/src/lib.rs",
+            "pub mod a;\npub mod helper;\npub mod hub;\nmod unit;\n",
+        ),
+        ("appa/src/hub.rs", hub.as_str()),
+        ("appa/src/unit.rs", unit.as_str()),
+    ];
+    let repo = workspace(&files);
+    let selected = selection_within(repo.path(), "appa/src/a.rs", 60);
+    assert!(
+        !selected.contains("appa/src/unit.rs"),
+        "selected: {selected:?}"
+    );
+}
+
+#[test]
+fn rust_use_inside_quote_and_stringify_adds_no_edge() {
+    for body in [
+        "pub fn x() {\n    quote! { use crate::a::f; };\n}\n",
+        "pub fn x() {\n    quote! { fn z() { crate::a::f(); } };\n}\n",
+        "pub fn x() {\n    stringify! { use crate::a::f; };\n}\n",
+        "pub fn x() {\n    quote::quote! { use crate::a::f; };\n}\n",
+    ] {
+        let files = [
+            (
+                "appa/src/lib.rs",
+                "pub mod a;\npub mod helper;\nmod unit;\n",
+            ),
+            ("appa/src/unit.rs", body),
+        ];
+        unit_selection(&files, "appa/src/a.rs", "appa/src/unit.rs", false);
+    }
+}
+
+#[test]
+fn rust_use_in_an_item_macro_next_to_a_quote_still_adds_the_edge() {
+    let unit = "cfg_x! {\n    use crate::a::f;\n}\n\npub fn x() {\n    quote! { use crate::helper::h; };\n}\n";
+    let files = [
+        (
+            "appa/src/lib.rs",
+            "pub mod a;\npub mod helper;\nmod unit;\n",
+        ),
+        ("appa/src/unit.rs", unit),
+    ];
+    unit_selection(&files, "appa/src/a.rs", "appa/src/unit.rs", true);
+    unit_selection(&files, "appa/src/helper.rs", "appa/src/unit.rs", false);
+}
+
+#[test]
+fn rust_item_macro_argument_above_the_limit_gives_a_visible_warning() {
+    let big = format!("cfg_x! {{\n{}}}\n", "    use crate::a::f;\n".repeat(14_000));
+    let small = format!("cfg_x! {{\n{}}}\n", "    use crate::a::f;\n".repeat(100));
+    let files = [
+        (
+            "appa/src/lib.rs",
+            "pub mod a;\npub mod helper;\nmod unit;\n",
+        ),
+        ("appa/src/unit.rs", big.as_str()),
+    ];
+    let repo = workspace(&files);
+    let value = envelope(
+        repo.path(),
+        &["affected", "--task", "test", "--changed", "appa/src/a.rs"],
+    );
+    let text = value["errors"].to_string();
+    assert!(
+        text.contains("above 262144 bytes were not scanned"),
+        "errors: {text}"
+    );
+    let small_files = [files[0], ("appa/src/unit.rs", small.as_str())];
+    let repo = workspace(&small_files);
+    let value = envelope(
+        repo.path(),
+        &["affected", "--task", "test", "--changed", "appa/src/a.rs"],
+    );
+    let text = value["errors"].to_string();
+    assert!(!text.contains("were not scanned"), "errors: {text}");
+}
+
+fn assert_selected_within_on_both_tasks(
+    files: Vec<(String, String)>,
+    changed: &str,
+    expected: &[&str],
+    seconds: u64,
+) {
+    let repo = owned_files(files);
+    let mut failures: Vec<String> = Vec::new();
+    for (name, task) in [("default", &[][..]), ("test", &["--task", "test"][..])] {
+        match selection_within_task(repo.path(), changed, seconds, task) {
+            Err(error) => failures.push(format!("task {name}: {error}")),
+            Ok(selected) => failures.extend(
+                expected
+                    .iter()
+                    .filter(|file| !selected.contains(**file))
+                    .map(|file| format!("task {name}: {file} is not selected")),
+            ),
+        }
+    }
+    assert!(failures.is_empty(), "change of {changed}: {failures:#?}");
+}
+
+fn assert_selected_with_small_stack(files: Vec<(String, String)>, changed: &str, expected: &str) {
+    let repo = owned_files(files);
+    let mut failures: Vec<String> = Vec::new();
+    for (name, task) in [("default", &[][..]), ("test", &["--task", "test"][..])] {
+        let output = Command::new("sh")
+            .arg("-c")
+            .arg(format!("ulimit -s {STACK_KIB} && exec \"$0\" \"$@\""))
+            .arg(env!("CARGO_BIN_EXE_soll"))
+            .arg("affected")
+            .args(task)
+            .args(["--changed", changed])
+            .current_dir(repo.path())
+            .output()
+            .expect("spawn soll binary");
+        if !output.status.success() {
+            failures.push(format!("task {name}: soll exited with {}", output.status));
+            continue;
+        }
+        let value: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("soll output is JSON");
+        let selected = value["data"]["files"].to_string();
+        if !selected.contains(expected) {
+            failures.push(format!("task {name}: {expected} is not selected"));
+        }
+    }
+    assert!(failures.is_empty(), "change of {changed}: {failures:#?}");
+}
+
+#[test]
+fn rust_chain_of_aliases_in_one_hub_does_not_overflow_the_stack() {
+    let depth = ALIAS_DEPTH;
+    let mut hub = format!("pub struct Z;\npub use self::Z as A{depth};\n");
+    for index in 0..depth {
+        hub.push_str(&format!("pub use self::A{} as A{index};\n", index + 1));
+    }
+    let files = vec![
+        (
+            "appa/src/lib.rs".to_string(),
+            "pub mod a;\npub mod helper;\npub mod hub;\nmod unit;\n".to_string(),
+        ),
+        ("appa/src/hub.rs".to_string(), hub),
+        ("appa/src/unit.rs".to_string(), macro_unit("crate::hub::A0")),
+    ];
+    assert_selected_with_small_stack(files, "appa/src/hub.rs", "appa/src/unit.rs");
+}
+
+const ALIAS_DEPTH: usize = 600;
+const CHAIN_DEPTH: usize = 600;
+const STACK_KIB: u32 = 512;
+const GLOB_COUNT: usize = 450;
+const MISS_COUNT: usize = 100;
+
+#[test]
+fn rust_chain_of_files_that_re_export_one_item_does_not_overflow_the_stack() {
+    let depth = CHAIN_DEPTH;
+    let names: Vec<String> = (0..=depth).map(|i| format!("c{i}")).collect();
+    let mut files = vec![
+        (
+            "appa/src/lib.rs".to_string(),
+            format!(
+                "pub mod a;\npub mod helper;\nmod unit;\n{}",
+                module_lines(&names)
+            ),
+        ),
+        ("appa/src/unit.rs".to_string(), macro_unit("crate::c0::X")),
+        (
+            format!("appa/src/c{depth}.rs"),
+            "pub struct X;\n".to_string(),
+        ),
+    ];
+    for index in 0..depth {
+        files.push((
+            format!("appa/src/c{index}.rs"),
+            format!("pub use crate::c{}::X;\n", index + 1),
+        ));
+    }
+    let changed = format!("appa/src/c{depth}.rs");
+    assert_selected_with_small_stack(files, &changed, "appa/src/unit.rs");
+}
+
+#[test]
+fn rust_hub_of_globs_with_many_importers_of_distinct_names_finishes() {
+    let count = GLOB_COUNT;
+    let modules: Vec<String> = (0..count).map(|i| format!("a{i}")).collect();
+    let importers: Vec<String> = (0..count).map(|i| format!("f{i}")).collect();
+    let mut files = vec![
+        (
+            "appa/src/lib.rs".to_string(),
+            "pub mod a;\npub mod helper;\npub mod hub;\npub mod m;\npub mod u;\n".to_string(),
+        ),
+        (
+            "appa/src/hub.rs".to_string(),
+            modules
+                .iter()
+                .map(|name| format!("pub use crate::m::{name}::*;\n"))
+                .collect(),
+        ),
+        ("appa/src/m/mod.rs".to_string(), module_lines(&modules)),
+        ("appa/src/u/mod.rs".to_string(), module_lines(&importers)),
+    ];
+    for index in 0..count {
+        files.push((
+            format!("appa/src/m/a{index}.rs"),
+            format!("pub struct X{index};\n"),
+        ));
+        files.push((
+            format!("appa/src/u/f{index}.rs"),
+            format!("cfg_x! {{ use crate::hub::X{index}; }}\n"),
+        ));
+    }
+    let last = count - 1;
+    assert_selected_within_on_both_tasks(
+        files,
+        &format!("appa/src/m/a{last}.rs"),
+        &[&format!("appa/src/u/f{last}.rs")],
+        GLOB_SECONDS,
+    );
+}
+
+const GLOB_SECONDS: u64 = 20;
+
+#[test]
+fn rust_prelude_of_globs_with_many_distinct_missing_names_finishes() {
+    let width = 300;
+    let names: Vec<String> = (0..width).map(|i| format!("m{i}")).collect();
+    let uses: String = (0..MISS_COUNT)
+        .map(|i| format!("    use crate::prelude::Q{i};\n"))
+        .collect();
+    let mut files = vec![
+        (
+            "appa/src/lib.rs".to_string(),
+            format!(
+                "pub mod a;\npub mod helper;\npub mod prelude;\nmod unit;\n{}",
+                module_lines(&names)
+            ),
+        ),
+        (
+            "appa/src/prelude.rs".to_string(),
+            names
+                .iter()
+                .map(|name| format!("pub use crate::{name}::*;\n"))
+                .collect(),
+        ),
+        (
+            "appa/src/unit.rs".to_string(),
+            format!(
+                "cfg_x! {{\n{uses}    use crate::prelude::S{};\n}}\n",
+                width - 1
+            ),
+        ),
+    ];
+    for (index, name) in names.iter().enumerate() {
+        files.push((
+            format!("appa/src/{name}.rs"),
+            format!("use crate::prelude::*;\npub struct S{index};\n"),
+        ));
+    }
+    let changed = format!("appa/src/m{}.rs", width - 1);
+    assert_selected_within_on_both_tasks(files, &changed, &["appa/src/unit.rs"], GLOB_SECONDS);
 }

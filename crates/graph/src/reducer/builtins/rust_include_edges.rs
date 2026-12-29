@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use soll_core::path::{normalize_path, RootRelativePath};
-use soll_core::{FileCategory, FileId, Language};
+use soll_core::{AnnotationKey, FileCategory, FileId, Language, TypeTag};
 use soll_facts::custom::rust_includes::{rust_includes_of_source, RUST_INCLUDES};
 use soll_resolver::cargo_targets::{cargo_targets, package_dir_of, TargetKind};
 
@@ -33,6 +33,21 @@ impl RustIncludeEdgeReducer {
         Self
     }
 }
+
+/// Root-relative paths that an include or a `#[path]` in a macro names.
+///
+/// The edge to such a path is not a crate use, whatever folder the path is in.
+pub(crate) const RUST_REACHED: AnnotationKey<HashMap<String, String>> =
+    AnnotationKey::new("rust.reached", TypeTag::HashMapStringString);
+
+/// Marks a file that has a `path =` in the tokens of a macro call or a `macro_rules!` body.
+///
+/// The Cargo selection cannot follow such a path. A package that reaches the file keeps the
+/// selection of `main`.
+pub(crate) const RUST_HIDDEN: AnnotationKey<HashMap<String, String>> =
+    AnnotationKey::new("rust.hidden", TypeTag::HashMapStringString);
+
+const HIDDEN_KEY: &str = "Hidden:path";
 
 const MAX_BODY_DEPTH: usize = 8;
 
@@ -69,6 +84,16 @@ impl GraphReducer for RustIncludeEdgeReducer {
                         .entry(name.to_owned())
                         .or_default()
                         .push(spec.to_owned());
+                }
+            }
+        }
+        for (from, _, includes) in &keys {
+            if includes.contains_key(HIDDEN_KEY) {
+                if let Some(node) = ctx.graph.node_mut(*from) {
+                    node.annotations.set_map(
+                        &RUST_HIDDEN,
+                        &HashMap::from([("path".to_owned(), String::new())]),
+                    );
                 }
             }
         }
@@ -129,7 +154,7 @@ fn own_pending(
     for (include, macro_name) in includes {
         if let Some(name) = include.strip_prefix("Call:") {
             own.extend(macro_includes.get(name).into_iter().flatten().cloned());
-        } else if !include.starts_with("Macro:") {
+        } else if !include.starts_with("Macro:") && include != HIDDEN_KEY {
             own.push(include.clone());
             if macro_name == "include" {
                 bodies.push(include.clone());
@@ -215,10 +240,12 @@ fn add_edges(ctx: &mut ReducerContext<'_>, item: &Pending) {
     let from_abs = ctx.root.join(item.from_rel.as_str());
     let package_dir = package_dir_of(&from_abs, ctx.root, ctx.vfs).map(|dir| normalize_path(&dir));
     let mut targets: Vec<FileId> = Vec::new();
+    let mut reached: Vec<FileId> = Vec::new();
     for include in &item.includes {
         let Some((kind, path)) = include.split_once(':') else {
             continue;
         };
+        let before = targets.len();
         match (kind, package_dir.as_deref()) {
             ("Relative", _) => {
                 let base = from_abs.parent().unwrap_or(ctx.root);
@@ -233,9 +260,14 @@ fn add_edges(ctx: &mut ReducerContext<'_>, item: &Pending) {
                     }
                 }
             }
-            _ => push_repository(ctx, item.from, &mut targets),
+            _ => {
+                push_repository(ctx, item.from, &mut targets);
+                continue;
+            }
         }
+        reached.extend_from_slice(&targets[before..]);
     }
+    record_reached(ctx, item.from, &reached);
     for to in targets {
         if ctx.graph.imports(item.from).any(|edge| edge.to == to) {
             continue;
@@ -248,6 +280,23 @@ fn add_edges(ctx: &mut ReducerContext<'_>, item: &Pending) {
             symbol_flow: None,
             raw_specifier: None,
         });
+    }
+}
+
+fn record_reached(ctx: &mut ReducerContext<'_>, from: FileId, reached: &[FileId]) {
+    if reached.is_empty() {
+        return;
+    }
+    let paths: Vec<String> = reached
+        .iter()
+        .filter_map(|id| ctx.graph.node(*id))
+        .map(|node| node.path.as_str().to_owned())
+        .collect();
+    if let Some(node) = ctx.graph.node_mut(from) {
+        let mut known: HashMap<String, String> =
+            node.annotations.get(&RUST_REACHED).unwrap_or_default();
+        known.extend(paths.into_iter().map(|path| (path, String::new())));
+        node.annotations.set_map(&RUST_REACHED, &known);
     }
 }
 

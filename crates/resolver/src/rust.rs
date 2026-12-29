@@ -54,12 +54,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use soll_core::vfs::Vfs;
 use soll_core::{Diagnostic, ErrorCode, FileId, Interner};
-use soll_parser::rust::split_mod_declaration_specifier;
+use soll_parser::rust::{inline_segment_parts, split_mod_declaration_specifier};
 
+use crate::cargo_targets::{cargo_targets, TargetKind};
 use crate::types::{Resolve, ResolvedModule};
 
 /// Whether a crate is a production or development dependency.
@@ -175,6 +176,33 @@ pub struct RustResolver {
     dep_scope: DepScope,
 
     path_loaded_files: Arc<HashSet<PathBuf>>,
+
+    lib_entries: LibEntries,
+}
+
+type EntryMap = HashMap<PathBuf, Option<PathBuf>>;
+
+#[derive(Debug, Clone, Default)]
+pub struct LibEntries {
+    entries: Option<Arc<Mutex<EntryMap>>>,
+}
+
+impl LibEntries {
+    pub fn enabled() -> Self {
+        Self {
+            entries: Some(Arc::default()),
+        }
+    }
+
+    fn entry_of(&self, crate_dir: &Path, vfs: &dyn Vfs) -> Option<PathBuf> {
+        let entries = self.entries.as_ref()?;
+        entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(crate_dir.to_path_buf())
+            .or_insert_with(|| custom_lib_entry(crate_dir, vfs))
+            .clone()
+    }
 }
 
 impl RustResolver {
@@ -198,7 +226,13 @@ impl RustResolver {
             workspace_crates: workspace_crates.into(),
             dep_scope,
             path_loaded_files: Arc::default(),
+            lib_entries: LibEntries::default(),
         }
+    }
+
+    pub fn with_lib_entries(mut self, lib_entries: LibEntries) -> Self {
+        self.lib_entries = lib_entries;
+        self
     }
 
     /// Declares the Cargo target roots of the package so that `mod` and
@@ -315,7 +349,7 @@ impl RustResolver {
         interner: &mut Interner,
         vfs: &dyn Vfs,
     ) -> Result<ResolvedModule, Diagnostic> {
-        let pkg = first_segment(specifier);
+        let pkg = without_raw_prefix(first_segment(specifier));
 
         let Some(crate_dir) = self.workspace_crates.get(pkg) else {
             // Not a workspace crate — record as an external dependency.
@@ -330,6 +364,10 @@ impl RustResolver {
             if vfs.is_file(&candidate) {
                 return Ok(make_source(candidate, interner));
             }
+        }
+
+        if let Some(candidate) = self.lib_entries.entry_of(crate_dir, vfs) {
+            return Ok(make_source(candidate, interner));
         }
 
         // The crate is listed in the workspace but has no entry point — this
@@ -375,12 +413,7 @@ impl RustResolver {
         vfs: &dyn Vfs,
     ) -> Result<ResolvedModule, Diagnostic> {
         let (inline_modules, name) = split_mod_declaration_specifier(name);
-        let module_dir = inline_modules
-            .split("::")
-            .filter(|segment| !segment.is_empty())
-            .fold(self.module_dir_of(from_file), |dir, segment| {
-                dir.join(without_raw_prefix(segment))
-            });
+        let module_dir = self.inline_module_dir(inline_modules, from_file);
 
         if let Some(override_path) = path_override {
             let base = if inline_modules.is_empty() {
@@ -430,6 +463,21 @@ impl RustResolver {
         }
     }
 
+    fn inline_module_dir(&self, inline_modules: &str, from_file: &Path) -> PathBuf {
+        let mut dir: Option<PathBuf> = None;
+        for segment in inline_modules.split("::").filter(|part| !part.is_empty()) {
+            let (name, path) = inline_segment_parts(segment);
+            dir = Some(match (path, dir) {
+                (Some(path), Some(dir)) => dir.join(path),
+                (Some(path), None) => from_file.parent().unwrap_or(Path::new(".")).join(path),
+                (None, dir) => dir
+                    .unwrap_or_else(|| self.module_dir_of(from_file))
+                    .join(without_raw_prefix(name)),
+            });
+        }
+        dir.unwrap_or_else(|| self.module_dir_of(from_file))
+    }
+
     // ──────────────────────────────────────────────────────────────────────────
     // CrateRelative
     // ──────────────────────────────────────────────────────────────────────────
@@ -446,15 +494,19 @@ impl RustResolver {
         interner: &mut Interner,
         vfs: &dyn Vfs,
     ) -> Result<ResolvedModule, Diagnostic> {
+        self.resolve_crate_relative_from(&self.crate_src_dir, specifier, from_file, interner, vfs)
+    }
+
+    pub fn resolve_crate_relative_from(
+        &self,
+        base_dir: &Path,
+        specifier: &str,
+        from_file: &Path,
+        interner: &mut Interner,
+        vfs: &dyn Vfs,
+    ) -> Result<ResolvedModule, Diagnostic> {
         let segments: Vec<&str> = specifier.split("::").collect();
-        self.probe_segments(
-            &self.crate_src_dir,
-            &segments,
-            specifier,
-            from_file,
-            interner,
-            vfs,
-        )
+        self.probe_segments(base_dir, &segments, specifier, from_file, interner, vfs)
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -681,7 +733,7 @@ impl Resolve for RustResolver {
         vfs: &dyn Vfs,
     ) -> Result<ResolvedModule, Diagnostic> {
         // Check workspace_crates for a matching extern crate.
-        let pkg = first_segment(specifier);
+        let pkg = without_raw_prefix(first_segment(specifier));
         if let Some(crate_root_dir) = self.workspace_crates.get(pkg) {
             // Probe lib.rs and main.rs inside the crate root directory.
             for entry in &["src/lib.rs", "src/main.rs"] {
@@ -689,6 +741,9 @@ impl Resolve for RustResolver {
                 if vfs.is_file(&candidate) {
                     return Ok(make_source(candidate, interner));
                 }
+            }
+            if let Some(candidate) = self.lib_entries.entry_of(crate_root_dir, vfs) {
+                return Ok(make_source(candidate, interner));
             }
         }
 
@@ -703,6 +758,14 @@ impl Resolve for RustResolver {
 // ──────────────────────────────────────────────────────────────────────────────
 // Private helpers
 // ──────────────────────────────────────────────────────────────────────────────
+
+fn custom_lib_entry(crate_dir: &Path, vfs: &dyn Vfs) -> Option<PathBuf> {
+    cargo_targets(crate_dir, vfs)
+        .into_iter()
+        .find(|target| target.kind == TargetKind::Lib)
+        .map(|target| target.root)
+        .filter(|root| vfs.is_file(root))
+}
 
 fn included_module_candidate(
     name: &str,

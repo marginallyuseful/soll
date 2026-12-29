@@ -54,6 +54,9 @@ pub struct PackageSnapshot {
     /// Resolved dependency versions: `dep_name → version`.
     /// Includes regular, peer, and optional deps where the lockfile records them.
     pub resolved_deps: BTreeMap<String, String>,
+    /// Dependencies whose version names one peer instance (pnpm v6). A
+    /// declared range in `resolved_deps` can replace that version.
+    pub pinned_deps: BTreeMap<String, String>,
 }
 
 /// All package snapshots extracted from a single lockfile file.
