@@ -97,7 +97,14 @@ fn with_package_targets(deopts: Vec<Deopt>, root: &Path) -> Vec<Deopt> {
             }
             let dir = normalize_path(&root.join(prefix));
             let mut roots = Vec::new();
-            for target in explicit_targets(&dir) {
+            let Some(targets) = explicit_targets(&dir) else {
+                return Deopt {
+                    reason: UNREADABLE_TARGETS.to_string(),
+                    scope: DeoptScope::Workspace,
+                    ..deopt
+                };
+            };
+            for target in targets {
                 let target_root = normalize_path(&target.root);
                 let Some(path) = relative_to(&root, &target_root) else {
                     return Deopt {
@@ -179,12 +186,16 @@ struct WorkspaceLinks {
     packages: std::sync::Arc<Vec<String>>,
 }
 
-fn explicit_targets(dir: &Path) -> Vec<soll_resolver::cargo_targets::CargoTarget> {
-    if names_target_path(dir) {
-        cargo_targets(dir, &OsFs)
-    } else {
-        Vec::new()
+const UNREADABLE_TARGETS: &str = "the Cargo targets of a package cannot be read";
+const UNREADABLE_LINKS: &str = "the path dependencies of the workspace cannot be read";
+
+/// The targets of a package that name a path. `None` means that the manifest names a path and
+/// yields no target, so it is unreadable and the caller keeps the wide selection.
+fn explicit_targets(dir: &Path) -> Option<Vec<soll_resolver::cargo_targets::CargoTarget>> {
+    if !names_target_path(dir) {
+        return Some(Vec::new());
     }
+    Some(cargo_targets(dir, &OsFs)).filter(|targets| !targets.is_empty())
 }
 
 fn names_target_path(dir: &Path) -> bool {
@@ -310,12 +321,16 @@ fn package_links(
     }
     let mut dependencies = Vec::new();
     let mut roots = Vec::new();
-    let mut unsafe_root = None;
+    let mut unsafe_root = shared.links.is_none().then_some(UNREADABLE_LINKS);
     for dependency in closure {
         let Some(relative) = relative_to(root, dependency) else {
             continue;
         };
-        for target in explicit_targets(dependency) {
+        let Some(targets) = explicit_targets(dependency) else {
+            unsafe_root = Some(UNREADABLE_TARGETS);
+            continue;
+        };
+        for target in targets {
             let target_root = normalize_path(&target.root);
             match relative_to(root, &target_root) {
                 None => unsafe_root = Some("a Cargo target file is outside the repository"),

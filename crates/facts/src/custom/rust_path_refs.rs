@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use soll_core::{
     category::Language, AnnotationKey, Diagnostic, DiagnosticBag, ErrorCode, Interner, TypeTag,
 };
+use soll_parser::rust::unraw;
 use tree_sitter::Node;
 
 use crate::custom::traits::{
@@ -263,7 +264,8 @@ fn attribute_names(body: &str, depth: usize, out: &mut Vec<String>) {
     let end = body
         .find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | ':' | '#')))
         .unwrap_or(body.len());
-    let (name, rest) = (&body[..end], body[end..].trim_start());
+    // `r#` does not change the name of an attribute.
+    let (name, rest) = (body[..end].replace("r#", ""), body[end..].trim_start());
     if name == "cfg_attr" {
         let arguments = rest
             .strip_prefix('(')
@@ -275,10 +277,10 @@ fn attribute_names(body: &str, depth: usize, out: &mut Vec<String>) {
             }
             return;
         }
-    } else if is_builtin_attribute(name) {
+    } else if is_builtin_attribute(&name) {
         return;
     }
-    out.push(name.to_owned());
+    out.push(name);
 }
 
 fn split_top_level(text: &str) -> Vec<&str> {
@@ -546,7 +548,7 @@ impl Walker<'_> {
 
     fn macro_name_of(&self, token_tree: Node<'_>) -> Option<&str> {
         let name = token_tree.parent()?.child_by_field_name("macro")?;
-        self.text(name)?.rsplit("::").next()
+        self.text(name)?.rsplit("::").next().map(unraw)
     }
 
     fn scan_token_tree(&self, root: Node<'_>, depth: usize, refs: &mut HashMap<String, String>) {
@@ -580,7 +582,7 @@ impl Walker<'_> {
                 concat_bang = child.kind() == "!" && last_ident == Some("concat");
                 quote_bang = child.kind() == "!" && last_ident.is_some_and(is_quoting_macro);
                 last_ident = if child.kind() == "identifier" {
-                    self.text(*child)
+                    self.text(*child).map(unraw)
                 } else {
                     None
                 };
@@ -648,7 +650,7 @@ impl Walker<'_> {
             match child.kind() {
                 "string_literal" | "raw_string_literal" => joined.push_str(self.literal(child)?),
                 "(" | ")" | "[" | "]" | "{" | "}" | "," | "line_comment" | "block_comment" => {}
-                "identifier" if self.text(child) == Some("concat") => {
+                "identifier" if self.text(child).map(unraw) == Some("concat") => {
                     children.get(index).filter(|node| node.kind() == "!")?;
                     let inner = children
                         .get(index + 1)
@@ -810,7 +812,7 @@ fn record_rooted(segments: Vec<String>, refs: &mut HashMap<String, String>) {
         return;
     };
     if first.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
-        && !NOT_A_CRATE.contains(&first.as_str())
+        && !NOT_A_CRATE.contains(&unraw(first))
         && !matches!(first.as_str(), "crate" | "self" | "super")
     {
         refs.insert(segments.join("::"), "ExternCrate".to_owned());
@@ -839,7 +841,7 @@ fn record(mut segments: Vec<String>, depth: usize, refs: &mut HashMap<String, St
         }
         first => {
             if !first.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
-                || NOT_A_CRATE.contains(&first)
+                || NOT_A_CRATE.contains(&unraw(first))
             {
                 return;
             }

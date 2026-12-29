@@ -2228,15 +2228,20 @@ fn analyze_workspace(
         }
     }
     if !relative.as_os_str().is_empty() {
-        if let Some(dirs) = workspace.members_with_path_dependents() {
-            for finding in findings[first..]
-                .iter_mut()
-                .filter(|finding| finding.rule != 5)
-            {
-                match &mut finding.selection {
-                    CargoSelection::All => finding.selection = CargoSelection::Dirs(dirs.clone()),
-                    CargoSelection::Dirs(selected) => selected.extend(dirs.iter().cloned()),
+        let dirs = workspace.members_with_path_dependents();
+        for finding in findings[first..]
+            .iter_mut()
+            .filter(|finding| finding.rule != 5)
+        {
+            // Dependents that cannot be read keep the wide selection.
+            match (&mut finding.selection, &dirs) {
+                (CargoSelection::All, Some(dirs)) => {
+                    finding.selection = CargoSelection::Dirs(dirs.clone());
                 }
+                (CargoSelection::Dirs(selected), Some(dirs)) => {
+                    selected.extend(dirs.iter().cloned());
+                }
+                (selection, None) => *selection = CargoSelection::All,
             }
         }
     }

@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use soll_core::{category::Language, AnnotationKey, DiagnosticBag, Interner, TypeTag};
-use soll_parser::rust::{leaf_text as path_text, path_attribute, PathAttribute};
+use soll_parser::rust::{leaf_text as path_text, path_attribute, unraw, PathAttribute};
 use tree_sitter::Node;
 
 use crate::custom::traits::{
@@ -99,7 +99,8 @@ fn include_aliases(root: Node<'_>, source: &[u8]) -> HashMap<String, &'static st
                     node.child_by_field_name("path")
                         .and_then(|n| path_text(n, source)),
                     node.child_by_field_name("alias")
-                        .and_then(|n| text(n, source)),
+                        .and_then(|n| text(n, source))
+                        .map(unraw),
                 ) {
                     if let Some(name) = std_include_macro(&format!("{prefix}{path}")) {
                         aliases.insert(alias.to_owned(), name);
@@ -133,7 +134,13 @@ fn include_aliases(root: Node<'_>, source: &[u8]) -> HashMap<String, &'static st
     aliases
 }
 
+/// A path without the raw prefix of its segments. An identifier cannot hold `#`.
+fn unraw_path(path: &str) -> String {
+    path.replace("r#", "")
+}
+
 fn std_include_macro(path: &str) -> Option<&'static str> {
+    let path = unraw_path(path);
     let path = path.trim_start_matches("::");
     let name = path
         .strip_prefix("std::")
@@ -176,7 +183,8 @@ fn collect_includes(
             "macro_definition" => {
                 let name = node
                     .child_by_field_name("name")
-                    .and_then(|n| text(n, source));
+                    .and_then(|n| text(n, source))
+                    .map(unraw);
                 body = name.or(macro_body);
                 defined = name.or(defined_body);
             }
@@ -298,23 +306,23 @@ fn previous_token(node: Node<'_>) -> Option<Node<'_>> {
         .find(|before| !before.kind().ends_with("comment"))
 }
 
-/// Whether an inline module has a `#[path]` that the module walk cannot follow.
+/// Whether a module has a `#[path]` that the module walk cannot follow.
 ///
 /// The attributes are the siblings before the module, read from their tokens. A `cfg_attr` path on an inline module is not followed. A `#[path]` is followed for
-/// `mod` items in the body, not for a `mod` that a macro call in the body declares.
+/// `mod` items in the body, not for a `mod` that a macro call in the body declares. A `cfg_attr`
+/// nested deeper than the reader follows hides the path of any module.
 fn hides_module_path(siblings: &[Node<'_>], index: usize, source: &[u8]) -> bool {
     let module = siblings[index];
-    let Some(body) = module
-        .child_by_field_name("body")
-        .filter(|_| module.kind() == "mod_item")
-    else {
+    if module.kind() != "mod_item" {
         return false;
-    };
+    }
+    let body = module.child_by_field_name("body");
     let mut cfg_attr_path = false;
     let mut path = false;
     for node in siblings[..index].iter().rev() {
         match node.kind() {
             "attribute_item" => match path_attribute(*node, source) {
+                PathAttribute::TooDeep => return true,
                 PathAttribute::CfgAttrPath => cfg_attr_path = true,
                 PathAttribute::Path => path = true,
                 PathAttribute::None => {}
@@ -323,7 +331,7 @@ fn hides_module_path(siblings: &[Node<'_>], index: usize, source: &[u8]) -> bool
             _ => break,
         }
     }
-    cfg_attr_path || (path && has_macro_call(body))
+    body.is_some_and(|body| cfg_attr_path || (path && has_macro_call(body)))
 }
 
 fn has_macro_call(body: Node<'_>) -> bool {
@@ -353,7 +361,7 @@ fn text<'s>(node: Node<'_>, source: &'s [u8]) -> Option<&'s str> {
 
 /// Whether a leaf token is the identifier `path`, also as `r#path`.
 fn is_path_name(node: Node<'_>, source: &[u8]) -> bool {
-    text(node, source).map(|name| name.strip_prefix("r#").unwrap_or(name)) == Some("path")
+    text(node, source).map(unraw) == Some("path")
 }
 
 fn record_call(
@@ -364,6 +372,8 @@ fn record_call(
     aliases: &HashMap<String, &'static str>,
     includes: &mut HashMap<String, String>,
 ) {
+    let name = unraw_path(name);
+    let name = name.as_str();
     let last = name.rsplit("::").next().unwrap_or(name).trim();
     if !INCLUDE_MACROS.contains(&last) {
         let key = match macro_body {

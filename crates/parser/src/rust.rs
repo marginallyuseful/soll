@@ -614,7 +614,7 @@ fn find_cfg_condition(attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Option<
             Ok(t) => t,
             Err(_) => continue,
         };
-        if name_text != "cfg" {
+        if unraw(name_text) != "cfg" {
             continue;
         }
 
@@ -738,11 +738,15 @@ pub fn leaf_text(node: tree_sitter::Node<'_>, source: &[u8]) -> Option<String> {
     Some(leaves.concat())
 }
 
+/// An identifier without its raw prefix: `r#cfg_attr` and `cfg_attr` name the same thing.
+pub fn unraw(text: &str) -> &str {
+    text.strip_prefix("r#").unwrap_or(text)
+}
+
 /// The name of an attribute, read from its first token. Comments and `r#` do not count.
 fn attribute_name<'s>(children: &[tree_sitter::Node<'_>], source: &'s [u8]) -> Option<&'s str> {
     let name = children.iter().find(|node| !is_comment(node))?;
-    let text = name.utf8_text(source).ok()?;
-    Some(text.strip_prefix("r#").unwrap_or(text))
+    Some(unraw(name.utf8_text(source).ok()?))
 }
 
 fn is_comment(node: &tree_sitter::Node<'_>) -> bool {
@@ -758,6 +762,8 @@ pub enum PathAttribute {
     Path,
     /// `#[cfg_attr(<cfg>, path = "...")]`, also nested, or an attribute that did not parse.
     CfgAttrPath,
+    /// A `cfg_attr` nested deeper than the reader follows. It can hold a path.
+    TooDeep,
 }
 
 const CFG_ATTR_DEPTH: usize = 8;
@@ -790,7 +796,8 @@ pub fn path_attribute(attr_item: tree_sitter::Node<'_>, source: &[u8]) -> PathAt
             let tree = children.iter().find(|node| node.kind() == "token_tree");
             match tree.map(|tree| cfg_attr_path_entries(*tree, source, 0)) {
                 Some(Some(entries)) if entries.is_empty() => fallback,
-                Some(_) => PathAttribute::CfgAttrPath,
+                Some(Some(_)) => PathAttribute::CfgAttrPath,
+                Some(None) => PathAttribute::TooDeep,
                 None => fallback,
             }
         }
@@ -832,7 +839,7 @@ fn cfg_attr_path_entries(
         }
     }
     for window in tokens[comma + 1..].windows(2) {
-        if text(&window[0]) == Some("cfg_attr") && window[1].kind() == "token_tree" {
+        if text(&window[0]).map(unraw) == Some("cfg_attr") && window[1].kind() == "token_tree" {
             paths.extend(cfg_attr_path_entries(window[1], source, depth + 1)?);
         }
     }
@@ -840,8 +847,7 @@ fn cfg_attr_path_entries(
 }
 
 fn is_path_name(node: &tree_sitter::Node<'_>, source: &[u8]) -> bool {
-    let text = node.utf8_text(source).ok();
-    text.map(|t| t.strip_prefix("r#").unwrap_or(t)) == Some("path")
+    node.utf8_text(source).ok().map(unraw) == Some("path")
 }
 
 fn cfg_attr_paths(attrs: &[tree_sitter::Node<'_>], source: &[u8]) -> Vec<String> {
