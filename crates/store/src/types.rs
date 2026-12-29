@@ -238,7 +238,11 @@ use serde::{Deserialize, Serialize};
 /// - v118: A graph has an edge from a relative import or re-export through a symlinked folder to
 ///   the file in the real folder, next to the edges of main. FACTS_EXTRACTION_VERSION is 49.
 ///   Facts and graphs of v117 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 118;
+/// - v119: A graph that the napi build stores has the annotations of the plugin reducers, such as
+///   the directory annotation of the read-inputs reducer. An older napi build stored the same
+///   graph without them. No stored fact changes, so FACTS_EXTRACTION_VERSION stays 49. Graphs of
+///   v118 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 119;
 
 /// A single key-value annotation entry in the cached format.
 ///
