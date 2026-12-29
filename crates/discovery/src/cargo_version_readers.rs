@@ -1015,8 +1015,10 @@ fn member_files(
 }
 
 fn has_rust_file(vfs: &dyn Vfs, dir: &Path) -> bool {
-    let Ok(entries) = vfs.read_dir(dir) else {
-        return false;
+    let entries = match vfs.read_dir(dir) {
+        Ok(entries) => entries,
+        // An unreadable folder may hold a Rust file.
+        Err(error) => return error.kind() != std::io::ErrorKind::NotFound,
     };
     entries.iter().any(|entry| {
         if vfs.is_dir(entry) {
