@@ -10,6 +10,7 @@ pub const BASE_BLOB_UNREADABLE: &str = "BASE_BLOB_UNREADABLE";
 pub enum BaseRead {
     Text(String),
     Absent,
+    NotUtf8,
     RootCommit,
     Unreadable(String),
 }
@@ -62,7 +63,7 @@ fn show_blob(base: &str, rel_path: &str) -> BaseRead {
     }
     match String::from_utf8(output.stdout) {
         Ok(text) => BaseRead::Text(text),
-        Err(_) => BaseRead::Absent,
+        Err(_) => BaseRead::NotUtf8,
     }
 }
 
@@ -126,7 +127,10 @@ impl BaseReadErrors {
     pub fn read(&self, base: &str, rel_path: &str) -> Option<String> {
         match self.read_outcome(base, rel_path) {
             BaseRead::Text(text) => Some(text),
-            BaseRead::Absent | BaseRead::RootCommit | BaseRead::Unreadable(_) => None,
+            BaseRead::Absent
+            | BaseRead::NotUtf8
+            | BaseRead::RootCommit
+            | BaseRead::Unreadable(_) => None,
         }
     }
 
@@ -138,7 +142,10 @@ impl BaseReadErrors {
         self.record("HEAD", rel_path, &outcome);
         match outcome {
             BaseRead::Text(text) => Some(text),
-            BaseRead::Absent | BaseRead::RootCommit | BaseRead::Unreadable(_) => None,
+            BaseRead::Absent
+            | BaseRead::NotUtf8
+            | BaseRead::RootCommit
+            | BaseRead::Unreadable(_) => None,
         }
     }
 

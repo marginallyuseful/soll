@@ -539,7 +539,10 @@ pub fn base_text(
             if std::fs::read_to_string(&disk_path).ok().as_ref() == Some(current) {
                 return match errors.read_parent_outcome(base_ref, rel_path) {
                     BaseRead::Text(parent) => Some(parent).filter(|parent| parent != current),
-                    BaseRead::Absent | BaseRead::RootCommit | BaseRead::Unreadable(_) => None,
+                    BaseRead::Absent
+                    | BaseRead::NotUtf8
+                    | BaseRead::RootCommit
+                    | BaseRead::Unreadable(_) => None,
                 };
             }
         }
