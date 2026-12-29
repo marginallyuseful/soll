@@ -1730,3 +1730,34 @@ fn rule2_control_a_requirement_change_with_a_changed_feature_list_selects_the_me
         &["app", "corelib"],
     );
 }
+
+// Round 32, class 1: dependents that reach an override are not known. The nested
+// workspace then keeps a wide selection and does not lose the path dependents of its members.
+const REACHED_PATCH: &str =
+    "[patch.crates-io]\nhelper = { path = \"vendor/helper\" }\n\n[profile.dev]";
+
+#[test]
+fn rule3_a_member_of_a_nested_workspace_keeps_its_dependents_when_the_root_is_unreadable() {
+    let outcome = run_from(
+        &[],
+        &[
+            helper_is_a_nested_workspace()
+                .into_iter()
+                .next()
+                .expect("one edit"),
+            edit(ROOT, "[profile.dev]", REACHED_PATCH),
+            edit(
+                "vendor/helper/src/lib.rs",
+                "pub fn id()",
+                "pub const V: &str = env!(\"CARGO_PKG_VERSION\");\npub fn id()",
+            ),
+        ],
+        &[edit(HELPER, "version = \"1.0.0\"", "version = \"1.0.1\"")],
+    );
+    assert!(
+        outcome.packages.contains("other"),
+        "selected {:?}, reasons: {:?}",
+        outcome.packages,
+        outcome.reasons
+    );
+}
