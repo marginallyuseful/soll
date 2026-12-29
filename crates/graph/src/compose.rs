@@ -57,9 +57,10 @@ use crate::reducer::traits::{EnrichmentReducer, GraphReducer, SpecifierReducer};
 /// 8. Core: TsconfigDepReducer and PackageNodeReducer (always)
 /// 9. Core: ExternalFallbackReducer (always) — tail; classifies any remaining
 ///    bare specifier as an unresolved workspace import or as external
+///     9b. Core: SymlinkFolderEdgeReducer (always), before the graph reducers
 /// 10. Graph reducers (Jest/Vitest/Bun config wiring)
 ///     10b. Core: BundlerReducer (if bundler), BrowserTestReducer (if browser-test)
-///     10c. Core: SymlinkFolderEdgeReducer, then SymlinkTargetEdgeReducer (always)
+///     10c. Core: SymlinkTargetEdgeReducer (always)
 /// 11. Core: BarrelClassifierReducer (if barrels)
 /// 12. Enrichment reducers (RustTestFilter)
 pub struct PluginReducers {
@@ -112,9 +113,10 @@ impl PluginReducers {
 /// 9. Core: ExternalFallbackReducer (always) — tail; any bare specifier still
 ///    unresolved at this point stays unresolved if it names a workspace
 ///    package, and is classified as external otherwise
+///     9b. Core: SymlinkFolderEdgeReducer (always), before the plugin graph reducers
 /// 10. Plugin graph reducers (Jest/Vitest/Bun config wiring)
 ///     10b. Core: BundlerReducer (if bundler), BrowserTestReducer (if browser-test)
-///     10c. Core: SymlinkFolderEdgeReducer, then SymlinkTargetEdgeReducer (always)
+///     10c. Core: SymlinkTargetEdgeReducer (always)
 /// 11. Core: BarrelClassifierReducer (if barrels)
 /// 12. Plugin enrichment reducers (RustTestFilter)
 pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeline {
@@ -177,6 +179,8 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
     // (or skipped a particular specifier).
     p = p.add_specifier_reducer(ExternalFallbackReducer::new());
 
+    p = p.add_graph_reducer(SymlinkFolderEdgeReducer::sharing(Arc::clone(&replay)));
+
     // 10. Plugin graph reducers.
     for reducer in reducers.graph_reducers {
         p = p.add_graph_reducer_boxed(reducer);
@@ -195,7 +199,6 @@ pub fn compose_pipeline(config: &SollConfig, reducers: PluginReducers) -> Pipeli
         p = p.add_graph_reducer(BrowserTestReducer::new());
     }
     p = p.add_graph_reducer(PlaywrightConfigReducer::new());
-    p = p.add_graph_reducer(SymlinkFolderEdgeReducer::sharing(Arc::clone(&replay)));
     p = p.add_graph_reducer(SymlinkTargetEdgeReducer::new());
 
     // 11. Core: BarrelClassifierReducer (conditional).

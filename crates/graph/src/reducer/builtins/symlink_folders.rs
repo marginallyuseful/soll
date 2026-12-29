@@ -120,8 +120,8 @@ impl GraphReducer for SymlinkFolderEdgeReducer {
         let mut folders: FxHashMap<String, Option<String>> = FxHashMap::default();
         let mut edges = Vec::new();
         for (_, fact) in ctx.facts.iter() {
-            for (specifier, is_type_only, is_dynamic) in references(&fact.parsed) {
-                let specifier = strip_vite_query(specifier.resolve(ctx.interner));
+            for (raw, is_type_only, is_dynamic) in references(&fact.parsed) {
+                let specifier = strip_vite_query(raw.resolve(ctx.interner));
                 if !is_relative_specifier(specifier) {
                     continue;
                 }
@@ -158,7 +158,7 @@ impl GraphReducer for SymlinkFolderEdgeReducer {
                     },
                     is_type_only,
                     symbol_flow: None,
-                    raw_specifier: None,
+                    raw_specifier: Some(raw),
                 });
             }
         }

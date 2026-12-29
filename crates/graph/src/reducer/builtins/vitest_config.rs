@@ -692,8 +692,10 @@ fn imported_module(ctx: &ReducerContext<'_>, from: FileId, specifier: &str) -> O
     ctx.graph
         .imports(from)
         .find(|edge| {
-            edge.raw_specifier
-                .is_some_and(|raw| raw.resolve(ctx.interner) == specifier)
+            edge.kind != EdgeKind::Unresolved
+                && edge
+                    .raw_specifier
+                    .is_some_and(|raw| raw.resolve(ctx.interner) == specifier)
         })
         .map(|edge| edge.to)
 }
