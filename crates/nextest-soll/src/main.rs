@@ -31,6 +31,7 @@ use nextest_soll::{
     compose_nextest_filter, extract_package_name, filter_packages, user_chose_packages,
     FilterFragment, RunDecision,
 };
+use soll_cli::base_blob::BaseReadErrors;
 use soll_cli::graph_builder::{build_graph_with_overlay, GraphBuildOptions, RestoreRequest};
 use soll_cli::manifest_changes::resolve_changed_packages;
 use soll_core::config::SollConfig;
@@ -260,12 +261,17 @@ fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
 
     // Compute the affected set.
     let mut affected = AffectedSet::compute_for_tests(&changed_ids, graph);
+    let base_read_errors = BaseReadErrors::default();
     let (_, mut deopts) = resolve_changed_packages(
         &root_relative_changed,
         args.base.as_deref(),
         manifest_deopt_enabled,
         &graph_input.root,
+        &base_read_errors,
     );
+    for error in base_read_errors.take() {
+        eprintln!("nextest-soll: {}: {}", error.code, error.message);
+    }
     deopts.retain(|deopt| deopt.kind.is_cargo_input());
     for deopt in &deopts {
         eprintln!("nextest-soll: deopt: {}: {}", deopt.path, deopt.reason);

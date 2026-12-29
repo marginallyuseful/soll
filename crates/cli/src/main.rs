@@ -39,6 +39,7 @@ use std::time::Instant;
 use clap::{Args, Parser, Subcommand};
 
 use soll_cli::affected::{AffectedData, AffectedFileEntry, DeoptInfo};
+use soll_cli::base_blob::BaseReadErrors;
 use soll_cli::diagnose::{
     generate_toml_recommendation, measure_plugin_contributions, DiagnoseResult,
 };
@@ -48,7 +49,7 @@ use soll_cli::graph_builder::{
     build_graph, build_graph_with_mode, build_graph_with_overlay, DiagnoseInputs,
     GraphBuildOptions, GraphTiming, RestoreRequest,
 };
-use soll_cli::manifest_changes::{base_text, git_show_base, resolve_changed_packages};
+use soll_cli::manifest_changes::{base_text, resolve_changed_packages};
 use soll_cli::output::{
     AnalysisData, CliError, CliResponse, ConfigData, FactsCacheTiming, FileTimingEntry,
     ParseProfile, PhaseTiming, ReducerGroupTiming, ReducerTiming, ResolveData, Timing,
@@ -797,6 +798,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
     } else {
         snapshot.changed_files.unwrap_or_default()
     };
+    let base_read_errors = BaseReadErrors::default();
     if args.plugin.is_some() {
         mark_entry_point_manifests(
             &mut build_result,
@@ -804,6 +806,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
             args.base.as_deref(),
             &graph_input.root,
             &cwd,
+            &base_read_errors,
         );
     }
     let graph = &build_result.graph;
@@ -821,6 +824,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         args.base.as_deref(),
         manifest_deopt_enabled,
         &graph_input.root,
+        &base_read_errors,
     );
     let bazel_changes =
         soll_lockfile::manifest::bazel_changes_in(&graph_input.root, &root_relative_changed);
@@ -855,6 +859,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
             .collect(),
         args.explain,
     );
+    errors.extend(base_read_errors.take());
 
     // Resolve changed file paths to FileIds via the interner.
     // FileIds are interned with root-relative paths, so we must convert
@@ -1134,6 +1139,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
                     &changed_ids,
                     args.base.as_deref(),
                     &graph_input.root,
+                    &base_read_errors,
                 ) {
                     annotations.insert(
                         "gha.affected_jobs".to_string(),
@@ -1164,6 +1170,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
                     &changed_ids,
                     args.base.as_deref(),
                     &graph_input.root,
+                    &base_read_errors,
                 ) {
                     annotations.insert(
                         "gha.affected_jobs".to_string(),
@@ -1212,6 +1219,7 @@ fn run_affected(args: AffectedArgs, startup_us: u64, arg_parse_us: u64) -> Resul
         bazel_changes,
     };
 
+    errors.extend(base_read_errors.take());
     let has_errors = !errors.is_empty();
 
     let response = CliResponse::ok(
@@ -2854,6 +2862,7 @@ fn mark_entry_point_manifests(
     base: Option<&str>,
     root: &Path,
     cwd: &Path,
+    errors: &BaseReadErrors,
 ) {
     let changed_paths: Vec<String> = changed
         .iter()
@@ -2871,7 +2880,7 @@ fn mark_entry_point_manifests(
         &mut build_result.graph,
         &build_result.interner,
         &changed_paths,
-        &|path| base_text(base, root, path),
+        &|path| base_text(base, root, path, errors),
         &|path| {
             std::fs::read(root.join(path))
                 .ok()
@@ -2899,6 +2908,7 @@ fn compute_affected_jobs(
     changed_ids: &[soll_core::FileId],
     base_ref: Option<&str>,
     root: &std::path::Path,
+    errors: &BaseReadErrors,
 ) -> Option<Vec<String>> {
     let node = graph.node(file_id)?;
 
@@ -2926,7 +2936,7 @@ fn compute_affected_jobs(
     // 1. If workflow itself is directly changed, diff job hashes.
     if changed_ids.contains(&file_id) {
         let rel_path = node.path.as_str();
-        match base_ref.and_then(|base| git_show_base(base, rel_path)) {
+        match base_ref.and_then(|base| errors.read(base, rel_path)) {
             Some(old_content) => {
                 let new_content = std::fs::read_to_string(root.join(rel_path)).ok();
                 if let Some(new) = new_content {

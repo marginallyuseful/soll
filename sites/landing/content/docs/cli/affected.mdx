@@ -180,3 +180,5 @@ soll affected --base main --core-only
 | ---- | ------------------------------------------------- |
 | 0    | Success (errors may be present unless `--strict`) |
 | 1    | Hard failure, or `--strict` with non-empty errors |
+
+The `errors` array has the code `BASE_BLOB_UNREADABLE` when soll cannot read a changed file at the base revision, for example in a blobless or shallow clone. The selection keeps the wide deopt, and `--strict` exits 1.

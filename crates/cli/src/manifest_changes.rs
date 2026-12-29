@@ -3,6 +3,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process;
 
+use crate::base_blob::{read_base, BaseRead, BaseReadErrors};
 use soll_core::path::normalize_path;
 use soll_core::vfs::OsFs;
 use soll_discovery::cargo::cargo_member_dirs;
@@ -36,12 +37,13 @@ pub fn resolve_changed_packages(
     base: Option<&str>,
     manifest_deopt_enabled: bool,
     root: &Path,
+    errors: &BaseReadErrors,
 ) -> (HashSet<String>, Vec<soll_lockfile::manifest::Deopt>) {
     let mut changed_packages = HashSet::new();
     let mut deopts: Vec<soll_lockfile::manifest::Deopt> = Vec::new();
 
     if manifest_deopt_enabled && !changed.is_empty() {
-        let read_base = |p: &Path| base_text(base, root, &p.to_string_lossy());
+        let read_base = |p: &Path| base_text(base, root, &p.to_string_lossy(), errors);
         let read_current = |p: &Path| std::fs::read_to_string(root.join(p)).ok();
         let (cargo_paths, other_paths): (Vec<PathBuf>, Vec<PathBuf>) =
             changed.iter().cloned().partition(|path| {
@@ -519,16 +521,29 @@ fn widen_to_cargo_dependents(deopts: Vec<Deopt>, root: &Path) -> Vec<Deopt> {
 /// so it reads the parent of HEAD. It returns `None` when the parent or the file in the parent
 /// cannot be read, for example in a clone with no parent commit, or when the parent has the text on
 /// disk too.
-pub fn base_text(base: Option<&str>, root: &Path, rel_path: &str) -> Option<String> {
+pub fn base_text(
+    base: Option<&str>,
+    root: &Path,
+    rel_path: &str,
+    errors: &BaseReadErrors,
+) -> Option<String> {
     let base_ref = base.unwrap_or("HEAD");
     let base_explicit = base.is_some();
-    let candidate = git_show_base(base_ref, rel_path);
+    let candidate = match base {
+        Some(base) => errors.read(base, rel_path),
+        None => errors.read_head(rel_path),
+    };
     if !base_explicit {
         if let Some(ref current) = candidate {
             let disk_path = root.join(rel_path);
             if std::fs::read_to_string(&disk_path).ok().as_ref() == Some(current) {
-                return git_show_base(&format!("{base_ref}~1"), rel_path)
-                    .filter(|parent| parent != current);
+                return match errors.read_parent_outcome(base_ref, rel_path) {
+                    BaseRead::Text(parent) => Some(parent).filter(|parent| parent != current),
+                    BaseRead::Absent
+                    | BaseRead::NotUtf8
+                    | BaseRead::RootCommit
+                    | BaseRead::Unreadable(_) => None,
+                };
             }
         }
     }
@@ -545,21 +560,7 @@ fn added_file_base(base: Option<&str>, root: &Path, rel_path: &str) -> Option<St
         (None, true) => "HEAD~1".to_string(),
         (None, false) => "HEAD".to_string(),
     };
-    let readable = git_succeeds(&[
-        "rev-parse",
-        "--verify",
-        "--quiet",
-        &format!("{reference}^{{commit}}"),
-    ]);
-    let present = git_succeeds(&["cat-file", "-e", &format!("{reference}:{rel_path}")]);
-    (readable && !present).then(String::new)
-}
-
-fn git_succeeds(args: &[&str]) -> bool {
-    process::Command::new("git")
-        .args(args)
-        .output()
-        .is_ok_and(|output| output.status.success())
+    matches!(read_base(&reference, rel_path), BaseRead::Absent).then(String::new)
 }
 
 /// Reads the old (base-ref) version of a file from git.
