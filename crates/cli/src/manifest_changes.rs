@@ -192,7 +192,8 @@ const UNREADABLE_LINKS: &str = "the path dependencies of the workspace cannot be
 /// The targets of a package that name a path. `None` means that the manifest names a path and
 /// yields no target, so it is unreadable and the caller keeps the wide selection.
 fn explicit_targets(dir: &Path) -> Option<Vec<soll_resolver::cargo_targets::CargoTarget>> {
-    if !names_target_path(dir) {
+    // A manifest that does not exist names no target.
+    if !dir.join("Cargo.toml").exists() || !names_target_path(dir) {
         return Some(Vec::new());
     }
     Some(cargo_targets(dir, &OsFs)).filter(|targets| !targets.is_empty())

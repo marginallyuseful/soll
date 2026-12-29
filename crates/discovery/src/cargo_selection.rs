@@ -155,11 +155,9 @@ impl Context<'_> {
             let has_workspace = known.unwrap_or_else(|| {
                 let manifest = ancestor.join("Cargo.toml");
                 let text = self.head(&manifest).or_else(|| self.base(&manifest));
-                // A manifest that does not parse may be a workspace root: the wide answer.
-                let found = text.is_some_and(|text| {
-                    text.parse::<Table>()
-                        .map_or(true, |table| table.contains_key("workspace"))
-                });
+                let found = text
+                    .and_then(|text| text.parse::<Table>().ok())
+                    .is_some_and(|table| table.contains_key("workspace"));
                 self.workspace_roots
                     .borrow_mut()
                     .insert(ancestor.to_path_buf(), found);
@@ -2230,20 +2228,15 @@ fn analyze_workspace(
         }
     }
     if !relative.as_os_str().is_empty() {
-        let dirs = workspace.members_with_path_dependents();
-        for finding in findings[first..]
-            .iter_mut()
-            .filter(|finding| finding.rule != 5)
-        {
-            // Dependents that cannot be read keep the wide selection.
-            match (&mut finding.selection, &dirs) {
-                (CargoSelection::All, Some(dirs)) => {
-                    finding.selection = CargoSelection::Dirs(dirs.clone());
+        if let Some(dirs) = workspace.members_with_path_dependents() {
+            for finding in findings[first..]
+                .iter_mut()
+                .filter(|finding| finding.rule != 5)
+            {
+                match &mut finding.selection {
+                    CargoSelection::All => finding.selection = CargoSelection::Dirs(dirs.clone()),
+                    CargoSelection::Dirs(selected) => selected.extend(dirs.iter().cloned()),
                 }
-                (CargoSelection::Dirs(selected), Some(dirs)) => {
-                    selected.extend(dirs.iter().cloned());
-                }
-                (selection, None) => *selection = CargoSelection::All,
             }
         }
     }

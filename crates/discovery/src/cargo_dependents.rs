@@ -21,12 +21,11 @@ pub fn cargo_dependents(root: &Path, vfs: &dyn Vfs, package_dir: &Path) -> Optio
     for workspace in workspace_dirs(&root, vfs, &package)? {
         let manifest = read_manifest(&workspace.join("Cargo.toml"), vfs)?;
         let targets = override_targets(&manifest, &workspace, vfs)?;
-        graph.extend(package_graph(&workspace, vfs, &manifest, &targets)?);
+        graph.extend(package_graph(&workspace, vfs, &manifest, &targets, false)?);
         overrides.extend(targets);
     }
-    // A package outside the scanned workspaces can have dependents that are not scanned.
     if !graph.contains_key(&package) {
-        return None;
+        return Some(CargoDependents::default());
     }
 
     let mut dependents: HashSet<PathBuf> = HashSet::new();
@@ -62,7 +61,7 @@ pub fn cargo_path_dependencies(
     for workspace in workspace_dirs(&root, vfs, &root)? {
         let manifest = read_manifest(&workspace.join("Cargo.toml"), vfs)?;
         let targets = override_targets(&manifest, &workspace, vfs)?;
-        graph.extend(package_graph(&workspace, vfs, &manifest, &targets)?);
+        graph.extend(package_graph(&workspace, vfs, &manifest, &targets, true)?);
     }
     Some(graph)
 }
@@ -89,17 +88,27 @@ fn package_graph(
     vfs: &dyn Vfs,
     root_manifest: &Manifest,
     overrides: &HashSet<PathBuf>,
+    missing_has_no_links: bool,
 ) -> Option<HashMap<PathBuf, Vec<PathBuf>>> {
     let mut queue = cargo_member_dirs(root, vfs)?;
     queue.extend(overrides.iter().cloned());
     let mut named = Vec::new();
     for dir in overrides {
+        // An override of a folder that does not exist has no files to link.
+        if missing_has_no_links && !vfs.is_dir(dir) {
+            continue;
+        }
         let manifest = read_manifest(&dir.join("Cargo.toml"), vfs)?;
         named.extend(manifest.package.map(|package| (dir.clone(), package.name)));
     }
     let mut graph = HashMap::new();
     while let Some(dir) = queue.pop() {
         if graph.contains_key(&dir) {
+            continue;
+        }
+        // A path dependency without a manifest, as after a removed member, has no links to follow.
+        if missing_has_no_links && !vfs.is_file(&dir.join("Cargo.toml")) {
+            graph.insert(dir, Vec::new());
             continue;
         }
         let manifest = read_manifest(&dir.join("Cargo.toml"), vfs)?;

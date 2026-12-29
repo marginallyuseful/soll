@@ -974,10 +974,15 @@ fn member_files(
     found: &mut Vec<PathBuf>,
     skipped: &mut Vec<PathBuf>,
 ) {
-    let Ok(mut entries) = vfs.read_dir(dir) else {
-        // A folder that cannot be read may hold a reader of the version.
-        skipped.push(dir.to_path_buf());
-        return;
+    let mut entries = match vfs.read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) => {
+            // A folder that cannot be read may hold a reader of the version.
+            if error.kind() != std::io::ErrorKind::NotFound {
+                skipped.push(dir.to_path_buf());
+            }
+            return;
+        }
     };
     entries.sort();
     for entry in entries {
