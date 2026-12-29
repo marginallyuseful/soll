@@ -448,3 +448,159 @@ fn shallow_clone_with_a_changed_cargo_manifest_gives_a_message() {
     assert_eq!(errors[0]["file"], "member/Cargo.toml");
     assert_eq!(run.code, 1);
 }
+
+fn origin_with_renamed_path_dependency() -> Origin {
+    let (dir, origin) = init_origin();
+    std::fs::remove_file(origin.join("index.ts")).unwrap();
+    std::fs::write(
+        origin.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"x\", \"y\", \"z\"]\nresolver = \"2\"\n",
+    )
+    .unwrap();
+    for member in ["x/src", "x/tests", "y/src", "z/src"] {
+        std::fs::create_dir_all(origin.join(member)).unwrap();
+    }
+    std::fs::write(origin.join("x/src/lib.rs"), "pub fn x() {}\n").unwrap();
+    std::fs::write(origin.join("x/tests/t.rs"), "#[test]\nfn t() {}\n").unwrap();
+    std::fs::write(origin.join("y/src/lib.rs"), "pub fn y() {}\n").unwrap();
+    std::fs::write(origin.join("z/src/lib.rs"), "pub fn z() {}\n").unwrap();
+    let package = |name: &str, dependencies: &str| {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n{dependencies}"
+        )
+    };
+    std::fs::write(
+        origin.join("x/Cargo.toml"),
+        package("x", "y = { path = \"../y\" }\n"),
+    )
+    .unwrap();
+    std::fs::write(origin.join("y/Cargo.toml"), package("y", "")).unwrap();
+    std::fs::write(origin.join("z/Cargo.toml"), package("z", "")).unwrap();
+    let base = commit_all(&origin, "base");
+    std::fs::write(origin.join("y/Cargo.toml"), package("yy", "")).unwrap();
+    commit_all(&origin, "rename y");
+    Origin { dir, base }
+}
+
+fn renamed_dependency_run(root: &Path) -> Run {
+    run_soll(
+        root,
+        &[
+            "affected",
+            "--changed",
+            "y/Cargo.toml",
+            "--base",
+            "HEAD~1",
+            "--task",
+            "test",
+            "--strict",
+            "--no-cache",
+        ],
+    )
+}
+
+#[test]
+fn unreadable_base_of_a_cargo_manifest_keeps_the_selection_of_a_full_clone() {
+    let origin = origin_with_renamed_path_dependency();
+    let full = clone_of(&origin, "full", &[]);
+    let blobless = clone_of(&origin, "blobless", &["--filter=blob:none"]);
+    cut_remote(&blobless);
+
+    let reference = renamed_dependency_run(&full);
+    let run = renamed_dependency_run(&blobless);
+
+    let wanted = affected_paths(&reference);
+    let found = affected_paths(&run);
+    assert!(
+        wanted.contains(&"x/tests/t.rs".to_string()),
+        "envelope: {}",
+        reference.envelope
+    );
+    let lost: Vec<&String> = wanted.iter().filter(|path| !found.contains(path)).collect();
+    assert!(
+        lost.is_empty(),
+        "lost: {lost:?}\nenvelope: {}",
+        run.envelope
+    );
+    assert_eq!(base_errors(&run).len(), 1, "envelope: {}", run.envelope);
+    assert_eq!(run.code, 1);
+}
+
+fn unborn_repository_with_lockfile() -> (TempDir, PathBuf) {
+    let (dir, repo) = init_origin();
+    std::fs::write(repo.join("package.json"), "{\"name\":\"app\"}\n").unwrap();
+    std::fs::write(repo.join(LOCKFILE), pnpm_lock("4.17.21")).unwrap();
+    (dir, repo)
+}
+
+fn strict_test_run(root: &Path) -> Run {
+    run_soll(
+        root,
+        &[
+            "affected",
+            "--strict",
+            "--task",
+            "test",
+            "--format",
+            "json",
+            "--no-cache",
+        ],
+    )
+}
+
+#[test]
+fn repository_with_no_commit_gives_no_base_error() {
+    let (dir, repo) = unborn_repository_with_lockfile();
+    git(&repo, &["add", "-A"]);
+
+    let run = strict_test_run(&repo);
+
+    assert!(base_errors(&run).is_empty(), "envelope: {}", run.envelope);
+    assert!(
+        run.envelope["errors"]
+            .as_array()
+            .is_none_or(|errors| errors.is_empty()),
+        "envelope: {}",
+        run.envelope
+    );
+    assert_eq!(run.code, 0, "envelope: {}", run.envelope);
+    drop(dir);
+}
+
+#[test]
+fn orphan_checkout_gives_no_base_error() {
+    let (dir, repo) = init_origin();
+    commit_all(&repo, "first");
+    git(&repo, &["checkout", "-q", "--orphan", "fresh"]);
+    std::fs::write(repo.join("package.json"), "{\"name\":\"app\"}\n").unwrap();
+    std::fs::write(repo.join(LOCKFILE), pnpm_lock("4.17.21")).unwrap();
+    git(&repo, &["add", "-A"]);
+
+    let run = strict_test_run(&repo);
+
+    assert!(base_errors(&run).is_empty(), "envelope: {}", run.envelope);
+    assert_eq!(run.code, 0, "envelope: {}", run.envelope);
+    drop(dir);
+}
+
+#[test]
+fn explicit_base_in_a_repository_with_no_commit_still_gives_a_message() {
+    let (dir, repo) = unborn_repository_with_lockfile();
+    git(&repo, &["add", "-A"]);
+
+    let run = run_soll(
+        &repo,
+        &[
+            "affected",
+            "--changed",
+            LOCKFILE,
+            "--base",
+            "HEAD",
+            "--strict",
+        ],
+    );
+
+    assert_eq!(base_errors(&run).len(), 1, "envelope: {}", run.envelope);
+    assert_eq!(run.code, 1);
+    drop(dir);
+}
