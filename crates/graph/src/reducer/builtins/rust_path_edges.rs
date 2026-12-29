@@ -2320,6 +2320,7 @@ fn classify<'p>(
         "SuperRelative" => Some((RustImportKind::SuperRelative, path.strip_prefix("super::")?)),
         "ExternCrate" => {
             let name = path.split("::").next()?;
+            let name = name.strip_prefix("r#").unwrap_or(name);
             crates
                 .contains_key(name)
                 .then_some((RustImportKind::ExternCrate, path))

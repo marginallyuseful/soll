@@ -25,7 +25,10 @@
 //! ```
 
 pub mod cargo;
+pub mod cargo_dependents;
 pub mod cargo_legacy;
+pub mod cargo_selection;
+pub mod cargo_version_readers;
 pub mod ci;
 pub mod composer;
 pub mod error;

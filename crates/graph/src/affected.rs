@@ -17,7 +17,9 @@ use soll_core::symbol_flow::SymbolFlow;
 use soll_core::{FileId, SymbolId};
 
 use crate::reducer::builtins::barrel_classifier::BARREL;
-use crate::types::{FileEdge, ImportGraph};
+use crate::reducer::builtins::rust::RUST_PATH_OVERRIDE;
+use crate::reducer::builtins::rust_include_edges::{RUST_HIDDEN, RUST_REACHED};
+use crate::types::{FileEdge, FileNode, ImportGraph};
 
 /// The task that a selection is for. The task decides which edges the
 /// affected-set computation follows.
@@ -388,14 +390,18 @@ impl AffectedSet {
         deopts: &'a [soll_lockfile::manifest::Deopt],
         is_package_root: &dyn Fn(&str) -> bool,
         task: SelectionTask,
-    ) -> Vec<&'a soll_lockfile::manifest::Deopt> {
+    ) -> Vec<std::borrow::Cow<'a, soll_lockfile::manifest::Deopt>> {
         let mut package_root_cache: HashMap<String, bool> = HashMap::new();
         let mut applied = Vec::new();
+        let mut decoded: HashMap<FileId, Decoded> = HashMap::new();
+        let mut all_seeds: Vec<FileId> = Vec::new();
+        let sorted = std::cell::OnceCell::new();
+        let sorted = || sorted.get_or_init(|| SortedNodes::new(graph));
         for deopt in deopts {
             if task == SelectionTask::Test && deopt.kind.is_bazel() {
                 continue;
             }
-            applied.push(deopt);
+            let mut shown = std::borrow::Cow::Borrowed(deopt);
             let seeds: Vec<FileId> = match &deopt.scope {
                 soll_lockfile::manifest::DeoptScope::BazelPackage(dir) => graph
                     .nodes_by_path()
@@ -409,20 +415,362 @@ impl AffectedSet {
                     .map(|n| n.file_id)
                     .collect(),
                 soll_lockfile::manifest::DeoptScope::Workspace => {
-                    graph.nodes_by_path().map(|n| n.file_id).collect()
+                    sorted().nodes.iter().map(|n| n.file_id).collect()
                 }
-                soll_lockfile::manifest::DeoptScope::Package(prefix) => {
-                    let prefix_with_slash = format!("{prefix}/");
-                    graph
-                        .nodes_by_path()
-                        .filter(|n| n.path.as_str().starts_with(&prefix_with_slash))
+                soll_lockfile::manifest::DeoptScope::RootPackage(except) => {
+                    let prefixes: Vec<String> =
+                        except.iter().map(|prefix| format!("{prefix}/")).collect();
+                    sorted()
+                        .nodes
+                        .iter()
+                        .filter(|n| {
+                            !prefixes
+                                .iter()
+                                .any(|prefix| n.path.as_str().starts_with(prefix.as_str()))
+                        })
                         .map(|n| n.file_id)
                         .collect()
                 }
+                soll_lockfile::manifest::DeoptScope::CargoPackage(package) => {
+                    match cargo_package_seeds(graph, sorted(), package, &mut decoded) {
+                        Seeds::Files(files) => files,
+                        Seeds::All(why) => {
+                            shown = std::borrow::Cow::Owned(soll_lockfile::manifest::Deopt {
+                                reason: format!(
+                                    "{}; package {} has {why}, so the selection of main applies",
+                                    deopt.reason, package.prefix
+                                ),
+                                scope: soll_lockfile::manifest::DeoptScope::Workspace,
+                                ..deopt.clone()
+                            });
+                            sorted().nodes.iter().map(|n| n.file_id).collect()
+                        }
+                    }
+                }
+                soll_lockfile::manifest::DeoptScope::Package(prefix) => sorted()
+                    .under(&format!("{prefix}/"))
+                    .iter()
+                    .map(|n| n.file_id)
+                    .collect(),
             };
-            let closure = Self::compute(&seeds, graph, self.task);
-            self.union_extend(closure.all_files().iter().copied());
+            applied.push(shown);
+            all_seeds.extend(seeds);
         }
+        let closure = Self::compute(&all_seeds, graph, self.task);
+        self.union_extend(closure.all_files().iter().copied());
         applied
     }
+}
+
+/// The graph nodes in path order, sorted once for all deopts of a call.
+///
+/// The nodes below a folder are one run of this list, so a lookup needs no scan of the graph.
+struct SortedNodes<'g> {
+    nodes: Vec<&'g FileNode>,
+    hidden: Vec<&'g FileNode>,
+}
+
+impl<'g> SortedNodes<'g> {
+    fn new(graph: &'g ImportGraph) -> Self {
+        let nodes: Vec<&FileNode> = graph.nodes_by_path().collect();
+        let hidden = nodes
+            .iter()
+            .copied()
+            .filter(|node| node.annotations.has(&RUST_HIDDEN))
+            .collect();
+        Self { nodes, hidden }
+    }
+
+    /// The nodes whose path starts with `prefix`, in path order.
+    fn under(&self, prefix: &str) -> &[&'g FileNode] {
+        let start = self
+            .nodes
+            .partition_point(|node| node.path.as_str() < prefix);
+        let rest = &self.nodes[start..];
+        &rest[..rest.partition_point(|node| node.path.as_str().starts_with(prefix))]
+    }
+
+    fn at(&self, path: &str) -> Option<&'g FileNode> {
+        self.nodes
+            .binary_search_by(|node| node.path.as_str().cmp(path))
+            .ok()
+            .map(|at| self.nodes[at])
+    }
+}
+
+/// The seeds of a Cargo package, or the reason that the package keeps the selection of `main`.
+enum Seeds {
+    Files(Vec<FileId>),
+    All(&'static str),
+}
+
+/// What the annotations of a file say about the paths that it names. Decoded once for each request.
+#[derive(Default)]
+struct Decoded {
+    hidden: bool,
+    reached: HashSet<String>,
+    written: Vec<String>,
+    tails: HashSet<String>,
+}
+
+impl Decoded {
+    fn of(node: &FileNode) -> Self {
+        let mut decoded = Self {
+            hidden: node.annotations.has(&RUST_HIDDEN),
+            ..Self::default()
+        };
+        if node.annotations.has(&RUST_REACHED) {
+            let reached: Option<HashMap<String, String>> = node.annotations.get(&RUST_REACHED);
+            decoded.reached = reached.into_iter().flat_map(HashMap::into_keys).collect();
+        }
+        if node.annotations.has(&RUST_PATH_OVERRIDE) {
+            let overrides: Option<HashMap<String, Vec<String>>> =
+                node.annotations.get(&RUST_PATH_OVERRIDE);
+            decoded.written = overrides
+                .into_iter()
+                .flat_map(HashMap::into_values)
+                .flatten()
+                .collect();
+            for written in &decoded.written {
+                let mut tail = written.as_str();
+                while let Some(rest) = tail.strip_prefix("../").or_else(|| tail.strip_prefix("./"))
+                {
+                    tail = rest;
+                }
+                if !tail.is_empty() {
+                    decoded.tails.insert(tail.to_owned());
+                }
+            }
+        }
+        decoded
+    }
+
+    /// Whether the file names `path` with a `#[path]` attribute or an include.
+    ///
+    /// A file that a path names belongs to the crate that names it, whatever folder it is in.
+    fn names(&self, path: &str) -> bool {
+        self.reached.contains(path)
+            || self.tails.contains(path)
+            || path
+                .match_indices('/')
+                .any(|(at, _)| self.tails.contains(&path[at + 1..]))
+    }
+}
+
+/// The root-relative path that `written` names from `directory`, or `None` when it leaves the root.
+fn resolve_written(directory: &str, written: &str) -> Option<String> {
+    let mut parts: Vec<&str> = directory
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .collect();
+    for part in written.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            other => parts.push(other),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// Selects the files of a Cargo package.
+///
+/// Only a closed list of forms is followed: the files below the folder, the Cargo target roots,
+/// `mod` and `#[path]` edges of the graph and literal includes. A `path =` in a macro, an include
+/// that names every file and a path that crosses a symbolic link are outside the list. Then the
+/// package keeps the selection of `main` (every file) and says why.
+fn cargo_package_seeds(
+    graph: &ImportGraph,
+    sorted: &SortedNodes,
+    package: &soll_lockfile::manifest::CargoPackageScope,
+    decoded: &mut HashMap<FileId, Decoded>,
+) -> Seeds {
+    let prefix = format!("{}/", package.prefix);
+    let owner_length = |links: &soll_lockfile::manifest::CargoPackageLinks, path: &str| {
+        links
+            .packages
+            .iter()
+            .filter(|dir| {
+                path.strip_prefix(dir.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+            })
+            .map(|dir| dir.len())
+            .max()
+    };
+    let mut seen: HashSet<FileId> = HashSet::new();
+    let mut seeds: Vec<FileId> = Vec::new();
+    let mut hidden_outside: HashSet<FileId> = HashSet::new();
+    let mut inside: Vec<&FileNode> = sorted.under(&prefix).to_vec();
+    if !package.roots.is_empty() {
+        inside.extend(package.roots.iter().filter_map(|root| sorted.at(root)));
+        inside.sort_unstable_by(|a, b| a.path.as_str().cmp(b.path.as_str()));
+        inside.dedup_by_key(|node| node.file_id);
+    }
+    for node in inside {
+        seen.insert(node.file_id);
+        seeds.push(node.file_id);
+    }
+    for node in &sorted.hidden {
+        if !seen.contains(&node.file_id) {
+            hidden_outside.insert(node.file_id);
+        }
+    }
+    if package.may_have_path_dependencies {
+        if let Some(why) = package.links.get().unsafe_root {
+            return Seeds::All(why);
+        }
+    }
+    if !hidden_outside.is_empty() && dependency_reaches(graph, sorted, package, &hidden_outside) {
+        return Seeds::All(HIDDEN_PATH);
+    }
+    let node_count = graph.node_count();
+    let mut expanded: HashSet<String> = HashSet::new();
+    let mut reached: HashSet<FileId> = HashSet::new();
+    let mut next = 0;
+    while next < seeds.len() {
+        let from = seeds[next];
+        next += 1;
+        let Some(from_node) = graph.node(from) else {
+            continue;
+        };
+        let from_path = from_node.path.as_str();
+        if package.link_check.crosses(from_path) {
+            return Seeds::All(SYMBOLIC_LINK);
+        }
+        if !from_path.ends_with(".rs") {
+            continue;
+        }
+        let named = decoded
+            .entry(from)
+            .or_insert_with(|| Decoded::of(from_node));
+        if named.hidden {
+            return Seeds::All(HIDDEN_PATH);
+        }
+        let directory = from_path.rsplit_once('/').map_or("", |(dir, _)| dir);
+        for written in &named.written {
+            match resolve_written(directory, written) {
+                Some(resolved) if !package.link_check.crosses(&resolved) => {}
+                Some(_) => return Seeds::All(SYMBOLIC_LINK),
+                None => return Seeds::All(LEAVING_PATH),
+            }
+        }
+        if !from_path.starts_with(&prefix) && expanded.insert(directory.to_string()) {
+            let links = package.links.get();
+            let owner = owner_length(links, from_path);
+            let directory_prefix = if directory.is_empty() {
+                String::new()
+            } else {
+                format!("{directory}/")
+            };
+            for node in sorted.under(&directory_prefix) {
+                if owner_length(links, node.path.as_str()) == owner && seen.insert(node.file_id) {
+                    seeds.push(node.file_id);
+                }
+            }
+        }
+        let edges: Vec<&FileEdge> = graph.imports(from).collect();
+        if edges.len() + 1 >= node_count {
+            return Seeds::All(UNRESOLVED_INCLUDE);
+        }
+        let from_reached = reached.contains(&from);
+        for edge in edges {
+            let Some(target) = graph.node(edge.to) else {
+                continue;
+            };
+            let path = target.path.as_str();
+            let inside = path.starts_with(&prefix);
+            let named = !inside && (from_reached || named.names(path));
+            if !inside && !named && is_crate_use(package, path) {
+                continue;
+            }
+            if path.ends_with(".rs") && seen.insert(edge.to) {
+                seeds.push(edge.to);
+                if named {
+                    reached.insert(edge.to);
+                }
+            }
+        }
+    }
+    Seeds::Files(seeds)
+}
+
+const HIDDEN_PATH: &str = "a `path =` that the module walk cannot follow";
+const LEAVING_PATH: &str = "a `#[path]` that leaves the repository from the folder of its file";
+const SYMBOLIC_LINK: &str = "a path that crosses a symbolic link";
+const UNRESOLVED_INCLUDE: &str = "an include that names every file";
+
+/// Whether the files of the dependencies of the package, or the files that they reach, have a
+/// hidden path. The walk starts at each file in a dependency folder and at each dependency root.
+fn dependency_reaches(
+    graph: &ImportGraph,
+    sorted: &SortedNodes,
+    package: &soll_lockfile::manifest::CargoPackageScope,
+    hidden: &HashSet<FileId>,
+) -> bool {
+    let roots = &package.links.get().roots;
+    let mut visited: HashSet<FileId> = HashSet::new();
+    let links = package.links.get();
+    let mut stack: Vec<FileId> = if links.dependencies.iter().any(|dir| dir.is_empty()) {
+        sorted
+            .nodes
+            .iter()
+            .filter(|node| {
+                is_crate_use(package, node.path.as_str())
+                    || roots.iter().any(|root| root == node.path.as_str())
+            })
+            .map(|node| node.file_id)
+            .collect()
+    } else {
+        let mut starts: Vec<FileId> = links
+            .dependencies
+            .iter()
+            .flat_map(|dir| sorted.under(&format!("{dir}/")))
+            .map(|node| node.file_id)
+            .chain(
+                roots
+                    .iter()
+                    .filter_map(|root| sorted.at(root))
+                    .map(|node| node.file_id),
+            )
+            .collect();
+        let mut listed: HashSet<FileId> = HashSet::new();
+        starts.retain(|file| listed.insert(*file));
+        starts
+    };
+    visited.extend(stack.iter().copied());
+    let node_count = graph.node_count();
+    while let Some(from) = stack.pop() {
+        if hidden.contains(&from) {
+            return true;
+        }
+        let edges: Vec<&FileEdge> = graph.imports(from).collect();
+        if edges.len() + 1 >= node_count {
+            return true;
+        }
+        for edge in edges {
+            if visited.insert(edge.to) {
+                stack.push(edge.to);
+            }
+        }
+    }
+    false
+}
+
+fn is_crate_use(package: &soll_lockfile::manifest::CargoPackageScope, path: &str) -> bool {
+    let links = package.links.get();
+    let owned_by_dependency = links.dependencies.iter().any(|dir| {
+        !dir.is_empty()
+            && path
+                .strip_prefix(dir.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
+    });
+    let root_dependency = links.dependencies.iter().any(|dir| dir.is_empty());
+    owned_by_dependency
+        || (root_dependency
+            && !links.packages.iter().any(|dir| {
+                path.strip_prefix(dir.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+            }))
 }

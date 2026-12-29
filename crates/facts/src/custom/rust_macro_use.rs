@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use soll_core::{
     category::Language, AnnotationKey, DiagnosticBag, Interner, ModuleSpecifier, Span, TypeTag,
 };
-use soll_parser::rust::outer_attributes;
+use soll_parser::rust::{outer_attributes, unraw};
 
 use crate::custom::traits::{
     AstContext, AstRequirement, CollectorContext, CollectorOutput, FactCollector, ImportAction,
@@ -186,7 +186,7 @@ fn attribute_contains_macro_use(attr_item: &tree_sitter::Node<'_>, source: &[u8]
             let mut attr_cursor = child.walk();
             for attr_child in child.children(&mut attr_cursor) {
                 if attr_child.kind() == "identifier" {
-                    if attr_child.utf8_text(source).ok() == Some("macro_use") {
+                    if attr_child.utf8_text(source).ok().map(unraw) == Some("macro_use") {
                         return true;
                     }
                     // Only the first identifier is the name; stop after it.

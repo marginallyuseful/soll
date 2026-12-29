@@ -210,6 +210,11 @@ use serde::{Deserialize, Serialize};
 ///   FACTS_EXTRACTION_VERSION is 42. Such a path also has an edge to each cfg variant of a `#[path]`
 ///   module and to each file below the first `#[path]` module. Facts and graphs of v97 are
 ///   discarded.
+/// - v101: The version-reader rules of the Cargo selection changed. The number v100 is
+///   reserved for open pull requests. Graphs of v99 are discarded.
+/// - v109: A changed dependency declaration selects all users of the crates with that name.
+///   The numbers v100 and v103 to v108 are reserved for open pull requests. Graphs of v101
+///   are discarded.
 /// - v111: Two packages with one crate root file get their own resolver in the reducer. Numbers 100
 ///   to 110 are reserved for other builds. FACTS_EXTRACTION_VERSION is 43. Facts and graphs of v110
 ///   are discarded.
@@ -223,7 +228,14 @@ use serde::{Deserialize, Serialize};
 /// - v116: A lockfile hash covers the edges inside a dependency cycle and the peer instance that a
 ///   pnpm edge targets. Number 114 is reserved for another build. No stored fact changes, so
 ///   FACTS_EXTRACTION_VERSION stays 43. Cached hashes of v115 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 116;
+/// - v117: The Cargo selection compares the dependency closure of each changed request and each
+///   changed lock entry. It also selects the Rust files of a package that lie outside its folder,
+///   with the `#[path]` literals in the tokens of a macro. FACTS_EXTRACTION_VERSION is 48: the
+///   include facts hold those literals and the inline modules and attributes that the walk cannot
+///   follow. The facts also read a raw name such as `r#cfg`, `r#macro_use` or `r#include_str`
+///   like the plain name. The number v112 is void. Number v114 is reserved
+///   for another change. Graphs of v116 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 117;
 
 /// A single key-value annotation entry in the cached format.
 ///

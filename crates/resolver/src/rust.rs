@@ -349,7 +349,7 @@ impl RustResolver {
         interner: &mut Interner,
         vfs: &dyn Vfs,
     ) -> Result<ResolvedModule, Diagnostic> {
-        let pkg = first_segment(specifier);
+        let pkg = without_raw_prefix(first_segment(specifier));
 
         let Some(crate_dir) = self.workspace_crates.get(pkg) else {
             // Not a workspace crate — record as an external dependency.
@@ -733,7 +733,7 @@ impl Resolve for RustResolver {
         vfs: &dyn Vfs,
     ) -> Result<ResolvedModule, Diagnostic> {
         // Check workspace_crates for a matching extern crate.
-        let pkg = first_segment(specifier);
+        let pkg = without_raw_prefix(first_segment(specifier));
         if let Some(crate_root_dir) = self.workspace_crates.get(pkg) {
             // Probe lib.rs and main.rs inside the crate root directory.
             for entry in &["src/lib.rs", "src/main.rs"] {

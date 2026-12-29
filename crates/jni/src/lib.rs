@@ -370,10 +370,14 @@ impl SollJni {
             return (std::collections::HashSet::new(), Vec::new());
         }
 
+        // A file that a Cargo config includes is a build config, as in the CLI.
+        let included = soll_lockfile::manifest::cargo_config_includes(&|p: &Path| {
+            std::fs::read_to_string(self.root.join(p)).ok()
+        });
         let manifest_paths: Vec<PathBuf> = changed_files
             .iter()
             .map(|p| PathBuf::from(to_root_relative(p, &self.root)))
-            .filter(|p| soll_lockfile::manifest::classify(p).is_some())
+            .filter(|p| soll_lockfile::manifest::classify(p).is_some() || included.contains(p))
             .collect();
 
         if manifest_paths.is_empty() {

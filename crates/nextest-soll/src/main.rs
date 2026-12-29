@@ -32,6 +32,7 @@ use nextest_soll::{
     FilterFragment, RunDecision,
 };
 use soll_cli::graph_builder::{build_graph_with_overlay, GraphBuildOptions, RestoreRequest};
+use soll_cli::manifest_changes::resolve_changed_packages;
 use soll_core::config::SollConfig;
 use soll_core::vfs::OsFs;
 use soll_core::FileId;
@@ -41,7 +42,7 @@ use soll_discovery::cargo::{
 };
 use soll_facts::custom::rust_test::RUST_OVERSIZED;
 use soll_facts::extract::{MAX_RUST_SYNTAX_DEPTH, MAX_TYPESCRIPT_PARSE_SIZE};
-use soll_graph::affected::AffectedSet;
+use soll_graph::affected::{AffectedSet, SelectionTask};
 use soll_graph::dirty_overlay::OverlayPolicy;
 use soll_graph::reducer::builtins::rust_test_filter::NEXTEST_FILTER;
 use soll_graph::ImportGraph;
@@ -155,6 +156,7 @@ fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
         eprintln!("{warning}");
     }
     config.analysis.rust_test_filters = true;
+    let manifest_deopt_enabled = config.affected.manifest_deopt;
 
     if let Some(member) = members_outside_root(&cwd).first() {
         return Err(FilterError::Other(format!(
@@ -240,6 +242,7 @@ fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
 
     // Resolve changed paths to FileIds via the interner.
     let mut changed_ids: Vec<FileId> = Vec::new();
+    let mut root_relative_changed: Vec<PathBuf> = Vec::new();
     for path in &changed_file_paths {
         let abs = if path.is_absolute() {
             path.clone()
@@ -248,6 +251,7 @@ fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
         };
         if let Some(rel) = soll_core::path::RootRelativePath::from_absolute(&abs, &graph_input.root)
         {
+            root_relative_changed.push(PathBuf::from(rel.as_str()));
             if let Some(id) = interner.lookup(rel.as_str()) {
                 changed_ids.push(FileId::new(id));
             }
@@ -255,7 +259,18 @@ fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
     }
 
     // Compute the affected set.
-    let affected = AffectedSet::compute_for_tests(&changed_ids, graph);
+    let mut affected = AffectedSet::compute_for_tests(&changed_ids, graph);
+    let (_, mut deopts) = resolve_changed_packages(
+        &root_relative_changed,
+        args.base.as_deref(),
+        manifest_deopt_enabled,
+        &graph_input.root,
+    );
+    deopts.retain(|deopt| deopt.kind.is_cargo_input());
+    for deopt in &deopts {
+        eprintln!("nextest-soll: deopt: {}: {}", deopt.path, deopt.reason);
+    }
+    affected.apply_deopts_with_packages(graph, &deopts, &|_| false, SelectionTask::Test);
 
     let existing_packages = cargo_filter_member_names(&graph_input.root, &OsFs);
     let restored_ids: HashSet<FileId> = graph_input

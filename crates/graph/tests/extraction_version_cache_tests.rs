@@ -11,7 +11,10 @@ use soll_graph::reducer::cache::ReducerCache;
 use soll_store::git_cache::GitCache;
 use soll_store::types::{ResolvedManifest, CACHE_SCHEMA_VERSION};
 
-const PREVIOUS_EXTRACTION_VERSION: u32 = 42;
+const PREVIOUS_EXTRACTION_VERSION: u32 = 43;
+const UNRELEASED_EXTRACTION_VERSION: u32 = 44;
+const SECOND_UNRELEASED_EXTRACTION_VERSION: u32 = 45;
+const THIRD_UNRELEASED_EXTRACTION_VERSION: u32 = 46;
 const IMPORTER: &str = "apps/web/src/main.ts";
 
 const FILES: [(&str, &str); 5] = [
@@ -108,6 +111,39 @@ fn a_cache_of_the_version_before_is_not_read() {
     build_and_write_the_manifest(&root, config_without_source_versioning());
 
     let found = manifest_under_version(&root, PREVIOUS_EXTRACTION_VERSION);
+
+    assert!(found.is_none());
+}
+
+#[test]
+fn a_cache_of_an_unreleased_version_is_not_read() {
+    let repository = repository();
+    let root = repository.path().canonicalize().expect("the path resolves");
+    build_and_write_the_manifest(&root, config_without_source_versioning());
+
+    let found = manifest_under_version(&root, UNRELEASED_EXTRACTION_VERSION);
+
+    assert!(found.is_none());
+}
+
+#[test]
+fn a_cache_of_the_second_unreleased_version_is_not_read() {
+    let repository = repository();
+    let root = repository.path().canonicalize().expect("the path resolves");
+    build_and_write_the_manifest(&root, config_without_source_versioning());
+
+    let found = manifest_under_version(&root, SECOND_UNRELEASED_EXTRACTION_VERSION);
+
+    assert!(found.is_none());
+}
+
+#[test]
+fn a_cache_of_the_third_unreleased_version_is_not_read() {
+    let repository = repository();
+    let root = repository.path().canonicalize().expect("the path resolves");
+    build_and_write_the_manifest(&root, config_without_source_versioning());
+
+    let found = manifest_under_version(&root, THIRD_UNRELEASED_EXTRACTION_VERSION);
 
     assert!(found.is_none());
 }
