@@ -395,6 +395,8 @@ impl AffectedSet {
         let mut applied = Vec::new();
         let mut decoded: HashMap<FileId, Decoded> = HashMap::new();
         let mut all_seeds: Vec<FileId> = Vec::new();
+        let sorted = std::cell::OnceCell::new();
+        let sorted = || sorted.get_or_init(|| SortedNodes::new(graph));
         for deopt in deopts {
             if task == SelectionTask::Test && deopt.kind.is_bazel() {
                 continue;
@@ -413,13 +415,14 @@ impl AffectedSet {
                     .map(|n| n.file_id)
                     .collect(),
                 soll_lockfile::manifest::DeoptScope::Workspace => {
-                    graph.nodes_by_path().map(|n| n.file_id).collect()
+                    sorted().nodes.iter().map(|n| n.file_id).collect()
                 }
                 soll_lockfile::manifest::DeoptScope::RootPackage(except) => {
                     let prefixes: Vec<String> =
                         except.iter().map(|prefix| format!("{prefix}/")).collect();
-                    graph
-                        .nodes_by_path()
+                    sorted()
+                        .nodes
+                        .iter()
                         .filter(|n| {
                             !prefixes
                                 .iter()
@@ -429,7 +432,7 @@ impl AffectedSet {
                         .collect()
                 }
                 soll_lockfile::manifest::DeoptScope::CargoPackage(package) => {
-                    match cargo_package_seeds(graph, package, &mut decoded) {
+                    match cargo_package_seeds(graph, sorted(), package, &mut decoded) {
                         Seeds::Files(files) => files,
                         Seeds::All(why) => {
                             shown = std::borrow::Cow::Owned(soll_lockfile::manifest::Deopt {
@@ -440,18 +443,15 @@ impl AffectedSet {
                                 scope: soll_lockfile::manifest::DeoptScope::Workspace,
                                 ..deopt.clone()
                             });
-                            graph.nodes_by_path().map(|n| n.file_id).collect()
+                            sorted().nodes.iter().map(|n| n.file_id).collect()
                         }
                     }
                 }
-                soll_lockfile::manifest::DeoptScope::Package(prefix) => {
-                    let prefix_with_slash = format!("{prefix}/");
-                    graph
-                        .nodes_by_path()
-                        .filter(|n| n.path.as_str().starts_with(&prefix_with_slash))
-                        .map(|n| n.file_id)
-                        .collect()
-                }
+                soll_lockfile::manifest::DeoptScope::Package(prefix) => sorted()
+                    .under(&format!("{prefix}/"))
+                    .iter()
+                    .map(|n| n.file_id)
+                    .collect(),
             };
             applied.push(shown);
             all_seeds.extend(seeds);
@@ -459,6 +459,42 @@ impl AffectedSet {
         let closure = Self::compute(&all_seeds, graph, self.task);
         self.union_extend(closure.all_files().iter().copied());
         applied
+    }
+}
+
+/// The graph nodes in path order, sorted once for all deopts of a call.
+///
+/// The nodes below a folder are one run of this list, so a lookup needs no scan of the graph.
+struct SortedNodes<'g> {
+    nodes: Vec<&'g FileNode>,
+    hidden: Vec<&'g FileNode>,
+}
+
+impl<'g> SortedNodes<'g> {
+    fn new(graph: &'g ImportGraph) -> Self {
+        let nodes: Vec<&FileNode> = graph.nodes_by_path().collect();
+        let hidden = nodes
+            .iter()
+            .copied()
+            .filter(|node| node.annotations.has(&RUST_HIDDEN))
+            .collect();
+        Self { nodes, hidden }
+    }
+
+    /// The nodes whose path starts with `prefix`, in path order.
+    fn under(&self, prefix: &str) -> &[&'g FileNode] {
+        let start = self
+            .nodes
+            .partition_point(|node| node.path.as_str() < prefix);
+        let rest = &self.nodes[start..];
+        &rest[..rest.partition_point(|node| node.path.as_str().starts_with(prefix))]
+    }
+
+    fn at(&self, path: &str) -> Option<&'g FileNode> {
+        self.nodes
+            .binary_search_by(|node| node.path.as_str().cmp(path))
+            .ok()
+            .map(|at| self.nodes[at])
     }
 }
 
@@ -547,6 +583,7 @@ fn resolve_written(directory: &str, written: &str) -> Option<String> {
 /// package keeps the selection of `main` (every file) and says why.
 fn cargo_package_seeds(
     graph: &ImportGraph,
+    sorted: &SortedNodes,
     package: &soll_lockfile::manifest::CargoPackageScope,
     decoded: &mut HashMap<FileId, Decoded>,
 ) -> Seeds {
@@ -565,12 +602,18 @@ fn cargo_package_seeds(
     let mut seen: HashSet<FileId> = HashSet::new();
     let mut seeds: Vec<FileId> = Vec::new();
     let mut hidden_outside: HashSet<FileId> = HashSet::new();
-    for node in graph.nodes_by_path() {
-        let path = node.path.as_str();
-        if path.starts_with(&prefix) || package.roots.iter().any(|root| root == path) {
-            seen.insert(node.file_id);
-            seeds.push(node.file_id);
-        } else if node.annotations.has(&RUST_HIDDEN) {
+    let mut inside: Vec<&FileNode> = sorted.under(&prefix).to_vec();
+    if !package.roots.is_empty() {
+        inside.extend(package.roots.iter().filter_map(|root| sorted.at(root)));
+        inside.sort_unstable_by(|a, b| a.path.as_str().cmp(b.path.as_str()));
+        inside.dedup_by_key(|node| node.file_id);
+    }
+    for node in inside {
+        seen.insert(node.file_id);
+        seeds.push(node.file_id);
+    }
+    for node in &sorted.hidden {
+        if !seen.contains(&node.file_id) {
             hidden_outside.insert(node.file_id);
         }
     }
@@ -579,7 +622,7 @@ fn cargo_package_seeds(
             return Seeds::All(why);
         }
     }
-    if !hidden_outside.is_empty() && dependency_reaches(graph, package, &hidden_outside) {
+    if !hidden_outside.is_empty() && dependency_reaches(graph, sorted, package, &hidden_outside) {
         return Seeds::All(HIDDEN_PATH);
     }
     let node_count = graph.node_count();
@@ -621,12 +664,8 @@ fn cargo_package_seeds(
             } else {
                 format!("{directory}/")
             };
-            for node in graph.nodes_by_path() {
-                let path = node.path.as_str();
-                if path.starts_with(&directory_prefix)
-                    && owner_length(links, path) == owner
-                    && seen.insert(node.file_id)
-                {
+            for node in sorted.under(&directory_prefix) {
+                if owner_length(links, node.path.as_str()) == owner && seen.insert(node.file_id) {
                     seeds.push(node.file_id);
                 }
             }
@@ -666,19 +705,40 @@ const UNRESOLVED_INCLUDE: &str = "an include that names every file";
 /// hidden path. The walk starts at each file in a dependency folder and at each dependency root.
 fn dependency_reaches(
     graph: &ImportGraph,
+    sorted: &SortedNodes,
     package: &soll_lockfile::manifest::CargoPackageScope,
     hidden: &HashSet<FileId>,
 ) -> bool {
     let roots = &package.links.get().roots;
     let mut visited: HashSet<FileId> = HashSet::new();
-    let mut stack: Vec<FileId> = graph
-        .nodes_by_path()
-        .filter(|node| {
-            is_crate_use(package, node.path.as_str())
-                || roots.iter().any(|root| root == node.path.as_str())
-        })
-        .map(|node| node.file_id)
-        .collect();
+    let links = package.links.get();
+    let mut stack: Vec<FileId> = if links.dependencies.iter().any(|dir| dir.is_empty()) {
+        sorted
+            .nodes
+            .iter()
+            .filter(|node| {
+                is_crate_use(package, node.path.as_str())
+                    || roots.iter().any(|root| root == node.path.as_str())
+            })
+            .map(|node| node.file_id)
+            .collect()
+    } else {
+        let mut starts: Vec<FileId> = links
+            .dependencies
+            .iter()
+            .flat_map(|dir| sorted.under(&format!("{dir}/")))
+            .map(|node| node.file_id)
+            .chain(
+                roots
+                    .iter()
+                    .filter_map(|root| sorted.at(root))
+                    .map(|node| node.file_id),
+            )
+            .collect();
+        let mut listed: HashSet<FileId> = HashSet::new();
+        starts.retain(|file| listed.insert(*file));
+        starts
+    };
     visited.extend(stack.iter().copied());
     let node_count = graph.node_count();
     while let Some(from) = stack.pop() {

@@ -2253,15 +2253,22 @@ fn manifest_findings(workspace: &Workspace, path: &Path, findings: &mut Vec<Carg
         ));
         return;
     }
-    let parse = |text: Option<String>| -> Result<Table, String> {
+    let dir = context.root.join(path.parent().unwrap_or(Path::new("")));
+    let dir = normalize_path(&dir);
+    // The workspace caches the parsed tables. An error text needs the parse again.
+    let parse = |text: Option<String>, side: Side| -> Result<Rc<Table>, String> {
         match text {
-            None => Ok(Table::new()),
-            Some(text) => text
-                .parse::<Table>()
-                .map_err(|error| format!("a manifest does not parse: {error}")),
+            None => Ok(Rc::new(Table::new())),
+            Some(text) => match workspace.table_at(side, &dir) {
+                Some(table) => Ok(table),
+                None => text
+                    .parse::<Table>()
+                    .map(Rc::new)
+                    .map_err(|error| format!("a manifest does not parse: {error}")),
+            },
         }
     };
-    let (base, head) = match (parse(base_text), parse(head_text)) {
+    let (base, head) = match (parse(base_text, Side::Base), parse(head_text, Side::Head)) {
         (Ok(base), Ok(head)) => (base, head),
         (Err(reason), _) | (_, Err(reason)) => {
             findings.push(select_all(path, 4, reason));
@@ -2271,8 +2278,6 @@ fn manifest_findings(workspace: &Workspace, path: &Path, findings: &mut Vec<Carg
     if base == head {
         return;
     }
-    let dir = context.root.join(path.parent().unwrap_or(Path::new("")));
-    let dir = normalize_path(&dir);
     let is_member = workspace.member_dirs.contains(&dir);
     let view = WorkspaceView {
         workspace,
