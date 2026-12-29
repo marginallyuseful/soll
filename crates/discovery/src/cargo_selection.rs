@@ -155,9 +155,11 @@ impl Context<'_> {
             let has_workspace = known.unwrap_or_else(|| {
                 let manifest = ancestor.join("Cargo.toml");
                 let text = self.head(&manifest).or_else(|| self.base(&manifest));
-                let found = text
-                    .and_then(|text| text.parse::<Table>().ok())
-                    .is_some_and(|table| table.contains_key("workspace"));
+                // A manifest that does not parse may be a workspace root: the wide answer.
+                let found = text.is_some_and(|text| {
+                    text.parse::<Table>()
+                        .map_or(true, |table| table.contains_key("workspace"))
+                });
                 self.workspace_roots
                     .borrow_mut()
                     .insert(ancestor.to_path_buf(), found);

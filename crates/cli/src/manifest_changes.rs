@@ -249,11 +249,13 @@ fn names_path_dependency(text: &str) -> bool {
 fn may_have_overrides(root: &Path, dir: &Path, known: &mut HashMap<PathBuf, bool>) -> bool {
     let mut top_level = |path: PathBuf, keys: &[&str]| {
         *known.entry(path.clone()).or_insert_with(|| {
-            std::fs::read_to_string(&path).is_ok_and(|text| {
-                text.parse::<toml::Table>().map_or(true, |table| {
+            // A missing file has no override. A file that cannot be read may have one.
+            match std::fs::read_to_string(&path) {
+                Ok(text) => text.parse::<toml::Table>().map_or(true, |table| {
                     keys.iter().any(|key| table.contains_key(*key))
-                })
-            })
+                }),
+                Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+            }
         })
     };
     let folders: Vec<&Path> = dir

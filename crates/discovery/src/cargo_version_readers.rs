@@ -975,6 +975,8 @@ fn member_files(
     skipped: &mut Vec<PathBuf>,
 ) {
     let Ok(mut entries) = vfs.read_dir(dir) else {
+        // A folder that cannot be read may hold a reader of the version.
+        skipped.push(dir.to_path_buf());
         return;
     };
     entries.sort();
@@ -2068,11 +2070,19 @@ pub fn version_readers(
     let scanned: BTreeSet<PathBuf> = files.iter().map(|file| normalize_path(file)).collect();
     let mut unproven = skipped
         .first()
-        .map(|dir| format!("{} is a skipped folder with Rust files", dir.display()))
+        .map(|dir| {
+            format!(
+                "{} is a folder that is skipped or cannot be read",
+                dir.display()
+            )
+        })
         .or_else(|| unread_target(vfs, manifest, member_dir, &scanned));
     let mut lexed = Vec::new();
     for file in files {
         let Ok(text) = vfs.read_to_string(&file) else {
+            readers
+                .own
+                .get_or_insert(format!("{} cannot be read", file.display()));
             continue;
         };
         if file.extension().is_some_and(|extension| extension == "rs") {

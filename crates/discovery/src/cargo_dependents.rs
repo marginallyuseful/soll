@@ -24,8 +24,9 @@ pub fn cargo_dependents(root: &Path, vfs: &dyn Vfs, package_dir: &Path) -> Optio
         graph.extend(package_graph(&workspace, vfs, &manifest, &targets)?);
         overrides.extend(targets);
     }
+    // A package outside the scanned workspaces can have dependents that are not scanned.
     if !graph.contains_key(&package) {
-        return Some(CargoDependents::default());
+        return None;
     }
 
     let mut dependents: HashSet<PathBuf> = HashSet::new();
