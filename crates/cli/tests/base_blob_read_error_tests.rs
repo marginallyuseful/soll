@@ -450,6 +450,10 @@ fn shallow_clone_with_a_changed_cargo_manifest_gives_a_message() {
 }
 
 fn origin_with_renamed_path_dependency() -> Origin {
+    origin_with_marked_path_dependency(b"")
+}
+
+fn origin_with_marked_path_dependency(marker: &[u8]) -> Origin {
     let (dir, origin) = init_origin();
     std::fs::remove_file(origin.join("index.ts")).unwrap();
     std::fs::write(
@@ -474,7 +478,13 @@ fn origin_with_renamed_path_dependency() -> Origin {
         package("x", "y = { path = \"../y\" }\n"),
     )
     .unwrap();
-    std::fs::write(origin.join("y/Cargo.toml"), package("y", "")).unwrap();
+    let mut base_y = if marker.is_empty() {
+        Vec::new()
+    } else {
+        [b"# ".as_slice(), marker, b"\n"].concat()
+    };
+    base_y.extend_from_slice(package("y", "").as_bytes());
+    std::fs::write(origin.join("y/Cargo.toml"), base_y).unwrap();
     std::fs::write(origin.join("z/Cargo.toml"), package("z", "")).unwrap();
     let base = commit_all(&origin, "base");
     std::fs::write(origin.join("y/Cargo.toml"), package("yy", "")).unwrap();
@@ -524,6 +534,199 @@ fn unreadable_base_of_a_cargo_manifest_keeps_the_selection_of_a_full_clone() {
     );
     assert_eq!(base_errors(&run).len(), 1, "envelope: {}", run.envelope);
     assert_eq!(run.code, 1);
+}
+
+fn node_lock(importer: &str, package: &str, version: &str, marker: &[u8]) -> Vec<u8> {
+    let mut text = Vec::new();
+    if !marker.is_empty() {
+        text.extend_from_slice(&[b"# ".as_slice(), marker, b"\n"].concat());
+    }
+    text.extend_from_slice(
+        format!(
+            "lockfileVersion: '9.0'\nimporters:\n  packages/{importer}:\n    dependencies:\n      {package}:\n        specifier: {version}\n        version: {version}\npackages:\n  {package}@{version}:\n    resolution: {{integrity: sha512-{package}{version}==}}\nsnapshots:\n  {package}@{version}: {{}}\n"
+        )
+        .as_bytes(),
+    );
+    text
+}
+
+fn node_manifest(name: &str, dependencies: &str, marker: &[u8]) -> Vec<u8> {
+    [
+        format!("{{\"name\":\"{name}\",\"main\":\"src/index.ts\",\"description\":\"").as_bytes(),
+        marker,
+        format!("\",\"dependencies\":{{{dependencies}}}}}\n").as_bytes(),
+    ]
+    .concat()
+}
+
+fn origin_with_renamed_node_dependency(marker: &[u8]) -> Origin {
+    let (dir, origin) = init_origin();
+    std::fs::remove_file(origin.join("index.ts")).unwrap();
+    std::fs::write(
+        origin.join("package.json"),
+        "{\"name\":\"root\",\"private\":true}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        origin.join("pnpm-workspace.yaml"),
+        "packages:\n  - 'packages/*'\n",
+    )
+    .unwrap();
+    for member in ["a", "b"] {
+        std::fs::create_dir_all(origin.join("packages").join(member).join("src")).unwrap();
+    }
+    std::fs::write(
+        origin.join("packages/a/src/index.ts"),
+        "import pad from 'left-pad';\nexport const a = pad;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        origin.join("packages/a/src/index.test.ts"),
+        "import { a } from './index';\ntest('a', () => a);\n",
+    )
+    .unwrap();
+    std::fs::write(
+        origin.join("packages/b/src/index.ts"),
+        "import { a } from '../../a/src/index';\nexport const b = a;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        origin.join("packages/b/src/index.test.ts"),
+        "import { b } from './index';\ntest('b', () => b);\n",
+    )
+    .unwrap();
+    std::fs::write(
+        origin.join("packages/b/package.json"),
+        node_manifest("b", "\"pad-left\":\"2.0.0\"", b"x"),
+    )
+    .unwrap();
+    std::fs::write(
+        origin.join("packages/a/package.json"),
+        node_manifest("a", "\"left-pad\":\"1.3.0\"", marker),
+    )
+    .unwrap();
+    std::fs::write(
+        origin.join(LOCKFILE),
+        node_lock("a", "left-pad", "1.3.0", marker),
+    )
+    .unwrap();
+    let base = commit_all(&origin, "base");
+    std::fs::write(
+        origin.join("packages/a/package.json"),
+        node_manifest("a", "\"pad-left\":\"2.0.0\"", b"x"),
+    )
+    .unwrap();
+    std::fs::write(
+        origin.join(LOCKFILE),
+        node_lock("a", "pad-left", "2.0.0", b""),
+    )
+    .unwrap();
+    commit_all(&origin, "rename the dependency package");
+    Origin { dir, base }
+}
+
+fn changed_run(root: &Path, changed: &str) -> Run {
+    run_soll(
+        root,
+        &[
+            "affected",
+            "--changed",
+            changed,
+            "--base",
+            "HEAD~1",
+            "--task",
+            "test",
+            "--strict",
+            "--no-cache",
+        ],
+    )
+}
+
+fn lost_files(wanted: &Run, found: &Run) -> Vec<String> {
+    let found = affected_paths(found);
+    affected_paths(wanted)
+        .into_iter()
+        .filter(|path| !found.contains(path))
+        .collect()
+}
+
+#[test]
+fn unreadable_base_of_a_node_manifest_keeps_the_selection_of_a_full_clone() {
+    let origin = origin_with_renamed_node_dependency(b"");
+    let full = clone_of(&origin, "full", &[]);
+    let blobless = clone_of(&origin, "blobless", &["--filter=blob:none"]);
+    cut_remote(&blobless);
+
+    for changed in ["packages/a/package.json", LOCKFILE] {
+        let reference = changed_run(&full, changed);
+        let run = changed_run(&blobless, changed);
+
+        let lost = lost_files(&reference, &run);
+        assert!(
+            lost.is_empty(),
+            "{changed} lost: {lost:?}\nenvelope: {}",
+            run.envelope
+        );
+        assert!(
+            affected_paths(&reference).contains(&"packages/a/src/index.test.ts".to_string()),
+            "{changed} envelope: {}",
+            reference.envelope
+        );
+    }
+    let lockfile_run = changed_run(&blobless, LOCKFILE);
+    let errors = base_errors(&lockfile_run);
+    assert_eq!(errors.len(), 1, "envelope: {}", lockfile_run.envelope);
+    assert_eq!(errors[0]["file"], LOCKFILE);
+    assert_eq!(lockfile_run.code, 1);
+}
+
+#[test]
+fn removed_dependency_package_needs_the_base_text_of_the_lockfile() {
+    let origin = origin_with_renamed_node_dependency(b"");
+    let full = clone_of(&origin, "full", &[]);
+
+    let run = changed_run(&full, LOCKFILE);
+
+    assert_eq!(run.envelope["data"]["deopts"], serde_json::json!([]));
+    assert!(
+        run.envelope["data"]["changedPackages"]
+            .as_array()
+            .expect("changed packages")
+            .contains(&serde_json::json!("left-pad")),
+        "envelope: {}",
+        run.envelope
+    );
+    assert!(
+        affected_paths(&run).contains(&"packages/a/src/index.test.ts".to_string()),
+        "envelope: {}",
+        run.envelope
+    );
+}
+
+fn non_utf8_selection_run(path: &str, marker: &[u8]) -> Run {
+    if path == "y/Cargo.toml" {
+        let origin = origin_with_marked_path_dependency(marker);
+        let full = clone_of(&origin, "full", &[]);
+        return renamed_dependency_run(&full);
+    }
+    let origin = origin_with_renamed_node_dependency(marker);
+    let full = clone_of(&origin, "full", &[]);
+    changed_run(&full, path)
+}
+
+#[test]
+fn base_manifest_that_is_not_utf8_keeps_the_selection_of_a_readable_base() {
+    for path in ["packages/a/package.json", LOCKFILE, "y/Cargo.toml"] {
+        let readable = non_utf8_selection_run(path, b"ok");
+        let binary = non_utf8_selection_run(path, &[0xff, 0xfe]);
+
+        let lost = lost_files(&readable, &binary);
+        assert!(
+            lost.is_empty(),
+            "{path} lost: {lost:?}\nenvelope: {}",
+            binary.envelope
+        );
+    }
 }
 
 fn unborn_repository_with_lockfile() -> (TempDir, PathBuf) {
