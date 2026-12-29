@@ -1,11 +1,11 @@
 //! `RustIncludeEdgeReducer` adds import edges for the files that a Rust file pulls in with an include macro.
 
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 
 use soll_core::path::{normalize_path, RootRelativePath};
-use soll_core::{FileCategory, FileId, Language};
-use soll_facts::custom::rust_includes::RUST_INCLUDES;
+use soll_core::{AnnotationKey, FileCategory, FileId, Language, TypeTag};
+use soll_facts::custom::rust_includes::{rust_includes_of_source, RUST_INCLUDES};
 use soll_resolver::cargo_targets::{cargo_targets, package_dir_of, TargetKind};
 
 use crate::reducer::traits::GraphReducer;
@@ -34,10 +34,28 @@ impl RustIncludeEdgeReducer {
     }
 }
 
+/// Root-relative paths that an include or a `#[path]` in a macro names.
+///
+/// The edge to such a path is not a crate use, whatever folder the path is in.
+pub(crate) const RUST_REACHED: AnnotationKey<HashMap<String, String>> =
+    AnnotationKey::new("rust.reached", TypeTag::HashMapStringString);
+
+/// Marks a file that has a `path =` in the tokens of a macro call or a `macro_rules!` body.
+///
+/// The Cargo selection cannot follow such a path. A package that reaches the file keeps the
+/// selection of `main`.
+pub(crate) const RUST_HIDDEN: AnnotationKey<HashMap<String, String>> =
+    AnnotationKey::new("rust.hidden", TypeTag::HashMapStringString);
+
+const HIDDEN_KEY: &str = "Hidden:path";
+
+const MAX_BODY_DEPTH: usize = 8;
+
 struct Pending {
     from: FileId,
     from_rel: RootRelativePath,
     includes: Vec<String>,
+    bodies: Vec<String>,
 }
 
 impl GraphReducer for RustIncludeEdgeReducer {
@@ -46,22 +64,18 @@ impl GraphReducer for RustIncludeEdgeReducer {
     }
 
     fn reduce(&self, ctx: &mut ReducerContext<'_>) {
-        let keys: Vec<(FileId, RootRelativePath, Vec<String>)> = ctx
+        let keys: Vec<(FileId, RootRelativePath, HashMap<String, String>)> = ctx
             .facts
             .iter()
             .filter(|(_, fact)| fact.category == FileCategory::Source(Language::Rust))
             .filter_map(|(_, fact)| {
                 let includes: HashMap<String, String> = fact.annotations.get(&RUST_INCLUDES)?;
-                Some((
-                    fact.file_id,
-                    fact.path.clone(),
-                    includes.into_keys().collect(),
-                ))
+                Some((fact.file_id, fact.path.clone(), includes))
             })
             .collect();
         let mut macro_includes: HashMap<String, Vec<String>> = HashMap::new();
         for (_, _, includes) in &keys {
-            for include in includes {
+            for include in includes.keys() {
                 if let Some((name, spec)) = include
                     .strip_prefix("Macro:")
                     .and_then(|rest| rest.split_once(':'))
@@ -73,42 +87,165 @@ impl GraphReducer for RustIncludeEdgeReducer {
                 }
             }
         }
+        for (from, _, includes) in &keys {
+            if includes.contains_key(HIDDEN_KEY) {
+                if let Some(node) = ctx.graph.node_mut(*from) {
+                    node.annotations.set_map(
+                        &RUST_HIDDEN,
+                        &HashMap::from([("path".to_owned(), String::new())]),
+                    );
+                }
+            }
+        }
+        let macro_includes = expand_macro_calls(&macro_includes);
         let mut pending: Vec<Pending> = keys
             .into_iter()
             .filter_map(|(from, from_rel, includes)| {
-                let mut own: Vec<String> = Vec::new();
-                for include in includes {
-                    if let Some(name) = include.strip_prefix("Call:") {
-                        own.extend(macro_includes.get(name).into_iter().flatten().cloned());
-                    } else if !include.starts_with("Macro:") {
-                        own.push(include);
-                    }
-                }
-                own.sort();
-                own.dedup();
-                (!own.is_empty()).then_some(Pending {
-                    from,
-                    from_rel,
-                    includes: own,
-                })
+                own_pending(from, from_rel, &includes, &macro_includes)
             })
             .collect();
         pending.sort_by(|left, right| left.from_rel.as_str().cmp(right.from_rel.as_str()));
         for item in &pending {
             add_edges(ctx, item);
         }
+        for item in &pending {
+            add_body_edges(ctx, item, &macro_includes);
+        }
         drop_annotations(ctx);
     }
+}
+
+fn expand_macro_calls(
+    macro_includes: &HashMap<String, Vec<String>>,
+) -> HashMap<String, Vec<String>> {
+    macro_includes
+        .keys()
+        .map(|name| {
+            let mut seen: BTreeSet<&str> = BTreeSet::from([name.as_str()]);
+            let mut queue: Vec<&str> = vec![name.as_str()];
+            let mut specs: BTreeSet<String> = BTreeSet::new();
+            while let Some(current) = queue.pop() {
+                for spec in macro_includes.get(current).into_iter().flatten() {
+                    match spec.strip_prefix("Call:") {
+                        Some(called) => {
+                            if seen.insert(called) {
+                                queue.push(called);
+                            }
+                        }
+                        None => {
+                            specs.insert(spec.clone());
+                        }
+                    }
+                }
+            }
+            (name.clone(), specs.into_iter().collect())
+        })
+        .collect()
+}
+
+fn own_pending(
+    from: FileId,
+    from_rel: RootRelativePath,
+    includes: &HashMap<String, String>,
+    macro_includes: &HashMap<String, Vec<String>>,
+) -> Option<Pending> {
+    let mut own: Vec<String> = Vec::new();
+    let mut bodies: Vec<String> = Vec::new();
+    for (include, macro_name) in includes {
+        if let Some(name) = include.strip_prefix("Call:") {
+            own.extend(macro_includes.get(name).into_iter().flatten().cloned());
+        } else if !include.starts_with("Macro:") && include != HIDDEN_KEY {
+            own.push(include.clone());
+            if macro_name == "include" {
+                bodies.push(include.clone());
+            }
+        }
+    }
+    own.sort();
+    own.dedup();
+    bodies.sort();
+    (!own.is_empty()).then_some(Pending {
+        from,
+        from_rel,
+        includes: own,
+        bodies,
+    })
+}
+
+fn add_body_edges(
+    ctx: &mut ReducerContext<'_>,
+    item: &Pending,
+    macro_includes: &HashMap<String, Vec<String>>,
+) {
+    let mut visited: BTreeSet<String> = BTreeSet::new();
+    let mut queue: Vec<(RootRelativePath, Vec<String>, usize)> =
+        vec![(item.from_rel.clone(), item.bodies.clone(), 0)];
+    while let Some((holder_rel, bodies, depth)) = queue.pop() {
+        if depth >= MAX_BODY_DEPTH {
+            continue;
+        }
+        for body in bodies {
+            let Some(path) = body_path(ctx, &holder_rel, &body) else {
+                continue;
+            };
+            let Some(body_rel) = RootRelativePath::from_absolute(&path, ctx.root) else {
+                continue;
+            };
+            if !visited.insert(body_rel.as_str().to_owned()) {
+                continue;
+            }
+            let Ok(source) = ctx.vfs.read_to_string(&path) else {
+                continue;
+            };
+            let includes = rust_includes_of_source(&source);
+            let body_id = FileId::from_root_relative(&body_rel, ctx.interner);
+            let Some(nested) = own_pending(item.from, body_rel.clone(), &includes, macro_includes)
+            else {
+                continue;
+            };
+            add_edges(ctx, &nested);
+            if body_id != item.from && ctx.graph.node(body_id).is_some() {
+                add_edges(
+                    ctx,
+                    &Pending {
+                        from: body_id,
+                        from_rel: body_rel.clone(),
+                        includes: nested.includes.clone(),
+                        bodies: Vec::new(),
+                    },
+                );
+            }
+            queue.push((body_rel, nested.bodies, depth + 1));
+        }
+    }
+}
+
+fn body_path(
+    ctx: &ReducerContext<'_>,
+    holder_rel: &RootRelativePath,
+    body: &str,
+) -> Option<PathBuf> {
+    let holder_abs = ctx.root.join(holder_rel.as_str());
+    let path = match body.split_once(':')? {
+        ("Relative", path) => holder_abs.parent().unwrap_or(ctx.root).join(path),
+        ("Manifest", path) => package_dir_of(&holder_abs, ctx.root, ctx.vfs)?.join(path),
+        _ => return None,
+    };
+    let path = normalize_path(&path);
+    let is_rust = path.extension().is_some_and(|extension| extension == "rs");
+    (!is_rust && ctx.vfs.is_file(&path)).then_some(path)
 }
 
 fn add_edges(ctx: &mut ReducerContext<'_>, item: &Pending) {
     let from_abs = ctx.root.join(item.from_rel.as_str());
     let package_dir = package_dir_of(&from_abs, ctx.root, ctx.vfs).map(|dir| normalize_path(&dir));
     let mut targets: Vec<FileId> = Vec::new();
+    let mut reached: Vec<FileId> = Vec::new();
     for include in &item.includes {
         let Some((kind, path)) = include.split_once(':') else {
             continue;
         };
+        let before = targets.len();
         match (kind, package_dir.as_deref()) {
             ("Relative", _) => {
                 let base = from_abs.parent().unwrap_or(ctx.root);
@@ -123,9 +260,14 @@ fn add_edges(ctx: &mut ReducerContext<'_>, item: &Pending) {
                     }
                 }
             }
-            _ => push_repository(ctx, item.from, &mut targets),
+            _ => {
+                push_repository(ctx, item.from, &mut targets);
+                continue;
+            }
         }
+        reached.extend_from_slice(&targets[before..]);
     }
+    record_reached(ctx, item.from, &reached);
     for to in targets {
         if ctx.graph.imports(item.from).any(|edge| edge.to == to) {
             continue;
@@ -141,8 +283,40 @@ fn add_edges(ctx: &mut ReducerContext<'_>, item: &Pending) {
     }
 }
 
+fn record_reached(ctx: &mut ReducerContext<'_>, from: FileId, reached: &[FileId]) {
+    if reached.is_empty() {
+        return;
+    }
+    let paths: Vec<String> = reached
+        .iter()
+        .filter_map(|id| ctx.graph.node(*id))
+        .map(|node| node.path.as_str().to_owned())
+        .collect();
+    if let Some(node) = ctx.graph.node_mut(from) {
+        let mut known: HashMap<String, String> =
+            node.annotations.get(&RUST_REACHED).unwrap_or_default();
+        known.extend(paths.into_iter().map(|path| (path, String::new())));
+        node.annotations.set_map(&RUST_REACHED, &known);
+    }
+}
+
 fn push_file(ctx: &mut ReducerContext<'_>, path: &Path, from: FileId, targets: &mut Vec<FileId>) {
-    let Some(rel) = RootRelativePath::from_absolute(&normalize_path(path), ctx.root) else {
+    push_node(ctx, &normalize_path(path), ctx.root, from, targets);
+    if let (Ok(real), Ok(real_root)) =
+        (std::fs::canonicalize(path), std::fs::canonicalize(ctx.root))
+    {
+        push_node(ctx, &real, &real_root, from, targets);
+    }
+}
+
+fn push_node(
+    ctx: &mut ReducerContext<'_>,
+    path: &Path,
+    root: &Path,
+    from: FileId,
+    targets: &mut Vec<FileId>,
+) {
+    let Some(rel) = RootRelativePath::from_absolute(path, root) else {
         return;
     };
     let to = FileId::from_root_relative(&rel, ctx.interner);

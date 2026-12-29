@@ -81,8 +81,8 @@ mod pipeline_attribution {
     fn execute_with_attribution_records_exact_match_win() {
         let mut fs = MemoryFs::new();
         fs.add_file("/p/src/utils.ts", "export const x = 1;");
-        // Import using root-relative specifier (exact match: ./src/utils.ts)
-        fs.add_file("/p/src/app.ts", "import { x } from './src/utils.ts';");
+        // Import using a fully specified file-relative specifier (exact match: ./utils.ts)
+        fs.add_file("/p/src/app.ts", "import { x } from './utils.ts';");
 
         let (facts, mut graph, mut interner, mut diag) =
             setup(&fs, &["/p/src/utils.ts", "/p/src/app.ts"]);
@@ -127,7 +127,7 @@ mod pipeline_attribution {
         // Root-relative import (exact match) + file-relative import
         fs.add_file(
             "/p/src/app.ts",
-            "import { x } from './src/utils.ts';\nimport { y } from './helpers.ts';",
+            "import { x } from './utils.ts';\nimport { y } from '../src/helpers.ts';",
         );
 
         let (facts, mut graph, mut interner, mut diag) = setup(
@@ -163,13 +163,13 @@ mod pipeline_attribution {
 
         let (_timing, attribution) = pipeline.execute_with_attribution(&mut ctx, None);
 
-        // ExactMatch should handle "src/utils.ts"
+        // ExactMatch should handle "./utils.ts"
         assert!(
             attribution.specifier_wins.contains_key("ExactMatch"),
             "ExactMatch should have wins"
         );
 
-        // FileRelative should handle "./helpers.ts"
+        // FileRelative should handle "../src/helpers.ts"
         assert!(
             attribution.specifier_wins.contains_key("FileRelative"),
             "FileRelative should have wins"
@@ -180,7 +180,7 @@ mod pipeline_attribution {
     fn execute_with_attribution_produces_same_graph_as_execute() {
         let mut fs = MemoryFs::new();
         fs.add_file("/p/src/utils.ts", "export const x = 1;");
-        fs.add_file("/p/src/app.ts", "import { x } from './src/utils.ts';");
+        fs.add_file("/p/src/app.ts", "import { x } from './utils.ts';");
 
         let (facts1, mut graph1, mut interner1, mut diag1) =
             setup(&fs, &["/p/src/utils.ts", "/p/src/app.ts"]);

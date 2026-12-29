@@ -14,16 +14,42 @@ use crate::reducer::builtins::resolve_utils::{
 use crate::reducer::traits::SpecifierReducer;
 use crate::reducer::types::{CacheScope, ReducerContext, SpecifierResolution};
 
+#[derive(Debug, Default)]
+pub struct SharedReplay {
+    replay: OnceLock<Option<TsReplay>>,
+}
+
+impl SharedReplay {
+    pub(super) fn get(&self, ctx: &ReducerContext<'_>) -> Option<&TsReplay> {
+        self.replay
+            .get_or_init(|| {
+                let root = ctx
+                    .root
+                    .canonicalize()
+                    .unwrap_or_else(|_| ctx.root.to_path_buf());
+                TsReplay::new(&root, ctx.topology, build_snapshot(&root, ctx))
+            })
+            .as_ref()
+    }
+}
+
 /// Resolves an import as TypeScript does, through the replay in soll-resolver.
 #[derive(Debug, Default)]
 pub struct TsReplayReducer {
-    replay: OnceLock<Option<TsReplay>>,
+    replay: Arc<SharedReplay>,
     build_output: BuildOutputSources,
 }
 
 impl TsReplayReducer {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn sharing(replay: Arc<SharedReplay>) -> Self {
+        Self {
+            replay,
+            build_output: BuildOutputSources::default(),
+        }
     }
 }
 
@@ -75,15 +101,19 @@ fn replay_diagnostic(
 }
 
 pub(super) fn build_snapshot(root: &Path, ctx: &ReducerContext<'_>) -> Arc<RepoSnapshot> {
+    Arc::new(repo_snapshot(root, ctx))
+}
+
+pub(super) fn repo_snapshot(root: &Path, ctx: &ReducerContext<'_>) -> RepoSnapshot {
     let read = |path: &Path| ctx.vfs.read_to_string(path);
-    Arc::new(match ctx.file_set {
+    match ctx.file_set {
         Some(set) => RepoSnapshot::new(root, set.iter().map(String::as_str), read),
         None => {
             let mut files = Vec::new();
             walk_vfs(ctx.vfs, root, root, &mut files);
             RepoSnapshot::new(root, files.iter().map(String::as_str), read)
         }
-    })
+    }
 }
 
 impl SpecifierReducer for TsReplayReducer {
@@ -104,13 +134,7 @@ impl SpecifierReducer for TsReplayReducer {
         if !is_script_file(from_file) || specifier.starts_with('#') {
             return SpecifierResolution::Skip;
         }
-        let Some(replay) = self.replay.get_or_init(|| {
-            let root = ctx
-                .root
-                .canonicalize()
-                .unwrap_or_else(|_| ctx.root.to_path_buf());
-            TsReplay::new(&root, ctx.topology, build_snapshot(&root, ctx))
-        }) else {
+        let Some(replay) = self.replay.get(ctx) else {
             return SpecifierResolution::Skip;
         };
         let relative = is_relative_specifier(specifier);
@@ -161,7 +185,7 @@ impl SpecifierReducer for TsReplayReducer {
         from_file: &Path,
         ctx: &mut ReducerContext<'_>,
     ) -> Vec<FileId> {
-        let Some(replay) = self.replay.get().and_then(Option::as_ref) else {
+        let Some(replay) = self.replay.get(ctx) else {
             return Vec::new();
         };
         let names_workspace_package = !is_relative_specifier(specifier)

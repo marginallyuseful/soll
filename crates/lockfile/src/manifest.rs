@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use serde::{Serialize, Serializer};
-use soll_core::path::RootRelativePath;
+use soll_core::path::{normalize_path, RootRelativePath};
 
 use crate::diff::diff_lockfiles;
 
@@ -28,6 +28,9 @@ pub enum ManifestKind {
     PackageJson,
     /// `Cargo.lock` — recognised for deopt, not precisely diffed (yet).
     CargoLock,
+    CargoToml,
+    BuildScript,
+    RustBuildConfig,
     /// `BUILD` or `BUILD.bazel` — changes every file of its Bazel package.
     BazelBuild,
     /// `MODULE.bazel`, `WORKSPACE`, `.bazelrc`, `*.bzl` and similar files that
@@ -51,6 +54,16 @@ impl ManifestKind {
                 | ManifestKind::YarnLock
                 | ManifestKind::BunLock
                 | ManifestKind::CargoLock
+        )
+    }
+
+    pub fn is_cargo_input(self) -> bool {
+        matches!(
+            self,
+            ManifestKind::CargoLock
+                | ManifestKind::CargoToml
+                | ManifestKind::BuildScript
+                | ManifestKind::RustBuildConfig
         )
     }
 
@@ -81,7 +94,14 @@ impl ManifestKind {
 /// Classifies `path` as a dependency manifest by file name, or `None` if it
 /// is not a recognised manifest.
 pub fn classify(path: &Path) -> Option<ManifestKind> {
-    match path.file_name()?.to_str()? {
+    let name = path.file_name()?.to_str()?;
+    if is_cargo_config_name(name) && parent_name(path) == Some(".cargo") {
+        return Some(ManifestKind::RustBuildConfig);
+    }
+    match name {
+        "rust-toolchain.toml" | "rust-toolchain" => Some(ManifestKind::RustBuildConfig),
+        "Cargo.toml" => Some(ManifestKind::CargoToml),
+        "build.rs" => Some(ManifestKind::BuildScript),
         "pnpm-lock.yaml" => Some(ManifestKind::PnpmLock),
         "package-lock.json" => Some(ManifestKind::NpmLock),
         "yarn.lock" => Some(ManifestKind::YarnLock),
@@ -94,6 +114,43 @@ pub fn classify(path: &Path) -> Option<ManifestKind> {
         name if name.ends_with(".bzl") => Some(ManifestKind::BazelWorkspace),
         _ => None,
     }
+}
+
+fn is_cargo_config_name(name: &str) -> bool {
+    name == "config" || name.ends_with(".toml")
+}
+
+/// Files that the Cargo configs of the root include, resolved from the root.
+pub fn cargo_config_includes(read: &dyn Fn(&Path) -> Option<String>) -> HashSet<PathBuf> {
+    let mut included = HashSet::new();
+    let mut pending: Vec<PathBuf> = [".cargo/config.toml", ".cargo/config"]
+        .map(PathBuf::from)
+        .into();
+    while let Some(config) = pending.pop() {
+        let Some(table) = read(&config).and_then(|text| text.parse::<toml::Table>().ok()) else {
+            continue;
+        };
+        let entries = match table.get("include") {
+            Some(toml::Value::Array(entries)) => entries.iter().collect(),
+            Some(entry) => vec![entry],
+            None => Vec::new(),
+        };
+        for entry in entries {
+            let Some(target) = entry.as_str().or_else(|| entry.get("path")?.as_str()) else {
+                continue;
+            };
+            let parent = config.parent().unwrap_or(Path::new(""));
+            let target = normalize_path(&parent.join(target));
+            if included.insert(target.clone()) {
+                pending.push(target);
+            }
+        }
+    }
+    included
+}
+
+fn parent_name(path: &Path) -> Option<&str> {
+    path.parent()?.file_name()?.to_str()
 }
 
 /// Returns `true` iff `path` names a Bazel file: a `BUILD` or `BUILD.bazel`
@@ -222,6 +279,105 @@ fn nearest_package_dir(start: &str, is_package_dir: &dyn Fn(&str) -> bool) -> St
     }
 }
 
+/// The links of a Cargo package to the other packages of the workspace.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CargoPackageLinks {
+    /// Folders of the path dependencies of the package, direct and indirect. Edges into them are
+    /// crate uses.
+    pub dependencies: Vec<String>,
+    /// Target root files of those dependencies that lie outside their folders.
+    pub roots: Vec<String>,
+    /// Set when a target root of a dependency crosses a symbolic link or leaves the repository.
+    pub unsafe_root: Option<&'static str>,
+    /// Folders of every Cargo package of the workspace. The files of a folder
+    /// outside the package belong to the nearest of these folders.
+    pub packages: std::sync::Arc<Vec<String>>,
+}
+
+type LinksLoader = Box<dyn Fn() -> CargoPackageLinks + Send + Sync>;
+
+struct LazyLinksInner {
+    cell: std::sync::OnceLock<CargoPackageLinks>,
+    load: LinksLoader,
+}
+
+/// Package links that are computed when the first file outside the folder needs them.
+#[derive(Clone)]
+pub struct LazyCargoLinks(std::sync::Arc<LazyLinksInner>);
+
+impl LazyCargoLinks {
+    pub fn new(load: impl Fn() -> CargoPackageLinks + Send + Sync + 'static) -> Self {
+        Self(std::sync::Arc::new(LazyLinksInner {
+            cell: std::sync::OnceLock::new(),
+            load: Box::new(load),
+        }))
+    }
+
+    pub fn get(&self) -> &CargoPackageLinks {
+        self.0.cell.get_or_init(|| (self.0.load)())
+    }
+}
+
+impl std::fmt::Debug for LazyCargoLinks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LazyCargoLinks")
+    }
+}
+
+impl PartialEq for LazyCargoLinks {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for LazyCargoLinks {}
+
+type LinkReader = Box<dyn Fn(&str) -> bool + Send + Sync>;
+
+/// Tells whether a path crosses a symbolic link.
+#[derive(Clone)]
+pub struct LinkCheck(std::sync::Arc<LinkReader>);
+
+impl LinkCheck {
+    pub fn new(check: impl Fn(&str) -> bool + Send + Sync + 'static) -> Self {
+        Self(std::sync::Arc::new(Box::new(check)))
+    }
+
+    /// Whether the root-relative `path`, or a folder above it, is a symbolic link.
+    pub fn crosses(&self, path: &str) -> bool {
+        (self.0)(path)
+    }
+}
+
+impl std::fmt::Debug for LinkCheck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LinkCheck")
+    }
+}
+
+impl PartialEq for LinkCheck {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for LinkCheck {}
+
+/// The data of [`DeoptScope::CargoPackage`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CargoPackageScope {
+    /// The package folder, relative to the repository root.
+    pub prefix: String,
+    /// Target root files that lie outside the folder, relative to the repository root.
+    pub roots: Vec<String>,
+    /// False when the manifest text names no `path` and no workspace key. Then the links of the
+    /// package do not need the manifests of the workspace for the root check.
+    pub may_have_path_dependencies: bool,
+    pub links: LazyCargoLinks,
+    /// A path that crosses a symbolic link is outside the proven forms of the selection.
+    pub link_check: LinkCheck,
+}
+
 /// The scope of files a conservative deopt covers.
 ///
 /// A root-level manifest (e.g. `pnpm-lock.yaml` at the workspace root) can
@@ -235,6 +391,13 @@ pub enum DeoptScope {
     /// Only files whose repo-relative path starts with this prefix (the
     /// manifest's parent directory) are covered.
     Package(String),
+    /// Files that are not below any of these directory prefixes: the files of
+    /// the package at the repository root, which are not in another package.
+    RootPackage(Vec<String>),
+    /// A Cargo package: the files of its folder, its target root files outside
+    /// the folder, and the files outside the folder that these reach by module
+    /// and include edges.
+    CargoPackage(CargoPackageScope),
     /// Files of the Bazel package rooted at this directory: the directory
     /// and its subdirectories, excluding subdirectories that have their own
     /// `BUILD` or `BUILD.bazel`. The empty string is the repository root.
@@ -283,6 +446,40 @@ fn parent_dir(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+const MEMBER_LOCAL_TABLES: [&str; 7] =
+    ["package", "lib", "bin", "test", "bench", "example", "lints"];
+
+fn cargo_toml_deopt(
+    path: &Path,
+    base: Option<String>,
+    current: Option<String>,
+) -> Option<(&'static str, DeoptScope)> {
+    let (Some(base), Some(current)) = (base, current) else {
+        return Some(("no base pre-image available", DeoptScope::Workspace));
+    };
+    let (Ok(base), Ok(current)) = (base.parse::<toml::Table>(), current.parse::<toml::Table>())
+    else {
+        return Some(("cargo manifest could not be parsed", DeoptScope::Workspace));
+    };
+    if base == current {
+        return None;
+    }
+    let is_root = path
+        .parent()
+        .is_none_or(|parent| parent.as_os_str().is_empty());
+    let only_member_local_tables = base
+        .keys()
+        .chain(current.keys())
+        .filter(|key| base.get(*key) != current.get(*key))
+        .all(|key| MEMBER_LOCAL_TABLES.contains(&key.as_str()));
+    let scope = if is_root || !only_member_local_tables {
+        DeoptScope::Workspace
+    } else {
+        deopt_scope_for(path)
+    };
+    Some(("cargo manifest changed", scope))
+}
+
 /// The result of resolving a set of changed paths for manifest handling:
 /// the external packages whose composite hash changed (precise diffs), plus
 /// any manifests that could not be diffed precisely (conservative deopts).
@@ -305,6 +502,17 @@ fn hash_lockfile(
     Some(crate::composite::compute_composite_hashes(&lockfile))
 }
 
+fn hash_lockfile_by_name(
+    path: &Path,
+    content: &str,
+) -> Option<std::collections::HashMap<String, crate::types::PackageCompositeHash>> {
+    let parser = crate::parser::parser_for_path(path)?;
+    let lockfile = parser.parse_by_name(content).ok()?;
+    Some(crate::composite::compute_composite_hashes_by_name(
+        &lockfile,
+    ))
+}
+
 /// Resolves manifest handling for every changed path: for each path that
 /// classifies as a precisely-diffable lockfile, reads its base and current
 /// content via the injected closures and diffs their composite hashes into
@@ -321,9 +529,14 @@ pub fn resolve_manifest_changes(
     read_current: &dyn Fn(&Path) -> Option<String>,
 ) -> ManifestResolution {
     let mut resolution = ManifestResolution::default();
+    let included = cargo_config_includes(read_current);
 
     for path in changed {
-        let Some(kind) = classify(path) else {
+        let Some(kind) = classify(path).or_else(|| {
+            included
+                .contains(path)
+                .then_some(ManifestKind::RustBuildConfig)
+        }) else {
             continue;
         };
         match kind {
@@ -348,6 +561,30 @@ pub fn resolve_manifest_changes(
                 continue;
             }
             _ => {}
+        }
+        if kind == ManifestKind::RustBuildConfig {
+            resolution.deopts.push(Deopt {
+                reason: "rust build configuration changed".to_string(),
+                path: path.display().to_string(),
+                scope: DeoptScope::Workspace,
+                kind,
+                precise: false,
+            });
+            continue;
+        }
+        if kind == ManifestKind::CargoToml {
+            if let Some((reason, scope)) =
+                cargo_toml_deopt(path, read_base(path), read_current(path))
+            {
+                resolution.deopts.push(Deopt {
+                    reason: reason.to_string(),
+                    path: path.display().to_string(),
+                    scope,
+                    kind,
+                    precise: false,
+                });
+            }
+            continue;
         }
         if !kind.is_precise_diff_supported() {
             resolution.deopts.push(Deopt {
@@ -386,13 +623,19 @@ pub fn resolve_manifest_changes(
             continue;
         };
 
-        let diff = diff_lockfiles(&old_hashes, &new_hashes);
+        let by_name_diff = match (
+            hash_lockfile_by_name(path, &base_content),
+            hash_lockfile_by_name(path, &current_content),
+        ) {
+            (Some(old_by_name), Some(new_by_name)) => diff_lockfiles(&old_by_name, &new_by_name),
+            _ => HashSet::new(),
+        };
 
         // Bug 2 fix: when lockfile content differs but produces no precise diff
         // (e.g., formatting-only change), emit a conservative deopt rather than
         // silently dropping the change. Only skip the deopt when content is
         // byte-identical (genuinely unchanged).
-        if diff.is_empty() && base_content != current_content {
+        if by_name_diff.is_empty() && base_content != current_content {
             resolution.deopts.push(Deopt {
                 reason: "lockfile changed but no package-level diff detected".to_string(),
                 path: path.display().to_string(),
@@ -401,6 +644,8 @@ pub fn resolve_manifest_changes(
                 precise: false,
             });
         } else {
+            let mut diff = diff_lockfiles(&old_hashes, &new_hashes);
+            diff.extend(by_name_diff);
             resolution.changed_packages.extend(diff);
         }
     }
@@ -679,6 +924,141 @@ mod tests {
         let resolution = resolve_manifest_changes(&changed, &read_base, &read_current);
         assert_eq!(resolution.deopts.len(), 1);
         assert_eq!(resolution.deopts[0].scope, DeoptScope::Workspace);
+    }
+
+    fn cargo_toml_scopes(path: &str, base: &str, current: &str) -> Vec<DeoptScope> {
+        let changed = vec![std::path::PathBuf::from(path)];
+        let read_base = |_: &Path| Some(base.to_string());
+        let read_current = |_: &Path| Some(current.to_string());
+        resolve_manifest_changes(&changed, &read_base, &read_current)
+            .deopts
+            .into_iter()
+            .map(|deopt| deopt.scope)
+            .collect()
+    }
+
+    #[test]
+    fn classify_recognises_cargo_manifests_and_build_configuration() {
+        assert_eq!(
+            classify(Path::new("crates/a/Cargo.toml")),
+            Some(ManifestKind::CargoToml)
+        );
+        for path in [
+            "rust-toolchain.toml",
+            "rust-toolchain",
+            ".cargo/config.toml",
+            "crates/a/.cargo/config",
+        ] {
+            assert_eq!(
+                classify(Path::new(path)),
+                Some(ManifestKind::RustBuildConfig),
+                "{path}"
+            );
+        }
+        assert_eq!(
+            classify(Path::new("crates/a/build.rs")),
+            Some(ManifestKind::BuildScript)
+        );
+        assert_eq!(classify(Path::new("config.toml")), None);
+        assert_eq!(classify(Path::new("tools/config.toml")), None);
+    }
+
+    #[test]
+    fn a_value_change_in_the_root_manifest_deopts_to_workspace_scope() {
+        let base = "[workspace.package]\nversion = \"0.1.0\"\n";
+        let current = "[workspace.package]\nversion = \"0.2.0\"\n";
+        assert_eq!(
+            cargo_toml_scopes("Cargo.toml", base, current),
+            vec![DeoptScope::Workspace]
+        );
+    }
+
+    #[test]
+    fn a_comment_or_a_key_order_change_of_a_manifest_has_no_deopt() {
+        let base = "[package]\nname = \"a\"\nversion = \"0.1.0\"\n";
+        let current = "# note\n[package]\nversion = \"0.1.0\"\nname = \"a\"\n";
+        assert!(cargo_toml_scopes("Cargo.toml", base, current).is_empty());
+        assert!(cargo_toml_scopes("crates/a/Cargo.toml", base, current).is_empty());
+    }
+
+    #[test]
+    fn a_change_in_the_package_table_of_a_member_deopts_to_the_package_scope() {
+        let base = "[package]\nname = \"a\"\nedition = \"2021\"\n";
+        let current = "[package]\nname = \"a\"\nedition = \"2024\"\n";
+        assert_eq!(
+            cargo_toml_scopes("crates/a/Cargo.toml", base, current),
+            vec![DeoptScope::Package("crates/a".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_change_in_a_dependency_or_feature_table_of_a_member_deopts_to_workspace_scope() {
+        let package = "[package]\nname = \"a\"\n";
+        for (base, current) in [
+            ("[dependencies]\nx = \"1\"\n", "[dependencies]\nx = \"2\"\n"),
+            ("[dev-dependencies]\n", "[dev-dependencies]\nx = \"1\"\n"),
+            ("[features]\na = []\n", "[features]\na = [\"b\"]\n"),
+            (
+                "[target.'cfg(unix)'.dependencies]\n",
+                "[target.'cfg(unix)'.dependencies]\nx = \"1\"\n",
+            ),
+            ("[profile.dev]\n", "[profile.dev]\nopt-level = 1\n"),
+        ] {
+            assert_eq!(
+                cargo_toml_scopes(
+                    "crates/a/Cargo.toml",
+                    &format!("{package}{base}"),
+                    &format!("{package}{current}")
+                ),
+                vec![DeoptScope::Workspace],
+                "{base}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_manifest_without_a_base_or_that_does_not_parse_deopts_to_workspace_scope() {
+        let changed = vec![std::path::PathBuf::from("crates/a/Cargo.toml")];
+        let none = |_: &Path| None;
+        let valid = |_: &Path| Some("[package]\nname = \"a\"\n".to_string());
+        let broken = |_: &Path| Some("[package\n".to_string());
+        for resolution in [
+            resolve_manifest_changes(&changed, &none, &valid),
+            resolve_manifest_changes(&changed, &valid, &none),
+            resolve_manifest_changes(&changed, &valid, &broken),
+            resolve_manifest_changes(&changed, &broken, &valid),
+        ] {
+            assert_eq!(resolution.deopts.len(), 1);
+            assert_eq!(resolution.deopts[0].scope, DeoptScope::Workspace);
+        }
+    }
+
+    #[test]
+    fn a_change_of_a_build_script_deopts_to_its_package_or_to_the_workspace() {
+        let none = |_: &Path| None;
+        for (path, scope) in [
+            (
+                "crates/a/build.rs",
+                DeoptScope::Package("crates/a".to_string()),
+            ),
+            ("build.rs", DeoptScope::Workspace),
+        ] {
+            let changed = vec![std::path::PathBuf::from(path)];
+            let resolution = resolve_manifest_changes(&changed, &none, &none);
+            assert_eq!(resolution.deopts.len(), 1, "{path}");
+            assert_eq!(resolution.deopts[0].scope, scope, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_change_of_the_build_configuration_deopts_to_workspace_scope() {
+        for path in ["rust-toolchain.toml", "crates/a/.cargo/config.toml"] {
+            let changed = vec![std::path::PathBuf::from(path)];
+            let none = |_: &Path| None;
+            let resolution = resolve_manifest_changes(&changed, &none, &none);
+            assert_eq!(resolution.deopts.len(), 1, "{path}");
+            assert_eq!(resolution.deopts[0].scope, DeoptScope::Workspace);
+        }
     }
 
     #[test]

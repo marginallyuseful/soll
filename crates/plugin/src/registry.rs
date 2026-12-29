@@ -424,7 +424,7 @@ mod tests {
     }
 
     #[test]
-    fn generated_sources_registry_adds_the_reducers_of_a_configured_rule() {
+    fn generated_sources_registry_has_the_same_reducers_with_and_without_a_configured_rule() {
         let config = generated_sources_plugins(
             r#"{ output = "generated/{path}_pb.ts", sources = ["proto/{path}.proto"] }"#,
         );
@@ -440,11 +440,11 @@ mod tests {
 
         assert_eq!(
             configured.early_specifier_reducers().len(),
-            plain.early_specifier_reducers().len() + 1
+            plain.early_specifier_reducers().len()
         );
         assert_eq!(
             configured.graph_reducers().len(),
-            plain.graph_reducers().len() + 1
+            plain.graph_reducers().len()
         );
     }
 

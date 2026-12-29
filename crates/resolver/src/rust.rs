@@ -52,14 +52,15 @@
 //! The resolver itself does not re-filter; it resolves whatever is present in the
 //! map and returns `External` for anything absent.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use soll_core::vfs::Vfs;
 use soll_core::{Diagnostic, ErrorCode, FileId, Interner};
-use soll_parser::rust::split_mod_declaration_specifier;
+use soll_parser::rust::{inline_segment_parts, split_mod_declaration_specifier};
 
+use crate::cargo_targets::{cargo_targets, TargetKind};
 use crate::types::{Resolve, ResolvedModule};
 
 /// Whether a crate is a production or development dependency.
@@ -173,6 +174,35 @@ pub struct RustResolver {
     /// itself does not filter `workspace_crates` by scope.
     #[allow(dead_code)]
     dep_scope: DepScope,
+
+    path_loaded_files: Arc<HashSet<PathBuf>>,
+
+    lib_entries: LibEntries,
+}
+
+type EntryMap = HashMap<PathBuf, Option<PathBuf>>;
+
+#[derive(Debug, Clone, Default)]
+pub struct LibEntries {
+    entries: Option<Arc<Mutex<EntryMap>>>,
+}
+
+impl LibEntries {
+    pub fn enabled() -> Self {
+        Self {
+            entries: Some(Arc::default()),
+        }
+    }
+
+    fn entry_of(&self, crate_dir: &Path, vfs: &dyn Vfs) -> Option<PathBuf> {
+        let entries = self.entries.as_ref()?;
+        entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(crate_dir.to_path_buf())
+            .or_insert_with(|| custom_lib_entry(crate_dir, vfs))
+            .clone()
+    }
 }
 
 impl RustResolver {
@@ -195,13 +225,25 @@ impl RustResolver {
             target_roots: Vec::new(),
             workspace_crates: workspace_crates.into(),
             dep_scope,
+            path_loaded_files: Arc::default(),
+            lib_entries: LibEntries::default(),
         }
+    }
+
+    pub fn with_lib_entries(mut self, lib_entries: LibEntries) -> Self {
+        self.lib_entries = lib_entries;
+        self
     }
 
     /// Declares the Cargo target roots of the package so that `mod` and
     /// `self::` resolution treats each as a module root, like `crate_root`.
     pub fn with_target_roots(mut self, target_roots: Vec<PathBuf>) -> Self {
         self.target_roots = target_roots;
+        self
+    }
+
+    pub fn with_path_loaded_files(mut self, files: Arc<HashSet<PathBuf>>) -> Self {
+        self.path_loaded_files = files;
         self
     }
 
@@ -256,6 +298,34 @@ impl RustResolver {
         }
     }
 
+    pub fn included_mod_declaration_alternative(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        interner: &mut Interner,
+        vfs: &dyn Vfs,
+    ) -> Option<ResolvedModule> {
+        let (inline_modules, name) = split_mod_declaration_specifier(specifier);
+        if !inline_modules.is_empty() {
+            return None;
+        }
+        let file_dir = from_file.parent()?;
+        if self.has_parent_module_file(file_dir, vfs) {
+            return None;
+        }
+        let module_dir = self.module_dir_of(from_file);
+        included_module_candidate(name, from_file, &module_dir, vfs)
+            .map(|candidate| make_source(candidate, interner))
+    }
+
+    fn has_parent_module_file(&self, dir: &Path, vfs: &dyn Vfs) -> bool {
+        let is_root_dir = |root: &Path| root.parent() == Some(dir);
+        if is_root_dir(&self.crate_root) || self.target_roots.iter().any(|root| is_root_dir(root)) {
+            return true;
+        }
+        vfs.is_file(&dir.with_extension("rs")) || vfs.is_file(&dir.join("mod.rs"))
+    }
+
     // ──────────────────────────────────────────────────────────────────────────
     // ExternCrate / ExternCrateDecl
     // ──────────────────────────────────────────────────────────────────────────
@@ -279,7 +349,7 @@ impl RustResolver {
         interner: &mut Interner,
         vfs: &dyn Vfs,
     ) -> Result<ResolvedModule, Diagnostic> {
-        let pkg = first_segment(specifier);
+        let pkg = without_raw_prefix(first_segment(specifier));
 
         let Some(crate_dir) = self.workspace_crates.get(pkg) else {
             // Not a workspace crate — record as an external dependency.
@@ -294,6 +364,10 @@ impl RustResolver {
             if vfs.is_file(&candidate) {
                 return Ok(make_source(candidate, interner));
             }
+        }
+
+        if let Some(candidate) = self.lib_entries.entry_of(crate_dir, vfs) {
+            return Ok(make_source(candidate, interner));
         }
 
         // The crate is listed in the workspace but has no entry point — this
@@ -339,12 +413,7 @@ impl RustResolver {
         vfs: &dyn Vfs,
     ) -> Result<ResolvedModule, Diagnostic> {
         let (inline_modules, name) = split_mod_declaration_specifier(name);
-        let module_dir = inline_modules
-            .split("::")
-            .filter(|segment| !segment.is_empty())
-            .fold(self.module_dir_of(from_file), |dir, segment| {
-                dir.join(without_raw_prefix(segment))
-            });
+        let module_dir = self.inline_module_dir(inline_modules, from_file);
 
         if let Some(override_path) = path_override {
             let base = if inline_modules.is_empty() {
@@ -378,17 +447,35 @@ impl RustResolver {
                 Ok(make_source(file_candidate, interner))
             }
             (false, true) => Ok(make_source(mod_candidate, interner)),
-            (false, false) => Err(unresolved(
-                name,
-                from_file,
-                format!(
-                    "neither '{}.rs' nor '{}/mod.rs' found in '{}'",
+            (false, false) => match included_module_candidate(name, from_file, &module_dir, vfs) {
+                Some(candidate) => Ok(make_source(candidate, interner)),
+                None => Err(unresolved(
                     name,
-                    name,
-                    module_dir.display()
-                ),
-            )),
+                    from_file,
+                    format!(
+                        "neither '{}.rs' nor '{}/mod.rs' found in '{}'",
+                        name,
+                        name,
+                        module_dir.display()
+                    ),
+                )),
+            },
         }
+    }
+
+    fn inline_module_dir(&self, inline_modules: &str, from_file: &Path) -> PathBuf {
+        let mut dir: Option<PathBuf> = None;
+        for segment in inline_modules.split("::").filter(|part| !part.is_empty()) {
+            let (name, path) = inline_segment_parts(segment);
+            dir = Some(match (path, dir) {
+                (Some(path), Some(dir)) => dir.join(path),
+                (Some(path), None) => from_file.parent().unwrap_or(Path::new(".")).join(path),
+                (None, dir) => dir
+                    .unwrap_or_else(|| self.module_dir_of(from_file))
+                    .join(without_raw_prefix(name)),
+            });
+        }
+        dir.unwrap_or_else(|| self.module_dir_of(from_file))
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -407,15 +494,19 @@ impl RustResolver {
         interner: &mut Interner,
         vfs: &dyn Vfs,
     ) -> Result<ResolvedModule, Diagnostic> {
+        self.resolve_crate_relative_from(&self.crate_src_dir, specifier, from_file, interner, vfs)
+    }
+
+    pub fn resolve_crate_relative_from(
+        &self,
+        base_dir: &Path,
+        specifier: &str,
+        from_file: &Path,
+        interner: &mut Interner,
+        vfs: &dyn Vfs,
+    ) -> Result<ResolvedModule, Diagnostic> {
         let segments: Vec<&str> = specifier.split("::").collect();
-        self.probe_segments(
-            &self.crate_src_dir,
-            &segments,
-            specifier,
-            from_file,
-            interner,
-            vfs,
-        )
+        self.probe_segments(base_dir, &segments, specifier, from_file, interner, vfs)
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -424,14 +515,8 @@ impl RustResolver {
 
     /// Resolves a `super::name` path.
     ///
-    /// `super` refers to the *parent module*, which is the parent of the
-    /// directory that contains the calling file.
     ///
-    /// - For `src/foo/bar.rs` (lives in `src/foo/`): `super` = `src/`.
-    /// - For `src/foo/mod.rs` (lives in `src/foo/`): `super` = `src/`.
     ///
-    /// The rule is simply: take `from_file`'s parent directory (the directory
-    /// that contains the file), then take *its* parent.
     fn resolve_super_relative(
         &self,
         specifier: &str,
@@ -439,10 +524,86 @@ impl RustResolver {
         interner: &mut Interner,
         vfs: &dyn Vfs,
     ) -> Result<ResolvedModule, Diagnostic> {
-        let containing_dir = from_file.parent().unwrap_or(Path::new("."));
-        let super_dir = containing_dir.parent().unwrap_or(containing_dir);
+        let (super_dir, segments) = super_dir_and_segments(specifier, from_file);
+        let probed =
+            self.probe_segments(&super_dir, &segments, specifier, from_file, interner, vfs);
+        if probed.is_ok() || segments != [""] {
+            return probed;
+        }
+        match file_module_of_dir(&super_dir) {
+            Some(module_file) if vfs.is_file(&module_file) => {
+                Ok(make_source(module_file, interner))
+            }
+            _ => probed,
+        }
+    }
+
+    pub fn resolve_super_relative_from_grandparent_dir(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        interner: &mut Interner,
+        vfs: &dyn Vfs,
+    ) -> Option<ResolvedModule> {
+        let containing_dir = from_file.parent()?;
+        let mut dir = containing_dir
+            .parent()
+            .unwrap_or(containing_dir)
+            .to_path_buf();
         let segments: Vec<&str> = specifier.split("::").collect();
-        self.probe_segments(super_dir, &segments, specifier, from_file, interner, vfs)
+        let (last, parents) = segments.split_last()?;
+        for seg in parents {
+            dir = dir.join(without_raw_prefix(seg));
+        }
+        let last = without_raw_prefix(last);
+        [
+            dir.join(format!("{last}.rs")),
+            dir.join(last).join("mod.rs"),
+        ]
+        .into_iter()
+        .find(|candidate| vfs.is_file(candidate))
+        .map(|candidate| make_source(candidate, interner))
+    }
+
+    pub fn module_file_of_item(
+        &self,
+        specifier: &str,
+        from_file: &Path,
+        kind: RustImportKind,
+        vfs: &dyn Vfs,
+    ) -> Option<PathBuf> {
+        match kind {
+            RustImportKind::CrateRelative => self
+                .in_crate_root_tree(from_file)
+                .then(|| self.crate_root.clone()),
+            RustImportKind::SuperRelative => {
+                let (super_dir, _) = super_dir_and_segments(specifier, from_file);
+                self.module_file_of_dir(&super_dir, vfs)
+            }
+            _ => None,
+        }
+    }
+
+    fn in_crate_root_tree(&self, file: &Path) -> bool {
+        let Some(root_dir) = self.crate_root.parent() else {
+            return false;
+        };
+        file.starts_with(root_dir)
+            && !file.starts_with(root_dir.join("bin"))
+            && !self.target_roots.iter().any(|root| root == file)
+    }
+
+    fn module_file_of_dir(&self, dir: &Path, vfs: &dyn Vfs) -> Option<PathBuf> {
+        if self.crate_root.parent() == Some(dir) {
+            return Some(self.crate_root.clone());
+        }
+        let name = dir.file_name()?.to_str()?;
+        let file = dir.with_file_name(format!("{name}.rs"));
+        if vfs.is_file(&file) {
+            return Some(file);
+        }
+        let mod_file = dir.join("mod.rs");
+        vfs.is_file(&mod_file).then_some(mod_file)
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -491,7 +652,7 @@ impl RustResolver {
         }
 
         // mod.rs — module dir is its own parent directory.
-        if file_name == "mod.rs" {
+        if file_name == "mod.rs" || self.path_loaded_files.contains(file) {
             return file.parent().unwrap_or(Path::new(".")).to_path_buf();
         }
 
@@ -502,8 +663,6 @@ impl RustResolver {
 
     /// Walks `segments` as path components starting from `base_dir`.
     ///
-    /// All segments except the last are treated as directory components.
-    /// The final segment is probed as `<seg>.rs` then `<seg>/mod.rs`.
     fn probe_segments(
         &self,
         base_dir: &Path,
@@ -521,23 +680,27 @@ impl RustResolver {
             ));
         }
 
-        // Walk all segments except the last as directory components.
+        for len in (1..=segments.len()).rev() {
+            let mut dir = base_dir.to_path_buf();
+            for seg in &segments[..len - 1] {
+                dir = dir.join(without_raw_prefix(seg));
+            }
+            let last = without_raw_prefix(segments[len - 1]);
+            let file_candidate = dir.join(format!("{}.rs", last));
+            if vfs.is_file(&file_candidate) {
+                return Ok(make_source(file_candidate, interner));
+            }
+            let mod_candidate = dir.join(last).join("mod.rs");
+            if vfs.is_file(&mod_candidate) {
+                return Ok(make_source(mod_candidate, interner));
+            }
+        }
+
         let mut dir = base_dir.to_path_buf();
         for seg in &segments[..segments.len() - 1] {
             dir = dir.join(without_raw_prefix(seg));
         }
-
         let last = without_raw_prefix(segments[segments.len() - 1]);
-        let file_candidate = dir.join(format!("{}.rs", last));
-        let mod_candidate = dir.join(last).join("mod.rs");
-
-        if vfs.is_file(&file_candidate) {
-            return Ok(make_source(file_candidate, interner));
-        }
-        if vfs.is_file(&mod_candidate) {
-            return Ok(make_source(mod_candidate, interner));
-        }
-
         Err(unresolved(
             specifier,
             from_file,
@@ -570,7 +733,7 @@ impl Resolve for RustResolver {
         vfs: &dyn Vfs,
     ) -> Result<ResolvedModule, Diagnostic> {
         // Check workspace_crates for a matching extern crate.
-        let pkg = first_segment(specifier);
+        let pkg = without_raw_prefix(first_segment(specifier));
         if let Some(crate_root_dir) = self.workspace_crates.get(pkg) {
             // Probe lib.rs and main.rs inside the crate root directory.
             for entry in &["src/lib.rs", "src/main.rs"] {
@@ -578,6 +741,9 @@ impl Resolve for RustResolver {
                 if vfs.is_file(&candidate) {
                     return Ok(make_source(candidate, interner));
                 }
+            }
+            if let Some(candidate) = self.lib_entries.entry_of(crate_root_dir, vfs) {
+                return Ok(make_source(candidate, interner));
             }
         }
 
@@ -592,6 +758,48 @@ impl Resolve for RustResolver {
 // ──────────────────────────────────────────────────────────────────────────────
 // Private helpers
 // ──────────────────────────────────────────────────────────────────────────────
+
+fn custom_lib_entry(crate_dir: &Path, vfs: &dyn Vfs) -> Option<PathBuf> {
+    cargo_targets(crate_dir, vfs)
+        .into_iter()
+        .find(|target| target.kind == TargetKind::Lib)
+        .map(|target| target.root)
+        .filter(|root| vfs.is_file(root))
+}
+
+fn included_module_candidate(
+    name: &str,
+    from_file: &Path,
+    module_dir: &Path,
+    vfs: &dyn Vfs,
+) -> Option<PathBuf> {
+    let file_dir = from_file.parent()?;
+    if file_dir == module_dir {
+        return None;
+    }
+    [
+        file_dir.join(format!("{name}.rs")),
+        file_dir.join(name).join("mod.rs"),
+    ]
+    .into_iter()
+    .find(|candidate| vfs.is_file(candidate))
+}
+
+fn super_dir_and_segments<'s>(specifier: &'s str, from_file: &Path) -> (PathBuf, Vec<&'s str>) {
+    let containing_dir = from_file.parent().unwrap_or(Path::new("."));
+    let mut super_dir = if from_file.file_name().is_some_and(|name| name == "mod.rs") {
+        containing_dir.parent().unwrap_or(containing_dir)
+    } else {
+        containing_dir
+    }
+    .to_path_buf();
+    let mut segments: Vec<&str> = specifier.split("::").collect();
+    while segments.len() > 1 && segments[0] == "super" {
+        super_dir = super_dir.parent().unwrap_or(&super_dir).to_path_buf();
+        segments.remove(0);
+    }
+    (super_dir, segments)
+}
 
 /// Interns `path` and wraps it in [`ResolvedModule::Source`].
 ///
@@ -622,6 +830,11 @@ fn unresolved(name: &str, from_file: &Path, detail: String) -> Diagnostic {
 /// Used to extract the crate name from paths like `serde::de::Deserialize`.
 fn without_raw_prefix(segment: &str) -> &str {
     segment.strip_prefix("r#").unwrap_or(segment)
+}
+
+fn file_module_of_dir(dir: &Path) -> Option<PathBuf> {
+    let name = dir.file_name()?.to_str()?;
+    Some(dir.parent()?.join(format!("{name}.rs")))
 }
 
 fn first_segment(specifier: &str) -> &str {

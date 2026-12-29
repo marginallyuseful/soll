@@ -109,7 +109,9 @@ pub fn resolution_stamp(inputs: &StampInputs<'_>) -> [u8; 8] {
     let mut aliases: u64 = 0;
     for (_fid, fact) in inputs.facts.iter() {
         for entry in fact.annotations.raw_entries() {
-            if entry.key == soll_facts::custom::vitest_config::VITEST_CONFIG.name {
+            if entry.key == soll_facts::custom::vitest_config::VITEST_CONFIG.name
+                || entry.key == soll_facts::custom::vitest_config::VITE_CONFIG_ALIASES.name
+            {
                 let mut a = Xxh3::new();
                 a.update(fact.path.as_str().as_bytes());
                 a.update(&[0]);

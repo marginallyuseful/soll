@@ -21,6 +21,7 @@ use crate::custom::{
     rust_cfg::RustCfgCollector,
     rust_includes::RustIncludeCollector,
     rust_macro_use::RustMacroUseCollector,
+    rust_path_refs::RustPathRefCollector,
     rust_test::RustTestDetector,
     rust_visibility::RustVisibilityCollector,
     traits::{AstRequirement, FactCollector},
@@ -128,6 +129,7 @@ impl FactCollectorRegistry {
             .add(RustVisibilityCollector::new())
             .add(ReadInputsCollector::new())
             .add(RustIncludeCollector::new())
+            .add(RustPathRefCollector::new())
     }
 
     /// Returns a slice of all registered collectors.

@@ -124,6 +124,7 @@ const UNKNOWN_ADDOPTS_OPTION: &str = "pytest configuration: addopts: soll does n
 /// The CLI lists it as a warning, so `--strict` does not fail on it.
 pub fn is_selection_neutral(diagnostic: &Diagnostic) -> bool {
     diagnostic.message.starts_with(UNKNOWN_ADDOPTS_OPTION)
+        || diagnostic.code == soll_core::ErrorCode::MissingRunFile
 }
 
 /// Returns true for a diagnostic of the Python and pytest pipeline: its file is a Python file,

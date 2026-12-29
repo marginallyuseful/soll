@@ -115,6 +115,12 @@ pub fn parse_json(value: &Value) -> JestConfig {
     );
     extract_string_array_key(
         obj,
+        "setupFilesAfterEnv",
+        ConfigOption::SetupFilesAfterFramework,
+        &mut file_refs,
+    );
+    extract_string_array_key(
+        obj,
         "snapshotSerializers",
         ConfigOption::SnapshotSerializers,
         &mut file_refs,
@@ -146,6 +152,7 @@ pub fn parse_json(value: &Value) -> JestConfig {
         test_path_ignore_patterns,
         skipped,
     }
+    .with_root_dir(obj.get("rootDir").and_then(Value::as_str))
 }
 
 // ── private helpers ───────────────────────────────────────────────────────────

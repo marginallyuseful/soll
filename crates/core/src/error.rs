@@ -96,6 +96,11 @@ error_codes! {
     /// specifiers when `file-relative` is disabled). The diagnostic message
     /// names the provision and suggests the corresponding `soll.toml` change.
     ProvisionAvailable,
+    MissingRunFile,
+    /// An item macro argument above the size limit was not scanned for paths.
+    ///
+    /// The selection can miss a file that the argument imports from.
+    MacroArgumentSkipped,
 }
 
 impl ErrorCode {
@@ -104,7 +109,10 @@ impl ErrorCode {
     pub fn is_warning(&self) -> bool {
         matches!(
             self,
-            ErrorCode::StarExportInBarrel | ErrorCode::ProvisionAvailable
+            ErrorCode::StarExportInBarrel
+                | ErrorCode::ProvisionAvailable
+                | ErrorCode::MissingRunFile
+                | ErrorCode::MacroArgumentSkipped
         )
     }
 }

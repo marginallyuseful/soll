@@ -46,16 +46,21 @@ runs:
     - run: cargo build
     - uses: ./.github/actions/upload-artifact
 "#;
-    let (parsed, interner, _) = parse_action(yaml);
-    assert_eq!(parsed.imports.len(), 2);
-
+    let (parsed, interner, diagnostics) = parse_action(yaml);
     let specifiers: Vec<&str> = parsed
         .imports
         .iter()
         .map(|i| i.specifier.resolve(&interner))
         .collect();
+    let uses: Vec<&str> = specifiers
+        .iter()
+        .copied()
+        .filter(|specifier| specifier.ends_with("/action.yml"))
+        .collect();
+    assert_eq!(uses.len(), 2);
     assert!(specifiers.contains(&".github/actions/mise/action.yml"));
     assert!(specifiers.contains(&".github/actions/upload-artifact/action.yml"));
+    assert!(diagnostics.is_empty());
 }
 
 #[test]

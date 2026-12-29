@@ -379,11 +379,12 @@ const TEST_ATTRIBUTE_NAMES: [&str; 4] = ["test", "rstest", "test_case", "wasm_bi
 
 fn attribute_path(content: &str) -> (String, &str) {
     let path_end = content.find(['(', '=', '[', '{']).unwrap_or(content.len());
-    let path = content[..path_end]
+    let path: String = content[..path_end]
         .chars()
         .filter(|c| !c.is_whitespace())
         .collect();
-    (path, &content[path_end..])
+    // `r#test` names the same attribute as `test`.
+    (path.replace("r#", ""), &content[path_end..])
 }
 
 fn is_test_attribute_content(content: &str) -> bool {
@@ -449,7 +450,7 @@ fn cfg_attr_arguments(rest: &str) -> impl Iterator<Item = &str> {
 fn has_cfg_test_attribute(nodes: &[tree_sitter::Node<'_>], idx: usize, source: &[u8]) -> bool {
     outer_attributes(nodes, idx).iter().any(|attr| {
         attr.utf8_text(source)
-            .map(|t| t.trim() == "#[cfg(test)]")
+            .map(|t| t.trim().replace("r#", "") == "#[cfg(test)]")
             .unwrap_or(false)
     })
 }

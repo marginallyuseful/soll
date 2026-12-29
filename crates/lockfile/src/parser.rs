@@ -23,6 +23,7 @@ pub trait LockfileParser {
     ///
     /// [`PackageSnapshot`]: crate::types::PackageSnapshot
     fn parse(&self, content: &str) -> Result<ParsedLockfile, LockfileError>;
+    fn parse_by_name(&self, content: &str) -> Result<ParsedLockfile, LockfileError>;
 }
 
 /// Detects the lockfile format from a file path and returns the matching parser.

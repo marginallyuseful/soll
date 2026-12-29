@@ -5,6 +5,7 @@ use soll_core::annotations::Annotation;
 use soll_core::{DiagnosticBag, FileId, Interner, RootRelativePath};
 use soll_facts::custom::rust_cfg::RustCfgCollector;
 use soll_facts::custom::rust_macro_use::RustMacroUseCollector;
+use soll_facts::custom::rust_path_refs::RustPathRefCollector;
 use soll_facts::custom::rust_visibility::RustVisibilityCollector;
 use soll_facts::custom::traits::{AstContext, CollectorContext, FactCollector};
 
@@ -70,4 +71,14 @@ fn the_cfg_annotation_bytes_are_equal_for_two_runs() {
     let source = format!("#[cfg(test)]\nmod tests {{\n{uses}}}\n");
 
     assert_equal_bytes(&RustCfgCollector::new(), &source);
+}
+
+#[test]
+fn the_path_refs_annotation_bytes_are_equal_for_two_runs() {
+    let calls: String = (0..COUNT)
+        .map(|i| format!("    crate::m{i:02}::f{i:02}();\n"))
+        .collect();
+    let source = format!("fn t() {{\n{calls}}}\n");
+
+    assert_equal_bytes(&RustPathRefCollector::new(), &source);
 }

@@ -25,7 +25,10 @@
 //! ```
 
 pub mod cargo;
+pub mod cargo_dependents;
 pub mod cargo_legacy;
+pub mod cargo_selection;
+pub mod cargo_version_readers;
 pub mod ci;
 pub mod composer;
 pub mod error;
@@ -44,7 +47,7 @@ pub use cargo::CargoWorkspaceDiscovery;
 pub use composer::ComposerWorkspaceDiscovery;
 pub use error::DiscoveryError;
 pub use explicit::ExplicitSources;
-pub use git::GitSourceDiscovery;
+pub use git::{working_tree_warnings, GitSourceDiscovery, WorkingTreeWarning};
 pub use gradle::GradleWorkspaceDiscovery;
 pub use ignored::IgnoreRules;
 pub use maven::MavenWorkspaceDiscovery;
