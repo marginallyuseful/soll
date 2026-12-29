@@ -406,3 +406,45 @@ fn shallow_clone_with_an_explicit_base_outside_its_history_gives_a_message() {
     assert!(message.contains(&origin.base), "message: {message}");
     assert_eq!(deopt_reasons(&run), vec![NO_BASE_REASON.to_string()]);
 }
+
+fn origin_with_changed_cargo_manifest() -> Origin {
+    let (dir, origin) = init_origin();
+    std::fs::create_dir_all(origin.join("member/src")).unwrap();
+    std::fs::write(
+        origin.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"member\"]\nresolver = \"2\"\n",
+    )
+    .unwrap();
+    std::fs::write(origin.join("member/src/lib.rs"), "#[test]\nfn t() {}\n").unwrap();
+    let manifest = |version: &str| {
+        format!("[package]\nname = \"member\"\nversion = \"{version}\"\nedition = \"2021\"\n")
+    };
+    std::fs::write(origin.join("member/Cargo.toml"), manifest("0.1.0")).unwrap();
+    let base = commit_all(&origin, "base");
+    std::fs::write(origin.join("member/Cargo.toml"), manifest("0.2.0")).unwrap();
+    commit_all(&origin, "bump");
+    Origin { dir, base }
+}
+
+#[test]
+fn shallow_clone_with_a_changed_cargo_manifest_gives_a_message() {
+    let origin = origin_with_changed_cargo_manifest();
+    let clone = clone_of(&origin, "clone", &["--depth", "1"]);
+
+    let run = run_soll(
+        &clone,
+        &[
+            "affected",
+            "--changed",
+            "member/Cargo.toml",
+            "--base",
+            &origin.base,
+            "--strict",
+        ],
+    );
+
+    let errors = base_errors(&run);
+    assert_eq!(errors.len(), 1, "envelope: {}", run.envelope);
+    assert_eq!(errors[0]["file"], "member/Cargo.toml");
+    assert_eq!(run.code, 1);
+}
