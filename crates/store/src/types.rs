@@ -235,7 +235,10 @@ use serde::{Deserialize, Serialize};
 ///   follow. The facts also read a raw name such as `r#cfg`, `r#macro_use` or `r#include_str`
 ///   like the plain name. The number v112 is void. Number v114 is reserved
 ///   for another change. Graphs of v116 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 117;
+/// - v118: A graph has an edge from a relative import or re-export through a symlinked folder to
+///   the file in the real folder, next to the edges of main. FACTS_EXTRACTION_VERSION is 49.
+///   Facts and graphs of v117 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 118;
 
 /// A single key-value annotation entry in the cached format.
 ///

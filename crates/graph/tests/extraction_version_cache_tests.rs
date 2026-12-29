@@ -15,6 +15,8 @@ const PREVIOUS_EXTRACTION_VERSION: u32 = 43;
 const UNRELEASED_EXTRACTION_VERSION: u32 = 44;
 const SECOND_UNRELEASED_EXTRACTION_VERSION: u32 = 45;
 const THIRD_UNRELEASED_EXTRACTION_VERSION: u32 = 46;
+const PINNED_EXTRACTION_VERSION: u32 = 49;
+const MAIN_EXTRACTION_VERSION: u32 = 48;
 const IMPORTER: &str = "apps/web/src/main.ts";
 
 const FILES: [(&str, &str); 5] = [
@@ -157,4 +159,20 @@ fn extraction_version_cache_of_the_current_version_is_read() {
     let found = manifest_under_version(&root, FACTS_EXTRACTION_VERSION);
 
     assert!(found.is_some());
+}
+
+#[test]
+fn the_extraction_version_matches_the_pin() {
+    assert_eq!(FACTS_EXTRACTION_VERSION, PINNED_EXTRACTION_VERSION);
+}
+
+#[test]
+fn a_cache_of_the_version_of_main_is_not_read() {
+    let repository = repository();
+    let root = repository.path().canonicalize().expect("the path resolves");
+    build_and_write_the_manifest(&root, config_without_source_versioning());
+
+    let found = manifest_under_version(&root, MAIN_EXTRACTION_VERSION);
+
+    assert!(found.is_none());
 }
