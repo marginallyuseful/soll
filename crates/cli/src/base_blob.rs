@@ -90,6 +90,18 @@ pub fn is_root_commit(rev: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn git_succeeds(args: &[&str]) -> bool {
+    Command::new("git")
+        .args(args)
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
+fn has_unborn_head() -> bool {
+    git_succeeds(&["symbolic-ref", "--quiet", "HEAD"])
+        && !git_succeeds(&["rev-parse", "--verify", "--quiet", "HEAD"])
+}
+
 fn git_message(output: &std::process::Output) -> String {
     let stderr = String::from_utf8_lossy(&output.stderr);
     let message = stderr
@@ -113,6 +125,18 @@ pub struct BaseReadErrors {
 impl BaseReadErrors {
     pub fn read(&self, base: &str, rel_path: &str) -> Option<String> {
         match self.read_outcome(base, rel_path) {
+            BaseRead::Text(text) => Some(text),
+            BaseRead::Absent | BaseRead::RootCommit | BaseRead::Unreadable(_) => None,
+        }
+    }
+
+    pub fn read_head(&self, rel_path: &str) -> Option<String> {
+        let outcome = read_base("HEAD", rel_path);
+        if matches!(outcome, BaseRead::Unreadable(_)) && has_unborn_head() {
+            return None;
+        }
+        self.record("HEAD", rel_path, &outcome);
+        match outcome {
             BaseRead::Text(text) => Some(text),
             BaseRead::Absent | BaseRead::RootCommit | BaseRead::Unreadable(_) => None,
         }

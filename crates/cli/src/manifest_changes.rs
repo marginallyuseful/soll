@@ -3,7 +3,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process;
 
-use crate::base_blob::{BaseRead, BaseReadErrors};
+use crate::base_blob::{read_base, BaseRead, BaseReadErrors};
 use soll_core::path::normalize_path;
 use soll_core::vfs::OsFs;
 use soll_discovery::cargo::cargo_member_dirs;
@@ -529,7 +529,10 @@ pub fn base_text(
 ) -> Option<String> {
     let base_ref = base.unwrap_or("HEAD");
     let base_explicit = base.is_some();
-    let candidate = errors.read(base_ref, rel_path);
+    let candidate = match base {
+        Some(base) => errors.read(base, rel_path),
+        None => errors.read_head(rel_path),
+    };
     if !base_explicit {
         if let Some(ref current) = candidate {
             let disk_path = root.join(rel_path);
@@ -554,21 +557,7 @@ fn added_file_base(base: Option<&str>, root: &Path, rel_path: &str) -> Option<St
         (None, true) => "HEAD~1".to_string(),
         (None, false) => "HEAD".to_string(),
     };
-    let readable = git_succeeds(&[
-        "rev-parse",
-        "--verify",
-        "--quiet",
-        &format!("{reference}^{{commit}}"),
-    ]);
-    let present = git_succeeds(&["cat-file", "-e", &format!("{reference}:{rel_path}")]);
-    (readable && !present).then(String::new)
-}
-
-fn git_succeeds(args: &[&str]) -> bool {
-    process::Command::new("git")
-        .args(args)
-        .output()
-        .is_ok_and(|output| output.status.success())
+    matches!(read_base(&reference, rel_path), BaseRead::Absent).then(String::new)
 }
 
 /// Reads the old (base-ref) version of a file from git.
