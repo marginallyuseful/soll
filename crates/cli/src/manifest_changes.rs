@@ -125,7 +125,7 @@ fn with_package_targets(deopts: Vec<Deopt>, root: &Path) -> Vec<Deopt> {
                 roots,
                 may_have_path_dependencies: tables
                     .get(&dir)
-                    .map_or(true, |table| table_names_path_dependency(&table))
+                    .is_none_or(|table| table_names_path_dependency(&table))
                     || may_have_overrides(&root, &dir, &mut override_files),
                 link_check: link_check.clone(),
                 links: LazyCargoLinks::new({
