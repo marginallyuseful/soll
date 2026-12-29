@@ -1731,7 +1731,7 @@ fn rule2_control_a_requirement_change_with_a_changed_feature_list_selects_the_me
     );
 }
 
-// Round 32, class 1: dependents that reach an override are not known. The nested
+// Class 1: dependents that reach an override are not known. The nested
 // workspace then keeps a wide selection and does not lose the path dependents of its members.
 const REACHED_PATCH: &str =
     "[patch.crates-io]\nhelper = { path = \"vendor/helper\" }\n\n[profile.dev]";
@@ -1762,7 +1762,7 @@ fn rule3_a_member_of_a_nested_workspace_keeps_its_dependents_when_the_root_is_un
     );
 }
 
-// Round 32, class 1: an ancestor manifest that does not parse may hold a workspace. The finding
+// Class 1: an ancestor manifest that does not parse may hold a workspace. The finding
 // of a nested member then selects all.
 #[test]
 fn rule4_a_member_below_a_manifest_that_does_not_parse_selects_all() {

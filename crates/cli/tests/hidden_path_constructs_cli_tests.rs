@@ -951,7 +951,7 @@ fn a_link_in_a_dependency_target_keeps_the_selection_of_main_for_each_key_form()
     ]);
 }
 
-// Round 32, class 1: an unreadable workspace keeps the selection of main. Each row also bumps `q`,
+// Class 1: an unreadable workspace keeps the selection of main. Each row also bumps `q`,
 // which only the unrelated member `u` requests.
 const CONFIG_INCLUDE: [(&str, &str); 2] = [
     (".cargo/config.toml", "include = [\"x.toml\"]\n"),
@@ -1035,7 +1035,7 @@ fn an_unreadable_workspace_keeps_the_selection_of_main_for_a_patched_non_member(
     ]);
 }
 
-// Round 32, class 2: `r#` does not change the name of an attribute.
+// Class 2: `r#` does not change the name of an attribute.
 #[test]
 fn a_raw_name_in_a_nested_cfg_attr_keeps_the_selection_of_main() {
     let body = "mod x { #[cfg(test)] mod s; }\n";
@@ -1066,7 +1066,7 @@ fn a_raw_name_in_a_nested_cfg_attr_keeps_the_selection_of_main() {
     ]);
 }
 
-// Round 32, finding 3: a cfg_attr nested deeper than the limit is hidden, not dropped.
+// Finding 3: a cfg_attr nested deeper than the limit is hidden, not dropped.
 #[test]
 fn a_deep_cfg_attr_path_on_an_out_of_line_module_keeps_the_selection_of_main() {
     let deep = |levels: usize| {

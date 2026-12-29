@@ -295,7 +295,7 @@ fn jni_affected_tests_bazel_changes_is_an_empty_list_without_a_bazel_file() {
     }
 }
 
-// Round 32, class 1: a file that a Cargo config includes is a build config. The JNI path keeps
+// Class 1: a file that a Cargo config includes is a build config. The JNI path keeps
 // the wide selection of the CLI for it.
 #[test]
 fn jni_a_changed_file_that_a_cargo_config_includes_selects_the_graph() {
