@@ -26,6 +26,7 @@ use soll_resolver::cargo_targets::{
     cargo_targets, package_dir_of, package_name, CargoTarget, TargetKind,
 };
 
+use crate::reducer::builtins::rust::RUST_PATH_OVERRIDE;
 use crate::reducer::traits::EnrichmentReducer;
 use crate::reducer::types::ReducerContext;
 
@@ -114,6 +115,13 @@ impl EnrichmentReducer for RustTestFilterEnricher {
     ///   and the binary name of such a target is not derived here. A helper module
     ///   that only a test target imports has no filter of its own: the filter of
     ///   the importing target applies.
+    /// - **Binary targets outside `src/main.rs`** (for example `src/bin/tool.rs`): the
+    ///   root file gets a `binary()` filter, because its module path starts at the
+    ///   binary and not at `src/`. A module below the folder of such a binary gets the
+    ///   whole-package filter.
+    /// - **Modules with a `#[path]` attribute**: a source file that gets another module
+    ///   name from its declaration gets the whole-package filter, because its path does
+    ///   not give the names of its tests.
     fn enrich(&self, ctx: &mut ReducerContext<'_>) {
         let target_cache: RefCell<HashMap<PathBuf, Vec<CargoTarget>>> =
             RefCell::new(HashMap::new());
@@ -121,6 +129,7 @@ impl EnrichmentReducer for RustTestFilterEnricher {
             RefCell::new(HashMap::new());
         let all_facts: Vec<&FileFact> = ctx.facts.iter().map(|(_, fact)| fact).collect();
         let test_macros = TestMacros::collect(&all_facts);
+        let renamed_modules = renamed_modules(ctx.root, &all_facts);
         let member_dirs: Option<HashSet<PathBuf>> = cargo_filter_member_dirs(ctx.root, ctx.vfs)
             .map(|dirs| {
                 dirs.into_iter()
@@ -150,7 +159,7 @@ impl EnrichmentReducer for RustTestFilterEnricher {
                             || members.contains(&canonical_dir(dir))
                     })
                 });
-                let (binary, harness_root) = package_dir
+                let (binary, harness_root, own_binary) = package_dir
                     .as_ref()
                     .map(|dir| {
                         let mut cache = target_cache.borrow_mut();
@@ -160,9 +169,10 @@ impl EnrichmentReducer for RustTestFilterEnricher {
                         (
                             test_target_name(targets, &file),
                             is_bench_or_example_root(targets, &file),
+                            own_binary_of(targets, dir, &file),
                         )
                     })
-                    .unwrap_or((None, false));
+                    .unwrap_or((None, false, None));
                 if binary.is_none() && !has_test_signal(fact, &test_macros) {
                     return None;
                 }
@@ -178,10 +188,17 @@ impl EnrichmentReducer for RustTestFilterEnricher {
                 } else if harness_root {
                     let filter = package.as_ref().map(|(_, pkg)| format!("package({pkg})"));
                     Some((fact.file_id, String::new(), filter))
+                } else if let Some(own_binary) = own_binary {
+                    let filter = package.as_ref().map(|(_, pkg)| match own_binary {
+                        OwnBinary::Root(name) => format!("package({pkg}) & binary({name})"),
+                        OwnBinary::Module => format!("package({pkg})"),
+                    });
+                    Some((fact.file_id, String::new(), filter))
                 } else if let Some(module_path) = derive_module_path(path) {
                     let filter = package.as_ref().map(|(_, pkg)| {
                         if module_path.is_empty()
                             || is_oversized(fact)
+                            || renamed_modules.iter().any(|path| file.starts_with(path))
                             || test_macros.defined_in_use_elsewhere(fact)
                         {
                             format!("package({pkg})")
@@ -206,6 +223,50 @@ impl EnrichmentReducer for RustTestFilterEnricher {
             }
         }
     }
+}
+
+/// The source files that a `#[path]` attribute of another source file loads under a module
+/// name that differs from the name that the path of the file gives, and the folders of these
+/// files. A child module of such a file is in its folder and gets the other name too. The folder
+/// of the declaring file is not in the set, because it holds unrelated modules.
+fn renamed_modules(root: &Path, facts: &[&FileFact]) -> HashSet<PathBuf> {
+    let mut renamed = HashSet::new();
+    for fact in facts {
+        let Some(overrides) = fact.annotations.get(&RUST_PATH_OVERRIDE) else {
+            continue;
+        };
+        let Some(parent) = derive_module_path(fact.path.as_str()) else {
+            continue;
+        };
+        let declaring = root.join(fact.path.as_str());
+        let Some(folder) = declaring.parent() else {
+            continue;
+        };
+        for (name, paths) in &overrides {
+            let declared = if parent.is_empty() {
+                name.clone()
+            } else {
+                format!("{parent}::{name}")
+            };
+            for path in paths.iter().filter(|path| !path.is_empty()) {
+                let file = normalize_path(&folder.join(path));
+                let derived = file
+                    .strip_prefix(root)
+                    .ok()
+                    .and_then(Path::to_str)
+                    .and_then(derive_module_path);
+                if derived.is_some_and(|derived| derived != declared) {
+                    renamed.extend(
+                        file.parent()
+                            .filter(|parent| !declaring.starts_with(parent))
+                            .map(Path::to_path_buf),
+                    );
+                    renamed.insert(file);
+                }
+            }
+        }
+    }
+    renamed
 }
 
 struct TestMacros {
@@ -337,6 +398,29 @@ fn is_bench_or_example_root(targets: &[CargoTarget], file: &Path) -> bool {
     targets
         .iter()
         .any(|t| matches!(t.kind, TargetKind::Bench | TargetKind::Example) && t.root == file)
+}
+
+enum OwnBinary {
+    Root(String),
+    Module,
+}
+
+fn own_binary_of(targets: &[CargoTarget], package_dir: &Path, file: &Path) -> Option<OwnBinary> {
+    let sources = package_dir.join("src");
+    let main = sources.join("main.rs");
+    let mut binaries = targets
+        .iter()
+        .filter(|t| t.kind == TargetKind::Bin && t.root != main);
+    if let Some(root) = binaries.clone().find(|t| t.root == file) {
+        return Some(OwnBinary::Root(root.name.clone()));
+    }
+    binaries
+        .any(|t| {
+            t.root
+                .parent()
+                .is_some_and(|folder| folder != sources && file.starts_with(folder))
+        })
+        .then_some(OwnBinary::Module)
 }
 
 fn test_target_name(targets: &[CargoTarget], file: &Path) -> Option<String> {

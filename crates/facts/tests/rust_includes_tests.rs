@@ -347,3 +347,149 @@ fn an_inline_module_with_a_path_is_hidden_when_a_walk_cannot_follow_it() {
     assert!(includes("#[path = \"x.rs\"]\nmod s;").is_empty());
     assert!(includes("#[doc = \"the path\"]\nmod x { w! { mod s; } }").is_empty());
 }
+
+fn reads(source: &str) -> Vec<String> {
+    annotation(source)
+        .into_keys()
+        .filter(|key| key.starts_with("Read:") || key.starts_with("Cargo"))
+        .collect()
+}
+
+#[test]
+fn a_concat_with_the_manifest_dir_outside_an_include_is_a_read() {
+    assert_eq!(
+        reads("fn t() {\n    let path = concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../deploy/\", \"app.yaml\");\n    std::fs::read(path).unwrap();\n}\n"),
+        ["Read:../../deploy/app.yaml"]
+    );
+}
+
+#[test]
+fn a_concat_with_the_manifest_dir_inside_an_include_is_no_read() {
+    for macro_name in ["include_str", "std::include_bytes", "include"] {
+        let source = format!(
+            "const A: &str = {macro_name}!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/a.txt\"));\n"
+        );
+        assert_eq!(reads(&source), [""; 0], "{macro_name}");
+    }
+}
+
+#[test]
+fn a_join_on_the_manifest_dir_is_a_read_of_each_literal_segment() {
+    for (expression, read) in [
+        (
+            "Path::new(env!(\"CARGO_MANIFEST_DIR\")).join(\"src\")",
+            "Read:src",
+        ),
+        (
+            "PathBuf::from(env!(\"CARGO_MANIFEST_DIR\")).join(\"../hub\").join(r\"src\")",
+            "Read:../hub/src",
+        ),
+        (
+            "Path::new(env!(\"CARGO_MANIFEST_DIR\")).join(\"../../deploy\").join(name)",
+            "Read:../../deploy",
+        ),
+        (
+            "Path::new(env!(\"CARGO_MANIFEST_DIR\")).join(relative)",
+            "Read:",
+        ),
+        (
+            "Path::new(env!(\"CARGO_MANIFEST_DIR\")).parent().unwrap().join(\"hub\")",
+            "Read:../hub",
+        ),
+        (
+            "Path::new(env!(\"CARGO_MANIFEST_DIR\")).parent().expect(\"a parent\")",
+            "Read:..",
+        ),
+        ("env!(\"CARGO_MANIFEST_DIR\")", "Read:"),
+        ("std::env!(\"CARGO_MANIFEST_DIR\",)", "Read:"),
+    ] {
+        assert_eq!(
+            reads(&format!("fn t() {{\n    let path = {expression};\n}}\n")),
+            [read],
+            "{expression}"
+        );
+        assert_eq!(
+            reads(&format!("fn t() {{\n    assert!(has({expression}));\n}}\n")),
+            [read],
+            "{expression} in a macro"
+        );
+    }
+}
+
+#[test]
+fn a_manifest_dir_in_a_comment_or_a_string_is_no_read() {
+    assert_eq!(
+        reads("// env!(\"CARGO_MANIFEST_DIR\")\nconst A: &str = \"env!(CARGO_MANIFEST_DIR)\";\n"),
+        [""; 0]
+    );
+}
+
+#[test]
+fn the_packages_and_binaries_of_a_cargo_command_are_recorded() {
+    assert_eq!(
+        reads("fn t() {\n    Command::new(cargo).args([\"build\", \"-p\", \"hub\", \"--package\", \"runner\"]).arg(\"--bin\").arg(\"tool\");\n}\n"),
+        ["CargoBin:tool", "CargoPackage:hub", "CargoPackage:runner"]
+    );
+    assert_eq!(
+        reads("fn t() {\n    Command::new(cargo).args([\"build\", \"--package=hub\", \"--bin=tool\"]);\n}\n"),
+        ["CargoBin:tool", "CargoPackage:hub"]
+    );
+}
+
+#[test]
+fn a_flag_without_a_literal_value_stands_for_each_package_of_a_file_that_runs_cargo() {
+    for program in ["\"cargo\"", "env!(\"CARGO\")"] {
+        for arguments in ["[\"-p\", name, \"other\"]", "[&format!(\"--bin={name}\")]"] {
+            assert_eq!(
+                reads(&format!(
+                    "fn t() {{\n    Command::new({program}).args({arguments});\n}}\n"
+                )),
+                ["CargoAny:"],
+                "{program} {arguments}"
+            );
+        }
+    }
+    assert_eq!(
+        reads("fn t() {\n    Command::new(\"mkdir\").args([\"-p\", name]);\n}\n"),
+        [""; 0]
+    );
+}
+
+#[test]
+fn a_root_that_is_joined_later_gives_a_read_of_each_parent_path_literal() {
+    assert_eq!(
+        reads("const ROOT: &str = env!(\"CARGO_MANIFEST_DIR\");\nfn t(name: &str) {\n    read(format!(\"{ROOT}/../../NOTICE\"));\n    read(format!(\"{ROOT}/../book/{name}.md\"));\n    read(\"a..b\");\n}\n"),
+        ["Read:", "Read:../../NOTICE", "Read:../book"]
+    );
+    assert_eq!(reads("fn t() {\n    read(\"../../NOTICE\");\n}\n"), [""; 0]);
+}
+
+#[test]
+fn a_package_flag_of_another_command_is_no_cargo_argument() {
+    assert_eq!(
+        reads("fn t() {\n    Command::new(\"mkdir\").args([\"-p\", \"hub\"]);\n}\n"),
+        [""; 0]
+    );
+    for command in [
+        "[\"cargo\", \"-p\", \"hub\"]",
+        "[\"test\", \"-p\", \"hub\"]",
+    ] {
+        assert_eq!(
+            reads(&format!("fn t() {{\n    start(&{command});\n}}\n")),
+            ["CargoPackage:hub"],
+            "{command}"
+        );
+    }
+}
+
+#[test]
+fn a_discarded_manifest_dir_is_no_read() {
+    assert_eq!(
+        reads("fn t() {\n    let _ = env!(\"CARGO_MANIFEST_DIR\");\n}\n"),
+        [""; 0]
+    );
+    assert_eq!(
+        reads("fn t() {\n    let _ = walk(env!(\"CARGO_MANIFEST_DIR\"));\n}\n"),
+        ["Read:"]
+    );
+}

@@ -9,11 +9,12 @@ use crate::reducer::builtins::python::PYTHON_DIRECTORY_DEPENDENCIES;
 use crate::reducer::builtins::read_inputs::{
     READ_INPUT_CHECKER_DIRECTORIES, READ_INPUT_DIRECTORY_DEPENDENCIES,
 };
+use crate::reducer::builtins::rust_include_edges::RUST_DIRECTORY_DEPENDENCIES;
 use crate::types::ImportGraph;
 use soll_facts::custom::read_inputs::{TEST_RUNTIME_KINDS, TYPE_CHECKER};
 
 /// The files that read a directory as a whole, by directory.
-/// The Python reducer and the read-inputs reducer record such a directory as an annotation
+/// The Python reducer, the read-inputs reducer and the Rust include reducer record such a directory as an annotation
 /// instead of one edge for each file below it.
 pub struct DirectoryDependents {
     readers_by_directory: HashMap<String, Vec<FileId>>,
@@ -48,7 +49,11 @@ impl DirectoryDependents {
             if runs_checker {
                 checkers.insert(node.file_id);
             }
-            for directory in python.into_iter().chain(read_inputs) {
+            let rust = node
+                .annotations
+                .get(&RUST_DIRECTORY_DEPENDENCIES)
+                .unwrap_or_default();
+            for directory in python.into_iter().chain(read_inputs).chain(rust) {
                 scanners_by_directory
                     .entry(directory.clone())
                     .or_default()

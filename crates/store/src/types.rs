@@ -243,7 +243,11 @@ use serde::{Deserialize, Serialize};
 ///   without them, and the CLI read that graph from the shared cache. At the default config, the
 ///   CLI then selected fewer tests than a CLI run without cache. No stored fact changes, so
 ///   FACTS_EXTRACTION_VERSION stays 49. Graphs of v118 are discarded.
-pub const CACHE_SCHEMA_VERSION: u32 = 119;
+/// - v120: A Rust file has an edge to each file that it reads at run time below
+///   `CARGO_MANIFEST_DIR`, and to the binaries of each package that it builds with Cargo. A
+///   directory that it reads is an annotation. FACTS_EXTRACTION_VERSION is 50. Facts and graphs of
+///   v119 are discarded.
+pub const CACHE_SCHEMA_VERSION: u32 = 120;
 
 /// A single key-value annotation entry in the cached format.
 ///

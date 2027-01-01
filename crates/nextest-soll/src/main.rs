@@ -44,6 +44,7 @@ use soll_discovery::cargo::{
 use soll_facts::custom::rust_test::RUST_OVERSIZED;
 use soll_facts::extract::{MAX_RUST_SYNTAX_DEPTH, MAX_TYPESCRIPT_PARSE_SIZE};
 use soll_graph::affected::{AffectedSet, SelectionTask};
+use soll_graph::directory_dependents::DirectoryDependents;
 use soll_graph::dirty_overlay::OverlayPolicy;
 use soll_graph::reducer::builtins::rust_test_filter::NEXTEST_FILTER;
 use soll_graph::ImportGraph;
@@ -261,6 +262,17 @@ fn compute_filter(args: &Args) -> Result<FilterResult, FilterError> {
 
     // Compute the affected set.
     let mut affected = AffectedSet::compute_for_tests(&changed_ids, graph);
+    let changed: Vec<String> = root_relative_changed
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    DirectoryDependents::of(graph).add_readers_of_changed(
+        &mut affected,
+        graph,
+        interner,
+        &changed,
+        SelectionTask::Test,
+    );
     let base_read_errors = BaseReadErrors::default();
     let (_, mut deopts) = resolve_changed_packages(
         &root_relative_changed,
