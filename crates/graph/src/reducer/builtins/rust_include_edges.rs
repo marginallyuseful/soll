@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 
 use soll_core::path::{normalize_path, RootRelativePath};
 use soll_core::{AnnotationKey, FileCategory, FileId, Language, TypeTag};
+use soll_discovery::cargo::cargo_member_dirs;
 use soll_facts::custom::rust_includes::{rust_includes_of_source, RUST_INCLUDES};
-use soll_resolver::cargo_targets::{cargo_targets, package_dir_of, TargetKind};
+use soll_resolver::cargo_targets::{cargo_targets, package_dir_of, package_name, TargetKind};
 
 use crate::reducer::traits::GraphReducer;
 use crate::reducer::types::ReducerContext;
@@ -22,7 +23,9 @@ use crate::types::{EdgeKind, FileEdge};
 /// build script. An include in a `macro_rules!` body resolves for each file
 /// that invokes the macro by name, from the directory of that file. An
 /// argument that the reducer cannot resolve can point outside the package, so
-/// the file depends on every other file of the repository. The reducer drops
+/// the file depends on every other file of the repository. A path that the file reads
+/// at run time and a package that it builds with Cargo also give an edge or a directory
+/// dependency. The reducer drops
 /// the annotation from the graph nodes after it reads it.
 #[derive(Debug, Default)]
 pub struct RustIncludeEdgeReducer;
@@ -47,7 +50,19 @@ pub(crate) const RUST_REACHED: AnnotationKey<HashMap<String, String>> =
 pub(crate) const RUST_HIDDEN: AnnotationKey<HashMap<String, String>> =
     AnnotationKey::new("rust.hidden", TypeTag::HashMapStringString);
 
+/// The sorted directories that a Rust file reads at run time, relative to the repository root.
+pub const RUST_DIRECTORY_DEPENDENCIES: AnnotationKey<Vec<String>> =
+    AnnotationKey::new("rust.directory_dependencies", TypeTag::VecString);
+
 const HIDDEN_KEY: &str = "Hidden:path";
+
+const READ_KIND: &str = "Read";
+
+const CARGO_BIN_KIND: &str = "CargoBin";
+
+const CARGO_ANY_KIND: &str = "CargoAny";
+
+const RUNTIME_KINDS: [&str; 4] = [READ_KIND, CARGO_BIN_KIND, CARGO_ANY_KIND, "CargoPackage"];
 
 const MAX_BODY_DEPTH: usize = 8;
 
@@ -97,6 +112,10 @@ impl GraphReducer for RustIncludeEdgeReducer {
                 }
             }
         }
+        let runtime_inputs: Vec<RuntimeInputs> = keys
+            .iter()
+            .filter_map(|(from, from_rel, includes)| runtime_inputs_of(*from, from_rel, includes))
+            .collect();
         let macro_includes = expand_macro_calls(&macro_includes);
         let mut pending: Vec<Pending> = keys
             .into_iter()
@@ -111,8 +130,123 @@ impl GraphReducer for RustIncludeEdgeReducer {
         for item in &pending {
             add_body_edges(ctx, item, &macro_includes);
         }
+        add_runtime_inputs(ctx, &runtime_inputs);
         drop_annotations(ctx);
     }
+}
+
+struct RuntimeInputs {
+    from: FileId,
+    from_rel: RootRelativePath,
+    keys: Vec<(String, String)>,
+}
+
+fn runtime_inputs_of(
+    from: FileId,
+    from_rel: &RootRelativePath,
+    includes: &HashMap<String, String>,
+) -> Option<RuntimeInputs> {
+    let mut keys: Vec<(String, String)> = includes
+        .keys()
+        .filter_map(|key| key.split_once(':'))
+        .filter(|(kind, _)| RUNTIME_KINDS.contains(kind))
+        .map(|(kind, value)| (kind.to_owned(), value.to_owned()))
+        .collect();
+    keys.sort();
+    (!keys.is_empty()).then(|| RuntimeInputs {
+        from,
+        from_rel: from_rel.clone(),
+        keys,
+    })
+}
+
+/// Adds the files that a Rust file reads or builds at run time.
+///
+/// A file gives an edge. A directory gives one entry of [`RUST_DIRECTORY_DEPENDENCIES`]. A source
+/// file below `src/` does not depend on a directory that holds the file, because each change of
+/// the package would then select every dependent of a library that only names its package
+/// directory. A package of a Cargo command gives an edge to the root of each binary target.
+/// A package name that is not a literal stands for each package of the workspace.
+fn add_runtime_inputs(ctx: &mut ReducerContext<'_>, inputs: &[RuntimeInputs]) {
+    let builds_packages = inputs
+        .iter()
+        .flat_map(|input| &input.keys)
+        .any(|(kind, _)| kind != READ_KIND);
+    let binaries = if builds_packages {
+        workspace_binaries(ctx)
+    } else {
+        Vec::new()
+    };
+    for input in inputs {
+        let from_abs = ctx.root.join(input.from_rel.as_str());
+        let Some(package_dir) = package_dir_of(&from_abs, ctx.root, ctx.vfs) else {
+            continue;
+        };
+        let in_sources = from_abs.starts_with(package_dir.join("src"));
+        let mut targets: Vec<FileId> = Vec::new();
+        let mut directories: BTreeSet<String> = BTreeSet::new();
+        for (kind, value) in &input.keys {
+            if kind == READ_KIND {
+                let path = normalize_path(&package_dir.join(value));
+                if ctx.vfs.is_dir(&path) {
+                    if !(in_sources && from_abs.starts_with(&path)) {
+                        directories.extend(directory_key(&path, ctx.root));
+                    }
+                } else {
+                    push_file(ctx, &path, input.from, &mut targets);
+                }
+                continue;
+            }
+            for binary in &binaries {
+                let name = if kind == CARGO_BIN_KIND {
+                    &binary.name
+                } else {
+                    &binary.package
+                };
+                if kind == CARGO_ANY_KIND || name == value {
+                    push_file(ctx, &binary.root, input.from, &mut targets);
+                }
+            }
+        }
+        link(ctx, input.from, targets);
+        if !directories.is_empty() {
+            if let Some(node) = ctx.graph.node_mut(input.from) {
+                let directories: Vec<String> = directories.into_iter().collect();
+                node.annotations
+                    .set(&RUST_DIRECTORY_DEPENDENCIES, &directories);
+            }
+        }
+    }
+}
+
+/// The root-relative form of a directory, empty for the root. `None` outside the repository.
+fn directory_key(path: &Path, root: &Path) -> Option<String> {
+    let relative = path.strip_prefix(normalize_path(root)).ok()?;
+    Some(relative.to_string_lossy().replace('\\', "/"))
+}
+
+struct WorkspaceBinary {
+    package: String,
+    name: String,
+    root: PathBuf,
+}
+
+fn workspace_binaries(ctx: &ReducerContext<'_>) -> Vec<WorkspaceBinary> {
+    cargo_member_dirs(ctx.root, ctx.vfs)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|dir| Some((package_name(&dir, ctx.vfs)?, dir)))
+        .flat_map(|(package, dir)| {
+            cargo_targets(&dir, ctx.vfs)
+                .into_iter()
+                .filter(|target| target.kind == TargetKind::Bin)
+                .map(move |target| WorkspaceBinary {
+                    package: package.clone(),
+                    name: target.name,
+                    root: target.root,
+                })
+        })
+        .collect()
 }
 
 fn expand_macro_calls(
@@ -143,6 +277,11 @@ fn expand_macro_calls(
         .collect()
 }
 
+fn is_runtime_key(key: &str) -> bool {
+    key.split_once(':')
+        .is_some_and(|(kind, _)| RUNTIME_KINDS.contains(&kind))
+}
+
 fn own_pending(
     from: FileId,
     from_rel: RootRelativePath,
@@ -154,7 +293,10 @@ fn own_pending(
     for (include, macro_name) in includes {
         if let Some(name) = include.strip_prefix("Call:") {
             own.extend(macro_includes.get(name).into_iter().flatten().cloned());
-        } else if !include.starts_with("Macro:") && include != HIDDEN_KEY {
+        } else if !include.starts_with("Macro:")
+            && include != HIDDEN_KEY
+            && !is_runtime_key(include)
+        {
             own.push(include.clone());
             if macro_name == "include" {
                 bodies.push(include.clone());
@@ -268,12 +410,16 @@ fn add_edges(ctx: &mut ReducerContext<'_>, item: &Pending) {
         reached.extend_from_slice(&targets[before..]);
     }
     record_reached(ctx, item.from, &reached);
+    link(ctx, item.from, targets);
+}
+
+fn link(ctx: &mut ReducerContext<'_>, from: FileId, targets: Vec<FileId>) {
     for to in targets {
-        if ctx.graph.imports(item.from).any(|edge| edge.to == to) {
+        if ctx.graph.imports(from).any(|edge| edge.to == to) {
             continue;
         }
         ctx.graph.add_edge(FileEdge {
-            from: item.from,
+            from,
             to,
             kind: EdgeKind::Resolved,
             is_type_only: false,

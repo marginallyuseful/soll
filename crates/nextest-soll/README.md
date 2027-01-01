@@ -41,6 +41,19 @@ cargo nextest-soll --base HEAD~1 -- --no-fail-fast --retries 2
 | `--exclude <PKG>` | Exclude package from test run (repeatable). |
 | `-- <ARGS>` | Arguments passed through to `cargo nextest run`. |
 
+## Files and programs that a test uses at run time
+
+A test can depend on a file that it does not import. The adapter selects the test for these forms:
+
+- a path that starts at `env!("CARGO_MANIFEST_DIR")`, with `concat!` or with `.join("literal")`. A file gives one edge. A directory covers each file below it, also a new or a deleted one;
+- a path with a part that is not a literal. The last directory before that part counts;
+- a literal with `..` in a file that keeps the manifest directory in a constant or variable, as in `format!("{ROOT}/../../LICENSE")`;
+- a package or binary after `-p`, `--package` or `--bin` in a command, as in `["build", "-p", "other"]`. The roots of its binary targets count. A name that is not a literal stands for each package of the workspace.
+
+A source file below `src/` does not depend on a directory that holds the file itself.
+
+Not covered: a path from an environment variable, a constant of `env!("CARGO_MANIFEST_DIR")` that another file joins, and a path in a `macro_rules!` body of another package.
+
 ## Package selection
 
 The adapter adds no `-p`. The nextest filter selects the tests, and cargo builds the packages that the command of `main` builds: `default-members`, else the root package, else every member.

@@ -23,6 +23,18 @@ use crate::custom::traits::{
 /// `macro_rules!` body has the key `Macro:<macro>:Call:<called>`, and each other
 /// macro call of the file has the key `Call:<macro>`. A call of an include alias
 /// has the include key and the call key of the alias name.
+///
+/// `Read:<path>` names a file or directory below `CARGO_MANIFEST_DIR` outside an include, as in
+/// `Path::new(env!("CARGO_MANIFEST_DIR")).join("data")`. The path ends before the first segment
+/// that is not a literal. A file that uses `CARGO_MANIFEST_DIR` without a literal segment can add
+/// the segment later, so each of its literals with `..` also gives a `Read:` key.
+///
+/// A file counts as a user of Cargo when it has a literal with the program name or a subcommand,
+/// because other commands also have a `-p` flag, for example `mkdir -p`.
+///
+/// `CargoPackage:<name>` and `CargoBin:<name>` name the literal after the `-p`, `--package` or
+/// `--bin` argument of a command. `CargoAny:` stands for such an argument without a literal in a
+/// file that runs Cargo.
 pub const RUST_INCLUDES: AnnotationKey<HashMap<String, String>> =
     AnnotationKey::new("rust.includes", TypeTag::HashMapStringString);
 
@@ -69,6 +81,7 @@ impl FactCollector for RustIncludeCollector {
         let source = ctx.source.as_bytes();
         let aliases = include_aliases(tree.root_node(), source);
         collect_includes(tree.root_node(), source, &aliases, &mut includes);
+        collect_runtime_inputs(tree.root_node(), ctx.source, &aliases, &mut includes);
         let mut output = CollectorOutput::default();
         if !includes.is_empty() {
             output.annotations.set_map(&RUST_INCLUDES, &includes);
@@ -132,6 +145,253 @@ fn include_aliases(root: Node<'_>, source: &[u8]) -> HashMap<String, &'static st
         }
     }
     aliases
+}
+
+const PACKAGE_FLAGS: [&str; 2] = ["-p", "--package"];
+
+const BIN_FLAG: &str = "--bin";
+
+/// The start of a statement that drops its value, as `let _ = env!("CARGO_MANIFEST_DIR");`.
+const DISCARDED: [Token<'static>; 3] = [Token::Text("let"), Token::Text("_"), Token::Text("=")];
+
+const CARGO_SUBCOMMANDS: [&str; 8] = [
+    "bench", "build", "check", "install", "nextest", "run", "rustc", "test",
+];
+
+/// Records the `Read:`, `CargoPackage:` and `CargoBin:` keys of a file.
+///
+/// It reads the tokens in source order, because the arguments of a macro call such as `assert!`
+/// have no expression nodes.
+fn collect_runtime_inputs(
+    root: Node<'_>,
+    source: &str,
+    aliases: &HashMap<String, &'static str>,
+    includes: &mut HashMap<String, String>,
+) {
+    let reads = source.contains("CARGO_MANIFEST_DIR");
+    let commands =
+        source.contains("\"-p\"") || source.contains("\"--package") || source.contains("\"--bin");
+    if !reads && !commands {
+        return;
+    }
+    let tokens = flat_tokens(root, source.as_bytes());
+    let runs_cargo = tokens
+        .iter()
+        .any(|token| matches!(token, Token::Literal("cargo" | "CARGO")));
+    let names_cargo = runs_cargo
+        || tokens
+            .iter()
+            .any(|token| matches!(token, Token::Literal(word) if CARGO_SUBCOMMANDS.contains(word)));
+    let mut open_root = false;
+    for at in 0..tokens.len() {
+        if reads
+            && tokens[at..].starts_with(&MANIFEST_DIR_CALL)
+            && !tokens[..at].ends_with(&DISCARDED)
+        {
+            if let Some(path) = manifest_read(&tokens, at, aliases) {
+                open_root |= path.is_empty();
+                includes.insert(format!("Read:{path}"), "read".to_owned());
+            }
+        }
+        if commands {
+            match cargo_argument(&tokens, at) {
+                Some((kind, Some(name))) if names_cargo => {
+                    includes.insert(format!("{kind}:{name}"), "cargo".to_owned());
+                }
+                Some((_, None)) if runs_cargo => {
+                    includes.insert("CargoAny:".to_owned(), "cargo".to_owned());
+                }
+                _ => {}
+            }
+        }
+    }
+    if open_root {
+        for path in tokens.iter().filter_map(|token| parent_path(*token)) {
+            includes.insert(format!("Read:{path}"), "read".to_owned());
+        }
+    }
+}
+
+/// The path of a literal that goes up from a root, as `../../LICENSE` in `"{ROOT}/../../LICENSE"`.
+/// It ends before the folder of the next placeholder.
+fn parent_path(token: Token<'_>) -> Option<&str> {
+    let Token::Literal(literal) = token else {
+        return None;
+    };
+    let path = &literal[literal.find("..")?..];
+    let known = match path.find('{') {
+        Some(placeholder) => &path[..path[..placeholder].rfind('/')?],
+        None => path,
+    };
+    (known == ".." || known.starts_with("../")).then_some(known)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Token<'s> {
+    Text(&'s str),
+    Literal(&'s str),
+}
+
+const MANIFEST_DIR_CALL: [Token<'static>; 4] = [
+    Token::Text("env"),
+    Token::Text("!"),
+    Token::Text("("),
+    Token::Literal("CARGO_MANIFEST_DIR"),
+];
+
+/// The leaf tokens of a tree without comments. A string literal is one token.
+fn flat_tokens<'s>(root: Node<'_>, source: &'s [u8]) -> Vec<Token<'s>> {
+    let mut tokens = Vec::new();
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if node.kind().ends_with("comment") {
+            continue;
+        }
+        if matches!(node.kind(), "string_literal" | "raw_string_literal") {
+            tokens.push(literal_token(text(node, source).unwrap_or_default()));
+            continue;
+        }
+        if node.child_count() == 0 {
+            tokens.extend(text(node, source).map(Token::Text));
+            continue;
+        }
+        let mut cursor = node.walk();
+        let children: Vec<Node<'_>> = node.children(&mut cursor).collect();
+        stack.extend(children.into_iter().rev());
+    }
+    tokens
+}
+
+/// The value of a string literal. A literal with an escape stays a text token.
+fn literal_token(raw: &str) -> Token<'_> {
+    let quoted = match raw.strip_prefix('r') {
+        Some(rest) => rest.trim_matches('#'),
+        None if raw.contains('\\') => return Token::Text(raw),
+        None => raw,
+    };
+    quoted
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .map_or(Token::Text(raw), Token::Literal)
+}
+
+/// The path that the expression around the `env!("CARGO_MANIFEST_DIR")` at `at` names, without
+/// its leading `/`. Returns `None` inside an include macro, which has its own key.
+fn manifest_read(
+    tokens: &[Token<'_>],
+    at: usize,
+    aliases: &HashMap<String, &'static str>,
+) -> Option<String> {
+    let mut before = at;
+    while before >= 2 && tokens[before - 1] == Token::Text("::") {
+        before -= 2;
+    }
+    let calls = enclosing_macros(&tokens[..before]);
+    if calls
+        .iter()
+        .any(|name| INCLUDE_MACROS.contains(name) || aliases.contains_key(*name))
+    {
+        return None;
+    }
+    let in_concat = matches!(
+        tokens[..before],
+        [
+            ..,
+            Token::Text("concat"),
+            Token::Text("!"),
+            Token::Text("(")
+        ]
+    );
+    let mut rest = &tokens[at + MANIFEST_DIR_CALL.len()..];
+    if let [Token::Text(","), after @ ..] = rest {
+        rest = after;
+    }
+    if let [Token::Text(")"), after @ ..] = rest {
+        rest = after;
+    }
+    let mut path = String::new();
+    if in_concat {
+        while let [Token::Text(","), Token::Literal(part), after @ ..] = rest {
+            path.push_str(part);
+            rest = after;
+        }
+        // A part that is not a literal can end inside a segment, as in `"/data", $suffix`.
+        if matches!(rest, [Token::Text(","), next, ..] if *next != Token::Text(")")) {
+            path.truncate(path.rfind('/').unwrap_or(0));
+        }
+    } else {
+        loop {
+            rest = match rest {
+                [Token::Text(")" | ","), after @ ..] => after,
+                [Token::Text("."), Token::Text("join"), Token::Text("("), Token::Literal(part), after @ ..] =>
+                {
+                    path.push('/');
+                    path.push_str(part);
+                    after
+                }
+                [Token::Text("."), Token::Text("parent"), Token::Text("("), Token::Text(")"), after @ ..] =>
+                {
+                    path.push_str("/..");
+                    after
+                }
+                [Token::Text("."), Token::Text("unwrap"), Token::Text("("), Token::Text(")"), after @ ..] => {
+                    after
+                }
+                [Token::Text("."), Token::Text("expect"), Token::Text("("), Token::Literal(_), after @ ..] => {
+                    after
+                }
+                _ => break,
+            };
+        }
+    }
+    Some(path.trim_start_matches('/').to_owned())
+}
+
+/// The names of the macro calls whose argument list is open at the end of `tokens`.
+fn enclosing_macros<'s>(tokens: &[Token<'s>]) -> Vec<&'s str> {
+    let mut names = Vec::new();
+    let mut closed = 0usize;
+    for (index, token) in tokens.iter().enumerate().rev() {
+        match token {
+            Token::Text(")" | "]" | "}") => closed += 1,
+            Token::Text("(" | "[" | "{") if closed > 0 => closed -= 1,
+            Token::Text("(" | "[" | "{") => {
+                if let [.., Token::Text(name), Token::Text("!")] = tokens[..index] {
+                    names.push(name);
+                }
+            }
+            Token::Text(";") if closed == 0 => break,
+            _ => {}
+        }
+    }
+    names
+}
+
+/// The package or binary that the flag at `at` names, as `-p hub`, `--package=hub` or `--bin tool`.
+/// The name is `None` when it is not a literal.
+fn cargo_argument<'s>(tokens: &[Token<'s>], at: usize) -> Option<(&'static str, Option<&'s str>)> {
+    let Token::Literal(flag) = tokens[at] else {
+        return None;
+    };
+    let kind_of = |flag: &str| {
+        if PACKAGE_FLAGS.contains(&flag) {
+            Some("CargoPackage")
+        } else {
+            (flag == BIN_FLAG).then_some("CargoBin")
+        }
+    };
+    if let Some((flag, name)) = flag.split_once('=') {
+        let literal = !name.is_empty() && !name.contains('{');
+        return Some((kind_of(flag)?, literal.then_some(name)));
+    }
+    let kind = kind_of(flag)?;
+    let value = tokens[at + 1..]
+        .iter()
+        .find(|token| !matches!(token, Token::Text("," | ")" | "." | "arg" | "(" | "&")))?;
+    match value {
+        Token::Literal(name) => Some((kind, Some(name))),
+        Token::Text(_) => Some((kind, None)),
+    }
 }
 
 /// A path without the raw prefix of its segments. An identifier cannot hold `#`.
