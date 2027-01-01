@@ -48,6 +48,10 @@ const LATE_TEST: &str = "tests/test_late.py";
 const LATE_TEST_SOURCE: &str =
     "import pkg.mod\n\n\ndef test_late():\n    assert pkg.mod.value() == 1\n";
 const GRAPH_CACHE_RUNS: usize = 3;
+const SYS_PATH_MODULE: &str = "tests/lib/helper.py";
+const SYS_PATH_TEST: &str = "tests/test_tool.py";
+const SYS_PATH_INSERT: &str = "sys.path.insert(0, str(Path(__file__).parent / \"lib\"))";
+const SYS_PATH_APPEND: &str = "sys.path.append(str(Path(__file__).parent / \"lib\"))";
 
 fn git(repository: &Path, args: &[&str]) {
     let status = Command::new("git")
@@ -136,9 +140,9 @@ impl SollRun {
     }
 }
 
-fn affected_by_the_module(repository: &Path) -> SollRun {
+fn affected_by(repository: &Path, changed: &str) -> SollRun {
     let output = Command::new(env!("CARGO_BIN_EXE_soll"))
-        .args(["affected", "--changed", CHANGED_MODULE])
+        .args(["affected", "--changed", changed])
         .current_dir(repository)
         .output()
         .expect("soll runs");
@@ -147,6 +151,20 @@ fn affected_by_the_module(repository: &Path) -> SollRun {
         envelope: serde_json::from_str(&stdout)
             .unwrap_or_else(|error| panic!("soll printed no JSON envelope: {error}: {stdout}")),
     }
+}
+
+fn affected_by_the_module(repository: &Path) -> SollRun {
+    affected_by(repository, CHANGED_MODULE)
+}
+
+fn repository_with_sys_path_edit(edit: &str) -> TempDir {
+    let test_source = format!(
+        "import sys\nfrom pathlib import Path\n\n{edit}\n\nimport helper\n\n\ndef test_value():\n    assert helper.VALUE == 1\n"
+    );
+    repository_with(&[
+        (SYS_PATH_MODULE, "VALUE = 1\n"),
+        (SYS_PATH_TEST, &test_source),
+    ])
 }
 
 #[test]
@@ -206,4 +224,24 @@ fn python_affected_cli_facts_cache_hit_keeps_each_edge() {
             &[PATCH_TEST, LATE_TEST]
         )
     );
+}
+
+#[test]
+fn python_affected_cli_sys_path_insert_directory_is_an_import_root() {
+    let repository = repository_with_sys_path_edit(SYS_PATH_INSERT);
+
+    let run = affected_by(repository.path(), SYS_PATH_MODULE);
+
+    assert_eq!(run.files(), [SYS_PATH_MODULE, SYS_PATH_TEST]);
+    assert!(run.errors().is_empty(), "{:?}", run.errors());
+}
+
+#[test]
+fn python_affected_cli_sys_path_append_directory_is_an_import_root() {
+    let repository = repository_with_sys_path_edit(SYS_PATH_APPEND);
+
+    let run = affected_by(repository.path(), SYS_PATH_MODULE);
+
+    assert_eq!(run.files(), [SYS_PATH_MODULE, SYS_PATH_TEST]);
+    assert!(run.errors().is_empty(), "{:?}", run.errors());
 }
